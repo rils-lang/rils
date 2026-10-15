@@ -1,0 +1,14 @@
+let mut vector = Vec::new();
+vector.push(1i32);
+let mut deque = VecDeque::new();
+deque.push_back(2i32);
+let mut heap = BinaryHeap::new();
+heap.push(3i32);
+let mut hash_map = HashMap::new();
+hash_map.insert(4i32, true);
+let mut tree_map = BTreeMap::new();
+tree_map.insert(5i32, true);
+let mut hash_set = HashSet::new();
+hash_set.insert(6i32);
+let mut tree_set = BTreeSet::new();
+tree_set.insert(7i32);

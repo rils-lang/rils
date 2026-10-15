@@ -1,0 +1,7 @@
+let vector: Vec<i32> = std::collections::Vec::new();
+let deque: VecDeque<i32> = std::collections::VecDeque::new();
+let heap: BinaryHeap<i32> = std::collections::BinaryHeap::new();
+let hash_map: HashMap<i32, bool> = std::collections::HashMap::new();
+let tree_map: BTreeMap<i32, bool> = std::collections::BTreeMap::new();
+let hash_set: HashSet<i32> = std::collections::HashSet::new();
+let tree_set: BTreeSet<i32> = std::collections::BTreeSet::new();

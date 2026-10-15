@@ -1,0 +1,26 @@
+mod model {
+    pub struct Vec {}
+    impl Vec { fn new() -> i32 { 1i32 } }
+    pub struct VecDeque {}
+    impl VecDeque { fn new() -> i32 { 2i32 } }
+    pub struct BinaryHeap {}
+    impl BinaryHeap { fn new() -> i32 { 3i32 } }
+    pub struct HashMap {}
+    impl HashMap { fn new() -> i32 { 4i32 } }
+    pub struct BTreeMap {}
+    impl BTreeMap { fn new() -> i32 { 5i32 } }
+    pub struct HashSet {}
+    impl HashSet { fn new() -> i32 { 6i32 } }
+    pub struct BTreeSet {}
+    impl BTreeSet { fn new() -> i32 { 7i32 } }
+}
+mod consumer {
+    use crate::model::{Vec, VecDeque, BinaryHeap, HashMap, BTreeMap, HashSet, BTreeSet};
+    let vector = Vec::new();
+    let deque = VecDeque::new();
+    let heap = BinaryHeap::new();
+    let hash_map = HashMap::new();
+    let tree_map = BTreeMap::new();
+    let hash_set = HashSet::new();
+    let tree_set = BTreeSet::new();
+}

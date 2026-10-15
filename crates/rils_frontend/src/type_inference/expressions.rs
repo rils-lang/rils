@@ -3,34 +3,71 @@
 use super::*;
 
 impl Inferencer<'_> {
+    fn associated_owner(&self, segments: &[String], arguments: &[Type]) -> Option<Type> {
+        let (_, owner) = segments.split_last()?;
+        if owner.is_empty() {
+            return None;
+        }
+        if owner == ["Self"] {
+            return self.lookup("Self").map(|binding| binding.ty.clone());
+        }
+        Some(self.syntax_type(&Type::Named {
+            name: owner.join("::"),
+            arguments: arguments.to_vec(),
+        }))
+    }
+
+    fn builtin_associated_owner(
+        &self,
+        segments: &[String],
+        arguments: &[Type],
+    ) -> Option<(&'static str, Vec<Type>)> {
+        let Type::Named { name, arguments } = self.associated_owner(segments, arguments)? else {
+            return None;
+        };
+        if self.declaration_types.is_declared_type(&name) {
+            return None;
+        }
+        crate::standard_library::builtin_type_name(&name).map(|owner| (owner, arguments))
+    }
+
+    fn declared_associated_function_type(
+        &self,
+        segments: &[String],
+        arguments: &[Type],
+    ) -> Option<Type> {
+        let member = segments.last()?;
+        let Type::Named { name, arguments } = self.associated_owner(segments, arguments)? else {
+            return None;
+        };
+        if !self.declaration_types.is_declared_type(&name) {
+            return None;
+        }
+        let definition = self.types.get(&name)?;
+        let substitutions = definition
+            .generic_parameters
+            .iter()
+            .cloned()
+            .zip(arguments)
+            .collect();
+        let method = definition.methods.get(member)?.substitute(&substitutions);
+        if let Some(receiver) = definition.method_receivers.get(member)
+            && let Type::Function {
+                parameters: Some(parameters),
+                return_type,
+            } = method
+        {
+            let mut parameters = parameters;
+            parameters.insert(0, receiver.substitute(&substitutions));
+            Some(Type::function(parameters, *return_type))
+        } else {
+            Some(method)
+        }
+    }
+
     pub(super) fn expression(&mut self, expression: &Expr, returns: &mut Vec<Type>) -> Type {
         let id = self.expression_ids.id(expression);
-        let mut ty = self.expression_inner(expression, id, returns);
-        if let Expr::GenericPath {
-            segments,
-            arguments,
-            ..
-        } = expression
-            && let Some((member, owner)) = segments.split_last()
-            && let Some(owner) = crate::standard_library::builtin_type_name(&owner.join("::"))
-            && let Some(declaration) = rils_builtins::builtin(owner)
-            && declaration.type_parameters.len() == arguments.len()
-            && crate::standard_library::builtin_associated_function_signature(owner, member)
-                .is_some()
-        {
-            let substitutions = declaration
-                .type_parameters
-                .iter()
-                .zip(arguments)
-                .map(|(parameter, argument)| {
-                    (
-                        (*parameter).to_owned(),
-                        self.host_types.resolved_type(argument),
-                    )
-                })
-                .collect();
-            ty = ty.substitute(&substitutions);
-        }
+        let ty = self.expression_inner(expression, id, returns);
         let ty = self.declaration_types.resolve(&ty, &self.module_path);
         self.result.expression_types_by_id.insert(id, ty.clone());
         ty
@@ -44,6 +81,10 @@ impl Inferencer<'_> {
                 .lookup(name)
                 .map_or(Type::Unknown, |binding| binding.ty.clone()),
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
+                let owner_arguments = match expression {
+                    Expr::GenericPath { arguments, .. } => arguments.as_slice(),
+                    _ => &[],
+                };
                 let segments = self
                     .host_types
                     .resolved_expression_path(expression)
@@ -67,44 +108,27 @@ impl Inferencer<'_> {
                         self.host_functions.get(&qualified).cloned()
                     })
                     .map(|signature| signature.as_type())
+                    .or_else(|| self.declared_associated_function_type(segments, owner_arguments))
                     .or_else(|| {
-                        let (member, owner) = segments.split_last()?;
-                        crate::standard_library::builtin_associated_function_signature(
-                            &owner.join("::"),
-                            member,
-                        )
-                        .map(|signature| signature.as_type())
+                        let (member, _) = segments.split_last()?;
+                        let (owner, arguments) =
+                            self.builtin_associated_owner(segments, owner_arguments)?;
+                        let declaration = rils_builtins::builtin(owner)?;
+                        let signature =
+                            crate::standard_library::builtin_associated_function_signature(
+                                owner, member,
+                            )?;
+                        let substitutions = declaration
+                            .type_parameters
+                            .iter()
+                            .map(|parameter| (*parameter).to_owned())
+                            .zip(arguments)
+                            .collect();
+                        Some(signature.as_type().substitute(&substitutions))
                     })
                     .or_else(|| {
                         crate::standard_library::standard_function_signature(&segments.join("::"))
                             .map(|signature| signature.as_type())
-                    })
-                    .or_else(|| {
-                        let [type_name, member] = segments else {
-                            return None;
-                        };
-                        let owner = if type_name == "Self" {
-                            match self.lookup("Self").map(|binding| &binding.ty) {
-                                Some(Type::Named { name, .. }) => name.as_str(),
-                                _ => return None,
-                            }
-                        } else {
-                            type_name.as_str()
-                        };
-                        let definition = self.types.get(owner)?;
-                        let method = definition.methods.get(member)?.clone();
-                        if let Some(receiver) = definition.method_receivers.get(member)
-                            && let Type::Function {
-                                parameters: Some(parameters),
-                                return_type,
-                            } = method
-                        {
-                            let mut parameters = parameters;
-                            parameters.insert(0, receiver.clone());
-                            Some(Type::function(parameters, *return_type))
-                        } else {
-                            Some(method)
-                        }
                     })
                     .or_else(|| self.nominal_variant_type(expression))
                     .or_else(|| {
@@ -391,41 +415,6 @@ impl Inferencer<'_> {
                         _ => unreachable!(),
                     };
                 }
-                if let Expr::Path { segments, .. } = callee.as_ref() {
-                    match segments.join("::").as_str() {
-                        "Vec::new" | "std::collections::Vec::new" => {
-                            return Type::Named {
-                                name: "Vec".into(),
-                                arguments: vec![Type::Unknown],
-                            };
-                        }
-                        "HashMap::new" | "std::collections::HashMap::new" => {
-                            return Type::Named {
-                                name: "HashMap".into(),
-                                arguments: vec![Type::Unknown, Type::Unknown],
-                            };
-                        }
-                        "BTreeMap::new" | "std::collections::BTreeMap::new" => {
-                            return Type::Named {
-                                name: "BTreeMap".into(),
-                                arguments: vec![Type::Unknown, Type::Unknown],
-                            };
-                        }
-                        "HashSet::new" | "std::collections::HashSet::new" => {
-                            return Type::Named {
-                                name: "HashSet".into(),
-                                arguments: vec![Type::Unknown],
-                            };
-                        }
-                        "BTreeSet::new" | "std::collections::BTreeSet::new" => {
-                            return Type::Named {
-                                name: "BTreeSet".into(),
-                                arguments: vec![Type::Unknown],
-                            };
-                        }
-                        _ => {}
-                    }
-                }
                 if let Expr::Variable { name, .. } = callee.as_ref() {
                     return match name.as_str() {
                         "is_ok" | "is_err" => Type::Bool,
@@ -442,7 +431,27 @@ impl Inferencer<'_> {
                         _ => self.call_result(&callee_type, &argument_types),
                     };
                 }
-                self.call_result(&callee_type, &argument_types)
+                let result = self.call_result(&callee_type, &argument_types);
+                if arguments.is_empty()
+                    && let Expr::Path { segments, .. } = callee.as_ref()
+                    && let Some((owner, owner_arguments)) =
+                        self.builtin_associated_owner(segments, &[])
+                    && let Some(declaration) = rils_builtins::builtin(owner)
+                    && let Some(member) = segments.last().and_then(|name| declaration.member(name))
+                {
+                    // No input or explicit type argument constrains these declaration
+                    // parameters. Keep inference holes for a later annotation or method
+                    // call instead of retaining the declaration's variable names.
+                    let substitutions = declaration
+                        .type_parameters
+                        .iter()
+                        .skip(owner_arguments.len())
+                        .chain(member.type_parameters)
+                        .map(|parameter| ((*parameter).to_owned(), Type::Unknown))
+                        .collect();
+                    return result.substitute(&substitutions);
+                }
+                result
             }
             Expr::If {
                 condition,

@@ -344,7 +344,9 @@ impl<'a> Inferencer<'a> {
                     ..
                 } => {
                     prefix.push(name.clone());
+                    self.module_path.push(name.clone());
                     self.collect_type_definitions(statements, prefix);
+                    self.module_path.pop();
                     prefix.pop();
                 }
                 Stmt::Struct {
