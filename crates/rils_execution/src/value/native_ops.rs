@@ -58,16 +58,6 @@ pub fn equal(left: &NativeObject, right: &NativeObject) -> bool {
     )
 }
 
-pub fn display(object: &NativeObject) -> String {
-    match object.call(DISPLAY, &[]) {
-        Some(Ok(value)) => value
-            .get_cloned::<String>()
-            .ok()
-            .unwrap_or_else(|| format!("<{}>", object.descriptor().rils_type())),
-        _ => format!("<{}>", object.descriptor().rils_type()),
-    }
-}
-
 pub fn next(object: &NativeObject) -> Option<Result<Option<Value>, String>> {
     object
         .call(NEXT, &[])

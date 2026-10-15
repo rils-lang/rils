@@ -93,13 +93,16 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                                 syn::Token![,],
                             >::parse_terminated
                                 .parse2(family.mac.tokens.clone())?;
-                            let formatting = if family.mac.path.is_ident("primitive_float_family") {
-                                format_ident!("display")
+                            let type_kind = if family.mac.path.is_ident("primitive_integer_family")
+                            {
+                                format_ident!("Integer")
                             } else {
-                                format_ident!("of")
+                                format_ident!("Float")
                             };
                             formats.extend(primitives.iter().map(|primitive| {
-                                quote!(rils_native::FormatRegistration::#formatting::<#primitive>())
+                                quote!(rils_native::FormatRegistration::projected::<#module::Number<#primitive>, #primitive, #module::NativeFormat>()
+                                    .with_type(|ty| matches!(ty, rils_syntax::Type::#type_kind(kind)
+                                        if kind.name() == stringify!(#primitive))))
                             }));
                             equalities.extend(primitives.iter().map(|primitive| {
                                 quote!(rils_native::EqualityRegistration::projected::<#module::Number<#primitive>, #primitive>())

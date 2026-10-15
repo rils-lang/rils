@@ -15,11 +15,6 @@ thread_local! {
                 };
                 let other = char_payload(other).ok_or("char equality expects char")?;
                 Ok(Value::from(crate::value::native_bool(context.receiver::<char, _>(|value| *value == other)?)))
-            })
-            .register_method(native_ops::DISPLAY, |context| {
-                Ok(Value::from(super::native_string(
-                    context.receiver::<char, _>(|value| value.to_string())?,
-                )))
             }),
     );
 }

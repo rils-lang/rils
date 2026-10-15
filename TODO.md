@@ -67,6 +67,8 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 基础类型与标准能力
 
+- 标准库外部专用逻辑收拢：数值/字符串格式化及 Option/Result/Vec 格式化已使用声明旁注册，叶子与组合视图共用策略；继续迁移 Box/Rc/Weak/Cell/RefCell 的方法名桥接、Range 的整数分派，以及 Formatter 的特殊调用和派生 Debug。Box/Rc/Weak 可采用显式 opaque 参数映射；Cell/RefCell 还需讨论单值存储后端与通用 native place/lease 协议，保证递归布局按需解析及 Rils 多个可变引用语义。前端剩余的 HashMap/HashSet 键约束、格式化 trait 能力和递归类型间接存储判断，也应从共享声明推导。
+
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 
 - `FnOnce`、`FnMut`、`Fn` 已导出，解释器按签名和捕获行为检查 bound；继续把捕获能力分析移到共享前端，让字节码路径也拒绝不满足的 bound，并静态约束 `FnOnce` 泛型回调的重复调用。Option/Result 方法与导出自由函数已从普通 `Fn*` Rust 实现生成隐藏的可失败桥接；继续扩展回调调用的宏改写范围、其他方法 receiver 的原生桥接及引用、容器等值类型转换。

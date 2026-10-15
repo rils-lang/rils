@@ -14,8 +14,7 @@ thread_local! {
                     return Err("unit equality expects one argument".into());
                 };
                 Ok(Value::from(crate::value::native_bool(other.is_unit())))
-            })
-            .register_method(native_ops::DISPLAY, |_| Ok(Value::from(crate::value::native_string("()")))),
+            }),
     );
     static BOOL: Rc<NativeType> = Rc::new(
         NativeType::new::<bool>(Type::Bool)
@@ -26,9 +25,6 @@ thread_local! {
                 };
                 let other = other.get_cloned::<bool>().ok().ok_or("bool equality expects bool")?;
                 Ok(Value::from(crate::value::native_bool(context.receiver::<bool, _>(|value| *value == other)?)))
-            })
-            .register_method(native_ops::DISPLAY, |context| {
-                Ok(Value::from(crate::value::native_string(context.receiver::<bool, _>(ToString::to_string)?)))
             }),
     );
 }

@@ -165,3 +165,11 @@ mod native {
 }
 
 pub use native::Result;
+
+mod format;
+
+pub const NATIVE_FORMAT_RESULT: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::view(
+        |layout| matches!(layout.rils_type(), rils_syntax::Type::Result(_, _)),
+        format::format,
+    );

@@ -56,12 +56,6 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
                                 })??;
                                 Ok(crate::Value::from(crate::value::native_bool(equal)))
                             })
-                            .register_method(crate::value::native_ops::DISPLAY, |context| {
-                                let text = context.receiver::<NativeString, _>(|value| {
-                                    std::string::String::from(value.clone())
-                                })?;
-                                Ok(crate::Value::from(crate::value::native_string(text)))
-                            })
                             #(#methods)*
                     );
                 }

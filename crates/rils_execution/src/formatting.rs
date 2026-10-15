@@ -97,174 +97,36 @@ pub fn finish_rendered(rendered: String, spec: &FormatSpec) -> String {
 }
 
 fn render_value(value: &Value, spec: &FormatSpec) -> Result<String, String> {
-    Ok(match spec.kind {
-        FormatKind::Display => display(value, spec)?,
-        FormatKind::Debug if spec.alternate => format!("{value:#?}"),
-        FormatKind::Debug => format!("{value:?}"),
-        FormatKind::Binary => integer_format(value, IntegerFormat::Binary, spec.alternate)?,
-        FormatKind::Octal => integer_format(value, IntegerFormat::Octal, spec.alternate)?,
-        FormatKind::LowerHex => integer_format(value, IntegerFormat::LowerHex, spec.alternate)?,
-        FormatKind::UpperHex => integer_format(value, IntegerFormat::UpperHex, spec.alternate)?,
-        FormatKind::LowerExp => float_format(value, false, spec.precision)?,
-        FormatKind::UpperExp => float_format(value, true, spec.precision)?,
-    })
-}
-
-fn display(value: &Value, spec: &FormatSpec) -> Result<String, String> {
-    let receiver_type = crate::runtime_type::receiver_type(value);
-    if !crate::value::native_ops::has_method(value, crate::value::native_ops::DISPLAY)?
-        && !receiver_type.as_ref().is_some_and(|ty| {
-            rils_frontend::format_traits::implements(ty, "Display", &|_, _| false)
-        })
-        && value.host_type_definition()?.is_none()
-    {
-        return Err(format!(
-            "type `{}` does not implement required trait `Display`",
-            value.type_name()
-        ));
+    if spec.kind == FormatKind::Display {
+        let receiver_type = crate::runtime_type::receiver_type(value);
+        if !crate::value::native_ops::has_method(value, crate::value::native_ops::DISPLAY)?
+            && !receiver_type.as_ref().is_some_and(|ty| {
+                rils_frontend::format_traits::implements(ty, "Display", &|_, _| false)
+            })
+            && value.host_type_definition()?.is_none()
+        {
+            return Err(format!(
+                "type `{}` does not implement required trait `Display`",
+                value.type_name()
+            ));
+        }
     }
-    let rendered = match (receiver_type, spec.precision) {
-        (Some(crate::Type::Float(crate::FloatType::F32)), Some(precision)) => {
-            Ok(format!("{:.precision$}", value.get_cloned::<f32>()?))
-        }
-        (Some(crate::Type::Float(crate::FloatType::F64)), Some(precision)) => {
-            Ok(format!("{:.precision$}", value.get_cloned::<f64>()?))
-        }
-        (Some(crate::Type::String), Some(precision)) => {
-            value.with_ref::<String, _>(|text| text.chars().take(precision).collect())
-        }
-        (_, Some(_)) => Err(format!(
+    if let Some(rendered) = crate::value::display::render_registered(value, spec)? {
+        return Ok(rendered);
+    }
+    match spec.kind {
+        FormatKind::Display if spec.precision.is_some() => Err(format!(
             "format precision is not supported for `{}`",
             value.type_name()
         )),
-        _ => Ok(value.to_string()),
-    }?;
-    if spec.sign_plus && is_nonnegative_number(value) {
-        Ok(format!("+{rendered}"))
-    } else {
-        Ok(rendered)
+        FormatKind::Display => Ok(value.to_string()),
+        FormatKind::Debug if spec.alternate => Ok(format!("{value:#?}")),
+        FormatKind::Debug => Ok(format!("{value:?}")),
+        _ => Err(format!(
+            "format kind is not supported for `{}`",
+            value.type_name()
+        )),
     }
-}
-
-fn is_nonnegative_number(value: &Value) -> bool {
-    if let Ok(value) = value.get_cloned::<i8>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<i16>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<i32>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<i64>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<i128>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<isize>() {
-        return value >= 0;
-    }
-    if let Ok(value) = value.get_cloned::<f32>() {
-        return value >= 0.0;
-    }
-    if let Ok(value) = value.get_cloned::<f64>() {
-        return value >= 0.0;
-    }
-    value.get_cloned::<u8>().ok().is_some()
-        || value.get_cloned::<u16>().ok().is_some()
-        || value.get_cloned::<u32>().ok().is_some()
-        || value.get_cloned::<u64>().ok().is_some()
-        || value.get_cloned::<u128>().ok().is_some()
-        || value.get_cloned::<usize>().ok().is_some()
-}
-
-#[derive(Clone, Copy)]
-enum IntegerFormat {
-    Binary,
-    Octal,
-    LowerHex,
-    UpperHex,
-}
-
-fn integer_format(value: &Value, kind: IntegerFormat, alternate: bool) -> Result<String, String> {
-    macro_rules! render {
-        ($value:expr) => {{
-            match (kind, alternate) {
-                (IntegerFormat::Binary, false) => format!("{:b}", $value),
-                (IntegerFormat::Binary, true) => format!("{:#b}", $value),
-                (IntegerFormat::Octal, false) => format!("{:o}", $value),
-                (IntegerFormat::Octal, true) => format!("{:#o}", $value),
-                (IntegerFormat::LowerHex, false) => format!("{:x}", $value),
-                (IntegerFormat::LowerHex, true) => format!("{:#x}", $value),
-                (IntegerFormat::UpperHex, false) => format!("{:X}", $value),
-                (IntegerFormat::UpperHex, true) => format!("{:#X}", $value),
-            }
-        }};
-    }
-    if let Ok(value) = value.get_cloned::<i8>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<i16>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<i32>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<i64>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<i128>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<isize>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<u8>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<u16>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<u32>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<u64>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<u128>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<usize>() {
-        return Ok(render!(value));
-    }
-    Err(format!(
-        "integer formatting is not supported for `{}`",
-        value.type_name()
-    ))
-}
-
-fn float_format(value: &Value, upper: bool, precision: Option<usize>) -> Result<String, String> {
-    macro_rules! render {
-        ($value:expr) => {{
-            match (upper, precision) {
-                (false, Some(precision)) => format!("{:.precision$e}", $value),
-                (true, Some(precision)) => format!("{:.precision$E}", $value),
-                (false, None) => format!("{:e}", $value),
-                (true, None) => format!("{:E}", $value),
-            }
-        }};
-    }
-    if let Ok(value) = value.get_cloned::<f32>() {
-        return Ok(render!(value));
-    }
-    if let Ok(value) = value.get_cloned::<f64>() {
-        return Ok(render!(value));
-    }
-    Err(format!(
-        "exponential formatting is not supported for `{}`",
-        value.type_name()
-    ))
 }
 
 fn apply_width(rendered: String, spec: &FormatSpec) -> String {

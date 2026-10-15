@@ -4,6 +4,9 @@ use rils_stdlib_macros::decl_rils;
 
 use super::prelude::{Option, Result};
 
+mod format;
+pub use format::NativeFormat;
+
 /// A value from any Rils integer primitive, used by `try_from`.
 pub enum Integer {
     Signed(i128, &'static str),

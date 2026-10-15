@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[path = "value/display.rs"]
-mod display;
+pub(crate) mod display;
 
 #[path = "value/range.rs"]
 mod range;

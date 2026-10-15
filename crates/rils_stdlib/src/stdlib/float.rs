@@ -2,6 +2,9 @@
 
 use rils_stdlib_macros::decl_rils;
 
+mod format;
+pub use format::NativeFormat;
+
 #[decl_rils(core::float)]
 mod native {
     #[rils_impl(Clone, Copy, Default)]

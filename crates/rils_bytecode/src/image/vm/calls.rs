@@ -13,33 +13,14 @@ impl VirtualMachine<'_> {
                     .filter(|formatter| std::ptr::eq(owner, *formatter))
                     .map(|_| member.name)
             });
-        match formatter_member {
-            Some("write_str") => {
-                let [buffer, value] = arguments else {
-                    return Err(BytecodeError::new(
-                        "Formatter::write_str expects a receiver and string",
-                        span,
-                    ));
-                };
-                let buffer = crate::formatting::buffer_from_value(buffer)
-                    .map_err(|message| BytecodeError::new(message, span))?;
-                let value = value.get_cloned::<String>().ok().ok_or_else(|| {
-                    BytecodeError::new("Formatter::write_str expects string", span)
-                })?;
-                buffer.write_str(&value);
-                return crate::formatting::format_ok()
-                    .map_err(|message| BytecodeError::new(message, span));
-            }
-            Some("write_derived_debug") => {
-                let [buffer, value] = arguments else {
-                    return Err(BytecodeError::new(
-                        "Formatter::write_derived_debug expects two arguments",
-                        span,
-                    ));
-                };
-                return self.write_derived_debug_builtin(buffer, value, span);
-            }
-            _ => {}
+        if formatter_member == Some("write_derived_debug") {
+            let [buffer, value] = arguments else {
+                return Err(BytecodeError::new(
+                    "Formatter::write_derived_debug expects two arguments",
+                    span,
+                ));
+            };
+            return self.write_derived_debug_builtin(buffer, value, span);
         }
         crate::runtime_builtins::call_native_symbol(symbol, arguments)
             .ok_or_else(|| {

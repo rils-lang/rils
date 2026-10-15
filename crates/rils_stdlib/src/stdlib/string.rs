@@ -3,6 +3,8 @@
 use super::{iterator::Iter, prelude::Option};
 use rils_stdlib_macros::decl_rils;
 
+mod format;
+
 /// The exported string methods use the common iterator adapter.
 pub type Iterator<T> = Iter<T>;
 
@@ -245,22 +247,6 @@ pub const NATIVE_KEY_STRING: rils_native::KeyRegistration = rils_native::KeyRegi
     ordered: true,
 };
 
-fn format_native_string(
-    item: &rils_value::DynamicValueRef<'_>,
-    formatter: &mut std::fmt::Formatter<'_>,
-    debug: bool,
-    _child: rils_native::FormatChild,
-) -> Result<std::fmt::Result, std::string::String> {
-    item.with_rust::<String, _>(|value| {
-        if debug {
-            std::fmt::Debug::fmt(value.as_ref(), formatter)
-        } else {
-            std::fmt::Display::fmt(value.as_ref(), formatter)
-        }
-    })
-}
-
-pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration = rils_native::FormatRegistration {
-    matches: |layout| layout.is_rust_type::<String>(),
-    format: format_native_string,
-};
+pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::projected::<String, std::string::String, format::NativeFormat>(
+    ).with_type(native_element_matches);

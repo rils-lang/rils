@@ -2,6 +2,27 @@
 
 `rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
+Native formatting follows the same registration path through `NATIVE_FORMAT[_NAME]`.
+`FormatRegistration::leaf::<T, Policy>()` reads an exact Rust leaf;
+`projected::<Wrapper, T, Policy>()` uses one `LeafFormatPolicy<T>` for both the standalone
+wrapper and its composed leaf. `with_type` restricts that physical mapping to its declared
+Rils type, so another native type using the same Rust payload keeps its own methods.
+`FormatRegistration::view(matches, format)` handles composed layouts and receives a child
+visitor borrowed as `&dyn Fn`, which can retain the caller's declaration context.
+All callbacks receive the shared `rils_syntax::format::FormatSpec`; the declaration
+owns supported kinds, precision, signs and child formatting. Width, alignment and padding
+remain caller responsibilities. Aggregate policies pass only kind and alternate mode to
+children. Numeric families generate these registrations from their existing declarations;
+string, Option, Result and Vec register their policies beside their definitions. Access is
+borrowed throughout and does not require Clone or a temporary owned value. Builtin scalar
+descriptors no longer duplicate `Display::fmt` handlers. Explicit custom native handlers
+remain authoritative for their default rendering, including inside composed storage.
+
+Rust integrations using the former public registration fields should switch to `view`,
+and replace the callback's `bool` with `&FormatSpec`. Use `format_leaf` / `format_view` to
+write into a Rust formatter or `render_leaf` / `render_view` to obtain text with explicit
+errors; an absent registration returns `None`.
+
 ## Free functions
 
 Mark public Rust functions inside `#[decl_rils(std::fs)]` with `#[rils_fn]` to export their
@@ -81,11 +102,22 @@ Rust 实现使用。公开结构体字段进入 Rils 声明，固有方法仍需
 #[decl_rils(core::collections)]
 mod native {
     #[rils_struct]
-    pub struct BinaryHeap<T>(std::collections::BinaryHeap<T>);
+    pub struct BinaryHeap<
+        T,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BinaryHeap)]
+        S = std::collections::BinaryHeap<T>,
+    >(S, std::marker::PhantomData<T>);
 
-    impl<T: Ord> BinaryHeap<T> {
+    impl<T, S> BinaryHeap<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+        pub fn into_storage(self) -> S { self.0 }
+    }
+
+    impl<T, S: rils_stdlib::storage::SequenceNew> BinaryHeap<T, S> {
         #[export_rils]
-        pub fn new() -> Self { Self(std::collections::BinaryHeap::new()) }
+        pub fn new() -> Self { Self::with_storage(S::new()) }
     }
 }
 ```

@@ -5,6 +5,12 @@
 
 ## Unreleased
 
+- **Rust 格式化注册 API 迁移：** `FormatRegistration { matches, format }` 改为 `FormatRegistration::view(matches, format)`；格式化回调及 `FormatChild` 的 `bool` 参数改为 `&rils_syntax::format::FormatSpec`，子值 visitor 改为借用的 `dyn Fn`，允许保留声明上下文。叶子可通过 `leaf::<T, Policy>()` 或 `projected::<Wrapper, T, Policy>()` 共用借用格式化策略，使用 `with_type` 限定声明类型。标准库数值、字符串、Option/Result 和 Vec 统一使用此注册，内建标量描述符不再重复注册 `Display::fmt`；直接格式化改用 `Value` 的 Display/Debug 或 `formatting::format_value`，自定义 native 方法注册保留。
+
+- 自定义 native 值进入组合存储后，Display 保留原描述符方法；字段引用和容器内递归格式化不再退回占位符或底层 Rust 负载的默认文本。
+
+- 删除 Rust 辅助入口 `value::native_ops::display`；统一通过 `Value` 的 Display/Debug 或 `formatting::format_value` 使用标准库格式化注册和自定义声明上下文。
+
 - 集合空构造的泛型推断统一读取共享声明，补齐 VecDeque、BinaryHeap 由后续成员调用推断元素类型的行为；模块内与内建集合同名的用户类型按自身关联函数签名推断。
 
 - 修复向原生集合或字段写入自定义 native 值后丢失方法注册的问题；后续克隆、移除和引用访问保留注册信息，同名但不兼容的注册在写入前报错。

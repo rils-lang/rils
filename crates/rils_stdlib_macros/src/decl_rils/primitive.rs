@@ -725,9 +725,6 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                                     other.with::<#rust_type, _>(|right| left.0 == right.0)
                                 })??)))
                             })
-                            .register_method(crate::value::native_ops::DISPLAY, |context| {
-                                Ok(crate::Value::from(crate::value::native_string(context.receiver::<#rust_type, _>(|value| value.0.to_string())?)))
-                            })
                             #(#methods)*
                     );
                 }

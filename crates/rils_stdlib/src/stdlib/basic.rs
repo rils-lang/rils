@@ -26,9 +26,30 @@ pub const NATIVE_EQUALITY_CHAR: rils_native::EqualityRegistration =
     rils_native::EqualityRegistration::of::<char>();
 
 pub const NATIVE_FORMAT_BOOL: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::of::<bool>();
+    rils_native::FormatRegistration::of::<bool>().with_type(|ty| ty == &rils_syntax::Type::Bool);
 pub const NATIVE_FORMAT_CHAR: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::of::<char>();
+    rils_native::FormatRegistration::of::<char>().with_type(|ty| ty == &rils_syntax::Type::Char);
+
+struct UnitFormat;
+impl rils_native::LeafFormatPolicy<()> for UnitFormat {
+    fn format(
+        _: &(),
+        formatter: &mut std::fmt::Formatter<'_>,
+        spec: &rils_syntax::format::FormatSpec,
+    ) -> Result<std::fmt::Result, String> {
+        use rils_syntax::format::FormatKind;
+        if !matches!(spec.kind, FormatKind::Display | FormatKind::Debug)
+            || (spec.kind == FormatKind::Display && spec.precision.is_some())
+        {
+            return Err("format specification is not supported for `()`".into());
+        }
+        Ok(formatter.write_str("()"))
+    }
+}
+
+pub const NATIVE_FORMAT_UNIT: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::leaf::<(), UnitFormat>()
+        .with_type(|ty| ty == &rils_syntax::Type::Unit);
 
 #[decl_rils(core::boxed)]
 mod boxed {
