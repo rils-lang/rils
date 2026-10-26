@@ -59,10 +59,18 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 mod native {
     use super::{Integer, IntegerMagnitude, Option, Result};
 
-    #[rils_impl(Clone, Copy, Default, Eq, Hash)]
+    #[rils_impl(Clone, Copy, Eq, Hash)]
     primitive_integer_family!(
         i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize,
     );
+
+    #[rils_impl]
+    impl<TNum: Default> Default for Number<TNum> {
+        /// Returns zero with this integer type's width and signedness.
+        fn default() -> Self {
+            Self(TNum::default())
+        }
+    }
 
     #[allow(non_snake_case)]
     impl<TNum> Number<TNum> {

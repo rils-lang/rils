@@ -742,7 +742,9 @@ version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
+ "rils_native",
  "rils_syntax",
+ "rils_value",
  "syn 2.0.117",
 ]
 

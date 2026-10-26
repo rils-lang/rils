@@ -2,6 +2,9 @@
 mod construction;
 pub use construction::{ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew};
 
+mod slot;
+pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};
+
 mod access;
 mod collections;
 mod collections_native;

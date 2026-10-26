@@ -68,6 +68,8 @@ pub struct BuiltinDeclaration {
     pub source: Option<&'static str>,
     /// Rils trait bounds; empty for other declaration kinds.
     pub supertraits: &'static [&'static str],
+    /// Native trait implementations generated from this type's declaration.
+    pub trait_impls: &'static [BuiltinTraitImpl],
     pub type_parameters: &'static [&'static str],
     pub members: &'static [BuiltinMember],
     pub signature: Option<BuiltinSignature>,
@@ -117,29 +119,14 @@ pub fn native_implements_with(
     trait_name: &str,
     mut satisfies: impl FnMut(&str, &str) -> bool,
 ) -> bool {
-    [
-        crate::native_definitions::option::TRAIT_IMPLS,
-        crate::native_definitions::result::TRAIT_IMPLS,
-        crate::native_definitions::integer::TRAIT_IMPLS,
-        crate::native_definitions::float::TRAIT_IMPLS,
-        crate::native_definitions::string::TRAIT_IMPLS,
-        crate::native_definitions::rc::TRAIT_IMPLS,
-        crate::native_definitions::btree_map_into_iter::TRAIT_IMPLS,
-        crate::native_definitions::hash_map_into_iter::TRAIT_IMPLS,
-        crate::native_definitions::vec_deque_into_iter::TRAIT_IMPLS,
-        crate::native_definitions::binary_heap_into_iter::TRAIT_IMPLS,
-        crate::native_definitions::btree_set_into_iter::TRAIT_IMPLS,
-        crate::native_definitions::hash_set_into_iter::TRAIT_IMPLS,
-    ]
-    .into_iter()
-    .flatten()
-    .any(|implementation| {
-        implementation.type_name == type_name
-            && implementation.trait_name == trait_name
-            && implementation
-                .requirements
-                .iter()
-                .all(|(parameter, required_trait)| satisfies(parameter, required_trait))
+    builtin(type_name).is_some_and(|declaration| {
+        declaration.trait_impls.iter().any(|implementation| {
+            implementation.trait_name == trait_name
+                && implementation
+                    .requirements
+                    .iter()
+                    .all(|(parameter, required_trait)| satisfies(parameter, required_trait))
+        })
     })
 }
 
@@ -155,7 +142,8 @@ impl BuiltinDeclaration {
 
 rils_builtins_macros::builtin_stdlib! {
     "stdlib";
-    pub const BUILTINS, BUILTIN_MODULES, BUILTIN_SOURCES;
+    pub static BUILTINS;
+    pub const BUILTIN_MODULES, BUILTIN_SOURCES;
 }
 
 pub use crate::native_definitions::float::{

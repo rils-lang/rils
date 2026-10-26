@@ -67,7 +67,7 @@ fn target_name(item: &ItemImpl) -> Option<&syn::Ident> {
     target.path.segments.last().map(|segment| &segment.ident)
 }
 
-fn marker_path(
+pub(crate) fn marker_path(
     attrs: &[Attribute],
     marker: &str,
     module: &Path,
@@ -94,6 +94,83 @@ fn marker_path(
     let segment = syn::parse_str::<syn::Ident>(&segment_name)
         .unwrap_or_else(|_| format_ident!("r#{segment_name}"));
     Ok(syn::parse_quote!(#module::#segment))
+}
+
+pub(crate) enum NativeDeclaration {
+    Type {
+        path: Path,
+        module: ItemMod,
+    },
+    Function {
+        path: Path,
+        function: Box<syn::ItemFn>,
+    },
+}
+
+/// Use the same declaration identity and impl selection as the exported callback macros.
+pub(crate) fn native_declarations(
+    path: &Path,
+    module: &ItemMod,
+) -> syn::Result<Vec<NativeDeclaration>> {
+    let Some((_, items)) = &module.content else {
+        return Err(Error::new_spanned(
+            module,
+            "Rils declaration module must be inline",
+        ));
+    };
+    if super::primitive::contains_mapping(module) {
+        // A numeric family owns its instance list and shared method templates.
+        // Keep that declaration together so its bridge selects supported exports.
+        return Ok(vec![NativeDeclaration::Type {
+            path: path.clone(),
+            module: module.clone(),
+        }]);
+    }
+    let mut declarations = Vec::new();
+    for item in items {
+        let (attrs, marker, name) = match item {
+            Item::Struct(item) if has_attr(&item.attrs, "rils_struct") => {
+                (&item.attrs, "rils_struct", &item.ident)
+            }
+            Item::Enum(item) if has_attr(&item.attrs, "rils_enum") => {
+                (&item.attrs, "rils_enum", &item.ident)
+            }
+            Item::Fn(item) if has_attr(&item.attrs, "rils_fn") => {
+                (&item.attrs, "rils_fn", &item.sig.ident)
+            }
+            _ => continue,
+        };
+        let path = marker_path(attrs, marker, path, name)?;
+        declarations.push(if let Item::Fn(function) = item {
+            NativeDeclaration::Function {
+                path,
+                function: Box::new(function.clone()),
+            }
+        } else {
+            NativeDeclaration::Type {
+                path,
+                module: selected_module(module, item, name),
+            }
+        });
+    }
+    Ok(declarations)
+}
+
+fn selected_module(module: &ItemMod, item: &Item, name: &syn::Ident) -> ItemMod {
+    let mut filtered = module.clone();
+    filtered.content.as_mut().expect("inline module").1 = module
+        .content
+        .as_ref()
+        .expect("inline module")
+        .1
+        .iter()
+        .filter(|candidate| match candidate {
+            Item::Impl(implementation) => target_name(implementation) == Some(name),
+            _ => std::ptr::eq(*candidate, item),
+        })
+        .cloned()
+        .collect();
+    filtered
 }
 
 pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
@@ -123,6 +200,7 @@ fn expand_with_layouts(
     };
     let mut callbacks = Vec::new();
     let mut exported = BTreeSet::new();
+    let mut mapped_primitives = BTreeSet::new();
     let mut trait_aliases = Vec::new();
     let mut derived = BTreeSet::new();
     let mut derive_constants = Vec::new();
@@ -135,6 +213,15 @@ fn expand_with_layouts(
         let Some(attrs) = item_attrs(item) else {
             continue;
         };
+        if has_attr(attrs, "rils_native") {
+            let Item::Struct(structure) = item else {
+                return Err(Error::new_spanned(
+                    item,
+                    "#[rils_native] is supported only on a #[rils_struct]",
+                ));
+            };
+            structure::opaque::parameter(structure)?;
+        }
         let markers = MARKERS
             .iter()
             .filter(|marker| has_attr(attrs, marker))
@@ -223,16 +310,18 @@ fn expand_with_layouts(
                 let item_type: Type = syn::parse_quote!(#module_name::#name);
                 trait_checks.push(trait_impls::checks(&item_type, &traits));
             }
-            let selected = items
-                .iter()
-                .filter(|candidate| match candidate {
-                    Item::Impl(implementation) => target_name(implementation) == Some(name),
-                    _ => std::ptr::eq(*candidate, item),
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            let mut filtered = module.clone();
-            filtered.content.as_mut().expect("inline module").1 = selected;
+            let filtered = selected_module(&module, item, name);
+            let opaque = if let Item::Struct(structure) = item {
+                structure::has_opaque_mapping(structure)?
+            } else {
+                false
+            };
+            if opaque {
+                layout_declarations.push(structure::opaque::implementation(
+                    id_path.clone(),
+                    filtered.clone(),
+                )?);
+            }
             callbacks.push(quote! {
                 #[macro_export]
                 macro_rules! #callback {
@@ -246,6 +335,15 @@ fn expand_with_layouts(
                 let layout_module = format_ident!("{}_layout", snake_case(&name.to_string()));
                 let registration =
                     format_ident!("NATIVE_LAYOUT_{}", name.to_string().to_uppercase());
+                let element_registration = opaque.then(|| {
+                    let registration = format_ident!("NATIVE_ELEMENT_{}", name.to_string().to_uppercase());
+                    quote! {
+                        pub const #registration: rils_native::ElementRegistration = rils_native::ElementRegistration {
+                            matches: #layout_module::matches,
+                            clone_borrowed: #layout_module::clone_borrowed,
+                        };
+                    }
+                });
                 layout_declarations.push(quote! {
                     pub mod #layout_module {
                         use rils_stdlib_macros::decl_rils_layout;
@@ -255,6 +353,7 @@ fn expand_with_layouts(
                         matches: #layout_module::matches,
                         layout: #layout_module::layout,
                     };
+                    #element_registration
                 });
             }
         }
@@ -267,6 +366,14 @@ fn expand_with_layouts(
     }
     for item in items {
         if let Item::Struct(value) = item {
+            if let Some(mapping) = structure::mapped_primitive::mapping(value)?
+                && !mapped_primitives.insert(mapping.name)
+            {
+                return Err(Error::new_spanned(
+                    value,
+                    "duplicate language primitive mapping",
+                ));
+            }
             if has_attr(&value.attrs, "rils_impl") && !has_attr(&value.attrs, "rils_struct") {
                 return Err(Error::new_spanned(
                     value,
@@ -330,10 +437,17 @@ fn expand_with_layouts(
     for item in emitted_items.iter_mut() {
         match item {
             Item::Struct(value) => {
+                if let Some(mapping) = structure::mapped_primitive::mapping(value)? {
+                    shadow_functions
+                        .extend(structure::mapped_primitive::conversions(value, &mapping));
+                }
                 structure::storage::parameter(value)?;
                 structure::storage::strip_markers(&mut value.generics);
                 value.attrs.retain(|attr| {
-                    !attr.path().is_ident("rils_struct") && !attr.path().is_ident("rils_impl")
+                    !attr.path().is_ident("rils_struct")
+                        && !attr.path().is_ident("rils_impl")
+                        && !attr.path().is_ident("rils_native")
+                        && !attr.path().is_ident("rils_primitive")
                 });
             }
             Item::Enum(value) => value.attrs.retain(|attr| {
@@ -475,6 +589,65 @@ mod tests {
             .to_string();
         assert!(generated.contains("NATIVE_LAYOUT_VEC"));
         assert!(!generated.contains("NATIVE_LAYOUT_ITER"));
+    }
+
+    #[test]
+    fn opaque_markers_generate_layout_and_element_registrations_and_are_stripped() {
+        let fixture =
+            syn::parse_file(include_str!("../../tests/fixtures/opaque_storage.rs")).unwrap();
+        let module = fixture
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                Item::Mod(module) => Some(module),
+                _ => None,
+            })
+            .unwrap();
+        let generated =
+            expand_with_layouts(syn::parse_quote!(core::fixture), module, true).unwrap();
+        let emitted: syn::File = syn::parse2(generated).unwrap();
+        let constants = emitted
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Const(item) => Some(item.ident.to_string()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        for name in ["ENVELOPE", "SHAREDPAIR", "TICKET"] {
+            assert!(constants.contains(&format!("NATIVE_LAYOUT_{name}")));
+            assert!(constants.contains(&format!("NATIVE_ELEMENT_{name}")));
+        }
+        let native = emitted
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Mod(module) if module.ident == "native" => Some(module),
+                _ => None,
+            })
+            .unwrap();
+        for item in &native.content.as_ref().unwrap().1 {
+            if let Item::Struct(item) = item {
+                assert!(!has_attr(&item.attrs, "rils_native"));
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_marker_is_rejected_on_non_struct_exports() {
+        let module: ItemMod = syn::parse_quote! {
+            mod native {
+                #[rils_enum]
+                #[rils_native(opaque, crate::Choice)]
+                pub enum Choice { Empty }
+            }
+        };
+        assert!(
+            expand(syn::parse_quote!(core::fixture), module)
+                .unwrap_err()
+                .to_string()
+                .contains("only on a #[rils_struct]")
+        );
     }
 
     #[test]

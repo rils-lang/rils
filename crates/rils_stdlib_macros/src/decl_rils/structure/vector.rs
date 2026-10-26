@@ -8,6 +8,11 @@ mod schema;
 mod signature;
 
 pub(super) fn tokens(definition: &Definition) -> Option<proc_macro2::TokenStream> {
+    match storage::kind(&definition.item) {
+        Ok(Some(storage::Kind::Sequence)) => {}
+        Ok(_) => return None,
+        Err(error) => return Some(error.into_compile_error()),
+    }
     let backend = match storage::parameter(&definition.item) {
         Ok(backend) => backend,
         Err(error) => return Some(error.into_compile_error()),

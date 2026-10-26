@@ -55,6 +55,7 @@ pub const NATIVE_FORMAT_UNIT: rils_native::FormatRegistration =
 mod boxed {
     /// An owned heap indirection for recursive data structures.
     #[rils_struct]
+    #[rils_native(opaque, rils_stdlib::stdlib::basic::Box)]
     pub struct Box<T>(std::boxed::Box<T>);
 
     impl<T> Box<T> {
@@ -110,7 +111,3 @@ pub const NATIVE_LAYOUT_FORMAT_ERROR: rils_native::LayoutRegistration =
                 .then(|| Ok(rils_value::DynamicLayout::of::<FormatError>(ty.clone())))
         },
     };
-
-pub fn is_native_box(ty: &rils_syntax::Type) -> bool {
-    box_layout::matches(ty)
-}

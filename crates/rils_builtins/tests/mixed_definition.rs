@@ -73,6 +73,7 @@ mod tagged_metadata {
 
 mod generic_metadata {
     use super::*;
+    generic_definition!(decl_rils_metadata);
     generic_definition!(decl_rils_trait_impls);
 }
 
@@ -102,6 +103,13 @@ fn mixed_module_metadata_tracks_each_export_and_explicit_impl() {
     );
     assert_eq!(sample_metadata::TRAIT_IMPLS.len(), 1);
     assert_eq!(sample_metadata::TRAIT_IMPLS[0].trait_name, "Tagged");
+    assert_eq!(sample.trait_impls, sample_metadata::TRAIT_IMPLS);
+    assert!(choice.trait_impls.is_empty());
+    assert!(tagged.trait_impls.is_empty());
+    assert_eq!(
+        generic_metadata::DECLARATION.trait_impls,
+        generic_metadata::TRAIT_IMPLS,
+    );
     assert_eq!(
         generic_metadata::TRAIT_IMPLS[0].requirements,
         &[("T", "Tagged")]

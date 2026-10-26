@@ -1,13 +1,8 @@
 //! Collect native registrations declared beside standard-library types.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Error, Item, LitStr, parse::Parser, parse_macro_input};
+use syn::{Item, LitStr, parse::Parser, parse_macro_input};
 
 pub(crate) fn expand(input: TokenStream) -> TokenStream {
     let folder = parse_macro_input!(input as LitStr);
@@ -18,46 +13,18 @@ pub(crate) fn expand(input: TokenStream) -> TokenStream {
 }
 
 fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
-    let manifest = std::env::var("CARGO_MANIFEST_DIR")
-        .map_err(|_| Error::new_spanned(folder, "CARGO_MANIFEST_DIR is unavailable"))?;
-    let root = PathBuf::from(manifest).join(folder.value());
-    if !root.is_dir() {
-        return Err(Error::new_spanned(
-            folder,
-            "native registry source folder does not exist",
-        ));
-    }
-    let mut files = Vec::new();
-    visit(&root, &root, &mut files).map_err(|error| Error::new_spanned(folder, error))?;
-    files.sort();
-
     let mut layouts = Vec::new();
     let mut elements = Vec::new();
     let mut keys = Vec::new();
     let mut formats = Vec::new();
     let mut equalities = Vec::new();
     let mut dependencies = Vec::new();
-    for relative in files {
-        let absolute = root.join(&relative);
-        let source =
-            fs::read_to_string(&absolute).map_err(|error| Error::new_spanned(folder, error))?;
-        let parsed = syn::parse_file(&source)?;
-        let mut segments = relative
-            .components()
-            .map(|segment| segment.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        let file = segments.pop().expect("visited source has a filename");
-        let stem = file.strip_suffix(".rs").expect("visited Rust source");
-        if stem != "mod" {
-            segments.push(stem.to_owned());
-        }
-        let path = segments.iter().map(|segment| format_ident!("{segment}"));
-        let module = if segments.is_empty() {
-            quote!(crate::stdlib)
-        } else {
-            quote!(crate::stdlib::#(#path)::*)
-        };
-        for item in parsed.items {
+    let mut call_definitions = Vec::new();
+    for source in crate::registry_sources::collect(folder)? {
+        call_definitions.push(crate::registry_sources::definition_tokens(&source.syntax)?);
+        let module = source.module;
+        dependencies.push(source.dependency);
+        for item in source.syntax.items {
             match item {
                 Item::Const(item) if matches!(item.vis, syn::Visibility::Public(_)) => {
                     let name = item.ident.to_string();
@@ -147,22 +114,28 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             structure.ident.to_string().to_uppercase()
                         );
                         layouts.push(quote!(#module::#ident));
+                        if crate::decl_rils::structure::has_opaque_mapping(&structure)? {
+                            let ident = format_ident!(
+                                "NATIVE_ELEMENT_{}",
+                                structure.ident.to_string().to_uppercase()
+                            );
+                            elements.push(quote!(#module::#ident));
+                        }
                     }
                 }
                 _ => {}
             }
         }
-        let tracked = format!(
-            "{}/{}",
-            folder.value().replace('\\', "/"),
-            relative.to_string_lossy().replace('\\', "/")
-        );
-        dependencies.push(quote!(
-            const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #tracked));
-        ));
     }
     Ok(quote! {
         #(#dependencies)*
+        #[macro_export]
+        // These are source tokens for declaration consumers, including Rust-only
+        // helpers; they are never evaluated in the invoking crate as Rust code.
+        #[allow(clippy::crate_in_macro_def)]
+        macro_rules! stdlib_definitions {
+            ($emit:ident) => { $emit! { #(#call_definitions)* } };
+        }
         static LAYOUTS: &[rils_native::LayoutRegistration] = &[#(#layouts),*];
         static ELEMENTS: &[rils_native::ElementRegistration] = &[#(#elements),*];
         static KEYS: &[rils_native::KeyRegistration] = &[#(#keys),*];
@@ -175,21 +148,4 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
             &REGISTRY
         }
     })
-}
-
-fn visit(root: &Path, folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(folder).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        if path.is_dir() {
-            visit(root, &path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(
-                path.strip_prefix(root)
-                    .map_err(|error| error.to_string())?
-                    .to_owned(),
-            );
-        }
-    }
-    Ok(())
 }

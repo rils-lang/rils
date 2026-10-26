@@ -70,16 +70,28 @@ fn collection_layouts_are_registered_from_stdlib_definitions() {
 }
 
 #[test]
-fn boxed_layout_is_registered_from_its_definition() {
-    let ty = Type::Named {
-        name: "Box".into(),
-        arguments: vec![Type::I32],
-    };
-    let layout = native::registry()
-        .layout(&ty, &mut |_| {
-            panic!("Box layout must not resolve its payload eagerly")
-        })
-        .expect("Box layout is registered")
-        .expect("Box layout is valid");
-    assert_eq!(layout.rils_type(), &ty);
+fn opaque_layouts_are_registered_without_resolving_recursive_children() {
+    for name in ["Box", "Rc", "Weak", "Cell", "RefCell"] {
+        let ty = Type::Named {
+            name: name.into(),
+            arguments: vec![Type::named("RecursiveNode")],
+        };
+        let layout = native::registry()
+            .layout(&ty, &mut |_| {
+                panic!("{name} layout must not resolve its payload eagerly")
+            })
+            .unwrap_or_else(|| panic!("{name} layout is registered"))
+            .unwrap();
+        assert_eq!(layout.rils_type(), &ty);
+        match name {
+            "Box" => {
+                assert!(layout.is_rust_type::<rils_stdlib::stdlib::basic::Box<DynamicValue>>())
+            }
+            "Rc" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::rc::Rc<DynamicValue>>()),
+            "Weak" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::rc::Weak<DynamicValue>>()),
+            "Cell" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::cell::Cell<DynamicValue, rils_value::DynamicSlot>>()),
+            "RefCell" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::cell::RefCell<DynamicValue, rils_value::DynamicSlot>>()),
+            _ => unreachable!(),
+        }
+    }
 }

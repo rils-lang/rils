@@ -130,3 +130,135 @@ fn referenced_non_copy_field_replacement_drops_each_owner_once() {
     drop(moved);
     assert_eq!(drops.get(), 2);
 }
+
+#[test]
+fn sequence_item_root_replacement_preserves_its_own_place_ledger() {
+    let number = DynamicLayout::copy_of::<i32>(Type::I32);
+    let child = DynamicValue::from_rust(number.clone(), 1i32).unwrap();
+    let first = child.reference_path(&[]).unwrap();
+    let second = child.reference_path(&[]).unwrap();
+    let layout = DynamicLayout::sequence(Type::named("Items"), number.clone());
+    let mut value = DynamicValue::sequence(layout, vec![child]).unwrap();
+    assert_eq!(value.has_active_references(), Ok(true));
+    assert!(
+        value
+            .replace_path_owned(
+                &[Step::Index(0)],
+                DynamicValue::from_rust(number.clone(), 2i32).unwrap(),
+            )
+            .is_err()
+    );
+    let previous = value
+        .replace_path_reference(
+            &[Step::Index(0)],
+            DynamicValue::from_rust(number.clone(), 3i32).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(previous.has_active_references(), Ok(false));
+    assert_eq!(value.has_active_references(), Ok(true));
+    drop(first);
+    assert_eq!(value.has_active_references(), Ok(true));
+    drop(second);
+    assert_eq!(value.has_active_references(), Ok(false));
+    value
+        .replace_path_owned(
+            &[Step::Index(0)],
+            DynamicValue::from_rust(number, 4i32).unwrap(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn recursive_reference_checks_skip_moved_fields_and_inactive_sum_payloads() {
+    let item = DynamicLayout::copy_of::<i32>(Type::I32);
+    let sequence = DynamicLayout::sequence(Type::named("Items"), item.clone());
+    let optional = DynamicLayout::option(sequence.clone()).unwrap();
+    let record = DynamicLayout::record(
+        Type::named("Holder"),
+        vec![
+            ("items".into(), sequence.clone()),
+            ("empty".into(), optional.clone()),
+        ],
+    )
+    .unwrap();
+    let mut value = DynamicValue::record(
+        record,
+        vec![
+            DynamicValue::sequence(sequence, vec![DynamicValue::from_rust(item, 1i32).unwrap()])
+                .unwrap(),
+            DynamicValue::none(optional).unwrap(),
+        ],
+    )
+    .unwrap();
+    let moved = value.take_field(0).unwrap();
+    let lease = moved.sequence_borrows().unwrap().reference(0).unwrap();
+    assert_eq!(value.has_active_references(), Ok(false));
+    assert_eq!(moved.has_active_references(), Ok(true));
+    drop(lease);
+    assert_eq!(moved.has_active_references(), Ok(false));
+    value.replace_path_owned(&[Step::Field(0)], moved).unwrap();
+    assert_eq!(value.has_active_references(), Ok(false));
+}
+
+#[test]
+fn opaque_child_leases_block_source_replacement_without_excluding_same_place_references() {
+    let number = DynamicLayout::copy_of::<i32>(Type::I32);
+    let mut value = DynamicValue::from_rust(number.clone(), 1i32).unwrap();
+    let first = value.reference_path(&[]).unwrap();
+    let second = value.reference_path(&[]).unwrap();
+    let child = value.reference_descendant(&[]).unwrap();
+    assert!(
+        value
+            .replace_path_reference(&[], DynamicValue::from_rust(number.clone(), 2i32).unwrap())
+            .is_err()
+    );
+    assert_eq!(value.with::<i32, _>(|value| *value), Ok(1));
+    drop(first);
+    assert!(
+        value
+            .replace_path_reference(&[], DynamicValue::from_rust(number.clone(), 2i32).unwrap())
+            .is_err()
+    );
+    drop(child);
+    value
+        .replace_path_reference(&[], DynamicValue::from_rust(number.clone(), 3i32).unwrap())
+        .unwrap();
+    assert!(value.has_path_references());
+    assert!(
+        value
+            .replace_path_owned(&[], DynamicValue::from_rust(number.clone(), 4i32).unwrap())
+            .is_err()
+    );
+    drop(second);
+    value
+        .replace_path_owned(&[], DynamicValue::from_rust(number, 4i32).unwrap())
+        .unwrap();
+    assert!(!value.has_path_references());
+}
+
+#[test]
+fn opaque_child_leases_keep_the_traversed_sequence_stable() {
+    let (mut value, number) = nested();
+    let path = [Step::Field(0), Step::Some, Step::Index(0), Step::Field(0)];
+    let child = value.reference_descendant(&path).unwrap();
+    let sequence = value
+        .view_path(&[Step::Field(0), Step::Some])
+        .unwrap()
+        .sequence_borrows()
+        .unwrap();
+    assert!(sequence.has_active());
+    assert!(
+        value
+            .replace_path_reference(
+                &path,
+                DynamicValue::from_rust(number.clone(), 2i32).unwrap()
+            )
+            .is_err()
+    );
+    drop(child);
+    assert!(!sequence.has_active());
+    value
+        .replace_path_reference(&path, DynamicValue::from_rust(number, 2i32).unwrap())
+        .unwrap();
+}

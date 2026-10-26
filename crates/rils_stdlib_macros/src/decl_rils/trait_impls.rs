@@ -12,6 +12,43 @@ pub(super) struct ConditionalImpl {
     pub requirements: Vec<(String, String)>,
 }
 
+pub(super) fn tokens(
+    type_name: &str,
+    traits: &[Path],
+    conditional: &[ConditionalImpl],
+) -> proc_macro2::TokenStream {
+    let entries = entries(type_name, traits, conditional);
+    quote!(&[#(#entries),*])
+}
+
+pub(super) fn entries(
+    type_name: &str,
+    traits: &[Path],
+    conditional: &[ConditionalImpl],
+) -> Vec<proc_macro2::TokenStream> {
+    let direct = traits.iter().map(|path| {
+        let trait_name = path.segments[0].ident.to_string();
+        quote!(crate::BuiltinTraitImpl {
+            type_name: #type_name,
+            trait_name: #trait_name,
+            requirements: &[],
+        })
+    });
+    let conditional = conditional.iter().map(|implementation| {
+        let trait_name = &implementation.trait_name;
+        let requirements = implementation
+            .requirements
+            .iter()
+            .map(|(parameter, bound)| quote!((#parameter, #bound)));
+        quote!(crate::BuiltinTraitImpl {
+            type_name: #type_name,
+            trait_name: #trait_name,
+            requirements: &[#(#requirements),*],
+        })
+    });
+    direct.chain(conditional).collect()
+}
+
 pub(super) fn parse_impl(
     item: &ItemImpl,
     target_name: &Ident,

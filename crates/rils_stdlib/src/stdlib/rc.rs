@@ -10,10 +10,12 @@ mod native {
 
     /// A single-threaded reference-counted owning handle.
     #[rils_struct]
+    #[rils_native(opaque, rils_stdlib::stdlib::rc::Rc)]
     pub struct Rc<T>(std::rc::Rc<T>);
 
     #[rils_impl]
     impl<T> Clone for Rc<T> {
+        /// Creates another strong handle to the same allocation without cloning its value.
         fn clone(&self) -> Self {
             Self(std::rc::Rc::clone(&self.0))
         }
@@ -67,7 +69,16 @@ mod native {
 
     /// A non-owning reference to an [`Rc<T>`] allocation.
     #[rils_struct]
+    #[rils_native(opaque, rils_stdlib::stdlib::rc::Weak)]
     pub struct Weak<T>(std::rc::Weak<T>);
+
+    #[rils_impl]
+    impl<T> Clone for Weak<T> {
+        /// Creates another weak handle without keeping the shared value alive.
+        fn clone(&self) -> Self {
+            Self(std::rc::Weak::clone(&self.0))
+        }
+    }
 
     impl<T> std::ops::Deref for Weak<T> {
         type Target = std::rc::Weak<T>;
@@ -120,80 +131,3 @@ mod native {
 }
 
 pub use native::{Rc, Weak};
-
-#[doc(hidden)]
-pub mod native_storage;
-
-/// Type-erased storage for a concrete Rils `Rc<T>` instantiation.
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct ErasedRc(pub std::rc::Rc<rils_value::DynamicValue>);
-
-/// Type-erased storage for a concrete Rils `Weak<T>` instantiation.
-#[doc(hidden)]
-#[derive(Clone)]
-pub struct ErasedWeak(pub std::rc::Weak<rils_value::DynamicValue>);
-
-fn rc_matches(ty: &rils_syntax::Type) -> bool {
-    matches!(ty, rils_syntax::Type::Named { name, arguments } if name == "Rc" && arguments.len() == 1)
-}
-
-fn weak_matches(ty: &rils_syntax::Type) -> bool {
-    matches!(ty, rils_syntax::Type::Named { name, arguments } if name == "Weak" && arguments.len() == 1)
-}
-
-fn rc_layout(
-    ty: &rils_syntax::Type,
-    resolve: &mut rils_native::LayoutResolver<'_>,
-) -> std::option::Option<Result<std::rc::Rc<rils_value::DynamicLayout>, std::string::String>> {
-    let rils_syntax::Type::Named { arguments, .. } = ty else {
-        return std::option::Option::None;
-    };
-    rc_matches(ty).then(|| {
-        resolve(&arguments[0]).map(|_| rils_value::DynamicLayout::of::<ErasedRc>(ty.clone()))
-    })
-}
-
-fn weak_layout(
-    ty: &rils_syntax::Type,
-    resolve: &mut rils_native::LayoutResolver<'_>,
-) -> std::option::Option<Result<std::rc::Rc<rils_value::DynamicLayout>, std::string::String>> {
-    let rils_syntax::Type::Named { arguments, .. } = ty else {
-        return std::option::Option::None;
-    };
-    weak_matches(ty).then(|| {
-        resolve(&arguments[0]).map(|_| rils_value::DynamicLayout::of::<ErasedWeak>(ty.clone()))
-    })
-}
-
-fn clone_rc(view: rils_value::DynamicValueRef<'_>) -> Result<rils_value::DynamicValue, String> {
-    rils_value::DynamicValue::from_rust(
-        view.layout()?,
-        view.with_rust::<ErasedRc, _>(Clone::clone)?,
-    )
-}
-
-fn clone_weak(view: rils_value::DynamicValueRef<'_>) -> Result<rils_value::DynamicValue, String> {
-    rils_value::DynamicValue::from_rust(
-        view.layout()?,
-        view.with_rust::<ErasedWeak, _>(Clone::clone)?,
-    )
-}
-
-pub const NATIVE_LAYOUT_RC: rils_native::LayoutRegistration = rils_native::LayoutRegistration {
-    matches: rc_matches,
-    layout: rc_layout,
-};
-pub const NATIVE_LAYOUT_WEAK: rils_native::LayoutRegistration = rils_native::LayoutRegistration {
-    matches: weak_matches,
-    layout: weak_layout,
-};
-pub const NATIVE_ELEMENT_RC: rils_native::ElementRegistration = rils_native::ElementRegistration {
-    matches: rc_matches,
-    clone_borrowed: clone_rc,
-};
-pub const NATIVE_ELEMENT_WEAK: rils_native::ElementRegistration =
-    rils_native::ElementRegistration {
-        matches: weak_matches,
-        clone_borrowed: clone_weak,
-    };

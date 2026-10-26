@@ -35,9 +35,16 @@ impl Parse for Spec {
 }
 
 struct StorageParameter {
+    kind: Kind,
     backend: Ident,
     receiver: Path,
     element: Type,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::decl_rils) enum Kind {
+    Sequence,
+    Slot,
 }
 
 fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
@@ -54,12 +61,16 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                 ));
             }
             let spec: Spec = attr.parse_args()?;
-            if spec.kind != "sequence" {
-                return Err(Error::new_spanned(
-                    attr,
-                    "expected sequence storage protocol",
-                ));
-            }
+            let kind = match spec.kind.to_string().as_str() {
+                "sequence" => Kind::Sequence,
+                "slot" => Kind::Slot,
+                _ => {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "expected sequence or slot storage protocol",
+                    ));
+                }
+            };
             if parameter.default.is_none() {
                 return Err(Error::new_spanned(
                     parameter,
@@ -77,7 +88,7 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
             {
                 return Err(Error::new_spanned(
                     &item.generics,
-                    "sequence storage requires Rils type parameters followed by one backend parameter",
+                    "storage requires Rils type parameters followed by one backend parameter",
                 ));
             }
             let parameters = item
@@ -86,6 +97,12 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                 .filter(|entry| entry.ident != parameter.ident)
                 .map(|entry| entry.ident.clone())
                 .collect::<Vec<_>>();
+            if kind == Kind::Slot && (parameters.len() != 1 || spec.element.is_none()) {
+                return Err(Error::new_spanned(
+                    attr,
+                    "slot storage requires one explicit language parameter: slot(T)",
+                ));
+            }
             let element = match spec.element {
                 Some(element) => element,
                 None if parameters.len() == 1 => {
@@ -99,8 +116,40 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                     ));
                 }
             };
-            validate_element(&element, &parameters)?;
+            if kind == Kind::Slot {
+                if !matches!(&element, Type::Path(path) if path.qself.is_none() && path.path.is_ident(&parameters[0]))
+                {
+                    return Err(Error::new_spanned(
+                        element,
+                        "slot element must be its single declared language parameter",
+                    ));
+                }
+                if item
+                    .fields
+                    .iter()
+                    .any(|field| matches!(field.vis, syn::Visibility::Public(_)))
+                {
+                    return Err(Error::new_spanned(
+                        item,
+                        "slot storage cannot expose public fields",
+                    ));
+                }
+                if spec
+                    .receiver
+                    .segments
+                    .iter()
+                    .any(|segment| !matches!(segment.arguments, PathArguments::None))
+                {
+                    return Err(Error::new_spanned(
+                        spec.receiver,
+                        "slot wrapper path must omit generic arguments",
+                    ));
+                }
+            } else {
+                validate_element(&element, &parameters)?;
+            }
             result = Some(StorageParameter {
+                kind,
                 backend: parameter.ident.clone(),
                 receiver: spec.receiver,
                 element,
@@ -134,6 +183,10 @@ fn validate_element(element: &Type, parameters: &[Ident]) -> syn::Result<()> {
 
 pub(in crate::decl_rils) fn parameter(item: &ItemStruct) -> syn::Result<Option<(Ident, Path)>> {
     Ok(specification(item)?.map(|spec| (spec.backend, spec.receiver)))
+}
+
+pub(in crate::decl_rils) fn kind(item: &ItemStruct) -> syn::Result<Option<Kind>> {
+    Ok(specification(item)?.map(|spec| spec.kind))
 }
 
 pub(in crate::decl_rils) fn element_type(item: &ItemStruct) -> syn::Result<Type> {

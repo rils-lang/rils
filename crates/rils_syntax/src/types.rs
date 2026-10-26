@@ -214,9 +214,35 @@ pub trait RuntimeValue: Sized {
 }
 
 impl Type {
+    /// Canonical representation of a resolved built-in name and its type arguments.
+    /// Callers must resolve source declarations and aliases before using this mapping.
+    pub fn from_builtin_name(name: &str, arguments: &[Type]) -> Option<Self> {
+        match (name, arguments) {
+            ("Option", [item]) => Some(Self::Option(Box::new(item.clone()))),
+            ("Result", [ok, error]) => {
+                Some(Self::Result(Box::new(ok.clone()), Box::new(error.clone())))
+            }
+            (_, []) => Self::from_primitive_name(name),
+            _ => None,
+        }
+    }
+
     pub const I32: Self = Self::Integer(IntegerType::I32);
     pub const F64: Self = Self::Float(FloatType::F64);
     pub const USIZE: Self = Self::Integer(IntegerType::Usize);
+
+    /// The concrete type denoted by a primitive type name in source code.
+    pub fn from_primitive_name(name: &str) -> Option<Self> {
+        match name {
+            "()" => Some(Self::Unit),
+            "bool" => Some(Self::Bool),
+            "char" => Some(Self::Char),
+            "string" => Some(Self::String),
+            name => IntegerType::from_name(name)
+                .map(Self::Integer)
+                .or_else(|| FloatType::from_name(name).map(Self::Float)),
+        }
+    }
 
     pub const fn is_integer(&self) -> bool {
         matches!(

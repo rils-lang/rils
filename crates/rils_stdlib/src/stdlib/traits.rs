@@ -2,6 +2,8 @@
 
 use rils_stdlib_macros::decl_rils;
 
+mod derive;
+
 /// Marker for host-defined flag enums. The Rils implementation is registered
 /// by the host, so this Rust trait has no blanket implementation.
 pub trait BitFlagsMarker {}
@@ -310,16 +312,7 @@ pub(crate) mod clone_native {
             }
             _ => unreachable!("derive attributes occur on types"),
         };
-        let names = generic_parameters
-            .iter()
-            .map(|parameter| parameter.name.as_str())
-            .collect::<Vec<_>>();
-        let impl_generics = if names.is_empty() {
-            String::new()
-        } else {
-            format!("<{}>", names.join(", "))
-        };
-        let type_arguments = impl_generics.clone();
+        let (impl_generics, type_arguments) = super::derive::generics(generic_parameters, "Clone");
         Ok(Some(rils_quote! {
             impl #impl_generics Clone for #name #type_arguments {
                 fn clone(&self) -> Self {
@@ -375,28 +368,23 @@ pub(crate) mod copy_native {
     /// Generates the marker implementation; field eligibility is checked by Rils.
     #[rils_derive(Copy)]
     fn derive_copy(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
-        let (name, generic_parameters, span) = match statement {
+        let (name, generic_parameters) = match statement {
             Stmt::Struct {
                 name,
                 generic_parameters,
-                span,
                 ..
             }
             | Stmt::Enum {
                 name,
                 generic_parameters,
-                span,
                 ..
-            } => (name, generic_parameters, span),
+            } => (name, generic_parameters),
             _ => unreachable!("derive attributes occur on types"),
         };
-        if !generic_parameters.is_empty() {
-            return Err(ParseError {
-                message: "deriving Copy for generic types requires conditional trait impls".into(),
-                span: *span,
-            });
-        }
-        Ok(Some(rils_quote! { impl Copy for #name {} }))
+        let (impl_generics, type_arguments) = super::derive::generics(generic_parameters, "Copy");
+        Ok(Some(
+            rils_quote! { impl #impl_generics Copy for #name #type_arguments {} },
+        ))
     }
 }
 

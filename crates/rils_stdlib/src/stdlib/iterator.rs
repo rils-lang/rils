@@ -94,7 +94,7 @@ mod native {
             values
         }
         /// Returns an iterator over at most the first n remaining items.
-        fn take(self, count: usize) -> Iterator<<Self as Iterator>::Item> {
+        fn take(self, count: usize) -> Iter<<Self as Iterator>::Item> {
             let mut iterator = self;
             let mut values = Vec::new();
             let mut remaining = count;
@@ -109,7 +109,7 @@ mod native {
             values.into_iter()
         }
         /// Returns an iterator after discarding the first n remaining items.
-        fn skip(self, count: usize) -> Iterator<<Self as Iterator>::Item> {
+        fn skip(self, count: usize) -> Iter<<Self as Iterator>::Item> {
             let mut iterator = self;
             let mut skipped = 0usize;
             let mut values = Vec::new();
@@ -126,7 +126,7 @@ mod native {
             values.into_iter()
         }
         /// Reverses the remaining items of this double-ended built-in iterator.
-        fn rev(self) -> Iterator<<Self as Iterator>::Item> {
+        fn rev(self) -> Iter<<Self as Iterator>::Item> {
             let mut values = self.collect_vec();
             let mut reversed = Vec::new();
             loop {
@@ -139,7 +139,7 @@ mod native {
             reversed.into_iter()
         }
         /// Transforms every remaining item with the supplied function.
-        fn map<U>(self, transform: fn(<Self as Iterator>::Item) -> U) -> Iterator<U> {
+        fn map<U>(self, transform: fn(<Self as Iterator>::Item) -> U) -> Iter<U> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
@@ -155,7 +155,7 @@ mod native {
         fn filter(
             self,
             predicate: fn(&<Self as Iterator>::Item) -> bool,
-        ) -> Iterator<<Self as Iterator>::Item> {
+        ) -> Iter<<Self as Iterator>::Item> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
@@ -171,10 +171,7 @@ mod native {
             values.into_iter()
         }
         /// Transforms and keeps items for which the function returns Some.
-        fn filter_map<U>(
-            self,
-            transform: fn(<Self as Iterator>::Item) -> Option<U>,
-        ) -> Iterator<U> {
+        fn filter_map<U>(self, transform: fn(<Self as Iterator>::Item) -> Option<U>) -> Iter<U> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
@@ -272,7 +269,7 @@ mod native {
             }
         }
         /// Yields each remaining item together with its zero-based index.
-        fn enumerate(self) -> Iterator<(usize, <Self as Iterator>::Item)> {
+        fn enumerate(self) -> Iter<(usize, <Self as Iterator>::Item)> {
             let mut iterator = self;
             let mut values = Vec::new();
             let mut index = 0usize;

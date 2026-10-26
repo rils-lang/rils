@@ -34,8 +34,6 @@ pub mod core {
         pub use None;
         pub use is_some;
         pub use is_none;
-        pub use unwrap;
-        pub use unwrap_or;
     }
 
     pub mod result {
@@ -44,8 +42,6 @@ pub mod core {
         pub use Err;
         pub use is_ok;
         pub use is_err;
-        pub use unwrap;
-        pub use unwrap_or;
     }
 
     pub mod iter {

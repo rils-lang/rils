@@ -28,7 +28,9 @@ mod native {
             Self::with_storage(S::new())
         }
     }
+    #[rils_impl]
     impl<K, V, S: rils_stdlib::storage::SequenceNew> Default for HashMap<K, V, S> {
+        /// Creates an empty collection without constructing any entries.
         fn default() -> Self {
             Self::new()
         }

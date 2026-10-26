@@ -6,7 +6,20 @@ use rils_stdlib_macros::decl_rils;
 mod native {
     /// A single-threaded interior-mutable value cell.
     #[rils_struct]
-    pub struct Cell<T>(std::cell::Cell<T>);
+    pub struct Cell<T, #[rils_storage(slot(T), rils_stdlib::stdlib::cell::Cell)] S = std::cell::Cell<T>>(
+        S,
+        std::marker::PhantomData<T>,
+    );
+
+    impl<T, S> Cell<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+
+        pub fn into_storage(self) -> S {
+            self.0
+        }
+    }
 
     impl<T> std::ops::Deref for Cell<T> {
         type Target = std::cell::Cell<T>;
@@ -22,38 +35,56 @@ mod native {
         }
     }
 
-    impl<T> Cell<T> {
+    impl<T, S: rils_stdlib::storage::SlotNew<T>> Cell<T, S> {
         /// Creates a cell containing a value.
         #[export_rils]
-        pub fn new(value: T) -> Self {
-            Self(std::cell::Cell::new(value))
+        #[rils_return(Self)]
+        pub fn new(value: T) -> S::NewOutput<Self> {
+            S::new(value, Self::with_storage)
         }
+    }
 
+    impl<T, S: rils_stdlib::storage::SlotCopy<T>> Cell<T, S> {
         /// Copies the current value.
         #[export_rils]
-        pub fn get(&self) -> T
-        where
-            T: Copy,
-        {
-            self.0.get()
+        #[rils_return(T)]
+        pub fn get(&self) -> S::CopyOutput {
+            self.0.copy()
         }
+    }
 
+    impl<T, S: rils_stdlib::storage::SlotReplace<T>> Cell<T, S> {
         /// Replaces the current value.
         #[export_rils]
-        pub fn set(&self, value: T) {
-            self.0.set(value);
+        #[rils_return(())]
+        pub fn set(&self, value: T) -> S::ReplaceOutput<()> {
+            self.0.replace(value, drop)
         }
 
         /// Replaces and returns the previous value.
         #[export_rils]
-        pub fn replace(&self, value: T) -> T {
-            self.0.replace(value)
+        #[rils_return(T)]
+        pub fn replace(&self, value: T) -> S::ReplaceOutput<T> {
+            self.0.replace(value, std::convert::identity)
         }
     }
 
     /// A dynamically borrow-checked interior-mutable value.
     #[rils_struct]
-    pub struct RefCell<T>(std::cell::RefCell<T>);
+    pub struct RefCell<
+        T,
+        #[rils_storage(slot(T), rils_stdlib::stdlib::cell::RefCell)] S = std::cell::RefCell<T>,
+    >(S, std::marker::PhantomData<T>);
+
+    impl<T, S> RefCell<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+
+        pub fn into_storage(self) -> S {
+            self.0
+        }
+    }
 
     impl<T> std::ops::Deref for RefCell<T> {
         type Target = std::cell::RefCell<T>;
@@ -69,33 +100,41 @@ mod native {
         }
     }
 
-    impl<T> RefCell<T> {
+    impl<T, S: rils_stdlib::storage::SlotNew<T>> RefCell<T, S> {
         /// Creates a dynamically checked cell.
         #[export_rils]
-        pub fn new(value: T) -> Self {
-            Self(std::cell::RefCell::new(value))
+        #[rils_return(Self)]
+        pub fn new(value: T) -> S::NewOutput<Self> {
+            S::new(value, Self::with_storage)
         }
+    }
 
+    impl<T, S: rils_stdlib::storage::SlotBorrow<T>> RefCell<T, S> {
         /// Borrows the contained value for reading.
         #[export_rils]
         #[rils_return(&T)]
-        pub fn borrow(&self) -> std::cell::Ref<'_, T> {
+        pub fn borrow(&self) -> S::BorrowOutput<'_> {
             self.0.borrow()
         }
 
         /// Borrows the contained value for writing.
         #[export_rils]
         #[rils_return(&mut T)]
-        pub fn borrow_mut(&self) -> std::cell::RefMut<'_, T> {
+        pub fn borrow_mut(&self) -> S::BorrowMutOutput<'_> {
             self.0.borrow_mut()
         }
+    }
 
+    impl<T, S: rils_stdlib::storage::SlotReplace<T>> RefCell<T, S> {
         /// Replaces and returns the previous value.
         #[export_rils]
-        pub fn replace(&self, value: T) -> T {
-            self.0.replace(value)
+        #[rils_return(T)]
+        pub fn replace(&self, value: T) -> S::ReplaceOutput<T> {
+            self.0.replace(value, std::convert::identity)
         }
+    }
 
+    impl<T> RefCell<T> {
         pub fn get(&mut self) -> &mut T {
             self.0.get_mut()
         }
@@ -103,58 +142,3 @@ mod native {
 }
 
 pub use native::{Cell, RefCell};
-
-#[doc(hidden)]
-pub mod native_storage;
-
-#[doc(hidden)]
-pub struct ErasedCell(pub std::cell::RefCell<rils_value::DynamicValue>);
-
-#[doc(hidden)]
-pub struct ErasedRefCell {
-    pub value: rils_value::DynamicObject<()>,
-    pub references: std::cell::Cell<usize>,
-}
-
-fn cell_matches(ty: &rils_syntax::Type) -> bool {
-    matches!(ty, rils_syntax::Type::Named { name, arguments } if name == "Cell" && arguments.len() == 1)
-}
-
-fn cell_layout(
-    ty: &rils_syntax::Type,
-    resolve: &mut rils_native::LayoutResolver<'_>,
-) -> std::option::Option<Result<std::rc::Rc<rils_value::DynamicLayout>, std::string::String>> {
-    let rils_syntax::Type::Named { arguments, .. } = ty else {
-        return std::option::Option::None;
-    };
-    cell_matches(ty).then(|| {
-        resolve(&arguments[0]).map(|_| rils_value::DynamicLayout::of::<ErasedCell>(ty.clone()))
-    })
-}
-
-pub const NATIVE_LAYOUT_CELL: rils_native::LayoutRegistration = rils_native::LayoutRegistration {
-    matches: cell_matches,
-    layout: cell_layout,
-};
-
-fn ref_cell_matches(ty: &rils_syntax::Type) -> bool {
-    matches!(ty, rils_syntax::Type::Named { name, arguments } if name == "RefCell" && arguments.len() == 1)
-}
-
-fn ref_cell_layout(
-    ty: &rils_syntax::Type,
-    resolve: &mut rils_native::LayoutResolver<'_>,
-) -> std::option::Option<Result<std::rc::Rc<rils_value::DynamicLayout>, std::string::String>> {
-    let rils_syntax::Type::Named { arguments, .. } = ty else {
-        return std::option::Option::None;
-    };
-    ref_cell_matches(ty).then(|| {
-        resolve(&arguments[0]).map(|_| rils_value::DynamicLayout::of::<ErasedRefCell>(ty.clone()))
-    })
-}
-
-pub const NATIVE_LAYOUT_REFCELL: rils_native::LayoutRegistration =
-    rils_native::LayoutRegistration {
-        matches: ref_cell_matches,
-        layout: ref_cell_layout,
-    };

@@ -1,6 +1,142 @@
 # rils_stdlib_macros
 
-Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Legacy built-in ID and catalog generation remain in `rils_builtins_macros`.
+Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
+
+## Automatic native call aggregation
+
+`native_registry!` discovers exported declarations inside the stdlib package and exports
+the aggregate `stdlib_definitions!` callback. Execution invokes
+`rils_stdlib::stdlib_definitions!(native_call_registry)` to generate its entry points;
+it does not read dependency source files or assume sibling Cargo package directories.
+Declaration identity and impl selection are shared with `decl_rils`; the existing native
+bridge generators determine which borrowed,
+owned, typed-constructor and callback entry points are emitted. Supported declarations and
+free callback functions therefore require no additional runtime module or dispatch lists.
+Invalid signatures in a supported bridge remain compile errors. The execution catalogue
+tests verify that declared members and callback functions have callable entry points.
+
+This aggregates existing bridges; it does not add conversion capabilities. Formatter and
+native iterator advancement still use execution-context adapters in
+`runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`
+trait's own method and concrete `Iterator` impls, so an inherent method named `next` keeps
+its generated bridge.
+Range retains its existing adapter; its dynamic stepping backend remains deferred.
+Numeric families retain their existing intrinsic methods and constants, while marked
+Rust trait templates now export static Self factories through the existing typed
+constructor entry point. Each concrete primitive has its own member symbol and exact
+expected-type witness. The bridge calls the Rust method and uses NativeOutput; it does
+not select behavior by the method name or add a separate runtime registration protocol.
+Arguments may be Self or Copy scalars (integers, floats, bool and char).
+
+Enum declarations export marked zero-argument trait factories returning Self through the
+same typed constructor interface and the existing Option/Result conversion bridge.
+Source, metadata and calls retain trait identity, and calls use Rust UFCS. Generic item
+types come from the complete expected sum type; no item Default bound is introduced.
+Factories with language trait requirements or unsupported signatures are rejected.
+Receiver trait methods remain capability metadata until a language-aware bridge exists;
+in particular, this does not replace language Clone with the internal Value clone.
+
+## Automatic declaration metadata aggregation
+
+`rils_stdlib::stdlib_definitions!(native_metadata_registry)` consumes the same exported
+module stream as native call aggregation. The metadata consumer selects marked types,
+traits and free functions through the existing declaration exporters, and includes each
+numeric family's declared primitives. Unmarked Rust helpers are excluded. Adding an
+export needs no separate type list, function list or fixed declaration count.
+
+The consumer emits `DECLARATIONS` and the numeric-family modules named by their declaration
+paths (`integer` and `float`), including their intrinsic and constant metadata. Other
+per-type and per-function modules are implementation details; callers query
+`rils_builtins::native_definitions::DECLARATIONS` or `rils_builtins::builtin(path)`.
+The final `BUILTINS` table is a single static slice, preserving declaration identity
+between enumeration and lookup.
+
+## Explicit primitive mapping
+
+`#[rils_struct] #[rils_primitive(bool, rils_stdlib::stdlib::primitives::Bool)]`
+maps a concrete Rust tuple wrapper with one private `bool` field to the language
+primitive. `char` and `()` use the same protocol. Mappings belong to `core`, have no
+generic parameters and cannot also declare opaque storage. The macro generates
+`From` conversions in both directions, canonical primitive metadata, trait-owned
+symbols and NativeOutput conversion through the existing raw payload bridge.
+The wrapper does not become a new runtime storage layout.
+
+Exported methods currently must be non-generic associated functions returning Self,
+with Self or Copy primitive parameters. Trait calls use Rust UFCS; validation rejects
+receivers, borrowed parameters and return overrides. Constructors check exact result
+types and arity before invoking the body. bool, char and unit Default are real stdlib
+implementations using this bridge. Unsupported signatures fail during expansion.
+
+## Explicit opaque storage
+
+An indirect Rust wrapper can select its native representation explicitly:
+
+```rust,ignore
+#[rils_struct]
+#[rils_native(opaque, rils_stdlib::stdlib::basic::Box)]
+pub struct Box<T>(std::boxed::Box<T>);
+```
+
+The path names the public Rust wrapper without generic arguments. Generated storage uses
+that wrapper with `DynamicValue` for each language parameter, including multiple parameters.
+Zero-parameter wrappers are also supported. The macro generates `OpaqueNative`, layout and
+element registrations beside the declaration. Layout validates the complete language type
+without resolving indirect child layouts, so recursive types can be instantiated lazily.
+Public fields, constrained erased parameters, lifetime/const parameters and a simultaneous
+sequence marker are rejected. Rust-only impls may retain their own bounds.
+
+Native calls execute the original Rust methods. Conversion follows the signature: owning
+receivers move the mapped wrapper, shared zero-argument methods borrow it, and static methods
+returning `Self` use the typed constructor entry point. Inputs may be owned language parameters,
+`Self` or scalar values. Outputs may be a language parameter, scalar, `Self`, another mapped
+generic wrapper, or nested `Option` of those shapes. Generic bindings come from the declaration,
+receiver, inputs and expected result; even an empty Option retains its concrete result type.
+Method type parameters, mutable receivers, shared methods with extra arguments and unsupported
+conversion shapes produce diagnostics. No wrapper or method name selects behavior.
+
+Exported unconditional Rust `Clone` impls generate the borrowed clone hook; the dynamic child
+does not need Rust `Clone`. Owning output conversion preserves child declaration metadata.
+This mapping is used by Box/Rc/Weak. Cell/RefCell use the single-value storage protocol
+below; opaque mapping alone does not supply Copy constraints or reference projections.
+
+## Single-value storage and reference projections
+
+A wrapper declares one indirect language value with a hidden storage parameter:
+
+```rust,ignore
+#[rils_struct]
+pub struct Cell<
+    T,
+    #[rils_storage(slot(T), rils_stdlib::stdlib::cell::Cell)]
+    S = std::cell::Cell<T>,
+>(S, std::marker::PhantomData<T>);
+```
+
+`slot(T)` requires exactly one language parameter, a trailing backend with a Rust default,
+and a wrapper path without generic arguments. Public fields are rejected. Source and
+metadata omit the backend. Native layout stores `Wrapper<DynamicValue, DynamicSlot>`
+through the generated `OpaqueNative` implementation; it validates the complete outer type
+without resolving the indirect element layout, allowing recursive declarations.
+
+`SlotNew`, `SlotReplace`, `SlotCopy` and `SlotBorrow` let the original wrapper methods run
+with either their ordinary Rust backend or `DynamicSlot`. Associated output types preserve
+fallible native operations; `SlotBorrow` uses lifetime-indexed output types. Methods use
+`#[rils_return(...)]` to expose their language results. The generated bridge selects calls
+from signatures: `T -> Self`, `&self` with owned `T -> ()/T`, `&self -> T`, and
+`&self -> &T/&mut T`. It does not select behavior by wrapper or method name.
+
+Native Copy output checks the stored layout when called. Reference outputs carry a
+`DynamicProjection` token into the common execution reference boundary. Projection leases
+keep the source alive, block replacing a borrowed value, and preserve the language rule
+that multiple mutable references may name the same place. The bridge retains declaration
+metadata when an owned input replaces the stored value. These rules do not introduce
+additional frontend checks for Rust backend bounds.
+
+The dynamic `SlotReplace` output retains the previous value and the method's result
+mapping until the bridge publishes the successful mutation's declaration context.
+Only then does `finish()` run that mapping, including `set`'s disposal of the old value.
+User-defined destructors therefore observe the updated metadata. Rejected mutations
+do not publish declarations acquired from their inputs.
 
 ## Implementation-only sequence storage
 
@@ -52,7 +188,7 @@ Storage-backed exported trait impls can include the hidden backend parameter. Bo
 impl<T, S: SequenceIntoIter> IntoIterator for Vec<T, S> {
     #[rils_associated(T)]
     type Item = S::Item;
-    #[rils_associated(Iterator<T>)]
+    #[rils_associated(Iter<T>)]
     type IntoIter = S::IntoIter;
     fn into_iter(self) -> Self::IntoIter { self.0.into_iter() }
 }

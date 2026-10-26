@@ -7,8 +7,16 @@ pub use format::NativeFormat;
 
 #[decl_rils(core::float)]
 mod native {
-    #[rils_impl(Clone, Copy, Default)]
+    #[rils_impl(Clone, Copy)]
     primitive_float_family!(f32, f64);
+
+    #[rils_impl]
+    impl<TNum: Default> Default for Number<TNum> {
+        /// Returns positive zero with this floating-point type's precision.
+        fn default() -> Self {
+            Self(TNum::default())
+        }
+    }
 
     #[allow(non_snake_case)]
     impl<TNum> Number<TNum> {

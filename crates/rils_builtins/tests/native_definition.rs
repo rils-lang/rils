@@ -3,14 +3,33 @@ use rils_builtins::{
 };
 use rils_stdlib_macros::decl_rils_source;
 
+fn native(path: &str) -> &'static rils_builtins::BuiltinDeclaration {
+    native_definitions::DECLARATIONS
+        .iter()
+        .find(|declaration| declaration.path == path)
+        .expect("Rust definition is exported")
+}
+
+#[test]
+fn every_collected_native_declaration_is_published_once() {
+    for declaration in native_definitions::DECLARATIONS {
+        let matching = rils_builtins::BUILTINS
+            .iter()
+            .filter(|item| item.path == declaration.path)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "{}", declaration.path);
+        let published = matching[0];
+        assert_eq!(published.kind, declaration.kind);
+        assert_eq!(published.type_parameters, declaration.type_parameters);
+        assert_eq!(published.members.len(), declaration.members.len());
+    }
+}
+
 #[test]
 fn basic_metadata_types_come_from_rust_definitions() {
     for (name, definition) in [
-        ("Box", &native_definitions::boxed::DECLARATION),
-        (
-            "FormatError",
-            &native_definitions::format_error::DECLARATION,
-        ),
+        ("Box", native("Box")),
+        ("FormatError", native("FormatError")),
     ] {
         let published = builtin(name).expect("basic type is in the public catalog");
         assert_eq!(published.path, definition.path);
@@ -22,11 +41,8 @@ fn basic_metadata_types_come_from_rust_definitions() {
 #[test]
 fn io_error_metadata_comes_from_rust_definitions() {
     for (path, definition) in [
-        ("std::io::Error", &native_definitions::io_error::DECLARATION),
-        (
-            "std::io::ErrorKind",
-            &native_definitions::io_error_kind::DECLARATION,
-        ),
+        ("std::io::Error", native("std::io::Error")),
+        ("std::io::ErrorKind", native("std::io::ErrorKind")),
     ] {
         let published = builtin(path).expect("host IO error type is in the public catalog");
         assert_eq!(published.path, definition.path);
@@ -43,12 +59,12 @@ fn shared_handle_methods_export_native_symbols_without_runtime_ids() {
     for (name, definition, methods) in [
         (
             "Rc",
-            &native_definitions::rc::DECLARATION,
+            native("Rc"),
             &["new", "strong_count", "downgrade"][..],
         ),
         (
             "Weak",
-            &native_definitions::weak::DECLARATION,
+            native("Weak"),
             &["upgrade", "strong_count", "weak_count"][..],
         ),
     ] {
@@ -64,7 +80,7 @@ fn shared_handle_methods_export_native_symbols_without_runtime_ids() {
 #[test]
 fn cell_methods_export_native_symbols_without_runtime_ids() {
     let published = builtin("Cell").expect("Cell is in the public catalog");
-    assert_eq!(published.path, native_definitions::cell::DECLARATION.path);
+    assert_eq!(published.path, native("Cell").path);
     for method in ["new", "get", "set", "replace"] {
         let member = published.member(method).expect("Cell method");
         assert!(member.native_symbol.is_some());
@@ -73,7 +89,7 @@ fn cell_methods_export_native_symbols_without_runtime_ids() {
 
 #[test]
 fn rust_option_definition_matches_the_existing_public_catalog() {
-    let generated = &native_definitions::DECLARATION;
+    let generated = native("Option");
     let published = builtin("Option").expect("Option is in the public catalog");
     assert_eq!(generated.path, published.path);
     assert_eq!(generated.kind, BuiltinKind::Enum);
@@ -135,7 +151,7 @@ fn rust_option_definition_matches_the_existing_public_catalog() {
 
 #[test]
 fn rust_range_definition_matches_the_public_catalog() {
-    let generated = &native_definitions::range::DECLARATION;
+    let generated = native("Range");
     let published = builtin("Range").expect("Range is in the public catalog");
     assert_eq!(generated.path, published.path);
     assert_eq!(generated.kind, BuiltinKind::Struct);
@@ -152,7 +168,7 @@ fn rust_range_definition_matches_the_public_catalog() {
 
 #[test]
 fn rust_vec_deque_definition_matches_the_public_catalog() {
-    let generated = &native_definitions::vec_deque::DECLARATION;
+    let generated = native("VecDeque");
     let published = builtin("VecDeque").expect("VecDeque is in the public catalog");
     assert_eq!(generated.kind, BuiltinKind::Struct);
     assert_eq!(generated.type_parameters, &["T"]);
@@ -170,7 +186,7 @@ fn rust_vec_deque_definition_matches_the_public_catalog() {
 
 #[test]
 fn rust_binary_heap_definition_matches_the_public_catalog() {
-    let generated = &native_definitions::binary_heap::DECLARATION;
+    let generated = native("BinaryHeap");
     let published = builtin("BinaryHeap").expect("BinaryHeap is in the public catalog");
     assert_eq!(generated.kind, BuiltinKind::Struct);
     assert_eq!(generated.type_parameters, &["T"]);
@@ -208,17 +224,17 @@ fn rust_trait_definitions_supply_the_public_catalog() {
         member.documentation,
         "Explicitly duplicates an owned value."
     );
-    assert_eq!(native_definitions::clone::DECLARATION.path, clone.path);
-    assert_eq!(native_definitions::copy::DECLARATION.path, copy.path);
+    assert_eq!(native("Clone").path, clone.path);
+    assert_eq!(native("Copy").path, copy.path);
 }
 
 #[test]
 fn grouped_native_traits_match_the_public_catalog() {
     for (path, generated) in [
-        ("Default", &native_definitions::default::DECLARATION),
-        ("Eq", &native_definitions::eq::DECLARATION),
-        ("Hash", &native_definitions::hash::DECLARATION),
-        ("BitFlags", &native_definitions::bit_flags::DECLARATION),
+        ("Default", native("Default")),
+        ("Eq", native("Eq")),
+        ("Hash", native("Hash")),
+        ("BitFlags", native("BitFlags")),
     ] {
         let published = builtin(path).expect("trait is in the public catalog");
         assert_eq!(generated.path, published.path);
@@ -247,7 +263,7 @@ fn grouped_native_traits_match_the_public_catalog() {
 
 #[test]
 fn rust_result_definition_matches_the_existing_public_catalog() {
-    let generated = &native_definitions::result::DECLARATION;
+    let generated = native("Result");
     let published = builtin("Result").expect("Result is in the public catalog");
     assert_eq!(generated.path, published.path);
     assert_eq!(generated.kind, BuiltinKind::Enum);
@@ -298,7 +314,30 @@ fn integer_family_matches_the_existing_integer_api() {
     assert!(!source.contains("struct Number"));
     let tokens = rils_syntax::lex(source).unwrap();
     let program = rils_syntax::parser::parse_builtin_declarations(tokens).unwrap();
-    assert_eq!(program.statements.len(), 12);
+    assert_eq!(
+        program
+            .statements
+            .iter()
+            .filter(|statement| matches!(
+                statement,
+                rils_syntax::ast::Stmt::Impl {
+                    trait_name: None,
+                    ..
+                }
+            ))
+            .count(),
+        12
+    );
+    assert_eq!(
+        program
+            .statements
+            .iter()
+            .filter(|statement| matches!(statement,
+                rils_syntax::ast::Stmt::Impl { trait_name: Some(name), .. } if name == "Default"
+            ))
+            .count(),
+        12
+    );
     assert!(
         program
             .statements
@@ -326,7 +365,7 @@ fn float_family_and_string_match_the_public_catalog() {
     );
 
     let string = builtin("string").expect("string is in the public catalog");
-    let native = &native_definitions::string::DECLARATION;
+    let native = native("string");
     assert_eq!(string.kind, BuiltinKind::Primitive);
     assert_eq!(string.documentation, native.documentation);
     assert_eq!(string.members.len(), native.members.len());

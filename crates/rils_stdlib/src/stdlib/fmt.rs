@@ -1,5 +1,14 @@
 //! Formatting contracts and the temporary formatting destination.
 
+mod debug;
+mod render;
+mod structural;
+
+pub use render::{finish_rendered, format_arguments_with};
+
+pub const NATIVE_FORMAT_STRUCTURAL: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::view(structural::matches, structural::format);
+
 use rils_stdlib_macros::decl_rils;
 use std::{
     cell::{Cell, RefCell},

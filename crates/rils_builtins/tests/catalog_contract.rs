@@ -6,6 +6,22 @@ use rils_builtins::{
 use rils_stdlib_macros::decl_rils_source;
 
 #[test]
+fn catalog_lookups_preserve_static_declaration_identity() {
+    for declaration in BUILTINS {
+        assert!(std::ptr::eq(
+            builtin(declaration.path).unwrap(),
+            declaration
+        ));
+        for member in declaration.members {
+            assert!(std::ptr::eq(
+                builtin_member(declaration.path, member.name).unwrap(),
+                member,
+            ));
+        }
+    }
+}
+
+#[test]
 fn owned_native_bridge_exports_a_symbol_without_legacy_id() {
     let constructor = builtin_member("Rc", "new").expect("Rc::new is declared");
     let symbol = constructor.native_symbol.expect("native symbol");
@@ -439,7 +455,7 @@ fn native_function_aliases_resolve_to_exported_methods() {
                 .map(|symbol| (function, symbol))
         })
         .collect::<Vec<_>>();
-    assert_eq!(aliases.len(), 7);
+    assert_eq!(aliases.len(), 5);
     for (function, symbol) in aliases {
         assert_eq!(function.kind, BuiltinKind::Function);
         let method = native_member(symbol).expect("native alias targets an exported method");
@@ -758,10 +774,12 @@ fn rust_numeric_definitions_cover_every_concrete_primitive() {
             .filter_map(|statement| match statement {
                 Stmt::Impl {
                     target: Type::Integer(kind),
+                    trait_name: None,
                     ..
                 } => Some(kind.name().to_owned()),
                 Stmt::Impl {
                     target: Type::Float(kind),
+                    trait_name: None,
                     ..
                 } => Some(kind.name().to_owned()),
                 _ => None,

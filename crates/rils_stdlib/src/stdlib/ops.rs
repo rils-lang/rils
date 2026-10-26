@@ -11,6 +11,10 @@ pub enum CallableTraitKind {
 }
 
 impl CallableTraitKind {
+    pub fn is_repeatable(self) -> bool {
+        self != Self::Once
+    }
+
     pub fn satisfies(self, required: Self) -> bool {
         self >= required
     }

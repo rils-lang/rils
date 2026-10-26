@@ -9,14 +9,26 @@ use syn::{
 
 use crate::type_patterns;
 
-mod cell;
+pub(in crate::decl_rils) mod mapped_primitive;
+mod metadata;
 mod native;
-mod shared;
+use metadata::metadata_tokens;
+pub(in crate::decl_rils) mod opaque;
+mod opaque_call;
+mod slot;
+mod slot_call;
 pub(super) mod storage;
 mod vector;
 
 pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
     native::expand(path, module)
+}
+
+pub(super) fn registry_tokens(
+    path: Path,
+    module: ItemMod,
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    native::registry_tokens(&Definition::parse(path, module)?)
 }
 
 mod layout;
@@ -29,7 +41,11 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 pub(crate) fn supports_layout(item: &ItemStruct) -> bool {
-    layout::shape(item).is_some()
+    has_opaque_mapping(item).unwrap_or(false) || layout::shape(item).is_some()
+}
+
+pub(crate) fn has_opaque_mapping(item: &ItemStruct) -> syn::Result<bool> {
+    Ok(opaque::parameter(item)?.is_some() || slot::wrapper(item)?.is_some())
 }
 
 struct Definition {
@@ -76,6 +92,8 @@ impl Definition {
             ));
         }
         let language_generics = storage::language_generics(&item)?;
+        mapped_primitive::mapping(&item)?;
+        opaque::parameter(&item)?;
         let traits = super::trait_impls::parse(&item.attrs)?;
         if !traits.is_empty() && !item.generics.params.is_empty() {
             return Err(Error::new_spanned(
@@ -102,6 +120,7 @@ impl Definition {
                 continue;
             }
             storage::validate_impl_parameters(Some(&item), implementation)?;
+            opaque::validate_impl(&item, implementation)?;
             if implementation.trait_.is_some() {
                 let language_impl = storage::language_impl(&item, implementation)?;
                 if let Some(parsed) = super::trait_impls::parse_impl(
@@ -179,18 +198,24 @@ impl Definition {
                 return Err(Error::new_spanned(method, "duplicate exported method"));
             }
         }
-        Ok(Self {
+        let definition = Self {
             path,
             item,
             methods,
             traits,
             trait_impls,
             exported_impls,
-        })
+        };
+        mapped_primitive::validate(&definition)?;
+        Ok(definition)
     }
 
     fn source(&self) -> syn::Result<String> {
-        let name = &self.item.ident;
+        let mapping = mapped_primitive::mapping(&self.item)?;
+        let name = mapping
+            .as_ref()
+            .map(|mapping| mapping.name.clone())
+            .unwrap_or_else(|| self.item.ident.to_string());
         let type_parameters = storage::language_generics(&self.item)?
             .type_params()
             .map(|parameter| parameter.ident.to_string())
@@ -205,11 +230,13 @@ impl Definition {
             source.push_str(&format!("/// {line}\n"));
         }
         let opaque = opaque_native(&self.item);
-        if opaque {
+        if opaque && mapping.is_none() {
             source.push_str("#[compiler_internal]\n");
         }
         let public_fields = public_fields(&self.item);
-        if public_fields.is_empty() {
+        if mapping.is_some() {
+            // Primitive identity comes from the mapping, not a nominal struct.
+        } else if public_fields.is_empty() {
             source.push_str(&format!("pub struct {name}{generics};\n"));
         } else {
             source.push_str(&format!("pub struct {name}{generics} {{\n"));
@@ -498,213 +525,31 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
     }
 }
 
-fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
-    let source = definition.source()?;
-    let name = definition.item.ident.to_string();
-    let opaque_native = opaque_native(&definition.item);
-    let (path, backend) = super::declaration_identity(&definition.path, &name);
-    let docs = super::documentation(&definition.item.attrs);
-    let module = &definition.path;
-    let type_parameters = storage::language_generics(&definition.item)?
-        .type_params()
-        .map(|parameter| parameter.ident.to_string())
-        .collect::<Vec<_>>();
-    let fields = public_fields(&definition.item)
-        .into_iter()
-        .map(|field| {
-            let name = field
-                .ident
-                .as_ref()
-                .expect("named public field")
-                .to_string();
-            let docs = super::documentation(&field.attrs);
-            let rils_ty = rils_field_type(&field.ty)?;
-            let parsed_ty: Type = syn::parse_str(&rils_ty)?;
-            let value_type = type_patterns::tokens(&parsed_ty)?;
-            Ok(quote! {
-                crate::BuiltinMember {
-                    name: #name,
-                    kind: crate::BuiltinMemberKind::Field,
-                    trait_name: None,
-                    signature: None,
-                    value_type: Some(#value_type),
-                    receiver: None,
-                    native_symbol: None,
-                    native_bridge: false,
-                    required: false,
-                    type_parameters: &[],
-                    documentation: #docs,
-                }
-            })
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
-    let methods = definition
-        .methods
-        .iter()
-        .map(|method| (method, None))
-        .chain(
-            exported_trait_methods(definition)
-                .map(|(method, implementation)| (method, Some(implementation))),
-        )
-        .map(|(method, implementation)| {
-            let method_name = method.sig.ident.to_string();
-            let trait_name = implementation
-                .and_then(|item| item.trait_.as_ref())
-                .and_then(|(_, path, _)| path.segments.last())
-                .map(|segment| {
-                    let name = segment.ident.to_string();
-                    quote!(Some(#name))
-                })
-                .unwrap_or_else(|| quote!(None));
-            let method_docs = super::documentation(&method.attrs);
-            let id_path = format!(
-                "{}::{method_name}",
-                quote!(#module).to_string().replace(' ', "")
-            );
-            let (kind, receiver_mode, parameter_start) =
-                if let Some(receiver) = method.sig.receiver() {
-                    let mode = if receiver.reference.is_some() {
-                        if receiver.mutability.is_some() {
-                            quote!(crate::ReceiverMode::Mutable)
-                        } else {
-                            quote!(crate::ReceiverMode::Shared)
-                        }
-                    } else {
-                        quote!(crate::ReceiverMode::Owned)
-                    };
-                    (
-                        quote!(crate::BuiltinMemberKind::Method),
-                        quote!(Some(#mode)),
-                        1,
-                    )
-                } else {
-                    (
-                        quote!(crate::BuiltinMemberKind::AssociatedFunction),
-                        quote!(None),
-                        0,
-                    )
-                };
-            let parameters = method
-                .sig
-                .inputs
-                .iter()
-                .skip(parameter_start)
-                .map(|input| match input {
-                    FnArg::Typed(parameter) => {
-                        let ty = if let Some(implementation) = implementation {
-                            normalize_trait_type(&parameter.ty, implementation)?
-                        } else {
-                            *parameter.ty.clone()
-                        };
-                        type_patterns::with_generics(&ty, &method.sig.generics)
-                    }
-                    _ => Err(Error::new_spanned(input, "unexpected receiver")),
-                })
-                .collect::<syn::Result<Vec<_>>>()?;
-            let result_type = method
-                .attrs
-                .iter()
-                .find(|attr| attr.path().is_ident("rils_return"))
-                .map(|attr| attr.parse_args::<Type>())
-                .transpose()?;
-            let result = if let Some(ty) = result_type.as_ref() {
-                type_patterns::tokens(ty)?
-            } else {
-                match &method.sig.output {
-                    ReturnType::Default => quote!(TypePattern::Unit),
-                    ReturnType::Type(_, ty) => {
-                        let ty = if let Some(implementation) = implementation {
-                            normalize_trait_type(ty, implementation)?
-                        } else {
-                            *ty.clone()
-                        };
-                        type_patterns::tokens(&ty)?
-                    }
-                }
-            };
-            let generics = method
-                .sig
-                .generics
-                .type_params()
-                .map(|parameter| parameter.ident.to_string())
-                .collect::<Vec<_>>();
-            Ok(quote! {
-                crate::BuiltinMember {
-                    name: #method_name,
-                    trait_name: #trait_name,
-                    kind: #kind,
-                    signature: Some(crate::BuiltinSignature {
-                        parameters: &[#(#parameters),*],
-                        result: #result,
-                        variadic: false,
-                    }),
-                    value_type: None,
-                    receiver: #receiver_mode,
-                    native_symbol: Some(#id_path),
-                    native_bridge: false,
-                    required: true,
-                    type_parameters: &[#(#generics),*],
-                    documentation: #method_docs,
-                }
-            })
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
-    Ok(quote! {
-        use crate::TypePattern;
-        pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
-            path: #path,
-            kind: crate::BuiltinKind::Struct,
-            opaque_native: #opaque_native,
-            source: Some(#source),
-            supertraits: &[],
-            type_parameters: &[#(#type_parameters),*],
-            members: &[#(#fields,)* #(#methods),*],
-            signature: None,
-            native_symbol: None,
-            backend: #backend,
-            documentation: #docs,
-        };
-    })
-}
-
 fn exported_trait_methods(
     definition: &Definition,
 ) -> impl Iterator<Item = (&ImplItemFn, &ItemImpl)> {
-    definition
-        .exported_impls
-        .iter()
-        .filter(|implementation| {
-            implementation.trait_.as_ref().is_some_and(|(_, path, _)| {
-                path.segments.last().is_some_and(|segment| {
-                    segment.ident == "Iterator" || segment.ident == "IntoIterator"
-                })
+    definition.exported_impls.iter().flat_map(|implementation| {
+        implementation
+            .items
+            .iter()
+            .filter_map(move |member| match member {
+                ImplItem::Fn(method) => Some((method, implementation)),
+                _ => None,
             })
-        })
-        .flat_map(|implementation| {
-            implementation
-                .items
-                .iter()
-                .filter_map(move |member| match member {
-                    ImplItem::Fn(method) => Some((method, implementation)),
-                    _ => None,
-                })
-        })
+    })
 }
 
 pub(super) fn expand_trait_impls(path: Path, module: ItemMod) -> TokenStream {
     match Definition::parse(path, module) {
         Ok(definition) => {
-            let type_name = definition.item.ident.to_string();
-            let traits = definition.traits.iter().map(|path| {
-                let trait_name = path.segments[0].ident.to_string();
-                quote!(crate::BuiltinTraitImpl { type_name: #type_name, trait_name: #trait_name, requirements: &[] })
-            });
-            let conditional = definition.trait_impls.iter().map(|implementation| {
-                let trait_name = &implementation.trait_name;
-                let requirements = implementation.requirements.iter().map(|(parameter, bound)| quote!((#parameter, #bound)));
-                quote!(crate::BuiltinTraitImpl { type_name: #type_name, trait_name: #trait_name, requirements: &[#(#requirements),*] })
-            });
-            quote!(pub const TRAIT_IMPLS: &[crate::BuiltinTraitImpl] = &[#(#traits,)* #(#conditional),*];).into()
+            let name = mapped_primitive::mapping(&definition.item)
+                .expect("validated mapping")
+                .map(|mapping| mapping.name)
+                .unwrap_or_else(|| definition.item.ident.to_string());
+            let (type_name, _) = super::declaration_identity(&definition.path, &name);
+            let implementations =
+                super::trait_impls::tokens(&type_name, &definition.traits, &definition.trait_impls);
+            quote!(pub const TRAIT_IMPLS: &[crate::BuiltinTraitImpl] = #implementations;).into()
         }
         Err(error) => error.into_compile_error().into(),
     }

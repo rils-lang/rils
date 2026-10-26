@@ -39,14 +39,30 @@ where
             }
             FormatKind::Debug if spec.alternate => write!(formatter, "{value:#?}"),
             FormatKind::Debug => write!(formatter, "{value:?}"),
-            FormatKind::Binary if spec.alternate => write!(formatter, "{value:#b}"),
-            FormatKind::Binary => write!(formatter, "{value:b}"),
-            FormatKind::Octal if spec.alternate => write!(formatter, "{value:#o}"),
-            FormatKind::Octal => write!(formatter, "{value:o}"),
-            FormatKind::LowerHex if spec.alternate => write!(formatter, "{value:#x}"),
-            FormatKind::LowerHex => write!(formatter, "{value:x}"),
-            FormatKind::UpperHex if spec.alternate => write!(formatter, "{value:#X}"),
-            FormatKind::UpperHex => write!(formatter, "{value:X}"),
+            FormatKind::Binary => match (spec.sign_plus, spec.alternate) {
+                (true, true) => write!(formatter, "{value:+#b}"),
+                (true, false) => write!(formatter, "{value:+b}"),
+                (false, true) => write!(formatter, "{value:#b}"),
+                (false, false) => write!(formatter, "{value:b}"),
+            },
+            FormatKind::Octal => match (spec.sign_plus, spec.alternate) {
+                (true, true) => write!(formatter, "{value:+#o}"),
+                (true, false) => write!(formatter, "{value:+o}"),
+                (false, true) => write!(formatter, "{value:#o}"),
+                (false, false) => write!(formatter, "{value:o}"),
+            },
+            FormatKind::LowerHex => match (spec.sign_plus, spec.alternate) {
+                (true, true) => write!(formatter, "{value:+#x}"),
+                (true, false) => write!(formatter, "{value:+x}"),
+                (false, true) => write!(formatter, "{value:#x}"),
+                (false, false) => write!(formatter, "{value:x}"),
+            },
+            FormatKind::UpperHex => match (spec.sign_plus, spec.alternate) {
+                (true, true) => write!(formatter, "{value:+#X}"),
+                (true, false) => write!(formatter, "{value:+X}"),
+                (false, true) => write!(formatter, "{value:#X}"),
+                (false, false) => write!(formatter, "{value:X}"),
+            },
             FormatKind::LowerExp | FormatKind::UpperExp => {
                 return Err(format!(
                     "exponential formatting is not supported for `{}`",

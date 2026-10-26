@@ -2,13 +2,31 @@ use rils_stdlib_macros::decl_rils;
 
 #[decl_rils(core::option)]
 mod native {
+    use ::core::hash::Hash;
     /// An optional value.
     #[rils_enum]
+    #[derive(PartialEq)]
     pub enum Option<T> {
         /// An absent optional value.
         None,
         /// A present optional value.
         Some(T),
+    }
+
+    #[rils_impl]
+    impl<T: Eq> Eq for Option<T> {}
+
+    #[rils_impl]
+    impl<T: Hash> ::core::hash::Hash for Option<T> {
+        fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+            match self {
+                Self::None => 0_u8.hash(state),
+                Self::Some(value) => {
+                    1_u8.hash(state);
+                    value.hash(state);
+                }
+            }
+        }
     }
 
     impl<T> Option<T> {
@@ -129,6 +147,14 @@ mod native {
                 Self::Some(value) if predicate(&value) => Self::Some(value),
                 _ => Self::None,
             }
+        }
+    }
+
+    #[rils_impl]
+    impl<T> Default for Option<T> {
+        /// Returns None without requiring a default value for the item type.
+        fn default() -> Self {
+            Self::None
         }
     }
 

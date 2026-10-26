@@ -21,6 +21,25 @@ struct Input {
     shadow_callback: bool,
 }
 
+pub(crate) fn registry_tokens(
+    path: Path,
+    function: ItemFn,
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    let (function, native_callback, shadow_callback) = callback_signature::expose(function)?;
+    let input = Input {
+        path,
+        function,
+        native_callback,
+        shadow_callback,
+    };
+    input.validate()?;
+    if native_callback {
+        native::tokens(&input).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let path = input.parse()?;
@@ -312,6 +331,7 @@ impl Input {
                 opaque_native: false,
                 source: None,
                 supertraits: &[],
+                trait_impls: &[],
                 type_parameters: &[#(#type_parameters),*],
                 members: &[],
                 signature: Some(crate::BuiltinSignature {

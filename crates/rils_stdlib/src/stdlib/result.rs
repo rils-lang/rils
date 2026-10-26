@@ -3,14 +3,35 @@ use rils_stdlib_macros::decl_rils;
 #[decl_rils(core::result)]
 mod native {
     use super::super::prelude::*;
+    use ::core::hash::Hash;
 
     /// A successful value or a structured error.
     #[rils_enum]
+    #[derive(PartialEq)]
     pub enum Result<T, E> {
         /// A successful result.
         Ok(T),
         /// A failed result.
         Err(E),
+    }
+
+    #[rils_impl]
+    impl<T: Eq, E: Eq> Eq for Result<T, E> {}
+
+    #[rils_impl]
+    impl<T: Hash, E: Hash> ::core::hash::Hash for Result<T, E> {
+        fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+            match self {
+                Self::Ok(value) => {
+                    0_u8.hash(state);
+                    value.hash(state);
+                }
+                Self::Err(error) => {
+                    1_u8.hash(state);
+                    error.hash(state);
+                }
+            }
+        }
     }
 
     impl<T, E> Result<T, E> {

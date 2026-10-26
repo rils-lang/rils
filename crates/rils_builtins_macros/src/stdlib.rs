@@ -11,6 +11,7 @@ use syn::{Error, Ident, LitStr, Token, parse::Parse, parse_macro_input};
 
 struct Input {
     directory: LitStr,
+    builtins_visibility: syn::Visibility,
     visibility: syn::Visibility,
     builtins: Ident,
     modules: Ident,
@@ -21,16 +22,19 @@ impl Parse for Input {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         let directory = input.parse()?;
         input.parse::<Token![;]>()?;
+        let builtins_visibility = input.parse()?;
+        input.parse::<Token![static]>()?;
+        let builtins = input.parse()?;
+        input.parse::<Token![;]>()?;
         let visibility = input.parse()?;
         input.parse::<Token![const]>()?;
-        let builtins = input.parse()?;
-        input.parse::<Token![,]>()?;
         let modules = input.parse()?;
         input.parse::<Token![,]>()?;
         let sources = input.parse()?;
         input.parse::<Token![;]>()?;
         Ok(Self {
             directory,
+            builtins_visibility,
             visibility,
             builtins,
             modules,
@@ -173,77 +177,6 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
         }
     }
 
-    declaration_items.push(quote!(crate::native_definitions::option::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::result::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::string::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::clone::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::copy::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::default::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::eq::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::hash::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::bit_flags::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::range::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::vec_deque::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::vec_deque_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::binary_heap::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::binary_heap_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::btree_map::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::btree_map_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::btree_set::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::btree_set_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::hash_map::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::hash_map_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::hash_set::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::hash_set_into_iter::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::vec::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::iter::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::iterator::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::into_iterator::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::function::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::function_mut::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::function_once::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::format_error::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::debug::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::display::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::formatter::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::boxed::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::io_error::DECLARATION));
-    declaration_items.push(quote!(
-        crate::native_definitions::io_error_kind::DECLARATION
-    ));
-    declaration_items.push(quote!(crate::native_definitions::rc::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::weak::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::cell::DECLARATION));
-    declaration_items.push(quote!(crate::native_definitions::ref_cell::DECLARATION));
-    declaration_items.extend(
-        (0usize..8).map(|index| quote!(crate::native_definitions::fs::DECLARATIONS[#index])),
-    );
-    declaration_items.extend(
-        (0usize..3).map(
-            |index| quote!(crate::native_definitions::callable_functions::DECLARATIONS[#index]),
-        ),
-    );
-    declaration_items.extend(
-        (0usize..6)
-            .map(|index| quote!(crate::native_definitions::io_functions::DECLARATIONS[#index])),
-    );
-
     let module_entries = module_members.iter().map(|(path, members)| {
         let path = LitStr::new(path, input.directory.span());
         let members = members
@@ -252,13 +185,18 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
         quote!(BuiltinModule { path: #path, members: &[#(#members),*] })
     });
     let visibility = input.visibility;
+    let builtins_visibility = input.builtins_visibility;
     let builtins = input.builtins;
     let modules = input.modules;
     let sources = input.sources;
     Ok(quote! {
         #(#tracked_sources)*
         #(#declarations)*
-        #visibility const #builtins: &[BuiltinDeclaration] = &[#(#declaration_items),*];
+        #builtins_visibility static #builtins: &[BuiltinDeclaration] =
+            crate::native_definitions::concat_declarations!(
+                &[#(#declaration_items),*],
+                crate::native_definitions::DECLARATIONS,
+            );
         #visibility const #modules: &[BuiltinModule] = &[#(#module_entries),*];
         #visibility const #sources: &[BuiltinSource] = &[#(#source_entries),*];
     })

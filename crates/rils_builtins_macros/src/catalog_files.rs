@@ -139,6 +139,7 @@ fn declaration_tokens(
                     opaque_native: false,
                     source: None,
                     supertraits: &[],
+                    trait_impls: &[],
                     type_parameters: &[],
                     members: &[],
                     signature: None,
@@ -242,6 +243,7 @@ fn declaration_tokens(
                     opaque_native: false,
                     source: None,
                     supertraits: &[],
+                    trait_impls: &[],
                     type_parameters: &[#(#type_parameters),*],
                     members: &[],
                     signature: Some(BuiltinSignature {

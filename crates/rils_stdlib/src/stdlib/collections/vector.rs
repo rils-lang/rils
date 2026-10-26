@@ -118,7 +118,9 @@ mod native {
         }
     }
 
+    #[rils_impl]
     impl<T, S: rils_stdlib::storage::SequenceNew> Default for Vec<T, S> {
+        /// Creates an empty collection without constructing any elements.
         fn default() -> Self {
             Self::new()
         }

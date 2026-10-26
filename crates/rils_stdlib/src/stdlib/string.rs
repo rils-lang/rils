@@ -20,10 +20,18 @@ mod native {
     use super::{Iter, Iterator, Option, optional};
 
     /// An owned UTF-8 string.
-    #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    #[rils_impl(Clone, Default, Eq, Hash)]
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Eq, Hash)]
     #[rils_struct]
     pub struct String(std::string::String);
+
+    #[rils_impl]
+    impl Default for String {
+        /// Constructs an empty owned string.
+        fn default() -> Self {
+            Self(std::string::String::default())
+        }
+    }
 
     impl String {
         /// Returns the UTF-8 byte length.

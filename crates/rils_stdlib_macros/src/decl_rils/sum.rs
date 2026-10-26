@@ -6,6 +6,7 @@ use syn::{Error, ImplItemFn, ItemEnum, ReturnType, Type};
 use super::{Definition, Tokens};
 
 mod callback;
+pub(super) mod factory;
 pub(crate) mod fallible;
 mod owned;
 mod query;
@@ -77,7 +78,9 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Tokens> {
             ));
         }
     }
+    let factories = factory::native_tokens(definition);
     Ok(quote! {
+        #factories
         pub fn call_callback_symbol<E>(symbol: &str, arguments: std::vec::Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>, callback: &mut crate::runtime_builtins::NativeCallback<'_, E>) -> Option<Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>> {
             match symbol { #(#callbacks)* _ => None }
         }
@@ -91,7 +94,7 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Tokens> {
             match symbol { #(#owned_calls)* _ => None }
         }
         pub fn is_owned_symbol(symbol: &str) -> bool {
-            matches!(symbol, #(#owned_symbols)|*)
+            [#(#owned_symbols),*].contains(&symbol)
         }
     })
 }

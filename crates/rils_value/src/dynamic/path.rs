@@ -359,17 +359,30 @@ impl DynamicValue {
         self.replace_path_reference(path, value)
     }
 
-    /// Replace a field, active sum payload, or sequence item through a lexical reference. Equal
-    /// mutable references may coexist; live descendant references prevent
-    /// replacing their parent. The old value is returned with sole ownership.
+    /// Replace a root, field, active sum payload, or sequence item through a
+    /// lexical reference. Equal mutable references may coexist; live descendant
+    /// references prevent replacing their parent. The old value is returned
+    /// with sole ownership, while the place retains its original borrow ledger.
     pub fn replace_path_reference(
         &mut self,
         path: &[DynamicPathStep],
         value: Self,
     ) -> Result<Option<Self>, String> {
         value.ensure_initialized()?;
+        if value.has_active_references()? {
+            return Err("cannot transfer a referenced native replacement".into());
+        }
         self.check_path_write(path, true)?;
         match path.split_last() {
+            None => {
+                if !self.descriptor.compatible_with(&value.descriptor) {
+                    return Err("native replacement has a different layout".into());
+                }
+                let ledger = self.path_borrows.take();
+                let previous = std::mem::replace(self, value);
+                self.path_borrows = ledger.map(std::cell::OnceCell::from).unwrap_or_default();
+                Ok(Some(previous))
+            }
             Some((DynamicPathStep::Field(_), _)) => {
                 self.replace_path_field_unchecked_borrows(path, value)
             }
@@ -389,7 +402,7 @@ impl DynamicValue {
                     .items
                     .get_mut(*index)
                     .ok_or("native index is out of bounds")?;
-                Ok(Some(std::mem::replace(slot, value)))
+                slot.replace_path_reference(&[], value)
             }
             Some((DynamicPathStep::Some | DynamicPathStep::Variant(_), _)) => {
                 let (pointer, layout) = self.project(path)?;
@@ -418,7 +431,6 @@ impl DynamicValue {
                 value.initialized = false;
                 Ok(Some(previous))
             }
-            _ => Err("native reference assignment requires a field, active sum payload, or sequence item".into()),
         }
     }
 

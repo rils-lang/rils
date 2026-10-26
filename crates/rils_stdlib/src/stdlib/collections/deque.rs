@@ -94,7 +94,9 @@ mod native {
             Self::with_storage(S::new())
         }
     }
+    #[rils_impl]
     impl<T, S: rils_stdlib::storage::SequenceNew> Default for VecDeque<T, S> {
+        /// Creates an empty collection without constructing any elements.
         fn default() -> Self {
             Self::new()
         }

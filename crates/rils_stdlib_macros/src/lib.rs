@@ -1,7 +1,9 @@
 #![allow(linker_messages)]
 
 mod decl_rils;
+mod native_call_registry;
 mod native_registry;
+mod registry_sources;
 mod type_patterns;
 
 use proc_macro::TokenStream;
@@ -69,4 +71,14 @@ pub fn decl_rils_layout(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn native_registry(input: TokenStream) -> TokenStream {
     native_registry::expand(input)
+}
+
+#[proc_macro]
+pub fn native_call_registry(input: TokenStream) -> TokenStream {
+    native_call_registry::expand(input)
+}
+
+#[proc_macro]
+pub fn native_metadata_registry(input: TokenStream) -> TokenStream {
+    decl_rils::metadata_registry::expand(input)
 }

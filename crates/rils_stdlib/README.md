@@ -2,6 +2,15 @@
 
 `rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
+Box/Rc/Weak select their Rust instances with `#[rils_native(opaque, RustTypePath)]`.
+Generated layouts instantiate each language parameter as `DynamicValue` and do not resolve
+indirect child layouts eagerly. Generated call adapters invoke the original Rust bodies,
+including shared queries, consuming methods, cross-wrapper results and Option outputs.
+The codec preserves child declarations through aggregate moves. Unconditional exported Clone
+impls generate the corresponding borrowed hook, including Weak. The former `rc::native_storage`
+helpers have been removed; Rust integrations use the standard-library wrappers and registrations.
+Supported signature shapes and diagnostics are documented in the [macro guide](../rils_stdlib_macros/README.md).
+
 Native formatting follows the same registration path through `NATIVE_FORMAT[_NAME]`.
 `FormatRegistration::leaf::<T, Policy>()` reads an exact Rust leaf;
 `projected::<Wrapper, T, Policy>()` uses one `LeafFormatPolicy<T>` for both the standalone
@@ -10,10 +19,18 @@ Rils type, so another native type using the same Rust payload keeps its own meth
 `FormatRegistration::view(matches, format)` handles composed layouts and receives a child
 visitor borrowed as `&dyn Fn`, which can retain the caller's declaration context.
 All callbacks receive the shared `rils_syntax::format::FormatSpec`; the declaration
-owns supported kinds, precision, signs and child formatting. Width, alignment and padding
-remain caller responsibilities. Aggregate policies pass only kind and alternate mode to
+owns supported kinds, precision, signs and child formatting. The shared
+`stdlib::fmt::finish_rendered` applies width, alignment and padding to rendered content.
+`stdlib::fmt::format_arguments_with<T>` assembles placeholders using a caller-supplied
+renderer, independent of execution values; that renderer applies `finish_rendered` once. Aggregate policies pass only kind and alternate mode to
 children. Numeric families generate these registrations from their existing declarations;
-string, Option, Result and Vec register their policies beside their definitions. Access is
+string, Option, Result and Vec register their policies beside their definitions.
+`stdlib::fmt` registers structural policies for unit, tuples, arrays and nominal records
+and variants. Execution supplies borrowed child access and custom native method dispatch.
+Derived script Debug implementations share `FormatterBuffer::write_debug_record` and
+`write_debug_tuple` for punctuation and indentation; backend callbacks invoke each child's
+script Debug implementation. Nested callbacks restore indentation depth even on failure.
+Access is
 borrowed throughout and does not require Clone or a temporary owned value. Builtin scalar
 descriptors no longer duplicate `Display::fmt` handlers. Explicit custom native handlers
 remain authoritative for their default rendering, including inside composed storage.
@@ -75,7 +92,8 @@ Rust 使用 `call_native_symbol_with_callback(symbol, arguments, context, expect
 
 `#[export_rils]` 只可标在固有 impl 的方法上。Rust trait impl 必须在整个 impl 块上
 标记 `#[rils_impl]`，由宏一并导出 trait 身份、方法和关联类型；trait 方法不能单独标记
-`#[export_rils]`。集合的 `IntoIterator` 和迭代器的 `Iterator` 使用这种形式。
+`#[export_rils]`。结构体的已标记 trait impl 方法统一按签名生成调用桥，不再仅导出
+Iterator / IntoIterator 方法；集合的 Default、Rc/Weak 的 Clone 也使用这条路径。
 原生方法按导出的符号路径注册。宿主方法由 `#[export_rils]` 声明导出，并在调用边界适配参数和返回值。
 未提供所需转换或适配器时，
 桥接生成会在编译期间报错。例如 `Vec::is_empty` 由 `len()` 计算，并通过原生符号调用。
@@ -91,6 +109,27 @@ Rust `Iterator`，其 `IntoIterator` 来自 blanket impl；Rils 也在标准库�
 `#[rils_trait]` 的方法体会导出为 Rils 默认方法，缺少重写的 impl 自动获得该实现。
 `Iterator` 的默认方法在 trait 定义处编写，由解释器和字节码从同一份生成源码执行；
 `next` 仍是推进迭代器的底层原语。旧数字调用操作码已移除，旧字节码需重新编译。
+
+Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的真实 Rust
+`Default` impl 使用 `#[rils_impl]` 导出。方法体通过 `SequenceNew` 创建空存储，
+不要求元素实现 Default；生成桥按无参、返回 Self 的签名调用同一方法体，
+从完整预期类型保留集合的具体参数，不在执行层按集合名称另建默认构造目录。
+`string` 同样用 `#[rils_impl] impl Default` 导出真实方法体。字符串生成器按签名
+区分无 receiver 的关联函数与实例方法，保留 trait 身份；无参调用通过现有 NativeOutput
+返回独立的非 Copy 字符串。源码类型别名归一化为 `Type::String`，原生导入的结果见证
+必须是这个基础类型，不能用同名 `Type::Named` 或其他模块的类型替代。
+整数与浮点类型族通过标记的 Rust `Default for Number<TNum>` 模板导出真实方法体，
+为每个具体数值类型生成独立的 trait 成员符号。无参、返回 Self 的方法复用现有
+constructor 入口，以完整预期类型选取并校验具体实例，再通过 NativeOutput 返回原生值；
+不经过旧 intrinsic 的 receiver 推断，也不接受同名 nominal 类型或其他宽度的结果见证。
+整数默认值为零，浮点默认值为正零，类型及 Copy 能力保持不变。
+Option 的 `#[rils_impl] impl<T> Default` 也通过声明导出，直接执行 Rust 方法体返回 None，
+不要求 T 实现 Default。enum 的无参 Self trait 工厂复用现有 typed constructor 和 sum 转换，
+保留完整预期类型；带语言 trait 约束的工厂尚不导出，Clone 仍走原有语言 Clone 路径。
+bool、char、unit 使用显式 `#[rils_primitive(语言类型, Rust包装路径)]` 映射，
+Default 来自真实 Rust impl。生成桥接调用后将包装值转回现有原生负载，保持布局不变。
+tuple/数组递归构造可以调用用户 Default；`DefaultPlan` 只保留结构递归与 trait 调用，
+用户泛型函数体内 Default 调用的具体类型绑定仍需完善。
 
 一个 `#[decl_rils(core::collections)]` 模块可以定义一个或多个导出项。类型和 trait
 必须分别标记 `#[rils_struct]`、`#[rils_enum]`、`#[rils_trait]`；未标记的项仅供
@@ -138,6 +177,11 @@ derive 函数写作 `#[rils_derive(TraitName)]`，明确关联模块内标记导
 - `rils_builtins` 的静态元信息生成器；
 - `rils_execution` 的共享原生 handler 生成器。解释器和 VM 均通过该共享 handler 执行。
 
+标准库构建时通过 `stdlib_definitions!` 导出同一组声明，元数据与 `native_call_registry!` 分别消费
+这些定义，自动汇集类型目录以及借用调用、拥有型调用、构造和脚本回调入口；依赖方无需读取
+标准库源码目录，也不维护类型或方法模块名单。Formatter 的上下文调用和
+Iterator::next 的通用执行入口暂留独立适配；它们不代表对应专用实现已经迁完。
+
 `Option` 和 `Result` 的所有成员方法均在这里定义。方法体是普通 Rust 代码，编辑器可按 Rust
 语法分析；`#[export_rils]` 仅标记需要生成绑定的方法，宏展开时会移除此标记。
 未标记的方法保留为普通 Rust 辅助方法，不进入 Rils 的元信息或运行时绑定。
@@ -158,8 +202,19 @@ Analyzer 目前仍加载未迁移的 `.rils` 语言包；已迁移的类型不�
 `f32` 和 `f64` 复用数值族模板；`string` 使用普通 Rust 包装类型定义方法。
 `string` 的拥有型迭代器结果通过原生绑定映射到 Rils 的 `Iterator<T>`。
 `Rc<T>` 和 `Weak<T>` 的声明及 Rust 方法体集中在 `src/stdlib/rc.rs`，Rils 公开路径为
-`core::rc::Rc` 和 `core::rc::Weak`；当前执行链按导出的原生符号调用适配器。
-`Cell<T>` 的声明与 Rust 方法体在 `src/stdlib/cell.rs`，Rils 公开路径为 `core::cell::Cell`。
+`core::rc::Rc` 和 `core::rc::Weak`；显式 opaque 映射生成参数和结果转换，执行这些方法体。
+`Cell<T>` / `RefCell<T>` 的声明与方法体在 `src/stdlib/cell.rs`，公开路径为 `core::cell`。
+隐藏后端参数通过 `#[rils_storage(slot(T), Rust类型路径)]` 声明单值存储；Rust 默认后端为
+`std::cell::Cell<T>` / `std::cell::RefCell<T>`，Rils 后端为通用 `DynamicSlot`。
+构造、Copy 读取、替换和借用分别使用 `SlotNew`、`SlotCopy`、`SlotReplace`、`SlotBorrow`，
+调用按声明签名生成，不按 Cell/RefCell 或方法名称分派。Rust 构造需以 `Cell::<T>::new(...)`
+等形式选择默认后端，仅提供结果类型不足以反推关联输出的后端；Rils 语法不变。
+Rils 借用返回持有 owner、路径及租约的 `DynamicProjection`，多个可变投影可以并存；每次访问
+只短暂借用 Rust 负载。普通替换拒绝存活租约，通过引用写入允许同一 place 的别名继续观察，
+但不能替换有存活子投影或集合迭代租约的父值。投影保留原 receiver 的词法来源和声明上下文。
+动态替换的关联输出保留旧值与方法指定的结果映射，在成功发布声明上下文后再完成取出或析构；
+自定义原生值的析构回调可以观察完整的新上下文，失败替换不会发布输入的注册信息。
+`Cell::get` 的 Copy 条件当前在运行时检查，导出方法的前端泛型约束仍是后续工作。
 Rust 包装类型通过 `Deref` / `DerefMut` 访问底层容器或句柄；拥有型转换使用 `From` / `Into`。
 
 原生类型的 trait 映射目前支持 `Clone`、`Copy`、`Default`、`Eq`、`Hash` 和 `BitFlags`。无条件实现标在类型或数值族声明上，

@@ -17,3 +17,7 @@ proc-macro2 = "1.0"
 quote = "1.0"
 rils_syntax.workspace = true
 syn = { version = "2.0", features = ["full", "fold"] }
+
+[dev-dependencies]
+rils_native.workspace = true
+rils_value.workspace = true

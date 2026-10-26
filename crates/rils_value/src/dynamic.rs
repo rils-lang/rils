@@ -16,6 +16,7 @@ mod path;
 mod path_borrows;
 mod record;
 mod sequence;
+mod slot;
 pub use owned_elements::OwnedElements;
 mod indexed;
 pub use indexed::IndexedView;
@@ -28,6 +29,7 @@ pub use path::{DynamicPathStep, DynamicValueRef};
 pub use path_borrows::DynamicPathLease;
 pub use record::DynamicField;
 pub use sequence::{SequenceBorrowLedger, SequenceItemLease, SequenceIteratorLease};
+pub use slot::{DynamicProjection, DynamicSlot};
 
 use record::RecordLayout;
 use variant::VariantLayout;

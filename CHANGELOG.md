@@ -5,6 +5,11 @@
 
 ## Unreleased
 
+- **全局解包函数迁移：** 删除 `unwrap(value)`、`unwrap_or(value, default)` 及其标准库重导出，改用 `value.unwrap()`、`value.unwrap_or(default)`。Option/Result 按真实声明身份解析方法，不再把不匹配的原生符号重定向到另一个枚举；关联方法通过声明和 receiver 类型推导泛型。
+- 标准库声明支持 `#[rils_native(opaque, Rust类型路径)]`：Box/Rc/Weak 的布局和拥有型、共享借用、Option 返回转换由声明生成，执行原标准库方法体；间接布局按需解析，支持递归类型。删除 Rust 辅助模块 `rc::native_storage`，改用标准库 `Rc` / `Weak` 的方法和生成的原生注册。Weak 新增显式 Clone。
+- **Rust 单值存储 API 迁移：** Cell/RefCell 通过 `#[rils_storage(slot(T), Rust类型路径)]` 使用统一标准库方法体；删除 `cell::native_storage`、ErasedCell/ErasedRefCell 及 `ReferenceValue::new_dynamic_cell`，执行调用改用声明生成的原生符号。Rust 默认后端构造需用 `Cell::<T>::new(...)` / `RefCell::<T>::new(...)` 显式选择后端，仅标注结果类型不足以完成推断；定制后端使用 `with_storage` 和 `Slot*` 能力。Rils 调用语法不变，词法投影允许多个可变引用，替换操作统一检查存活子引用，`Cell::get` 继续按运行时 Copy 策略检查。
+- **Rust 声明 API 迁移：** `BuiltinDeclaration` 新增 `trait_impls`；手写声明需提供该字段，无实现时填 `&[]`。内建 trait 能力统一从声明读取，数值类型声明由现有类型族生成，补齐 Range、集合及迭代器的查询一致性。
+- **Rust 声明目录 API 迁移：** 标准库声明与原生调用入口从同一份导出集合自动汇集。`native_definitions` 下逐类型、逐函数的手写子模块及单个 `DECLARATION` 别名移除，Rust 调用方改用 `builtin(path)` 或遍历 `native_definitions::DECLARATIONS`；数值族的 intrinsic 元数据入口保留。`BUILTINS` 改为单一静态声明表，保证跨 crate 查询的声明身份一致；`builtin_stdlib!` 的主表声明改为 `pub static BUILTINS;`，模块与源码目录仍使用后续的 `pub const BUILTIN_MODULES, BUILTIN_SOURCES;`。
 - **Rust 格式化注册 API 迁移：** `FormatRegistration { matches, format }` 改为 `FormatRegistration::view(matches, format)`；格式化回调及 `FormatChild` 的 `bool` 参数改为 `&rils_syntax::format::FormatSpec`，子值 visitor 改为借用的 `dyn Fn`，允许保留声明上下文。叶子可通过 `leaf::<T, Policy>()` 或 `projected::<Wrapper, T, Policy>()` 共用借用格式化策略，使用 `with_type` 限定声明类型。标准库数值、字符串、Option/Result 和 Vec 统一使用此注册，内建标量描述符不再重复注册 `Display::fmt`；直接格式化改用 `Value` 的 Display/Debug 或 `formatting::format_value`，自定义 native 方法注册保留。
 
 - 自定义 native 值进入组合存储后，Display 保留原描述符方法；字段引用和容器内递归格式化不再退回占位符或底层 Rust 负载的默认文本。

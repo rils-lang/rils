@@ -376,6 +376,7 @@ impl Input {
                 opaque_native: false,
                 source: Some(#source),
                 supertraits: &[#(#supertraits),*],
+                trait_impls: &[],
                 type_parameters: &[#(#type_parameters),*],
                 members: &[#(#associated,)* #(#methods),*],
                 signature: None,

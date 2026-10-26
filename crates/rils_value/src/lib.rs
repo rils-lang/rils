@@ -6,7 +6,8 @@ mod storage;
 
 pub use dynamic::{
     CompactDynamicObject, DynamicCallContext, DynamicField, DynamicLayout, DynamicObject,
-    DynamicPathLease, DynamicPathStep, DynamicType, DynamicValue, DynamicValueMut, DynamicValueRef,
-    IndexedView, OwnedElements, SequenceBorrowLedger, SequenceItemLease, SequenceIteratorLease,
+    DynamicPathLease, DynamicPathStep, DynamicProjection, DynamicSlot, DynamicType, DynamicValue,
+    DynamicValueMut, DynamicValueRef, IndexedView, OwnedElements, SequenceBorrowLedger,
+    SequenceItemLease, SequenceIteratorLease,
 };
 pub use native::{NativeCallContext, NativeChildren, NativeLeafRef, NativeObject, NativeType};

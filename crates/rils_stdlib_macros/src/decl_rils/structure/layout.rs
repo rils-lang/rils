@@ -2,30 +2,22 @@
 use super::*;
 
 pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
-    let (arity, boxed) = shape(&definition.item).ok_or_else(|| Error::new_spanned(
-        &definition.item,
-        "native collection layout requires declared sequence storage or a supported storage field",
-    ))?;
+    if let Some(wrapper) = opaque::parameter(&definition.item)? {
+        return Ok(opaque::layout_tokens(definition, &wrapper));
+    }
+    if let Some(wrapper) = slot::wrapper(&definition.item)? {
+        return Ok(opaque::layout_tokens(definition, &wrapper));
+    }
+    let arity = shape(&definition.item).ok_or_else(|| {
+        Error::new_spanned(
+            &definition.item,
+            "native layout requires declared storage or an opaque mapping",
+        )
+    })?;
     let name = definition.item.ident.to_string();
     let parameters = storage::language_parameters(&definition.item)?;
-    let element = if storage::parameter(&definition.item)?.is_some() {
-        storage::element_type(&definition.item)?
-    } else if arity == 1 {
-        let parameter = &parameters[0];
-        syn::parse_quote!(#parameter)
-    } else {
-        syn::parse_quote!((#(#parameters),*))
-    };
+    let element = storage::element_type(&definition.item)?;
     let item_layout = element_layout(&element, &parameters)?;
-    let layout = if boxed {
-        quote! {
-            Some(Ok(rils_value::DynamicLayout::of::<std::boxed::Box<dyn std::any::Any>>(ty.clone())))
-        }
-    } else {
-        quote! {
-            Some(#item_layout.map(|item| rils_value::DynamicLayout::sequence(ty.clone(), item)))
-        }
-    };
     Ok(quote! {
         pub fn matches(ty: &crate::Type) -> bool {
             matches!(ty, crate::Type::Named { name, arguments }
@@ -38,7 +30,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenS
             let crate::Type::Named { arguments, .. } = ty else { return None; };
             if !matches(ty) { return None; }
             let _ = resolve_child;
-            #layout
+            Some(#item_layout.map(|item| rils_value::DynamicLayout::sequence(ty.clone(), item)))
         }
     })
 }
@@ -105,25 +97,11 @@ fn element_layout(ty: &Type, parameters: &[syn::Ident]) -> syn::Result<proc_macr
     }
 }
 
-pub(super) fn shape(item: &ItemStruct) -> Option<(usize, bool)> {
-    if storage::parameter(item).ok().flatten().is_some() {
-        return Some((storage::language_parameters(item).ok()?.len(), false));
+pub(super) fn shape(item: &ItemStruct) -> Option<usize> {
+    if storage::kind(item).ok().flatten() == Some(storage::Kind::Sequence) {
+        return Some(storage::language_parameters(item).ok()?.len());
     }
-    let Fields::Unnamed(fields) = &item.fields else {
-        return None;
-    };
-    if fields.unnamed.len() != 1 {
-        return None;
-    }
-    let storage = fields
-        .unnamed
-        .first()?
-        .ty
-        .to_token_stream()
-        .to_string()
-        .replace(' ', "");
-    let type_count = item.generics.type_params().count();
-    (type_count == 1 && storage == "std::boxed::Box<T>").then_some((1, true))
+    None
 }
 
 #[cfg(test)]
@@ -162,7 +140,7 @@ mod tests {
         assert!(metadata.contains("TypePattern :: Generic (\"A\")"));
         assert!(metadata.contains("TypePattern :: Generic (\"B\")"));
         assert!(!metadata.contains("S :: IntoIter"));
-        assert_eq!(shape(&definition.item), Some((2, false)));
+        assert_eq!(shape(&definition.item), Some(2));
         let bridge = vector::tokens(&definition).unwrap().to_string();
         assert!(bridge.contains("EntryShape :: Tuple"), "{bridge}");
         assert!(bridge.contains("Parameter (1usize)"), "{bridge}");
@@ -185,7 +163,7 @@ mod tests {
         let layout = tokens(&definition).unwrap().to_string();
         syn::parse2::<syn::File>(tokens(&definition).unwrap()).unwrap();
         assert!(layout.contains("Type :: Tuple"));
-        assert_eq!(shape(&definition.item), Some((1, false)));
+        assert_eq!(shape(&definition.item), Some(1));
         let bridge = vector::tokens(&definition).unwrap().to_string();
         assert!(bridge.contains("entry schema repeats a language type parameter"));
         let legacy_heap = syn::parse_quote!(
