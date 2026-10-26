@@ -1,0 +1,44 @@
+use core::default::Default as Empty;
+use std::collections::VecDeque as Queue;
+
+struct Item { value: i32 }
+type Items = Vec<Item>;
+type ReversedMap<V, K> = HashMap<K, V>;
+mod aliases {
+    pub type Heap<T> = BinaryHeap<T>;
+    pub type Map<V> = BTreeMap<i32, V>;
+    pub type Set = HashSet<i32>;
+    pub type TreeSet<T> = BTreeSet<T>;
+}
+
+let mut vector = Items::default();
+let mut deque = <Queue<Item> as Empty>::default();
+let mut heap = aliases::Heap::<i32>::default();
+let mut hash_map = ReversedMap::<Item, i32>::default();
+let mut tree_map = aliases::Map::<Item>::default();
+let mut hash_set = aliases::Set::default();
+let mut tree_set = aliases::TreeSet::<i32>::default();
+
+vector.push(Item { value: 1 });
+deque.push_back(Item { value: 2 });
+heap.push(3);
+hash_map.insert(4, Item { value: 4 });
+tree_map.insert(5, Item { value: 5 });
+hash_set.insert(6);
+tree_set.insert(7);
+let vector_item = vector.pop().unwrap();
+let deque_item = deque.pop_front().unwrap();
+assert!(vector_item.value == 1);
+assert!(deque_item.value == 2);
+assert!(heap.pop().unwrap() == 3);
+let hash_key = 4;
+let tree_key = 5;
+let hash_value = hash_map.remove(&hash_key).unwrap();
+let tree_value = tree_map.remove(&tree_key).unwrap();
+assert!(hash_value.value == 4);
+assert!(tree_value.value == 5);
+assert!(hash_set.len() == 1usize && tree_set.len() == 1usize);
+
+let qualified = <std::collections::Vec<i32> as core::default::Default>::default();
+assert!(qualified.is_empty());
+42

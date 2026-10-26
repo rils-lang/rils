@@ -15,6 +15,15 @@ impl Inferencer<'_> {
             self.apply_expected_call(expression, callee, arguments, &expected);
         }
         match (expression, &expected) {
+            (
+                Expr::Path { .. }
+                | Expr::GenericPath { .. }
+                | Expr::QualifiedPath { .. }
+                | Expr::Member { .. },
+                Type::Function { .. },
+            ) => {
+                self.record_compatible_type(expression, &expected);
+            }
             (Expr::Variable { name, .. }, _) if name != "None" => {
                 let Some(index) = self
                     .scopes
@@ -24,6 +33,18 @@ impl Inferencer<'_> {
                     return;
                 };
                 let actual = self.scopes[index][name].ty.clone();
+                if matches!(
+                    (&actual, &expected),
+                    (Type::Function { .. }, Type::Function { .. })
+                ) && !self.binding_initializers[index].contains_key(name)
+                    && self
+                        .declaration_types
+                        .function(name, &self.module_path)
+                        .is_some()
+                {
+                    self.record_compatible_type(expression, &expected);
+                    return;
+                }
                 let Some(ty) = self.merge_inferred_types(&actual, &expected) else {
                     return;
                 };
@@ -150,20 +171,9 @@ impl Inferencer<'_> {
                 Expr::Call {
                     callee, arguments, ..
                 },
-                Type::Named { name, .. },
-            ) if arguments.is_empty()
-                && is_known(&expected)
-                && matches!(callee.as_ref(),
-                    Expr::Path { segments, .. } | Expr::GenericPath { segments, .. }
-                        if segments.len() >= 2
-                            && crate::standard_library::builtin_type_name(&segments[..segments.len() - 1].join("::"))
-                                == crate::standard_library::builtin_type_name(name)
-                            && segments.last().is_some_and(|member| member == "new")
-                            && crate::standard_library::empty_native_constructor_symbol(name)
-                                .is_some()) =>
-            {
-                let id = self.expression_ids.id(expression);
-                self.result.expression_types_by_id.insert(id, expected);
+                _,
+            ) if arguments.is_empty() && self.native_self_factory_matches(callee, &expected) => {
+                self.record_compatible_type(expression, &expected);
             }
             (Expr::Call { arguments, .. }, Type::Option(inner))
                 if self
@@ -238,6 +248,37 @@ impl Inferencer<'_> {
             }
             _ => {}
         }
+    }
+
+    fn native_self_factory_matches(&self, callee: &Expr, expected: &Type) -> bool {
+        let (segments, arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::GenericPath {
+                segments,
+                arguments,
+                ..
+            } => (segments, arguments.as_slice()),
+            _ => return false,
+        };
+        let Some((method, owner)) = segments.split_last() else {
+            return false;
+        };
+        let owner = self.syntax_type(&Type::Named {
+            name: owner.join("::"),
+            arguments: arguments.to_vec(),
+        });
+        if let Type::Named { name, .. } = &owner
+            && self.declaration_types.is_declared_type(name)
+        {
+            return false;
+        }
+        crate::standard_library::builtin_owner_name(&owner)
+            .and_then(|name| {
+                crate::standard_library::empty_native_self_factory_symbol(name, method)
+            })
+            .is_some_and(|symbol| {
+                crate::standard_library::empty_native_self_factory_result_matches(symbol, expected)
+            })
     }
 
     fn record_compatible_type(&mut self, expression: &Expr, expected: &Type) {

@@ -172,11 +172,24 @@ impl Inferencer<'_> {
                 let parameter_types = parameters
                     .iter()
                     .map(|parameter| {
-                        self.optional_syntax_type(parameter.type_annotation.as_ref())
-                            .substitute(&bound_types)
+                        self.syntax_type(
+                            &self
+                                .optional_syntax_type(parameter.type_annotation.as_ref())
+                                .substitute(&bound_types),
+                        )
                     })
                     .collect::<Vec<_>>();
-                let declared_return = return_type.as_ref().map(|ty| self.syntax_type(ty));
+                let bounds = generic_parameters
+                    .iter()
+                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                    .collect();
+                let declared_return = return_type.as_ref().map(|ty| {
+                    self.syntax_type(&self.declaration_types.qualify_projections(
+                        ty,
+                        &bounds,
+                        &self.module_path,
+                    ))
+                });
                 self.scopes.last_mut().expect("scope exists").insert(
                     name.clone(),
                     Binding {
@@ -188,6 +201,18 @@ impl Inferencer<'_> {
                     },
                 );
                 let resolved = self.with_scope_value(|inferencer| {
+                    for parameter in generic_parameters {
+                        inferencer.scopes.last_mut().expect("scope exists").insert(
+                            parameter.name.clone(),
+                            Binding {
+                                constructor: None,
+                                ty: Type::BoundVariable {
+                                    name: parameter.name.clone(),
+                                    bounds: parameter.bounds.clone(),
+                                },
+                            },
+                        );
+                    }
                     for parameter in parameters {
                         let ty =
                             inferencer.optional_syntax_type(parameter.type_annotation.as_ref());
@@ -253,11 +278,51 @@ impl Inferencer<'_> {
             }
             Stmt::TypeAlias { .. } => Type::Unit,
             Stmt::Impl {
-                target, methods, ..
+                target,
+                methods,
+                generic_parameters,
+                ..
             } => {
                 let target = self.syntax_type(target);
                 for method in methods {
+                    let saved_module = self.module_path.clone();
+                    if let Some(module) = &method.definition_module {
+                        self.module_path = module.clone();
+                    }
                     self.with_scope_value(|inferencer| {
+                        if method.definition_module.is_some() {
+                            for (name, _, kind) in inferencer
+                                .declaration_types
+                                .lexical_symbols(&inferencer.module_path)
+                            {
+                                if kind == crate::analysis::SymbolKind::Function
+                                    && let Some(declaration) = inferencer
+                                        .declaration_types
+                                        .function(&name, &inferencer.module_path)
+                                {
+                                    inferencer.scopes.last_mut().expect("scope exists").insert(
+                                        name,
+                                        Binding {
+                                            constructor: None,
+                                            ty: declaration.signature,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        for parameter in generic_parameters.iter().chain(&method.generic_parameters)
+                        {
+                            inferencer.scopes.last_mut().expect("scope exists").insert(
+                                parameter.name.clone(),
+                                Binding {
+                                    constructor: None,
+                                    ty: Type::BoundVariable {
+                                        name: parameter.name.clone(),
+                                        bounds: parameter.bounds.clone(),
+                                    },
+                                },
+                            );
+                        }
                         inferencer.scopes.last_mut().expect("scope exists").insert(
                             "Self".into(),
                             Binding {
@@ -302,6 +367,7 @@ impl Inferencer<'_> {
                             });
                         }
                     });
+                    self.module_path = saved_module;
                 }
                 Type::Unit
             }

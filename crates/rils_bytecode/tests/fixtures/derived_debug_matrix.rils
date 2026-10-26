@@ -1,0 +1,26 @@
+struct Leaf { value: i32 }
+
+impl Debug for Leaf {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("custom")
+    }
+}
+
+#[derive(Debug)]
+struct Empty {}
+
+#[derive(Debug)]
+enum Choice { Unit, One(Leaf), Record { leaf: Leaf }, EmptyTuple() }
+
+#[derive(Debug)]
+struct Outer { choice: Choice, empty: Empty }
+
+let value = Outer { choice: Choice::One(Leaf { value: 42 }), empty: (Empty {}) };
+println!("{:?}", &value);
+println!("{:#?}", &value);
+let unit = Choice::Unit;
+let record = Choice::Record { leaf: Leaf { value: 42 } };
+let empty_tuple = Choice::EmptyTuple();
+println!("{:?}|{:?}|{:?}", &unit, &record, &empty_tuple);
+println!("{:#?}|{:#?}|{:#?}", &unit, &record, &empty_tuple);
+42

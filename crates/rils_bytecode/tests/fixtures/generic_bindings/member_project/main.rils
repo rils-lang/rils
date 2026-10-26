@@ -1,0 +1,9 @@
+mod model;
+use model::{Holder, Number, Truth};
+let number = Holder { value: Number { value: 1 } };
+let truth = Holder { value: Truth { value: true } };
+type NumberHolder = Holder<Number>;
+type TruthHolder = Holder<Truth>;
+let answer: NumberHolder::Item = number.read();
+let flag: TruthHolder::Item = truth.read();
+answer == 42 && flag && NumberHolder::read(&number) == 42 && Holder::<Truth>::read(&truth)

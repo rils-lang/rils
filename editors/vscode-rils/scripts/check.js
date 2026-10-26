@@ -56,4 +56,13 @@ for (const requiredSyntax of [
 }
 
 new Function(fs.readFileSync(bundledExtension, "utf8"));
+const callPattern = JSON.parse(grammar).repository.functions.patterns.find(
+  (pattern) => pattern.name === "entity.name.function.call.rils",
+);
+const callRegex = new RegExp(callPattern.match, "u");
+for (const source of ["make()", "make::<bool>()", "factory::<Vec<i32>>"]) {
+  if (!callRegex.test(source)) {
+    throw new Error(`Function highlighting does not recognize ${source}.`);
+  }
+}
 console.log("VS Code extension files are valid.");

@@ -135,13 +135,19 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 当前内置模块骨架为：
 
 ```text
-core::{clone, iter, option, result}
+core::{boxed, clone, iter, option, rc, result}
 std::{collections, io, fs}
 prelude
 ```
 
-`core::option` 与 `core::result` 分别导出对应构造器、状态判断、`unwrap` 和 `unwrap_or`；
-同一组常用构造器也由 prelude 自动引入。
+`core::option` 与 `core::result` 分别导出对应类型、构造器和状态判断函数；
+同一组常用构造器也由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或
+`value.unwrap_or(default)`；旧全局函数及这两个模块中的同名函数导出已移除。
+
+`core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出。`core::rc::Rc<T>`
+使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；
+Weak 也支持显式 `clone`，`upgrade` 在仍有拥有者时返回 `Some(Rc<T>)`，否则返回 `None`。
+克隆 Rc/Weak 只复制句柄，不要求内部的 T 实现 Clone。
 
 常用 Option、Result、Vec 和迭代器名字仍由 prelude 自动提供。`std::io::print` 与
 `std::io::println` 当前是底层函数；日常输出仍推荐 `print!` 和 `println!` 宏。

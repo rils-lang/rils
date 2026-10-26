@@ -110,6 +110,7 @@ impl Server {
             for (module, program) in programs {
                 syntax.insert_module(module, program);
             }
+            self.compilation.prepare_project(project_id);
 
             let analysis = {
                 let semantics = self

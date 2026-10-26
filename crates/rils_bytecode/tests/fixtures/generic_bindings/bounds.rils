@@ -1,0 +1,2 @@
+fn unused<T: Default>() -> bool { true }
+unused::<fn() -> i32>()

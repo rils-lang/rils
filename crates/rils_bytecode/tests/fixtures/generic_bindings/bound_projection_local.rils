@@ -1,0 +1,4 @@
+trait Left { type Item; }
+trait Right { type Item; }
+fn invalid<T: Left + Right>() { let value: T::Item = 1; }
+true

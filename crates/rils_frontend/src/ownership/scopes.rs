@@ -76,8 +76,11 @@ impl Checker<'_> {
     }
 
     pub(super) fn diagnostic(&mut self, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push(AnalysisDiagnostic::error(message, span));
+        let diagnostic = AnalysisDiagnostic::error(message, span);
+        if !self.generic_assumptions.is_empty() {
+            self.generic_diagnostics.push(diagnostic.clone());
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {

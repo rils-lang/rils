@@ -1,0 +1,6 @@
+use crate::bridge::Selected as Chosen;
+struct Item { value: i32 }
+struct Holder;
+impl Chosen for Holder {
+    fn read(self, value: Item) -> Item { value }
+}

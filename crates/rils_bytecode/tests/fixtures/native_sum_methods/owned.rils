@@ -37,6 +37,6 @@ fn run() -> i32 {
     assert!(text(failure_expect.expect_err("unexpected")) == "expect_err");
 
     let success: Result<i32, string> = Ok(42);
-    unwrap(success)
+    success.unwrap()
 }
 run()

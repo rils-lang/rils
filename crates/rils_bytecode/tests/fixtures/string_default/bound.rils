@@ -1,0 +1,10 @@
+fn retain<T: Default>(value: T) -> T { value }
+
+let direct = retain(string::default());
+let aliased = retain(<string as Default>::default());
+let pair = retain(<(string, string) as Default>::default());
+let array = retain(<[string; 2] as Default>::default());
+assert!(direct.is_empty() && aliased.is_empty());
+assert!(pair.0.is_empty() && pair.1.is_empty());
+assert!(array[0].is_empty() && array[1].is_empty());
+direct

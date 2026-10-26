@@ -211,7 +211,9 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn expression_type(&self, expression: &Expr) -> Option<Type> {
         let id = self.expression_id(expression).ok()?;
-        self.typeck_results.expression_type(id).cloned()
+        self.typeck_results
+            .expression_type(id)
+            .map(|ty| self.signature_type(ty))
     }
 
     pub(super) fn resolved_definition(&self, id: rils_frontend::ExprId) -> Option<MethodInfo> {

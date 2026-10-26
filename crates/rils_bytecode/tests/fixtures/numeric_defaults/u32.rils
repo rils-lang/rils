@@ -1,0 +1,5 @@
+let value: u32 = u32::default();
+let qualified = <u32 as Default>::default();
+assert!(value == 0u32 && qualified == 0u32);
+assert!(type_of(value) == "u32" && type_of(qualified) == "u32");
+value

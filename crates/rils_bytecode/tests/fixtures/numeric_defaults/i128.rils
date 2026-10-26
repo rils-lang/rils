@@ -1,0 +1,5 @@
+let value: i128 = i128::default();
+let qualified = <i128 as Default>::default();
+assert!(value == 0i128 && qualified == 0i128);
+assert!(type_of(value) == "i128" && type_of(qualified) == "i128");
+value

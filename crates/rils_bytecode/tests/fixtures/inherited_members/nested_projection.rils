@@ -1,0 +1,9 @@
+trait Outer { type Item; }
+trait Inner { type Item; }
+struct Holder<T> { value: T }
+struct Leaf<T> { value: T }
+impl<T> Outer for Holder<T> { type Item = Leaf<T>; }
+impl<T> Inner for Leaf<T> { type Item = T; }
+type Nested<T: Outer> = <<T as Outer>::Item as Inner>::Item;
+fn nested<T: Outer>(value: Nested<T>) -> Nested<T> { value }
+nested::<Holder<i32>>(42) == 42 && nested::<Holder<bool>>(true)

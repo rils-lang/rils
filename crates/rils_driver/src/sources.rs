@@ -104,6 +104,7 @@ impl ProjectSources {
 
     pub fn analyze_project(&mut self, host: &HostContract) {
         let project = self.project_id();
+        self.session.prepare_project(project);
         let analysis = {
             let semantics = self
                 .session
@@ -116,6 +117,15 @@ impl ProjectSources {
             rils_frontend::analyze_project_with_host(syntax, semantics.module_graph(), host)
         };
         self.session.set_project_analysis(project, host, analysis);
+    }
+
+    pub fn prepared_root_program(&mut self) -> Program {
+        let project = self.project_id();
+        self.session.prepare_project(project);
+        self.session
+            .project_syntax(project)
+            .expect("registered project syntax")
+            .root_program()
     }
 
     pub fn parse(

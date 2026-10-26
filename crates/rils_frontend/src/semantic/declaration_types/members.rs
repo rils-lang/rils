@@ -1,0 +1,66 @@
+//! Source member eligibility shares the trait obligation solver.
+use super::*;
+
+impl DeclarationTypeResolver {
+    pub fn has_field(&self, target: &Type, field: &str) -> bool {
+        matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.contains(field)))
+    }
+
+    /// Matching source traits, with concrete obligations evaluated before selection.
+    /// None leaves inherent methods and unresolved receiver types to their own lookup.
+    pub fn member_candidates(
+        &self,
+        target: &Type,
+        member: &str,
+    ) -> Option<Vec<(Type, TraitObligation)>> {
+        if !target.is_concrete_type() {
+            return None;
+        }
+        if self
+            .inherent_methods
+            .iter()
+            .any(|(pattern, methods, module)| {
+                methods.iter().any(|name| name == member)
+                    && crate::types::infer_generic_arguments(
+                        &self.resolve(pattern, module),
+                        target,
+                        &mut HashMap::new(),
+                    )
+                    .is_ok()
+            })
+        {
+            return None;
+        }
+        let candidates = self.implementations.iter().filter_map(|declaration| {
+            if !declaration.methods.iter().any(|name| name == member) {
+                return None;
+            }
+            let bindings = self.match_implementation(declaration, target, None)?;
+            Some(
+                self.resolve(&declaration.trait_type, &declaration.module)
+                    .substitute(&bindings),
+            )
+        });
+        let mut candidates = candidates
+            .map(|required| {
+                let result = self.trait_obligation(target, &required);
+                (required, result)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|(required, _)| required.to_string());
+        candidates.dedup();
+        (!candidates.is_empty()).then_some(candidates)
+    }
+
+    /// A nominal runtime method table retains trait names; recover full trait
+    /// arguments from its source declaration before checking eligibility.
+    pub fn member_candidate_available(&self, target: &Type, member: &str, owner: &str) -> bool {
+        self.member_candidates(target, member)
+            .is_none_or(|candidates| {
+                candidates.iter().any(|(required, result)| {
+                    matches!(required, Type::Named { name, .. } if name == owner)
+                        && *result == TraitObligation::Satisfied
+                })
+            })
+    }
+}

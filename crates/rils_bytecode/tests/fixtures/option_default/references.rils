@@ -1,0 +1,12 @@
+{
+let mut value = 4;
+let mut slot: Option<&mut i32> = Option::default();
+assert!(slot.is_none());
+slot = Some(&mut value);
+let first = slot.unwrap();
+let second = &mut value;
+*first = 9;
+*second = *first + 1;
+assert!(value == 10);
+true
+}

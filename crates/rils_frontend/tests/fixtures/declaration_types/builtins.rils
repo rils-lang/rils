@@ -1,0 +1,7 @@
+use core::rc::Rc as Shared;
+type Items = std::collections::Vec<Option<Shared<i32>>>;
+
+mod local {
+    struct Rc<T> { item: T }
+    use core::rc::Rc as Shared;
+}

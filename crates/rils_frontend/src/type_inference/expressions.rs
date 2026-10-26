@@ -22,13 +22,16 @@ impl Inferencer<'_> {
         segments: &[String],
         arguments: &[Type],
     ) -> Option<(&'static str, Vec<Type>)> {
-        let Type::Named { name, arguments } = self.associated_owner(segments, arguments)? else {
-            return None;
-        };
-        if self.declaration_types.is_declared_type(&name) {
+        let owner = self.associated_owner(segments, arguments)?;
+        if let Type::Named { name, .. } = &owner
+            && self.declaration_types.is_declared_type(name)
+        {
             return None;
         }
-        crate::standard_library::builtin_type_name(&name).map(|owner| (owner, arguments))
+        let name = crate::standard_library::builtin_owner_name(&owner)?;
+        let (_, arguments) = crate::standard_library::builtin_type_arguments(&owner)?;
+        let arguments = arguments.into_iter().cloned().collect();
+        Some((name, arguments))
     }
 
     fn declared_associated_function_type(
@@ -37,7 +40,11 @@ impl Inferencer<'_> {
         arguments: &[Type],
     ) -> Option<Type> {
         let member = segments.last()?;
-        let Type::Named { name, arguments } = self.associated_owner(segments, arguments)? else {
+        let owner = self.associated_owner(segments, arguments)?;
+        if let Some(signature) = self.selected_member_type(&owner, member, false) {
+            return Some(signature);
+        }
+        let Type::Named { name, arguments } = owner else {
             return None;
         };
         if !self.declaration_types.is_declared_type(&name) {
@@ -65,6 +72,54 @@ impl Inferencer<'_> {
         }
     }
 
+    fn builtin_receiver_call_type(&self, callee: &Expr, arguments: &[Type]) -> Option<Type> {
+        let Expr::Path { segments, .. } = callee else {
+            return None;
+        };
+        let owner = self.associated_owner(segments, &[])?;
+        if let Type::Named { name, .. } = &owner
+            && self.declaration_types.is_declared_type(name)
+        {
+            return None;
+        }
+        let target = match arguments.first()? {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            target => target,
+        };
+        let owner_name = crate::standard_library::builtin_owner_name(&owner)?;
+        if crate::standard_library::builtin_owner_name(target)? != owner_name {
+            return None;
+        }
+        // A bare owner obtains its generic arguments from the explicit receiver;
+        // a concrete type alias retains the constraints of its declaration.
+        let target = match &owner {
+            Type::Named { arguments, .. } if arguments.is_empty() => target,
+            owner => owner,
+        };
+        let name = segments.last()?;
+        let receiver = crate::standard_library::builtin_receiver_mode(target, name)?;
+        let Type::Function {
+            parameters: Some(mut parameters),
+            return_type,
+        } = crate::standard_library::builtin_member_type(target, name)?
+        else {
+            return None;
+        };
+        parameters.insert(
+            0,
+            match receiver {
+                rils_builtins::ReceiverMode::Owned => target.clone(),
+                rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable => {
+                    Type::Reference {
+                        mutable: receiver == rils_builtins::ReceiverMode::Mutable,
+                        inner: Box::new(target.clone()),
+                    }
+                }
+            },
+        );
+        Some(Type::function(parameters, *return_type))
+    }
+
     pub(super) fn expression(&mut self, expression: &Expr, returns: &mut Vec<Type>) -> Type {
         let id = self.expression_ids.id(expression);
         let ty = self.expression_inner(expression, id, returns);
@@ -89,6 +144,37 @@ impl Inferencer<'_> {
                     .host_types
                     .resolved_expression_path(expression)
                     .unwrap_or(segments);
+                if matches!(expression, Expr::GenericPath { .. })
+                    && let Some(declaration) = self
+                        .declaration_types
+                        .function(&segments.join("::"), &self.module_path)
+                {
+                    let substitutions = declaration
+                        .parameters
+                        .iter()
+                        .map(|parameter| parameter.name.clone())
+                        .zip(owner_arguments.iter().map(|ty| self.syntax_type(ty)))
+                        .collect();
+                    return self.syntax_type(&declaration.signature.substitute(&substitutions));
+                }
+                if let [owner, member] = segments
+                    && let Some(Binding {
+                        ty: Type::BoundVariable { bounds, .. },
+                        ..
+                    }) = self.lookup(owner)
+                {
+                    let target = Type::Variable(owner.clone());
+                    let bounds = bounds
+                        .iter()
+                        .map(|bound| self.syntax_type(bound))
+                        .collect::<Vec<_>>();
+                    let candidates = self
+                        .declaration_types
+                        .bound_member_candidates(&bounds, &target, member);
+                    if let [(_, signature)] = candidates.as_slice() {
+                        return signature.clone();
+                    }
+                }
                 self.host_functions
                     .get(&segments.join("::"))
                     .cloned()
@@ -182,20 +268,25 @@ impl Inferencer<'_> {
                 trait_name,
                 member,
                 ..
-            } if trait_name.rsplit("::").next() == Some("IntoIterator")
-                && member == "into_iter" =>
-            {
-                let target = self.syntax_type(target);
-                Type::function(vec![target.clone()], target)
-            }
-            Expr::QualifiedPath {
-                target,
-                trait_name,
-                member,
-                ..
             } => {
                 let target = self.syntax_type(target);
-                let trait_name = trait_name.rsplit("::").next().unwrap_or(trait_name);
+                let Type::Named { name, .. } = self.syntax_type(&Type::named(trait_name)) else {
+                    return Type::opaque_function();
+                };
+                if self.declaration_types.is_declared_type(&name) {
+                    return self
+                        .declaration_types
+                        .trait_member(&name, &target, member)
+                        .unwrap_or_else(Type::opaque_function);
+                }
+                let Some(trait_name) = crate::standard_library::builtin_trait_name(&name)
+                    .filter(|_| !self.declaration_types.is_declared_type(&name))
+                else {
+                    return Type::opaque_function();
+                };
+                if trait_name == "IntoIterator" && member == "into_iter" {
+                    return Type::function(vec![target.clone()], target);
+                }
                 let Some(Type::Function {
                     parameters: Some(mut parameters),
                     return_type,
@@ -383,7 +474,11 @@ impl Inferencer<'_> {
                 let callee_type = self
                     .partial_member_call_type(callee, &argument_types, id)
                     .or_else(|| self.trait_call_type(callee, &argument_types))
+                    .or_else(|| self.builtin_receiver_call_type(callee, &argument_types))
                     .unwrap_or(callee_type);
+                self.result
+                    .expression_types_by_id
+                    .insert(self.expression_ids.id(callee), callee_type.clone());
                 if let Type::Function {
                     parameters: Some(parameters),
                     ..
@@ -413,22 +508,6 @@ impl Inferencer<'_> {
                         "Ok" => Type::Result(payload, Box::new(Type::Unknown)),
                         "Err" => Type::Result(Box::new(Type::Unknown), payload),
                         _ => unreachable!(),
-                    };
-                }
-                if let Expr::Variable { name, .. } = callee.as_ref() {
-                    return match name.as_str() {
-                        "is_ok" | "is_err" => Type::Bool,
-                        "None" => Type::Option(Box::new(Type::Unknown)),
-                        "unwrap" => value_inner(argument_types.first().cloned()),
-                        "unwrap_or" => argument_types
-                            .get(1)
-                            .cloned()
-                            .unwrap_or_else(|| option_inner(argument_types.first().cloned())),
-                        "clone" => match argument_types.first() {
-                            Some(Type::Reference { inner, .. }) => (**inner).clone(),
-                            _ => Type::Unknown,
-                        },
-                        _ => self.call_result(&callee_type, &argument_types),
                     };
                 }
                 let result = self.call_result(&callee_type, &argument_types);

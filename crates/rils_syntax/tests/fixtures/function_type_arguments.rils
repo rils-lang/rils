@@ -1,0 +1,4 @@
+make::<bool>();
+crate::factory::<Vec<i32>>();
+super::choose::<char, i32>;
+Box::<i32>::new(4);

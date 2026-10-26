@@ -1,0 +1,16 @@
+fn unwrap(value: i32) -> string {
+    if value == 42 { "user" } else { "unexpected" }
+}
+
+fn unwrap_or(value: bool, default: i32) -> string {
+    if value { "custom" } else { "fallback" }
+}
+
+let first: string = unwrap(42);
+let second: string = unwrap_or(true, 0);
+let third: string = unwrap_or(false, 0);
+if first == "user" && second == "custom" && third == "fallback" {
+    42
+} else {
+    0
+}

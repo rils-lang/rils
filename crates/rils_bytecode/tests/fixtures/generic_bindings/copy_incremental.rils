@@ -1,0 +1,7 @@
+fn previous<T: Copy>(value: T, token: Token<i32>) -> bool {
+    let pair = (value, value);
+    let first = token;
+    let second = token;
+    first.number == second.number
+}
+previous(true, number())

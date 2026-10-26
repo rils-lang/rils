@@ -1,0 +1,33 @@
+//! Preserve previously evaluated declarations in a long-lived Engine.
+use super::*;
+
+impl DeclarationTypeResolver {
+    pub fn extend(&mut self, next: Self) {
+        self.copy_types.extend(next.copy_types);
+        self.types.extend(next.types);
+        self.exposed_types.extend(next.exposed_types);
+        self.aliases.extend(next.aliases);
+        for (module, imports) in next.imports {
+            self.imports.entry(module).or_default().extend(imports);
+        }
+        for (module, globs) in next.globs {
+            self.globs.entry(module).or_default().extend(globs);
+        }
+        self.private_paths.extend(next.private_paths);
+        self.functions.extend(next.functions);
+        self.traits.extend(next.traits);
+        for declaration in next.implementations {
+            self.implementations.retain(|previous| {
+                previous.module != declaration.module
+                    || previous.target != declaration.target
+                    || previous.trait_type != declaration.trait_type
+            });
+            self.implementations.push(declaration);
+        }
+        self.inherent_methods.extend(next.inherent_methods);
+        self.fields.extend(next.fields);
+        self.host_types.extend(next.host_types);
+        self.host_flags.extend(next.host_flags);
+        self.symbols.extend(next.symbols);
+    }
+}

@@ -1,0 +1,4 @@
+fn seed() -> i32 { 42 }
+pub trait Read {
+    fn read(&self) -> i32 { seed() }
+}

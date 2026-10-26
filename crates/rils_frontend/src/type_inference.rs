@@ -16,6 +16,7 @@ mod calls;
 mod constructors;
 mod expected;
 mod expressions;
+mod generic_members;
 mod numeric;
 mod statements;
 
@@ -115,11 +116,7 @@ impl<'a> Inferencer<'a> {
         for (name, return_type) in [
             ("#rils_native_print", Type::Unit),
             ("#rils_native_println", Type::Unit),
-            ("type_of", Type::String),
-            ("clone", Type::Unknown),
             ("#rils_native_assert", Type::Unit),
-            ("is_some", Type::Bool),
-            ("is_none", Type::Bool),
         ] {
             globals.insert(
                 name.into(),
@@ -231,9 +228,24 @@ impl<'a> Inferencer<'a> {
     }
 
     fn syntax_type(&self, ty: &Type) -> Type {
-        let ty = self
-            .declaration_types
-            .resolve(&self.host_types.resolved_type(ty), &self.module_path);
+        let bounds = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter_map(|(name, binding)| {
+                if let Type::BoundVariable { bounds, .. } = &binding.ty {
+                    Some((name.clone(), bounds.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let ty = self.declaration_types.qualify_projections(
+            &self.host_types.resolved_type(ty),
+            &bounds,
+            &self.module_path,
+        );
+        let ty = self.declaration_types.resolve(&ty, &self.module_path);
         if let Type::Associated {
             base,
             trait_name: Some(trait_name),
@@ -272,14 +284,7 @@ impl<'a> Inferencer<'a> {
                     return item;
                 }
             }
-            if name == "IntoIter"
-                && (self
-                    .types
-                    .get(owner)
-                    .is_some_and(|definition| definition.implemented_traits.contains("Iterator"))
-                    || rils_builtins::builtin(owner)
-                        .is_some_and(|definition| definition.member("next").is_some()))
-            {
+            if name == "IntoIter" && self.has_declared_trait(base, "Iterator") {
                 return *base.clone();
             }
         }
@@ -292,7 +297,15 @@ impl<'a> Inferencer<'a> {
 
     fn impl_parameter_type(&self, parameter: &Parameter, target: &Type) -> Type {
         if parameter.name != "self" {
-            return self.optional_syntax_type(parameter.type_annotation.as_ref());
+            let ty = self.optional_syntax_type(parameter.type_annotation.as_ref());
+            let bindings = self
+                .scopes
+                .iter()
+                .flat_map(|scope| scope.iter())
+                .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
+                .map(|(name, binding)| (name.clone(), binding.ty.clone()))
+                .collect();
+            return ty.substitute(&bindings);
         }
         let Some(ty) = parameter.type_annotation.as_ref() else {
             return target.clone();
@@ -430,6 +443,8 @@ impl<'a> Inferencer<'a> {
                 Stmt::Impl {
                     target,
                     trait_name,
+                    trait_arguments,
+                    generic_parameters,
                     associated_types,
                     methods,
                     ..
@@ -453,20 +468,37 @@ impl<'a> Inferencer<'a> {
                         }
                     }
                     for method in methods {
+                        let mut bounds = generic_parameters
+                            .iter()
+                            .chain(&method.generic_parameters)
+                            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                            .collect::<HashMap<_, _>>();
+                        if let Some(name) = trait_name {
+                            bounds.insert(
+                                "Self".into(),
+                                vec![Type::Named {
+                                    name: name.clone(),
+                                    arguments: trait_arguments.clone(),
+                                }],
+                            );
+                        }
+                        let signature_type = |ty: &Type| {
+                            let ty = self.declaration_types.qualify_projections(
+                                &self.host_types.resolved_type(ty),
+                                &bounds,
+                                &self.module_path,
+                            );
+                            resolve_impl_self(&ty, &target)
+                        };
                         let receiver = method
                             .parameters
                             .first()
                             .filter(|parameter| parameter.name == "self")
                             .map(|parameter| {
-                                parameter.type_annotation.as_ref().map_or_else(
-                                    || target.clone(),
-                                    |ty| {
-                                        resolve_impl_self(
-                                            &self.host_types.resolved_type(ty),
-                                            &target,
-                                        )
-                                    },
-                                )
+                                parameter
+                                    .type_annotation
+                                    .as_ref()
+                                    .map_or_else(|| target.clone(), signature_type)
                             });
                         let parameters = method
                             .parameters
@@ -476,19 +508,15 @@ impl<'a> Inferencer<'a> {
                                 parameter
                                     .type_annotation
                                     .as_ref()
-                                    .map_or(Type::Unknown, |ty| {
-                                        resolve_impl_self(
-                                            &self.host_types.resolved_type(ty),
-                                            &target,
-                                        )
-                                    })
+                                    .map_or(Type::Unknown, signature_type)
                             })
                             .collect();
                         let function = Type::function(
                             parameters,
-                            method.return_type.as_ref().map_or(Type::Unknown, |ty| {
-                                resolve_impl_self(&self.host_types.resolved_type(ty), &target)
-                            }),
+                            method
+                                .return_type
+                                .as_ref()
+                                .map_or(Type::Unknown, signature_type),
                         );
                         if trait_name.is_none() || !definition.methods.contains_key(&method.name) {
                             definition.methods.insert(method.name.clone(), function);
@@ -506,6 +534,9 @@ impl<'a> Inferencer<'a> {
     }
 
     fn field_type(&self, object_type: &Type, field: &str) -> Type {
+        if let Some(member) = self.bound_member_type(object_type, field) {
+            return member;
+        }
         if let Type::Reference { inner, .. } = object_type {
             return self.field_type(inner, field);
         }
@@ -529,13 +560,6 @@ impl<'a> Inferencer<'a> {
         }
         if let Some(member) = crate::standard_library::builtin_member_type(object_type, field) {
             return member;
-        }
-        if field == "into_iter"
-            && let Type::Named { name, .. } = object_type
-            && rils_builtins::builtin(name)
-                .is_some_and(|definition| definition.member("next").is_some())
-        {
-            return Type::function(Vec::new(), object_type.clone());
         }
         if field == "clone"
             && crate::standard_library::builtin_owner_name(object_type).is_some()
@@ -587,35 +611,38 @@ impl<'a> Inferencer<'a> {
             return Type::Unknown;
         };
         let iterator_item = self.iterable_item_type(object_type);
-        self.types.get(name).map_or(Type::Unknown, |definition| {
-            let substitutions = definition
-                .generic_parameters
-                .iter()
-                .cloned()
-                .zip(arguments.iter().cloned())
-                .collect::<HashMap<_, _>>();
-            let member = definition
-                .fields
-                .get(field)
-                .or_else(|| definition.methods.get(field))
-                .cloned()
-                .or_else(|| {
-                    ((definition.implemented_traits.contains("Iterator") || name == "Iter")
-                        && rils_builtins::is_iterator_default_method(field))
-                    .then(|| {
-                        crate::standard_library::builtin_trait_member_type_with_iterator_item(
-                            "Iterator",
-                            object_type,
-                            field,
-                            Some(iterator_item),
-                        )
-                    })
-                    .flatten()
-                });
-            member
-                .map(|member| member.substitute(&substitutions))
-                .unwrap_or(Type::Unknown)
-        })
+        self.types
+            .get(name)
+            .and_then(|definition| {
+                let substitutions = definition
+                    .generic_parameters
+                    .iter()
+                    .cloned()
+                    .zip(arguments.iter().cloned())
+                    .collect::<HashMap<_, _>>();
+                let member = definition
+                    .fields
+                    .get(field)
+                    .cloned()
+                    .or_else(|| self.selected_member_type(object_type, field, true))
+                    .or_else(|| definition.methods.get(field).cloned())
+                    .or_else(|| {
+                        (self.has_declared_trait(object_type, "Iterator")
+                            && rils_builtins::is_iterator_default_method(field))
+                        .then(|| {
+                            crate::standard_library::builtin_trait_member_type_with_iterator_item(
+                                "Iterator",
+                                object_type,
+                                field,
+                                Some(iterator_item),
+                            )
+                        })
+                        .flatten()
+                    });
+                member.map(|member| member.substitute(&substitutions))
+            })
+            .or_else(|| self.blanket_member_type(object_type, field))
+            .unwrap_or(Type::Unknown)
     }
 
     fn iterable_item_type(&self, iterable_type: &Type) -> Type {
@@ -809,13 +836,6 @@ fn literal_type(literal: &Literal, id: ExprId) -> Type {
 fn option_inner(ty: Option<Type>) -> Type {
     match ty {
         Some(Type::Option(inner)) => *inner,
-        _ => Type::Unknown,
-    }
-}
-
-fn value_inner(ty: Option<Type>) -> Type {
-    match ty {
-        Some(Type::Option(inner)) | Some(Type::Result(inner, _)) => *inner,
         _ => Type::Unknown,
     }
 }

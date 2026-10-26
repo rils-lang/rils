@@ -1,0 +1,10 @@
+mod recursive {
+    pub struct Node { next: Option<Node> }
+}
+
+mod independent {
+    pub struct Node { value: i32 }
+    pub struct Wrapper { node: Node }
+}
+
+struct Node { value: bool }

@@ -1,0 +1,2 @@
+fn grow<T>(value: T) { grow((value,)); }
+grow(1)

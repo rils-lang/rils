@@ -13,6 +13,14 @@ impl Checker<'_> {
     }
 
     fn check_type_visibility(&mut self, ty: &Type, span: Span) {
+        if let Some(message) = self
+            .declaration_types
+            .projection_error(&self.expand(&self.syntax_type(ty)))
+        {
+            self.generic_type_diagnostics
+                .push(AnalysisDiagnostic::error(message.clone(), span));
+            self.diagnostic(message, span);
+        }
         if let Some(path) = self
             .declaration_types
             .inaccessible_type(ty, &self.module_path)
@@ -75,13 +83,27 @@ impl Checker<'_> {
             } => {
                 types.push((target, *span));
                 for method in methods {
-                    types.extend(method.parameters.iter().filter_map(|parameter| {
-                        parameter
-                            .type_annotation
-                            .as_ref()
-                            .map(|ty| (ty, parameter.span))
-                    }));
-                    types.extend(method.return_type.iter().map(|ty| (ty, method.span)));
+                    let saved = self.generic_bounds.clone();
+                    self.generic_bounds.extend(
+                        method
+                            .generic_parameters
+                            .iter()
+                            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone())),
+                    );
+                    for (ty, span) in method
+                        .parameters
+                        .iter()
+                        .filter_map(|parameter| {
+                            parameter
+                                .type_annotation
+                                .as_ref()
+                                .map(|ty| (ty, parameter.span))
+                        })
+                        .chain(method.return_type.iter().map(|ty| (ty, method.span)))
+                    {
+                        self.check_type_visibility(ty, span);
+                    }
+                    self.generic_bounds = saved;
                 }
                 types.extend(
                     associated_types
@@ -95,13 +117,27 @@ impl Checker<'_> {
                 ..
             } => {
                 for method in methods {
-                    types.extend(method.parameters.iter().filter_map(|parameter| {
-                        parameter
-                            .type_annotation
-                            .as_ref()
-                            .map(|ty| (ty, parameter.span))
-                    }));
-                    types.extend(method.return_type.iter().map(|ty| (ty, method.span)));
+                    let saved = self.generic_bounds.clone();
+                    self.generic_bounds.extend(
+                        method
+                            .generic_parameters
+                            .iter()
+                            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone())),
+                    );
+                    for (ty, span) in method
+                        .parameters
+                        .iter()
+                        .filter_map(|parameter| {
+                            parameter
+                                .type_annotation
+                                .as_ref()
+                                .map(|ty| (ty, parameter.span))
+                        })
+                        .chain(method.return_type.iter().map(|ty| (ty, method.span)))
+                    {
+                        self.check_type_visibility(ty, span);
+                    }
+                    self.generic_bounds = saved;
                 }
                 types.extend(
                     associated_types

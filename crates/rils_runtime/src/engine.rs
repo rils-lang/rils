@@ -236,6 +236,7 @@ impl Engine {
             execute_project(sources, &mut self.interpreter, &HostContract::new())
                 .map_err(RilsError::Runtime)
         } else {
+            let program = sources.prepared_root_program();
             let analysis = self.interpreter.analyze_program(&program);
             self.interpreter
                 .execute_with_analysis(&program, &analysis)

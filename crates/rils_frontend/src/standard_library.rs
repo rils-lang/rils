@@ -1,22 +1,54 @@
 mod declarations;
-pub use declarations::{BuiltinStructDeclaration, builtin_runtime_struct_declarations};
+mod traits;
+pub use declarations::{
+    BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_runtime_enum_declarations,
+    builtin_runtime_struct_declarations,
+};
+pub(crate) use traits::builtin_declares_trait;
+pub use traits::builtin_implements_with;
 
 use std::collections::HashMap;
 
 use crate::types::{FunctionSignature, Type};
 
-/// A declared zero-argument native `new` method whose result needs its owner
-/// type supplied by the call site.
-pub fn empty_native_constructor_symbol(owner: &str) -> Option<&'static str> {
+/// A declared native factory whose result type is supplied by the call site.
+pub fn empty_native_self_factory_symbol(owner: &str, method: &str) -> Option<&'static str> {
     let declaration = builtin_named_declaration(owner)?;
-    let member = declaration.member("new")?;
-    (declaration.kind == rils_builtins::BuiltinKind::Struct
-        && member.receiver.is_none()
-        && member
-            .signature
-            .is_some_and(|signature| signature.parameters.is_empty()))
+    let member = declaration.member(method)?;
+    (matches!(
+        declaration.kind,
+        rils_builtins::BuiltinKind::Primitive
+            | rils_builtins::BuiltinKind::Struct
+            | rils_builtins::BuiltinKind::Enum
+    ) && member.receiver.is_none()
+        && member.signature.is_some_and(|signature| {
+            !signature.variadic
+                && signature.parameters.is_empty()
+                && signature.result == rils_builtins::TypePattern::SelfType
+        }))
     .then_some(member.native_symbol)
     .flatten()
+}
+
+/// Check a factory result against its declaration, retaining checked generic
+/// parameters while rejecting incomplete inference and unrelated owner types.
+pub fn empty_native_self_factory_result_matches(symbol: &str, result: &Type) -> bool {
+    let Some((owner, member)) = rils_builtins::native_member_owner(symbol) else {
+        return false;
+    };
+    if empty_native_self_factory_symbol(owner.path, member.name) != Some(symbol)
+        || !result.is_type_witness()
+    {
+        return false;
+    }
+    builtin_type_arguments(result).is_some_and(|(result_owner, arguments)| {
+        std::ptr::eq(owner, result_owner) && arguments.len() == owner.type_parameters.len()
+    })
+}
+
+/// A declared zero-argument native `new` factory.
+pub fn empty_native_constructor_symbol(owner: &str) -> Option<&'static str> {
+    empty_native_self_factory_symbol(owner, "new")
 }
 
 pub fn standard_function_signature(name: &str) -> Option<FunctionSignature> {
@@ -138,21 +170,12 @@ pub fn builtin_associated_type(object: &Type, trait_name: &str, name: &str) -> O
 
 pub fn builtin_iterator_item_type(object: &Type) -> Option<Type> {
     builtin_trait_member_for_type(object, "Iterator", "next")?;
-    let Type::Function { return_type, .. } = builtin_member_type(object, "next")? else {
-        return None;
-    };
-    let Type::Option(item) = *return_type else {
-        return None;
-    };
-    Some(*item)
+    builtin_associated_type(object, "Iterator", "Item")
 }
 
 pub fn builtin_into_iterator_item_type(object: &Type) -> Option<Type> {
     builtin_trait_member_for_type(object, "IntoIterator", "into_iter")?;
-    let Type::Function { return_type, .. } = builtin_member_type(object, "into_iter")? else {
-        return None;
-    };
-    builtin_iterator_item_type(&return_type)
+    builtin_associated_type(object, "IntoIterator", "Item")
 }
 
 pub fn builtin_associated_function_signature(owner: &str, name: &str) -> Option<FunctionSignature> {
@@ -162,14 +185,16 @@ pub fn builtin_associated_function_signature(owner: &str, name: &str) -> Option<
         return None;
     }
     let signature = member.signature?;
-    let self_type = Type::Named {
-        name: declaration.path.into(),
-        arguments: declaration
-            .type_parameters
-            .iter()
-            .map(|name| Type::Variable((*name).into()))
-            .collect(),
-    };
+    let arguments = declaration
+        .type_parameters
+        .iter()
+        .map(|name| Type::Variable((*name).into()))
+        .collect::<Vec<_>>();
+    let self_type =
+        Type::from_builtin_name(declaration.path, &arguments).unwrap_or_else(|| Type::Named {
+            name: declaration.path.into(),
+            arguments,
+        });
     let generics = declaration
         .type_parameters
         .iter()
@@ -366,9 +391,16 @@ pub fn builtin_type_name(name: &str) -> Option<&'static str> {
     let declaration = builtin_named_declaration(name)?;
     matches!(
         declaration.kind,
-        rils_builtins::BuiltinKind::Struct | rils_builtins::BuiltinKind::Enum
+        rils_builtins::BuiltinKind::Primitive
+            | rils_builtins::BuiltinKind::Struct
+            | rils_builtins::BuiltinKind::Enum
     )
     .then_some(declaration.path)
+}
+
+pub fn builtin_trait_name(name: &str) -> Option<&'static str> {
+    let declaration = builtin_named_declaration(name)?;
+    (declaration.kind == rils_builtins::BuiltinKind::Trait).then_some(declaration.path)
 }
 
 fn builtin_named_declaration(name: &str) -> Option<&'static rils_builtins::BuiltinDeclaration> {
@@ -382,11 +414,50 @@ fn builtin_named_declaration(name: &str) -> Option<&'static rils_builtins::Built
     })
 }
 
+/// Exact native declarations, excluding references and sequence method views.
+pub fn builtin_type_arguments(
+    object: &Type,
+) -> Option<(&'static rils_builtins::BuiltinDeclaration, Vec<&Type>)> {
+    let (name, arguments) = match object {
+        Type::Unit => ("()", Vec::new()),
+        Type::Bool => ("bool", Vec::new()),
+        Type::Char => ("char", Vec::new()),
+        Type::Integer(integer) => (integer.name(), Vec::new()),
+        Type::Float(float) => (float.name(), Vec::new()),
+        Type::String => ("string", Vec::new()),
+        Type::Option(item) => ("Option", vec![item.as_ref()]),
+        Type::Result(ok, error) => ("Result", vec![ok.as_ref(), error.as_ref()]),
+        Type::Named { name, arguments } => (name.as_str(), arguments.iter().collect()),
+        _ => return None,
+    };
+    let declaration = builtin_named_declaration(name)?;
+    if declaration.kind == rils_builtins::BuiltinKind::Primitive
+        && Type::from_primitive_name(declaration.path).as_ref() != Some(object)
+    {
+        return None;
+    }
+    if matches!(object, Type::Named { .. })
+        && Type::from_builtin_name(
+            declaration.path,
+            &arguments.iter().map(|ty| (*ty).clone()).collect::<Vec<_>>(),
+        )
+        .is_some()
+    {
+        return None;
+    }
+    matches!(
+        declaration.kind,
+        rils_builtins::BuiltinKind::Primitive
+            | rils_builtins::BuiltinKind::Struct
+            | rils_builtins::BuiltinKind::Enum
+    )
+    .then_some((declaration, arguments))
+}
+
 fn builtin_owner(object: &Type) -> Option<(&'static str, Type, HashMap<&'static str, Type>)> {
     let mut generics = HashMap::new();
     match object {
         Type::Reference { inner, .. } => builtin_owner(inner),
-        Type::String => Some(("string", object.clone(), generics)),
         Type::Array { element, .. } => {
             generics.insert("T", (**element).clone());
             Some(("Vec", object.clone(), generics))
@@ -395,33 +466,18 @@ fn builtin_owner(object: &Type) -> Option<(&'static str, Type, HashMap<&'static 
             generics.insert("T", (**element).clone());
             Some(("Vec", object.clone(), generics))
         }
-        Type::Option(inner) => {
-            generics.insert("T", (**inner).clone());
-            Some(("Option", object.clone(), generics))
-        }
-        Type::Result(ok, error) => {
-            generics.insert("T", (**ok).clone());
-            generics.insert("E", (**error).clone());
-            Some(("Result", object.clone(), generics))
-        }
-        Type::Named { name, arguments } => {
-            let declaration = builtin_named_declaration(name)?;
-            if !matches!(
-                declaration.kind,
-                rils_builtins::BuiltinKind::Struct | rils_builtins::BuiltinKind::Enum
-            ) {
-                return None;
-            }
+        _ => {
+            let (declaration, arguments) = builtin_type_arguments(object)?;
             for (parameter, argument) in declaration.type_parameters.iter().zip(arguments) {
                 generics.insert(*parameter, argument.clone());
             }
             Some((declaration.path, object.clone(), generics))
         }
-        _ => None,
     }
 }
 
-fn resolve_member_pattern(
+/// Resolve a declaration pattern using its concrete owner and generic bindings.
+pub fn resolve_member_pattern(
     pattern: rils_builtins::TypePattern,
     self_type: &Type,
     generics: &HashMap<&'static str, Type>,

@@ -1,0 +1,10 @@
+use core::default::Default as Empty;
+type Text = string;
+type Message = Text;
+
+let associated = Message::default();
+let aliased_trait = <Text as Empty>::default();
+let qualified_trait = <Message as core::default::Default>::default();
+assert!(associated.is_empty());
+assert!(aliased_trait.is_empty() && qualified_trait.is_empty());
+<Message as Empty>::default()

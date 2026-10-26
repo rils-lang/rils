@@ -1,0 +1,7 @@
+{
+    let cell: RefCell<Vec<i32>> = RefCell::new(Vec::from([1, 2]));
+    let root = cell.borrow_mut();
+    let iterator = root.iter();
+    *root = Vec::from([42]);
+    iterator.count()
+}

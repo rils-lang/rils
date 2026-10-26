@@ -9,7 +9,7 @@ use rils_execution::{
         requires_owned_native_call,
     },
     value::{
-        ReferenceValue, native_i32,
+        native_i32,
         native_instance::{NativeInstancePlace, value_definition},
     },
 };
@@ -98,5 +98,5 @@ fn projected_borrows_keep_owner_and_declarations_without_call_context() {
 
 #[test]
 fn cell_reference_rejects_other_native_storage() {
-    assert!(ReferenceValue::new_dynamic_cell(&Value::from(native_i32(1)), true).is_err());
+    assert!(call("RefCell", "borrow_mut", Value::from(native_i32(1))).is_err());
 }

@@ -1,0 +1,5 @@
+let value: u8 = u8::default();
+let qualified = <u8 as Default>::default();
+assert!(value == 0u8 && qualified == 0u8);
+assert!(type_of(value) == "u8" && type_of(qualified) == "u8");
+value

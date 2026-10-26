@@ -10,7 +10,10 @@ use crate::{
 };
 
 use super::{FunctionId, HirIteratorMethods, HirTraitImplementation, HirTypeDefinition, TypeId};
+#[derive(Clone)]
 pub(super) struct FunctionDeclaration<'a> {
+    pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
+    pub(super) owner_parameter_count: usize,
     pub(super) name: &'a str,
     pub(super) name_span: Span,
     pub(super) qualified_name: String,
@@ -20,6 +23,7 @@ pub(super) struct FunctionDeclaration<'a> {
     pub(super) span: Span,
     pub(super) exported: bool,
     pub(super) self_type: Option<Type>,
+    pub(super) trait_type: Option<Type>,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +31,69 @@ pub(super) struct MethodInfo {
     pub(super) function: FunctionId,
     pub(super) receiver: Option<ReceiverMode>,
     pub(super) source: crate::source::SourceId,
+}
+
+/// Canonical declaration identities for calls synthesized during lowering.
+pub(super) type TraitCallables = HashMap<(String, String, String), MethodInfo>;
+
+pub(super) fn collect_trait_callables(
+    statements: &[Stmt],
+    module: &[String],
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
+    definitions: &rils_frontend::semantic::DefMap,
+    callables: &HashMap<rils_frontend::DefId, MethodInfo>,
+    result: &mut TraitCallables,
+) {
+    for statement in statements {
+        match statement {
+            Stmt::Impl {
+                target,
+                trait_name: Some(trait_name),
+                methods,
+                ..
+            } => {
+                let Type::Named { name: target, .. } = resolver.resolve(target, module) else {
+                    continue;
+                };
+                let Type::Named {
+                    name: trait_name, ..
+                } = resolver.resolve(&Type::named(trait_name), module)
+                else {
+                    continue;
+                };
+                let trait_name = rils_frontend::standard_library::builtin_trait_name(&trait_name)
+                    .unwrap_or(&trait_name);
+                for method in methods {
+                    if let Some(callable) = definitions
+                        .resolution(method.name_span)
+                        .and_then(|definition| callables.get(&definition))
+                    {
+                        result.insert(
+                            (target.clone(), trait_name.to_owned(), method.name.clone()),
+                            *callable,
+                        );
+                    }
+                }
+            }
+            Stmt::Module {
+                name,
+                statements: Some(children),
+                ..
+            } => {
+                let mut module = module.to_vec();
+                module.push(name.clone());
+                collect_trait_callables(
+                    children,
+                    &module,
+                    resolver,
+                    definitions,
+                    callables,
+                    result,
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +110,7 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
         name,
         name_span,
         parameters,
+        generic_parameters,
         return_type,
         body,
         span,
@@ -52,6 +120,8 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
         return None;
     };
     Some(FunctionDeclaration {
+        owner_parameter_count: 0,
+        generic_parameters: generic_parameters.clone(),
         name,
         name_span: *name_span,
         qualified_name: name.clone(),
@@ -61,6 +131,7 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
         span: *span,
         exported,
         self_type: None,
+        trait_type: None,
     })
 }
 
@@ -459,7 +530,9 @@ pub(super) fn collect_method_declarations<'a>(
             Stmt::Impl {
                 target,
                 trait_name,
+                generic_parameters,
                 methods: definitions,
+                trait_arguments,
                 ..
             } => {
                 let Some(target_name) = qualified_type_name(prefix, target) else {
@@ -474,14 +547,27 @@ pub(super) fn collect_method_declarations<'a>(
                     declarations.push((
                         info.function,
                         FunctionDeclaration {
+                            generic_parameters: generic_parameters
+                                .iter()
+                                .chain(&method.generic_parameters)
+                                .cloned()
+                                .collect(),
+                            owner_parameter_count: generic_parameters.len(),
                             name: &method.name,
                             name_span: method.name_span,
-                            qualified_name: qualified_name(prefix, &method.name),
+                            qualified_name: qualified_name(
+                                method.definition_module.as_deref().unwrap_or(prefix),
+                                &method.name,
+                            ),
                             parameters: &method.parameters,
                             return_type: method.return_type.as_ref(),
                             body: &method.body,
                             span: method.span,
                             exported: false,
+                            trait_type: trait_name.as_ref().map(|name| Type::Named {
+                                name: name.clone(),
+                                arguments: trait_arguments.clone(),
+                            }),
                             self_type: Some(match target {
                                 Type::Named { arguments, .. } => Type::Named {
                                     name: target_name.clone(),
@@ -659,7 +745,7 @@ pub(super) fn collect_marker_trait_implementations(
                 let Type::Named { name, .. } = declarations.resolve(target, prefix) else {
                     continue;
                 };
-                if declarations.copy_types().is_declared(&name) {
+                if declarations.declares_trait(&name, "Copy") {
                     output.push(HirTraitImplementation {
                         target: name,
                         trait_name: "Copy".into(),

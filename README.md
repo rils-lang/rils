@@ -1,5 +1,7 @@
 # Rils
 
+trait 默认方法支持跨文件导入、重导出和显式覆盖；默认方法中的名称按 trait 定义模块解析。`impl api::Trait for Type` 与限定类型路径已接入共享分析，解释器、字节码编译器和 Analyzer 使用一致的声明身份。
+
 Rils（Rust-Inspired Lightweight Script）是一门面向嵌入场景的轻量脚本语言，采用 Rust 风格语法、
 显式所有权和可验证的字节码执行模型，并提供 Rust 宿主 API、静态分析器与 VS Code 支持。
 
@@ -22,6 +24,28 @@ Iterator::next 对独立原生 receiver 和聚合字段中的原生投影直接�
 Iterator 默认方法通过原生注册表识别独立对象、词法引用和字段投影，不再为方法查找读取临时 receiver。投影上的默认方法按声明借用或消费原字段，保留迭代状态与相邻字段。
 空集合类型可从后续方法实参回传到初始化表达式；Iterator 声明和执行统一使用 `Iter<T>`，VM 函数值保留签名以推导回调返回类型。
 
+Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 `Default` 统一执行标准库的真实 Rust 实现，返回空集合且不要求元素实现 Default。tuple、数组可递归调用用户 Default，类型别名的 `Alias::default()` 保留实际声明与泛型实参；用法与泛型限制见 [Default 与派生](docs/language/06-impl-generics-and-traits.md#default-与派生)。
+
+泛型自由函数支持 `make::<bool>()`、实参推断和预期返回类型推断，函数体内可调用 `T::default()` 或 trait UFCS。泛型 impl 的关联函数与 receiver 方法、绑定方法值也按具体类型缓存实例；关联类型投影与 Iterator 默认适配函数在实例化后解析实际类型。支持递归与泛型函数值；用法和边界见 [泛型](docs/language/06-impl-generics-and-traits.md#泛型)。
+
+泛型函数、方法和类型别名中的 `T::Item` 先按声明的 bound 确定所属 trait，再替换具体类型。即使实际类型还实现其他带同名关联类型的 trait，也不会混入候选；声明本身缺少约束或存在歧义时会报告诊断，可用 `<T as Trait>::Item` 明确归属。
+
+跨模块 trait 契约检查保留实际声明身份，支持导入别名和重导出。参数与返回类型分别在 trait 和 impl 的定义模块中解析；不同模块的同名类型不会被视为相同类型，缺失方法等诊断定位到 impl 所在文件。
+
+泛型 bound 的方法查找包含父 trait：菱形继承中的同一声明只计一次，不同 trait 的同名方法仍报告歧义。方法和 `T::method()` 保留真正声明它们的 trait，具体类型实现的其他同名 trait 不参与泛型调用选择；共享、可变引用 receiver 和泛型函数值沿用同一规则。显式嵌套关联投影（如 `<<T as Outer>::Item as Inner>::Item`）可在具体实例化后归约，内层歧义不会被外层遮蔽。
+
+条件 trait impl 支持 `impl<T: Clone> Clone for Holder<T>` 和 `impl<T: Copy> Copy for Holder<T>`，具体实例的参数约束、所有字段与父 trait 由共享查询检查。泛型 struct/enum 可使用 `#[derive(Clone, Copy)]`；不满足条件的实例仍按 move 处理。泛型函数体重复读取 `T` 需要声明能推出 `Copy` 的约束，解释器、编译器和 Analyzer 共用检查结果。用户 blanket impl、`where` 和特化尚未支持。
+
+具体 receiver 的同名 trait 方法先检查各实现的条件，再选择签名与调用目标；固有方法优先，多个可用 trait 仍须用 UFCS 消歧。具体类型的关联投影也按同一约束查询筛选，包括透明类型别名。
+
+`string::default()`、`<string as Default>::default()` 及其类型、trait 别名也通过声明调用标准库的 Rust 实现，返回独立的空字符串。嵌套 tuple、数组和派生 Default 的字符串字段共用这一入口，字符串仍为非 Copy 值；解释器、VM 与加载后的字节码保持一致。Rust 声明 API 的 `Declaration::BuiltinType` 现在直接持有 `Type`，原 `value::BuiltinType` 枚举已移除，迁移示例见[原生调用文档](docs/stdlib-native-dispatch.md#当前迁移状态)。
+
+全部 12 种整数和 `f32`、`f64` 的 Default 也执行标准库类型族的真实 Rust trait 方法。`i16::default()`、`<f32 as Default>::default()` 及类型、trait 别名保留具体数值类型，整数返回零、浮点返回正零；tuple、数组和派生字段使用同一声明调用，仍保持 Copy。
+
+`Option::<T>::default()`、带类型上下文的 `Option::default()` 及 UFCS、别名调用同样执行标准库的 Rust Default，返回保留 T 类型的 None，不要求 T 实现 Default。嵌套数组、tuple 和派生字段共用此入口。
+
+`bool::default()`、`char::default()` 和 `<() as Default>::default()` 也由标准库声明提供，分别返回 false、空字符和 unit；支持 UFCS、类型及 trait 别名，保留现有原生存储。
+
 借用值的字面量模式匹配、Display/Debug 和 Formatter 缓冲区读取直接访问原生存储；模式绑定保留原引用，格式化不会克隆 receiver，也不会先读取成临时 Value。格式化 trait 调用支持嵌套引用，解释器与 VM 共用目标引用准备逻辑。
 
 引用取值统一遵守 Copy 规则，非 Copy 字符串、集合元素和 RefCell 负载不再通过读取隐式克隆。Rust 执行层可使用 `with_ref` / `with_native_view` 观察原存储，显式 Clone 才产生独立副本。
@@ -33,7 +57,7 @@ Iterator 默认方法通过原生注册表识别独立对象、词法引用和�
 解释器内建与宿主成员查找直接使用引用后的类型和原宿主声明，已删除引用读取后再解析成员的回退路径。整数与浮点生成桥接共用原生读取协议，支持组合叶子及解释器中的嵌套引用 receiver。
 Vec 的专用动态分派和旧序列查询分派模块已删除；生成桥接统一处理拥有型输入、索引、原生输出和数组共享查询。标量查询保留按声明自动调用 Rust 方法体的通用桥接，新增方法无需登记名称。contains 借用元素，extend 消费源 Vec，移出元素保留 receiver 的声明上下文。
 Rc/Weak 的运行时 Operation 枚举和专用适配已删除；共享句柄操作由标准库实现，生成桥接直接借用原生视图，构造、downgrade 和 upgrade 输出保留元素声明上下文。
-Cell/RefCell 的运行时专用模块也已删除；标准库负责原生构造、Copy 读取、set/replace 和替换冲突检查，生成桥接负责拥有型输入与输出转换。RefCell 借用直接持有原始 receiver 与声明信息，允许多个局部可变引用，存在借用时拒绝替换。RefCell 与集合借用迭代器不再从调用上下文重建类型信息；离开原执行上下文后，字段投影、再借用和用户类型查询仍使用原存储及声明。
+Cell/RefCell 通过单值存储声明执行同一套标准库方法体，构造、Copy 读取、set/replace 和借用使用通用存储能力，执行层仅负责声明驱动的转换和引用组织。借用投影持有 owner、路径、租约及原 receiver 的词法来源，允许多个局部可变引用；普通替换拒绝存活租约，通过引用写入不能使子投影或集合迭代器失效。RefCell 与集合借用迭代器不再从调用上下文重建类型信息；离开原执行上下文后，字段投影、再借用和用户类型查询仍使用原存储及声明。
 VecDeque/BinaryHeap 已接入声明生成的调用桥接，执行层专用模块及借用参数克隆后 push 的旧路径已删除；堆调整和队列边界操作由标准库实现，push 消费原生元素，pop 保留元素声明，消费式迭代检查具体 receiver 类型。
 执行层保留类型检查与通用调用封装，VM 的已知整数类型操作直接进入生成分派；溢出、除零及现有转换规则保持不变。
 HashMap/BTreeMap、HashSet/BTreeSet 的调用分派、参数转换、receiver 检查和返回值包装由标准库声明生成；Option 和迭代器的元素布局按签名中的类型参数选择，执行层的 native_map/native_set 专用模块已删除。查找、插入、移除、有序边界查询和集合运算使用标准库原生布局算法；集合运算仅 Clone 结果所需元素。运行时提供通用布局访问、词法引用检查、用户 Clone 回调与输出上下文，其他集合实现继续迁移。
@@ -73,7 +97,7 @@ Rust 标准库中的固有方法用 `#[export_rils]` 导出，trait impl 用 `#[
 
 原生 Option/Result 的借用模式直接投影活动分支的原负载，支持嵌套泛型 struct/enum、集合和局部引用，不需要 Clone。子引用保留原对象及词法来源，存活期间禁止替换父容器；释放后恢复替换。小型 Copy 容器只在需要持久子投影时转移到共享存储，数据直接移动。
 
-Option/Result 的普通消费式方法和回调方法由过程宏按签名生成原生转换并调用标准库方法体；回调参数及结果按所有权传递，跳过回调的分支也保留完整输出类型与声明。`take/replace` 可直接访问局部、结构体字段和集合元素中的 Option，移动非 Clone 负载并保留借用保护。Rust 宿主调用这类方法使用 `call_native_owned_symbol()`，传入拥有型参数与 `NativeOwnedContext`；借用切片入口用于标签查询。全局 `unwrap/unwrap_or` 复用原生调用；IO/FS 直接返回原生 Result，保留完整类型和错误声明。模式绑定和 sum 哈希键保留原生布局；Display/Debug 直接读取组合视图与标准库注册的格式化操作，不要求复制非 Clone payload。旧 sum 变体已经删除；剩余借用快照接口及旧集合存储继续迁移。
+Option/Result 的普通消费式方法和回调方法由过程宏按签名生成原生转换并调用标准库方法体；回调参数及结果按所有权传递，跳过回调的分支也保留完整输出类型与声明。`take/replace` 可直接访问局部、结构体字段和集合元素中的 Option，移动非 Clone 负载并保留借用保护。Rust 宿主调用这类方法使用 `call_native_owned_symbol()`，传入拥有型参数与 `NativeOwnedContext`；借用切片入口用于标签查询。取出值统一使用 `value.unwrap()` / `value.unwrap_or(default)`；旧全局函数及 `core::option` / `core::result` 中的同名函数导出已移除。IO/FS 直接返回原生 Result，保留完整类型和错误声明。模式绑定和 sum 哈希键保留原生布局；Display/Debug 直接读取组合视图与标准库注册的格式化操作，不要求复制非 Clone payload。旧 sum 变体已经删除，集合操作与迭代通过标准库声明生成的桥接调用实际方法体。
 
 局部绑定的原生存储使用显式标注或前端推导类型；布局可解析时，未标注的用户类型 Option/Result 及嵌套元组/数组也会提升。模块类型未被导入时仍可解析布局，内部私有字段和前向声明也能参与；不同模块的同名类型按完整路径区分，`type_of` 与 VM 保持一致。类型化元组/数组初始化会递归提升内部用户类型的 Option/Result，涵盖具体泛型参数、返回值和透明别名。已建立原生布局的 Option/Result 在局部变量、字段及元组/数组元素替换时保留布局；可变引用写回使用同一消费式入口。局部变量、字段及元组/数组元素的声明操作表独立于负载保留，move 后重新赋值也可复用。整体元组/数组替换直接保留原生描述符，涵盖嵌套元素、整个负载 move 和多个可变引用依次写回，不保留旧负载。直接表达式以及 if/match 返回的 Option/Result、嵌套元组/数组也按前端推导类型提升，不要求先绑定局部变量。
 

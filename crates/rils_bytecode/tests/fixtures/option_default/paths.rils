@@ -1,0 +1,7 @@
+let contextual: Option<i32> = Option::default();
+let explicit = Option::<string>::default();
+let qualified = <Option<i32> as Default>::default();
+assert!(contextual.is_none() && explicit.is_none() && qualified.is_none());
+assert!(type_of(contextual) == "Option<i32>");
+assert!(type_of(explicit) == "Option<string>");
+true

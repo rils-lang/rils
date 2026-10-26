@@ -1,0 +1,4 @@
+{
+    let cell: Cell<string> = Cell::new("owned");
+    cell.get()
+}

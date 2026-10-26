@@ -6,20 +6,34 @@ use rils_syntax::{
     types::Type,
 };
 
-use crate::analysis::AnalysisDiagnostic;
+use crate::{analysis::AnalysisDiagnostic, semantic::DeclarationTypeResolver};
+
+struct Field<'a> {
+    declaration: &'a NamedField,
+    ty: Type,
+}
 
 /// Reject inline recursive structs. Heap-backed handles and containers have a
 /// fixed-size representation, so they terminate the inline size calculation.
-pub(crate) fn analyze(program: &Program) -> Vec<AnalysisDiagnostic> {
-    let mut fields = HashMap::<String, Vec<&NamedField>>::new();
-    collect_structs(&program.statements, &mut fields);
+pub(crate) fn analyze(
+    program: &Program,
+    resolver: &DeclarationTypeResolver,
+    module_path: &[String],
+) -> Vec<AnalysisDiagnostic> {
+    let mut fields = HashMap::new();
+    collect_structs(
+        &program.statements,
+        &mut module_path.to_vec(),
+        resolver,
+        &mut fields,
+    );
     let mut diagnostics = Vec::new();
     for (name, declarations) in &fields {
         for field in declarations {
-            if reaches_inline_cycle(&field.type_annotation, name, &fields, &mut HashSet::new()) {
+            if reaches_inline_cycle(&field.ty, name, &fields, &mut HashSet::new()) {
                 diagnostics.push(AnalysisDiagnostic::error(
-                    format!("recursive field `{}` has infinite inline size; use `Box<T>` or another heap-backed container for indirection", field.name),
-                    field.span,
+                    format!("recursive field `{}` has infinite inline size; use `Box<T>` or another heap-backed container for indirection", field.declaration.name),
+                    field.declaration.span,
                 ));
             }
         }
@@ -27,7 +41,12 @@ pub(crate) fn analyze(program: &Program) -> Vec<AnalysisDiagnostic> {
     diagnostics
 }
 
-fn collect_structs<'a>(statements: &'a [Stmt], fields: &mut HashMap<String, Vec<&'a NamedField>>) {
+fn collect_structs<'a>(
+    statements: &'a [Stmt],
+    module_path: &mut Vec<String>,
+    resolver: &DeclarationTypeResolver,
+    fields: &mut HashMap<String, Vec<Field<'a>>>,
+) {
     for statement in statements {
         match statement {
             Stmt::Struct {
@@ -35,12 +54,25 @@ fn collect_structs<'a>(statements: &'a [Stmt], fields: &mut HashMap<String, Vec<
                 fields: members,
                 ..
             } => {
-                fields.insert(name.clone(), members.iter().collect());
+                let name = crate::exports::join_path(&module_path.join("::"), name);
+                let members = members
+                    .iter()
+                    .map(|declaration| Field {
+                        declaration,
+                        ty: resolver.resolve(&declaration.type_annotation, module_path),
+                    })
+                    .collect();
+                fields.insert(name, members);
             }
             Stmt::Module {
+                name,
                 statements: Some(children),
                 ..
-            } => collect_structs(children, fields),
+            } => {
+                module_path.push(name.clone());
+                collect_structs(children, module_path, resolver, fields);
+                module_path.pop();
+            }
             _ => {}
         }
     }
@@ -49,19 +81,18 @@ fn collect_structs<'a>(statements: &'a [Stmt], fields: &mut HashMap<String, Vec<
 fn reaches_inline_cycle(
     ty: &Type,
     root: &str,
-    fields: &HashMap<String, Vec<&NamedField>>,
+    fields: &HashMap<String, Vec<Field<'_>>>,
     visiting: &mut HashSet<String>,
 ) -> bool {
     match ty {
-        Type::Named { name, .. } if is_heap_indirected(name) => false,
         Type::Named { name, .. } => {
             if name == root || !visiting.insert(name.clone()) {
                 return name == root;
             }
             let result = fields.get(name).is_some_and(|members| {
-                members.iter().any(|field| {
-                    reaches_inline_cycle(&field.type_annotation, root, fields, visiting)
-                })
+                members
+                    .iter()
+                    .any(|field| reaches_inline_cycle(&field.ty, root, fields, visiting))
             });
             visiting.remove(name);
             result
@@ -80,25 +111,6 @@ fn reaches_inline_cycle(
             .any(|element| reaches_inline_cycle(element, root, fields, visiting)),
         _ => false,
     }
-}
-
-fn is_heap_indirected(name: &str) -> bool {
-    let name = name.rsplit("::").next().unwrap_or(name);
-    matches!(
-        name,
-        "Box"
-            | "Rc"
-            | "Weak"
-            | "RefCell"
-            | "VecDeque"
-            | "BinaryHeap"
-            | "BTreeMap"
-            | "BTreeSet"
-            | "Vec"
-            | "HashMap"
-            | "HashSet"
-            | "Iter"
-    )
 }
 
 #[cfg(test)]

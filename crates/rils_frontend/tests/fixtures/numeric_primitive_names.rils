@@ -1,0 +1,14 @@
+let signed8: i8 = i8::MAX;
+let signed16: i16 = i16::MAX;
+let signed32: i32 = i32::MAX;
+let signed64: i64 = i64::MAX;
+let signed128: i128 = i128::MAX;
+let signed_size: isize = isize::MAX;
+let unsigned8: u8 = u8::MAX;
+let unsigned16: u16 = u16::MAX;
+let unsigned32: u32 = u32::MAX;
+let unsigned64: u64 = u64::MAX;
+let unsigned128: u128 = u128::MAX;
+let unsigned_size: usize = usize::MAX;
+let single: f32 = f32::MAX;
+let double: f64 = f64::MAX;

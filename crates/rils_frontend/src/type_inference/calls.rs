@@ -3,6 +3,58 @@
 use super::*;
 
 impl Inferencer<'_> {
+    pub(super) fn has_declared_trait(&self, target: &Type, trait_name: &str) -> bool {
+        let Type::Named { name, .. } = target else {
+            return false;
+        };
+        let source_impl = self
+            .types
+            .get(name)
+            .is_some_and(|definition| definition.implemented_traits.contains(trait_name));
+        if self.declaration_types.is_declared_type(name) {
+            return source_impl;
+        }
+        source_impl
+            || crate::standard_library::builtin_owner_name(target)
+                .and_then(rils_builtins::builtin)
+                .is_some_and(|declaration| {
+                    crate::standard_library::builtin_declares_trait(declaration, trait_name)
+                })
+    }
+
+    pub(super) fn blanket_member_type(&self, target: &Type, name: &str) -> Option<Type> {
+        let mut candidates =
+            rils_builtins::BLANKET_TRAIT_IMPLS
+                .iter()
+                .filter_map(|&(bound, provided)| {
+                    if !self.has_declared_trait(target, bound) {
+                        return None;
+                    }
+                    let member =
+                        crate::standard_library::builtin_trait_member_type(provided, target, name)?;
+                    Some(map_type(&member, &mut |ty| {
+                        let qualified = match ty {
+                            Type::Associated {
+                                base,
+                                trait_name: None,
+                                name,
+                                arguments,
+                            } if base.as_ref() == target => Type::Associated {
+                                base: base.clone(),
+                                trait_name: Some(provided.into()),
+                                name: name.clone(),
+                                arguments: arguments.clone(),
+                            },
+                            ty => ty.clone(),
+                        };
+                        let resolved = self.syntax_type(&qualified);
+                        (resolved != *ty).then_some(resolved)
+                    }))
+                });
+        let member = candidates.next()?;
+        candidates.next().is_none().then_some(member)
+    }
+
     pub(super) fn call_result(&mut self, function: &Type, arguments: &[Type]) -> Type {
         // Substitute established numeric constraints before matching a callback
         // signature. Leave unconstrained literals available to later contexts.

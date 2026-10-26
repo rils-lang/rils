@@ -1,0 +1,4 @@
+trait Source { type Item; }
+struct Holder<T> { value: T }
+impl<T: Clone> Source for Holder<T> { type Item = T; }
+struct Missing {}

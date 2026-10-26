@@ -1,35 +1,18 @@
-use crate::types::{FloatType, IntegerType, Type};
+use crate::types::Type;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DefaultPlan {
-    Unit,
-    Bool,
-    Integer(IntegerType),
-    Float(FloatType),
-    Char,
-    String,
     Tuple(Vec<DefaultPlan>),
     Array {
         element: Box<DefaultPlan>,
         element_type: Type,
         length: usize,
     },
-    Option(Type),
-    EmptyCollection {
-        name: String,
-        arguments: Vec<Type>,
-    },
     TraitCall(Type),
 }
 
 pub fn default_plan(ty: &Type) -> Option<DefaultPlan> {
     Some(match ty {
-        Type::Unit => DefaultPlan::Unit,
-        Type::Bool => DefaultPlan::Bool,
-        Type::Integer(integer) => DefaultPlan::Integer(*integer),
-        Type::Float(float) => DefaultPlan::Float(*float),
-        Type::Char => DefaultPlan::Char,
-        Type::String => DefaultPlan::String,
         Type::Tuple(elements) => DefaultPlan::Tuple(
             elements
                 .iter()
@@ -41,20 +24,16 @@ pub fn default_plan(ty: &Type) -> Option<DefaultPlan> {
             element_type: element.as_ref().clone(),
             length: *length,
         },
-        Type::Option(inner) => DefaultPlan::Option(inner.as_ref().clone()),
-        Type::Named { name, arguments }
-            if (name == "Vec" && arguments.len() == 1)
-                || (name == "HashMap" && arguments.len() == 2)
-                || (name == "HashSet" && arguments.len() == 1) =>
-        {
-            DefaultPlan::EmptyCollection {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            }
-        }
-        Type::Named { .. } | Type::Variable(_) | Type::BoundVariable { .. } => {
-            DefaultPlan::TraitCall(ty.clone())
-        }
+        Type::Option(_)
+        | Type::Unit
+        | Type::Bool
+        | Type::Char
+        | Type::Integer(_)
+        | Type::Float(_)
+        | Type::String
+        | Type::Named { .. }
+        | Type::Variable(_)
+        | Type::BoundVariable { .. } => DefaultPlan::TraitCall(ty.clone()),
         Type::Reference { .. }
         | Type::Slice(_)
         | Type::Function { .. }

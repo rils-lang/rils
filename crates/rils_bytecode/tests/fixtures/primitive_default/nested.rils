@@ -1,0 +1,16 @@
+#[derive(Default)]
+struct State { enabled: bool, marker: char, empty: (), flags: [bool; 3] }
+let state = State::default();
+let tuple = <(bool, char, ()) as Default>::default();
+let units = <[(); 3] as Default>::default();
+let characters = <[char; 3] as Default>::default();
+fn retain<T: Default>(value: T) -> T { value }
+let flag = retain(bool::default());
+let marker = retain(char::default());
+let empty = retain(<() as Default>::default());
+assert!(!state.enabled && state.marker == '\0' && state.empty == ());
+assert!(state.flags == [false, false, false]);
+assert!(tuple == (false, '\0', ()));
+assert!(units == [(), (), ()] && characters == ['\0', '\0', '\0']);
+assert!(!flag && marker == '\0' && empty == ());
+true

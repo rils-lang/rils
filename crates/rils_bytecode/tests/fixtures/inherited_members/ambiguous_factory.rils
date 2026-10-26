@@ -1,0 +1,5 @@
+trait Left { fn seed() -> i32; }
+trait Right { fn seed() -> i32; }
+trait Child: Left + Right {}
+fn unused<T: Child>() -> i32 { T::seed() }
+true

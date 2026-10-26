@@ -1,0 +1,7 @@
+fn create<T>() -> Vec<T> {
+    Vec::<T>::default()
+}
+
+let values: Vec<i32> = std::collections::Vec::default();
+let created: Vec<i32> = Vec::new();
+let entries: HashMap<i32, bool> = HashMap::default();

@@ -17,7 +17,8 @@ impl<'a> FunctionLowerer<'a> {
         def_map: &'a rils_frontend::semantic::DefMap,
         declaration_types: &'a rils_frontend::semantic::DeclarationTypeResolver,
         resolved_definitions: &'a HashMap<rils_frontend::DefId, MethodInfo>,
-        generated: GeneratedFunctions,
+        trait_callables: &'a TraitCallables,
+        generated: GeneratedFunctions<'a>,
     ) -> Self {
         Self {
             functions,
@@ -31,6 +32,7 @@ impl<'a> FunctionLowerer<'a> {
             def_map,
             declaration_types,
             resolved_definitions,
+            trait_callables,
             namespace: String::new(),
             self_type: None,
             return_type: None,
@@ -39,6 +41,8 @@ impl<'a> FunctionLowerer<'a> {
             in_function: false,
             capture_count: 0,
             generated,
+            type_bindings: HashMap::new(),
+            type_bounds: HashMap::new(),
             captured: HashSet::new(),
         }
     }
@@ -72,6 +76,9 @@ impl<'a> FunctionLowerer<'a> {
             .rsplit_once("::")
             .map_or_else(String::new, |(namespace, _)| namespace.to_string());
         self.self_type = declaration.self_type;
+        if let Some(required) = declaration.trait_type {
+            self.type_bounds.insert("Self".into(), vec![required]);
+        }
         self.return_type = declaration
             .return_type
             .or_else(|| {
@@ -257,6 +264,7 @@ impl<'a> FunctionLowerer<'a> {
                     self.def_map,
                     self.declaration_types,
                     self.resolved_definitions,
+                    self.trait_callables,
                     self.generated.clone(),
                 );
                 child.in_function = true;
@@ -268,7 +276,11 @@ impl<'a> FunctionLowerer<'a> {
                     .map(|(capture, (name, _))| (name, capture))
                     .collect();
                 let qualified_name = format!("{}${}@{}", self.namespace, name, span.start);
+                child.type_bindings = self.type_bindings.clone();
+                child.type_bounds = self.type_bounds.clone();
                 let lowered = child.lower_function(FunctionDeclaration {
+                    owner_parameter_count: 0,
+                    generic_parameters: Vec::new(),
                     name,
                     name_span: *name_span,
                     qualified_name,
@@ -278,6 +290,7 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                     exported: false,
                     self_type: self.self_type.clone(),
+                    trait_type: None,
                 })?;
                 self.generated
                     .functions

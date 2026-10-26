@@ -1,0 +1,21 @@
+trait Source {
+    type Item;
+    fn read(self) -> Self::Item;
+}
+trait Child: Source { fn accepted(self) -> bool; }
+struct Holder<T> { value: T }
+struct Missing { value: i32 }
+impl<T: Clone> Source for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+impl<T: Clone> Clone for Holder<T> {
+    fn clone(&self) -> Self { Holder { value: self.value.clone() } }
+}
+impl<T: Clone> Child for Holder<T> { fn accepted(self) -> bool { true } }
+fn read<T: Source>(value: T) -> T::Item { value.read() }
+fn duplicate<T: Clone>(value: T) -> T { value.clone() }
+let unavailable = Holder { value: Missing { value: 0 } };
+let original = Holder { value: 42 };
+let copy = duplicate(original);
+read(copy) == 42 && read(Holder { value: true }) && Holder { value: 1 }.accepted()

@@ -1,0 +1,9 @@
+use crate::bridge::Selected as Chosen;
+use crate::api::Item;
+struct Holder;
+impl Chosen for Holder {
+    fn read(self, value: Item) -> Item { value }
+}
+impl crate::api::Source for Holder {
+    fn read(self, value: Item) -> Item { value }
+}

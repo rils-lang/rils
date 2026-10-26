@@ -4,6 +4,26 @@ impl Analyzer {
     pub(super) fn type_references(&mut self, program: &Program) {
         let hash_key_types = collect_hash_key_types(&program.statements);
         for reference in &program.type_references {
+            let key_type = match reference.name.as_str() {
+                "HashMap" => reference.arguments.first(),
+                "HashSet" => reference.arguments.first(),
+                _ => None,
+            };
+            if let Some(key_type) = key_type
+                && !hash_key_type_supported(
+                    &self.expand_type(key_type, &mut HashSet::new()),
+                    &hash_key_types,
+                )
+            {
+                self.result.diagnostics.push(AnalysisDiagnostic::error(
+                    format!("type `{key_type}` does not implement Eq + Hash"),
+                    reference.span,
+                ));
+            }
+            if reference.is_qualifier || reference.path.len() > 1 {
+                self.qualified_type_reference(reference, program);
+                continue;
+            }
             let resolved_name = self
                 .self_type_references
                 .get(&reference.span)
@@ -52,22 +72,6 @@ impl Analyzer {
             {
                 self.result.diagnostics.push(AnalysisDiagnostic::error(
                     format!("undefined type or trait `{}`", reference.name),
-                    reference.span,
-                ));
-            }
-            let key_type = match reference.name.as_str() {
-                "HashMap" => reference.arguments.first(),
-                "HashSet" => reference.arguments.first(),
-                _ => None,
-            };
-            if let Some(key_type) = key_type
-                && !hash_key_type_supported(
-                    &self.expand_type(key_type, &mut HashSet::new()),
-                    &hash_key_types,
-                )
-            {
-                self.result.diagnostics.push(AnalysisDiagnostic::error(
-                    format!("type `{key_type}` does not implement Eq + Hash"),
                     reference.span,
                 ));
             }
@@ -243,5 +247,150 @@ impl Analyzer {
         self.record_scope(span);
         self.glob_imports.pop();
         self.scopes.pop();
+    }
+}
+
+impl Analyzer {
+    fn qualified_type_reference(
+        &mut self,
+        reference: &crate::ast::TypeReference,
+        program: &Program,
+    ) {
+        fn module_at(statements: &[Stmt], module: &[String], span: Span) -> Option<Vec<String>> {
+            for statement in statements {
+                if let Stmt::Module {
+                    name,
+                    statements: Some(children),
+                    ..
+                } = statement
+                {
+                    let mut child = module.to_vec();
+                    child.push(name.clone());
+                    if let Some(found) = module_at(children, &child, span) {
+                        return Some(found);
+                    }
+                }
+            }
+            statements
+                .iter()
+                .any(|statement| {
+                    let range = statement.span();
+                    range.source == span.source
+                        && range.start <= span.start
+                        && span.end <= range.end
+                })
+                .then(|| module.to_vec())
+        }
+        let module = module_at(&program.statements, &self.module_path, reference.span)
+            .unwrap_or_else(|| self.module_path.clone());
+        let resolved_type = self.declaration_types.resolve(
+            &Type::Named {
+                name: reference.path.join("::"),
+                arguments: reference.arguments.clone(),
+            },
+            &module,
+        );
+        let resolved_projection = match &resolved_type {
+            Type::Named { name, .. } => self.declaration_types.is_declared_type(name),
+            Type::Associated { .. } | Type::Unknown => false,
+            ty => ty.is_concrete_type(),
+        };
+        let export =
+            imports::path_export(&self.module_exports, &module, &reference.path).or_else(|| {
+                let path = self
+                    .declaration_types
+                    .resolve(&Type::named(reference.path.join("::")), &module);
+                let Type::Named { name, .. } = path else {
+                    return None;
+                };
+                imports::path_export(
+                    &self.module_exports,
+                    &[],
+                    &name.split("::").map(str::to_owned).collect::<Vec<_>>(),
+                )
+            });
+        let export = export.filter(|export| {
+            matches!(export.kind, SymbolKind::Type | SymbolKind::Trait)
+                || reference.is_qualifier && export.kind == SymbolKind::Module
+        });
+        let declared = self
+            .declaration_types
+            .type_path_symbol(&reference.path.join("::"), &module)
+            .filter(|(_, kind)| {
+                matches!(kind, SymbolKind::Type | SymbolKind::Trait)
+                    || reference.is_qualifier && *kind == SymbolKind::Module
+            });
+        let local = (reference.path.len() == 1)
+            .then(|| {
+                self.result
+                    .visible_names(reference.span.source, reference.span.start)
+            })
+            .into_iter()
+            .flatten()
+            .find(|name| {
+                name.name == reference.name
+                    && (matches!(name.kind, SymbolKind::Type | SymbolKind::Trait)
+                        || reference.is_qualifier && name.kind == SymbolKind::Module)
+            });
+        let anchor =
+            reference.is_qualifier && matches!(reference.name.as_str(), "crate" | "self" | "super");
+        if export.is_none()
+            && declared.is_none()
+            && !resolved_projection
+            && local.is_none()
+            && !reference.is_builtin
+            && !anchor
+            && !self.host_type_segments.contains(&reference.name)
+        {
+            self.result.diagnostics.push(AnalysisDiagnostic::error(
+                format!(
+                    "undefined {} `{}`",
+                    if reference.is_qualifier {
+                        "type path qualifier"
+                    } else {
+                        "type or trait"
+                    },
+                    reference.path.join("::")
+                ),
+                reference.span,
+            ));
+        }
+        self.result.symbols.push(SymbolOccurrence {
+            name: reference.name.clone(),
+            span: reference.span,
+            definition_span: export
+                .as_ref()
+                .map(|export| export.span)
+                .or_else(|| declared.map(|(span, _)| span))
+                .or_else(|| local.as_ref().and_then(|local| local.definition_span)),
+            symbol_id: None,
+            definition_id: export
+                .as_ref()
+                .and_then(|export| export.definition_id)
+                .or_else(|| {
+                    declared.and_then(|(span, _)| {
+                        self.result
+                            .symbols
+                            .iter()
+                            .find(|symbol| symbol.is_definition && symbol.span == span)
+                            .and_then(|symbol| symbol.symbol_id)
+                    })
+                })
+                .or_else(|| local.as_ref().and_then(|local| local.definition_id)),
+            kind: export
+                .as_ref()
+                .map(|export| export.kind)
+                .or_else(|| declared.map(|(_, kind)| kind))
+                .or_else(|| local.as_ref().map(|local| local.kind))
+                .unwrap_or(if reference.is_qualifier {
+                    SymbolKind::Module
+                } else {
+                    SymbolKind::Type
+                }),
+            is_definition: false,
+            inferred_type: None,
+            detail: export.as_ref().and_then(|export| export.detail.clone()),
+            container: export.map(|export| SymbolContainer::Module(export.module_path)),
+        });
     }
 }

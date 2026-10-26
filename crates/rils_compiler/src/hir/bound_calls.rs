@@ -1,0 +1,170 @@
+//! Resolve associated calls against an instance's declared generic constraints.
+use super::*;
+
+impl FunctionLowerer<'_> {
+    pub(super) fn bound_receiver_method(
+        &self,
+        object: &Expr,
+        member: &str,
+    ) -> Result<Option<MethodInfo>, CompileError> {
+        let Some(id) = self.expression_ids.get(object) else {
+            return Ok(None);
+        };
+        let Some(mut raw) = self.typeck_results.expression_type(id) else {
+            return Ok(None);
+        };
+        while let Type::Reference { inner, .. } = raw {
+            raw = inner;
+        }
+        let bounds = match raw {
+            Type::BoundVariable { bounds, .. } => bounds.as_slice(),
+            Type::Variable(name) => self.type_bounds.get(name).map_or(&[][..], Vec::as_slice),
+            _ => return Ok(None),
+        };
+        let target = self.signature_type(raw);
+        let Type::Named { name: owner, .. } = &target else {
+            return Ok(None);
+        };
+        let bounds = bounds
+            .iter()
+            .map(|bound| self.signature_type(bound))
+            .collect::<Vec<_>>();
+        let candidates = self
+            .declaration_types
+            .bound_member_candidates(&bounds, &target, member);
+        if candidates.len() > 1 {
+            return Err(CompileError::new(
+                format!("method `{member}` is ambiguous; use a qualified trait path"),
+                object.span(),
+            ));
+        }
+        Ok(candidates
+            .first()
+            .and_then(|(owner_trait, _)| {
+                let Type::Named { name, .. } = owner_trait else {
+                    return None;
+                };
+                self.trait_callables
+                    .get(&(owner.clone(), name.clone(), member.to_owned()))
+            })
+            .copied())
+    }
+    pub(super) fn concrete_builtin_call(
+        &self,
+        object: &Expr,
+        member: &str,
+    ) -> Option<rils_frontend::semantic::ResolvedCall> {
+        let target = self.expression_type(object)?;
+        let target = match &target {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            target => target,
+        };
+        if matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+        {
+            return None;
+        }
+        let declaration = rils_frontend::standard_library::builtin_member_for_type(target, member)
+            .or_else(|| {
+                rils_frontend::standard_library::builtin_iterator_item_type(target)?;
+                rils_builtins::builtin_member("Iterator", member)
+            })?;
+        if let Some(symbol) = declaration.native_symbol {
+            return Some(rils_frontend::semantic::ResolvedCall::Native {
+                symbol,
+                receiver: declaration.receiver,
+            });
+        }
+        if rils_builtins::builtin_member("Iterator", member)
+            .is_some_and(|default| std::ptr::eq(default, declaration) && !default.required)
+        {
+            return Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
+                trait_name: "Iterator",
+                method: declaration.name,
+                receiver: declaration.receiver?,
+            });
+        }
+        None
+    }
+    pub(super) fn bound_associated_call(
+        &mut self,
+        call: &Expr,
+        callee: &Expr,
+        segments: &[String],
+        arguments: &[Expr],
+    ) -> Result<Option<HirExpression>, CompileError> {
+        let [owner, member] = segments else {
+            return Ok(None);
+        };
+        let Some(target) = self.type_bindings.get(owner).cloned() else {
+            return Ok(None);
+        };
+        let bounds = self
+            .type_bounds
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .map(|bound| self.signature_type(bound))
+            .collect::<Vec<_>>();
+        let candidates = self
+            .declaration_types
+            .bound_member_candidates(&bounds, &target, member);
+        let [
+            (
+                Type::Named {
+                    name: trait_name, ..
+                },
+                _,
+            ),
+        ] = candidates.as_slice()
+        else {
+            if candidates.is_empty() {
+                return Ok(None);
+            }
+            return Err(CompileError::new(
+                format!(
+                    "associated function `{owner}::{member}` is ambiguous; use a qualified trait path"
+                ),
+                callee.span(),
+            ));
+        };
+        if rils_frontend::standard_library::builtin_trait_name(trait_name) == Some("Default")
+            && member == "default"
+        {
+            if !arguments.is_empty() {
+                return Err(CompileError::new(
+                    "Default::default takes no arguments",
+                    call.span(),
+                ));
+            }
+            return self.default_expression(&target, call.span()).map(Some);
+        }
+        if let Type::Named { name, .. } = &target
+            && let Some(callable) =
+                self.trait_callables
+                    .get(&(name.clone(), trait_name.clone(), member.clone()))
+        {
+            return self
+                .direct_function_call(callable.function, call, callee, arguments)
+                .map(Some);
+        }
+        if let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
+            &target, trait_name, member,
+        )
+        .and_then(|method| method.native_symbol)
+        {
+            return Ok(Some(HirExpression::CallNative {
+                symbol: symbol.into(),
+                return_type: self.expression_type(call),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        Err(CompileError::new(
+            format!("no concrete implementation for `<{target} as {trait_name}>::{member}`"),
+            call.span(),
+        ))
+    }
+}

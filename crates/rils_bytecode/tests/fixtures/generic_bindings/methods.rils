@@ -1,0 +1,20 @@
+struct Holder<T> { value: T }
+impl<T> Holder<T> {
+    fn new(value: T) -> Self { Holder { value: value } }
+    fn into_inner(self) -> T { self.value }
+    fn pair<U>(self, other: U) -> (T, U) { (self.value, other) }
+}
+impl<T: Default> Holder<T> {
+    fn empty() -> Self { Holder { value: T::default() } }
+}
+trait Stamp { fn marker() -> bool; }
+impl<T> Stamp for Holder<T> {
+    fn marker() -> bool { let value: Option<T> = None; value.is_none() }
+}
+let a = Holder::<bool>::empty();
+let b: Holder<i32> = Holder::empty();
+let c = Holder::new(7).pair(true);
+let reader = Holder::new(9).into_inner;
+let explicit = Holder::<i32>::pair(Holder::new(3), true);
+let function: fn(Holder<i32>, bool) -> (i32, bool) = Holder::<i32>::pair;
+a.into_inner() == false && b.into_inner() == 0 && c == (7, true) && reader() == 9 && explicit == (3, true) && function(Holder::new(5), false) == (5, false) && <Holder<i32> as Stamp>::marker()

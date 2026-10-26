@@ -69,6 +69,7 @@ struct ProgramLowerer {
     def_map: rils_frontend::semantic::DefMap,
     declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
     resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
+    trait_callables: TraitCallables,
 }
 
 impl ProgramLowerer {
@@ -254,6 +255,17 @@ impl ProgramLowerer {
                 .map(|unit| (unit.module_path.as_slice(), unit.program)),
         );
         declaration_types.extend_host_contract(host);
+        let mut trait_callables = TraitCallables::new();
+        for unit in units {
+            collect_trait_callables(
+                &unit.program.statements,
+                &unit.module_path,
+                &declaration_types,
+                &analysis.def_map,
+                &resolved_definitions,
+                &mut trait_callables,
+            );
+        }
         super::signatures::resolve_field_types(&mut type_definitions, &declaration_types);
         Ok(Self {
             functions,
@@ -268,6 +280,7 @@ impl ProgramLowerer {
             def_map: analysis.def_map.clone(),
             declaration_types,
             resolved_definitions,
+            trait_callables,
         })
     }
 
@@ -280,7 +293,38 @@ impl ProgramLowerer {
         for unit in units {
             reject_unchecked_callable_bounds(&unit.program.statements)?;
         }
+        let mut declarations = Vec::new();
+        for unit in units {
+            declarations.extend(unit.program.statements.iter().filter_map(|statement| {
+                let mut declaration = function_declaration(statement)?;
+                declaration.qualified_name = qualified_name(&unit.module_path, declaration.name);
+                Some((self.functions[&declaration.qualified_name], declaration))
+            }));
+            collect_nested_function_declarations(
+                &unit.program.statements,
+                &mut unit.module_path.clone(),
+                &self.functions,
+                &mut declarations,
+            );
+            collect_method_declarations(
+                &unit.program.statements,
+                &mut unit.module_path.clone(),
+                &self.methods,
+                &mut declarations,
+            );
+        }
+        declarations.sort_by_key(|(id, _)| *id);
         let generated = GeneratedFunctions {
+            concrete_types: Rc::new(RefCell::new(HashSet::new())),
+            templates: Rc::new(
+                declarations
+                    .iter()
+                    .filter(|(_, declaration)| !declaration.generic_parameters.is_empty())
+                    .map(|(id, declaration)| (*id, declaration.clone()))
+                    .collect(),
+            ),
+            instances: Rc::new(RefCell::new(HashMap::new())),
+            instance_depth: Rc::new(Cell::new(0)),
             next_id: Rc::new(Cell::new(
                 self.methods
                     .values()
@@ -311,6 +355,7 @@ impl ProgramLowerer {
             &self.def_map,
             &self.declaration_types,
             &self.resolved_definitions,
+            &self.trait_callables,
             generated.clone(),
         )
         .lower_entry(&entry_statements)?;
@@ -335,31 +380,14 @@ impl ProgramLowerer {
                 span: Span::default(),
             });
         }
-        lowered.push(entry_function);
+        lowered.push((0, entry_function));
 
-        let mut declarations = Vec::new();
-        for unit in units {
-            declarations.extend(unit.program.statements.iter().filter_map(|statement| {
-                let mut declaration = function_declaration(statement)?;
-                declaration.qualified_name = qualified_name(&unit.module_path, declaration.name);
-                Some((self.functions[&declaration.qualified_name], declaration))
-            }));
-            collect_nested_function_declarations(
-                &unit.program.statements,
-                &mut unit.module_path.clone(),
-                &self.functions,
-                &mut declarations,
-            );
-            collect_method_declarations(
-                &unit.program.statements,
-                &mut unit.module_path.clone(),
-                &self.methods,
-                &mut declarations,
-            );
-        }
-        declarations.sort_by_key(|(id, _)| *id);
-        for (_, declaration) in declarations {
-            lowered.push(
+        for (id, declaration) in declarations {
+            if !declaration.generic_parameters.is_empty() {
+                continue;
+            }
+            lowered.push((
+                id,
                 FunctionLowerer::new(
                     &self.functions,
                     &self.types,
@@ -372,14 +400,12 @@ impl ProgramLowerer {
                     &self.def_map,
                     &self.declaration_types,
                     &self.resolved_definitions,
+                    &self.trait_callables,
                     generated.clone(),
                 )
                 .lower_function(declaration)?,
-            );
+            ));
         }
-        let mut generated_functions = generated.functions.borrow_mut();
-        generated_functions.sort_by_key(|(id, _)| *id);
-        lowered.extend(generated_functions.drain(..).map(|(_, function)| function));
         let mut trait_implementations = trait_implementations(&self.methods);
         for unit in units {
             collect_marker_trait_implementations(
@@ -404,11 +430,32 @@ impl ProgramLowerer {
                 methods: HashMap::new(),
             });
         }
+        let mut iterators = iterator_methods(&self.methods);
+        let registry_lowerer = FunctionLowerer::new(
+            &self.functions,
+            &self.types,
+            &self.type_definitions,
+            &self.host_functions,
+            &self.host_methods,
+            &self.host_contract,
+            &self.expression_ids,
+            &self.typeck_results,
+            &self.def_map,
+            &self.declaration_types,
+            &self.resolved_definitions,
+            &self.trait_callables,
+            generated.clone(),
+        );
+        registry_lowerer.instantiate_trait_tables(&mut iterators, &mut trait_implementations)?;
+        let mut generated_functions = generated.functions.borrow_mut();
+        generated_functions.sort_by_key(|(id, _)| *id);
+        lowered.extend(generated_functions.drain(..));
+        let lowered = function_ids::compact(lowered, &mut iterators, &mut trait_implementations)?;
         Ok(HirProgram {
             sources,
             functions: lowered,
             types: self.type_definitions,
-            iterators: iterator_methods(&self.methods),
+            iterators,
             trait_implementations,
             entry: 0,
         })

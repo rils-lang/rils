@@ -1,0 +1,6 @@
+struct Holder<T> { value: T }
+impl<T> Holder<T> {
+    fn marker<U>(&self) -> bool { true }
+}
+let value = Holder { value: 1 };
+value.marker()

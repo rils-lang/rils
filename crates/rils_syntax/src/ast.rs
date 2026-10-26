@@ -29,6 +29,9 @@ pub struct MacroSymbol {
 #[derive(Clone, Debug)]
 pub struct TypeReference {
     pub name: String,
+    /// Path up to this segment; qualifiers may denote modules, terminal segments may not.
+    pub path: Vec<String>,
+    pub is_qualifier: bool,
     pub span: Span,
     pub definition_span: Option<Span>,
     pub is_builtin: bool,
@@ -106,6 +109,8 @@ pub enum EnumVariant {
 
 #[derive(Clone, Debug)]
 pub struct ImplMethod {
+    /// Lexical module of a copied source trait default, relative to the program root.
+    pub definition_module: Option<Vec<String>>,
     pub attributes: Vec<Attribute>,
     pub name: String,
     pub name_span: Span,
@@ -299,6 +304,27 @@ pub enum Stmt {
 }
 
 impl Stmt {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Module { span, .. }
+            | Self::Use { span, .. }
+            | Self::Let { span, .. }
+            | Self::Function { span, .. }
+            | Self::Struct { span, .. }
+            | Self::Enum { span, .. }
+            | Self::TypeAlias { span, .. }
+            | Self::Impl { span, .. }
+            | Self::Trait { span, .. }
+            | Self::While { span, .. }
+            | Self::Loop { span, .. }
+            | Self::For { span, .. }
+            | Self::Return { span, .. }
+            | Self::Break { span, .. }
+            | Self::Continue { span, .. } => *span,
+            Self::Expr { expression, .. } => expression.span(),
+        }
+    }
+
     pub fn visibility(&self) -> Option<Visibility> {
         match self {
             Self::Module { visibility, .. }

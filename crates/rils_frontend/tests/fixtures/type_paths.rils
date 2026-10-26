@@ -1,0 +1,18 @@
+mod api {
+    pub struct Item { value: i32 }
+    pub trait Read { fn read(self) -> i32; }
+}
+mod other {
+    pub struct Item { value: bool }
+    pub trait Read { fn read(self) -> bool; }
+}
+struct Holder;
+impl api::Read for Holder { fn read(self) -> i32 { 42 } }
+fn first(value: api::Item) -> api::Item { value }
+fn second(value: other::Item) -> other::Item { value }
+mod private_scope {
+    struct Hidden { value: i32 }
+    fn keep(value: self::Hidden) -> self::Hidden { value }
+    type Local = Hidden;
+    fn alias(value: self::Local) -> self::Local { value }
+}

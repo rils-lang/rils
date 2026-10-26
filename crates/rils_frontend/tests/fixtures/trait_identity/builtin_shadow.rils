@@ -1,0 +1,10 @@
+mod custom {
+    trait IntoIterator { type Item; type IntoIter; }
+    trait BitFlags {}
+    struct Holder;
+    impl IntoIterator for Holder {
+        type Item = bool;
+        type IntoIter = i32;
+    }
+    impl BitFlags for Holder {}
+}

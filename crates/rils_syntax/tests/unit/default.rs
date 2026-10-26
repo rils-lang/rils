@@ -11,7 +11,7 @@ fn plans_recursive_defaults_and_rejects_unsupported_owned_types() {
             Vec::new(),
             Type::Unit
         )))),
-        Some(DefaultPlan::Option(_))
+        Some(DefaultPlan::TraitCall(Type::Option(_)))
     ));
     assert!(default_plan(&Type::function(Vec::new(), Type::Unit)).is_none());
     assert!(default_plan(&Type::Result(Box::new(Type::I32), Box::new(Type::String))).is_none());

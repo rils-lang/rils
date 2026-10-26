@@ -1,0 +1,7 @@
+mod model;
+use model::Holder as Wrapped;
+use core::clone::Copy as Duplicate;
+fn duplicate<T: Duplicate>(value: T) -> (T, T) { (value, value) }
+let value: Wrapped<i32> = Wrapped { value: 21 };
+let pair = duplicate(value);
+value.value + pair.0.value == 42

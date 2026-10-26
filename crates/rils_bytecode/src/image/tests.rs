@@ -1,6 +1,8 @@
 use super::*;
 use crate::FloatType;
 mod aggregate;
+#[path = "../../tests/unit/conditional_copy.rs"]
+mod conditional_copy;
 mod construction;
 mod copy;
 mod returns;
@@ -267,7 +269,7 @@ fn core_string_and_vec_helpers_match_interpreter() {
             assert!(text.contains("beta"));
             assert!(text.starts_with("  alpha"));
             assert!(text.ends_with("alpha  "));
-            assert!(unwrap(text.find("beta")) == 8usize);
+            assert!(text.find("beta").unwrap() == 8usize);
             assert!(is_none("missing".find("x")));
             assert!(trimmed.replace("alpha", "rils") == "rils beta rils");
             assert!(trimmed == "alpha beta alpha");
@@ -950,7 +952,7 @@ fn links_and_executes_core_imports() {
             let missing: Option<i32> = None;
             if is_some(option) && is_none(missing) {
             let missing: Result<i32, string> = Err("missing");
-            unwrap_or(Some(40), 0) + unwrap_or(missing, 2)
+            Some(40).unwrap_or(0) + missing.unwrap_or(2)
             } else {
                 0
             }
@@ -975,6 +977,7 @@ fn links_and_executes_core_imports() {
             "core::option::option::is_some",
             "core::option::option::is_none",
             "core::option::option::unwrap_or",
+            "core::result::result::unwrap_or",
         ])
     );
     assert!(
@@ -1140,7 +1143,7 @@ fn native_calls_include_legacy_adapters_and_survive_round_trip() {
 }
 
 #[test]
-fn specialized_empty_collection_imports_check_the_declared_owner() {
+fn specialized_self_factory_imports_check_the_declared_owner() {
     let source = "<Vec<i32> as Default>::default()";
     let module = compile(source).unwrap();
     assert!(module.verify().is_ok());
@@ -1186,7 +1189,7 @@ fn annotated_empty_constructor_keeps_its_concrete_native_return_type() {
             arguments: vec![Type::I32],
         }
     );
-    assert!(import.specialized_empty_collection_type().is_some());
+    assert!(import.specialized_self_factory_type().is_some());
 }
 
 #[test]
@@ -1412,7 +1415,7 @@ fn compiles_vec_construction_methods_and_owned_iteration() {
                 values.push(3);
                 let popped = values.pop();
                 assert!(values.len() == 2);
-                let mut total = unwrap(popped) + 2;
+                let mut total = popped.unwrap() + 2;
                 for value in values {
                     total = total + value;
                 }
@@ -1424,7 +1427,7 @@ fn compiles_vec_construction_methods_and_owned_iteration() {
                 let mut values: Vec<i32> = Vec::new();
                 values.push(40);
                 values.push(2);
-                unwrap(values.pop())
+                values.pop().unwrap()
             "#,
     );
 }

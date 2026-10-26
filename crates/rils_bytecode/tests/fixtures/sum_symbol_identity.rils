@@ -1,0 +1,27 @@
+type Outcome<T> = Result<T, string>;
+
+fn pass<T>(value: T) -> T { value }
+fn keep(value: i32) -> i32 { value }
+
+let option = Some(42);
+let result: Outcome<i32> = Ok(42);
+let tuple: (Option<i32>, Result<i32, string>) = (Some(42), Ok(42));
+let option_direct = option.unwrap();
+let result_alias = result.unwrap();
+let option_generic = pass(Some(42)).unwrap();
+let generic_result: Result<i32, string> = Ok(42);
+let result_generic = pass(generic_result).unwrap();
+let option_field = tuple.0.unwrap();
+let field_result: Result<i32, string> = tuple.1;
+let result_field = field_result.unwrap();
+let mut values: Vec<i32> = Vec::from([42]);
+let popped = Vec::pop(&mut values);
+let option_qualified_return = popped.unwrap();
+let qualified_result: Result<i32, string> = Ok(42);
+let mapped = Result::map(qualified_result, keep);
+let result_qualified_return = mapped.unwrap();
+let option_path = Option::unwrap(Some(42));
+let path_result: Outcome<i32> = Ok(42);
+let result_path = core::result::Result::unwrap(path_result);
+option_direct + result_alias + option_generic + result_generic + option_field + result_field
+    + option_qualified_return + result_qualified_return + option_path + result_path

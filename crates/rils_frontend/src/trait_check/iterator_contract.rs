@@ -14,20 +14,38 @@ struct IteratorItem {
     item: Type,
 }
 
-pub(super) fn check(programs: &[(&[String], &Program)], diagnostics: &mut Vec<AnalysisDiagnostic>) {
+pub(super) fn check(
+    programs: &[(&[String], &Program)],
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    diagnostics: &mut Vec<AnalysisDiagnostic>,
+) {
     let mut items = Vec::new();
     let mut types = HashSet::new();
     for (module, program) in programs {
-        collect(&program.statements, module, &mut items, &mut types);
+        collect(
+            &program.statements,
+            module,
+            resolver,
+            &mut items,
+            &mut types,
+        );
     }
     for (module, program) in programs {
-        check_statements(&program.statements, module, &items, &types, diagnostics);
+        check_statements(
+            &program.statements,
+            module,
+            resolver,
+            &items,
+            &types,
+            diagnostics,
+        );
     }
 }
 
 fn collect(
     statements: &[Stmt],
     module: &[String],
+    resolver: &crate::semantic::DeclarationTypeResolver,
     items: &mut Vec<IteratorItem>,
     types: &mut HashSet<String>,
 ) {
@@ -40,7 +58,7 @@ fn collect(
             } => {
                 let mut nested = module.to_vec();
                 nested.push(name.clone());
-                collect(children, &nested, items, types);
+                collect(children, &nested, resolver, items, types);
             }
             Stmt::Struct { name, .. } | Stmt::Enum { name, .. } => {
                 types.insert(qualify(module, name));
@@ -51,15 +69,15 @@ fn collect(
                 generic_parameters,
                 associated_types,
                 ..
-            } if trait_name.rsplit("::").next() == Some("Iterator") => {
+            } if is_builtin_trait(resolver, module, trait_name, "Iterator") => {
                 if let Some(item) = associated_value(associated_types, "Item") {
                     items.push(IteratorItem {
-                        owner: qualify(module, name),
+                        owner: resolver.resolve(&Type::named(name), module).to_string(),
                         parameters: generic_parameters
                             .iter()
                             .map(|parameter| parameter.name.clone())
                             .collect(),
-                        item: item.clone(),
+                        item: resolver.resolve(item, module),
                     });
                 }
             }
@@ -71,6 +89,7 @@ fn collect(
 fn check_statements(
     statements: &[Stmt],
     module: &[String],
+    resolver: &crate::semantic::DeclarationTypeResolver,
     items: &[IteratorItem],
     types: &HashSet<String>,
     diagnostics: &mut Vec<AnalysisDiagnostic>,
@@ -84,25 +103,26 @@ fn check_statements(
             } => {
                 let mut nested = module.to_vec();
                 nested.push(name.clone());
-                check_statements(children, &nested, items, types, diagnostics);
+                check_statements(children, &nested, resolver, items, types, diagnostics);
             }
             Stmt::Impl {
                 trait_name: Some(trait_name),
                 associated_types,
                 ..
-            } if trait_name.rsplit("::").next() == Some("IntoIterator") => {
+            } if is_builtin_trait(resolver, module, trait_name, "IntoIterator") => {
                 let (Some(declared), Some(iterator)) = (
                     associated_value(associated_types, "Item"),
                     associated_value(associated_types, "IntoIter"),
                 ) else {
                     continue;
                 };
-                let Some(expected) = iterator_item(iterator, module, items) else {
-                    if let Type::Named { name, .. } = iterator
+                let declared = resolver.resolve(declared, module);
+                let iterator = resolver.resolve(iterator, module);
+                let Some(expected) = iterator_item(&iterator, items) else {
+                    if let Type::Named { name, .. } = &iterator
                         && (types.contains(&qualify(module, name))
                             || types.contains(name)
-                            || rils_builtins::builtin(name.rsplit("::").next().unwrap_or(name))
-                                .is_some())
+                            || crate::standard_library::builtin_type_name(name).is_some())
                     {
                         let span = associated_types
                             .iter()
@@ -116,8 +136,7 @@ fn check_statements(
                     }
                     continue;
                 };
-                if declared != &expected && expected != Type::Unknown && *declared != Type::Unknown
-                {
+                if declared != expected && expected != Type::Unknown && declared != Type::Unknown {
                     let span = associated_types
                         .iter()
                         .find(|associated| associated.name == "Item")
@@ -140,22 +159,11 @@ fn associated_value<'a>(types: &'a [AssociatedType], name: &str) -> Option<&'a T
     types.iter().find(|item| item.name == name)?.value.as_ref()
 }
 
-fn iterator_item(iterator: &Type, module: &[String], items: &[IteratorItem]) -> Option<Type> {
+fn iterator_item(iterator: &Type, items: &[IteratorItem]) -> Option<Type> {
     let Type::Named { name, arguments } = iterator else {
         return crate::standard_library::builtin_iterator_item_type(iterator);
     };
-    let qualified = qualify(module, name);
-    let definition = items
-        .iter()
-        .find(|item| item.owner == qualified)
-        .or_else(|| items.iter().find(|item| item.owner == *name))
-        .or_else(|| {
-            let mut matches = items
-                .iter()
-                .filter(|item| item.owner.rsplit("::").next() == Some(name));
-            let candidate = matches.next()?;
-            matches.next().is_none().then_some(candidate)
-        });
+    let definition = items.iter().find(|item| item.owner == *name);
     if let Some(definition) = definition {
         let substitutions = definition
             .parameters
@@ -174,4 +182,14 @@ fn qualify(module: &[String], name: &str) -> String {
     } else {
         format!("{}::{name}", module.join("::"))
     }
+}
+
+fn is_builtin_trait(
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
+    name: &str,
+    expected: &str,
+) -> bool {
+    let ty = resolver.resolve(&Type::named(name), module);
+    matches!(ty, Type::Named { name, .. } if !resolver.is_declared_type(&name) && crate::standard_library::builtin_trait_name(&name) == Some(expected))
 }

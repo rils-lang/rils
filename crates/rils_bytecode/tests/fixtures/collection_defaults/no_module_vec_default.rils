@@ -1,0 +1,3 @@
+mod model { pub struct Vec<T> { item: T } }
+use model::Vec as UserVec;
+<UserVec<i32> as Default>::default()

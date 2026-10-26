@@ -143,6 +143,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         host_functions,
         &mut result.typeck_results,
         &result.host_type_resolutions,
+        &declaration_types,
     );
     let trait_units = units
         .iter()
@@ -151,12 +152,11 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
     let trait_check =
         crate::trait_check::analyze_project(&trait_units, &result.def_map, host_types);
     result.diagnostics.extend(trait_check.diagnostics);
-    result.verified_trait_impls.extend(
-        trait_check
-            .verified_impls
-            .into_iter()
-            .filter_map(|span| result.def_map.impl_at(span)),
-    );
+    result.verified_trait_impls = trait_check
+        .verified_impls
+        .into_iter()
+        .filter_map(|span| result.def_map.impl_at(span))
+        .collect();
     result.diagnostics.sort_by_key(|diagnostic| {
         (
             diagnostic.span.source,

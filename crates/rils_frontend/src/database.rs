@@ -79,6 +79,9 @@ impl CompilationSession {
 
     pub fn project_mut(&mut self, id: ProjectId) -> Option<&mut ProjectSemanticIndex> {
         self.project_analyses.remove(&id);
+        if let Some(syntax) = self.project_syntax.get_mut(&id) {
+            syntax.defaults_prepared = false;
+        }
         self.projects.get_mut(&id)
     }
 
@@ -88,6 +91,9 @@ impl CompilationSession {
             .get_mut(&id)
             .expect("project must be registered before replacing its semantics");
         *slot = semantics;
+        if let Some(syntax) = self.project_syntax.get_mut(&id) {
+            syntax.defaults_prepared = false;
+        }
         self.project_analyses.remove(&id);
     }
 
@@ -98,6 +104,22 @@ impl CompilationSession {
     pub fn project_syntax_mut(&mut self, id: ProjectId) -> Option<&mut ProjectSyntax> {
         self.project_analyses.remove(&id);
         self.project_syntax.get_mut(&id)
+    }
+
+    /// Resolve copied trait defaults after all syntax units have been registered.
+    pub fn prepare_project(&mut self, id: ProjectId) {
+        let Some(syntax) = self.project_syntax.get_mut(&id) else {
+            return;
+        };
+        if syntax.defaults_prepared {
+            return;
+        }
+        let Some(project) = self.projects.get(&id) else {
+            return;
+        };
+        crate::trait_defaults::expand_project(syntax, project.module_graph(), &self.sources);
+        syntax.defaults_prepared = true;
+        self.project_analyses.remove(&id);
     }
 
     pub fn set_project_analysis(
@@ -165,16 +187,19 @@ impl CompilationSession {
 /// migrates to project semantic identities.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectSyntax {
+    defaults_prepared: bool,
     roots: Vec<Program>,
     modules: BTreeMap<ModuleId, Program>,
 }
 
 impl ProjectSyntax {
     pub fn push_root(&mut self, program: Program) {
+        self.defaults_prepared = false;
         self.roots.push(program);
     }
 
     pub fn insert_module(&mut self, module: ModuleId, program: Program) {
+        self.defaults_prepared = false;
         self.modules.insert(module, program);
     }
 
@@ -183,6 +208,7 @@ impl ProjectSyntax {
     }
 
     pub fn roots_mut(&mut self) -> impl ExactSizeIterator<Item = &mut Program> {
+        self.defaults_prepared = false;
         self.roots.iter_mut()
     }
 
@@ -195,6 +221,7 @@ impl ProjectSyntax {
     }
 
     pub fn modules_mut(&mut self) -> impl ExactSizeIterator<Item = (ModuleId, &mut Program)> {
+        self.defaults_prepared = false;
         self.modules.iter_mut().map(|(id, program)| (*id, program))
     }
 
@@ -236,6 +263,8 @@ struct SourceEntry {
     /// tooling continue to answer semantic requests without making the
     /// compiler accept the invalid revision.
     last_valid: Option<Program>,
+    /// Tokens from the same revision as the current or last valid syntax.
+    syntax_tokens: Vec<crate::token::Token>,
 }
 
 /// In-memory source storage shared by compilers and editor tooling.
@@ -364,6 +393,10 @@ impl SourceDatabase {
             .collect()
     }
 
+    pub(crate) fn syntax_tokens(&self) -> impl Iterator<Item = &crate::token::Token> {
+        self.sources.values().flat_map(|entry| &entry.syntax_tokens)
+    }
+
     fn allocate_id(&mut self) -> SourceId {
         self.next_id = self.next_id.checked_add(1).expect("source ID overflow");
         SourceId::new(self.next_id)
@@ -377,7 +410,7 @@ impl SourceDatabase {
         initialized: bool,
         capabilities: ParseCapabilities,
     ) {
-        let parsed = parse_source(&text, id, capabilities);
+        let (parsed, syntax_tokens) = parse_source(&text, id, capabilities);
         self.by_name.insert(name.clone(), id);
         self.sources.insert(
             id,
@@ -389,6 +422,7 @@ impl SourceDatabase {
                 parsed,
                 capabilities,
                 last_valid: None,
+                syntax_tokens,
             },
         );
     }
@@ -408,11 +442,14 @@ impl SourceDatabase {
                 .expect("source revision overflow");
         }
         entry.initialized = true;
-        let parsed = parse_source(&entry.text, id, capabilities);
+        let (parsed, syntax_tokens) = parse_source(&entry.text, id, capabilities);
         if parsed.is_ok() || capabilities_changed {
             entry.last_valid = None;
+            entry.syntax_tokens = syntax_tokens;
         } else if let Ok(program) = &entry.parsed {
             entry.last_valid = Some(program.clone());
+        } else if entry.last_valid.is_none() {
+            entry.syntax_tokens = syntax_tokens;
         }
         entry.parsed = parsed;
         entry.capabilities = capabilities;
@@ -423,14 +460,18 @@ fn parse_source(
     source: &str,
     source_id: SourceId,
     capabilities: ParseCapabilities,
-) -> Result<Program, FrontendError> {
-    let tokens = crate::lexer::lex_with_source_id(source, source_id).map_err(FrontendError::Lex)?;
-    crate::parser::parse_with_capabilities(
-        tokens,
+) -> (Result<Program, FrontendError>, Vec<crate::token::Token>) {
+    let tokens = match crate::lexer::lex_with_source_id(source, source_id) {
+        Ok(tokens) => tokens,
+        Err(error) => return (Err(FrontendError::Lex(error)), Vec::new()),
+    };
+    let parsed = crate::parser::parse_with_capabilities(
+        tokens.clone(),
         crate::macros::STANDARD_NATIVE_MACROS,
         capabilities,
     )
-    .map_err(FrontendError::Parse)
+    .map_err(FrontendError::Parse);
+    (parsed, tokens)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

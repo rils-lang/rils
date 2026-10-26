@@ -1,0 +1,5 @@
+trait Read { fn read(&self) -> i32; }
+trait Left: Read {}
+trait Right: Read {}
+trait Child: Left + Right {}
+fn inherited<T: Child>(value: &T) -> i32 { value.read() }

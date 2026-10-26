@@ -170,7 +170,10 @@ impl Checker<'_> {
                     }
                     return self.typed_value(expression);
                 }
-                let receiver = if let Expr::Member { object, name, .. } = callee.as_ref() {
+                let receiver = if self.repeatable_callee(callee) {
+                    self.read_place(callee);
+                    None
+                } else if let Expr::Member { object, name, .. } = callee.as_ref() {
                     self.receiver_effect(object, name)
                 } else {
                     let callee = self.expression(callee);

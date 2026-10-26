@@ -1,0 +1,7 @@
+clone(1i32);
+is_ok(Some(1i32));
+is_err(1i32);
+is_some(1i32);
+is_none(true);
+type_of();
+clone(&1i32, &2i32);

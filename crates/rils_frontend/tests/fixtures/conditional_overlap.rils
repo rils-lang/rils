@@ -1,0 +1,4 @@
+trait Tagged {}
+struct Holder<T> { value: T }
+impl<T: Clone> Tagged for Holder<T> {}
+impl<T: Copy> Tagged for Holder<T> {}

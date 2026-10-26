@@ -34,7 +34,11 @@ pub(super) fn visit_statements(
                     _ => None,
                 };
                 for method in methods {
-                    visit_block(&method.body, namespace, impl_type.as_deref(), visitor);
+                    let mut scope = method
+                        .definition_module
+                        .clone()
+                        .unwrap_or_else(|| namespace.clone());
+                    visit_block(&method.body, &mut scope, impl_type.as_deref(), visitor);
                 }
             }
             Stmt::While {

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use super::CopyTypes;
 use crate::{
     Type,
@@ -70,31 +68,6 @@ pub(crate) fn collect(
             );
         });
     }
-    for (module, program) in programs {
-        visit(&program.statements, module, &mut |statement, module| {
-            if let Stmt::Impl {
-                trait_name: Some(trait_name),
-                target,
-                ..
-            } = statement
-                && is_builtin_trait(trait_name, "Clone", module, resolver)
-                && let Type::Named { name, .. } = resolver.resolve(target, module)
-            {
-                result.implement_clone(&name);
-            }
-            if let Stmt::Impl {
-                trait_name: Some(trait_name),
-                target,
-                ..
-            } = statement
-                && is_copy_trait(trait_name, module, resolver)
-                && result.is_unconditional_target(&resolver.resolve(target, module))
-                && let Type::Named { name, .. } = resolver.resolve(target, module)
-            {
-                result.implement(&name);
-            }
-        });
-    }
     result
 }
 
@@ -102,7 +75,6 @@ pub(crate) fn validate(
     program: &Program,
     module: &[String],
     resolver: &DeclarationTypeResolver,
-    hosts: &HashSet<String>,
 ) -> Vec<AnalysisDiagnostic> {
     let mut diagnostics = vec![];
     visit(&program.statements, module, &mut |statement, module| {
@@ -110,6 +82,7 @@ pub(crate) fn validate(
             trait_name: Some(trait_name),
             target,
             span,
+            generic_parameters,
             ..
         } = statement
             && is_copy_trait(trait_name, module, resolver)
@@ -117,20 +90,35 @@ pub(crate) fn validate(
             let target = resolver.resolve(target, module);
             if !resolver.copy_types().is_unconditional_target(&target) {
                 diagnostics.push(AnalysisDiagnostic::error(
-                    "conditional Copy implementations are not supported yet",
+                    "specialized Copy implementations are not supported yet",
                     *span,
                 ));
                 return;
             }
-            if !resolver.copy_types().fields_are_copy(&target, hosts) {
+            let assumptions = generic_parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name.clone(),
+                        Type::BoundVariable {
+                            name: parameter.name.clone(),
+                            bounds: parameter
+                                .bounds
+                                .iter()
+                                .map(|bound| resolver.resolve(bound, module))
+                                .collect(),
+                        },
+                    )
+                })
+                .collect();
+            let target = target.substitute(&assumptions);
+            if !resolver.copy_fields_eligible(&target) {
                 diagnostics.push(AnalysisDiagnostic::error(
                     format!("`{target}` cannot implement Copy because it contains non-Copy fields"),
                     *span,
                 ));
             }
-            if let Type::Named { name, .. } = &target
-                && !resolver.copy_types().has_clone(name)
-            {
+            if !resolver.implements_trait(&target, "Clone") {
                 diagnostics.push(AnalysisDiagnostic::error(format!("type `{target}` must implement supertrait `Clone` before implementing `Copy`"), *span));
             }
         }

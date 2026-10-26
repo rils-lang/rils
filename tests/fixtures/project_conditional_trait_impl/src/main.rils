@@ -6,4 +6,6 @@ struct Wrapper<T> {
 
 impl<T: Clone> Tagged for Wrapper<T> {}
 
-fn main() {}
+fn require<T: Tagged>(value: T) -> bool { true }
+
+fn main() -> bool { require(Wrapper { value: 42 }) }

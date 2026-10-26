@@ -75,7 +75,7 @@ fn nominal_copy_requires_an_explicit_validated_declaration() {
         (
             "partial generic impl",
             include_str!("fixtures/explicit_copy/partial_generic.rils"),
-            "conditional Copy",
+            "specialized Copy",
         ),
         (
             "native Rc is non-Copy",

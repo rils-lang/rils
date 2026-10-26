@@ -654,6 +654,7 @@ dependencies = [
  "rils_frontend",
  "rils_host",
  "rils_stdlib",
+ "stacker",
 ]
 
 [[package]]

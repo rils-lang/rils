@@ -1,0 +1,179 @@
+//! Validate source generic applications before either backend executes a body.
+use super::*;
+
+impl Checker<'_> {
+    pub(super) fn check_conditional_member(&mut self, expression: &Expr) {
+        let (mut target, name) = match expression {
+            Expr::Member { object, name, .. } => (self.ty(object), name),
+            Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
+                let Some((name, owner)) = segments.split_last() else {
+                    return;
+                };
+                if owner.is_empty() {
+                    return;
+                }
+                let arguments = match expression {
+                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    _ => Vec::new(),
+                };
+                (
+                    Type::Named {
+                        name: owner.join("::"),
+                        arguments,
+                    },
+                    name,
+                )
+            }
+            _ => return,
+        };
+        while let Type::Reference { inner, .. } = target {
+            target = *inner;
+        }
+        let target = self.syntax_type(&target);
+        let bounds = match &target {
+            Type::BoundVariable { bounds, .. } => Some(bounds.clone()),
+            Type::Variable(name) | Type::Named { name, .. } => {
+                self.generic_bounds.get(name).cloned()
+            }
+            _ => None,
+        };
+        if let Some(bounds) = bounds {
+            let bounds = bounds
+                .iter()
+                .map(|bound| self.syntax_type(bound))
+                .collect::<Vec<_>>();
+            let candidates = self
+                .declaration_types
+                .bound_member_candidates(&bounds, &target, name);
+            if candidates.len() > 1 {
+                let message = format!(
+                    "method `{name}` is ambiguous for `{target}`; candidates: {}; use a qualified trait path",
+                    candidates
+                        .iter()
+                        .map(|(owner, _)| owner.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                self.generic_type_diagnostics
+                    .push(AnalysisDiagnostic::error(
+                        message.clone(),
+                        expression.span(),
+                    ));
+                self.diagnostic(message, expression.span());
+            }
+            return;
+        }
+        if matches!(expression, Expr::Member { .. })
+            && self.declaration_types.has_field(&target, name)
+        {
+            return;
+        }
+        let Some(candidates) = self.declaration_types.member_candidates(&target, name) else {
+            return;
+        };
+        let available = candidates
+            .iter()
+            .filter(|(_, result)| *result == crate::semantic::TraitObligation::Satisfied)
+            .collect::<Vec<_>>();
+        match available.len() {
+            1 => {},
+            0 => self.diagnostic(format!("type `{target}` does not implement required trait for method `{name}`; candidates: {}",
+                candidates.iter().map(|(required, result)| format!("{required} ({result:?})")).collect::<Vec<_>>().join(", ")), expression.span()),
+            _ => self.diagnostic(format!("method `{name}` is ambiguous for `{target}`; candidates: {}; use a qualified trait path",
+                available.iter().map(|(required, _)| required.to_string()).collect::<Vec<_>>().join(", ")), expression.span()),
+        }
+    }
+
+    pub(super) fn check_generic_call(&mut self, callee: &Expr, arguments: &[Expr], result: &Type) {
+        if self.value_bindings.contains(&callee.span()) {
+            return;
+        }
+        let (name, explicit) = match callee {
+            Expr::Variable { name, .. } => (name.clone(), None),
+            Expr::Path { segments, .. } => (segments.join("::"), None),
+            Expr::GenericPath {
+                segments,
+                arguments,
+                ..
+            } => (segments.join("::"), Some(arguments)),
+            _ => return,
+        };
+        let Some(declaration) = self.declaration_types.function(&name, &self.module_path) else {
+            return;
+        };
+        if let Some(explicit) = explicit
+            && explicit.len() != declaration.parameters.len()
+        {
+            self.diagnostic(
+                format!(
+                    "`{name}` expects {} type arguments, found {}",
+                    declaration.parameters.len(),
+                    explicit.len()
+                ),
+                callee.span(),
+            );
+            return;
+        }
+        let mut bindings = HashMap::new();
+        if let Some(explicit) = explicit {
+            for (parameter, ty) in declaration.parameters.iter().zip(explicit) {
+                bindings.insert(parameter.name.clone(), self.syntax_type(ty));
+            }
+        }
+        if let Type::Function {
+            parameters: Some(parameters),
+            return_type,
+        } = &declaration.signature
+        {
+            for (expected, argument) in parameters.iter().zip(arguments) {
+                if let Err(message) = crate::types::infer_generic_arguments(
+                    &self.syntax_type(&expected.substitute(&bindings)),
+                    &self.ty(argument),
+                    &mut bindings,
+                ) {
+                    self.diagnostic(message, argument.span());
+                }
+            }
+            if result.is_concrete_type()
+                && let Err(message) = crate::types::infer_generic_arguments(
+                    &self.syntax_type(&return_type.substitute(&bindings)),
+                    result,
+                    &mut bindings,
+                )
+            {
+                self.diagnostic(message, callee.span());
+            }
+        }
+        for parameter in &declaration.parameters {
+            let Some(actual) = bindings
+                .get(&parameter.name)
+                .filter(|ty| ty.is_concrete_type())
+            else {
+                continue;
+            };
+            for bound in &parameter.bounds {
+                let Type::Named {
+                    name: required,
+                    arguments,
+                } = bound
+                else {
+                    continue;
+                };
+                // Callable contracts carry argument/output types and are checked
+                // by their dedicated capability checker, not marker lookup.
+                if !arguments.is_empty() && rils_builtins::callable_trait_kind(required).is_some() {
+                    continue;
+                }
+                let required = bound.substitute(&bindings);
+                if self.declaration_types.trait_obligation(actual, &required)
+                    != crate::semantic::TraitObligation::Satisfied
+                {
+                    self.diagnostic(
+                        format!("type `{actual}` does not implement required trait `{required}`"),
+                        callee.span(),
+                    );
+                }
+            }
+        }
+    }
+}

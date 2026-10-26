@@ -1,0 +1,5 @@
+let value: i16 = i16::default();
+let qualified = <i16 as Default>::default();
+assert!(value == 0i16 && qualified == 0i16);
+assert!(type_of(value) == "i16" && type_of(qualified) == "i16");
+value

@@ -1,0 +1,74 @@
+//! Member signatures carried by generic receiver constraints.
+use super::*;
+
+impl Inferencer<'_> {
+    pub(super) fn selected_member_type(
+        &self,
+        target: &Type,
+        member: &str,
+        bound: bool,
+    ) -> Option<Type> {
+        let target = self.syntax_type(target);
+        let candidates = self.declaration_types.member_candidates(&target, member)?;
+        let mut eligible = candidates
+            .iter()
+            .filter(|(_, result)| *result == crate::semantic::TraitObligation::Satisfied);
+        let Some((required, _)) = eligible.next() else {
+            return Some(Type::Unknown);
+        };
+        if eligible.next().is_some() {
+            return Some(Type::Unknown);
+        }
+        if !matches!(required, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+        {
+            return None;
+        }
+        let mut signature = self
+            .declaration_types
+            .trait_member_type(required, &target, member)?;
+        if bound
+            && let Type::Function {
+                parameters: Some(parameters),
+                ..
+            } = &mut signature
+            && !parameters.is_empty()
+        {
+            parameters.remove(0);
+        }
+        Some(self.syntax_type(&signature))
+    }
+
+    pub(super) fn bound_member_type(&self, target: &Type, member: &str) -> Option<Type> {
+        let bounds = match target {
+            Type::BoundVariable { bounds, .. } => bounds,
+            Type::Variable(name) => match &self.lookup(name)?.ty {
+                Type::BoundVariable { bounds, .. } => bounds,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let bounds = bounds
+            .iter()
+            .map(|bound| self.syntax_type(bound))
+            .collect::<Vec<_>>();
+        let candidates = self
+            .declaration_types
+            .bound_member_candidates(&bounds, target, member);
+        let [(owner, signature)] = candidates.as_slice() else {
+            return None;
+        };
+        let mut signature = signature.clone();
+        if let Type::Named { name, .. } = owner {
+            if self.declaration_types.is_declared_type(name)
+                && let Type::Function {
+                    parameters: Some(parameters),
+                    ..
+                } = &mut signature
+                && !parameters.is_empty()
+            {
+                parameters.remove(0);
+            }
+        }
+        Some(signature)
+    }
+}

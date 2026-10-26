@@ -1,0 +1,7 @@
+struct NextOnly {}
+impl NextOnly {
+    fn next(&mut self) -> Option<i32> { Some(1) }
+}
+
+let value = (NextOnly {});
+let undeclared_iterator = value.into_iter();

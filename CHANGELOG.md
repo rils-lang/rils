@@ -5,15 +5,44 @@
 
 ## Unreleased
 
+- trait 默认方法在项目模块加载后统一展开，支持跨文件导入别名与重导出；默认方法保留定义模块的函数和类型解析环境，显式实现仍优先。修复 `impl api::Trait for Type` 把模块前缀误报为未定义类型的问题，Analyzer 保留路径各段的符号身份。解释器、VM 和字节码加载使用相同展开结果，字节码格式和 C ABI 不变。
+  **Rust AST API 迁移：** 手工构造 `ImplMethod` 时，普通方法设置 `definition_module: None`；`TypeReference` 增加当前段的累计 `path` 与 `is_qualifier`。使用 `CompilationSession` 组装多文件语法后，分析前调用 `prepare_project`；现有文件加载入口已自动调用。
+
+- 泛型函数现在可以通过子 trait bound 调用父 trait 的方法和关联函数；菱形继承按声明身份去重，解释器、VM 与加载后的字节码使用相同调用目标。修复同一文件中跨模块同名 trait 干扰默认方法展开及父约束解析的问题，Analyzer 同步推断借用泛型 receiver 的返回类型。显式嵌套关联类型投影保留内层错误诊断。**迁移：** 未调用的泛型函数也会拒绝不同父 trait 的同名方法歧义，应使用限定 trait 路径；字节码格式和 C ABI 不变。
+
+- 修复跨模块同名 trait 干扰 impl 契约检查的问题。trait、类型别名和重导出统一按实际声明解析，参数与返回类型在各自声明模块内归一化；同名但不同来源的类型不能冒充契约类型。缺失方法或父 trait 的诊断指向 impl 所在文件，重复 impl 通过别名和重导出仍会被识别。不改变字节码格式或 C ABI。
+
+- 泛型函数、方法和类型别名中的关联投影先根据声明的 bound 保留 trait 身份，再进行具体实例化；支持父 trait 的关联类型、跨模块 trait 别名及显式限定。解释器、VM 与字节码加载后的执行保持一致。**迁移：** 未使用的泛型声明也会检查关联投影，缺少约束时补上提供该关联类型的 bound，多个 bound 声明同名项时使用 `<T as Trait>::Item`。字节码编码和 C ABI 不变。
+
+- 同名 trait 方法按具体 receiver 的实现约束筛选，签名推断、调用目标和解释器绑定保持一致。支持 receiver、类型别名和显式泛型 owner 路径；固有方法优先，多个可用候选继续报告歧义。具体关联类型投影复用约束查询，无可用实现时不再回退到解释器的名义类型表；不改变字节码编码或 C ABI。
+
+- 开放 `impl<T: Copy> Copy for Holder<T>` 与泛型 struct/enum 的 `#[derive(Clone, Copy)]`。约束、父 trait 和全部字段共同决定具体实例是否可复制，未活动 enum 分支及未出现在字段中的受约束参数也参与检查。解释器、VM 和加载后的字节码保持相同 Copy 策略；复用现有 trait 表，不改变磁盘编码或 C ABI。**迁移：** 泛型函数体重复读取参数时须增加 `T: Copy`，或改用引用/显式 Clone，不能依赖实际传入整数来绕过声明约束。Rust 手工构造 `StructType` / `EnumType` 时增加 `copy_policy: Default::default()`，保留原有显式名义标记语义。
+
+- 开放 `impl<T: Trait> OtherTrait for Holder<T>` 条件实现；前端、泛型实例化和解释器共用保留完整 trait 类型参数的约束查询。关联类型只从满足条件的实现解析，字节码不为条件不成立的实例生成方法入口。重叠实现继续报错，递归约束设有终止检查；用户 blanket impl、`where` 和特化仍不支持。
+
+- 泛型 impl 的关联函数、receiver 方法、绑定方法值与 UFCS 调用接入编译期实例化；共享声明解析具体关联类型投影，泛型 trait/迭代入口按具体类型登记。Iterator 默认适配函数按实际 receiver 实例化，支持 Range 与用户泛型迭代器。两组显式 owner/方法类型参数仍未开放。
+
+- 泛型自由函数和模块函数支持显式 `function::<T>()` 与泛型函数值，并在进入函数体前绑定实参或预期返回类型；字节码按具体类型缓存函数实例，支持递归及泛型体内关联/UFCS 调用。无法推断类型、约束不满足或实例化无法收敛时给出源码诊断。值布局、C ABI 和字节码格式保持不变。
+- `bool::default()`、`char::default()`、`<() as Default>::default()` 及类型和 trait 别名统一调用标准库的真实 Rust Default，分别返回 false、空字符和 unit，保留原有类型与原生存储。嵌套 tuple、数组和派生字段复用同一入口，字节码导入验证拒绝错误类型见证。
+- `Option::default()` 支持由上下文或显式泛型指定元素类型，也支持 UFCS、类型和 trait 别名；调用标准库的真实 Rust Default 返回 None，不要求元素实现 Default。嵌套数组、tuple 和派生字段使用同一入口，原生构造与字节码验证拒绝不完整或同名 nominal 类型见证。
+- 全部整数宽度与 `f32`、`f64` 的 `default()` 支持关联调用、UFCS、类型和 trait 别名，统一执行标准库类型族的 Rust Default 方法；返回值保留具体类型与 Copy 能力，浮点默认为正零。tuple、数组与派生字段复用同一调用，原生构造和字节码验证拒绝缺失或不匹配的类型见证。
+- `string::default()` 及其 UFCS、类型别名和 trait 导入别名统一调用标准库的真实 Rust Default；tuple、数组与派生字段逐项构造独立的非 Copy 字符串。修复字符串类型别名的关联调用与返回类型身份，原生导入验证拒绝同名 nominal 类型、错误参数和未确定的结果类型。
 - **Rust 声明 API 迁移：** 删除 `rils_execution::value::BuiltinType` 枚举，`Declaration::BuiltinType` 改为直接持有 `Type`。原 `BuiltinType::Integer(kind)`、`BuiltinType::Float(kind)` 分别改为 `Type::Integer(kind)`、`Type::Float(kind)`，对应构造和模式匹配一并更新；新增的字符串声明直接使用 `Type::String`。C ABI 和字节码格式不变。
+- VecDeque、BinaryHeap、BTreeMap 和 BTreeSet 新增空集合 `Default`，与 Vec、HashMap、HashSet 一样不要求元素实现 Default；tuple、数组及派生 Default 的字段可递归调用用户 Default，每个数组元素独立构造。
+- 修复类型别名关联 `default()` 的声明身份与泛型实参解析，支持具体别名、泛型别名及模块限定路径；用户类型即使与标准库集合同名，也必须使用自身的 Default 实现，不能获得标准库空集合默认值。
+- 修复用户同名 `clone`、`is_ok`、`is_err` 等函数被标准库名字规则误判参数或返回类型的问题；直接调用和导入别名统一使用实际声明签名，标准函数的导入别名可正确编译为字节码。
+- 递归类型检查按完整模块路径解析字段：用户 struct 与 Box、Vec 等标准库容器同名时仍检查无限内联递归，不再混淆不同模块的同名类型与标准库容器。
 - **全局解包函数迁移：** 删除 `unwrap(value)`、`unwrap_or(value, default)` 及其标准库重导出，改用 `value.unwrap()`、`value.unwrap_or(default)`。Option/Result 按真实声明身份解析方法，不再把不匹配的原生符号重定向到另一个枚举；关联方法通过声明和 receiver 类型推导泛型。
+- 解释器、VM 与重新加载的字节码统一支持 `Option::unwrap(value)`、`Result::map(value, callback)` 等类型限定方法；`Vec::pop(&mut values)` 等调用保留泛型返回类型。标准库重导出路径与简写类型使用同一身份，修复嵌套 `Option<core::rc::Rc<T>>` 在 VM 中的布局不匹配。
 - 标准库声明支持 `#[rils_native(opaque, Rust类型路径)]`：Box/Rc/Weak 的布局和拥有型、共享借用、Option 返回转换由声明生成，执行原标准库方法体；间接布局按需解析，支持递归类型。删除 Rust 辅助模块 `rc::native_storage`，改用标准库 `Rc` / `Weak` 的方法和生成的原生注册。Weak 新增显式 Clone。
 - 原生 opaque 值穿过 Option、tuple 和集合后保留子值的自定义类型与方法注册，消费式取出不隐式克隆非 Copy 负载。
 - 原生字段赋值、引用写回与单值存储替换在成功后、旧负载析构前发布新增类型注册；借用冲突导致的失败不再提前修改字段所有者的声明上下文。
 - **Rust 单值存储 API 迁移：** Cell/RefCell 通过 `#[rils_storage(slot(T), Rust类型路径)]` 使用统一标准库方法体；删除 `cell::native_storage`、ErasedCell/ErasedRefCell 及 `ReferenceValue::new_dynamic_cell`，执行调用改用声明生成的原生符号。Rust 默认后端构造需用 `Cell::<T>::new(...)` / `RefCell::<T>::new(...)` 显式选择后端，仅标注结果类型不足以完成推断；定制后端使用 `with_storage` 和 `Slot*` 能力。Rils 调用语法不变，词法投影允许多个可变引用，替换操作统一检查存活子引用，`Cell::get` 继续按运行时 Copy 策略检查。
 - **Rust 声明 API 迁移：** `BuiltinDeclaration` 新增 `trait_impls`；手写声明需提供该字段，无实现时填 `&[]`。内建 trait 能力统一从声明读取，数值类型声明由现有类型族生成，补齐 Range、集合及迭代器的查询一致性。
 - **Rust 声明目录 API 迁移：** 标准库声明与原生调用入口从同一份导出集合自动汇集。`native_definitions` 下逐类型、逐函数的手写子模块及单个 `DECLARATION` 别名移除，Rust 调用方改用 `builtin(path)` 或遍历 `native_definitions::DECLARATIONS`；数值族的 intrinsic 元数据入口保留。`BUILTINS` 改为单一静态声明表，保证跨 crate 查询的声明身份一致；`builtin_stdlib!` 的主表声明改为 `pub static BUILTINS;`，模块与源码目录仍使用后续的 `pub const BUILTIN_MODULES, BUILTIN_SOURCES;`。
+- Iterator 适配器的返回声明统一使用实际的 `Iter<T>`，类型推导直接读取 `Item` 关联类型；仅有同名 `next` 方法不再被当作实现 Iterator。格式化 trait 的签名按声明身份校验，保留标准库别名支持，拒绝不相关的同名类型。
 - **Rust 格式化注册 API 迁移：** `FormatRegistration { matches, format }` 改为 `FormatRegistration::view(matches, format)`；格式化回调及 `FormatChild` 的 `bool` 参数改为 `&rils_syntax::format::FormatSpec`，子值 visitor 改为借用的 `dyn Fn`，允许保留声明上下文。叶子可通过 `leaf::<T, Policy>()` 或 `projected::<Wrapper, T, Policy>()` 共用借用格式化策略，使用 `with_type` 限定声明类型。标准库数值、字符串、Option/Result 和 Vec 统一使用此注册，内建标量描述符不再重复注册 `Display::fmt`；直接格式化改用 `Value` 的 Display/Debug 或 `formatting::format_value`，自定义 native 方法注册保留。
+- 修复格式化同时使用符号、进制前缀和补零时的位置，例如 `format!("{:+#08x}", 15u8)` 返回 `+0x0000f`；占位符拼接、对齐和补零规则统一由标准库提供，解释器与 VM 共用。
 
 - 自定义 native 值进入组合存储后，Display 保留原描述符方法；字段引用和容器内递归格式化不再退回占位符或底层 Rust 负载的默认文本。
 
@@ -62,7 +91,7 @@
 
 - 修复字符串生成迭代器的运行时类型与标准库声明不一致的问题：返回值保留 `Iter<T>`，不再标记为内部 `OwnedIterator<T>`。
 
-- **破坏性 Rust API 调整：** `ReferenceValue::new_dynamic_cell` 改为接收 `(&Value, mutable)`，不再接收独立对象、guard 和 struct/enum 列表；来源与声明信息由原始 receiver 保留。RefCell 非 Copy 读取保留用户类型声明，RefCell 借用及集合借用迭代器创建不再依赖调用上下文。
+- RefCell 非 Copy 读取保留用户类型声明，RefCell 借用及集合借用迭代器创建不再依赖调用上下文；来源与声明信息由原始 receiver 保留。
 
 - 修复原生 BinaryHeap 在结构借用未释放时执行 `pop` 可能先交换元素再报错的问题；现在在修改前拒绝，失败调用保留原堆内容和顺序。
 

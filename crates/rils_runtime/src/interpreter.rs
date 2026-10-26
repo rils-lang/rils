@@ -293,6 +293,13 @@ impl Interpreter {
         program: &Program,
         analysis: &rils_frontend::analysis::DocumentAnalysis,
     ) -> Result<Value, RuntimeError> {
+        if let Some(error) = analysis
+            .generic_ownership_diagnostics
+            .first()
+            .or_else(|| analysis.generic_type_diagnostics.first())
+        {
+            return Err(RuntimeError::new(error.message.clone(), error.span));
+        }
         self.globals.borrow().set_declaration_types(
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );

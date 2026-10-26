@@ -1,0 +1,6 @@
+let value: f64 = f64::default();
+let qualified = <f64 as Default>::default();
+assert!(value == 0.0f64 && qualified == 0.0f64);
+assert!(type_of(value) == "f64" && type_of(qualified) == "f64");
+assert!(value.is_sign_positive() && qualified.is_sign_positive());
+value

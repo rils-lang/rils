@@ -1,0 +1,5 @@
+let value: usize = usize::default();
+let qualified = <usize as Default>::default();
+assert!(value == 0usize && qualified == 0usize);
+assert!(type_of(value) == "usize" && type_of(qualified) == "usize");
+value

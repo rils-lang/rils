@@ -1,0 +1,5 @@
+trait Left { fn read(self) -> i32; }
+trait Right { fn read(self) -> i32; }
+trait Child: Left + Right {}
+fn unused<T: Child>(value: T) -> i32 { value.read() }
+true

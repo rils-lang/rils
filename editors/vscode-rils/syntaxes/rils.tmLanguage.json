@@ -325,7 +325,7 @@
         },
         {
           "name": "entity.name.function.call.rils",
-          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*\\()"
+          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*(?:\\(|::\\s*<))"
         },
         {
           "name": "variable.other.property.rils",

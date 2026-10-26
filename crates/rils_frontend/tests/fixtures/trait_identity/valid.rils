@@ -1,0 +1,8 @@
+use crate::bridge::Selected as Chosen;
+use crate::api::Item as Input;
+struct Item { value: bool }
+trait Source { fn unrelated(self); }
+struct Holder;
+impl Chosen for Holder {
+    fn read(self, value: Input) -> Input { value }
+}

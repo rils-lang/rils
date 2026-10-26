@@ -20,7 +20,7 @@ impl<'a> VirtualMachine<'a> {
         mut native_context: crate::runtime_builtins::NativeOwnedContext,
         limits: crate::ExecutionLimits,
     ) -> Result<Self, BytecodeError> {
-        register_type_traits(module);
+        register_type_traits(module)?;
         extend_module_types(&mut native_context, module)?;
         validate_copy_types(module, &native_context)?;
         let entry = &module.functions[module.entry];
@@ -54,7 +54,7 @@ impl<'a> VirtualMachine<'a> {
         function: usize,
         arguments: Vec<Value>,
     ) -> Result<Self, BytecodeError> {
-        register_type_traits(module);
+        register_type_traits(module)?;
         extend_module_types(&mut native_context, module)?;
         validate_copy_types(module, &native_context)?;
         let callee = &module.functions[function];
@@ -106,7 +106,20 @@ impl<'a> VirtualMachine<'a> {
     }
 }
 
-fn register_type_traits(module: &BytecodeModule) {
+fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
+    let targets = super::super::copy_targets::targets(module)?;
+    for ty in &module.types {
+        let (name, policy) = match ty {
+            RuntimeType::Struct(definition) => (&definition.name, &definition.copy_policy),
+            RuntimeType::Enum(definition) => (&definition.name, &definition.copy_policy),
+        };
+        let applicable = targets.iter().filter(|target| matches!(target, Type::Named { name: target_name, .. } if target_name == name)).cloned().collect::<HashSet<_>>();
+        *policy.borrow_mut() = if applicable.iter().any(|ty| !ty.is_concrete_type()) {
+            rils_execution::value::copy_policy::CopyPolicy::Nominal
+        } else {
+            rils_execution::value::copy_policy::CopyPolicy::Instances(applicable)
+        };
+    }
     for implementation in &module.trait_implementations {
         if !matches!(implementation.trait_name.as_str(), "Eq" | "Hash" | "Copy") {
             continue;
@@ -129,6 +142,7 @@ fn register_type_traits(module: &BytecodeModule) {
             }
         }
     }
+    Ok(())
 }
 
 fn extend_module_types(
@@ -177,32 +191,8 @@ fn validate_copy_types(
     module: &BytecodeModule,
     context: &crate::runtime_builtins::NativeOwnedContext,
 ) -> Result<(), BytecodeError> {
-    for implementation in module
-        .trait_implementations
-        .iter()
-        .filter(|implementation| implementation.trait_name == "Copy")
-    {
-        let parameters = module
-            .types
-            .iter()
-            .find_map(|ty| match ty {
-                RuntimeType::Struct(definition) if definition.name == implementation.target => {
-                    Some(&definition.generic_parameters)
-                }
-                RuntimeType::Enum(definition) if definition.name == implementation.target => {
-                    Some(&definition.generic_parameters)
-                }
-                _ => None,
-            })
-            .expect("Copy target was verified");
-        let ty = Type::Named {
-            name: implementation.target.clone(),
-            arguments: parameters
-                .iter()
-                .map(|parameter| Type::Variable(parameter.name.clone()))
-                .collect(),
-        };
-        if !context.copy_fields_eligible(&ty) {
+    for ty in super::super::copy_targets::targets(module)? {
+        if !context.type_is_copy(&ty) {
             return Err(BytecodeError::new(
                 format!("`{ty}` cannot implement Copy because it contains non-Copy fields"),
                 Span::default(),

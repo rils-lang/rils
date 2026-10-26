@@ -1,0 +1,24 @@
+mod api {
+    pub trait Read { fn read(&self) -> i32; fn defaulted(&self) -> i32 { 7 } }
+    pub trait Write { fn write(&mut self, value: i32); }
+    pub trait Child: Read + Write {}
+}
+use api::Child as Constraint;
+trait Read { fn read(&self) -> i32; }
+struct Counter { value: i32 }
+impl api::Read for Counter { fn read(&self) -> i32 { self.value } }
+impl api::Write for Counter { fn write(&mut self, value: i32) { self.value = value; } }
+impl Constraint for Counter {}
+impl Read for Counter { fn read(&self) -> i32 { 99 } }
+fn update<T: Constraint>(value: &mut T) -> i32 {
+    value.write(42);
+    value.read() + value.defaulted()
+}
+fn owned<T: Constraint>(mut value: T) -> i32 {
+    value.write(23);
+    value.read()
+}
+let mut counter = Counter { value: 0 };
+let function = update::<Counter>;
+function(&mut counter) == 49 && counter.value == 42
+    && owned(Counter { value: 0 }) == 23

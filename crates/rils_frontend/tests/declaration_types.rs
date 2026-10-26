@@ -63,3 +63,48 @@ fn source_type_access_checks_identity_before_expanding_aliases() {
         );
     }
 }
+
+#[test]
+fn builtin_reexports_share_identity_without_overriding_source_declarations() {
+    let source = include_str!("fixtures/declaration_types/builtins.rils");
+    let program = parse(rils_frontend::lex(source).unwrap()).unwrap();
+    let resolver = DeclarationTypeResolver::from_programs([(&[] as &[String], &program)]);
+    for (module, name, expected) in [
+        ("", "core::rc::Rc", "Rc"),
+        ("", "core::rc::Weak", "Weak"),
+        ("", "std::collections::Vec", "Vec"),
+        ("", "Shared", "Rc"),
+        ("local", "Rc", "local::Rc"),
+        ("local", "Shared", "Rc"),
+    ] {
+        let module = module
+            .split("::")
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            resolver.resolve(
+                &Type::Named {
+                    name: name.into(),
+                    arguments: vec![Type::I32]
+                },
+                &module
+            ),
+            Type::Named {
+                name: expected.into(),
+                arguments: vec![Type::I32]
+            },
+            "{module:?}::{name}",
+        );
+    }
+    assert_eq!(
+        resolver.resolve(&Type::named("Items"), &[]),
+        Type::Named {
+            name: "Vec".into(),
+            arguments: vec![Type::Option(Box::new(Type::Named {
+                name: "Rc".into(),
+                arguments: vec![Type::I32],
+            }))],
+        },
+    );
+}

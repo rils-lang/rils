@@ -14,21 +14,19 @@ use crate::{
     types::Type,
 };
 
+#[derive(Default)]
+pub(crate) struct OwnershipAnalysis {
+    pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub generic_diagnostics: Vec<AnalysisDiagnostic>,
+}
+
 pub(crate) fn analyze(
     program: &Program,
     binding_types: &HashMap<Span, Type>,
     expression_types: ExpressionTypes<'_>,
-    host_types: &HashSet<String>,
     declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
-) -> Vec<AnalysisDiagnostic> {
-    Checker::new(
-        program,
-        binding_types,
-        expression_types,
-        host_types,
-        declarations,
-    )
-    .run(program)
+) -> OwnershipAnalysis {
+    Checker::new(program, binding_types, expression_types, declarations).run(program)
 }
 
 #[derive(Clone)]
@@ -77,7 +75,6 @@ enum ReceiverMode {
 struct Checker<'a> {
     binding_types: &'a HashMap<Span, Type>,
     expression_types: ExpressionTypes<'a>,
-    host_types: &'a HashSet<String>,
     declaration_types: &'a crate::semantic::DeclarationTypeResolver,
     module_path: &'a [String],
     receivers: HashMap<(String, String), ReceiverMode>,
@@ -86,7 +83,9 @@ struct Checker<'a> {
     active_borrows: HashMap<String, (usize, usize)>,
     break_states: Vec<Vec<Snapshot>>,
     diagnostics: Vec<AnalysisDiagnostic>,
+    generic_diagnostics: Vec<AnalysisDiagnostic>,
     return_destinations: Vec<RegionId>,
+    generic_assumptions: HashMap<String, Type>,
 }
 
 impl<'a> Checker<'a> {
@@ -94,13 +93,11 @@ impl<'a> Checker<'a> {
         program: &Program,
         binding_types: &'a HashMap<Span, Type>,
         expression_types: ExpressionTypes<'a>,
-        host_types: &'a HashSet<String>,
         declarations: (&'a crate::semantic::DeclarationTypeResolver, &'a [String]),
     ) -> Self {
         let mut checker = Self {
             binding_types,
             expression_types,
-            host_types,
             declaration_types: declarations.0,
             module_path: declarations.1,
             receivers: HashMap::new(),
@@ -113,15 +110,20 @@ impl<'a> Checker<'a> {
             active_borrows: HashMap::new(),
             break_states: Vec::new(),
             diagnostics: Vec::new(),
+            generic_diagnostics: Vec::new(),
             return_destinations: Vec::new(),
+            generic_assumptions: HashMap::new(),
         };
         checker.collect_nominals(&program.statements);
         checker
     }
 
-    fn run(mut self, program: &Program) -> Vec<AnalysisDiagnostic> {
+    fn run(mut self, program: &Program) -> OwnershipAnalysis {
         self.statements(&program.statements);
-        self.diagnostics
+        OwnershipAnalysis {
+            diagnostics: self.diagnostics,
+            generic_diagnostics: self.generic_diagnostics,
+        }
     }
 
     fn statements(&mut self, statements: &[Stmt]) {
@@ -175,6 +177,7 @@ impl<'a> Checker<'a> {
                 self.retain(value.borrows);
             }
             Stmt::Function {
+                generic_parameters,
                 attributes,
                 name,
                 name_span,
@@ -196,12 +199,14 @@ impl<'a> Checker<'a> {
                 {
                     self.diagnostic("functions cannot capture local references", body.span);
                 }
+                let previous = self.assume_generics(generic_parameters.iter());
                 self.function(
                     parameters
                         .iter()
                         .map(|parameter| (&parameter.name, parameter.span, parameter.mutable)),
                     body,
                 );
+                self.generic_assumptions = previous;
             }
             Stmt::Struct { fields, .. } => {
                 for field in fields {
@@ -238,11 +243,18 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Stmt::Impl { methods, .. } => {
+            Stmt::Impl {
+                methods,
+                generic_parameters,
+                ..
+            } => {
                 for method in methods {
                     if crate::ast::has_compiler_internal_attribute(&method.attributes) {
                         continue;
                     }
+                    let previous = self.assume_generics(
+                        generic_parameters.iter().chain(&method.generic_parameters),
+                    );
                     self.function(
                         method
                             .parameters
@@ -250,6 +262,7 @@ impl<'a> Checker<'a> {
                             .map(|parameter| (&parameter.name, parameter.span, parameter.mutable)),
                         &method.body,
                     );
+                    self.generic_assumptions = previous;
                 }
             }
             Stmt::While {
@@ -454,6 +467,23 @@ impl<'a> Checker<'a> {
                 None
             }
         }
+    }
+
+    fn repeatable_callee(&self, callee: &Expr) -> bool {
+        let Some(ty) = self.expression_types.get(callee) else {
+            return false;
+        };
+        let ty = self
+            .declaration_types
+            .resolve(&ty.substitute(&self.generic_assumptions), self.module_path);
+        let Type::BoundVariable { bounds, .. } = ty else {
+            return false;
+        };
+        bounds.iter().any(|bound| {
+            matches!(bound, Type::Named { name, .. }
+                if !self.declaration_types.is_declared_type(name)
+                    && rils_builtins::callable_trait_kind(name).is_some_and(|kind| kind.is_repeatable()))
+        })
     }
 
     fn receiver_mode(&self, ty: Option<&Type>, method: &str) -> Option<ReceiverMode> {
@@ -729,20 +759,31 @@ impl<'a> Checker<'a> {
             );
     }
 
+    fn assume_generics<'p>(
+        &mut self,
+        parameters: impl Iterator<Item = &'p crate::ast::GenericParameter>,
+    ) -> HashMap<String, Type> {
+        let previous = self.generic_assumptions.clone();
+        for parameter in parameters {
+            self.generic_assumptions.insert(
+                parameter.name.clone(),
+                Type::BoundVariable {
+                    name: parameter.name.clone(),
+                    bounds: parameter.bounds.clone(),
+                },
+            );
+        }
+        previous
+    }
+
     fn is_copy(&self, ty: &Type) -> bool {
-        if matches!(
-            ty,
-            Type::Unknown
-                | Type::Variable(_)
-                | Type::BoundVariable { .. }
-                | Type::Associated { .. }
-        ) {
+        if matches!(ty, Type::Unknown | Type::Associated { .. }) {
             return true;
         }
-        let ty = self.declaration_types.resolve(ty, self.module_path);
-        self.declaration_types
-            .copy_types()
-            .is_copy(&ty, self.host_types)
+        let ty = self
+            .declaration_types
+            .resolve(&ty.substitute(&self.generic_assumptions), self.module_path);
+        self.declaration_types.implements_trait(&ty, "Copy")
     }
 }
 

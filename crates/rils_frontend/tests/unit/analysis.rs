@@ -1029,7 +1029,7 @@ fn reports_basic_static_type_mismatches() {
             let mixed = if true { 1 } else { "wrong" };
             let array = [1, "wrong"];
             let range = 0..false;
-            unwrap_or(Some(1), "wrong");
+            Some(1).unwrap_or("wrong");
         "#;
     let analysis = analyze(source).unwrap();
     for expected in [
@@ -1042,7 +1042,6 @@ fn reports_basic_static_type_mismatches() {
         "if branch expects `i32`",
         "array element expects `i32`",
         "range bounds must have the same integer type",
-        "default argument expects `i32`",
     ] {
         assert!(
             analysis

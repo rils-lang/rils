@@ -518,11 +518,11 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
     );
 
     assert_eq!(
-        integer("let value: Result<i32, string> = Ok(42); unwrap(value)"),
+        integer("let value: Result<i32, string> = Ok(42); value.unwrap()"),
         42
     );
     assert_eq!(
-        integer("let value: Result<i32, string> = Err(\"failed\"); unwrap_or(value, 42)"),
+        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
         42
     );
     assert_eq!(
@@ -540,9 +540,7 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
     assert_eq!(
-        integer(
-            "let value: Result<i32, string> = core::result::Ok(42); core::result::unwrap(value)"
-        ),
+        integer("let value: Result<i32, string> = core::result::Ok(42); value.unwrap()"),
         42
     );
 }
@@ -604,7 +602,7 @@ fn standard_fs_uses_result_and_structured_io_errors() {
                 Ok(())
             }}
 
-            let value = unwrap(roundtrip());
+            let value = roundtrip().unwrap();
             match missing_file() {{
                 Ok(_) => 0,
                 Err(error) => match error.kind {{
@@ -635,7 +633,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
                     Ok(value + 2)
                 }
 
-                unwrap(add_two(true))
+                add_two(true).unwrap()
             "#,
         ),
         42
@@ -1779,7 +1777,7 @@ fn option_represents_present_and_absent_values() {
                 fn maybe(value: i32) -> Option<i32> {
                     if value > 0 { Some(value) } else { None }
                 }
-                unwrap_or(missing, 2) + unwrap(present) + unwrap_or(maybe(0), 0)
+                missing.unwrap_or(2) + present.unwrap() + maybe(0).unwrap_or(0)
                 "#
         ),
         42
@@ -1906,7 +1904,7 @@ fn annotations_check_initializers_assignments_parameters_and_returns() {
         "let mut value: i32 = 1; value = Some(1);",
         "fn identity(value: i32) -> i32 { value } identity(None)",
         "fn wrong() -> Option<i32> { 42 } wrong()",
-        "let missing: Option<i32> = None; unwrap_or(missing, \"wrong\")",
+        "let missing: Option<i32> = None; missing.unwrap_or(\"wrong\")",
     ] {
         let error = eval_value(source).unwrap_err();
         assert!(
@@ -2182,7 +2180,11 @@ fn generic_functions_infer_and_reuse_type_parameters() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("inferred as both"));
+    let message = error.to_string();
+    assert!(
+        message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -2287,7 +2289,7 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
                     value: Option<T>,
                 }
                 let holder: Holder<i32> = Holder { value: None };
-                unwrap_or(holder.value, 42)
+                holder.value.unwrap_or(42)
                 "#
         ),
         42
@@ -2299,11 +2301,11 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
                 value: Option<T>,
             }
             let holder: Holder<i32> = Holder { value: None };
-            unwrap_or(holder.value, "wrong")
+            holder.value.unwrap_or("wrong")
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("default must be i32"));
+    assert!(error.to_string().contains("default must be i32"), "{error}");
 }
 
 #[test]
@@ -2765,7 +2767,7 @@ fn vec_supports_core_methods_and_owned_iteration() {
                 values.push(10);
                 values.push(20);
                 values.push(12);
-                let last = unwrap(values.pop());
+                let last = values.pop().unwrap();
                 assert!(values.len() == 2);
                 let mut total = last + 2;
                 for value in values {
@@ -2885,8 +2887,8 @@ fn collection_iterators_support_trait_qualified_calls() {
             r#"
                 let values = [20, 22];
                 let mut iterator = <[i32; 2] as IntoIterator>::into_iter(values);
-                let first = unwrap(Iterator::next(&mut iterator));
-                let second = unwrap(Iterator::next(&mut iterator));
+                let first = Iterator::next(&mut iterator).unwrap();
+                let second = Iterator::next(&mut iterator).unwrap();
                 first + second
             "#,
         ),
@@ -2903,17 +2905,17 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
         assert!("Straße".to_uppercase() == "STRASSE");
         assert!("RILS".to_lowercase() == "rils");
         assert!("ab".repeat(3usize) == "ababab");
-        assert!(unwrap("éaé".rfind("é")) == 3usize);
-        assert!(unwrap("prefix".strip_prefix("pre")) == "fix");
-        assert!(unwrap("suffix".strip_suffix("fix")) == "suf");
+        assert!("éaé".rfind("é").unwrap() == 3usize);
+        assert!("prefix".strip_prefix("pre").unwrap() == "fix");
+        assert!("suffix".strip_suffix("fix").unwrap() == "suf");
         assert!("value".strip_prefix("x").is_none());
 
         let mut chars = "R世".chars();
-        assert!(unwrap(chars.nth(1usize)) == '世');
+        assert!(chars.nth(1usize).unwrap() == '世');
         assert!(chars.next().is_none());
         assert!("R世".chars().count() == 2usize);
         assert!("R世".bytes().count() == 4usize);
-        assert!(unwrap("abc".chars().last()) == 'c');
+        assert!("abc".chars().last().unwrap() == 'c');
 
         let mut pieces = "a,b,c,d".split(",").skip(1usize).take(2usize).collect_vec();
         assert!(pieces.len() == 2usize);
@@ -3149,7 +3151,7 @@ fn nested_modules_and_builtin_module_paths_execute() {
                 let value = outer::inner::answer();
                 let optional = core::option::Some(value);
                 std::io::println("module answer: {}", value);
-                unwrap(optional)
+                optional.unwrap()
             "#,
         ),
         42
@@ -3544,21 +3546,19 @@ fn project_trait_associated_type_contracts_are_shared_by_both_backends() {
 }
 
 #[test]
-fn project_conditional_trait_impls_are_rejected_by_both_backends() {
+fn project_conditional_trait_impls_use_shared_bounds_in_both_backends() {
     let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/project_conditional_trait_impl/src/main.rils");
 
-    let interpreted = Engine::new()
-        .eval_file_value(&entry)
-        .unwrap_err()
-        .to_string();
-    let compiled = match compile_file(&entry) {
-        Ok(_) => panic!("conditional trait impl should not compile"),
-        Err(error) => error.to_string(),
-    };
-
-    for message in [interpreted, compiled] {
-        assert!(message.contains("conditional trait impl bounds are not supported yet"));
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let module = compile_file(&entry).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
     }
 }
 
@@ -3577,7 +3577,10 @@ fn project_duplicate_trait_impls_are_rejected_by_both_backends() {
     };
 
     for message in [interpreted, compiled] {
-        assert!(message.contains("trait `Tagged` is already implemented for `State`"));
+        assert!(
+            message.contains("trait `api::Tagged` is already implemented for `model::State`"),
+            "{message}"
+        );
     }
 }
 

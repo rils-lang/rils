@@ -1,0 +1,7 @@
+struct Item { value: i32 }
+#[derive(Default)]
+struct State {
+    item: Item,
+    values: Vec<Item>,
+}
+let value = <State as Default>::default();

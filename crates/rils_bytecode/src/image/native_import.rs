@@ -23,19 +23,12 @@ impl BytecodeNativeImport {
             .is_some()
     }
 
-    pub(super) fn specialized_empty_collection_type(&self) -> Option<&Type> {
-        let (owner, member) = rils_builtins::native_member_owner(&self.symbol)?;
-        let erased = rils_frontend::standard_library::erased_builtin_member_signature(member)?;
-        let Type::Named { name, arguments } = &self.signature.return_type else {
-            return None;
-        };
-        (member.name == "new"
-            && member.receiver.is_none()
-            && erased.parameters.as_deref() == Some(&[])
-            && erased.return_type == Type::Unknown
-            && self.signature.parameters == erased.parameters
-            && owner.path.rsplit("::").next() == Some(name.as_str())
-            && arguments.len() == owner.type_parameters.len())
+    pub(super) fn specialized_self_factory_type(&self) -> Option<&Type> {
+        (self.signature.parameters.as_deref() == Some(&[])
+            && rils_frontend::standard_library::empty_native_self_factory_result_matches(
+                &self.symbol,
+                &self.signature.return_type,
+            ))
         .then_some(&self.signature.return_type)
     }
 }

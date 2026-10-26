@@ -12,7 +12,7 @@ struct Definition {
     parameters: Vec<String>,
     fields: Vec<Type>,
     declared: bool,
-    clone: bool,
+    instances: HashSet<Type>,
 }
 
 /// AST-independent Copy declarations shared by analysis and bytecode validation.
@@ -22,6 +22,10 @@ pub struct CopyTypes {
 }
 
 impl CopyTypes {
+    pub(crate) fn extend(&mut self, next: Self) {
+        self.definitions.extend(next.definitions);
+    }
+
     pub fn define(&mut self, name: String, parameters: Vec<String>, fields: Vec<Type>) {
         self.definitions.insert(
             name,
@@ -29,7 +33,7 @@ impl CopyTypes {
                 parameters,
                 fields,
                 declared: false,
-                clone: false,
+                instances: HashSet::new(),
             },
         );
     }
@@ -43,22 +47,18 @@ impl CopyTypes {
         true
     }
 
-    pub fn is_declared(&self, name: &str) -> bool {
-        self.definitions
-            .get(name)
-            .is_some_and(|definition| definition.declared)
-    }
-
-    pub(crate) fn implement_clone(&mut self, name: &str) {
-        if let Some(definition) = self.definitions.get_mut(name) {
-            definition.clone = true;
+    pub fn implement_instance(&mut self, ty: &Type) -> bool {
+        let Type::Named { name, arguments } = ty else {
+            return false;
+        };
+        let Some(definition) = self.definitions.get_mut(name) else {
+            return false;
+        };
+        if definition.parameters.len() != arguments.len() || !ty.is_concrete_type() {
+            return false;
         }
-    }
-
-    pub fn has_clone(&self, name: &str) -> bool {
-        self.definitions
-            .get(name)
-            .is_some_and(|definition| definition.clone)
+        definition.instances.insert(ty.clone());
+        true
     }
 
     pub(crate) fn is_unconditional_target(&self, ty: &Type) -> bool {
@@ -85,11 +85,35 @@ impl CopyTypes {
         self.check(ty, host_types, &mut HashSet::new(), true)
     }
 
+    /// Field eligibility does not imply a trait implementation. Resolve each
+    /// field through the caller's obligation query, including its conditions.
+    pub fn fields_satisfy(&self, ty: &Type, mut is_copy: impl FnMut(&Type) -> bool) -> bool {
+        let Type::Named { name, arguments } = ty else {
+            return false;
+        };
+        let Some(definition) = self.definitions.get(name) else {
+            return false;
+        };
+        if definition.parameters.len() != arguments.len() {
+            return false;
+        }
+        let bindings = definition
+            .parameters
+            .iter()
+            .cloned()
+            .zip(arguments.iter().cloned())
+            .collect();
+        definition
+            .fields
+            .iter()
+            .all(|field| is_copy(&field.substitute(&bindings)))
+    }
+
     fn check(
         &self,
         ty: &Type,
         hosts: &HashSet<String>,
-        visiting: &mut HashSet<String>,
+        visiting: &mut HashSet<Type>,
         root: bool,
     ) -> bool {
         match ty {
@@ -102,24 +126,11 @@ impl CopyTypes {
             | Type::IntegerInference(_)
             | Type::FloatVariable(_)
             | Type::FloatInference(_) => true,
-            Type::Integer(integer) => rils_builtins::native_implements(integer.name(), "Copy"),
-            Type::Float(float) => rils_builtins::native_implements(float.name(), "Copy"),
-            Type::String => rils_builtins::native_implements("string", "Copy"),
-            Type::Option(item) => {
-                rils_builtins::native_implements_with("Option", "Copy", |parameter, bound| {
-                    parameter == "T" && bound == "Copy" && self.check(item, hosts, visiting, false)
-                })
-            }
-            Type::Result(ok, error) => {
-                rils_builtins::native_implements_with("Result", "Copy", |parameter, bound| {
-                    bound == "Copy"
-                        && match parameter {
-                            "T" => self.check(ok, hosts, visiting, false),
-                            "E" => self.check(error, hosts, visiting, false),
-                            _ => false,
-                        }
-                })
-            }
+            Type::Integer(_)
+            | Type::Float(_)
+            | Type::String
+            | Type::Option(_)
+            | Type::Result(..) => self.native_is_copy(ty, hosts, visiting),
             Type::Tuple(items) => items
                 .iter()
                 .all(|item| self.check(item, hosts, visiting, false)),
@@ -134,36 +145,13 @@ impl CopyTypes {
                 {
                     return true;
                 }
-                if !self.definitions.contains_key(name)
-                    && let Some(declaration) = rils_builtins::builtin(name)
-                    && declaration.type_parameters.len() == arguments.len()
-                {
-                    let type_name = declaration
-                        .path
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(declaration.path);
-                    return rils_builtins::native_implements_with(
-                        type_name,
-                        "Copy",
-                        |parameter, bound| {
-                            bound == "Copy"
-                                && declaration
-                                    .type_parameters
-                                    .iter()
-                                    .position(|name| *name == parameter)
-                                    .is_some_and(|index| {
-                                        self.check(&arguments[index], hosts, visiting, false)
-                                    })
-                        },
-                    );
-                }
                 let Some(definition) = self.definitions.get(name) else {
-                    return false;
+                    return self.native_is_copy(ty, hosts, visiting);
                 };
-                if (!root && !definition.declared)
+                if (!root && !definition.declared && !definition.instances.contains(ty))
                     || definition.parameters.len() != arguments.len()
-                    || !visiting.insert(name.clone())
+                    || visiting.len() >= 64
+                    || !visiting.insert(ty.clone())
                 {
                     return false;
                 }
@@ -176,10 +164,21 @@ impl CopyTypes {
                 let result = definition.fields.iter().all(|field| {
                     self.check(&field.substitute(&substitutions), hosts, visiting, false)
                 });
-                visiting.remove(name);
+                visiting.remove(ty);
                 result
             }
             _ => false,
         }
+    }
+
+    fn native_is_copy(
+        &self,
+        ty: &Type,
+        hosts: &HashSet<String>,
+        visiting: &mut HashSet<Type>,
+    ) -> bool {
+        crate::standard_library::builtin_implements_with(ty, "Copy", |argument, bound| {
+            bound == "Copy" && self.check(argument, hosts, visiting, false)
+        })
     }
 }

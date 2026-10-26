@@ -1,0 +1,4 @@
+fn identity<T>(value: T) -> T { value }
+fn unused<T>() -> T { unused::<T>() }
+assert!(identity(1) == 1 && identity(2) == 2 && identity(true));
+true

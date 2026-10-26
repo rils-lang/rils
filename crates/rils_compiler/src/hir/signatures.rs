@@ -10,8 +10,16 @@ impl FunctionLowerer<'_> {
             .filter(|segment| !segment.is_empty())
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let ty = self.declaration_types.resolve(ty, &module);
-        self.canonical_signature_type(&ty)
+        let ty = self
+            .declaration_types
+            .qualify_projections(ty, &self.type_bounds, &module);
+        let ty = self
+            .declaration_types
+            .resolve(&ty.substitute(&self.type_bindings), &module);
+        let ty = self.canonical_signature_type(&ty);
+        let ty = self.declaration_types.resolve(&ty, &module);
+        self.remember_concrete_type(&ty);
+        ty
     }
 
     fn canonical_signature_type(&self, ty: &Type) -> Type {
@@ -24,6 +32,11 @@ impl FunctionLowerer<'_> {
         };
         match ty {
             Type::Named { name, arguments } => {
+                if arguments.is_empty()
+                    && let Some(ty) = self.type_bindings.get(name)
+                {
+                    return ty.clone();
+                }
                 if name == "Self"
                     && arguments.is_empty()
                     && let Some(ty) = &self.self_type

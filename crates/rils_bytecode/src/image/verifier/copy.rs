@@ -42,17 +42,12 @@ pub(super) fn verify(module: &BytecodeModule) -> Result<(), BytecodeError> {
             fields,
         );
     }
-    let implementations = module
-        .trait_implementations
-        .iter()
-        .filter(|implementation| implementation.trait_name == "Copy")
-        .collect::<Vec<_>>();
-    for implementation in &implementations {
-        if !declarations.implement(&implementation.target) {
-            return Err(BytecodeError::new(
-                "Copy implementation references an unknown type",
-                Span::default(),
-            ));
+    let implementations = super::super::copy_targets::targets(module)?;
+    for target in &implementations {
+        if target.is_concrete_type() {
+            declarations.implement_instance(target);
+        } else if let Type::Named { name, .. } = target {
+            declarations.implement(name);
         }
     }
     // Concrete external nominal declarations are linked against the actual host
@@ -101,29 +96,10 @@ pub(super) fn verify(module: &BytecodeModule) -> Result<(), BytecodeError> {
             RuntimeType::Enum(definition) => &definition.name == name,
         }) && rils_builtins::builtin(name).is_none()
     });
-    for implementation in implementations {
-        let parameters = module
-            .types
-            .iter()
-            .find_map(|ty| match ty {
-                RuntimeType::Struct(definition) if definition.name == implementation.target => {
-                    Some(&definition.generic_parameters)
-                }
-                RuntimeType::Enum(definition) if definition.name == implementation.target => {
-                    Some(&definition.generic_parameters)
-                }
-                _ => None,
-            })
-            .expect("Copy target was checked");
-        let ty = Type::Named {
-            name: implementation.target.clone(),
-            arguments: parameters
-                .iter()
-                .map(|parameter| Type::Variable(parameter.name.clone()))
-                .collect(),
-        };
-        // An imported source/host enum still has to validate its declared fields.
-        hosts.remove(&implementation.target);
+    for ty in implementations {
+        if let Type::Named { name, .. } = &ty {
+            hosts.remove(name);
+        }
         if !declarations.fields_are_copy(&ty, &hosts) {
             return Err(BytecodeError::new(
                 format!("`{ty}` cannot implement Copy because it contains non-Copy fields"),

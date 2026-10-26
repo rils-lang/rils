@@ -1,0 +1,5 @@
+use crate::api::Read;
+struct First { value: i32 }
+struct Second { value: i32 }
+impl Read for First {}
+impl Read for Second {}

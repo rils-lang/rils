@@ -1,0 +1,13 @@
+fn make<T: Default>() -> T { <T as Default>::default() }
+fn reset<T: Default>(value: T) -> T { T::default() }
+fn nested<T: Default>(value: T) -> T { reset(value) }
+let flag: bool = make();
+let marker = make::<char>();
+let text: string = make();
+let empty: () = make();
+let items: Vec<i32> = make();
+let optional: Option<fn() -> i32> = make();
+assert!(!flag && marker == '\0' && text == "" && empty == ());
+assert!(items.len() == 0 && optional.is_none());
+assert!(nested(42) == 0 && reset('x') == '\0');
+true

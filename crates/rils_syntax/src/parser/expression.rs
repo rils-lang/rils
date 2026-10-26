@@ -343,12 +343,24 @@ impl Parser<'_> {
                 value: Literal::Bool(false),
                 span: token.span,
             },
-            TokenKind::Identifier(name) => {
+            kind @ (TokenKind::Identifier(_) | TokenKind::Crate | TokenKind::Super) => {
+                let anchored = !matches!(kind, TokenKind::Identifier(_));
+                let name = match kind {
+                    TokenKind::Identifier(name) => name,
+                    TokenKind::Crate => "crate".into(),
+                    TokenKind::Super => "super".into(),
+                    _ => unreachable!(),
+                };
                 let mut segments = vec![name];
                 let mut span = token.span;
                 let mut generic_arguments = None;
                 while self.take(&TokenKind::ColonColon).is_some() {
                     if self.take(&TokenKind::Less).is_some() {
+                        if generic_arguments.is_some() {
+                            return Err(self.error_here(
+                                "multiple explicit type argument groups are not supported",
+                            ));
+                        }
                         let mut arguments = Vec::new();
                         while !self.check(&TokenKind::Greater) {
                             arguments.push(self.type_annotation()?);
@@ -362,10 +374,9 @@ impl Parser<'_> {
                         )?;
                         span = span.merge(greater.span);
                         generic_arguments = Some(arguments);
-                        self.expect(
-                            &TokenKind::ColonColon,
-                            "expected `::` after explicit type arguments",
-                        )?;
+                        if self.take(&TokenKind::ColonColon).is_none() {
+                            break;
+                        }
                     }
                     let (segment, segment_span) =
                         self.expect_path_segment("expected name after `::`")?;
@@ -378,7 +389,7 @@ impl Parser<'_> {
                         arguments,
                         span,
                     }
-                } else if segments.len() == 1 {
+                } else if segments.len() == 1 && !anchored {
                     Expr::Variable {
                         name: segments.pop().expect("one segment"),
                         span,
@@ -386,21 +397,6 @@ impl Parser<'_> {
                 } else {
                     Expr::Path { segments, span }
                 }
-            }
-            kind @ (TokenKind::Crate | TokenKind::Super) => {
-                let mut segments = vec![match kind {
-                    TokenKind::Crate => "crate".into(),
-                    TokenKind::Super => "super".into(),
-                    _ => unreachable!(),
-                }];
-                let mut span = token.span;
-                while self.take(&TokenKind::ColonColon).is_some() {
-                    let (segment, segment_span) =
-                        self.expect_path_segment("expected name after `::`")?;
-                    segments.push(segment);
-                    span = span.merge(segment_span);
-                }
-                Expr::Path { segments, span }
             }
             TokenKind::Less => {
                 let target = self.type_annotation()?;

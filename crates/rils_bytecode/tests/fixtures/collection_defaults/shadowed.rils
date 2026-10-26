@@ -1,0 +1,50 @@
+mod model {
+    pub struct Vec { marker: i32, item: Option<i32> }
+    impl Default for Vec {
+        fn default() -> Self { Vec { marker: 1, item: None } }
+    }
+    pub struct VecDeque { marker: i32 }
+    impl Default for VecDeque {
+        fn default() -> Self { VecDeque { marker: 2 } }
+    }
+    pub struct BinaryHeap { marker: i32 }
+    impl Default for BinaryHeap {
+        fn default() -> Self { BinaryHeap { marker: 3 } }
+    }
+    pub struct HashMap { marker: i32 }
+    impl Default for HashMap {
+        fn default() -> Self { HashMap { marker: 4 } }
+    }
+    pub struct BTreeMap { marker: i32 }
+    impl Default for BTreeMap {
+        fn default() -> Self { BTreeMap { marker: 5 } }
+    }
+    pub struct HashSet { marker: i32 }
+    impl Default for HashSet {
+        fn default() -> Self { HashSet { marker: 6 } }
+    }
+    pub struct BTreeSet { marker: i32 }
+    impl Default for BTreeSet {
+        fn default() -> Self { BTreeSet { marker: 21 } }
+    }
+}
+use model::{
+    Vec as UserVec,
+    VecDeque as UserDeque,
+    BinaryHeap as UserHeap,
+    HashMap as UserHashMap,
+    BTreeMap as UserTreeMap,
+    HashSet as UserHashSet,
+    BTreeSet as UserTreeSet,
+};
+
+let vector = <UserVec as Default>::default();
+let deque = <UserDeque as Default>::default();
+let heap = <UserHeap as Default>::default();
+let hash_map = <UserHashMap as Default>::default();
+let tree_map = <UserTreeMap as Default>::default();
+let hash_set = <UserHashSet as Default>::default();
+let tree_set = <UserTreeSet as Default>::default();
+assert!(vector.item.is_none());
+vector.marker + deque.marker + heap.marker + hash_map.marker + tree_map.marker
+    + hash_set.marker + tree_set.marker

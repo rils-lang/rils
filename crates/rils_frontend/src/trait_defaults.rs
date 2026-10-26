@@ -1,6 +1,8 @@
 //! Expands trait method bodies into implementations before shared analysis.
 
 use std::{collections::HashMap, sync::OnceLock};
+mod project;
+pub(crate) use project::expand_project;
 
 use crate::{
     ast::{
@@ -20,10 +22,15 @@ pub fn append_bytecode_iterator_defaults(
     else {
         return;
     };
-    let item = Type::Variable("T".into());
-    let target = Type::Named {
-        name: "Iter".into(),
-        arguments: vec![item.clone()],
+    let target = Type::BoundVariable {
+        name: "@IteratorSelf".into(),
+        bounds: vec![Type::named("Iterator")],
+    };
+    let item = Type::Associated {
+        base: Box::new(target.clone()),
+        trait_name: Some("Iterator".into()),
+        name: "Item".into(),
+        arguments: Vec::new(),
     };
     let associated_types = vec![AssociatedType {
         name: "Item".into(),
@@ -39,7 +46,10 @@ pub fn append_bytecode_iterator_defaults(
         resolve_block_types(&mut body, &target, "Iterator", &associated_types);
         let mut generics = vec![GenericParameter {
             is_const: false,
-            name: "T".into(),
+            name: "@IteratorSelf".into(),
+            // The public call has already selected the declared Iterator impl.
+            // Keep its member contract on the receiver type; Rust-only backend
+            // bounds (such as RangeStep) are not language generic constraints.
             bounds: Vec::new(),
             span: method.span,
         }];
@@ -76,11 +86,19 @@ pub fn append_bytecode_iterator_defaults(
 pub(crate) fn expand(program: &mut Program, source_tokens: &[rils_syntax::token::Token]) {
     let mut defaults = builtin_defaults().clone();
     let mut local_trait_spans = HashMap::new();
-    collect_local_defaults(&program.statements, &mut defaults, &mut local_trait_spans);
+    let resolver = crate::semantic::DeclarationTypeResolver::from_programs([(&[][..], &*program)]);
+    collect_local_defaults(
+        &program.statements,
+        &[],
+        &mut defaults,
+        &mut local_trait_spans,
+    );
     expand_statements(
         &mut program.statements,
         &defaults,
         &local_trait_spans,
+        &resolver,
+        &[],
         source_tokens,
         &mut program.generated_sources,
     );
@@ -112,6 +130,7 @@ fn builtin_defaults() -> &'static HashMap<String, Vec<TraitMethod>> {
 
 fn collect_local_defaults(
     statements: &[Stmt],
+    module: &[String],
     defaults: &mut HashMap<String, Vec<TraitMethod>>,
     local_trait_spans: &mut HashMap<String, rils_syntax::Span>,
 ) {
@@ -123,13 +142,19 @@ fn collect_local_defaults(
                 span,
                 ..
             } => {
+                let name = crate::exports::join_path(&module.join("::"), name);
                 defaults.insert(name.clone(), methods.clone());
-                local_trait_spans.insert(name.clone(), *span);
+                local_trait_spans.insert(name, *span);
             }
             Stmt::Module {
+                name,
                 statements: Some(children),
                 ..
-            } => collect_local_defaults(children, defaults, local_trait_spans),
+            } => {
+                let mut module = module.to_vec();
+                module.push(name.clone());
+                collect_local_defaults(children, &module, defaults, local_trait_spans);
+            }
             _ => {}
         }
     }
@@ -139,6 +164,8 @@ fn expand_statements(
     statements: &mut [Stmt],
     defaults: &HashMap<String, Vec<TraitMethod>>,
     local_trait_spans: &HashMap<String, rils_syntax::Span>,
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
     source_tokens: &[rils_syntax::token::Token],
     generated_sources: &mut Vec<rils_syntax::SourceFile>,
 ) {
@@ -152,7 +179,14 @@ fn expand_statements(
                 span,
                 ..
             } => {
-                let name = trait_name.rsplit("::").next().unwrap_or(trait_name);
+                let canonical = resolver
+                    .resolve(&Type::named(trait_name.as_str()), module)
+                    .to_string();
+                let name = if resolver.is_declared_type(&canonical) {
+                    canonical.as_str()
+                } else {
+                    crate::standard_library::builtin_trait_name(&canonical).unwrap_or(&canonical)
+                };
                 if let Some(provided) = defaults.get(name) {
                     let unique_methods = local_trait_spans
                         .get(name)
@@ -173,37 +207,61 @@ fn expand_statements(
                                 .any(|implementation| implementation.name == method.name)
                         {
                             let mut body = body.clone();
-                            resolve_block_types(&mut body, target, trait_name, associated_types);
+                            let target = resolver.resolve(target, module);
+                            let definition_module =
+                                local_trait_spans.contains_key(name).then(|| {
+                                    name.rsplit_once("::").map_or_else(Vec::new, |(module, _)| {
+                                        module.split("::").map(str::to_owned).collect::<Vec<_>>()
+                                    })
+                                });
+                            let associated_types = associated_types
+                                .iter()
+                                .cloned()
+                                .map(|mut associated| {
+                                    associated.value = associated
+                                        .value
+                                        .as_ref()
+                                        .map(|ty| resolver.resolve(ty, module));
+                                    associated
+                                })
+                                .collect::<Vec<_>>();
+                            let signature_type = |ty: Type| {
+                                let ty = definition_module.as_ref().map_or_else(
+                                    || ty.clone(),
+                                    |module| resolver.resolve(&ty, module),
+                                );
+                                resolve_associated_type(ty, &target, trait_name, &associated_types)
+                            };
+                            resolve_block_types(&mut body, &target, trait_name, &associated_types);
                             methods.push(ImplMethod {
+                                definition_module: definition_module.clone(),
                                 attributes: Vec::new(),
                                 name: method.name.clone(),
                                 name_span: method.name_span,
-                                generic_parameters: method.generic_parameters.clone(),
+                                generic_parameters: method
+                                    .generic_parameters
+                                    .iter()
+                                    .cloned()
+                                    .map(|mut parameter| {
+                                        parameter.bounds = parameter
+                                            .bounds
+                                            .into_iter()
+                                            .map(signature_type)
+                                            .collect();
+                                        parameter
+                                    })
+                                    .collect(),
                                 parameters: method
                                     .parameters
                                     .iter()
                                     .cloned()
                                     .map(|mut parameter| {
                                         parameter.type_annotation =
-                                            parameter.type_annotation.map(|ty| {
-                                                resolve_associated_type(
-                                                    ty,
-                                                    target,
-                                                    trait_name,
-                                                    associated_types,
-                                                )
-                                            });
+                                            parameter.type_annotation.map(signature_type);
                                         parameter
                                     })
                                     .collect(),
-                                return_type: method.return_type.clone().map(|ty| {
-                                    resolve_associated_type(
-                                        ty,
-                                        target,
-                                        trait_name,
-                                        associated_types,
-                                    )
-                                }),
+                                return_type: method.return_type.clone().map(signature_type),
                                 body,
                                 span: method.span,
                             });
@@ -212,15 +270,22 @@ fn expand_statements(
                 }
             }
             Stmt::Module {
+                name,
                 statements: Some(children),
                 ..
-            } => expand_statements(
-                children,
-                defaults,
-                local_trait_spans,
-                source_tokens,
-                generated_sources,
-            ),
+            } => {
+                let mut module = module.to_vec();
+                module.push(name.clone());
+                expand_statements(
+                    children,
+                    defaults,
+                    local_trait_spans,
+                    resolver,
+                    &module,
+                    source_tokens,
+                    generated_sources,
+                );
+            }
             _ => {}
         }
     }
@@ -354,7 +419,7 @@ pub(crate) fn resolve_associated_type(
                 .find(|associated| associated.name == name)
                 .and_then(|associated| associated.value.clone())
                 .unwrap_or(Type::Associated {
-                    base,
+                    base: Box::new(target.clone()),
                     trait_name: projection_trait,
                     name,
                     arguments,
@@ -433,11 +498,7 @@ pub(crate) fn resolve_associated_type(
             )),
         },
         Type::Named { name, arguments } => Type::Named {
-            name: if name == "Iterator" {
-                "Iter".into()
-            } else {
-                name
-            },
+            name,
             arguments: arguments
                 .into_iter()
                 .map(|argument| {

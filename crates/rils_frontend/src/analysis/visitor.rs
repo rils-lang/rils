@@ -79,10 +79,10 @@ impl Analyzer {
                     parameters,
                     return_type.as_ref(),
                 ));
-                for parameter in generic_parameters {
-                    self.definition_only(&parameter.name, parameter.span, SymbolKind::Type);
-                }
                 self.with_scope(body.span, |analyzer| {
+                    for parameter in generic_parameters {
+                        analyzer.define(&parameter.name, parameter.span, SymbolKind::Type);
+                    }
                     for parameter in parameters {
                         analyzer.define(&parameter.name, parameter.span, SymbolKind::Parameter);
                     }
@@ -227,9 +227,6 @@ impl Analyzer {
                     Type::Named { name, .. } => Some(name.clone()),
                     _ => None,
                 };
-                for parameter in generic_parameters {
-                    self.definition_only(&parameter.name, parameter.span, SymbolKind::Type);
-                }
                 for associated in associated_types {
                     self.definition_only(&associated.name, associated.name_span, SymbolKind::Type);
                     self.set_last_detail(associated_type_detail(associated));
@@ -237,37 +234,75 @@ impl Analyzer {
                         self.definition_only(&parameter.name, parameter.span, SymbolKind::Type);
                     }
                 }
-                for method in methods {
-                    let definition =
-                        self.definition_only(&method.name, method.name_span, SymbolKind::Method);
-                    self.owner_ids.record_body(definition, method.body.span);
-                    self.set_last_detail(impl_method_detail(method));
-                    if let Some(owner) = &self_type {
-                        self.set_last_container(SymbolContainer::Type(owner.clone()));
+                self.with_scope(*span, |analyzer| {
+                    for parameter in generic_parameters {
+                        analyzer.define(&parameter.name, parameter.span, SymbolKind::Type);
                     }
-                    for parameter in &method.generic_parameters {
-                        self.definition_only(&parameter.name, parameter.span, SymbolKind::Type);
+                    for method in methods {
+                        let definition = analyzer.definition_only(
+                            &method.name,
+                            method.name_span,
+                            SymbolKind::Method,
+                        );
+                        analyzer.owner_ids.record_body(definition, method.body.span);
+                        analyzer.set_last_detail(impl_method_detail(method));
+                        if let Some(owner) = &self_type {
+                            analyzer.set_last_container(SymbolContainer::Type(owner.clone()));
+                        }
+                        let self_definition = self_type
+                            .as_ref()
+                            .and_then(|name| analyzer.lookup(name).cloned());
+                        let generic_definitions = generic_parameters
+                            .iter()
+                            .filter_map(|parameter| {
+                                analyzer
+                                    .lookup(&parameter.name)
+                                    .cloned()
+                                    .map(|definition| (parameter.name.clone(), definition))
+                            })
+                            .collect::<Vec<_>>();
+                        analyzer.with_default_scope(
+                            method.definition_module.as_deref(),
+                            |analyzer| {
+                                analyzer.with_scope(method.body.span, |analyzer| {
+                                    analyzer
+                                        .scopes
+                                        .last_mut()
+                                        .expect("scope exists")
+                                        .extend(generic_definitions);
+                                    for parameter in &method.generic_parameters {
+                                        analyzer.define(
+                                            &parameter.name,
+                                            parameter.span,
+                                            SymbolKind::Type,
+                                        );
+                                    }
+                                    analyzer.self_types.push(self_type.clone());
+                                    if let Some(definition) = self_definition {
+                                        analyzer
+                                            .scopes
+                                            .last_mut()
+                                            .expect("scope exists")
+                                            .insert("Self".into(), definition);
+                                    }
+                                    for parameter in &method.parameters {
+                                        analyzer.define(
+                                            &parameter.name,
+                                            parameter.span,
+                                            SymbolKind::Parameter,
+                                        );
+                                    }
+                                    if !crate::ast::has_compiler_internal_attribute(
+                                        &method.attributes,
+                                    ) {
+                                        analyzer.block_contents(&method.body);
+                                    }
+                                    analyzer.self_types.pop();
+                                });
+                            },
+                        );
                     }
-                    self.with_scope(method.body.span, |analyzer| {
-                        analyzer.self_types.push(self_type.clone());
-                        if let Some(self_type) = &self_type
-                            && let Some(definition) = analyzer.lookup(self_type).cloned()
-                        {
-                            analyzer
-                                .scopes
-                                .last_mut()
-                                .expect("scope exists")
-                                .insert("Self".into(), definition);
-                        }
-                        for parameter in &method.parameters {
-                            analyzer.define(&parameter.name, parameter.span, SymbolKind::Parameter);
-                        }
-                        if !crate::ast::has_compiler_internal_attribute(&method.attributes) {
-                            analyzer.block_contents(&method.body);
-                        }
-                        analyzer.self_types.pop();
-                    });
-                }
+                });
             }
             Stmt::While {
                 condition, body, ..

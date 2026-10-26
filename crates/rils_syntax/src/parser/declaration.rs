@@ -225,6 +225,7 @@ impl Parser<'_> {
         self.generic_scopes.pop();
         let span = start.merge(body.span);
         Ok(ImplMethod {
+            definition_module: None,
             attributes: Vec::new(),
             name,
             name_span,
@@ -357,7 +358,9 @@ impl Parser<'_> {
                 | Type::String
                 | Type::Integer(_)
                 | Type::Float(_)
-        ) {
+        ) && !(self.capabilities.allow_builtin_attributes
+            && matches!(target, Type::Unit | Type::Bool | Type::Char))
+        {
             return Err(ParseError {
                 message: "impl target must be a nominal or built-in generic type".into(),
                 span: start,
@@ -441,6 +444,8 @@ impl Parser<'_> {
                 }
                 self.type_references.push(TypeReference {
                     name: bound.clone(),
+                    path: vec![bound.clone()],
+                    is_qualifier: false,
                     span: bound_span,
                     definition_span: None,
                     is_builtin: matches!(

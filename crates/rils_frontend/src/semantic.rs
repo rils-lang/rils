@@ -7,12 +7,16 @@ use crate::{
     types::FunctionSignature,
 };
 
+mod callable_lookup;
 mod declaration_types;
+use callable_lookup::*;
 mod expression_ids;
 mod syntax_ids;
 mod visit;
 
-pub use declaration_types::{DeclarationTypeResolver, requires_storage_declaration};
+pub use declaration_types::{
+    DeclarationTypeResolver, TraitObligation, requires_storage_declaration,
+};
 pub use expression_ids::ExpressionIdentityMap;
 pub(crate) use expression_ids::{ExpressionIds, ExpressionTypes};
 pub use syntax_ids::{PatternIdentityMap, TypeIdentityMap};
@@ -312,15 +316,16 @@ pub(crate) fn resolve_program_calls(
     definitions: &DefMap,
     host_functions: &HashMap<String, FunctionSignature>,
     results: &mut TypeckResults,
-    module_path: &[String],
+    declarations: (&DeclarationTypeResolver, &[String]),
     host_type_resolutions: &crate::HostTypeResolutionResults,
 ) {
     resolve_project_calls(
-        &[(source, module_path, program)],
+        &[(source, declarations.1, program)],
         definitions,
         host_functions,
         results,
         host_type_resolutions,
+        declarations.0,
     );
 }
 
@@ -330,16 +335,20 @@ pub(crate) fn resolve_project_calls(
     host_functions: &HashMap<String, FunctionSignature>,
     results: &mut TypeckResults,
     host_type_resolutions: &crate::HostTypeResolutionResults,
+    declarations: &DeclarationTypeResolver,
 ) {
     let mut iterator_types = rils_builtins::BUILTINS
         .iter()
         .filter(|declaration| {
             declaration.kind == rils_builtins::BuiltinKind::Struct
-                && declaration.member("next").is_some()
+                && crate::standard_library::builtin_declares_trait(declaration, "Iterator")
         })
         .map(|declaration| declaration.path.rsplit("::").next().unwrap().to_owned())
         .collect::<HashSet<_>>();
-    let mut callables = CallableDefinitions::default();
+    let mut callables = CallableDefinitions {
+        declarations: declarations.clone(),
+        ..Default::default()
+    };
     for (_, module_path, program) in units {
         collect_trait_implementations(
             &program.statements,
@@ -489,6 +498,13 @@ fn resolve_callee(
         return Some(ResolvedCall::Host { path });
     }
     if let Some(definition) = callee_definition(callee, definitions) {
+        if let Some(data) = definitions.definition(definition)
+            && data.kind == SymbolKind::Function
+            && let Some(import) =
+                standard_import(&callables.resolve_path(namespace, *self_type, &data.name))
+        {
+            return Some(import);
+        }
         return Some(ResolvedCall::Definition(definition));
     }
     match callee {
@@ -534,11 +550,9 @@ fn resolve_callee(
             let member = crate::standard_library::builtin_member_for_type(receiver, name)
                 .or(iterator_member)
                 .or_else(|| {
-                    if name == "clone" {
-                        rils_builtins::builtin_member("Clone", "clone")
-                    } else {
-                        unqualified_builtin_member(name)
-                    }
+                    (name == "clone")
+                        .then(|| rils_builtins::builtin_member("Clone", "clone"))
+                        .flatten()
                 });
             if let Some(member) = member {
                 if let Some(symbol) = member.native_symbol {
@@ -590,6 +604,7 @@ fn resolve_callee(
             })
         }
         Expr::Variable { name, .. } => native_macro_import(name)
+            .or_else(|| standard_import(&callables.resolve_path(namespace, *self_type, name)))
             .or_else(|| standard_import(name))
             .or_else(|| {
                 host_functions
@@ -602,10 +617,11 @@ fn resolve_callee(
 
 fn builtin_associated_import(path: &str) -> Option<ResolvedCall> {
     let (owner_path, member_name) = path.rsplit_once("::")?;
-    let owner = owner_path.rsplit("::").next()?;
+    let owner = crate::standard_library::builtin_type_name(owner_path).unwrap_or(owner_path);
     let member = rils_builtins::builtin_member(owner, member_name)?;
-    (member.receiver.is_none()).then_some(ResolvedCall::Native {
+    Some(ResolvedCall::Native {
         symbol: member.native_symbol?,
+        // A type-qualified method receives its receiver as an explicit argument.
         receiver: None,
     })
 }
@@ -653,149 +669,6 @@ fn native_macro_import(name: &str) -> Option<ResolvedCall> {
     })
 }
 
-#[derive(Default)]
-struct CallableDefinitions {
-    functions: HashMap<String, DefId>,
-    methods: Vec<MethodDefinition>,
-    host_aliases: HashMap<String, String>,
-    path_aliases: HashMap<String, String>,
-}
-
-struct MethodDefinition {
-    owner: String,
-    trait_name: Option<String>,
-    name: String,
-    definition: DefId,
-}
-
-impl CallableDefinitions {
-    fn resolve(
-        &self,
-        callee: &Expr,
-        expression_ids: &ExpressionIdentityMap,
-        results: &TypeckResults,
-        namespace: &[String],
-        self_type: Option<&str>,
-    ) -> Option<DefId> {
-        match callee {
-            Expr::Variable { name, .. } => self
-                .functions
-                .get(&self.resolve_path(namespace, self_type, name))
-                .copied(),
-            Expr::Path { segments, .. } => {
-                let path = self.resolve_path(namespace, self_type, &segments.join("::"));
-                if let Some(definition) = self.functions.get(&path) {
-                    return Some(*definition);
-                }
-                let (owner, name) = path.rsplit_once("::")?;
-                let inherent = unique_method(self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, owner)
-                        && method.name == name
-                        && method.trait_name.is_none()
-                }));
-                inherent.or_else(|| {
-                    unique_method(self.methods.iter().filter(|method| {
-                        owner_matches(&method.owner, owner)
-                            && method.name == name
-                            && method.trait_name.is_some()
-                    }))
-                })
-            }
-            Expr::QualifiedPath {
-                target,
-                trait_name,
-                member,
-                ..
-            } => {
-                let Type::Named { name: owner, .. } = target else {
-                    return None;
-                };
-                let owner = contextual_name(namespace, self_type, owner);
-                let trait_name = contextual_name(namespace, self_type, trait_name);
-                unique_method(self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, &owner)
-                        && method.trait_name.as_deref() == Some(trait_name.as_str())
-                        && method.name == *member
-                }))
-            }
-            Expr::Member { object, name, .. } => {
-                let receiver = results.expression_type(expression_ids.get(object)?)?;
-                let receiver = match receiver {
-                    Type::Reference { inner, .. } => inner.as_ref(),
-                    receiver => receiver,
-                };
-                let Type::Named { name: owner, .. } = receiver else {
-                    return None;
-                };
-                let owner = contextual_name(namespace, self_type, owner);
-                let inherent = self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, &owner)
-                        && method.name == *name
-                        && method.trait_name.is_none()
-                });
-                unique_method(inherent).or_else(|| {
-                    unique_method(self.methods.iter().filter(|method| {
-                        owner_matches(&method.owner, &owner)
-                            && method.name == *name
-                            && method.trait_name.is_some()
-                    }))
-                })
-            }
-            _ => None,
-        }
-    }
-
-    fn resolve_host(
-        &self,
-        callee: &Expr,
-        host_functions: &HashMap<String, FunctionSignature>,
-        namespace: &[String],
-        self_type: Option<&str>,
-    ) -> Option<String> {
-        let name = match callee {
-            Expr::Variable { name, .. } => contextual_name(namespace, self_type, name),
-            Expr::Path { segments, .. } => {
-                contextual_name(namespace, self_type, &segments.join("::"))
-            }
-            _ => return None,
-        };
-        self.host_aliases
-            .get(&name)
-            .cloned()
-            .or_else(|| host_functions.contains_key(&name).then_some(name))
-    }
-
-    fn resolve_untyped_member(&self, callee: &Expr) -> Option<DefId> {
-        let Expr::Member { name, .. } = callee else {
-            return None;
-        };
-        unique_method(self.methods.iter().filter(|method| method.name == *name))
-    }
-
-    fn resolve_path(&self, namespace: &[String], self_type: Option<&str>, name: &str) -> String {
-        let name = contextual_name(namespace, self_type, name);
-        let alias = self
-            .path_aliases
-            .iter()
-            .filter(|(alias, _)| name == alias.as_str() || name.starts_with(&format!("{alias}::")))
-            .max_by_key(|(alias, _)| alias.len());
-        match alias {
-            Some((alias, target)) => format!("{target}{}", &name[alias.len()..]),
-            None => name,
-        }
-    }
-}
-
-fn owner_matches(candidate: &str, requested: &str) -> bool {
-    candidate == requested
-        || (!requested.contains("::") && candidate.ends_with(&format!("::{requested}")))
-}
-
-fn unique_method<'a>(mut methods: impl Iterator<Item = &'a MethodDefinition>) -> Option<DefId> {
-    let first = methods.next()?.definition;
-    methods.next().is_none().then_some(first)
-}
-
 fn collect_callable_definitions(
     statements: &[Stmt],
     namespace: &mut Vec<String>,
@@ -831,10 +704,19 @@ fn collect_callable_definitions(
                 let Type::Named { name: owner, .. } = target else {
                     continue;
                 };
-                let owner = qualified_name(namespace, owner);
-                let trait_name = trait_name
-                    .as_ref()
-                    .map(|trait_name| qualified_name(namespace, trait_name));
+                let owner = match output.declarations.resolve(&Type::named(owner), namespace) {
+                    Type::Named { name, .. } => name,
+                    _ => qualified_name(namespace, owner),
+                };
+                let trait_name = trait_name.as_ref().map(|trait_name| {
+                    match output
+                        .declarations
+                        .resolve(&Type::named(trait_name), namespace)
+                    {
+                        Type::Named { name, .. } => name,
+                        _ => qualified_name(namespace, trait_name),
+                    }
+                });
                 output.methods.extend(methods.iter().filter_map(|method| {
                     Some(MethodDefinition {
                         owner: owner.clone(),
@@ -945,10 +827,11 @@ fn collect_callable_aliases(
                         let binding = qualified_name(namespace, binding);
                         if let Some(definition) = callables.functions.get(&path).copied() {
                             callables.functions.insert(binding, definition);
-                        } else if callables
-                            .functions
-                            .keys()
-                            .any(|candidate| candidate.starts_with(&format!("{path}::")))
+                        } else if rils_builtins::builtin_function(&path).is_some()
+                            || callables
+                                .functions
+                                .keys()
+                                .any(|candidate| candidate.starts_with(&format!("{path}::")))
                         {
                             callables.path_aliases.insert(binding, path);
                         }
@@ -1025,29 +908,6 @@ pub(crate) fn collect_trait_implementations(
             _ => {}
         }
     }
-}
-
-fn unqualified_builtin_member(name: &str) -> Option<&'static rils_builtins::BuiltinMember> {
-    // The two exported sum types use one erased adapter for their extraction
-    // methods. An unknown receiver can use that adapter when their signatures
-    // agree; the concrete value selects the Option or Result branch at runtime.
-    let mut candidates = rils_builtins::BUILTINS
-        .iter()
-        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Enum)
-        .flat_map(|declaration| declaration.members)
-        .filter(|member| member.name == name && member.native_bridge);
-    let first = candidates.next()?;
-    (!candidates.any(|candidate| {
-        candidate.receiver != first.receiver
-            || candidate.signature.is_none_or(|signature| {
-                first.signature.is_none_or(|first_signature| {
-                    signature.parameters != first_signature.parameters
-                        || signature.result != first_signature.result
-                        || signature.variadic != first_signature.variadic
-                })
-            })
-    }))
-    .then_some(first)
 }
 
 fn callee_definition(callee: &Expr, definitions: &DefMap) -> Option<DefId> {

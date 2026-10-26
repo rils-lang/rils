@@ -1,4 +1,5 @@
 mod collector;
+mod default_scope;
 mod details;
 mod scope;
 mod symbols;
@@ -6,6 +7,7 @@ mod types;
 mod visitor;
 pub use scope::VisibleName;
 
+pub(crate) use details::hash_key_type_supported;
 use details::*;
 
 use std::collections::{HashMap, HashSet};
@@ -101,6 +103,10 @@ impl AnalysisDiagnostic {
 pub struct DocumentAnalysis {
     lexical_scopes: Vec<scope::LexicalScope>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
+    /// Generic bodies must be valid for their declared bounds, independently of
+    /// the concrete arguments a dynamic interpreter happens to receive.
+    pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
+    pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
     pub symbols: Vec<SymbolOccurrence>,
     pub inlay_hints: Vec<InlayTypeHint>,
     pub def_map: crate::semantic::DefMap,
@@ -121,6 +127,10 @@ impl DocumentAnalysis {
     pub(crate) fn extend(&mut self, other: Self) {
         self.lexical_scopes.extend(other.lexical_scopes);
         self.diagnostics.extend(other.diagnostics);
+        self.generic_ownership_diagnostics
+            .extend(other.generic_ownership_diagnostics);
+        self.generic_type_diagnostics
+            .extend(other.generic_type_diagnostics);
         self.symbols.extend(other.symbols);
         self.inlay_hints.extend(other.inlay_hints);
         self.def_map.extend(other.def_map);
@@ -211,6 +221,17 @@ pub fn analyze_program_with_host_declarations(
     host_functions: &HashMap<String, FunctionSignature>,
     host_types: &HashSet<String>,
 ) -> DocumentAnalysis {
+    analyze_program_with_declarations(program, host_functions, host_types, None)
+}
+
+/// Analyze a new evaluation against the declarations already held by its session.
+#[doc(hidden)]
+pub fn analyze_program_with_declarations(
+    program: &Program,
+    host_functions: &HashMap<String, FunctionSignature>,
+    host_types: &HashSet<String>,
+    declarations: Option<&crate::semantic::DeclarationTypeResolver>,
+) -> DocumentAnalysis {
     let host_type_resolutions = crate::resolve_host_types(program, SourceId::UNKNOWN, host_types);
     let resolution_errors = host_type_resolutions.errors().to_vec();
     let mut analysis = Analyzer::new(AnalyzerInput {
@@ -222,7 +243,7 @@ pub fn analyze_program_with_host_declarations(
         module_path: &[],
         host_type_resolutions: &host_type_resolutions,
         host_contract: None,
-        declaration_types: None,
+        declaration_types: declarations,
     })
     .analyze(program, program, &host_type_resolutions);
     analysis.inlay_hints.retain(|hint| {
@@ -442,6 +463,11 @@ impl Analyzer {
             crate::semantic::DeclarationTypeResolver::from_programs([(module_path, program)])
         });
         declaration_types.extend_exports(external_exports);
+        for name in host_types {
+            if !declaration_types.is_declared_type(name) {
+                declaration_types.extend_host_type(name, true);
+            }
+        }
         if let Some(host) = host_contract {
             declaration_types.extend_host_contract(host);
         }
@@ -508,7 +534,6 @@ impl Analyzer {
         for name in [
             "#rils_native_print",
             "#rils_native_println",
-            "type_of",
             "#rils_native_assert",
             "None",
         ] {
@@ -555,28 +580,6 @@ impl Analyzer {
                     span: None,
                     id: None,
                     kind,
-                    container: None,
-                },
-            );
-        }
-        for integer in crate::types::IntegerType::ALL {
-            globals.insert(
-                integer.name().into(),
-                Definition {
-                    span: None,
-                    id: None,
-                    kind: SymbolKind::Type,
-                    container: None,
-                },
-            );
-        }
-        for float in [crate::types::FloatType::F32, crate::types::FloatType::F64] {
-            globals.insert(
-                float.name().into(),
-                Definition {
-                    span: None,
-                    id: None,
-                    kind: SymbolKind::Type,
                     container: None,
                 },
             );
@@ -696,7 +699,11 @@ impl Analyzer {
         self.collect_type_aliases(&program.statements);
         self.result
             .diagnostics
-            .extend(crate::recursive_types::analyze(program));
+            .extend(crate::recursive_types::analyze(
+                program,
+                &self.declaration_types,
+                &self.module_path,
+            ));
         self.macros(program);
         self.statements(&program.statements);
         self.record_scope(Span::in_source(self.source_id, 0, usize::MAX));
@@ -764,29 +771,39 @@ impl Analyzer {
             expression_types,
             self.host_contract.as_ref(),
         ));
-        self.result.diagnostics.extend(crate::ownership::analyze(
+        let ownership = crate::ownership::analyze(
             program,
             &inference.binding_types,
             expression_types,
-            &self.host_types,
             (&declaration_types, &self.module_path),
-        ));
+        );
+        self.result.diagnostics.extend(ownership.diagnostics);
+        self.result
+            .generic_ownership_diagnostics
+            .extend(ownership.generic_diagnostics);
         self.result.diagnostics.extend(crate::copy_types::validate(
             program,
             &self.module_path,
             &declaration_types,
-            &self.host_types,
         ));
+        let static_types = crate::static_type_check::analyze(
+            program,
+            expression_types,
+            self.source_id,
+            host_type_resolutions,
+            (&declaration_types, &self.module_path),
+            &self.result.symbols,
+        );
+        self.result.diagnostics.extend(static_types.diagnostics);
         self.result
-            .diagnostics
-            .extend(crate::static_type_check::analyze(
-                program,
-                expression_types,
-                self.source_id,
-                host_type_resolutions,
-                (&declaration_types, &self.module_path),
-            ));
-        let trait_check = crate::trait_check::analyze_with_host_types(program, &self.host_types);
+            .generic_type_diagnostics
+            .extend(static_types.generic_type_diagnostics);
+        let trait_check = crate::trait_check::analyze_with_declarations(
+            program,
+            &self.host_types,
+            &declaration_types,
+            &self.module_path,
+        );
         self.result.diagnostics.extend(trait_check.diagnostics);
         self.result
             .verified_trait_impl_spans
@@ -892,7 +909,7 @@ impl Analyzer {
             &def_map,
             &self.host_functions,
             &mut typeck_results,
-            &self.module_path,
+            (&declaration_types, &self.module_path),
             host_type_resolutions,
         );
         self.result.def_map = def_map;

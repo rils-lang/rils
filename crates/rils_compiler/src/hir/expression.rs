@@ -8,6 +8,20 @@ impl<'a> FunctionLowerer<'a> {
             return_type,
             ..
         } = &mut value
+            && let Some(expected) = self
+                .expression_type(expression)
+                .map(|ty| self.signature_type(&ty))
+            && rils_frontend::standard_library::empty_native_self_factory_result_matches(
+                symbol, &expected,
+            )
+        {
+            *return_type = Some(expected);
+        }
+        if let HirExpression::CallNative {
+            symbol,
+            return_type,
+            ..
+        } = &mut value
             && rils_builtins::requires_native_callback(symbol)
         {
             let expected = self
@@ -70,10 +84,7 @@ impl<'a> FunctionLowerer<'a> {
                 if let Some(local) = self.lookup(name) {
                     Ok(HirExpression::Local { local, span: *span })
                 } else if let Some(callable) = self.resolved_value(expression_id) {
-                    Ok(HirExpression::Function {
-                        function: callable.function,
-                        span: *span,
-                    })
+                    self.function_value(callable.function, expression)
                 } else {
                     Err(CompileError::unsupported(
                         format!("bytecode backend cannot resolve non-local value `{name}`"),
@@ -102,10 +113,7 @@ impl<'a> FunctionLowerer<'a> {
                     });
                 }
                 if let Some(callable) = self.resolved_value(expression_id) {
-                    return Ok(HirExpression::Function {
-                        function: callable.function,
-                        span: *span,
-                    });
+                    return self.function_value(callable.function, expression);
                 }
                 let (type_id, variant) = self.enum_variant_path(&segments, *span)?;
                 if matches!(&self.type_definitions[type_id], HirTypeDefinition::Enum { variants, .. }
@@ -127,10 +135,7 @@ impl<'a> FunctionLowerer<'a> {
                         *span,
                     )
                 })?;
-                Ok(HirExpression::Function {
-                    function: method.function,
-                    span: *span,
-                })
+                self.function_value(method.function, expression)
             }
             Expr::Member { object, name, span } if self.resolved_value(expression_id).is_some() => {
                 let method = self
@@ -143,7 +148,7 @@ impl<'a> FunctionLowerer<'a> {
                     )
                 })?;
                 Ok(HirExpression::BindMethod {
-                    function: method.function,
+                    function: self.instantiate_bound_method(method, object, expression, &[])?,
                     receiver: Box::new(self.method_receiver(object, receiver)?),
                     span: *span,
                 })
@@ -339,26 +344,46 @@ impl<'a> FunctionLowerer<'a> {
                     ..
                 } = callee.as_ref()
                 {
-                    if trait_name == "Default" && member == "default" {
+                    let resolved_trait = self.signature_type(&Type::named(trait_name));
+                    if matches!(&resolved_trait, Type::Named { name, .. }
+                        if rils_frontend::standard_library::builtin_trait_name(name) == Some("Default"))
+                        && member == "default"
+                    {
                         if !arguments.is_empty() {
                             return Err(CompileError::unsupported(
                                 "Default::default takes no arguments",
                                 *span,
                             ));
                         }
-                        if let Some(value) = builtin_default_hir(target, *span)? {
-                            return Ok(value);
-                        }
+                        return self.default_expression(&self.signature_type(target), *span);
                     }
                     if let Some(callable) = self.resolved_definition(expression_id) {
-                        return Ok(HirExpression::Call {
-                            function: callable.function,
-                            arguments: arguments
-                                .iter()
-                                .map(|argument| self.expression(argument))
-                                .collect::<Result<_, _>>()?,
-                            span: *span,
-                        });
+                        return self.direct_function_call(
+                            callable.function,
+                            expression,
+                            callee,
+                            arguments,
+                        );
+                    }
+                    let target = self.signature_type(target);
+                    if let (
+                        Type::Named { name: owner, .. },
+                        Type::Named {
+                            name: trait_name, ..
+                        },
+                    ) = (&target, &resolved_trait)
+                        && let Some(callable) = self.trait_callables.get(&(
+                            owner.clone(),
+                            trait_name.clone(),
+                            member.clone(),
+                        ))
+                    {
+                        return self.direct_function_call(
+                            callable.function,
+                            expression,
+                            callee,
+                            arguments,
+                        );
                     }
                     if trait_name == "Clone" && member == "clone" && arguments.len() == 1 {
                         let symbol = rils_builtins::builtin_function("clone")
@@ -388,14 +413,12 @@ impl<'a> FunctionLowerer<'a> {
                 {
                     let segments = self.resolve_self_path(segments);
                     if let Some(callable) = self.resolved_definition(expression_id) {
-                        return Ok(HirExpression::Call {
-                            function: callable.function,
-                            arguments: arguments
-                                .iter()
-                                .map(|argument| self.expression(argument))
-                                .collect::<Result<_, _>>()?,
-                            span: *span,
-                        });
+                        return self.direct_function_call(
+                            callable.function,
+                            expression,
+                            callee,
+                            arguments,
+                        );
                     }
                     if let [type_name, _] = segments.as_slice()
                         && let Some(target) = crate::types::IntegerType::from_name(type_name)
@@ -432,27 +455,34 @@ impl<'a> FunctionLowerer<'a> {
                             span: *span,
                         });
                     }
-                    if let [.., owner, member] = segments.as_slice()
+                    let associated_owner = segments.split_last().map(|(_, owner)| {
+                        self.signature_type(&Type::Named {
+                            name: owner.join("::"),
+                            arguments: match callee.as_ref() {
+                                Expr::GenericPath { arguments, .. } => arguments.clone(),
+                                _ => Vec::new(),
+                            },
+                        })
+                    });
+                    if let Some(call) =
+                        self.bound_associated_call(expression, callee, &segments, arguments)?
+                    {
+                        return Ok(call);
+                    }
+                    if let Some(member) = segments.last()
+                        && let Some(associated_owner) = &associated_owner
+                        && !matches!(associated_owner, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                        && let Some(owner) =
+                            rils_frontend::standard_library::builtin_owner_name(associated_owner)
                         && !rils_builtins::builtin(owner).is_some_and(|declaration| {
                             declaration.kind == rils_builtins::BuiltinKind::Trait
                         })
                         && let Some(symbol) = rils_builtins::builtin_member(owner, member)
                             .and_then(|declaration| declaration.native_symbol)
                     {
-                        let return_type = (arguments.is_empty()
-                            && member == "new"
-                            && rils_frontend::standard_library::empty_native_constructor_symbol(
-                                owner,
-                            ) == Some(symbol))
-                        .then(|| self.expression_type(expression))
-                        .flatten()
-                        .filter(|ty| {
-                            matches!(ty, Type::Named { name, .. } if name == owner)
-                                && ty.is_type_witness()
-                        });
                         return Ok(HirExpression::CallNative {
                             symbol: symbol.to_owned(),
-                            return_type,
+                            return_type: None,
                             arguments: arguments
                                 .iter()
                                 .map(|argument| self.expression(argument))
@@ -515,7 +545,15 @@ impl<'a> FunctionLowerer<'a> {
                     });
                 }
                 if let Expr::Member { object, name, .. } = callee.as_ref() {
-                    if let Some(method) = self.resolved_definition(expression_id) {
+                    let concrete_call = self.concrete_builtin_call(object, name);
+                    let resolved_call = self
+                        .typeck_results
+                        .resolved_call(expression_id)
+                        .or(concrete_call.as_ref());
+                    if let Some(method) = self
+                        .bound_receiver_method(object, name)?
+                        .or(self.resolved_definition(expression_id))
+                    {
                         let mut lowered = Vec::with_capacity(
                             arguments.len() + usize::from(method.receiver.is_some()),
                         );
@@ -529,7 +567,8 @@ impl<'a> FunctionLowerer<'a> {
                                 .collect::<Result<Vec<_>, _>>()?,
                         );
                         return Ok(HirExpression::Call {
-                            function: method.function,
+                            function: self
+                                .instantiate_bound_method(method, object, expression, arguments)?,
                             arguments: lowered,
                             span: *span,
                         });
@@ -537,7 +576,7 @@ impl<'a> FunctionLowerer<'a> {
                     if let Some(rils_frontend::semantic::ResolvedCall::Native {
                         symbol,
                         receiver,
-                    }) = self.typeck_results.resolved_call(expression_id)
+                    }) = resolved_call
                     {
                         let receiver = receiver.ok_or_else(|| {
                             CompileError::unsupported("native method requires a receiver", *span)
@@ -573,7 +612,7 @@ impl<'a> FunctionLowerer<'a> {
                         trait_name,
                         method,
                         receiver,
-                    }) = self.typeck_results.resolved_call(expression_id)
+                    }) = resolved_call
                     {
                         let name = format!("@{}_{}", trait_name.to_ascii_lowercase(), method);
                         let symbol = if self.namespace.is_empty() {
@@ -589,6 +628,24 @@ impl<'a> FunctionLowerer<'a> {
                                 *span,
                             )
                         })?;
+                        let mut actual =
+                            vec![self.expression_type(object).unwrap_or(Type::Unknown)];
+                        if *receiver != rils_builtins::ReceiverMode::Owned {
+                            actual[0] = Type::Reference {
+                                mutable: *receiver == rils_builtins::ReceiverMode::Mutable,
+                                inner: Box::new(actual[0].clone()),
+                            };
+                        }
+                        actual.extend(arguments.iter().map(|argument| {
+                            self.expression_type(argument).unwrap_or(Type::Unknown)
+                        }));
+                        let function = self.instantiate_function(
+                            function,
+                            &actual,
+                            self.expression_type(expression).as_ref(),
+                            &[],
+                            *span,
+                        )?;
                         let receiver = self.method_receiver(
                             object,
                             match receiver {
@@ -618,7 +675,7 @@ impl<'a> FunctionLowerer<'a> {
                     if let Some(rils_frontend::semantic::ResolvedCall::NumericIntrinsic {
                         symbol,
                         receiver: Some(_),
-                    }) = self.typeck_results.resolved_call(expression_id)
+                    }) = resolved_call
                     {
                         let mut lowered = Vec::with_capacity(arguments.len() + 1);
                         lowered.push(self.expression(object)?);
@@ -681,17 +738,16 @@ impl<'a> FunctionLowerer<'a> {
                         *span,
                     ));
                 }
-                if matches!(callee.as_ref(), Expr::Variable { .. })
+                if let Expr::Variable { name, .. } = callee.as_ref()
+                    && self.lookup(name).is_none()
                     && let Some(callable) = self.resolved_definition(expression_id)
                 {
-                    return Ok(HirExpression::Call {
-                        function: callable.function,
-                        arguments: arguments
-                            .iter()
-                            .map(|argument| self.expression(argument))
-                            .collect::<Result<_, _>>()?,
-                        span: *span,
-                    });
+                    return self.direct_function_call(
+                        callable.function,
+                        expression,
+                        callee,
+                        arguments,
+                    );
                 }
                 if let Expr::Variable { name, .. } = callee.as_ref()
                     && self.lookup(name).is_none()

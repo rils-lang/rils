@@ -1,0 +1,2 @@
+pub trait Root { fn read(self) -> i32; }
+pub trait Child: Root {}

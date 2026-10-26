@@ -1,0 +1,10 @@
+pub trait Left { type Item; fn read(self) -> Self::Item; }
+pub trait Right { type Item; }
+pub struct Holder<T> { value: T }
+impl<T> Left for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+impl<T> Right for Holder<T> { type Item = bool; }
+pub type Output<T: Left> = T::Item;
+pub fn read<T: Left>(value: T) -> Output<T> { value.read() }

@@ -1,0 +1,3 @@
+mod model { pub struct VecDeque<T> { item: T } }
+use model::VecDeque as UserDeque;
+<UserDeque<i32> as Default>::default()

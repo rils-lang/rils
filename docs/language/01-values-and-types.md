@@ -141,8 +141,8 @@ let inferred = Some(42); // Option<i32>
 | `None` | 不包含值的 Option |
 | `is_some(option)` | 是否包含值 |
 | `is_none(option)` | 是否为空 |
-| `unwrap(option)` | 取出值，None 时产生错误 |
-| `unwrap_or(option, fallback)` | 取出值或返回同类型默认值 |
+| `option.unwrap()` | 取出值，None 时产生错误 |
+| `option.unwrap_or(fallback)` | 取出值或返回同类型默认值 |
 | `option.expect(message)` | 取出值，None 时使用给定消息报错 |
 | `option.take()` | 移出值并将原 Option 置为 None |
 | `option.or(other)` / `option.xor(other)` | 选择备用 Option 或仅保留恰好一个 Some |
@@ -176,7 +176,7 @@ match user {
 }
 ```
 
-直接写 `if user` 会产生运行时错误。`is_some`、`is_none`、`unwrap` 和 `unwrap_or` 仍可用于简单表达式。
+直接写 `if user` 会产生运行时错误。简单表达式可以使用 `user.is_some()`、`user.is_none()`、`user.unwrap()` 或 `user.unwrap_or(default)`。
 
 ### Result 与错误传播
 
@@ -189,8 +189,16 @@ fn load(success: bool) -> Result<i32, string> {
 ```
 
 可以用 `Ok(pattern)` / `Err(pattern)` 解构，也可以使用函数或方法形式的
-`is_ok`、`is_err`、`unwrap`、`unwrap_or`。`is_ok()` 与 `is_err()` 共享借用变量，
+`is_ok`、`is_err`，以及方法形式的 `value.unwrap()`、`value.unwrap_or(default)`。`is_ok()` 与 `is_err()` 共享借用变量，
 不会移动 Result；`unwrap()` 与 `unwrap_or()` 消费接收者。
+
+旧全局函数 `unwrap(value)`、`unwrap_or(value, default)` 及其 `core::option` / `core::result`
+导出已移除，分别迁移为 `value.unwrap()`、`value.unwrap_or(default)`。方法调用保留 Option 或 Result
+的声明身份，不按同名方法猜测接收者类型。
+
+也可以使用声明类型限定的方法路径，例如 `Option::unwrap(value)`、
+`Result::map(value, transform)` 或 `core::result::Result::unwrap(value)`；
+接收者作为第一个参数，解释器与字节码使用同一声明和实现。
 
 Result 还提供 `expect/ok/err/unwrap_err/expect_err`，以及拥有型高阶方法
 `map/map_err/and_then/or_else`。`map` 与 `and_then` 只在 Ok 分支调用回调，`map_err` 与

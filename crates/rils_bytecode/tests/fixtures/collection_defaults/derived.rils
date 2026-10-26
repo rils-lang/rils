@@ -1,0 +1,33 @@
+struct Seed { value: i32 }
+impl Default for Seed {
+    fn default() -> Self { Seed { value: 41 } }
+}
+
+#[derive(Default)]
+struct State {
+    seed: Seed,
+    pair: (Seed, Vec<Seed>),
+    seeds: [Seed; 2],
+    deque: VecDeque<Seed>,
+    heap: BinaryHeap<i32>,
+    hash_map: HashMap<i32, Seed>,
+    tree_map: BTreeMap<i32, Seed>,
+    hash_set: HashSet<i32>,
+    tree_set: BTreeSet<i32>,
+}
+
+let mut state = <State as Default>::default();
+assert!(state.seed.value == 41 && state.pair.0.value == 41);
+assert!(state.seeds[0].value == 41 && state.seeds[1].value == 41);
+state.seeds[0].value = 42;
+assert!(state.seeds[1].value == 41);
+assert!(state.pair.1.is_empty() && state.deque.is_empty());
+assert!(state.heap.is_empty() && state.hash_map.is_empty());
+assert!(state.tree_map.is_empty() && state.hash_set.is_empty() && state.tree_set.is_empty());
+state.pair.1.push(Seed { value: 7 });
+state.deque.push_back(Seed { value: 8 });
+let vector_item = state.pair.1.pop().unwrap();
+let deque_item = state.deque.pop_front().unwrap();
+assert!(vector_item.value == 7);
+assert!(deque_item.value == 8);
+state.seed.value + 1

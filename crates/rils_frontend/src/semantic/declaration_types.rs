@@ -7,7 +7,25 @@ use crate::{
     ast::{Program, Stmt, UseImportKind},
 };
 
+mod bound_projections;
+mod functions;
+mod incremental;
+mod inheritance;
+mod members;
+mod obligations;
+mod projections;
+mod symbols;
+mod traits;
 mod visibility;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclarationNamespace {
+    Type,
+    Function,
+    Symbol,
+}
+pub use functions::GenericFunctionDeclaration;
+pub use obligations::TraitObligation;
 
 /// Owned sums need both branch types even when only one branch is present.
 /// Indexed aggregates carry these declarations recursively; references do not.
@@ -26,6 +44,7 @@ pub fn requires_storage_declaration(ty: &Type) -> bool {
 #[derive(Clone, Debug)]
 struct Alias {
     parameters: Vec<String>,
+    bounds: HashMap<String, Vec<Type>>,
     target: Type,
     module: Vec<String>,
 }
@@ -41,14 +60,42 @@ pub struct DeclarationTypeResolver {
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
+    functions: HashMap<String, GenericFunctionDeclaration>,
+    traits: HashMap<String, traits::TraitDeclaration>,
+    implementations: Vec<obligations::ImplementationDeclaration>,
+    inherent_methods: Vec<(Type, Vec<String>, Vec<String>)>,
+    fields: HashMap<String, HashSet<String>>,
+    host_types: HashSet<String>,
+    host_flags: HashSet<String>,
+    symbols: HashMap<String, (crate::Span, crate::analysis::SymbolKind)>,
 }
 
 impl DeclarationTypeResolver {
     pub fn copy_types(&self) -> &crate::copy_types::CopyTypes {
         &self.copy_types
     }
+
+    /// Runtime host declarations carry the same identity-token Copy contract.
+    pub fn extend_host_type(&mut self, name: &str, copy: bool) {
+        self.types.insert(name.to_owned());
+        if copy {
+            self.host_types.insert(name.to_owned());
+        }
+    }
     /// Host nominal types use the same canonical identities as source types.
     pub fn extend_host_contract(&mut self, host: &rils_host::HostContract) {
+        self.host_types
+            .extend(host.types().map(|declaration| declaration.name.clone()));
+        self.host_flags.extend(
+            host.types()
+                .filter(|declaration| {
+                    declaration
+                        .enum_definition
+                        .as_ref()
+                        .is_some_and(|definition| definition.flags)
+                })
+                .map(|declaration| declaration.name.clone()),
+        );
         self.types
             .extend(host.types().map(|declaration| declaration.name.clone()));
     }
@@ -89,6 +136,19 @@ impl DeclarationTypeResolver {
         let programs = programs.into_iter().collect::<Vec<_>>();
         let mut exports = crate::exports::ExportTable::new();
         for (module, program) in &programs {
+            if !module.is_empty()
+                && let Some(statement) = program.statements.first()
+            {
+                let source = statement.span().source;
+                result.symbols.entry(module.join("::")).or_insert((
+                    crate::Span {
+                        source,
+                        start: 0,
+                        end: 0,
+                    },
+                    crate::analysis::SymbolKind::Module,
+                ));
+            }
             result.collect(&program.statements, module);
             crate::exports::collect_exports(program, module, None, true, &mut exports);
         }
@@ -101,6 +161,7 @@ impl DeclarationTypeResolver {
     fn collect(&mut self, statements: &[Stmt], module: &[String]) {
         let namespace = module.join("::");
         for statement in statements {
+            self.collect_symbol(statement, module);
             if statement
                 .visibility()
                 .is_some_and(|visibility| !visibility.is_public())
@@ -119,7 +180,93 @@ impl DeclarationTypeResolver {
                 }
             }
             match statement {
-                Stmt::Struct { name, .. } | Stmt::Enum { name, .. } | Stmt::Trait { name, .. } => {
+                Stmt::Impl {
+                    target,
+                    trait_name: Some(trait_name),
+                    trait_arguments,
+                    generic_parameters,
+                    associated_types,
+                    methods,
+                    ..
+                } => {
+                    self.implementations
+                        .push(obligations::ImplementationDeclaration {
+                            target: target.clone(),
+                            trait_type: Type::Named {
+                                name: trait_name.clone(),
+                                arguments: trait_arguments.clone(),
+                            },
+                            parameters: generic_parameters.clone(),
+                            associated_types: associated_types.clone(),
+                            methods: methods.iter().map(|method| method.name.clone()).collect(),
+                            module: module.to_vec(),
+                        });
+                }
+                Stmt::Trait {
+                    name,
+                    methods,
+                    generic_parameters,
+                    associated_types,
+                    bounds,
+                    ..
+                } => {
+                    let name = crate::exports::join_path(&namespace, name);
+                    self.types.insert(name.clone());
+                    self.traits.insert(
+                        name,
+                        traits::TraitDeclaration {
+                            parameters: generic_parameters.clone(),
+                            methods: methods.clone(),
+                            associated_types: associated_types.clone(),
+                            bounds: bounds.clone(),
+                        },
+                    );
+                }
+                Stmt::Impl {
+                    target,
+                    trait_name: None,
+                    methods,
+                    ..
+                } => {
+                    self.inherent_methods.push((
+                        target.clone(),
+                        methods.iter().map(|method| method.name.clone()).collect(),
+                        module.to_vec(),
+                    ));
+                }
+                Stmt::Function {
+                    name,
+                    generic_parameters,
+                    parameters,
+                    return_type,
+                    ..
+                } => {
+                    self.functions.insert(
+                        crate::exports::join_path(&namespace, name),
+                        GenericFunctionDeclaration {
+                            parameters: generic_parameters.clone(),
+                            signature: Type::function(
+                                parameters
+                                    .iter()
+                                    .map(|parameter| {
+                                        parameter.type_annotation.clone().unwrap_or(Type::Unknown)
+                                    })
+                                    .collect(),
+                                return_type.clone().unwrap_or(Type::Unknown),
+                            ),
+                            module: module.to_vec(),
+                        },
+                    );
+                }
+                Stmt::Struct { name, fields, .. } => {
+                    let name = crate::exports::join_path(&namespace, name);
+                    self.types.insert(name.clone());
+                    self.fields.insert(
+                        name,
+                        fields.iter().map(|field| field.name.clone()).collect(),
+                    );
+                }
+                Stmt::Enum { name, .. } => {
                     self.types
                         .insert(crate::exports::join_path(&namespace, name));
                 }
@@ -134,6 +281,10 @@ impl DeclarationTypeResolver {
                     self.aliases.insert(
                         name,
                         Alias {
+                            bounds: generic_parameters
+                                .iter()
+                                .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                                .collect(),
                             parameters: generic_parameters
                                 .iter()
                                 .map(|parameter| parameter.name.clone())
@@ -185,7 +336,7 @@ impl DeclarationTypeResolver {
         let mut output = String::new();
         let mut name = String::new();
         let flush = |name: &mut String, output: &mut String| {
-            if self.types.contains(name) {
+            if self.types.contains(name) && !self.host_types.contains(name) {
                 output.push_str(name.rsplit("::").next().unwrap_or(name));
             } else {
                 output.push_str(name);
@@ -210,6 +361,16 @@ impl DeclarationTypeResolver {
         module: &[String],
         visiting: &mut HashSet<String>,
     ) -> Option<String> {
+        self.declaration_path(name, module, visiting, DeclarationNamespace::Type)
+    }
+
+    fn declaration_path(
+        &self,
+        name: &str,
+        module: &[String],
+        visiting: &mut HashSet<String>,
+        namespace: DeclarationNamespace,
+    ) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         let candidates = crate::exports::module_candidates(module, &segments);
         let anchored = matches!(
@@ -217,10 +378,16 @@ impl DeclarationTypeResolver {
             Some("crate" | "self" | "super")
         );
         for candidate in candidates.iter().take(1) {
-            if let Some(canonical) = self.exposed_types.get(candidate) {
+            if namespace != DeclarationNamespace::Function
+                && let Some(canonical) = self.exposed_types.get(candidate)
+            {
                 return Some(canonical.clone());
             }
-            if self.types.contains(candidate) {
+            if match namespace {
+                DeclarationNamespace::Function => self.functions.contains_key(candidate),
+                DeclarationNamespace::Type => self.types.contains(candidate),
+                DeclarationNamespace::Symbol => self.symbols.contains_key(candidate),
+            } {
                 return Some(candidate.clone());
             }
         }
@@ -250,7 +417,8 @@ impl DeclarationTypeResolver {
                     } else {
                         format!("{target}::{suffix}")
                     };
-                    if let Some(path) = self.path(&target, module, visiting) {
+                    if let Some(path) = self.declaration_path(&target, module, visiting, namespace)
+                    {
                         candidates.insert(path);
                     }
                     visiting.remove(&import_key);
@@ -262,7 +430,9 @@ impl DeclarationTypeResolver {
             && let Some(globs) = self.globs.get(&module.join("::"))
         {
             for glob in globs {
-                if let Some(path) = self.path(&format!("{glob}::{name}"), module, visiting) {
+                if let Some(path) =
+                    self.declaration_path(&format!("{glob}::{name}"), module, visiting, namespace)
+                {
                     candidates.insert(path);
                 }
             }
@@ -278,9 +448,15 @@ impl DeclarationTypeResolver {
                 Some("crate" | "self" | "super")
             )
         {
-            return self.path(name, &module[..module.len() - 1], visiting);
+            return self.declaration_path(name, &module[..module.len() - 1], visiting, namespace);
         }
-        None
+        if candidates.is_empty() && namespace == DeclarationNamespace::Type {
+            crate::standard_library::builtin_type_name(name)
+                .or_else(|| crate::standard_library::builtin_trait_name(name))
+                .map(str::to_owned)
+        } else {
+            None
+        }
     }
 
     fn expand(&self, ty: &Type, module: &[String], visiting: &mut HashSet<String>) -> Type {
@@ -295,6 +471,23 @@ impl DeclarationTypeResolver {
         match ty {
             Type::Named { name, arguments } => {
                 let arguments: Vec<Type> = children(arguments, visiting);
+                if self.path(name, module, &mut HashSet::new()).is_none()
+                    && let Some((owner, member)) = name.rsplit_once("::")
+                {
+                    let base = self.expand(&Type::named(owner), module, visiting);
+                    if matches!(&base, Type::Named { name, .. } if self.is_declared_type(name)) {
+                        return self.expand(
+                            &Type::Associated {
+                                base: Box::new(base),
+                                trait_name: None,
+                                name: member.to_owned(),
+                                arguments,
+                            },
+                            module,
+                            visiting,
+                        );
+                    }
+                }
                 let name = self
                     .path(name, module, &mut HashSet::new())
                     .unwrap_or_else(|| name.clone());
@@ -304,10 +497,23 @@ impl DeclarationTypeResolver {
                 {
                     // Resolve the alias body at its declaration before substituting
                     // caller arguments, which already carry their own identities.
-                    let target = self.expand(&alias.target, &alias.module, visiting);
+                    let target = self.qualify_projections_inner(
+                        &alias.target,
+                        &alias.bounds,
+                        &alias.module,
+                        visiting,
+                    );
+                    let target = self.expand(&target, &alias.module, visiting);
                     let substitutions = alias.parameters.iter().cloned().zip(arguments).collect();
+                    let result = self.expand(&target.substitute(&substitutions), &[], visiting);
                     visiting.remove(&name);
-                    return target.substitute(&substitutions);
+                    return result;
+                }
+                if !self.is_declared_type(&name)
+                    && let Some(primitive) = crate::standard_library::builtin_type_name(&name)
+                        .and_then(|name| Type::from_builtin_name(name, &arguments))
+                {
+                    return primitive;
                 }
                 Type::Named { name, arguments }
             }
@@ -339,12 +545,32 @@ impl DeclarationTypeResolver {
                 trait_name,
                 name,
                 arguments,
-            } => Type::Associated {
-                base: child(base, visiting),
-                trait_name: trait_name.clone(),
-                name: name.clone(),
-                arguments: children(arguments, visiting),
-            },
+            } => {
+                let base = self.expand(base, module, visiting);
+                let arguments = children(arguments, visiting);
+                let trait_name = trait_name.as_ref().map(|name| {
+                    self.path(name, module, &mut HashSet::new())
+                        .unwrap_or_else(|| name.clone())
+                });
+                let projection = Type::Associated {
+                    base: Box::new(base.clone()),
+                    trait_name: trait_name.clone(),
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                };
+                let key = format!("projection:{projection}");
+                if visiting.insert(key.clone()) {
+                    let resolved =
+                        self.projection(&base, trait_name.as_deref(), name, &arguments, visiting);
+                    if let Some(resolved) = resolved {
+                        let result = self.expand(&resolved, &[], visiting);
+                        visiting.remove(&key);
+                        return result;
+                    }
+                    visiting.remove(&key);
+                }
+                projection
+            }
             Type::BoundVariable { name, bounds } => Type::BoundVariable {
                 name: name.clone(),
                 bounds: children(bounds, visiting),

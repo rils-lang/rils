@@ -99,7 +99,21 @@ let holder: Holder<i32> = Holder {
 };
 ```
 
-泛型类型采用运行时单态参数信息，但当前不会生成专用机器码。关联函数支持 `Box::<i32>::new(value)` 形式的显式类型参数，也可在 `Box::new(value)` 中由实参推导。默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
+泛型自由函数和模块函数支持从实参、预期返回类型推断类型参数，也支持 `make::<bool>()` 显式指定参数。显式参数按声明顺序对应，冲突和 trait 约束不满足会报错。具体类型绑定在执行函数体之前建立，因此泛型体内可以调用 `T::default()` 或 `<T as Default>::default()`：
+
+```rust
+fn make<T: Default>() -> T { <T as Default>::default() }
+let flag: bool = make();
+let marker = make::<char>();
+let factory = make::<i32>;
+assert!(!flag && marker == '\0' && factory() == 0);
+```
+
+字节码编译器按具体类型生成并缓存函数实例，递归调用复用相同实例；未使用的模板不写入字节码。无法推断具体类型或递归不断产生新类型时，编译器报告带源码位置的错误。实例化复用普通函数、直接调用和现有字节码格式，不生成机器码，也不改变值的存储布局。
+
+关联函数支持 `Box::<i32>::new(value)`，也可在 `Box::new(value)` 中由实参推导。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
+
+捕获局部环境的泛型函数尚未统一接入这套编译期实例化；`Owner::<T>::method::<U>` 的两组显式参数暂不支持。默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
 
 ### Recursive structures and heap indirection
 
@@ -207,7 +221,11 @@ impl Iterator for Counter {
 ```
 
 没有默认值的关联类型必须在 trait impl 中定义。关联类型会参与方法参数和返回类型校验。
-泛型代码可写 `T::Item`；如果某个类型从多个 trait 得到同名关联类型，目前会报告歧义。
+
+跨模块实现 trait 时，检查会跟随导入别名和重导出找到原声明。trait 签名里的类型在 trait 定义模块解析，impl 签名里的类型在 impl 定义模块解析，再比较实际类型身份；两个模块中的同名 struct 不能互相替代。缺失方法、父 trait 或签名不匹配的诊断指向对应 impl 所在文件。通过另一别名再次实现同一 trait 仍属于重复 impl。
+泛型函数、方法和类型别名可写 `T::Item`。解析首先检查 `T` 声明的 bound（包含父 trait），唯一提供 `Item` 的 trait 决定投影归属，然后才替换调用处的具体类型。实际类型实现的其他 trait 不会混入该投影的候选。
+
+例如 `fn read<T: Source>(value: T) -> T::Item` 中的 `Item` 来自 `Source`。若声明为 `T: Source + Other` 且两个 trait 都声明 `Item`，应写 `<T as Source>::Item`。缺少相应 bound 或声明歧义时，即使泛型函数未被调用也会报告诊断。该规则同样适用于函数体局部标注和 `type Output<T: Source> = T::Item`，跨模块导入的 trait 别名保留原声明身份。
 可以使用完全限定投影消除歧义：
 
 ```rust
@@ -232,7 +250,22 @@ Struct 和 enum 可通过 `#[derive(Clone)]` 生成逐字段调用 `Clone` 的�
 struct Point { x: i32, y: i32 }
 ```
 
-这两种派生都支持 struct 和 enum 的 unit、tuple 与 record 变体；泛型 struct 和 enum 可派生 `Clone`，泛型 `Copy` 派生需等待条件 trait impl 支持。
+这两种派生都支持泛型 struct 和 enum 的 unit、tuple 与 record 变体。派生器保留类型参数原有约束，
+并分别增加 `T: Clone` 或 `T: Copy`，生成普通条件 impl；需要更宽松的条件时可手写实现。
+
+```rils
+#[derive(Clone, Copy)]
+struct Holder<T> { value: T }
+
+fn duplicate<T: Copy>(value: T) -> (T, T) { (value, value) }
+let value = Holder { value: 21 };
+let pair = duplicate(value);
+value.value + pair.0.value
+```
+
+`Holder<i32>` 可复制，`Holder<string>` 仍按 move 处理。即使类型参数未出现在字段中，显式声明的
+条件也必须满足；enum 检查全部变体。泛型函数体不能因为某次传入的是整数，就省略重复读取所需的
+`Copy` 约束；可以改用引用、增加 `T: Copy`，或使用 `T: Clone` 与显式 `.clone()`。
 
 非泛型 struct 和 enum 还可使用 `#[derive(Eq, Hash)]` 作为 `HashMap` 的键或 `HashSet` 的元素。
 字段目前支持 `()`、`bool`、整数、`char`、`string` 及由它们组成的 tuple、数组、`Option`、`Result`；
@@ -272,7 +305,44 @@ Trait impl 会验证：
 
 ## Default 与派生
 
-`Default` 是 prelude 中的内建 trait，关联函数签名为 `fn default() -> Self`。基础标量的默认值分别是数值零、`false`、`'\0'`、空字符串和 `()`；tuple 与数组逐元素取默认值，`Option<T>` 默认为 `None`，`Vec<T>`、`HashMap<K, V>` 和 `HashSet<T>` 默认为空集合。引用、函数、`Result<T, E>` 和宿主对象没有隐式默认值。
+`Default` 是 prelude 中的内建 trait，关联函数签名为 `fn default() -> Self`。基础标量的默认值分别是数值零、`false`、`'\0'`、空字符串和 `()`；tuple 与数组逐元素取默认值，`Option<T>` 默认为 `None`。`Vec<T>`、`VecDeque<T>`、`BinaryHeap<T>`、`HashMap<K, V>`、`BTreeMap<K, V>`、`HashSet<T>` 和 `BTreeSet<T>` 默认为空集合，不要求元素或键值类型实现 Default。引用、函数、`Result<T, E>` 和宿主对象没有隐式默认值。
+
+字符串默认值可以直接调用关联函数，也支持类型别名和 trait 导入别名：
+
+```rust
+use core::default::Default as Empty;
+type Text = string;
+
+let direct = string::default();
+let aliased = <Text as Empty>::default();
+assert!(direct.is_empty() && aliased.is_empty());
+```
+
+这些调用执行标准库的字符串 Default 方法，生成独立的空字符串。tuple、数组和派生字段中的字符串也逐项构造，不需要 Clone；字符串仍为非 Copy 值，赋值、传参和返回遵循 move 规则。解释器、VM 与加载后的字节码使用相同语义。
+
+全部整数宽度与 `f32`、`f64` 同样支持关联调用、UFCS 及类型和 trait 别名，且保留具体数值类型。整数默认值是零，浮点默认值是正零；这些值仍为 Copy：
+
+```rust
+type Small = i16;
+let count = Small::default();
+let real = <f32 as Default>::default();
+assert!(count == 0i16);
+assert!(real == 0.0f32 && real.is_sign_positive());
+```
+
+数值 Default 使用标准库类型族的 Rust trait 方法，tuple、数组和派生字段也通过同一入口构造；解释器、VM 与加载后的字节码保持一致。
+
+Option 同样支持关联调用、UFCS 和别名，返回值保留完整元素类型。元素不必实现 Default，
+因此 `Option<fn(i32) -> i32>`、`Option<Result<T, E>>` 或包含自定义非 Default 类型的 Option 也可默认构造：
+
+```rust
+let text: Option<string> = Option::default();
+let number = Option::<i32>::default();
+let callable = <Option<fn(i32) -> i32> as Default>::default();
+assert!(text.is_none() && number.is_none() && callable.is_none());
+```
+
+这些调用和派生字段中的 Option 都执行标准库的同一 Rust Default 方法。
 
 Struct 可以使用 Rust 风格派生：
 
@@ -286,7 +356,46 @@ struct Settings {
 let settings = <Settings as Default>::default();
 ```
 
-派生生成器由 Rust 标准库的 `Default` 定义模块注册，在前端生成普通的 `impl Default`，因此解释器、字节码编译器和 Analyzer 使用同一模型。每个字段类型都必须实现 `Default`，否则诊断会指向对应字段。同一类型不能同时派生并显式实现 `Default`。内部派生模型会为泛型字段记录所需的 `Default` bound；泛型条件 impl 的执行仍受本章末尾所述的当前限制。
+tuple、数组以及派生的字段默认值会递归调用实际类型的 Default 实现；数组为每个元素单独构造默认值，不需要 Copy 或 Clone：
+
+```rust
+struct Seed { value: i32 }
+impl Default for Seed {
+    fn default() -> Self { Seed { value: 41 } }
+}
+
+#[derive(Default)]
+struct State {
+    pair: (Seed, Vec<Seed>),
+    seeds: [Seed; 2],
+    queue: VecDeque<Seed>,
+}
+
+let mut state = <State as Default>::default();
+state.seeds[0].value = 42;
+assert!(state.seeds[1].value == 41);
+assert!(state.pair.0.value == 41 && state.pair.1.is_empty());
+assert!(state.queue.is_empty());
+
+type Seeds = Vec<Seed>;
+let values = Seeds::default();
+assert!(values.is_empty());
+```
+
+类型别名的关联调用会保留目标声明与具体泛型实参，也支持泛型别名和模块限定路径，例如 `type Items<T> = Vec<T>` 后调用 `Items::<Seed>::default()`。导入别名和 UFCS 使用同一声明身份。用户类型即使命名为 Vec、HashMap 等，也必须自行实现 Default，不会自动获得标准库集合的默认值。
+
+派生生成器由 Rust 标准库的 `Default` 定义模块注册，在前端生成普通的 `impl Default`，因此解释器、字节码编译器和 Analyzer 使用同一模型。每个字段类型都必须实现 `Default`，否则诊断会指向对应字段。同一类型不能同时派生并显式实现 `Default`。派生模型为泛型字段记录所需的 `Default` bound，并在具体实例调用时检查。
+
+bool、char 和 unit 的关联 Default 调用同样使用标准库实现，类型别名与 trait 别名保持原类型：
+
+```rils
+let flag = bool::default();
+let marker = char::default();
+let empty = <() as Default>::default();
+assert!(!flag && marker == '\0' && empty == ());
+```
+
+用户泛型函数和 impl 方法体内的 `T::default()` 和 `<T as Default>::default()` 可使用实参、owner、显式类型参数或预期返回类型建立的具体绑定；解释器、VM 与加载后的字节码行为一致。
 
 Trait 方法保留其 trait 身份。同一类型可以实现多个带同名方法的 trait；普通方法调用只有在
 候选唯一时才会自动选择，否则必须使用 UFCS：
@@ -314,7 +423,7 @@ fn combine<T: Left + Right>(value: T) -> i32 {
 }
 ```
 
-Struct、enum、函数、固有 impl 和方法的泛型参数都可以带 bound。无条件的泛型 trait impl 也受支持：
+Struct、enum、函数、固有 impl 和方法的泛型参数都可以带 bound。泛型 trait impl 支持无条件实现与参数约束：
 
 ```rust
 impl<T> Describe for Wrapper<T> {
@@ -324,11 +433,26 @@ impl<T> Describe for Wrapper<T> {
 }
 ```
 
+```rust
+impl<T: Clone> Clone for Wrapper<T> {
+    fn clone(&self) -> Self {
+        Wrapper { value: self.value.clone() }
+    }
+}
+```
+
+只有具体 `T` 满足约束时，`Wrapper<T>` 才实现 `Clone`。约束可递归经过用户类型、tuple、数组和标准库容器，trait 的模块身份及类型实参参与匹配。关联类型解析和字节码动态方法登记也检查条件。查询缓存限于一次求解，循环或过深的约束不会被当成成功。
+
+同一 trait 与名义类型仍只允许一个 impl；目前不按约束区分重叠或互斥的多个实现，也不支持特化。
+条件 `Copy impl` 与所有权分析共用约束查询，要求在声明的假设下全部字段为 Copy、父 trait Clone 成立。
+`impl Copy for Holder<i32>` 这类特化目标仍不支持；应声明 `impl<T: Copy> Copy for Holder<T>`。
+`where` 与用户 blanket impl 也暂不支持。
+
 标准库提供一项通用实现：任何实现 `Iterator` 的类型同时实现 `IntoIterator`，
 `Item` 为其 `Iterator::Item`，`IntoIter` 为该类型自身，`into_iter(self)` 直接返回自身。因此自定义迭代器只需实现
 `Iterator`，即可用于 `for`、调用 `.into_iter()` 或通过
 `<MyIterator as IntoIterator>::into_iter(value)` 调用。再为同一类型显式实现
-`IntoIterator` 会与这项通用实现冲突。当前用户代码仍不能声明新的带条件或 blanket trait impl。
+`IntoIterator` 会与这项通用实现冲突。当前用户代码仍不能声明新的 blanket trait impl。
 显式实现 `IntoIterator` 时需声明 `Item` 和 `IntoIter`；`IntoIter` 必须实现 `Iterator`，
 且 `Item` 必须与 `IntoIter` 的 `Iterator::Item` 一致。
 
@@ -365,7 +489,7 @@ fn invoke<T, F: Fn<(T,), T>>(value: T, callback: F) -> T {
 再次调用已经消费捕获值的回调会在执行时报 move 错误。
 
 当前字节码编译器对带调用 trait bound 的声明返回带源码范围的 `CompileError`，
-直到共享前端能够验证同样的捕获语义。其他泛型 bound 的字节码检查仍在迁移中。
+直到共享前端能够验证同样的捕获语义。普通 trait bound 使用共享声明查询检查。
 普通泛型 trait 实例的 bound 匹配、原生标准库回调桥接仍在迁移中；
 部分带回调的方法继续使用旧执行入口。
 
@@ -412,10 +536,23 @@ impl core::fmt::Display for Point {
 - trait 对象和 `dyn Trait`
 - 关联常量
 - `where` 子句
-- 带条件的 trait impl，例如 `impl<T: Display> Trait for Box<T>`
+- 用户 blanket impl 和特化
 
-带条件的 trait impl 会在共享 frontend 阶段返回明确诊断；AST 解释器和字节码编译器采用相同的
-执行前 gate，不会静默忽略泛型参数上的 trait bound。
+条件 impl 已支持。对具体 receiver，先按泛型实参检查每个实现的 bound，再选择同名方法的签名和
+调用目标；固有方法优先于 trait 方法。只有一个 trait 候选满足条件时使用该实现，多个满足时报告
+歧义，需使用 `<Type as Trait>::method` 明确选择。全部不满足时报告缺失约束。
+类型别名和显式 owner 实参路径采用同样的规则，例如 `Alias::method(&value)` 和
+`Holder::<i32>::method(&value)`。
+
+具体类型的关联投影同样只使用满足约束的实现，例如 `Alias::Item`；多个可用定义不会因为最终
+类型相同而合并。泛型函数、方法和别名中的 `T::Item` 则先按声明的 bound 确定所属 trait；多个 bound
+提供同名项时写为 `<T as Trait>::Item`。父 trait 的方法和关联函数也通过同一继承查询选择；同一声明经过菱形继承的多个路径只算一个候选，不同 trait 即使签名相同也不能静默合并。
+
+例如 `trait Child: Parent {}` 配合 `fn read<T: Child>(value: T)`，可在函数中调用 `value.read()`，也可用 `T::create()` 调用 `Parent` 声明的关联函数。调用身份来自 bound，不会被具体类型上其他 trait 的同名方法改变。共享/可变引用 receiver、父 trait 默认方法和显式实例化的泛型函数值使用相同规则。
+
+trait 默认方法支持跨文件声明、导入别名和重导出。项目模块加载完成后统一补齐未显式实现的方法；方法体中的自由名称和签名中的类型名仍在 trait 定义模块解析，`Self` 和关联类型则代入当前 impl。调用文件的同名函数不会改变默认方法的行为，显式实现始终覆盖默认方法。`impl api::Trait for Type` 可直接使用模块路径；路径前缀表示模块，末段必须是类型或 trait，模块本身不能用作类型。
+
+嵌套关联类型目前可写显式限定形式 `<<T as Outer>::Item as Inner>::Item`，也可以放入类型别名。具体实例化后逐层归约；内层缺少约束或有多个候选时，即使声明未被调用也会诊断。关联项约束推导、未限定链式投影和泛型聚合字段仍有待完善。
 
 ### 数组签名中的 const 长度参数
 

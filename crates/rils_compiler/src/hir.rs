@@ -12,18 +12,21 @@ use crate::{
     types::{FunctionSignature, Type},
 };
 
+mod bound_calls;
 mod construction;
+mod defaults;
 mod expression;
 mod function;
+mod function_ids;
 mod helpers;
-mod imports;
+mod instance_traits;
+mod instances;
 mod ir;
 mod literals;
 mod program;
 mod signatures;
 mod symbols;
 
-use imports::*;
 pub use ir::*;
 use literals::*;
 pub(crate) use program::{lower_project_with_host, lower_with_host};
@@ -139,7 +142,11 @@ fn collect_host_use_aliases(
 }
 
 #[derive(Clone)]
-struct GeneratedFunctions {
+struct GeneratedFunctions<'a> {
+    concrete_types: Rc<RefCell<HashSet<Type>>>,
+    templates: Rc<HashMap<FunctionId, FunctionDeclaration<'a>>>,
+    instances: Rc<RefCell<instances::FunctionInstances>>,
+    instance_depth: Rc<Cell<usize>>,
     next_id: Rc<Cell<FunctionId>>,
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,
 }
@@ -156,6 +163,7 @@ struct FunctionLowerer<'a> {
     def_map: &'a rils_frontend::semantic::DefMap,
     declaration_types: &'a rils_frontend::semantic::DeclarationTypeResolver,
     resolved_definitions: &'a HashMap<rils_frontend::DefId, MethodInfo>,
+    trait_callables: &'a TraitCallables,
     namespace: String,
     self_type: Option<Type>,
     return_type: Option<Type>,
@@ -163,6 +171,8 @@ struct FunctionLowerer<'a> {
     mutable: Vec<bool>,
     in_function: bool,
     capture_count: usize,
-    generated: GeneratedFunctions,
+    generated: GeneratedFunctions<'a>,
+    type_bindings: HashMap<String, Type>,
+    type_bounds: HashMap<String, Vec<Type>>,
     captured: HashSet<LocalId>,
 }

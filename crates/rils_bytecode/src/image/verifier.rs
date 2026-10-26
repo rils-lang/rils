@@ -50,7 +50,15 @@ impl BytecodeModule {
                             )
                         })
                 });
-            let specialized_empty_collection = import.specialized_empty_collection_type().is_some();
+            let specialized_self_factory = import.specialized_self_factory_type().is_some();
+            let declared_self_factory = rils_builtins::native_member_owner(&import.symbol)
+                .and_then(|(owner, member)| {
+                    rils_frontend::standard_library::empty_native_self_factory_symbol(
+                        owner.path,
+                        member.name,
+                    )
+                })
+                .is_some();
             let valid_callback = expected
                 .as_ref()
                 .is_some_and(|erased| import.valid_callback_specialization(erased));
@@ -58,9 +66,10 @@ impl BytecodeModule {
                 .iter()
                 .any(|previous| previous == import)
                 || !self.valid_signature(&import.signature)
+                || (declared_self_factory && !specialized_self_factory)
                 || (rils_builtins::requires_native_callback(&import.symbol) && !valid_callback)
                 || (expected.as_ref() != Some(&import.signature)
-                    && !specialized_empty_collection
+                    && !specialized_self_factory
                     && !valid_callback)
             {
                 return Err(BytecodeError::new(

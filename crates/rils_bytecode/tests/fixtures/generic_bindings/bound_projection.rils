@@ -1,0 +1,23 @@
+trait Left { type Item; fn read(self) -> Self::Item; }
+trait Right { type Item; }
+struct Holder<T> { value: T }
+impl<T> Left for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+impl<T> Right for Holder<T> { type Item = bool; }
+fn read<T: Left>(value: T) -> T::Item {
+    let item: T::Item = value.read();
+    item
+}
+type ItemOf<T: Left> = T::Item;
+fn through_alias<T: Left>(value: T) -> ItemOf<T> { value.read() }
+fn qualified<T: Left + Right>(value: T) -> <T as Left>::Item { value.read() }
+trait Child: Left {}
+impl<T> Child for Holder<T> {}
+fn inherited<T: Child>(value: T::Item) -> T::Item { value }
+
+read(Holder { value: 42 }) == 42 && read(Holder { value: true })
+    && through_alias(Holder { value: 17 }) == 17
+    && qualified(Holder { value: 23 }) == 23
+    && inherited::<Holder<i32>>(31) == 31

@@ -1,0 +1,10 @@
+fn seed() -> i32 { 42 }
+pub struct Payload { value: i32 }
+pub trait Read {
+    fn read(&self) -> i32 { seed() }
+    fn identity(value: Payload) -> Payload { value }
+}
+pub trait Pass {
+    type Item;
+    fn pass(value: Self::Item) -> Self::Item { value }
+}

@@ -305,6 +305,7 @@ fn derive_debug_statement(
     };
     let result_type = Type::Result(Box::new(Type::Unit), Box::new(Type::named("FormatError")));
     let method = ImplMethod {
+        definition_module: None,
         attributes: Vec::new(),
         name: "fmt".into(),
         name_span: *name_span,

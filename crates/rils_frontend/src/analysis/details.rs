@@ -316,7 +316,7 @@ pub(super) fn collect_hash_key_types(statements: &[Stmt]) -> HashSet<String> {
         .collect()
 }
 
-pub(super) fn hash_key_type_supported(ty: &Type, derived: &HashSet<String>) -> bool {
+pub(crate) fn hash_key_type_supported(ty: &Type, derived: &HashSet<String>) -> bool {
     match ty {
         Type::Unit
         | Type::Bool
@@ -324,14 +324,9 @@ pub(super) fn hash_key_type_supported(ty: &Type, derived: &HashSet<String>) -> b
         | Type::IntegerVariable(_)
         | Type::Variable(_)
         | Type::Unknown => true,
-        Type::String => {
-            rils_builtins::native_implements("string", "Eq")
-                && rils_builtins::native_implements("string", "Hash")
-        }
-        Type::Integer(integer) => {
-            rils_builtins::native_implements(integer.name(), "Eq")
-                && rils_builtins::native_implements(integer.name(), "Hash")
-        }
+        Type::String | Type::Integer(_) => ["Eq", "Hash"].iter().all(|trait_name| {
+            crate::standard_library::builtin_implements_with(ty, trait_name, |_, _| false)
+        }),
         Type::Tuple(elements) => elements
             .iter()
             .all(|element| hash_key_type_supported(element, derived)),

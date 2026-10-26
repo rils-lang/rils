@@ -1,0 +1,5 @@
+let value: i64 = i64::default();
+let qualified = <i64 as Default>::default();
+assert!(value == 0i64 && qualified == 0i64);
+assert!(type_of(value) == "i64" && type_of(qualified) == "i64");
+value

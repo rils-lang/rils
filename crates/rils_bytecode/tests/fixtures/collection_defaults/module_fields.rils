@@ -1,0 +1,27 @@
+mod domain {
+    pub struct Seed { value: i32 }
+    impl Default for Seed {
+        fn default() -> Self { Seed { value: 41 } }
+    }
+}
+mod store {
+    use crate::domain::Seed;
+    #[derive(Default)]
+    pub struct State {
+        seed: Seed,
+        nested: (Seed, [VecDeque<Seed>; 2]),
+        values: Vec<Seed>,
+    }
+}
+use domain::Seed as Initial;
+use store::State as Stored;
+
+let direct = <Initial as Default>::default();
+let mut state = <Stored as Default>::default();
+assert!(direct.value == 41 && state.seed.value == 41);
+assert!(state.nested.0.value == 41 && state.values.is_empty());
+state.nested.1[0].push_back(Initial { value: 7 });
+assert!(state.nested.1[1].is_empty());
+let item = state.nested.1[0].pop_front().unwrap();
+assert!(item.value == 7);
+state.seed.value + 1

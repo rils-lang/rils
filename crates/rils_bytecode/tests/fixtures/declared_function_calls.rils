@@ -1,0 +1,43 @@
+mod application {
+    pub fn is_ok() -> i32 { 10i32 }
+    pub fn is_err(left: i32, right: i32) -> i32 { left + right }
+    pub fn clone(value: i32) -> i32 { value + 1i32 }
+
+    pub fn local_calls() -> i32 {
+        is_ok() + is_err(10i32, 10i32) + clone(11i32)
+    }
+}
+
+mod consumer {
+    use crate::application::is_ok;
+    use crate::application::is_err;
+    use crate::application::clone;
+
+    pub fn imported_calls() -> i32 {
+        is_ok() + is_err(10i32, 10i32) + clone(11i32)
+    }
+}
+
+use crate::application::is_ok as status;
+use crate::application::is_err as combine;
+use crate::application::clone as increment;
+use core::clone::clone as copy_value;
+use core::result::is_ok as succeeded;
+
+let aliased = status() + combine(10i32, 10i32) + increment(11i32);
+let copied = copy_value(&aliased);
+let shadowed = {
+    let copy_value = application::clone;
+    copy_value(41i32)
+};
+let success: Result<i32, bool> = Ok(42i32);
+if application::local_calls() == 42i32
+    && consumer::imported_calls() == 42i32
+    && copied == 42i32
+    && shadowed == 42i32
+    && succeeded(success)
+{
+    42i32
+} else {
+    0i32
+}

@@ -1,0 +1,2 @@
+use core::default::Default as Empty;
+pub fn create<T: Empty>() -> T { <T as Empty>::default() }

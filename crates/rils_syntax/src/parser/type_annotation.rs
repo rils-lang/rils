@@ -96,6 +96,8 @@ impl Parser<'_> {
                 };
                 self.type_references.push(TypeReference {
                     name: name.clone(),
+                    path: vec![name.clone()],
+                    is_qualifier: false,
                     span: token.span,
                     definition_span: Some(parameter.span),
                     is_builtin: false,
@@ -212,6 +214,8 @@ impl Parser<'_> {
         let mut reference_index = self.type_references.len();
         self.type_references.push(TypeReference {
             name: name.clone(),
+            path: vec![name.clone()],
+            is_qualifier: false,
             span: name_span,
             definition_span: generic_definition,
             is_builtin,
@@ -232,7 +236,6 @@ impl Parser<'_> {
         };
 
         match name.as_str() {
-            "bool" => Ok(Type::Bool),
             "int" => Err(ParseError {
                 message: "built-in type `int` was removed; use an explicit integer type such as `i32` or `i64`".into(),
                 span: name_span,
@@ -241,14 +244,9 @@ impl Parser<'_> {
                 message: "built-in type `float` was removed; use `f32` or `f64`".into(),
                 span: name_span,
             }),
-            name if crate::types::IntegerType::from_name(name).is_some() => Ok(Type::Integer(
-                crate::types::IntegerType::from_name(name).expect("integer name was checked"),
-            )),
-            name if crate::types::FloatType::from_name(name).is_some() => Ok(Type::Float(
-                crate::types::FloatType::from_name(name).expect("float name was checked"),
-            )),
-            "char" => Ok(Type::Char),
-            "string" => Ok(Type::String),
+            name if Type::from_primitive_name(name).is_some() => {
+                Ok(Type::from_primitive_name(name).expect("primitive name was checked"))
+            }
             "function" => Ok(Type::opaque_function()),
             "Option" => {
                 self.expect(&TokenKind::Less, "expected `<` after `Option`")?;
@@ -258,7 +256,7 @@ impl Parser<'_> {
                     "expected `>` after Option element type",
                 )?;
                 self.type_references[reference_index].arguments = vec![inner.clone()];
-                Ok(Type::Option(Box::new(inner)))
+                Ok(Type::from_builtin_name("Option", &[inner]).expect("parsed Option argument"))
             }
             "Result" => {
                 self.expect(&TokenKind::Less, "expected `<` after `Result`")?;
@@ -267,11 +265,11 @@ impl Parser<'_> {
                 let error = self.type_annotation()?;
                 self.expect(&TokenKind::Greater, "expected `>` after Result types")?;
                 self.type_references[reference_index].arguments = vec![ok.clone(), error.clone()];
-                Ok(Type::Result(Box::new(ok), Box::new(error)))
+                Ok(Type::from_builtin_name("Result", &[ok, error]).expect("parsed Result arguments"))
             }
             _ => {
-                if generic_definition.is_some() {
-                    let base = Type::Variable(name);
+                if generic_definition.is_some() || (name == "Self" && self.check(&TokenKind::ColonColon)) {
+                    let base = if name == "Self" { Type::named(name) } else { Type::Variable(name) };
                     if self.take(&TokenKind::ColonColon).is_some() {
                         let (associated, _) =
                             self.expect_identifier("expected associated type after `::`")?;
@@ -287,6 +285,7 @@ impl Parser<'_> {
                 }
                 let mut path = vec![name];
                 while self.take(&TokenKind::ColonColon).is_some() {
+                    self.type_references[reference_index].is_qualifier = true;
                     let (segment, span) =
                         self.expect_path_segment("expected type name after `::`")?;
                     let builtin_path = matches!(
@@ -295,6 +294,8 @@ impl Parser<'_> {
                     );
                     self.type_references.push(TypeReference {
                         name: segment.clone(),
+                        path: path.iter().cloned().chain([segment.clone()]).collect(),
+                        is_qualifier: false,
                         span,
                         definition_span: None,
                         is_builtin: builtin_path,

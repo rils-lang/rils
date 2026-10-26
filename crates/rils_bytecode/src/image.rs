@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod compiler;
+mod copy_targets;
 mod core_imports;
 mod error;
 mod format;

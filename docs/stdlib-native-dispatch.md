@@ -1,80 +1,108 @@
-# 标准库原生调用迁移
+# 标准库原生调用与值存储
 
-## 目标
+本文说明当前声明、调用与存储的边界。接口细节见[标准库文档](../crates/rils_stdlib/README.md)和[声明宏文档](../crates/rils_stdlib_macros/README.md)，未完成工作以根目录 [TODO](../TODO.md) 为准。
 
-`#[decl_rils(...)]` 内的导出声明是标准库 API 及其 Rust 实现的来源。原生方法由规范符号路径定位，解释器和 VM 共用执行入口。
+## 当前迁移状态
 
-## 调用身份与执行
+旧的逐类型 `Value` 大枚举已经删除。当前 `Value` 保留为三类物理存储的统一载体：
 
-编译期用已解析的声明身份表示调用目标，保留所属模块、类型或 trait、方法和签名。这个身份与源码中采用的简写、`use` 别名无关。生成器同时从导出声明生成类型检查元信息和运行时桥接函数；桥接函数负责检查实参、按 receiver 模式读取或移动值、转换代理类型、调用 Rust 方法体，再转换返回值和错误。解释器与 VM 使用同一组桥接函数。
+| 分支 | 职责 |
+| --- | --- |
+| `Native` | 带操作描述符的具体 Rust 负载，由 `NativeType` / `NativeObject` 管理。 |
+| `Dynamic` | 按具体 Rils 类型组合的负载及执行句柄，由 `DynamicLayout` / `DynamicType` / `DynamicObject` 管理。 |
+| `HostObject` | 保留宿主类型声明与对象身份的不透明宿主负载。 |
 
-## 原生值存储
+标量、Option/Result、tuple、数组、用户 struct/enum 和内建集合不再各占一个 `Value` 分支。引用与迭代器使用注册的原生句柄；函数、闭包、绑定方法和构造器使用统一的 Dynamic callable，由具体 `CallTarget` 提供签名、捕获值访问和调用身份。类型、trait、别名和模块声明通过 `Declaration` / `Binding` 与值槽位分离，不能作为普通数据放进 `StorageSlot`。
 
-运行时数据的目标存储边界是 Native（已注册的具体 Rust 布局）、Dynamic（由具体 Rils 类型递归组合的布局）和 Host（宿主提供的不透明对象）。引用、调用目标、模块和类型声明属于执行控制对象，不作为第四种数据负载。执行层已为组合存储中的引用与函数值登记原生叶子布局，bytes 保存词法租约或调用目标句柄，消费时恢复同一执行身份；独立函数值的完整描述仍待统一。当前 `RilsValue` 已是不透明的宿主结果句柄，内部旧 `Value` 枚举与兼容入口仍在逐步收缩。执行层的 `StoredDataRef` 已将三种数据负载与其他执行值区分，`TypedStorageContext` 使用执行处可见的 struct/enum/HostType 声明，在类型化局部绑定、记录字段、tuple enum 字段及可从实参推断具体类型的函数参数处统一解析布局并移动所有权。缺少原生布局的合法运行时值暂保留旧表示；布局已解析但负载不匹配时返回错误。`NativeOwnedContext` 将宿主声明与 Copy 策略自动传入参数、返回、表达式、字段、空集合及 Box/Rc/Cell/RefCell 构造；VM 在启动时合并模块与宿主声明，嵌套回调和格式化调用沿用上下文。Host enum 从共享契约生成完整变体，包括 raw flags 分支。非 Copy 宿主叶子的兼容借用读取保留同一对象句柄，不将它变成 Copy；基类字段保存派生宿主对象的实际身份。
+Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declaration::BuiltinType` 直接持有共享 `Type`。例如 `Declaration::BuiltinType(BuiltinType::Integer(kind))` 改为 `Declaration::BuiltinType(Type::Integer(kind))`，浮点和字符串对应 `Type::Float(kind)` 与 `Type::String`；构造和模式匹配均按此迁移。类型声明仍与运行时值分离，此调整不改变 C ABI 或字节码格式。
 
-类型化 `Option<Item>`、`Result<Item, E>` 和用户 enum 分支现可在解释器与 VM 中按声明组合原生布局。消费式 `unwrap` 从负载移出子值，借用读取可使用 `RilsValue::with_native_view` 沿字段路径访问，不必先还原为拥有型 `Value`。字节码编译器将参数声明降为函数入口处的类型化局部初始化；转换上下文可从实参推断 `Option<T>`、`Result<T, E>` 中的具体 `T`，沿用现有字节码指令和 v8 磁盘格式。无法从实参推断类型的泛型实例、函数直接返回值、通用引用及方法适配器仍可能使用旧转换桥，因此不能据此删除旧枚举。
+这完成了旧表示的迁移，不代表标准库外部已没有专用实现，也不代表序列已采用紧凑的连续元素布局。当前序列的 `SequenceStorage.items` 仍是 `Vec<DynamicValue>`；后续布局重构沿用已有访问协议。
 
-原生 Option/Result 的消费入口直接取出活动负载，嵌套 sum 解码继续返回原生对象，声明元数据随描述符保留；不再注册把整个 sum 还原为旧 Value 包装的消费操作。拥有型模式使用原路径探测匹配，成功后才移动负载；活动负载的源对象随后处于已移动状态，读、重复 move 和重新嵌入容器均报错，析构只由新所有者执行。`?` 在目标函数的声明上下文中构造 Err，只对错误传播调整未激活的成功分支类型；普通赋值仍校验完整泛型类型。标签查询由过程宏生成桥接，直接读取标签后调用标准库方法，不读取或 Clone 子值。语言 sum 构造已直接使用完整类型与原生布局；旧兼容变体及剩余适配器仍待后续删除。
+## 声明与注册的唯一来源
 
-组合布局的格式化会沿借用视图递归读取记录字段和 enum 分支，非 Clone 的用户值也能保持原有 Display/Debug 输出。enum 分支名属于布局描述与兼容性检查的一部分，避免同类型但标签顺序不同的负载互认。
+标准库 API 和 Rust 方法体位于 `rils_stdlib/src/stdlib` 的 `#[decl_rils(...)]` 模块。类型、trait、自由函数、固有方法和 trait impl 使用各自的显式导出标记；未导出的 Rust 辅助代码不进入语言目录。同一份定义产生：
 
-`rils_native` 现提供布局工厂与元素借用读取的注册协议，注册表只保存函数指针。`rils_stdlib` 在 Vec 与 string 的定义文件旁提供相应注册项，`rils_stdlib_macros::native_registry!` 扫描这些定义文件并生成汇集表；`rils_execution` 从该表解析 Vec 布局并判断元素读取能力。其他标准库类型的布局与运行时转换仍有执行层过渡实现，后续按同一协议迁移。注册项内容仍需在定义处显式声明，自动汇集不推断类型的借用语义。
+- Rils 声明源码与 `rils_builtins` 目录，供名称解析、类型检查、Analyzer 和运行时查询。
+- 原生调用桥接，按声明签名适配 receiver、参数、返回值和回调，并执行原 Rust 方法体。
+- 布局、元素访问、比较、键和格式化注册，供通用存储与操作入口查询。
 
-类型化空 `Vec<string>` 现与 Copy 元素 Vec 共用原生序列和索引租约。字符串元素在 `&` / `&mut` 引用、借用迭代和 `contains()` 读取时会经现有 `Value` 边界克隆文本，替换元素则按索引写回原序列；结构性修改先检查活动租约。直接按索引移出非 Copy 字符串继续报错。这仍是过渡适配，后续通用非 Copy 引用需要让调用入口在短暂借用下直接访问负载。
+`rils_stdlib::stdlib_definitions!` 导出共享声明集合；`native_metadata_registry` 与 `native_call_registry` 分别消费它，生成内建元数据与执行入口，不在消费 crate 中另列标准库类型和方法。`rils_builtins::native_definitions::DECLARATIONS` 是聚合声明入口；数值家族的展开来自原有家族声明。`BUILTINS` 使用统一静态表保存声明身份。
 
-动态原生序列的负载现在把元素与引用账本一起保存。Rils 元素引用仅持有容器句柄、索引和自动释放的租约；读写时才短暂借用负载，因此多个指向同一元素的 Rils `&mut` 不会形成重叠的 Rust `&mut`。租约存活时禁止会改变索引或销毁元素的结构性操作；借用迭代器的租约还禁止元素写入。具体元素布局为 Copy 或 `string` 的类型化空 `Vec<T>` 已使用这套负载，解释器和 VM 的索引、方法、借用与拥有型迭代均接入该引用机制；其他非 Copy 元素及无具体类型见证的构造仍使用旧表示。
+结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器也支持已标记 trait impl，数值族返回 Self 的静态 trait 方法已接通同一 constructor 协议（参数可为 Self 或 Copy 标量）；enum 的无参 Self trait 工厂也复用此入口，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
 
-独立的 `rils_value` crate 提供 `NativeType<V>` 与 `NativeObject<V>`，只依赖共享类型模型，不依赖解释器或 VM。执行层的 `Value::Native` 接入这组泛型存储。登记为 Copy 且尺寸不超过 32 字节、对齐不超过 16 字节的 Rust 值直接存入对象；其他值使用共享堆存储。布局擦除、按已登记 Copy 保证复制以及析构集中在 `storage.rs`，其余代码只通过带 `TypeId` 检查的类型化入口访问值。
+`rils_native` 提供注册协议，`rils_stdlib::native::registry()` 汇集定义旁的注册。数值、字符串及 Option/Result/Vec 的格式化策略已由这条路径提供；独立 Native 负载与 Dynamic 借用视图共享策略和 `FormatSpec`。显式自定义 Native 操作保留其注册身份，不能仅因底层 Rust 类型相同而被标准库策略覆盖。
 
-类型通过 `register_method` 自行注册任意操作；`NativeCallContext` 提供 receiver、参数和同类型对象构造入口，存储 crate 不限定 Clone、Equal、Display、Next 等方法。当前执行层用少量适配器把已注册操作接到 `Value` 的克隆、比较、显示和迭代接口，`Range<T>` 逐项注册所需操作。后续应从标准库导出声明生成这批注册，而不是继续手写描述表。内联 Copy handle 采用值语义；需要修改它的 `&mut self` 方法必须由 place 层写回。共享存储的可变访问使用短暂的动态借用，重入时返回错误，避免把多条 Rils `&mut` 引用同时转成 Rust `&mut T`。存储槽继续决定何时允许 move，词法引用仍指向 Rils place。
+集合算法、键策略及具体方法的行为在 stdlib 内定义；执行层负责声明上下文、类型见证、所有权转换、受控访问和脚本回调。不能仅凭运行时存在某项注册，就推断语言类型已实现对应 trait。
 
-`Range<T>` 已通过此路径保存为 `rils_stdlib::Range<T>`，范围字面量和 `next()` 在解释器与 VM 中使用相同的原生迭代器实现。运行时类型名保留泛型参数，例如 `Range<i32>`。整数边界到 Rust 类型的转换仍在范围构造适配器内；`Range` 的方法身份仍由标准库导出声明提供。字节码只编码构造指令和类型，不保存原生负载的指针或 Rust 布局。
+## 调用身份与类型见证
 
-当前实际接入范围是 `Range<T>`、全部标准库整数宽度、`f32`、`f64`、`char`、`string`，以及子类型可由标准库布局递归解析的 `Option<T>`。所有整数宽度的字面量、默认值、算术结果及字节码常量使用内联的 `Number<T>` 负载；整数方法的原生描述符由标准库导出声明生成，注册函数通过 `NativeCallContext` 类型化读取 receiver、检查实参并直接调用 Rust 方法。`i8`、`i32` 运算直接读取原生负载；其他整数宽度的旧数值指令仍经 `numeric::scalars` 的过渡转换执行，结果重新封装为原生负载。集合长度、索引和计数入口通过 `Value::as_usize()` 读取原生值。Rust 宿主通过 `Value::from_i16()` / `Value::as_i16()` 等对应宽度的方法构造和读取整数；旧数值变体仍可作为输入。C ABI 保持既有整数标签。`Option<T>` 的子布局现在复用通用布局解析与所有权编解码，支持布尔、字符、数值、字符串及可解析的嵌套标准库容器；共享前端把函数实参、赋值、字段和嵌套表达式的预期类型传给 `None`，解释器与 VM 据此使用相同布局。用户定义 `T` 已可在类型化局部绑定、记录字段、tuple enum 字段和具体类型函数参数中使用可见声明解析布局；嵌套引用报告与其他执行路径仍需继续迁移。
+调用目标保留规范符号、所属声明、trait 身份和签名，不依赖源码短名称或导入别名。固有方法优先；trait 同名候选需要保留各自身份，歧义由前端诊断或通过 UFCS 消除。关联类型从实际 impl 声明投影，不能根据 `next` 等方法名猜测 Iterator 能力。
 
-带具体标准库元素布局的 `VecDeque<T>` 和 `BinaryHeap<T>` 在类型化局部绑定中现使用声明生成的动态序列布局。解释器与 VM 都在初始化时取得具体 `T`；VM 的 `InitLocal` 指令携带可选的声明类型，但不在 VM 内重新执行通用类型检查。序列元素以各自布局的原生负载保存，嵌套容器可以按所有权移入。`VecDeque` 的入队、出队、长度查询与清空，以及 `BinaryHeap` 的插入、弹出、堆顶克隆、长度查询与清空现直接访问动态负载。`BinaryHeap` 的比较通过具体元素布局提取有序键；Copy 和字符串元素的端点克隆也直接读取负载，其他端点克隆与整个容器克隆仍使用消耗式转换桥。当前动态序列以 `Vec<DynamicValue>` 保存元素，`VecDeque` 的前端插入与弹出还不是常数时间。无类型见证或元素布局无法解析时仍使用旧 `Value` 容器，类型化局部绑定已把可见用户定义声明传入布局解析器，其他序列构造入口仍需接入同一上下文。
+解释器和 VM 共用 `rils_execution::runtime_builtins` 的符号入口。Rust 调用方按生成声明选择借用、拥有型、构造或回调入口；`requires_owned_native_call` 提供这一分类。拥有型调用接收 `NativeOwnedContext`，携带可见 struct/enum/host 声明。需要具体泛型结果的构造和回调还接收完整的预期返回类型，包括不执行回调的空分支。
 
-`f32`、`f64` 的字面量、默认值、运算与标准库方法结果使用内联的 `Number<T>` 原生负载；旧 `Value::F32` / `Value::F64` 仍可作为 Rust 宿主输入。宿主应通过 `Value::from_f32()` / `Value::from_f64()` 构造，通过 `as_f32()` / `as_f64()` 读取运行结果。浮点 C ABI 标签及字节码编码保持不变。
+`TypedStorageContext` 与 `NativeRecordCodec` 按具体类型解析布局并移动负载。缺少类型见证、布局不兼容或声明身份冲突应明确报错，不回退到旧容器、Unknown 子值或隐式深拷贝。Option/Result 方法及回调从签名生成桥接；边界可以临时使用 Rust `Option<Value>` / `Result<Value, Value>` 调用原方法，语言值的存储仍使用原生组合布局。
 
-`DynamicLayout` 已为上述泛型方向提供可组合的布局：`Option<T>` 按子类型的尺寸和对齐计算负载位置，并通过子类型的析构操作处理嵌套值；`None` 只保存标记字节。`DynamicObject<V>` 让 Copy 布局使用内联句柄，其他布局使用共享存储；`DynamicType<V>` 可按任意名称注册操作，并在调用时校验 receiver 的布局身份。整数族、浮点数、`string` 与 `Option<T>` 的布局工厂已由 `decl_rils_layout` 从标准库声明生成；整数和字符串方法返回的 `Option<T>` 已沿用动态构造入口。`Option<T>` 的可执行方法注册仍需扩展过程宏，目前由过渡适配器读取其原生负载。
+`Iterator` 默认方法执行 trait 定义生成的源码；返回的具体迭代器类型及关联类型来自声明。用户函数保留定义时的语义表达式身份、类型检查结果与泛型绑定，跨调用不能借用另一函数的类型表。
 
-动态布局现可组合用户结构体字段：声明顺序决定字段索引，布局计算字段对齐和偏移，布局描述保存名称到索引的映射。字段活跃标记位于值的存储中，嵌入其他结构或 `Option<T>` 后仍能正确处理单字段 move、回填与析构。执行层的 `RecordLayoutResolver` 从现有 `StructType` 声明与具体泛型实参递归解析布局并缓存描述符；没有已注册原生布局的字段明确报错。已解析的本模块用户结构体字段在字节码中保存类型与字段索引，并通过 verifier 校验；解释器按字段声明缓存名称到索引的映射。两端的用户实例直接使用原生 bytes，字段 place 与词法引用沿检查过的布局路径读取、移动和写回。旧 `Value::Struct` / `Value::Enum`、`StructInstance` / `EnumInstance` / `EnumPayload` / `StructFields` 及 `compose_nominal` 已删除；Rust 构造入口使用 `TypedStorageContext::construct_record/construct_tuple_variant/construct_unit_variant`，读取使用 `RilsValue` 或 `NativeInstancePlace`。`NativeRecordCodec` 移入已有原生值时保留布局所涉及的声明身份，拒绝同名但身份冲突的声明，解码后继续保留具体泛型与显式 Copy 策略。磁盘字节码不直接写入平台相关的字节偏移。
+Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 Default 通过声明调用真实 Rust impl，由 `SequenceNew` 创建空存储。无参、返回 Self 的签名生成构造入口，预期类型提供完整泛型实参；类型别名的关联调用按原声明解析。tuple/数组递归调用元素类型的实际 Default，数组逐项构造，不隐式 Clone。用户同名集合必须具有自己的 Default 实现，缺少实现时不能转入标准库构造。
 
-语言的 `Some`、`None`、Option 默认值及拥有型 `or/xor`、`Result::ok/err` 使用 `TypedStorageContext::construct_option`，提供完整类型、可见声明和拥有型子值；无布局或未解析类型明确报错。调用帧先替换泛型绑定，嵌套 sum 构造表达式也保留完整预期类型；标准库路径在构造器中统一规范化。唯一持有的原生 `string` 通过 `NativeObject::into_rust` 移出后进入动态子布局，避免文本克隆。低层 `dynamic_option::construct` 的 Unsupported 结果仍供尚未迁移的适配器使用；它不再是语言 Some/None 的回退路径。部分借用读取桥仍产生快照，后续应改为针对布局的借用访问。
+字符串 Default 同样通过声明调用真实 Rust 方法体，删除了 `DefaultPlan::String` 和后端的空字符串构造分支。`string::default()`、UFCS、类型别名与 trait 导入别名返回规范的 `Type::String`；嵌套 tuple、数组和派生字段复用同一调用，每项独立构造，保留非 Copy 所有权。原生导入验证要求无参数及规范结果类型，拒绝 `Unknown`、错误泛型参数、伪造 `foreign::string` 和同名 `Type::Named`；源码别名在生成导入前展开。
 
-`Ok` / `Err` 使用 `TypedStorageContext::construct_result`，提供完整 `Result<T, E>` 和拥有型负载。两侧布局都必须可解析，缺少类型或布局不再回退为 `Value::Result`。前端保留限定路径和导入别名的构造器身份，并从分支、返回声明和 `?` 上下文补齐类型；VM 保存推断出的函数返回类型。构造器先规范化标准库路径，再检查具体类型并分配布局；字节码操作码 32/33 携带完整类型，旧实验性 v8 产物需重新编译。
+12 种整数与 f32/f64 的 Default 来自标准库的真实 Rust trait 模板。每个具体 owner 生成独立的原生符号；现有 constructor 入口读取预期类型、校验声明身份并调用对应实例，通过 NativeOutput 返回原生零值，浮点保留正零。调用桥按返回 Self 的静态方法签名选择，不按 `default` 方法名分派；参数支持 Self 及整数、浮点、bool、char，其他签名显式报错。缺失、Unknown、错误宽度和同名 nominal 类型均不能作为结果见证。原有数值 intrinsic 方法和常量入口继续保留。
 
-共享签名解析优先读取对应 trait impl 的导出签名；`IntoIterator::into_iter` 等调用保留实现声明的具体关联类型，用户泛型实现按实参替换类型参数。引用字段调用标准库方法时，根据声明的 receiver 模式借用原字段，避免先读取副本再绑定方法。
+Option 的真实 Rust Default 也从标记的 enum trait impl 导出，复用 typed constructor 和 sum 转换，返回保留完整元素类型的 None，不要求元素实现 Default。工厂按无参、返回 Self 的签名选择，并通过 Rust UFCS 调用；带语言 trait 约束的工厂暂时拒绝。enum 的 receiver trait 方法仍保留能力元数据，语言 Clone 不会因此被替换为内部 Value 句柄复制。
 
-解释器的标准库 Iterator 默认方法从声明解析参数、返回及关联类型，并缓存带共享前端类型检查结果的函数，继续执行 trait 定义中的方法体。函数值保留其自身的类型表和克隆 AST 的表达式身份，调用结束后恢复调用方表；跨次 `Engine::eval_value` 调用也使用函数定义时的类型信息。Rust 直接构造 `UserFunction` 时，`semantic_expression_ids` 应与 `typeck_results: Option<Rc<TypeckResults>>` 来自同一次分析；无需表达式类型表的函数可填写 `None`。
+bool、char 和 unit 通过 `#[rils_primitive(语言类型, Rust包装路径)]` 声明映射。宏生成规范 Primitive 身份、trait 成员、拥有值转换和结果类型校验，调用真实 Rust 方法体后解包为现有原生负载；不改变值的存储布局。桥接支持返回 Self 的非泛型关联函数，参数支持 Self 或 Copy primitive，暂不支持 receiver 和借用参数。错误签名在宏展开时拒绝；原生调用和字节码验证拒绝错误或同名 nominal 类型见证。
 
-包含 Rils 值的原生容器通过 `NativeChildren` 向 place 层报告嵌套引用、活动引用和部分 move；负载正在被可变访问时，这些检查保守地视为存在风险。继续迁移容器前，需要从标准库声明生成类型描述及操作绑定，并为每个容器实现该报告接口。动态 Rils 类型无法直接实例化任意 `Vec<T>` 的 Rust 单态化版本，仍需独立的运行时布局与元素操作表。
+`DefaultPlan` 已移除所有具体类型分支，只保留 tuple/数组递归和 trait 调用。用户泛型函数体内 `<T as Default>::default()` 的具体类型绑定、无参函数的上下文绑定及用户条件 impl 的检查与执行仍未完成，不能以这些构造已走声明桥接推断所有 Default 逻辑均已迁出。
 
-磁盘字节码中的原生导入项保存规范符号路径与签名，调用指令只引用导入项索引。加载时验证索引、签名及可用实现；当前 VM 执行时按导入项路径调用生成桥接，后续将其链接为进程内调用槽位，避免每次按字符串查找。进程内槽位与 Rust 函数指针均不写入磁盘。脚本函数仍保留直接调用指令；作为值传递的原生函数尚待迁移。
+格式化策略通过标准库的 `FormatRegistration` 注册。数值、字符串、Option/Result/Vec 以及 unit、tuple、数组、用户 struct/enum 的原生结构排版均由标准库定义；执行层保留借用访问、自定义 native 方法优先级和子值调用。解释器与 VM 的派生 Debug 共用 `FormatterBuffer` 的结构排版方法，字段回调仍由各后端调用脚本 Debug 实现。派生代码生成和 Formatter 的上下文调用入口尚未全部收拢。
 
-真正属于语言执行语义的操作继续使用专门的 MIR/VM 操作，例如所有权、词法引用、控制流和基础数值运算。数值类型上的普通关联函数与方法则应逐步转为原生调用。宿主导入及其 ABI 身份独立于标准库原生符号。
+## 泛型存储与方法体
 
-具备具体类型的 `Result<T, E>` 在两个分支的布局均可读取时，类型化绑定会使用 `DynamicLayout::variant` 保存带标签负载。基础标量、`string` 及 Copy 的嵌套布局已接入；解释器和 VM 的方法、模式匹配、`?` 与格式化入口可读取新旧表示。Rust 宿主通过 `Value::as_result()` 读取。非 Copy 复合分支、用户定义子类型及局部引用也由同一声明上下文组合布局；用户 Copy 能力仍须显式实现。
+Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界转换，存储协议让同一份标准库方法体操作 Rust 后端或 Rils 后端。
 
-## 当前调用链与后续工作
+| 声明机制 | 当前使用者 | 方法体与执行边界 |
+| --- | --- | --- |
+| 普通组合布局 | Option/Result、tuple、数组、用户 struct/enum | 布局记录字段、分支和具体子类型；构造、投影及消费转换按布局进行。 |
+| `rils_storage(sequence(...), Wrapper)` | Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet、BTreeSet | 隐藏 Rust 存储参数；方法体通过 stdlib 存储能力操作受控视图或拥有型游标。 |
+| `rils_native(opaque, RustTypePath)` | Box、Rc、Weak | 以 `DynamicValue` 实例化语言参数，调用原 Rust 包装方法；外层布局不提前解析间接子值。 |
+| `rils_storage(slot(T), Wrapper)` | Cell、RefCell | 使用 `DynamicSlot` 保存单个拥有型值，借用通过通用 `DynamicProjection` 返回。 |
 
-宿主 enum 的声明保留完整 Manifest 契约身份，包括整数宽度、discriminant、flags 和变体名称。
-同一契约重新构造的值可绑定到当前执行声明；方法和 trait 表保持执行上下文的所有权。
-VM 校验字节码里的宿主 enum 形状后链接已安装契约。不同契约，以及同名但身份不同的脚本声明，不能混用。
-直接构造 `EnumType` 的 Rust 代码需要填写 `host_definition`：脚本声明用 `None`，宿主 enum 使用共享声明工厂。
+集合构造、查询、修改与现有迭代方法均执行 stdlib 方法体。Map 的 `sequence((K, V))` 等条目声明生成 `EntrySchema`，布局、输入转换和借用字段投影共同使用它；K/V 即使实例化为同一类型，也保留不同参数身份。`#[rils_param([T; N])]` 保留语言固定数组签名，Rust 后端通过关联输入类型接收拥有型数组游标。
 
-标准库导出声明生成规范符号路径、类型检查元信息和原生桥接入口。前端解析数值方法及导出方法后，HIR/MIR 生成符号原生导入；解释器和 VM 从同一份声明定位执行入口。Prelude 中的转发函数使用 `#[native_method(core::...)]` 声明目标。
+`IndexedView` 与 `OwnedElements` 分别承担受控读取和消费式取值。拥有型迭代按需移出元素并保留剩余元素的析构责任，不要求元素 Copy 或 Clone。借用迭代器保留来源、投影和结构修改保护。这不表示所有集合都已提供 `iter_mut` 等接口，实际可用成员以导出声明为准。
 
-旧 `BuiltinId`、ID 表、`#[rils_legacy_id]`、`CallRuntime` 和 `CallIntrinsic` 均已移除。包含旧数字调用的实验性 v8 字节码必须从源码重新编译。复杂的泛型值、借用与回调仍有执行层适配器，后续应从导出声明继续生成这些转换，并在加载时把原生导入链接为进程内调用槽位。
+Cell/RefCell 通过 `SlotNew`、`SlotReplace`、`SlotCopy` 和 `SlotBorrow` 执行原方法体；生成器按签名选择适配，不按 Cell 方法名实现行为。`Cell::get` 按实际布局检查 Copy。RefCell 投影保留原存储和来源，支持 Rils 允许的同一 place 多个可变引用；活跃投影会阻止销毁或替换其来源值。当前 `get` 的 Copy 限制仍在执行阶段检查，完整的导出 `where` 约束检查属于后续工作。
 
-迁移期间每一步都需要验证解释器与 VM 的执行结果一致，并覆盖字节码读写、无效符号和签名不匹配的失败路径。
+## 所有权、引用与元数据
 
-`string` 的字面量、标准库返回值和宿主边界使用 `rils_stdlib::String` 的原生负载；Rust 宿主通过 `Value::from_string` 构造、`Value::as_string` 读取。旧 `Value::String` 变体已移除。过程宏从字符串的导出声明生成类型描述和原生方法操作表；原生 receiver 直接借用包装对象调用 Rust 方法，传入拥有型字符串参数时才需要复制文本。
+非 Copy 值默认 move；显式 Clone 才能复制非 Copy 负载。内联 Copy 句柄采用值语义，修改必须写回原 place。字段及分支的初始化状态参与部分 move、恢复和析构，未初始化或已移出的负载不能再次读取、移动或销毁。
 
-## 函数值与回调的后续设计
+Rils 的 `&T` / `&mut T` 是词法局部引用。投影保存所有者、布局路径及租约，只在操作期间短暂取得 Rust 访问权；不能把多个 Rils 可变引用同时转成长期存活的 Rust `&mut T`。集合结构变化、字段替换与来源 move 必须尊重存活的投影和迭代租约；同一 place 的多个可变引用不等于 Rust 式唯一借用限制。
 
-Rils 已有精确的 `fn(A, B) -> R` 类型和携带捕获环境的函数值。标准库已导出 `FnOnce`、`FnMut` 和 `Fn`，都以 `<Args, Output>` 表示签名，参数打包为 tuple。解释器同时检查精确签名和捕获行为；保守分类不会把可能消费捕获值的闭包视为可重复调用。字节码编译器当前明确拒绝这组三种 bound，直到共享前端能够验证它们；未知签名的兼容类型 `function` 不能无条件获得精确的调用 trait 实现。
+`NativeRecordCodec` 随拥有型转换和容器移动保留自定义 Native 描述符及名义声明，子值取出后仍能调用原方法；同名但身份不兼容的注册不能混用。共享可变存储成功接收新负载时，必须在释放旧值前发布新增元数据，让旧值的 Drop 回调也能观察一致状态；失败的替换不能发布候选注册。Cell 的延迟输出和原生引用写回遵守这一顺序，unit 等独立结果使用自己的转换上下文。
 
-Option/Result 的 `map`、`map_err`、`and_then`、`or_else` 及 Option 的 `filter` 已从导出签名生成回调原生符号。其 `#[export_rils]` 方法直接使用带 `FnOnce` 约束、返回普通值的 Rust 实现；声明生成器把回调约束转成 Rils 精确 `fn(...) -> ...` 类型，并生成隐藏的可失败实现，在直接回调调用点传播错误。桥接器把函数值交给解释器或 VM 的调用入口；`filter` 的谓词接收指向当前值的词法共享引用。回调可读取捕获环境，错误以带类型的结果保留原始源码位置；VM 的嵌套调用沿用调用深度和步数预算。带 `Fn`/`FnMut`/`FnOnce` 泛型回调约束的 `#[rils_fn]` 自由函数也从唯一的 Rust 实现推导声明和可失败桥接；多个回调、任意参数位置与任意回调参数个数共用这一入口，泛型值以运行时 `Value` 传递，标量与 unit 使用显式转换。当前只改写直接回调调用；`return`、嵌套闭包和表达式宏会被明确拒绝。Rils 侧仍以精确 `fn` 类型表示导出参数，字节码编译器尚不能验证 `Fn*` 泛型 bound；引用、容器和其他复杂 Rust 类型的通用转换也尚未覆盖。
+Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借用观察，`get_cloned` 显式克隆，`into_owned` 消费结果。底层 `Value` 可以从三类存储对象 `From` 构造，不再依赖逐标量的旧构造和读取方法。按布局访问不承诺任意 Rils 组合类型都能直接借用成同名 Rust 类型。
 
-Vec 的部分方法已使用可写 receiver 代理：桥接器把运行时元素槽位临时移入 `rils_stdlib::Vec<FieldSlot>`，调用导出的 Rust 方法后由代理的析构逻辑归还槽位。整个过程不逐元素复制，保留元素引用计数和类型标注；结构性修改先执行已有的引用与迭代器检查。`Vec::into_iter` 消费槽位并转换为运行时拥有型迭代器，保留槽位队列供 `next()` 逐项移出，转换时不逐元素复制；移动前检查活动引用和部分移动状态。数组与 Vec 的 `iter()` 和 `contains()` 现通过原生符号桥接，借用迭代器保留词法来源和结构性修改保护。Copy 元素的原生 Vec 使用声明中的符号查找方法，再由执行层对原生序列负载执行；`extend` 可接收原生或旧表示的 Vec。非 Copy 元素仍走原有代理。`T`、`Option<T>` 等泛型返回值仍需要逐步完善运行时类型见证和所有权转换；尚未移除的旧 ID 在字节码兼容路径退出前继续保留。
+## 字节码与宿主契约
+
+原生导入项保存规范符号与签名，调用指令引用导入索引；验证阶段检查索引、签名及可用实现。当前 VM 仍按符号调用共享生成桥接，加载时链接为进程内调用槽位是后续优化。Rust 函数指针、进程内槽位、对象地址和平台相关字段偏移不写入磁盘。
+
+旧 `BuiltinId`、`rils_legacy_id`、`CallRuntime` 和 `CallIntrinsic` 调用路径已经删除。语言执行仍可为所有权、引用、控制流和基础数值运算保留专门指令；这与重新建立标准库方法 ID 分派表不同。字节码格式、语言版本与宿主 ABI 分别管理，具体版本及兼容规则以[字节码文档](bytecode.md)和编码器为准。
+
+宿主 import 使用独立 ABI 契约。宿主 enum 保留整数宽度、discriminant、flags、变体和契约身份；VM 校验后链接已安装契约。同一契约的重建可以重绑定执行声明，不同契约或同名但不同身份的脚本声明不能混用。Rils 进程内布局也不是 C ABI，跨语言转换遵守各自的显式边界。
+
+改动须以同源码的解释器/VM 对照验证，覆盖字节码读写、无效符号、签名不匹配、所有权失败及非 Copy 析构。合法但尚不支持的字节码语法应报告带源码范围的编译错误，不能隐式回退到 AST 执行。
+
+## 真实剩余工作
+
+以下为与本主题直接相关的开放项，详细范围和排期仍以 [TODO](../TODO.md) 为准：
+
+- **专用实现继续迁入声明。** Range 的数值实例化、Formatter 执行方法和 Debug 派生代码生成仍有专用分支；前端格式化能力、集合键约束及泛型递归布局性质也需使用明确的声明元数据。Range 的动态步进后端继续暂缓。
+- **原生物理布局重构。** 序列改为按具体元素大小和对齐连续存储；拆分布局、初始化状态和借用凭据，消除逐元素常驻包装。需同时验证投影、消费式迭代、失败析构及性能，不能仅以功能通过宣称已完成紧凑存储。
+- **泛型与回调约束。** 共享前端补齐泛型 trait bound、导出 `where` 和 Fn 系列捕获能力检查；扩展当前可失败回调桥接的语法及复杂类型转换范围。已支持回调调用不等于所有泛型约束在两种后端都已一致检查。
+- **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。
+- **执行边界与调用优化。** 继续检查 `ReferenceValue::read`、局部槽位、VM 寄存器和宿主边界中不必要的拥有型转换；补齐 TODO 中已记录的集合/引用编译边界，并将已验证的原生导入链接到进程内调用槽位。
+
+新增能力应先补标准库声明及所需的通用协议，再由共享入口生成和验证。旧 Value 表示已经退出，不再以维护旧测试为由增加兼容存储或按类型、方法名重复实现的分派层。

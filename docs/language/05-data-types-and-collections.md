@@ -296,6 +296,12 @@ Set 还提供 `is_subset/is_superset/is_disjoint` 与
 `get()` 仅适用于实现 `Copy` 的值；非 `Copy` 值可用 `replace()` 取出旧值。
 当前方法的泛型约束由运行时检查，前端提前报告此类错误仍待实现。
 
+`RefCell<T>` 提供 `new`、`borrow`、`borrow_mut` 和 `replace`。借用返回词法局部引用，
+同一值允许多个可变引用，它们观察同一份存储；非 Copy 内容不能通过解引用隐式取出。
+存在借用时 `replace` 会失败。通过可变引用赋新值允许同一位置的别名继续观察新值，
+但若它的字段、集合元素或嵌套 RefCell 内容仍被引用，就不能替换父值。
+借用迭代器同样阻止整个集合被替换；这些限制在相关引用离开作用域后解除。
+
 ## Enum
 
 Enum 支持 unit、tuple 和 record 三类 variant：

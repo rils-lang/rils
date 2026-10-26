@@ -1,0 +1,11 @@
+struct Token<T> { number: i32 }
+impl<T> Clone for Token<T> {
+    fn clone(&self) -> Self { Token { number: self.number } }
+}
+impl<T: Copy> Copy for Token<T> {}
+fn main() {
+    let value: Token<string> = Token { number: 42 };
+    let first = value;
+    let second = value;
+}
+main()

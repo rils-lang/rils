@@ -137,7 +137,11 @@ impl VirtualMachine<'_> {
             Type::Named { name, .. } => name,
             _ => return None,
         };
-        self.module.iterators.get(name).cloned()
+        self.module
+            .iterators
+            .get(&ty.to_string())
+            .or_else(|| self.module.iterators.get(name))
+            .cloned()
     }
 
     pub(super) fn script_iterator(&self, value: Value, span: Span) -> Result<Value, BytecodeError> {

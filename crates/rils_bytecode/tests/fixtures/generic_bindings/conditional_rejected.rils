@@ -1,0 +1,6 @@
+trait Tagged {}
+struct Holder<T> { value: T }
+struct Missing { value: i32 }
+impl<T: Clone> Tagged for Holder<T> {}
+fn require<T: Tagged>(value: T) -> bool { true }
+require(Holder { value: Missing { value: 0 } })
