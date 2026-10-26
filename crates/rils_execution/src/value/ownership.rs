@@ -71,12 +71,8 @@ impl Value {
                     Value::has_active_references,
                     NativeChildState::References,
                 ) || object
-                    .with(|payload| {
-                        payload.has_path_references()
-                            || payload
-                                .sequence_borrows()
-                                .is_ok_and(|ledger| ledger.has_active())
-                    })
+                    .with(|payload| payload.has_active_references())
+                    .and_then(|result| result)
                     .unwrap_or(true)
             }
             Self::Native(object) => {

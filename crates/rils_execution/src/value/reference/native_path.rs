@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use rils_value::{
-    CompactDynamicObject, DynamicLayout, DynamicPathLease, DynamicPathStep, DynamicValueMut,
-    DynamicValueRef,
+    CompactDynamicObject, DynamicLayout, DynamicPathLease, DynamicPathStep, DynamicProjection,
+    DynamicValueMut, DynamicValueRef,
 };
 
 use super::{NativeRecordCodec, ReferenceTarget, ReferenceValue, Value};
@@ -15,6 +15,12 @@ pub(super) struct NativePath {
     path: Vec<DynamicPathStep>,
     codec: Rc<NativeRecordCodec>,
     _lease: DynamicPathLease,
+    owner: Option<Rc<ProjectionOwner>>,
+}
+
+struct ProjectionOwner {
+    _receiver: Rc<super::super::native_receiver::NativeReceiver>,
+    _lease: DynamicPathLease,
 }
 
 impl NativePath {
@@ -23,13 +29,34 @@ impl NativePath {
         path: Vec<DynamicPathStep>,
         codec: Rc<NativeRecordCodec>,
     ) -> Result<Self, String> {
-        Self::from_shared(Rc::new(object), path, codec)
+        Self::from_shared(Rc::new(object), path, codec, None)
+    }
+
+    pub(super) fn from_projection(
+        projection: DynamicProjection,
+        codec: Rc<NativeRecordCodec>,
+        owner: Rc<super::super::native_receiver::NativeReceiver>,
+    ) -> Result<Self, String> {
+        let lease = owner.projection_source_lease()?;
+        let owner = Rc::new(ProjectionOwner {
+            _receiver: owner,
+            _lease: lease,
+        });
+        let (object, path, lease) = projection.into_parts();
+        Ok(Self {
+            object: Rc::new(object.rebind_shared::<Value>()?.into_compact()),
+            path,
+            codec,
+            _lease: lease,
+            owner: Some(owner),
+        })
     }
 
     fn from_shared(
         object: Rc<CompactDynamicObject<Value>>,
         path: Vec<DynamicPathStep>,
         codec: Rc<NativeRecordCodec>,
+        owner: Option<Rc<ProjectionOwner>>,
     ) -> Result<Self, String> {
         let lease = object.with(|value| value.reference_path(&path))??;
         Ok(Self {
@@ -37,11 +64,17 @@ impl NativePath {
             path,
             codec,
             _lease: lease,
+            owner,
         })
     }
 
     pub(super) fn reborrow(&self) -> Result<Self, String> {
-        Self::from_shared(self.object.clone(), self.path.clone(), self.codec.clone())
+        Self::from_shared(
+            self.object.clone(),
+            self.path.clone(),
+            self.codec.clone(),
+            self.owner.clone(),
+        )
     }
 
     pub(super) fn with_view<R>(
@@ -62,6 +95,19 @@ impl NativePath {
     }
 
     pub(super) fn write(&self, value: Value) -> Result<(), AssignError> {
+        if self
+            .with_view(|view| {
+                self.codec.any_native_child(
+                    view,
+                    &mut Value::has_active_references,
+                    super::super::record_codec::native::NativeChildState::References,
+                )
+            })
+            .map_err(|_| AssignError::BorrowedTarget)?
+            .map_err(|_| AssignError::BorrowedTarget)?
+        {
+            return Err(AssignError::BorrowedTarget);
+        }
         let layout = self
             .with_view(|view| view.layout())
             .map_err(|_| AssignError::Undefined)?
@@ -70,23 +116,38 @@ impl NativePath {
         let value = codec
             .into_native(value, layout.clone())
             .map_err(|_| AssignError::TypeMismatch(layout.rils_type().clone()))?;
-        self.codec
-            .commit_layout_declarations(&codec, &layout)
-            .map_err(|_| AssignError::TypeMismatch(layout.rils_type().clone()))?;
-        self.object
+        let previous = self
+            .object
             .with_mut(|payload| payload.replace_path_reference(&self.path, value))
             .map_err(|_| AssignError::BorrowedTarget)?
             .map_err(|_| AssignError::BorrowedTarget)?;
+        self.codec
+            .commit_layout_declarations(&codec, &layout)
+            .map_err(|_| AssignError::TypeMismatch(layout.rils_type().clone()))?;
+        drop(previous);
         Ok(())
     }
 
     fn project(mut self, step: DynamicPathStep) -> Result<Self, String> {
         self.path.push(step);
-        Self::from_shared(self.object.clone(), self.path.clone(), self.codec.clone())
+        Self::from_shared(
+            self.object.clone(),
+            self.path.clone(),
+            self.codec.clone(),
+            self.owner.clone(),
+        )
     }
 }
 
 impl ReferenceValue {
+    pub(crate) fn projection_source_lease(&self) -> Result<DynamicPathLease, String> {
+        let path = self
+            .native_path()?
+            .ok_or("native projection receiver has no storage")?;
+        path.object
+            .with(|value| value.reference_descendant(&path.path))?
+    }
+
     fn native_path(&self) -> Result<Option<NativePath>, String> {
         let path = match &self.target {
             ReferenceTarget::DynamicField(path) => path.reborrow()?,
@@ -107,14 +168,6 @@ impl ReferenceValue {
                         .metadata_or_insert_with(|| Rc::new(NativeRecordCodec::default()))
                 });
                 NativePath::new(sequence.clone(), path, codec)?
-            }
-            ReferenceTarget::DynamicCell { cell, codec } => {
-                let object = cell.with(|payload| {
-                    payload.with_rust::<rils_stdlib::stdlib::cell::ErasedRefCell, _>(|value| {
-                        value.value.rebind_shared::<Value>()
-                    })
-                })???;
-                NativePath::new(object.into_compact(), vec![], codec.clone())?
             }
             _ => {
                 return match &self.target {
@@ -190,7 +243,6 @@ impl ReferenceValue {
                     .descriptor()
                     .metadata_or_insert_with(|| Rc::new(NativeRecordCodec::default()))
             }))),
-            ReferenceTarget::DynamicCell { codec, .. } => Ok(Some(codec.clone())),
             ReferenceTarget::Storage(target) => target
                 .try_borrow()
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?

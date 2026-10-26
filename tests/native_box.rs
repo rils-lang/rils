@@ -81,13 +81,6 @@ fn box_supports_recursive_user_structs() {
 
 #[test]
 fn box_moves_through_recursive_optional_fields() {
-    let source = r#"
-        struct Node { value: i32, next: Option<Box<Node>> }
-        let tail: Node = Node { value: 42, next: None };
-        let head: Node = Node { value: 1, next: Some(Box::new(tail)) };
-        let boxed: Box<Node> = head.next.unwrap();
-        let restored: Node = boxed.into_inner();
-        restored.value
-    "#;
+    let source = include_str!("fixtures/native_box_recursive.rils");
     assert_both(source, Value::from(rils::value::native_i32(42)));
 }

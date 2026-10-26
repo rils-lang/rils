@@ -387,11 +387,48 @@ fn composed_debug_keeps_custom_descriptors_through_child_visitors() {
         .unwrap()
     }
 
+    fn record(item: DynamicValue) -> DynamicValue {
+        DynamicValue::record(
+            DynamicLayout::record(
+                Type::named("Record"),
+                vec![("item".into(), item.layout_handle())],
+            )
+            .unwrap(),
+            vec![item],
+        )
+        .unwrap()
+    }
+
+    fn array(item: DynamicValue) -> DynamicValue {
+        DynamicValue::record(
+            DynamicLayout::array(item.layout_handle(), 1).unwrap(),
+            vec![item],
+        )
+        .unwrap()
+    }
+
+    fn variant(item: DynamicValue) -> DynamicValue {
+        let payload = tuple(item);
+        DynamicValue::variant(
+            DynamicLayout::named_variant(
+                Type::named("Choice"),
+                vec![("One".into(), payload.layout_handle())],
+            )
+            .unwrap(),
+            0,
+            payload,
+        )
+        .unwrap()
+    }
+
     type Wrap = fn(DynamicValue) -> DynamicValue;
     for (wrap, expected) in [
         (option as Wrap, "Some(custom child)"),
         (vector, "[custom child]"),
         (tuple, "(custom child,)"),
+        (record, "Record { item: custom child }"),
+        (array, "[custom child]"),
+        (variant, "Choice::One(custom child)"),
         (
             |item| option(vector(tuple(item))),
             "Some([(custom child,)])",

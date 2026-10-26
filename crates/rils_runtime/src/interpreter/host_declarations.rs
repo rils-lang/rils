@@ -14,7 +14,16 @@ impl Interpreter {
             .iter()
             .map(|definition| definition.name.clone())
             .collect();
-        rils_frontend::analysis::analyze_program_with_host_declarations(program, &functions, &types)
+        let mut declarations = environment.declaration_types();
+        declarations.extend(
+            rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
+        );
+        rils_frontend::analysis::analyze_program_with_declarations(
+            program,
+            &functions,
+            &types,
+            Some(&declarations),
+        )
     }
 
     pub(crate) fn register_host_contract_types(

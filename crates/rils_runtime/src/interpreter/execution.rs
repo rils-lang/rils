@@ -256,19 +256,23 @@ impl Interpreter {
                         body.span,
                     ));
                 }
+                let signature_environment = Environment::child(environment.clone());
+                signature_environment
+                    .borrow_mut()
+                    .set_generic_bounds(generic_parameters);
                 let mut parameters = parameters.clone();
                 for parameter in &mut parameters {
                     if let Some(annotation) = &parameter.type_annotation {
                         parameter.type_annotation = Some(expand_source_type(
                             annotation,
-                            &environment,
+                            &signature_environment,
                             parameter.span,
                         )?);
                     }
                 }
                 let return_type = return_type
                     .as_ref()
-                    .map(|ty| expand_source_type(ty, &environment, body.span))
+                    .map(|ty| expand_source_type(ty, &signature_environment, body.span))
                     .transpose()?;
                 let function_body = body.clone();
                 let semantic_expression_ids = self
@@ -276,12 +280,14 @@ impl Interpreter {
                     .as_ref()
                     .map(|ids| ids.for_cloned_block(body, &function_body));
                 let function = Value::from_callable(Rc::new(UserFunction {
+                    owner_type: None,
+                    owner_parameter_count: 0,
                     name: name.clone(),
                     generic_parameters: generic_parameters.clone(),
                     parameters,
                     return_type,
                     body: function_body,
-                    closure: environment.clone(),
+                    closure: signature_environment,
                     semantic_expression_ids,
                     typeck_results: self.typeck_results.clone(),
                 }));
@@ -337,6 +343,7 @@ impl Interpreter {
                     fields,
                     methods: Default::default(),
                     trait_methods: Default::default(),
+                    copy_policy: RefCell::new(environment.borrow().copy_policy()),
                     implemented_traits: RefCell::new(declared_traits),
                     associated_types: Default::default(),
                 };
@@ -409,6 +416,7 @@ impl Interpreter {
                     variants,
                     methods: Default::default(),
                     trait_methods: Default::default(),
+                    copy_policy: RefCell::new(environment.borrow().copy_policy()),
                     implemented_traits: RefCell::new(declared_traits),
                     associated_types: Default::default(),
                 };
@@ -487,12 +495,21 @@ impl Interpreter {
                     })
                     .collect::<Result<Vec<_>, RuntimeError>>()?;
                 let declaration_name = environment.borrow().qualified_type_name(name);
+                let bounds = bounds
+                    .iter()
+                    .map(|bound| {
+                        environment
+                            .borrow()
+                            .resolve_declaration_type(&Type::named(bound))
+                            .to_string()
+                    })
+                    .collect();
                 environment.borrow_mut().define(
                     name.clone(),
                     crate::value::Declaration::TraitType(Rc::new(TraitType {
                         name: declaration_name,
                         generic_parameters: generic_parameters.clone(),
-                        bounds: bounds.clone(),
+                        bounds,
                         associated_types,
                         methods,
                     })),

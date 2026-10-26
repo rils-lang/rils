@@ -217,7 +217,7 @@ fn trait_types_compatible(expected: &Type, actual: &Type) -> bool {
                 arguments: actual_arguments,
             },
         ) => {
-            nominal_names_compatible(expected_name, actual_name)
+            expected_name == actual_name
                 && expected_arguments.len() == actual_arguments.len()
                 && expected_arguments
                     .iter()
@@ -226,14 +226,6 @@ fn trait_types_compatible(expected: &Type, actual: &Type) -> bool {
         }
         _ => expected == actual,
     }
-}
-
-fn nominal_names_compatible(expected: &str, actual: &str) -> bool {
-    expected == actual
-        || matches!(
-            (expected.rsplit("::").next(), actual.rsplit("::").next()),
-            (Some("Formatter"), Some("Formatter")) | (Some("FormatError"), Some("FormatError"))
-        )
 }
 
 pub(super) fn substitute_self(value: &Type, target: &Type) -> Type {
@@ -384,5 +376,26 @@ pub(super) fn substitute_associated(
                 .collect(),
         },
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn normalized_trait_signatures_preserve_nominal_identity() {
+        for name in ["Formatter", "FormatError", "Label"] {
+            let expected = Type::named(name);
+            assert!(trait_types_compatible(&expected, &expected));
+            for prefix in ["other", "other::nested"] {
+                let actual = Type::named(format!("{prefix}::{name}"));
+                assert!(!trait_types_compatible(&expected, &actual));
+                assert!(!trait_types_compatible(
+                    &Type::Result(Box::new(Type::Unit), Box::new(expected.clone())),
+                    &Type::Result(Box::new(Type::Unit), Box::new(actual))
+                ));
+            }
+        }
     }
 }

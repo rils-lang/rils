@@ -1,7 +1,7 @@
 //! Native receiver context that retains the original owner and projection.
 
 use super::{DynamicObject, ReferenceValue, Value};
-use rils_value::{DynamicType, DynamicValueMut, DynamicValueRef};
+use rils_value::{DynamicPathLease, DynamicType, DynamicValueMut, DynamicValueRef};
 use std::rc::Rc;
 
 enum Storage {
@@ -54,6 +54,21 @@ impl NativeReceiver {
 
     pub(crate) fn codec(&self) -> super::record_codec::NativeRecordCodec {
         self.codec_handle().as_ref().clone()
+    }
+
+    pub(crate) fn reference_guard(&self) -> Option<Rc<ReferenceValue>> {
+        match &self.storage {
+            Storage::Reference(reference) => Some(reference.clone()),
+            Storage::Object(_) => None,
+        }
+    }
+
+    /// A projection into another owner remains a descendant of this receiver.
+    pub(crate) fn projection_source_lease(&self) -> Result<DynamicPathLease, String> {
+        match &self.storage {
+            Storage::Object(object) => object.with(|value| value.reference_descendant(&[]))?,
+            Storage::Reference(reference) => reference.projection_source_lease(),
+        }
     }
 
     pub(crate) fn codec_handle(&self) -> Rc<super::record_codec::NativeRecordCodec> {

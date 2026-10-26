@@ -191,7 +191,7 @@ fn non_copy_host_borrowed_reads_keep_identity_and_drop_once() {
 
 #[test]
 fn ref_cell_host_reads_and_writes_retain_the_registered_receiver() {
-    use rils_execution::{runtime_builtins::call_native_owned_symbol, value::ReferenceValue};
+    use rils_execution::runtime_builtins::{call_native_owned_symbol, call_native_symbol};
 
     for copy in [false, true] {
         let definition = declaration("Item", copy);
@@ -211,13 +211,13 @@ fn ref_cell_host_reads_and_writes_retain_the_registered_receiver() {
             call_native_owned_symbol(symbol, vec![Value::HostObject(owner.clone())], &context)
                 .unwrap()
                 .unwrap();
-        let Value::Dynamic(object) = value else {
-            panic!("native RefCell")
-        };
-        let reference = ReferenceValue::new_dynamic_cell(&Value::Dynamic(object), true).unwrap();
+        let symbol = rils_builtins::builtin_member("RefCell", "borrow_mut")
+            .unwrap()
+            .native_symbol
+            .unwrap();
+        let borrowed = call_native_symbol(symbol, &[value]).unwrap().unwrap();
+        let reference = borrowed.as_reference().unwrap();
         assert_eq!(reference.read().is_ok(), copy);
-        let reference = Rc::new(reference);
-        let borrowed = Value::from_reference(reference.clone());
         borrowed
             .with_native_view(|view| {
                 view.with_rust::<Rc<HostObject>, _>(|observed| {

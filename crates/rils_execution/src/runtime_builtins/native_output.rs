@@ -13,19 +13,6 @@ pub(crate) trait NativeOutput: Sized + 'static {
     fn into_value(self) -> Result<Value, String>;
 }
 
-macro_rules! scalar {
-    ($($rust:ty => $ty:expr, $constructor:ident;)*) => {$(
-        impl NativeOutput for $rust {
-            fn output_type() -> Type { $ty }
-            fn into_value(self) -> Result<Value, String> { Ok(crate::value::$constructor(self).into()) }
-        }
-    )*};
-}
-scalar! {
-    bool => Type::Bool, native_bool;
-    char => Type::Char, native_char;
-}
-
 impl<T: NativeOutput> NativeOutput for NativeOption<T> {
     fn output_type() -> Type {
         Type::Option(Box::new(T::output_type()))

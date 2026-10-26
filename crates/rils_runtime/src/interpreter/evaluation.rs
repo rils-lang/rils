@@ -1,5 +1,6 @@
 use super::*;
 
+mod bound_members;
 mod control;
 mod member;
 mod values;
@@ -148,7 +149,35 @@ impl Interpreter {
                 )
             }),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
-                self.resolve_path(segments, &environment, *span)
+                let concrete_owner = if let Expr::GenericPath { arguments, .. } = expression
+                    && let Some((member, owner)) = segments.split_last()
+                    && !owner.is_empty()
+                {
+                    let target = environment.borrow().resolve_declaration_type(&Type::Named {
+                        name: owner.join("::"),
+                        arguments: arguments.clone(),
+                    });
+                    matches!(&target, Type::Named { name, .. } if environment.borrow().is_declared_type(name))
+                        .then_some((target, member))
+                } else {
+                    None
+                };
+                let value = if let Some((target, member)) = concrete_owner {
+                    super::call::path::resolve_bound_type_path(
+                        &target,
+                        member,
+                        &environment,
+                        *span,
+                    )?
+                } else {
+                    self.resolve_path(segments, &environment, *span)?
+                };
+                if let Expr::GenericPath { arguments, .. } = expression
+                    && let Some(function) = value.as_callable::<UserFunction>()
+                {
+                    return self.specialize_user_function(function, arguments, &environment, *span);
+                }
+                Ok(value)
             }
             Expr::QualifiedPath {
                 target,

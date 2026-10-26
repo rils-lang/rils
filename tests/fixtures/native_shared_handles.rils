@@ -8,10 +8,36 @@ fn expired() -> core::rc::Weak<Item> {
 let owner: core::rc::Rc<Item> = core::rc::Rc::new(Item { value: 42 });
 let observer: core::rc::Weak<Item> = owner.downgrade();
 let copy: core::rc::Rc<Item> = owner.clone();
+let weak_copy: core::rc::Weak<Item> = observer.clone();
 let counts = owner.strong_count() == 2usize
     && observer.strong_count() == 2usize
-    && observer.weak_count() == 1usize;
+    && observer.weak_count() == 2usize;
 let upgraded: core::rc::Rc<Item> = observer.upgrade().unwrap();
 let shared = upgraded.strong_count() == 3usize && owner.strong_count() == 3usize;
+{
+    let scoped = upgraded.clone();
+    assert!(scoped.strong_count() == 4usize);
+}
+assert!(owner.strong_count() == 3usize);
+let pair: (Option<core::rc::Rc<Item>>, core::rc::Weak<Item>) = (Some(copy), weak_copy);
+let carried: core::rc::Rc<Item> = pair.0.unwrap();
+let mut owners: Vec<core::rc::Rc<Item>> = Vec::new();
+owners.push(carried);
+let restored = owners.pop().unwrap();
+assert!(type_of(&restored) == type_of(&owner));
+assert!(restored.strong_count() == 3usize);
+let mut observers: Vec<core::rc::Weak<Item>> = Vec::new();
+observers.push(pair.1);
+let restored_weak = observers.pop().unwrap();
+assert!(type_of(&restored_weak) == type_of(&observer));
+assert!(restored_weak.weak_count() == 2usize);
+{
+    let held = restored_weak.upgrade().unwrap();
+    assert!(type_of(&held) == type_of(&owner));
+    assert!(held.strong_count() == 4usize);
+}
+assert!(owner.strong_count() == 3usize);
 let dead: core::rc::Weak<Item> = expired();
-counts && shared && dead.strong_count() == 0usize && dead.upgrade().is_none()
+let dead_copy = dead.clone();
+counts && shared && dead.strong_count() == 0usize
+    && dead.upgrade().is_none() && dead_copy.upgrade().is_none()

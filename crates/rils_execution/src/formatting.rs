@@ -1,10 +1,8 @@
-use rils_frontend::format::{
-    FormatAlignment, FormatKind, FormatPiece, FormatSpec, parse_format_string,
-};
+use rils_frontend::format::{FormatKind, FormatSpec};
 
 use std::rc::Rc;
 
-pub use rils_stdlib::stdlib::fmt::FormatterBuffer;
+pub use rils_stdlib::stdlib::fmt::{FormatterBuffer, finish_rendered, format_arguments_with};
 
 use crate::Value;
 
@@ -54,11 +52,7 @@ pub fn buffer_from_value(value: &Value) -> Result<Rc<FormatterBuffer>, String> {
     with_referent(value, |value| match value {
         Read::View(view) => view.with_rust::<Formatter, _>(Formatter::buffer),
         Read::Leaf(leaf) => leaf.with_rust::<Formatter, _>(Formatter::buffer),
-        Read::Host(object) => object
-            .payload
-            .downcast_ref::<Rc<FormatterBuffer>>()
-            .cloned()
-            .ok_or_else(|| "invalid Formatter payload".into()),
+        Read::Host(_) => Err("expected native Formatter".into()),
     })?
 }
 
@@ -66,34 +60,9 @@ pub fn format_arguments(format: &str, arguments: &[Value]) -> Result<String, Str
     format_arguments_with(format, arguments, format_value)
 }
 
-pub fn format_arguments_with(
-    format: &str,
-    arguments: &[Value],
-    mut render: impl FnMut(&Value, &FormatSpec) -> Result<String, String>,
-) -> Result<String, String> {
-    let pieces = parse_format_string(format).map_err(|error| error.message)?;
-    let mut output = String::new();
-    for piece in pieces {
-        match piece {
-            FormatPiece::Text(text) => output.push_str(&text),
-            FormatPiece::Placeholder { argument, spec } => {
-                let value = arguments.get(argument).ok_or_else(|| {
-                    format!("format placeholder references missing argument {argument}")
-                })?;
-                output.push_str(&render(value, &spec)?);
-            }
-        }
-    }
-    Ok(output)
-}
-
 pub fn format_value(value: &Value, spec: &FormatSpec) -> Result<String, String> {
     let rendered = render_value(value, spec)?;
-    Ok(apply_width(rendered, spec))
-}
-
-pub fn finish_rendered(rendered: String, spec: &FormatSpec) -> String {
-    apply_width(rendered, spec)
+    Ok(finish_rendered(rendered, spec))
 }
 
 fn render_value(value: &Value, spec: &FormatSpec) -> Result<String, String> {
@@ -129,43 +98,6 @@ fn render_value(value: &Value, spec: &FormatSpec) -> Result<String, String> {
     }
 }
 
-fn apply_width(rendered: String, spec: &FormatSpec) -> String {
-    let Some(width) = spec.width else {
-        return rendered;
-    };
-    let padding = width.saturating_sub(rendered.chars().count());
-    if padding == 0 {
-        return rendered;
-    }
-    if spec.zero_pad {
-        let prefix = if rendered.starts_with('+') || rendered.starts_with('-') {
-            1
-        } else if rendered.starts_with("0x")
-            || rendered.starts_with("0X")
-            || rendered.starts_with("0b")
-            || rendered.starts_with("0o")
-        {
-            2
-        } else {
-            0
-        };
-        let (head, tail) = rendered.split_at(prefix);
-        return format!("{head}{}{tail}", "0".repeat(padding));
-    }
-    let fill = spec.fill.unwrap_or(' ');
-    let (left, right) = match spec.alignment {
-        FormatAlignment::Left => (0, padding),
-        FormatAlignment::Center => (padding / 2, padding - padding / 2),
-        FormatAlignment::Right | FormatAlignment::Unspecified => (padding, 0),
-    };
-    format!(
-        "{}{}{}",
-        fill.to_string().repeat(left),
-        rendered,
-        fill.to_string().repeat(right)
-    )
-}
-
 /// The standard formatter success result uses the registered native layouts.
 pub fn format_ok() -> Result<Value, String> {
     crate::value::storage::TypedStorageContext::new(&[], &[]).construct_result(
@@ -175,44 +107,4 @@ pub fn format_ok() -> Result<Value, String> {
         ),
         Ok(Value::from(crate::value::native_unit())),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_common_rust_style_specs() {
-        assert_eq!(
-            format_arguments(
-                "value={:+6} hex={:#x} float={:.2}",
-                &[
-                    Value::from(crate::value::native_i32(12)),
-                    Value::from(crate::value::native_u8(15)),
-                    Value::from(crate::value::native_f64(1.234))
-                ]
-            )
-            .unwrap(),
-            "value=   +12 hex=0xf float=1.23"
-        );
-        assert_eq!(
-            format_arguments(
-                "{:+06} {:#06x}",
-                &[
-                    Value::from(crate::value::native_i32(12)),
-                    Value::from(crate::value::native_u8(15))
-                ]
-            )
-            .unwrap(),
-            "+00012 0x000f"
-        );
-        assert_eq!(
-            format_arguments("{:?}", &[Value::from(crate::value::native_string("hello"))]).unwrap(),
-            "\"hello\""
-        );
-        assert_eq!(
-            format_arguments("{:.2}", &[Value::from(crate::value::native_f32(1.234))]).unwrap(),
-            "1.23"
-        );
-    }
 }

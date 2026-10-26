@@ -2,14 +2,69 @@ use super::*;
 
 pub(super) fn resolve_associated_path(
     base: crate::value::Declaration,
-    root: &str,
+    target: &Type,
     member: &str,
     environment: EnvironmentRef,
     owner_environment: EnvironmentRef,
     span: Span,
 ) -> Result<Value, RuntimeError> {
+    let target = owner_environment.borrow().resolve_declaration_type(target);
+    let root = target.to_string();
+    let owner = match &base {
+        crate::value::Declaration::StructType(definition) if definition.opaque_native => {
+            Some(definition.name.as_str())
+        }
+        crate::value::Declaration::EnumType(definition) => Some(definition.name.as_str()),
+        crate::value::Declaration::BuiltinType(ty) => {
+            rils_frontend::standard_library::builtin_owner_name(ty)
+        }
+        _ => None,
+    };
+    if let Some(owner) = owner
+        && rils_builtins::builtin_member(owner, member)
+            .is_some_and(|member| member.native_symbol.is_some())
+    {
+        return native_declared_member(owner, member, span);
+    }
     match base {
-        crate::value::Declaration::BuiltinType(BuiltinType::Integer(target)) => {
+        crate::value::Declaration::TypeAlias(alias) => {
+            let target = expand_type_aliases(
+                &Type::Named {
+                    name: alias.name.clone(),
+                    arguments: alias
+                        .generic_parameters
+                        .iter()
+                        .map(|parameter| Type::Variable(parameter.name.clone()))
+                        .collect(),
+                },
+                &owner_environment,
+                span,
+            )?;
+            let Type::Named { name, .. } = &target else {
+                if let Some(owner) = rils_frontend::standard_library::builtin_owner_name(&target) {
+                    return native_declared_member(owner, member, span);
+                }
+                return Err(RuntimeError::new(
+                    format!("type `{target}` has no associated function `{member}`"),
+                    span,
+                ));
+            };
+            let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+            let declaration = super::super::execution::resolve_visible_declaration(
+                &path,
+                &owner_environment,
+                span,
+            )?;
+            resolve_associated_path(
+                declaration,
+                &target,
+                member,
+                environment,
+                owner_environment,
+                span,
+            )
+        }
+        crate::value::Declaration::BuiltinType(Type::Integer(target)) => {
             if let Some(constant) = rils_builtins::integer_constant(member) {
                 return Ok(crate::numeric::integer_constant(target, constant.id));
             }
@@ -27,7 +82,7 @@ pub(super) fn resolve_associated_path(
                 },
             )))
         }
-        crate::value::Declaration::BuiltinType(BuiltinType::Float(target)) => {
+        crate::value::Declaration::BuiltinType(Type::Float(target)) => {
             let constant = rils_builtins::float_constant(member).ok_or_else(|| {
                 RuntimeError::new(
                     format!("{target} has no associated constant `{member}`"),
@@ -37,21 +92,13 @@ pub(super) fn resolve_associated_path(
             Ok(crate::numeric::float_constant(target, constant.id))
         }
         crate::value::Declaration::StructType(definition) => {
-            if rils_builtins::builtin_member(&definition.name, member)
-                .is_some_and(|member| member.native_symbol.is_some())
-            {
-                return native_declared_member(&definition.name, member, span);
-            }
-            let method = select_method(&definition.methods, &definition.trait_methods, member)
-                .map_err(|traits| {
-                    RuntimeError::new(
-                        format!(
-                            "method `{member}` is ambiguous for `{root}`: {}",
-                            traits.join(", ")
-                        ),
-                        span,
-                    )
-                })?;
+            let method = select_method(
+                &definition.methods,
+                &definition.trait_methods,
+                member,
+                &target,
+            )
+            .map_err(|traits| RuntimeError::new(format!("method `{member}` {}", traits), span))?;
             method.map(Value::from_callable).ok_or_else(|| {
                 RuntimeError::new(
                     format!("struct `{root}` has no associated function `{member}`"),
@@ -60,18 +107,13 @@ pub(super) fn resolve_associated_path(
             })
         }
         crate::value::Declaration::EnumType(definition) => {
-            if let Some(method) =
-                select_method(&definition.methods, &definition.trait_methods, member).map_err(
-                    |traits| {
-                        RuntimeError::new(
-                            format!(
-                                "method `{member}` is ambiguous for `{root}`: {}",
-                                traits.join(", ")
-                            ),
-                            span,
-                        )
-                    },
-                )?
+            if let Some(method) = select_method(
+                &definition.methods,
+                &definition.trait_methods,
+                member,
+                &target,
+            )
+            .map_err(|traits| RuntimeError::new(format!("method `{member}` {}", traits), span))?
             {
                 return Ok(Value::from_callable(method));
             }
@@ -119,6 +161,51 @@ pub(super) fn resolve_associated_path(
     }
 }
 
+pub(in crate::interpreter) fn resolve_bound_type_path(
+    target: &Type,
+    member: &str,
+    environment: &EnvironmentRef,
+    span: Span,
+) -> Result<Value, RuntimeError> {
+    let target = expand_type_aliases(target, environment, span)?;
+    if let Some((declaration, _)) = rils_frontend::standard_library::builtin_type_arguments(&target)
+    {
+        return native_declared_member(declaration.path, member, span);
+    }
+    if let Type::Named { name, .. } = &target {
+        let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        let declaration =
+            super::super::execution::resolve_visible_declaration(&path, environment, span)?;
+        return resolve_associated_path(
+            declaration,
+            &target,
+            member,
+            environment.clone(),
+            environment.clone(),
+            span,
+        );
+    }
+    let mut traits = rils_builtins::BUILTINS.iter().filter(|declaration| {
+        declaration.kind == rils_builtins::BuiltinKind::Trait
+            && declaration
+                .members
+                .iter()
+                .any(|method| method.name == member)
+            && type_implements_trait(&target, declaration.path, environment)
+    });
+    if let Some(declaration) = traits.next()
+        && traits.next().is_none()
+    {
+        return resolve_qualified_path(&target, declaration.path, member, environment, span);
+    }
+    Err(RuntimeError::new(
+        format!(
+            "cannot resolve associated function `{target}::{member}`; concrete type arguments are required"
+        ),
+        span,
+    ))
+}
+
 fn native_declared_member(owner: &str, member: &str, span: Span) -> Result<Value, RuntimeError> {
     let declaration = rils_builtins::builtin_member(owner, member)
         .ok_or_else(|| RuntimeError::new(format!("{owner} has no `{member}` method"), span))?;
@@ -147,10 +234,12 @@ pub(super) fn resolve_qualified_path(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<Value, RuntimeError> {
-    let trait_value = environment
-        .borrow()
-        .get_declaration(trait_name)
-        .ok_or_else(|| RuntimeError::new(format!("unknown trait `{trait_name}`"), span))?;
+    let trait_path = trait_name
+        .split("::")
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let trait_value =
+        super::super::execution::resolve_visible_declaration(&trait_path, environment, span)?;
     let crate::value::Declaration::TraitType(definition) = trait_value else {
         return Err(RuntimeError::new(
             format!("`{trait_name}` is not a trait"),
@@ -167,8 +256,34 @@ pub(super) fn resolve_qualified_path(
             span,
         ));
     }
+    let target = expand_type_aliases(
+        &target.substitute(&environment.borrow().type_bindings()),
+        environment,
+        span,
+    )?;
+    if let Type::Named { name, .. } = &target {
+        let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        let methods =
+            match super::super::execution::resolve_visible_declaration(&path, environment, span)? {
+                crate::value::Declaration::StructType(owner) => {
+                    owner.trait_methods.borrow().get(&definition.name).cloned()
+                }
+                crate::value::Declaration::EnumType(owner) => {
+                    owner.trait_methods.borrow().get(&definition.name).cloned()
+                }
+                _ => None,
+            };
+        if let Some(function) = methods.and_then(|methods| methods.get(member).cloned())
+            && function
+                .parameters
+                .first()
+                .is_none_or(|parameter| parameter.name != "self")
+        {
+            return Ok(Value::from_callable(function));
+        }
+    }
     Ok(Value::from_callable(Rc::new(TraitMethodSelector {
-        target: Some(expand_type_aliases(target, environment, span)?),
+        target: Some(target),
         trait_name: definition.name.clone(),
         method_name: member.into(),
         environment: environment.clone(),

@@ -6,9 +6,9 @@ use crate::{types::Type, value::Value};
 #[cfg(test)]
 use crate::value::OwnedIteratorValue;
 
-mod boxed;
 mod callback;
 mod context;
+mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
@@ -88,17 +88,6 @@ pub fn call_native_owned_symbol(
 ) -> Option<Result<Value, String>> {
     if is_native_constructor_symbol(symbol) {
         return call_native_constructor_symbol(symbol, arguments, context, None);
-    }
-    if let Some((owner, member)) = owned_sum_member(symbol)
-        && owner.path == "Option"
-        && arguments
-            .first()
-            .and_then(Type::of_value)
-            .is_some_and(|ty| matches!(ty, Type::Result(_, _)))
-        && let Some(symbol) = rils_builtins::builtin_member("Result", member.name)
-            .and_then(|member| member.native_symbol)
-    {
-        return native::call_owned_symbol(symbol, arguments, context);
     }
     native::call_owned_symbol(symbol, arguments, context)
 }

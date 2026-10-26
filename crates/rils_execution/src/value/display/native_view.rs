@@ -79,7 +79,7 @@ pub(super) fn format_reference(
         Err(_) => return formatter.write_str("<invalid reference>"),
     };
     match reference.with_borrowed_target(|value| match value {
-        Read::View(view) => format_view(view, formatter, spec, true, codec.as_deref()),
+        Read::View(view) => format_view(view, formatter, spec, codec.as_deref()),
         Read::Host(object) => write!(formatter, "<{}>", object.type_definition.name),
         Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => leaf
             .with_rust::<Rc<ReferenceValue>, _>(|reference| {
@@ -126,7 +126,7 @@ pub(super) fn format_object(
         if view.layout().is_err() {
             return formatter.write_str("<moved>");
         }
-        format_view(view, formatter, spec, true, codec.as_deref())
+        format_view(view, formatter, spec, codec.as_deref())
     }) {
         Ok(result) => result,
         Err(_) => write!(formatter, "<{}>", object.descriptor().layout().rils_type()),
@@ -147,7 +147,7 @@ pub(crate) fn render_registered(
     }
     let codec = native_codec(value)?;
     let child = |view: DynamicValueRef<'_>, formatter: &mut Formatter<'_>, spec: &FormatSpec| {
-        format_view(view, formatter, spec, true, codec.as_deref())
+        format_view(view, formatter, spec, codec.as_deref())
     };
     let registry = rils_stdlib::native::registry();
     with_referent(value, |value| match value {
@@ -162,7 +162,6 @@ fn format_view(
     view: DynamicValueRef<'_>,
     formatter: &mut Formatter<'_>,
     spec: &FormatSpec,
-    tuple_trailing_comma: bool,
     codec: Option<&NativeRecordCodec>,
 ) -> fmt::Result {
     let layout = view.layout().map_err(|_| fmt::Error)?;
@@ -178,67 +177,21 @@ fn format_view(
         );
     }
     let child = |view: DynamicValueRef<'_>, formatter: &mut Formatter<'_>, spec: &FormatSpec| {
-        format_view(view, formatter, spec, true, codec)
+        format_view(view, formatter, spec, codec)
     };
     if let Some(result) =
         rils_stdlib::native::registry().format_view(&view, formatter, spec, &child)
     {
         return result.map_err(|_| fmt::Error)?;
     }
-    match layout.rils_type() {
-        Type::Unit => formatter.write_str("()"),
-        Type::Named { name, .. } if layout.variant_alternatives().is_some() => {
-            let index = view.variant_index().map_err(|_| fmt::Error)?;
-            let variant = layout.variant_name(index).ok_or(fmt::Error)?;
-            let payload = view.variant_payload().map_err(|_| fmt::Error)?;
-            let payload_layout = payload.layout().map_err(|_| fmt::Error)?;
-            if matches!(payload_layout.rils_type(), Type::Unit) {
-                return write!(formatter, "{name}::{variant}");
-            }
-            if matches!(payload_layout.rils_type(), Type::Named { .. }) {
-                return format_view(payload, formatter, spec, true, codec);
-            }
-            write!(formatter, "{name}::{variant}")?;
-            format_view(payload, formatter, spec, false, codec)
-        }
-        ty if layout.record_fields().is_some() => {
-            let fields = layout.record_fields().expect("checked record layout");
-            let (prefix, open, close, named) = match ty {
-                Type::Named { name, .. } => (name.as_str(), " { ", " }", true),
-                Type::Tuple(_) => ("", "(", ")", false),
-                Type::Array { .. } => ("", "[", "]", false),
-                _ => return write!(formatter, "<{ty}>"),
-            };
-            formatter.write_str(prefix)?;
-            formatter.write_str(open)?;
-            for (index, field) in fields.iter().enumerate() {
-                if index > 0 {
-                    formatter.write_str(", ")?;
-                }
-                if named {
-                    write!(formatter, "{}: ", field.name())?;
-                }
-                match view.field(index) {
-                    Ok(child) => format_view(child, formatter, spec, true, codec)?,
-                    Err(_) => formatter.write_str("<moved>")?,
-                }
-            }
-            if tuple_trailing_comma && matches!(ty, Type::Tuple(_)) && fields.len() == 1 {
-                formatter.write_str(",")?;
-            }
-            formatter.write_str(close)
-        }
-        ty => {
-            if layout.is_rust_type::<std::rc::Rc<super::super::ReferenceValue>>() {
-                return view
-                    .with_rust::<std::rc::Rc<super::super::ReferenceValue>, _>(|reference| {
-                        format_reference(reference, formatter, spec)
-                    })
-                    .map_err(|_| fmt::Error)?;
-            }
-            write!(formatter, "<{ty}>")
-        }
+    if layout.is_rust_type::<std::rc::Rc<super::super::ReferenceValue>>() {
+        return view
+            .with_rust::<std::rc::Rc<super::super::ReferenceValue>, _>(|reference| {
+                format_reference(reference, formatter, spec)
+            })
+            .map_err(|_| fmt::Error)?;
     }
+    write!(formatter, "<{}>", layout.rils_type())
 }
 
 fn uses_native_method(spec: &FormatSpec) -> bool {

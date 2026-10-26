@@ -153,6 +153,8 @@ impl Interpreter {
             rils_frontend::semantic::ExpressionIdentityMap::allocate(&program, body.span.source)
                 .for_cloned_block(body, &function_body);
         let function = Rc::new(UserFunction {
+            owner_type: None,
+            owner_parameter_count: 0,
             name: format!("Iterator::{name}"),
             generic_parameters: method.generic_parameters.clone(),
             parameters,

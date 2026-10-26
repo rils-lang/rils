@@ -10,7 +10,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 #[derive(Default)]
 pub(super) struct TypeDeclarations {
     values: RefCell<HashMap<String, Declaration>>,
-    resolver: RefCell<DeclarationTypeResolver>,
+    resolver: Rc<RefCell<DeclarationTypeResolver>>,
 }
 
 impl TypeDeclarations {
@@ -20,7 +20,12 @@ impl TypeDeclarations {
             Declaration::EnumType(value) => (&value.name, Declaration::EnumType(value.clone())),
             Declaration::TraitType(value) => (&value.name, Declaration::TraitType(value.clone())),
             Declaration::TypeAlias(value) => (&value.name, Declaration::TypeAlias(value.clone())),
-            Declaration::HostType(value) => (&value.name, Declaration::HostType(value.clone())),
+            Declaration::HostType(value) => {
+                self.resolver
+                    .borrow_mut()
+                    .extend_host_type(&value.name, value.copy);
+                (&value.name, Declaration::HostType(value.clone()))
+            }
             _ => return,
         };
         self.values.borrow_mut().insert(name.clone(), declaration);
@@ -43,8 +48,11 @@ impl TypeDeclarations {
         (structs, enums)
     }
 
-    pub(super) fn set_resolver(&self, resolver: DeclarationTypeResolver) {
-        *self.resolver.borrow_mut() = resolver;
+    pub(super) fn set_resolver(&self, mut resolver: DeclarationTypeResolver) {
+        for host in self.host_definitions() {
+            resolver.extend_host_type(&host.name, host.copy);
+        }
+        self.resolver.borrow_mut().extend(resolver);
     }
 
     pub(super) fn host_definitions(&self) -> Vec<Rc<HostType>> {
@@ -58,6 +66,29 @@ impl TypeDeclarations {
             .collect()
     }
 
+    pub(super) fn copy_policy(&self) -> crate::value::copy_policy::CopyPolicy {
+        crate::value::copy_policy::CopyPolicy::Declared(self.resolver.clone())
+    }
+
+    pub(super) fn resolver(&self) -> DeclarationTypeResolver {
+        self.resolver.borrow().clone()
+    }
+
+    pub(super) fn copy_fields_eligible(&self, ty: &Type) -> bool {
+        self.resolver.borrow().copy_fields_eligible(ty)
+    }
+
+    pub(super) fn qualify_projections(
+        &self,
+        ty: &Type,
+        bounds: &HashMap<String, Vec<Type>>,
+        module: &[String],
+    ) -> Type {
+        self.resolver
+            .borrow()
+            .qualify_projections(ty, bounds, module)
+    }
+
     pub(super) fn resolve(&self, ty: &Type, module: &[String]) -> Type {
         self.resolver.borrow().resolve(ty, module)
     }
@@ -66,14 +97,18 @@ impl TypeDeclarations {
         self.resolver.borrow().is_declared_type(name)
     }
 
+    pub(super) fn trait_obligation(&self, target: &Type, required: &Type) -> bool {
+        self.resolver.borrow().trait_obligation(target, required)
+            == rils_frontend::semantic::TraitObligation::Satisfied
+    }
+
     pub(super) fn declared_value_traits(&self, name: &str) -> std::collections::HashSet<String> {
         let resolver = self.resolver.borrow();
-        let declarations = resolver.copy_types();
         let mut traits = std::collections::HashSet::new();
-        if declarations.is_declared(name) {
+        if resolver.declares_trait(name, "Copy") {
             traits.insert("Copy".into());
         }
-        if declarations.has_clone(name) {
+        if resolver.declares_trait(name, "Clone") {
             traits.insert("Clone".into());
         }
         traits

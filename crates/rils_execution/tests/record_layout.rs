@@ -43,6 +43,7 @@ fn definition(name: &str, generics: &[&str], fields: Vec<(&str, Type)>) -> Rc<St
             .collect(),
         methods: RefCell::new(HashMap::new()),
         trait_methods: RefCell::new(HashMap::new()),
+        copy_policy: Default::default(),
         implemented_traits: RefCell::new(HashSet::new()),
         associated_types: RefCell::new(HashMap::new()),
     })
@@ -148,6 +149,7 @@ fn resolves_generic_enum_payloads_as_tagged_native_layouts() {
         ],
         methods: RefCell::new(HashMap::new()),
         trait_methods: RefCell::new(HashMap::new()),
+        copy_policy: Default::default(),
         implemented_traits: RefCell::new(HashSet::new()),
         associated_types: RefCell::new(HashMap::new()),
     })];

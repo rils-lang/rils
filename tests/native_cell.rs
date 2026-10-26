@@ -130,7 +130,7 @@ fn native_ref_cell_rejects_replacement_while_referenced() {
         eval_value(source)
             .unwrap_err()
             .to_string()
-            .contains("borrowed")
+            .contains("referenced")
     );
     assert!(
         compile(source)
@@ -138,6 +138,6 @@ fn native_ref_cell_rejects_replacement_while_referenced() {
             .execute_value()
             .unwrap_err()
             .to_string()
-            .contains("borrowed")
+            .contains("referenced")
     );
 }

@@ -13,6 +13,7 @@ fn declaration(name: String) -> Rc<StructType> {
         field_indices: Default::default(),
         methods: Default::default(),
         trait_methods: Default::default(),
+        copy_policy: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     })

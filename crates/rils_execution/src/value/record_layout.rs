@@ -167,7 +167,10 @@ impl<'a> RecordLayoutResolver<'a> {
         DynamicLayout::record_with_copy(
             ty.clone(),
             layouts,
-            definition.implemented_traits.borrow().contains("Copy"),
+            definition
+                .copy_policy
+                .borrow()
+                .allows(ty, definition.implemented_traits.borrow().contains("Copy")),
         )
     }
 
@@ -244,7 +247,10 @@ impl<'a> RecordLayoutResolver<'a> {
         DynamicLayout::named_variant_with_copy(
             ty.clone(),
             alternatives,
-            definition.implemented_traits.borrow().contains("Copy"),
+            definition
+                .copy_policy
+                .borrow()
+                .allows(ty, definition.implemented_traits.borrow().contains("Copy")),
         )
     }
 }

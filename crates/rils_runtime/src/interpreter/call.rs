@@ -1,15 +1,16 @@
 use super::execution::anchored_environment;
 use super::*;
 
+mod defaults;
 mod helpers;
 mod member;
-mod path;
+pub(super) mod path;
 mod trait_defaults;
 mod user_function;
 mod variant;
 
-use helpers::{builtin_default_value, validate_native_arguments, validate_native_return};
 pub(super) use helpers::{builtin_runtime_member, select_method};
+use helpers::{validate_native_arguments, validate_native_return};
 pub(super) use trait_defaults::builtin_iterator_default_receiver;
 
 fn clone_method() -> BuiltinMethod {
@@ -129,7 +130,13 @@ impl Interpreter {
                     let mut values = Vec::with_capacity(arguments.len() + 1);
                     values.push(receiver);
                     values.extend(arguments);
-                    return self.call_user_function(function, values, span);
+                    return self.call_user_function_with_types(
+                        function,
+                        values,
+                        span,
+                        expected,
+                        &[],
+                    );
                 }
             }
             callable_value
@@ -140,7 +147,13 @@ impl Interpreter {
                 let function = callable_value
                     .into_callable::<crate::value::UserFunction>()
                     .expect("checked call target");
-                return self.call_user_function(function, arguments, span);
+                return self.call_user_function_with_types(
+                    function,
+                    arguments,
+                    span,
+                    expected,
+                    &[],
+                );
             }
             callable_value
                 if callable_value
@@ -377,49 +390,7 @@ impl Interpreter {
                         )
                     })?;
                         let target = expand_type_aliases(target, &selector.environment, span)?;
-                        let context = crate::runtime_builtins::NativeOwnedContext::from_environment(
-                            &selector.environment.borrow(),
-                        );
-                        if let Some(value) = builtin_default_value(&target, &context)
-                            .map_err(|message| RuntimeError::new(message, span))?
-                        {
-                            return Ok(value);
-                        }
-                        let Type::Named { name, .. } = &target else {
-                            return Err(RuntimeError::new(
-                                format!("type `{target}` does not implement Default"),
-                                span,
-                            ));
-                        };
-                        let value = selector
-                            .environment
-                            .borrow()
-                            .get_declaration(name)
-                            .ok_or_else(|| {
-                                RuntimeError::new(format!("unknown Default target `{name}`"), span)
-                            })?;
-                        let function = match value {
-                            crate::value::Declaration::StructType(definition) => definition
-                                .trait_methods
-                                .borrow()
-                                .get("Default")
-                                .and_then(|methods| methods.get("default"))
-                                .cloned(),
-                            crate::value::Declaration::EnumType(definition) => definition
-                                .trait_methods
-                                .borrow()
-                                .get("Default")
-                                .and_then(|methods| methods.get("default"))
-                                .cloned(),
-                            _ => None,
-                        }
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                format!("type `{target}` does not implement Default"),
-                                span,
-                            )
-                        })?;
-                        return self.call(Value::from_callable(function), &[], span);
+                        return self.default_value(&target, &selector.environment, span);
                     }
                     check_arity(
                         &format!("{}::{}", selector.trait_name, selector.method_name),
@@ -614,6 +585,17 @@ impl Interpreter {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         let (environment, segments) = anchored_environment(segments, environment, span)?;
+        if let [owner, member] = segments
+            && let Some(target) = environment.borrow().type_bindings().get(owner).cloned()
+        {
+            let candidates = environment
+                .borrow()
+                .generic_member_candidates(&Type::Variable(owner.clone()), member);
+            if let [(Type::Named { name, .. }, _)] = candidates.as_slice() {
+                return path::resolve_qualified_path(&target, name, member, &environment, span);
+            }
+            return path::resolve_bound_type_path(&target, member, &environment, span);
+        }
         let Some(first) = segments.first() else {
             return Err(RuntimeError::new("empty path", span));
         };
@@ -665,7 +647,7 @@ impl Interpreter {
         path::resolve_associated_path(
             base.into_declaration()
                 .ok_or_else(|| RuntimeError::new("associated path requires a declaration", span))?,
-            &segments[0],
+            &Type::named(segments[..index].join("::")),
             &segments[index],
             environment,
             owner_environment,
@@ -681,7 +663,18 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        path::resolve_qualified_path(target, trait_name, member, environment, span)
+        let value = path::resolve_qualified_path(target, trait_name, member, environment, span)?;
+        if let Some(function) = value.as_callable::<UserFunction>()
+            && function.owner_type.is_some()
+            && let Type::Named { arguments, .. } = expand_type_aliases(
+                &target.substitute(&environment.borrow().type_bindings()),
+                environment,
+                span,
+            )?
+        {
+            return self.specialize_user_function(function, &arguments, environment, span);
+        }
+        Ok(value)
     }
 
     pub(super) fn resolve_member(
@@ -690,7 +683,7 @@ impl Interpreter {
         name: &str,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        if let Some(member) = member::resolve_numeric_member(&object, name, span)? {
+        if let Some(member) = member::resolve_numeric_member(&object, name) {
             return Ok(member);
         }
         if let Some(member) = self.bind_builtin_iterator_default(&object, name) {

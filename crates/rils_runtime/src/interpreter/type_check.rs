@@ -224,10 +224,13 @@ fn type_implements_trait_bound(
                 super::callable::callable_kind(value).is_some_and(|kind| kind.satisfies(required))
             });
     }
-    if !arguments.is_empty() {
-        return false;
+    if arguments.is_empty() {
+        type_implements_trait(actual, name, environment)
+    } else {
+        environment
+            .borrow()
+            .implements_declared_trait(actual, bound)
     }
-    type_implements_trait(actual, name, environment)
 }
 
 pub(super) fn type_implements_trait(
@@ -241,188 +244,37 @@ pub(super) fn type_implements_trait(
     };
     let trait_name = rils_frontend::standard_library::builtin_type_name(&canonical_trait)
         .unwrap_or(&canonical_trait);
-    if rils_builtins::BLANKET_TRAIT_IMPLS
-        .iter()
-        .any(|&(bound, provided)| {
-            provided == trait_name && type_implements_trait(actual, bound, environment)
-        })
+    // Native iterator backends still carry Rust-only bounds (e.g. RangeStep).
+    // Keep their existing declared iterator protocol until those bounds have a
+    // language representation; source impls always go through the shared solver.
+    if !matches!(actual, Type::Named { name, .. } if environment.borrow().is_declared_type(name)) {
+        if trait_name == "Iterator"
+            && rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some()
+        {
+            return true;
+        }
+        if trait_name == "IntoIterator"
+            && (matches!(actual, Type::Array { .. })
+                || rils_frontend::standard_library::builtin_into_iterator_item_type(actual)
+                    .is_some()
+                || rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some())
+        {
+            return true;
+        }
+    }
+    if matches!(actual, Type::Named { name, .. }
+        if matches!(environment.borrow().get_declaration(name), Some(crate::value::Declaration::HostType(_))))
+        && matches!(trait_name, "Display" | "Debug")
     {
         return true;
     }
-    if matches!(trait_name, "Display" | "Debug") {
-        return rils_frontend::format_traits::implements(actual, trait_name, &|ty, required| {
-            let Type::Named { name, .. } = ty else {
-                return false;
-            };
-            match environment.borrow().get_declaration(name) {
-                Some(crate::value::Declaration::StructType(definition)) => {
-                    definition.implemented_traits.borrow().contains(required)
-                }
-                Some(crate::value::Declaration::EnumType(definition)) => {
-                    definition.implemented_traits.borrow().contains(required)
-                }
-                Some(crate::value::Declaration::HostType(_)) => true,
-                _ => false,
-            }
-        });
-    }
-    match trait_name {
-        "IntoIterator" if matches!(actual, Type::Array { .. }) => true,
-        "IntoIterator"
-            if rils_frontend::standard_library::builtin_into_iterator_item_type(actual)
-                .is_some()
-                || rils_frontend::standard_library::builtin_iterator_item_type(actual)
-                    .is_some() =>
-        {
-            true
-        }
-        "Iterator"
-            if rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some() =>
-        {
-            true
-        }
-        "Copy" => type_is_copy(actual, environment),
-        "Clone" => type_is_clone(actual, environment),
-        "Default" => type_is_default(actual, environment),
-        "Eq" | "Hash" => type_is_structural_key_trait(actual, trait_name, environment),
-        _ => {
-            let Type::Named { name, .. } = actual else {
-                return false;
-            };
-            if rils_builtins::native_implements(
-                rils_frontend::standard_library::builtin_type_name(name).unwrap_or(name),
-                trait_name,
-            ) {
-                return true;
-            }
-            match environment.borrow().get_declaration(name) {
-                Some(crate::value::Declaration::StructType(definition)) => {
-                    definition.implemented_traits.borrow().contains(trait_name)
-                }
-                Some(crate::value::Declaration::EnumType(definition)) => {
-                    definition.implemented_traits.borrow().contains(trait_name)
-                }
-                _ => false,
-            }
-        }
-    }
-}
-
-fn type_is_structural_key_trait(
-    actual: &Type,
-    trait_name: &str,
-    environment: &EnvironmentRef,
-) -> bool {
-    match actual {
-        Type::ConstUsize(_) => false,
-        Type::Unit | Type::Bool | Type::Char => true,
-        Type::String => rils_builtins::native_implements("string", trait_name),
-        Type::Integer(integer) => rils_builtins::native_implements(integer.name(), trait_name),
-        Type::Tuple(elements) => elements
-            .iter()
-            .all(|element| type_is_structural_key_trait(element, trait_name, environment)),
-        Type::Array { element, .. }
-        | Type::ArrayParameter { element, .. }
-        | Type::Option(element) => type_is_structural_key_trait(element, trait_name, environment),
-        Type::Result(ok, error) => {
-            type_is_structural_key_trait(ok, trait_name, environment)
-                && type_is_structural_key_trait(error, trait_name, environment)
-        }
-        Type::Named { name, .. } => match environment.borrow().get_declaration(name) {
-            Some(crate::value::Declaration::StructType(definition)) => {
-                definition.implemented_traits.borrow().contains(trait_name)
-            }
-            Some(crate::value::Declaration::EnumType(definition)) => {
-                definition.implemented_traits.borrow().contains(trait_name)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
-fn type_is_default(actual: &Type, environment: &EnvironmentRef) -> bool {
-    match rils_frontend::default::default_plan(actual) {
-        Some(rils_frontend::default::DefaultPlan::TraitCall(Type::Named { name, .. })) => {
-            match environment.borrow().get_declaration(&name) {
-                Some(crate::value::Declaration::StructType(definition)) => {
-                    definition.implemented_traits.borrow().contains("Default")
-                }
-                Some(crate::value::Declaration::EnumType(definition)) => {
-                    definition.implemented_traits.borrow().contains("Default")
-                }
-                _ => false,
-            }
-        }
-        Some(rils_frontend::default::DefaultPlan::TraitCall(_)) | None => false,
-        Some(_) => true,
-    }
-}
-
-fn type_is_copy(actual: &Type, environment: &EnvironmentRef) -> bool {
-    copy_capability(actual, environment, false)
+    environment
+        .borrow()
+        .implements_declared_trait(actual, &Type::named(&canonical_trait))
 }
 
 pub(super) fn copy_fields_eligible(actual: &Type, environment: &EnvironmentRef) -> bool {
-    copy_capability(actual, environment, true)
-}
-
-fn copy_capability(actual: &Type, environment: &EnvironmentRef, fields_only: bool) -> bool {
-    let context =
-        crate::runtime_builtins::NativeOwnedContext::from_environment(&environment.borrow());
-    let Ok(actual) = expand_type_aliases(actual, environment, Span::default()) else {
-        return false;
-    };
-    if fields_only {
-        context.copy_fields_eligible(&actual)
-    } else {
-        context.type_is_copy(&actual)
-    }
-}
-
-fn type_is_clone(actual: &Type, environment: &EnvironmentRef) -> bool {
-    match actual {
-        Type::Unknown
-        | Type::Variable(_)
-        | Type::BoundVariable { .. }
-        | Type::Associated { .. } => false,
-        Type::Option(inner) => {
-            rils_builtins::native_implements_with("Option", "Clone", |parameter, bound| {
-                parameter == "T" && bound == "Clone" && type_is_clone(inner, environment)
-            })
-        }
-        Type::Result(ok, error) => {
-            rils_builtins::native_implements_with("Result", "Clone", |parameter, bound| {
-                bound == "Clone"
-                    && match parameter {
-                        "T" => type_is_clone(ok, environment),
-                        "E" => type_is_clone(error, environment),
-                        _ => false,
-                    }
-            })
-        }
-        Type::Tuple(elements) => elements.iter().all(|ty| type_is_clone(ty, environment)),
-        Type::Array { element, .. } | Type::ArrayParameter { element, .. } => {
-            type_is_clone(element, environment)
-        }
-        Type::Named { name, .. } if name == "Vec" => true,
-        Type::Named { name, .. } => match environment.borrow().get_declaration(name) {
-            Some(crate::value::Declaration::StructType(definition)) if definition.opaque_native => {
-                rils_builtins::native_implements(
-                    rils_frontend::standard_library::builtin_type_name(name).unwrap_or(name),
-                    "Clone",
-                )
-            }
-            Some(crate::value::Declaration::StructType(definition)) => {
-                definition.implemented_traits.borrow().contains("Clone")
-            }
-            Some(crate::value::Declaration::EnumType(definition)) => {
-                definition.implemented_traits.borrow().contains("Clone")
-            }
-            _ => false,
-        },
-        _ => true,
-    }
+    environment.borrow().copy_fields_eligible(actual)
 }
 
 pub(super) fn check_arity(

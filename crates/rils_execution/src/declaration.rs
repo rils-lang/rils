@@ -1,14 +1,12 @@
 //! Name bindings for declarations, separate from runtime storage slots.
 use std::rc::Rc;
 
-use crate::value::{
-    BuiltinType, EnumType, HostType, ModuleValue, StructType, TraitType, TypeAliasType, Value,
-};
+use crate::value::{EnumType, HostType, ModuleValue, StructType, TraitType, TypeAliasType, Value};
 
 #[derive(Clone)]
 pub enum Declaration {
     HostType(Rc<HostType>),
-    BuiltinType(BuiltinType),
+    BuiltinType(crate::Type),
     Module(Rc<ModuleValue>),
     StructType(Rc<StructType>),
     EnumType(Rc<EnumType>),
@@ -20,10 +18,7 @@ impl Declaration {
     pub fn type_name(&self) -> String {
         match self {
             Self::HostType(value) => format!("type {}", value.name),
-            Self::BuiltinType(value) => match value {
-                BuiltinType::Integer(kind) => format!("type {kind}"),
-                BuiltinType::Float(kind) => format!("type {kind}"),
-            },
+            Self::BuiltinType(value) => format!("type {value}"),
             Self::Module(value) => format!("module {}", value.name),
             Self::StructType(value) => format!("type {}", value.name),
             Self::EnumType(value) => format!("type {}", value.name),

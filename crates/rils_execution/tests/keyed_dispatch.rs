@@ -4,7 +4,7 @@ use rils_execution::{
         NativeOwnedContext, call_native_owned_symbol, call_native_symbol,
         requires_owned_native_call,
     },
-    value::dynamic_sequence,
+    value::{dynamic_sequence, native_unit},
 };
 
 fn empty(owner: &str) -> Value {
@@ -35,13 +35,16 @@ fn every_declared_keyed_method_has_a_bridge_and_checks_arity() {
             let Some(symbol) = member.native_symbol else {
                 continue;
             };
-            if member.name == "new" {
-                continue;
-            }
-            let result = if requires_owned_native_call(symbol) {
-                call_native_owned_symbol(symbol, vec![], &NativeOwnedContext::default())
+            let signature = member.signature.unwrap();
+            let arguments = if signature.parameters.is_empty() && member.receiver.is_none() {
+                vec![native_unit().into()]
             } else {
-                call_native_symbol(symbol, &[])
+                vec![]
+            };
+            let result = if requires_owned_native_call(symbol) {
+                call_native_owned_symbol(symbol, arguments, &NativeOwnedContext::default())
+            } else {
+                call_native_symbol(symbol, &arguments)
             };
             let error = result
                 .unwrap_or_else(|| panic!("unregistered {symbol}"))

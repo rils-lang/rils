@@ -1,107 +1,5 @@
 use super::*;
 
-pub(super) fn builtin_default_value(
-    ty: &Type,
-    context: &crate::runtime_builtins::NativeOwnedContext,
-) -> Result<Option<Value>, String> {
-    use rils_frontend::default::DefaultPlan;
-
-    fn materialize(
-        plan: &DefaultPlan,
-        ty: &Type,
-        context: &crate::runtime_builtins::NativeOwnedContext,
-    ) -> Result<Option<Value>, String> {
-        Ok(Some(match plan {
-            DefaultPlan::Unit => Value::from(rils_execution::value::native_unit()),
-            DefaultPlan::Bool => Value::from(rils_execution::value::native_bool(false)),
-            DefaultPlan::Integer(crate::IntegerType::I8) => {
-                Value::from(crate::numeric::native_i8(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::I16) => {
-                Value::from(crate::numeric::native_i16(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::I32) => {
-                Value::from(crate::numeric::native_i32(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::I64) => {
-                Value::from(crate::numeric::native_i64(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::I128) => {
-                Value::from(crate::numeric::native_i128(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::Isize) => {
-                Value::from(crate::numeric::native_isize(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::U8) => {
-                Value::from(crate::numeric::native_u8(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::U16) => {
-                Value::from(crate::numeric::native_u16(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::U32) => {
-                Value::from(crate::numeric::native_u32(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::U64) => {
-                Value::from(crate::numeric::native_u64(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::U128) => {
-                Value::from(crate::numeric::native_u128(0))
-            }
-            DefaultPlan::Integer(crate::IntegerType::Usize) => {
-                Value::from(crate::numeric::native_usize(0))
-            }
-            DefaultPlan::Float(crate::FloatType::F32) => {
-                Value::from(rils_execution::value::native_f32(0.0))
-            }
-            DefaultPlan::Float(crate::FloatType::F64) => {
-                Value::from(rils_execution::value::native_f64(0.0))
-            }
-            DefaultPlan::Char => Value::from(rils_execution::value::native_char('\0')),
-            DefaultPlan::String => Value::from(rils_execution::value::native_string("")),
-            DefaultPlan::Tuple(elements) => {
-                let mut values = Vec::with_capacity(elements.len());
-                let Type::Tuple(types) = ty else {
-                    return Err("invalid tuple default type".into());
-                };
-                for (element, field_type) in elements.iter().zip(types) {
-                    let Some(value) = materialize(element, field_type, context)? else {
-                        return Ok(None);
-                    };
-                    values.push(value);
-                }
-                context.storage().construct_tuple(ty, values)?
-            }
-            DefaultPlan::Array {
-                element,
-                element_type,
-                length,
-            } => {
-                let mut values = Vec::with_capacity(*length);
-                for _ in 0..*length {
-                    let Some(value) = materialize(element, element_type, context)? else {
-                        return Ok(None);
-                    };
-                    values.push(value);
-                }
-                context.storage().construct_array(ty, values)?
-            }
-            DefaultPlan::Option(inner) => context.none(inner)?,
-            DefaultPlan::EmptyCollection { name, arguments } => {
-                let ty = Type::Named {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                };
-                context.empty_collection(&ty)?
-            }
-            DefaultPlan::TraitCall(_) => return Ok(None),
-        }))
-    }
-    let Some(plan) = rils_frontend::default::default_plan(ty) else {
-        return Ok(None);
-    };
-    materialize(&plan, ty, context)
-}
-
 pub(crate) fn builtin_runtime_member(
     value: &Value,
     name: &str,
@@ -114,28 +12,14 @@ pub(crate) fn builtin_runtime_member(
         return None;
     }
     let ty = receiver_type(value)?;
-    if let Some(host) = value.host_type_definition().ok()? {
-        if host.name != "Formatter" {
-            return None;
-        }
+    if value.host_type_definition().ok()?.is_some() {
+        return None;
     }
-    let owner = if crate::value::native_ops::is_iterator(value) {
-        "Iterator"
+    let member = if crate::value::native_ops::is_iterator(value) {
+        rils_builtins::builtin_member("Iterator", name)
     } else {
-        match &ty {
-            Type::Array { .. } => "Vec",
-            Type::Option(_) => "Option",
-            Type::Result(_, _) => "Result",
-            Type::String => "string",
-            Type::Named { name, .. } => name.as_str(),
-            _ => return None,
-        }
-    };
-    let member = rils_builtins::builtin_member(owner, name).or_else(|| {
-        (owner == "Iter" && rils_builtins::is_iterator_default_method(name))
-            .then(|| rils_builtins::builtin_member("Iterator", name))
-            .flatten()
-    })?;
+        rils_frontend::standard_library::builtin_member_for_type(&ty, name)
+    }?;
     let array = matches!(ty, Type::Array { .. });
     if array && !rils_builtins::sequence_view_member(member, value.as_reference().is_none()) {
         return None;
@@ -206,14 +90,47 @@ pub(crate) fn select_method(
     methods: &std::cell::RefCell<HashMap<String, Rc<UserFunction>>>,
     trait_methods: &std::cell::RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
     name: &str,
-) -> Result<Option<Rc<UserFunction>>, Vec<String>> {
+    target: &Type,
+) -> Result<Option<Rc<UserFunction>>, String> {
     if let Some(method) = methods.borrow().get(name).cloned() {
         return Ok(Some(method));
     }
+    let trait_methods = trait_methods.borrow();
+    let eligibility = trait_methods
+        .values()
+        .find_map(|methods| methods.get(name))
+        .and_then(|method| {
+            method
+                .closure
+                .borrow()
+                .declaration_types()
+                .member_candidates(target, name)
+        });
+    if let Some(candidates) = &eligibility
+        && candidates
+            .iter()
+            .all(|(_, result)| *result != rils_frontend::semantic::TraitObligation::Satisfied)
+    {
+        return Err(format!(
+            "is unavailable: type `{target}` does not implement required trait; candidates: {}",
+            candidates
+                .iter()
+                .map(|(required, result)| format!("{required} ({result:?})"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let mut candidates = trait_methods
-        .borrow()
         .iter()
         .filter_map(|(trait_name, methods)| {
+            if eligibility.as_ref().is_some_and(|candidates| {
+                !candidates.iter().any(|(required, result)| {
+                    matches!(required, Type::Named { name, .. } if name == trait_name)
+                        && *result == rils_frontend::semantic::TraitObligation::Satisfied
+                })
+            }) {
+                return None;
+            }
             methods
                 .get(name)
                 .cloned()
@@ -229,7 +146,10 @@ pub(crate) fn select_method(
                 .map(|(trait_name, _)| trait_name)
                 .collect::<Vec<_>>();
             traits.sort();
-            Err(traits)
+            Err(format!(
+                "is ambiguous for `{target}`; candidates come from traits {}",
+                traits.join(", ")
+            ))
         }
     }
 }

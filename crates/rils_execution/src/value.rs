@@ -1,3 +1,4 @@
+pub mod copy_policy;
 use std::{
     any::Any,
     cell::RefCell,
@@ -78,6 +79,8 @@ pub type HostFunctionHandler = dyn Fn(&[Value]) -> Result<Value, String>;
 #[derive(Clone)]
 pub struct UserFunction {
     pub name: String,
+    pub owner_type: Option<Type>,
+    pub owner_parameter_count: usize,
     pub generic_parameters: Vec<GenericParameter>,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
@@ -166,6 +169,7 @@ pub struct StructType {
     pub field_indices: std::cell::OnceCell<HashMap<String, usize>>,
     pub methods: RefCell<HashMap<String, Rc<UserFunction>>>,
     pub trait_methods: RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
+    pub copy_policy: RefCell<copy_policy::CopyPolicy>,
     pub implemented_traits: RefCell<HashSet<String>>,
     pub associated_types: RefCell<HashMap<String, HashMap<String, TypeAliasType>>>,
 }
@@ -194,6 +198,7 @@ pub struct EnumType {
     pub variants: Vec<EnumVariant>,
     pub methods: RefCell<HashMap<String, Rc<UserFunction>>>,
     pub trait_methods: RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
+    pub copy_policy: RefCell<copy_policy::CopyPolicy>,
     pub implemented_traits: RefCell<HashSet<String>>,
     pub associated_types: RefCell<HashMap<String, HashMap<String, TypeAliasType>>>,
 }
@@ -236,12 +241,6 @@ pub struct BoundMethod {
 pub enum BuiltinMethod {
     Native(&'static str),
     IteratorIdentity,
-}
-
-#[derive(Clone, Copy)]
-pub enum BuiltinType {
-    Integer(crate::IntegerType),
-    Float(crate::FloatType),
 }
 
 #[derive(Clone, Copy)]

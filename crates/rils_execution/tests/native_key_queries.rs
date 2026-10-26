@@ -340,6 +340,7 @@ fn nominal_keys_require_eq_and_hash_but_never_gain_copy_implicitly() {
         fields: vec![],
         methods: Default::default(),
         trait_methods: Default::default(),
+        copy_policy: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     });

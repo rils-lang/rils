@@ -1,30 +1,16 @@
 use super::*;
 use crate::environment::StorageSlot;
 
-pub(super) fn resolve_numeric_member(
-    value: &Value,
-    name: &str,
-    span: Span,
-) -> Result<Option<Value>, RuntimeError> {
+pub(super) fn resolve_numeric_member(value: &Value, name: &str) -> Option<Value> {
     let method = match super::helpers::receiver_type(value) {
-        Some(Type::Integer(_)) => {
-            rils_builtins::integer_method(name).map(|method| BuiltinMethod::Native(method.symbol))
-        }
-        Some(Type::Float(_)) => {
-            rils_builtins::float_method(name).map(|method| BuiltinMethod::Native(method.symbol))
-        }
-        _ => return Ok(None),
-    }
-    .ok_or_else(|| {
-        RuntimeError::new(
-            format!("{} has no method `{name}`", value.type_name()),
-            span,
-        )
-    })?;
-    Ok(Some(Value::from_callable(Rc::new(BuiltinBoundMethod {
+        Some(Type::Integer(_)) => rils_builtins::integer_method(name).map(|method| method.symbol),
+        Some(Type::Float(_)) => rils_builtins::float_method(name).map(|method| method.symbol),
+        _ => None,
+    }?;
+    Some(Value::from_callable(Rc::new(BuiltinBoundMethod {
         receiver: Rc::new(value.clone()),
-        method,
-    }))))
+        method: BuiltinMethod::Native(method),
+    })))
 }
 
 pub(super) fn resolve_host_or_builtin_member(
@@ -116,15 +102,9 @@ pub(super) fn bind_rils_method(
     name: &str,
     span: Span,
 ) -> Result<Value, RuntimeError> {
-    let function = select_method(methods, trait_methods, name).map_err(|traits| {
-        RuntimeError::new(
-            format!(
-                "method `{name}` is ambiguous for `{type_name}`; candidates come from traits {}",
-                traits.join(", ")
-            ),
-            span,
-        )
-    })?;
+    let target = super::helpers::receiver_type(&receiver).unwrap_or(Type::Unknown);
+    let function = select_method(methods, trait_methods, name, &target)
+        .map_err(|message| RuntimeError::new(format!("method `{name}` {message}"), span))?;
     let Some(function) = function else {
         if name == "clone" {
             return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {

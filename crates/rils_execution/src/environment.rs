@@ -4,6 +4,7 @@ use crate::declaration::{Binding, Declaration};
 use crate::{types::Type, value::Value};
 
 mod declarations;
+mod generic_types;
 mod signatures;
 use declarations::TypeDeclarations;
 
@@ -159,6 +160,7 @@ pub struct Environment {
     values: HashMap<String, StorageRef>,
     names: HashMap<String, Declaration>,
     type_bindings: HashMap<String, Type>,
+    type_bounds: HashMap<String, Vec<Type>>,
     parent: Option<EnvironmentRef>,
     module: bool,
     module_path: Vec<String>,
@@ -176,6 +178,7 @@ impl Environment {
             .as_ref()
             .map(|parent| parent.borrow().type_bindings())
             .unwrap_or_default();
+        bindings.retain(|name, _| !self.type_bounds.contains_key(name));
         bindings.extend(self.type_bindings.clone());
         bindings
     }
@@ -198,6 +201,7 @@ impl Environment {
             values: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
+            type_bounds: HashMap::new(),
             parent: None,
             module: false,
             module_path: Vec::new(),
@@ -212,6 +216,7 @@ impl Environment {
             values: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
+            type_bounds: HashMap::new(),
             parent: Some(parent),
             module: false,
             module_path,
@@ -257,6 +262,26 @@ impl Environment {
 
     pub fn is_declared_type(&self, name: &str) -> bool {
         self.declarations.is_declared_type(name)
+    }
+
+    pub fn implements_declared_trait(&self, target: &Type, required: &Type) -> bool {
+        self.declarations.trait_obligation(
+            &self.resolve_declaration_type(target),
+            &self.resolve_declaration_type(required),
+        )
+    }
+
+    pub fn copy_policy(&self) -> crate::value::copy_policy::CopyPolicy {
+        self.declarations.copy_policy()
+    }
+
+    pub fn declaration_types(&self) -> rils_frontend::semantic::DeclarationTypeResolver {
+        self.declarations.resolver()
+    }
+
+    pub fn copy_fields_eligible(&self, target: &Type) -> bool {
+        let target = self.declarations.resolve(target, &self.module_path);
+        self.declarations.copy_fields_eligible(&target)
     }
 
     pub fn declared_value_traits(&self, name: &str) -> std::collections::HashSet<String> {

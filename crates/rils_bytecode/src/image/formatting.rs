@@ -127,7 +127,7 @@ impl VirtualMachine<'_> {
             .trait_implementations
             .iter()
             .find(|implementation| {
-                implementation.target == target
+                (implementation.target == ty.to_string() || implementation.target == target)
                     && trait_name_matches(&implementation.trait_name, trait_name)
             })?
             .methods
@@ -177,7 +177,7 @@ impl VirtualMachine<'_> {
                             variant.index,
                             &field,
                         )
-                        .map(|value| (if tuple { None } else { Some(field) }, value))
+                        .map(|value| (field, value))
                         .map_err(|message| BytecodeError::new(message, span))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -196,7 +196,7 @@ impl VirtualMachine<'_> {
                     .iter()
                     .map(|field| {
                         rils_execution::value::native_instance::borrow_field(value, &field.name)
-                            .map(|value| (Some(field.name.clone()), value))
+                            .map(|value| (field.name.clone(), value))
                             .map_err(|message| BytecodeError::new(message, span))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -210,48 +210,37 @@ impl VirtualMachine<'_> {
                 ));
             }
         };
-        buffer.write_str(&name);
-        buffer.write_str(if tuple { "(" } else { " {" });
-        let depth = buffer.depth();
-        buffer.set_depth(depth + 1);
-        for (index, (field, value)) in fields.iter().enumerate() {
-            if buffer.alternate() {
-                buffer.write_str("\n");
-                buffer.write_str(&"    ".repeat(depth + 1));
-            } else if index > 0 {
-                buffer.write_str(", ");
-            } else if !tuple {
-                buffer.write_str(" ");
-            }
-            if let Some(field) = field {
-                buffer.write_str(field);
-                buffer.write_str(": ");
-            }
-            if let Some(function) = self.format_method(value, "Debug") {
-                self.execute_format_method(function, value, buffer.clone(), span)?;
-            } else {
-                let spec = FormatSpec {
-                    kind: FormatKind::Debug,
-                    alternate: buffer.alternate(),
-                    ..FormatSpec::default()
-                };
-                buffer.write_str(
-                    &crate::formatting::format_value(value, &spec)
-                        .map_err(|message| BytecodeError::new(message, span))?,
-                );
-            }
-            if buffer.alternate() {
-                buffer.write_str(",");
-            }
+        if tuple {
+            buffer.write_debug_tuple(&name, fields.iter().map(|(_, value)| value), |value| {
+                self.write_debug_value(buffer, value, span)
+            })
+        } else {
+            buffer.write_debug_record(
+                &name,
+                fields.iter().map(|(name, value)| (name.as_str(), value)),
+                |value| self.write_debug_value(buffer, value, span),
+            )
         }
-        buffer.set_depth(depth);
-        if buffer.alternate() && !fields.is_empty() {
-            buffer.write_str("\n");
-            buffer.write_str(&"    ".repeat(depth));
-        } else if !tuple && !fields.is_empty() {
-            buffer.write_str(" ");
+    }
+
+    fn write_debug_value(
+        &self,
+        buffer: &Rc<FormatterBuffer>,
+        value: &Value,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        if let Some(function) = self.format_method(value, "Debug") {
+            return self.execute_format_method(function, value, buffer.clone(), span);
         }
-        buffer.write_str(if tuple { ")" } else { "}" });
+        let spec = FormatSpec {
+            kind: FormatKind::Debug,
+            alternate: buffer.alternate(),
+            ..FormatSpec::default()
+        };
+        buffer.write_str(
+            &crate::formatting::format_value(value, &spec)
+                .map_err(|message| BytecodeError::new(message, span))?,
+        );
         Ok(())
     }
 }

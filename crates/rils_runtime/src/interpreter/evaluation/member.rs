@@ -8,6 +8,9 @@ impl Interpreter {
         span: Span,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        if let Some(value) = self.evaluate_bound_member(object, name, span, &environment)? {
+            return Ok(value);
+        }
         if let Expr::Variable {
             name: variable_name,
             ..
@@ -208,22 +211,23 @@ fn selected_method(
 ) -> Result<Option<Rc<UserFunction>>, RuntimeError> {
     let definition = rils_execution::value::native_instance::value_definition(value)
         .map_err(|message| RuntimeError::new(message, span))?;
+    let target = rils_execution::runtime_type::receiver_type(value).unwrap_or(Type::Unknown);
     match definition {
         Some(crate::value::Declaration::StructType(definition)) => {
-            super::super::call::select_method(&definition.methods, &definition.trait_methods, name)
+            super::super::call::select_method(
+                &definition.methods,
+                &definition.trait_methods,
+                name,
+                &target,
+            )
         }
-        Some(crate::value::Declaration::EnumType(definition)) => {
-            super::super::call::select_method(&definition.methods, &definition.trait_methods, name)
-        }
+        Some(crate::value::Declaration::EnumType(definition)) => super::super::call::select_method(
+            &definition.methods,
+            &definition.trait_methods,
+            name,
+            &target,
+        ),
         _ => Ok(None),
     }
-    .map_err(|traits| {
-        RuntimeError::new(
-            format!(
-                "method `{name}` is ambiguous; candidates come from traits {}",
-                traits.join(", ")
-            ),
-            span,
-        )
-    })
+    .map_err(|message| RuntimeError::new(format!("method `{name}` {message}"), span))
 }

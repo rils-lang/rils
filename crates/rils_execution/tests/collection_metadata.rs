@@ -18,6 +18,7 @@ fn key_definition(traits: &[&str]) -> Rc<StructType> {
         field_indices: Default::default(),
         methods: Default::default(),
         trait_methods: Default::default(),
+        copy_policy: Default::default(),
         implemented_traits: std::cell::RefCell::new(
             traits.iter().map(|name| (*name).into()).collect(),
         ),

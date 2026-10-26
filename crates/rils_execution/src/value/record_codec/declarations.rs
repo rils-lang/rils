@@ -62,18 +62,28 @@ impl NativeRecordCodec {
 
     fn retain_type_declarations(&mut self, source: &Self, ty: &Type) -> Result<(), String> {
         let source = source.declarations.borrow().clone();
-        let mut pending = vec![ty.clone()];
-        let mut visited = std::collections::HashSet::new();
-        while let Some(ty) = pending.pop() {
+        let mut pending = vec![(ty.clone(), Vec::<String>::new())];
+        while let Some((ty, mut ancestors)) = pending.pop() {
             if let Some(descriptor) = source.native_types.get(&ty) {
                 self.register_native_type(descriptor.clone())?;
             }
+            let mut children = Vec::new();
             match ty {
                 Type::Named { name, arguments } => {
-                    pending.extend(arguments);
-                    if !visited.insert(name.clone()) {
+                    pending.extend(
+                        arguments
+                            .iter()
+                            .cloned()
+                            .map(|argument| (argument, ancestors.clone())),
+                    );
+                    // Generic instances on separate branches need their own
+                    // substitutions. Only stop declaration cycles along this
+                    // branch: recursive opaque children need no eager layout,
+                    // and their type arguments may grow at every recurrence.
+                    if ancestors.contains(&name) {
                         continue;
                     }
+                    ancestors.push(name.clone());
                     let target = self.declarations.get_mut();
                     if (source.structs.contains_key(&name) && target.enums.contains_key(&name))
                         || (source.enums.contains_key(&name) && target.structs.contains_key(&name))
@@ -86,46 +96,61 @@ impl NativeRecordCodec {
                             || matches!((&left.host_definition, &right.host_definition), (Some(left), Some(right)) if left == right)
                     })?;
                     if let Some(definition) = source.structs.get(&name) {
-                        pending.extend(
+                        let substitutions = definition
+                            .generic_parameters
+                            .iter()
+                            .zip(&arguments)
+                            .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+                            .collect::<HashMap<_, _>>();
+                        children.extend(
                             definition
                                 .fields
                                 .iter()
-                                .map(|field| field.type_annotation.clone()),
+                                .map(|field| field.type_annotation.substitute(&substitutions)),
                         );
                     }
                     if let Some(definition) = source.enums.get(&name) {
+                        let substitutions = definition
+                            .generic_parameters
+                            .iter()
+                            .zip(&arguments)
+                            .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
+                            .collect::<HashMap<_, _>>();
                         for variant in &definition.variants {
                             match variant {
                                 crate::ast::EnumVariant::Unit { .. } => {}
-                                crate::ast::EnumVariant::Tuple { fields, .. } => {
-                                    pending.extend(fields.iter().cloned())
-                                }
-                                crate::ast::EnumVariant::Record { fields, .. } => pending.extend(
-                                    fields.iter().map(|field| field.type_annotation.clone()),
+                                crate::ast::EnumVariant::Tuple { fields, .. } => children.extend(
+                                    fields.iter().map(|field| field.substitute(&substitutions)),
                                 ),
+                                crate::ast::EnumVariant::Record { fields, .. } => {
+                                    children.extend(fields.iter().map(|field| {
+                                        field.type_annotation.substitute(&substitutions)
+                                    }))
+                                }
                             }
                         }
                     }
                 }
-                Type::Tuple(fields) => pending.extend(fields),
+                Type::Tuple(fields) => children.extend(fields),
                 Type::Array { element, .. }
                 | Type::ArrayParameter { element, .. }
                 | Type::Slice(element)
                 | Type::Option(element)
-                | Type::Reference { inner: element, .. } => pending.push(*element),
+                | Type::Reference { inner: element, .. } => children.push(*element),
                 Type::Result(ok, error) => {
-                    pending.push(*ok);
-                    pending.push(*error);
+                    children.push(*ok);
+                    children.push(*error);
                 }
                 Type::Function {
                     parameters,
                     return_type,
                 } => {
-                    pending.extend(parameters.into_iter().flatten());
-                    pending.push(*return_type);
+                    children.extend(parameters.into_iter().flatten());
+                    children.push(*return_type);
                 }
                 _ => {}
             }
+            pending.extend(children.into_iter().map(|child| (child, ancestors.clone())));
         }
         Ok(())
     }

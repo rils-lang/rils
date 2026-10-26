@@ -248,11 +248,7 @@ impl NativeRecordCodec {
                 .map(|text| Value::from(native_string(std::string::String::from(text))))
                 .map_err(|error| error.1),
             Type::Named { .. } if value.descriptor().is_rust_value() => {
-                let layout = value.layout_handle();
-                let descriptor = Rc::new(rils_value::DynamicType::new(layout));
-                Ok(Value::Dynamic(super::DynamicObject::new(
-                    descriptor, value,
-                )?))
+                super::native_instance::from_native(value, Rc::new(self.clone()))
             }
             Type::Option(_) | Type::Result(_, _) | Type::Tuple(_) | Type::Array { .. } => {
                 super::native_instance::from_native(value, Rc::new(self.clone()))
@@ -307,21 +303,11 @@ impl NativeRecordCodec {
                 native_layouts::float::field_value(value, &ty)
                     .ok_or_else(|| format!("no float codec for {ty}"))?
             }
-            Type::Named { .. } => {
-                let layout = value.layout_handle();
-                Ok(Value::Dynamic(super::DynamicObject::new(
-                    Rc::new(rils_value::DynamicType::new(layout)),
-                    value,
-                )?))
-            }
+            Type::Named { .. } => super::native_instance::from_native(value, Rc::new(self.clone())),
             _ if value.descriptor().is_rust_value()
                 || value.descriptor().record_fields().is_some() =>
             {
-                let layout = value.layout_handle();
-                let descriptor = Rc::new(rils_value::DynamicType::new(layout));
-                Ok(Value::Dynamic(super::DynamicObject::new(
-                    descriptor, value,
-                )?))
+                super::native_instance::from_native(value, Rc::new(self.clone()))
             }
             ty => Err(format!("no owned native field decoder for {ty}")),
         }

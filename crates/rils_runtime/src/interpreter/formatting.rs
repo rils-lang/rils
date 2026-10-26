@@ -166,18 +166,16 @@ impl Interpreter {
                     buffer.write_str(&name);
                     Ok(())
                 }
-                EnumVariant::Tuple { .. } => self.write_debug_tuple(
-                    &buffer,
+                EnumVariant::Tuple { .. } => buffer.write_debug_tuple(
                     &name,
-                    &fields
-                        .into_iter()
-                        .map(|(_, value)| value)
-                        .collect::<Vec<_>>(),
-                    span,
+                    fields.iter().map(|(_, value)| value),
+                    |value| self.write_debug_value(&buffer, value, span),
                 ),
-                EnumVariant::Record { .. } => {
-                    self.write_debug_record(&buffer, &name, &fields, span)
-                }
+                EnumVariant::Record { .. } => buffer.write_debug_record(
+                    &name,
+                    fields.iter().map(|(name, value)| (name.as_str(), value)),
+                    |value| self.write_debug_value(&buffer, value, span),
+                ),
             };
         }
         if let Some(definition) = rils_execution::value::native_instance::record_definition(value)
@@ -192,7 +190,11 @@ impl Interpreter {
                         .map_err(|message| RuntimeError::new(message, span))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            return self.write_debug_record(&buffer, &definition.name, &fields, span);
+            return buffer.write_debug_record(
+                &definition.name,
+                fields.iter().map(|(name, value)| (name.as_str(), value)),
+                |value| self.write_debug_value(&buffer, value, span),
+            );
         }
         Err(RuntimeError::new(
             format!("derived Debug cannot format `{}`", value.type_name()),
@@ -200,84 +202,14 @@ impl Interpreter {
         ))
     }
 
-    fn write_debug_record(
-        &mut self,
-        buffer: &Rc<FormatterBuffer>,
-        name: &str,
-        fields: &[(String, Value)],
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        buffer.write_str(name);
-        buffer.write_str(" {");
-        let depth = buffer.depth();
-        buffer.set_depth(depth + 1);
-        for (index, (field, value)) in fields.iter().enumerate() {
-            if buffer.alternate() {
-                buffer.write_str("\n");
-                buffer.write_str(&"    ".repeat(depth + 1));
-            } else if index > 0 {
-                buffer.write_str(", ");
-            } else {
-                buffer.write_str(" ");
-            }
-            buffer.write_str(field);
-            buffer.write_str(": ");
-            self.write_debug_value(buffer.clone(), value, span)?;
-            if buffer.alternate() {
-                buffer.write_str(",");
-            }
-        }
-        buffer.set_depth(depth);
-        if buffer.alternate() && !fields.is_empty() {
-            buffer.write_str("\n");
-            buffer.write_str(&"    ".repeat(depth));
-        } else if !fields.is_empty() {
-            buffer.write_str(" ");
-        }
-        buffer.write_str("}");
-        Ok(())
-    }
-
-    fn write_debug_tuple(
-        &mut self,
-        buffer: &Rc<FormatterBuffer>,
-        name: &str,
-        values: &[Value],
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        buffer.write_str(name);
-        buffer.write_str("(");
-        let depth = buffer.depth();
-        buffer.set_depth(depth + 1);
-        for (index, value) in values.iter().enumerate() {
-            if buffer.alternate() {
-                buffer.write_str("\n");
-                buffer.write_str(&"    ".repeat(depth + 1));
-            } else if index > 0 {
-                buffer.write_str(", ");
-            }
-            self.write_debug_value(buffer.clone(), value, span)?;
-            if buffer.alternate() {
-                buffer.write_str(",");
-            }
-        }
-        buffer.set_depth(depth);
-        if buffer.alternate() && !values.is_empty() {
-            buffer.write_str("\n");
-            buffer.write_str(&"    ".repeat(depth));
-        }
-        buffer.write_str(")");
-        Ok(())
-    }
-
     fn write_debug_value(
         &mut self,
-        buffer: Rc<FormatterBuffer>,
+        buffer: &Rc<FormatterBuffer>,
         value: &Value,
         span: Span,
     ) -> Result<(), RuntimeError> {
         if self.trait_format_method(value, "Debug").is_some() {
-            return self.call_format_method(value, "Debug", buffer, span);
+            return self.call_format_method(value, "Debug", buffer.clone(), span);
         }
         let spec = FormatSpec {
             kind: FormatKind::Debug,

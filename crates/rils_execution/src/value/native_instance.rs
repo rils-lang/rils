@@ -212,9 +212,11 @@ impl NativeInstancePlace {
         let layout = self.field_layout()?;
         let mut codec = self.codec.as_ref().clone().with_owned_conversion();
         let value = codec.into_native(value, layout.clone())?;
-        self.codec.commit_layout_declarations(&codec, &layout)?;
-        self.object
+        let previous = self
+            .object
             .with_mut(|payload| payload.replace_path_owned(&self.path, value))??;
+        self.codec.commit_layout_declarations(&codec, &layout)?;
+        drop(previous);
         Ok(())
     }
 

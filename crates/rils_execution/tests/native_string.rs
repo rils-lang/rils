@@ -109,9 +109,12 @@ fn all_string_members_have_native_bindings() {
     };
     for method in declaration.members {
         let symbol = method.native_symbol.unwrap();
-        assert!(receiver.descriptor().has_method(symbol));
         let signature = method.signature.unwrap();
-        let mut arguments = vec![string(" abc abc ")];
+        let mut arguments = Vec::new();
+        if method.receiver.is_some() {
+            assert!(receiver.descriptor().has_method(symbol));
+            arguments.push(string(" abc abc "));
+        }
         for parameter in signature.parameters {
             arguments.push(match parameter {
                 TypePattern::Usize => Value::from(rils_execution::value::native_usize(2)),
@@ -121,6 +124,38 @@ fn all_string_members_have_native_bindings() {
         let result = call(symbol, &arguments);
         assert!(result.is_ok(), "{}: {result:?}", method.name);
     }
+}
+
+#[test]
+fn declared_string_default_is_a_receiverless_non_copy_factory() {
+    let method = builtin("string").unwrap().member("default").unwrap();
+    assert_eq!(method.trait_name, Some("Default"));
+    assert_eq!(method.receiver, None);
+    assert!(method.signature.unwrap().parameters.is_empty());
+    let symbol = method.native_symbol.unwrap();
+    let first = call(symbol, &[]).unwrap();
+    let second = call(symbol, &[]).unwrap();
+    for value in [&first, &second] {
+        assert_eq!(
+            rils_execution::Type::of_value(value),
+            Some(rils_execution::Type::String)
+        );
+        assert!(!value.is_copy());
+        assert_eq!(value.get_cloned::<String>().as_deref(), Ok(""));
+    }
+    let Value::Native(object) = &first else {
+        panic!("default string must use its native declaration");
+    };
+    object
+        .with_mut::<rils_stdlib::stdlib::string::String, _>(|value| {
+            *value = String::from("first").into();
+        })
+        .unwrap();
+    assert_eq!(first.get_cloned::<String>().as_deref(), Ok("first"));
+    assert_eq!(second.get_cloned::<String>().as_deref(), Ok(""));
+
+    let error = call(symbol, &[string("unexpected")]).unwrap_err();
+    assert!(error.contains("expects 0"), "{error}");
 }
 
 #[test]

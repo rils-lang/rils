@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
-use rils_stdlib::stdlib::cell::ErasedRefCell;
-use rils_value::{CompactDynamicObject, DynamicValueRef, SequenceItemLease};
+use rils_value::{CompactDynamicObject, DynamicProjection, DynamicValueRef, SequenceItemLease};
 
 use crate::environment::{AssignError, EnvironmentRef, StorageRef};
 
@@ -35,10 +34,6 @@ enum ReferenceTarget {
         _lease: SequenceItemLease,
         codec: Option<Rc<NativeRecordCodec>>,
     },
-    DynamicCell {
-        cell: Rc<super::native_receiver::NativeReceiver>,
-        codec: Rc<NativeRecordCodec>,
-    },
     DynamicField(Box<NativePath>),
 }
 
@@ -50,7 +45,6 @@ impl ReferenceValue {
             || match &self.target {
                 ReferenceTarget::Storage(target) => environment.borrow().owns_storage(target),
                 ReferenceTarget::DynamicIndexedElement { .. }
-                | ReferenceTarget::DynamicCell { .. }
                 | ReferenceTarget::DynamicField(_) => false,
             }
     }
@@ -132,22 +126,22 @@ impl ReferenceValue {
         })
     }
 
-    pub fn new_dynamic_cell(value: &Value, mutable: bool) -> Result<Self, String> {
-        let cell = super::native_receiver::NativeReceiver::from_value(value)?
-            .ok_or("expected native RefCell receiver")?;
-        let codec = cell.codec_handle();
-        cell.with(|payload| {
-            payload.with_rust::<ErasedRefCell, _>(|value| {
-                value.references.set(value.references.get() + 1);
-            })
-        })??;
+    /// Attach a declaration-generated projection to its original lexical owner.
+    pub(crate) fn new_native_projection(
+        projection: DynamicProjection,
+        mutable: bool,
+        owner: Rc<super::native_receiver::NativeReceiver>,
+        codec: Rc<NativeRecordCodec>,
+    ) -> Result<Self, String> {
+        if projection.is_mutable() != mutable {
+            return Err("native projection mutability differs from its reference".into());
+        }
+        let guard = owner.reference_guard();
+        let path = NativePath::from_projection(projection, codec, owner)?;
         Ok(Self {
             mutable,
-            target: ReferenceTarget::DynamicCell {
-                cell: Rc::new(cell),
-                codec,
-            },
-            _guard: value.as_reference(),
+            target: ReferenceTarget::DynamicField(Box::new(path)),
+            _guard: guard,
         })
     }
 
@@ -210,21 +204,6 @@ impl ReferenceValue {
                         index: *index,
                         field: *field,
                         _lease: lease,
-                        codec: codec.clone(),
-                    },
-                    _guard: self._guard.clone(),
-                })
-            }
-            ReferenceTarget::DynamicCell { cell, codec } => {
-                cell.with(|payload| {
-                    payload.with_rust::<ErasedRefCell, _>(|value| {
-                        value.references.set(value.references.get() + 1);
-                    })
-                })??;
-                Ok(Self {
-                    mutable,
-                    target: ReferenceTarget::DynamicCell {
-                        cell: cell.clone(),
                         codec: codec.clone(),
                     },
                     _guard: self._guard.clone(),
@@ -318,11 +297,6 @@ impl ReferenceValue {
                     Ok(())
                 })
             })??,
-            ReferenceTarget::DynamicCell { cell, .. } => cell.with(|payload| {
-                payload.with_rust::<ErasedRefCell, _>(|value| {
-                    value.value.with(|item| callback(item.view()))
-                })
-            })??,
             ReferenceTarget::DynamicField(path) => path.with_view(callback),
         }
     }
@@ -359,39 +333,6 @@ impl ReferenceValue {
                     .map_err(|_| AssignError::BorrowedTarget)?;
                 Ok(())
             }
-            ReferenceTarget::DynamicCell { cell, codec } => {
-                let item_ty = cell.descriptor().layout().rils_type();
-                let crate::Type::Named { arguments, .. } = item_ty else {
-                    return Err(AssignError::Undefined);
-                };
-                let Some(item_ty) = arguments.first() else {
-                    return Err(AssignError::Undefined);
-                };
-                let layout = cell
-                    .with(|payload| {
-                        payload.with_rust::<ErasedRefCell, _>(|cell| {
-                            cell.value.with(|value| value.layout_handle())
-                        })
-                    })
-                    .map_err(|_| AssignError::BorrowedTarget)?
-                    .map_err(|_| AssignError::BorrowedTarget)?
-                    .map_err(|_| AssignError::BorrowedTarget)?;
-                let native = codec
-                    .as_ref()
-                    .clone()
-                    .with_owned_conversion()
-                    .into_native(value, layout)
-                    .map_err(|_| AssignError::TypeMismatch(item_ty.clone()))?;
-                cell.with(|payload| {
-                    payload.with_rust::<ErasedRefCell, _>(|value| {
-                        value.value.with_mut(|item| std::mem::replace(item, native))
-                    })
-                })
-                .map_err(|_| AssignError::BorrowedTarget)?
-                .map_err(|_| AssignError::BorrowedTarget)?
-                .map_err(|_| AssignError::BorrowedTarget)?;
-                Ok(())
-            }
             ReferenceTarget::DynamicField(path) => path.write(value),
         }
     }
@@ -403,15 +344,6 @@ impl Drop for ReferenceValue {
             ReferenceTarget::Storage(target) => target.borrow_mut().remove_reference(),
 
             ReferenceTarget::DynamicIndexedElement { .. } => {}
-            ReferenceTarget::DynamicCell { cell, .. } => {
-                let _ = cell.with(|payload| {
-                    payload.with_rust::<ErasedRefCell, _>(|value| {
-                        value
-                            .references
-                            .set(value.references.get().saturating_sub(1));
-                    })
-                });
-            }
             ReferenceTarget::DynamicField(_) => {}
         }
     }

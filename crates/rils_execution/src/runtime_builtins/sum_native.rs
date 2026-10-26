@@ -35,6 +35,28 @@ pub(super) struct SumBridge {
 }
 
 impl SumBridge {
+    pub(super) fn from_expected(
+        expected: Option<&Type>,
+        owner: &str,
+        context: &NativeOwnedContext,
+    ) -> Result<Self, String> {
+        let ty = expected.ok_or("native sum factory requires a result type")?;
+        if !ty.is_concrete_type()
+            || !matches!(
+                (owner, ty),
+                ("Option", Type::Option(_)) | ("Result", Type::Result(_, _))
+            )
+        {
+            return Err(format!(
+                "native sum factory expects concrete {owner}, found {ty}"
+            ));
+        }
+        let codec = NativeRecordCodec::with_definitions(&context.structs, &context.enums)
+            .with_owned_conversion();
+        let layout = codec.resolve_layout(ty, &context.hosts)?;
+        Ok(Self { layout, codec })
+    }
+
     pub(super) fn rils_type(&self) -> &Type {
         self.layout.rils_type()
     }

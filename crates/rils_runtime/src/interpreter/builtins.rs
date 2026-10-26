@@ -192,18 +192,16 @@ pub(super) fn install_builtins(environment: &EnvironmentRef) {
 
     install_builtin_traits(environment);
     install_builtin_structs(environment);
-    for integer in crate::IntegerType::ALL {
+    install_builtin_enums(environment);
+    for declaration in rils_builtins::BUILTINS
+        .iter()
+        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Primitive)
+    {
+        let ty = Type::from_primitive_name(declaration.path)
+            .expect("primitive declaration has a concrete language type");
         environment.borrow_mut().define(
-            integer.name(),
-            crate::value::Declaration::BuiltinType(BuiltinType::Integer(integer)),
-            false,
-            None,
-        );
-    }
-    for float in [crate::FloatType::F32, crate::FloatType::F64] {
-        environment.borrow_mut().define(
-            float.name(),
-            crate::value::Declaration::BuiltinType(BuiltinType::Float(float)),
+            declaration.path,
+            crate::value::Declaration::BuiltinType(ty),
             false,
             None,
         );
@@ -306,8 +304,30 @@ fn install_builtin_structs(environment: &EnvironmentRef) {
                 fields: declaration.fields.clone(),
                 methods: Default::default(),
                 trait_methods: Default::default(),
+                copy_policy: Default::default(),
                 implemented_traits: Default::default(),
                 associated_types: RefCell::new(associated_types),
+            })),
+            false,
+            None,
+        );
+    }
+}
+
+fn install_builtin_enums(environment: &EnvironmentRef) {
+    for declaration in rils_frontend::standard_library::builtin_runtime_enum_declarations() {
+        environment.borrow_mut().define(
+            declaration.name,
+            crate::value::Declaration::EnumType(Rc::new(EnumType {
+                name: declaration.name.into(),
+                host_definition: None,
+                generic_parameters: declaration.generic_parameters.clone(),
+                variants: declaration.variants.clone(),
+                methods: Default::default(),
+                trait_methods: Default::default(),
+                copy_policy: Default::default(),
+                implemented_traits: Default::default(),
+                associated_types: Default::default(),
             })),
             false,
             None,

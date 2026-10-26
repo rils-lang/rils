@@ -109,6 +109,16 @@ pub(in crate::interpreter) fn expand_type_aliases(
                     .iter()
                     .map(|argument| expand(argument, environment, span, stack))
                     .collect::<Result<Vec<_>, _>>()?;
+                let projection = Type::Associated {
+                    base: Box::new(base.clone()),
+                    trait_name: trait_name.clone(),
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                };
+                let resolved = environment.borrow().resolve_declaration_type(&projection);
+                if resolved != projection {
+                    return expand(&resolved, environment, span, stack);
+                }
                 if trait_name.as_deref() == Some("IntoIterator")
                     && name == "IntoIter"
                     && arguments.is_empty()
@@ -125,6 +135,25 @@ pub(in crate::interpreter) fn expand_type_aliases(
                 } else {
                     trait_name.as_deref()
                 };
+                if lookup_trait != trait_name.as_deref() {
+                    let projection = Type::Associated {
+                        base: Box::new(base.clone()),
+                        trait_name: lookup_trait.map(str::to_owned),
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    };
+                    let resolved = environment.borrow().resolve_declaration_type(&projection);
+                    if resolved != projection {
+                        return expand(&resolved, environment, span, stack);
+                    }
+                }
+                if let Some(message) = environment
+                    .borrow()
+                    .declaration_types()
+                    .projection_error(&projection)
+                {
+                    return Err(RuntimeError::new(message, span));
+                }
                 let Type::Named {
                     name: target_name, ..
                 } = &base
@@ -338,6 +367,9 @@ pub(in crate::interpreter) fn expand_type_aliases(
         }
     }
 
-    let ty = environment.borrow().resolve_declaration_type(ty);
+    let ty = environment.borrow().qualify_type_projections(ty);
+    let ty = environment
+        .borrow()
+        .resolve_declaration_type(&ty.substitute(&environment.borrow().type_bindings()));
     expand(&ty, environment, span, &mut Vec::new())
 }

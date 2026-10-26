@@ -100,3 +100,26 @@ fn formatter_uses_the_stdlib_native_layout_and_shared_output() {
     buffer_from_value(&value).unwrap().write_str("text");
     assert_eq!(buffer.finish(), "text");
 }
+
+#[test]
+fn host_payloads_do_not_impersonate_the_stdlib_formatter() {
+    use rils_execution::value::{HostObject, HostType};
+
+    for name in ["Formatter", "UserBuffer"] {
+        let buffer = Rc::new(FormatterBuffer::new(false));
+        let mut value = Value::HostObject(Rc::new(HostObject {
+            type_definition: Rc::new(HostType {
+                name: name.into(),
+                base_types: Default::default(),
+                copy: false,
+                methods: RefCell::default(),
+            }),
+            payload: Rc::new(buffer.clone()),
+        }));
+        for _ in 0..3 {
+            assert!(buffer_from_value(&value).is_err(), "{name}");
+            value = borrowed(value);
+        }
+        assert!(buffer.finish().is_empty());
+    }
+}

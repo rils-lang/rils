@@ -200,19 +200,22 @@ impl Interpreter {
                             *span,
                         ));
                     }
-                    if !self.frontend_semantics_verified
-                        && generic_parameters
-                            .iter()
-                            .any(|parameter| !parameter.bounds.is_empty())
-                    {
-                        return Err(RuntimeError::new(
-                            "conditional trait impl bounds are not supported yet",
-                            *span,
-                        ));
-                    }
                     if !self.frontend_semantics_verified {
+                        let assumptions = generic_parameters
+                            .iter()
+                            .map(|parameter| {
+                                (
+                                    parameter.name.clone(),
+                                    Type::BoundVariable {
+                                        name: parameter.name.clone(),
+                                        bounds: parameter.bounds.clone(),
+                                    },
+                                )
+                            })
+                            .collect();
+                        let target = target.substitute(&assumptions);
                         for bound in &definition.bounds {
-                            if !type_implements_trait(target, bound, &environment) {
+                            if !type_implements_trait(&target, bound, &environment) {
                                 return Err(RuntimeError::new(
                                     format!(
                                         "type `{target}` must implement supertrait `{bound}` before implementing `{}`",
@@ -247,11 +250,25 @@ impl Interpreter {
                         }
                     {
                         return Err(RuntimeError::new(
-                            "conditional Copy implementations are not supported yet",
+                            "specialized Copy implementations are not supported yet",
                             *span,
                         ));
                     }
-                    if definition.name == "Copy" && !copy_fields_eligible(target, &environment) {
+                    let assumptions = generic_parameters
+                        .iter()
+                        .map(|parameter| {
+                            (
+                                parameter.name.clone(),
+                                Type::BoundVariable {
+                                    name: parameter.name.clone(),
+                                    bounds: parameter.bounds.clone(),
+                                },
+                            )
+                        })
+                        .collect();
+                    if definition.name == "Copy"
+                        && !copy_fields_eligible(&target.substitute(&assumptions), &environment)
+                    {
                         return Err(RuntimeError::new(
                             format!(
                                 "`{target}` cannot implement Copy because it contains non-Copy fields"
@@ -281,13 +298,44 @@ impl Interpreter {
                     }
                 }
                 for method in methods {
-                    let method_environment = Environment::child(environment.clone());
+                    let mut lexical_environment = environment.clone();
+                    if let Some(module) = &method.definition_module {
+                        lexical_environment = Environment::root(&environment);
+                        for segment in module {
+                            let declaration = lexical_environment.borrow().get_declaration(segment);
+                            let Some(crate::value::Declaration::Module(module)) = declaration
+                            else {
+                                return Err(RuntimeError::new(
+                                    format!("default method module `{segment}` is unavailable"),
+                                    method.span,
+                                ));
+                            };
+                            lexical_environment = module.members.clone();
+                        }
+                    }
+                    let method_environment = Environment::child(lexical_environment);
                     method_environment.borrow_mut().define(
                         "Self",
                         target_value.clone(),
                         false,
                         None,
                     );
+                    let mut function_generics = generic_parameters.clone();
+                    for generic in &method.generic_parameters {
+                        if function_generics
+                            .iter()
+                            .any(|existing| existing.name == generic.name)
+                        {
+                            return Err(RuntimeError::new(
+                                format!("duplicate generic parameter `{}`", generic.name),
+                                method.span,
+                            ));
+                        }
+                        function_generics.push(generic.clone());
+                    }
+                    method_environment
+                        .borrow_mut()
+                        .set_generic_bounds(&function_generics);
                     let mut parameters = method.parameters.clone();
                     if let Some(self_index) = parameters
                         .iter()
@@ -305,10 +353,12 @@ impl Interpreter {
                     }
                     for parameter in &mut parameters {
                         if let Some(annotation) = &mut parameter.type_annotation {
-                            expand_source_type(annotation, &environment, parameter.span)?;
+                            let substituted =
+                                substitute_associated(annotation, target, &associated_type_values);
+                            expand_source_type(&substituted, &method_environment, parameter.span)?;
                             *annotation = expand_type_aliases(
-                                &substitute_associated(annotation, target, &associated_type_values),
-                                &environment,
+                                &substituted,
+                                &method_environment,
                                 parameter.span,
                             )?;
                         }
@@ -317,37 +367,20 @@ impl Interpreter {
                         .return_type
                         .as_ref()
                         .map(|return_type| {
-                            expand_source_type(return_type, &environment, method.span)?;
-                            expand_type_aliases(
-                                &substitute_associated(
-                                    return_type,
-                                    target,
-                                    &associated_type_values,
-                                ),
-                                &environment,
-                                method.span,
-                            )
+                            let substituted =
+                                substitute_associated(return_type, target, &associated_type_values);
+                            expand_source_type(&substituted, &method_environment, method.span)?;
+                            expand_type_aliases(&substituted, &method_environment, method.span)
                         })
                         .transpose()?;
-                    let mut function_generics = generic_parameters.clone();
-                    for generic in &method.generic_parameters {
-                        if function_generics
-                            .iter()
-                            .any(|existing| existing.name == generic.name)
-                        {
-                            return Err(RuntimeError::new(
-                                format!("duplicate generic parameter `{}`", generic.name),
-                                method.span,
-                            ));
-                        }
-                        function_generics.push(generic.clone());
-                    }
                     let function_body = method.body.clone();
                     let semantic_expression_ids = self
                         .semantic_expression_ids
                         .as_ref()
                         .map(|ids| ids.for_cloned_block(&method.body, &function_body));
                     let function = Rc::new(UserFunction {
+                        owner_type: Some(target.clone()),
+                        owner_parameter_count: generic_parameters.len(),
                         name: trait_definition.as_ref().map_or_else(
                             || format!("{target_name}::{}", method.name),
                             |definition| {
