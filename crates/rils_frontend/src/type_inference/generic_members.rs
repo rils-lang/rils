@@ -8,7 +8,7 @@ impl Inferencer<'_> {
         member: &str,
         bound: bool,
     ) -> Option<Type> {
-        let target = self.syntax_type(target);
+        let target = self.declaration_types.resolve_canonical(target);
         let candidates = self.declaration_types.member_candidates(&target, member)?;
         let mut eligible = candidates
             .iter()
@@ -35,7 +35,7 @@ impl Inferencer<'_> {
         {
             parameters.remove(0);
         }
-        Some(self.syntax_type(&signature))
+        Some(self.declaration_types.resolve_canonical(&signature))
     }
 
     pub(super) fn bound_member_type(&self, target: &Type, member: &str) -> Option<Type> {

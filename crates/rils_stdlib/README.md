@@ -2,8 +2,6 @@
 
 `rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
-Formatter methods and derived Debug use the standard library's declared implementations. The execution layer supplies a generic native call context and borrowed child traversal.
-
 Box/Rc/Weak select their Rust instances with `#[rils_native(opaque, RustTypePath)]`.
 Generated layouts instantiate each language parameter as `DynamicValue` and do not resolve
 indirect child layouts eagerly. Generated call adapters invoke the original Rust bodies,
@@ -23,15 +21,25 @@ visitor borrowed as `&dyn Fn`, which can retain the caller's declaration context
 All callbacks receive the shared `rils_syntax::format::FormatSpec`; the declaration
 owns supported kinds, precision, signs and child formatting. The shared
 `stdlib::fmt::finish_rendered` applies width, alignment and padding to rendered content.
-`stdlib::fmt::format_arguments_with<T>` assembles placeholders using a caller-supplied
-renderer, independent of execution values; that renderer applies `finish_rendered` once. Aggregate policies pass only kind and alternate mode to
+`stdlib::fmt::format_arguments_with<T, E>` assembles placeholders using a caller-supplied
+renderer and preserves its error type (`E: From<String>`), independent of execution values;
+that renderer applies `finish_rendered` once. Aggregate policies pass only kind and alternate mode to
 children. Numeric families generate these registrations from their existing declarations;
 string, Option, Result and Vec register their policies beside their definitions.
 `stdlib::fmt` registers structural policies for unit, tuples, arrays and nominal records
 and variants. Execution supplies borrowed child access and custom native method dispatch.
-Derived script Debug implementations share `FormatterBuffer::write_debug_record` and
-`write_debug_tuple` for punctuation and indentation; backend callbacks invoke each child's
-script Debug implementation. Nested callbacks restore indentation depth even on failure.
+`with_capability` adds declaration-owned format kinds and recursive child requirements;
+`FormatRegistration::capability` registers semantic requirements without a renderer.
+The frontend queries this metadata and resolves user traits by declaration identity;
+registering a Rust renderer alone does not grant a language trait.
+
+Formatter methods use `#[rils_context(public::handler::path)]`. The generated dispatcher
+calls standard-library handlers through `rils_native::NativeCallContext`: checked reads,
+short mutable access, layout resolution, projection, publication and generic trait/native
+calls. Backend-owned values and callback errors stay in the backend. The standard library
+owns derived Debug field traversal, variant selection, result validation and layout punctuation.
+Callbacks run after releasing Rust mutable access; indentation is restored even on failure.
+Borrowed nested views retain native method registrations and lexical reference owners.
 Access is
 borrowed throughout and does not require Clone or a temporary owned value. Builtin scalar
 descriptors no longer duplicate `Display::fmt` handlers. Explicit custom native handlers
@@ -181,8 +189,8 @@ derive 函数写作 `#[rils_derive(TraitName)]`，明确关联模块内标记导
 
 标准库构建时通过 `stdlib_definitions!` 导出同一组声明，元数据与 `native_call_registry!` 分别消费
 这些定义，自动汇集类型目录以及借用调用、拥有型调用、构造和脚本回调入口；依赖方无需读取
-标准库源码目录，也不维护类型或方法模块名单。Formatter 的上下文调用和
-Iterator::next 的通用执行入口暂留独立适配；它们不代表对应专用实现已经迁完。
+标准库源码目录，也不维护类型或方法模块名单。Formatter 的上下文调用由声明生成；
+Iterator::next 的通用执行入口仍保留独立适配。
 
 `Option` 和 `Result` 的所有成员方法均在这里定义。方法体是普通 Rust 代码，编辑器可按 Rust
 语法分析；`#[export_rils]` 仅标记需要生成绑定的方法，宏展开时会移除此标记。
@@ -216,7 +224,16 @@ Rils 借用返回持有 owner、路径及租约的 `DynamicProjection`，多个�
 但不能替换有存活子投影或集合迭代租约的父值。投影保留原 receiver 的词法来源和声明上下文。
 动态替换的关联输出保留旧值与方法指定的结果映射，在成功发布声明上下文后再完成取出或析构；
 自定义原生值的析构回调可以观察完整的新上下文，失败替换不会发布输入的注册信息。
-`Cell::get` 的 Copy 条件当前在运行时检查，导出方法的前端泛型约束仍是后续工作。
+`Cell::get` 的隐藏后端要求 `SlotCopy<T>`，语言侧通过同一 impl 上的
+`#[rils_where(T: Copy)]` 显式声明；宏不根据 Cell 或 SlotCopy 的名字猜测约束。
+生成的每个固有方法保留自己的 impl 和方法约束，共享前端按 receiver 与调用签名实例化，
+复用项目 trait 查询。`get` 在分析阶段检查 Copy，`set` 和 `replace` 不受该条件影响；
+存储层继续防御直接原生调用中的非 Copy 读取。
+
+HashMap/HashSet 的键操作同样通过 `#[rils_where(K: Eq + Hash)]` 或 `T` 的对应条件声明，
+复制查询与集合运算另外声明实际复制的参数为 `Clone`。前端不再按集合名字扫描类型标注，
+也不再单独维护键类型名单：构造、长度、清空和迭代保持无键约束，方法调用和绑定方法值使用
+共享声明查询。运行时的 `storage::KeyPolicy` 继续验证直接原生调用，并保留完整键身份。
 Rust 包装类型通过 `Deref` / `DerefMut` 访问底层容器或句柄；拥有型转换使用 `From` / `Into`。
 
 原生类型的 trait 映射目前支持 `Clone`、`Copy`、`Default`、`Eq`、`Hash` 和 `BitFlags`。无条件实现标在类型或数值族声明上，
@@ -226,16 +243,22 @@ Rust 包装类型通过 `Deref` / `DerefMut` 访问底层容器或句柄；拥�
 宏从 impl 的泛型 bound 生成条件元信息，Rust 编译器检查实际 trait 实现；
 未标记的辅助 trait impl 仍只在 Rust 内部使用。条件元信息支持泛型参数上的
 `Clone`、`Copy`、`Default`、`Eq`、`Hash` bound，可写在参数或 `where` 子句中；
-脚本侧条件 impl 的执行仍未开放。
+脚本侧条件 impl 的检查和执行使用共享声明查询；用户 blanket impl 与特化仍未开放。
 
 基础 trait 的 Rils 声明集中位于 `src/stdlib/traits.rs`，
 各自使用 `#[decl_rils(core::...)] mod` 定义。trait 的限定父 trait 路径绑定对应 Rust trait；
 其他父 trait 写入 Rils 的继承关系。模块内未标记的辅助函数保留为普通 Rust 函数。
 可选的 `#[rils_derive(TraitName)]` 函数也定义在该模块内，接收类型声明 AST 并返回生成的 impl。
+可通过 `#[rils_derive(TraitName, fields(core::path::Trait))]` 声明每个字段需满足的 trait，
+也可以列出多个 trait。共享前端在解析字段的声明身份后验证约束，trait 查询递归保留这些约束；
+`Eq` 和 `Hash` 使用该协议，不再在语法阶段枚举支持的字段类型。
+需要检查同一作用域声明时，可增加第二个参数 `scope: &[Stmt]`；这是该词法作用域尚未展开的声明，
+不包含外层或其他模块。单参数生成器保持原有写法。`Debug` 的生成器及字段检查位于
+`src/stdlib/fmt/derive.rs`，通过 `core::fmt` 的 `#[rils_derive(Debug)]` 登记，语法层不再特殊识别它。
 生成器可使用 `rils_syntax::rils_quote! { ... }` 写 Rils 语法，使用
 `rils_quote_tokens!` 组装片段，支持 `#name` 插值与 `#(#items),*` 列表展开；
-派生展开时自动将解析错误定位到被派生的声明。当前 `Clone` 支持泛型 struct 和 enum，
-`Copy`、`Eq`、`Hash` 支持非泛型 struct 和 enum，`Default` 支持 struct；泛型条件 impl 尚待支持。
+派生展开时自动将解析错误定位到被派生的声明。当前 `Debug`、`Clone` 支持泛型 struct 和 enum，
+`Copy` 支持泛型 struct 和 enum，`Eq`、`Hash` 当前支持非泛型 struct 和 enum，`Default` 支持 struct；条件 impl 按具体参数的约束检查。
 `BitFlags` 只由宿主 flags enum 自动实现，不提供脚本侧 derive。
 `rils_syntax_macros` 在构建时从标准库定义模块收集带 `#[rils_derive(TraitName)]` 的函数，生成静态注册表；
 新增 trait 派生不需要再维护一份独立的名称列表。

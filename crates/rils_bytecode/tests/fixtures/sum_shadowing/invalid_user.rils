@@ -1,0 +1,4 @@
+mod custom {
+    struct Option { value: i32 }
+    fn unexpected_argument(value: Option<i32>) {}
+}

@@ -17,6 +17,7 @@ pub(super) struct ImplementationDeclaration {
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub associated_types: Vec<crate::ast::AssociatedType>,
     pub methods: Vec<String>,
+    pub field_traits: Vec<Type>,
     pub module: Vec<String>,
 }
 
@@ -101,6 +102,7 @@ impl DeclarationTypeResolver {
     fn check_requirements(
         &self,
         declaration: &ImplementationDeclaration,
+        target: &Type,
         bindings: &HashMap<String, Type>,
         query: &RefCell<Query>,
     ) -> TraitObligation {
@@ -116,6 +118,22 @@ impl DeclarationTypeResolver {
                 if result != TraitObligation::Satisfied {
                     return result;
                 }
+            }
+        }
+        if !declaration.field_traits.is_empty() {
+            let mut outcome = TraitObligation::Unsatisfied;
+            let eligible = self.copy_types.fields_satisfy(target, |field| {
+                for bound in &declaration.field_traits {
+                    let bound = self.resolve_canonical(bound);
+                    outcome = self.solve(field, &bound, query);
+                    if outcome != TraitObligation::Satisfied {
+                        return false;
+                    }
+                }
+                true
+            });
+            if !eligible {
+                return outcome;
             }
         }
         TraitObligation::Satisfied
@@ -161,7 +179,7 @@ impl DeclarationTypeResolver {
             else {
                 continue;
             };
-            match self.check_requirements(declaration, &bindings, query) {
+            match self.check_requirements(declaration, target, &bindings, query) {
                 Satisfied => matches += 1,
                 Unsatisfied => {}
                 other => failure = other,

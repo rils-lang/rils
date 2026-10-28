@@ -48,6 +48,8 @@ fn annotations_reach_nested_constructor_expressions_for_every_consumer() {
     let source = include_str!("fixtures/generic_enum_inference/contextual.rils");
     let program = parse(lex(source).unwrap()).unwrap();
     let analysis = analyze_program(&program);
+    let resolver =
+        rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], &program)]);
     for statement in &program.statements {
         let Stmt::Let {
             type_annotation: Some(expected),
@@ -57,10 +59,11 @@ fn annotations_reach_nested_constructor_expressions_for_every_consumer() {
         else {
             continue;
         };
+        let expected = resolver.resolve(expected, &[]);
         let ids = analysis.typeck_results.expression_ids_at(value.span());
         assert!(
             ids.iter()
-                .any(|id| analysis.typeck_results.expression_type(*id) == Some(expected)),
+                .any(|id| analysis.typeck_results.expression_type(*id) == Some(&expected)),
             "{expected}: {source}"
         );
         if let rils_frontend::ast::Expr::RecordLiteral { fields, .. } = value

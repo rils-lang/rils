@@ -54,7 +54,7 @@ impl Interpreter {
                 .and_then(|ids| ids.get(expression))
                 .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
         {
-            let expected = expand_type_aliases(
+            let expected = expand_resolved_type(
                 &inferred.substitute(&environment.borrow().type_bindings()),
                 &environment,
                 expression.span(),

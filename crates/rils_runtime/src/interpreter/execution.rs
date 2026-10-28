@@ -17,7 +17,7 @@ impl Interpreter {
                 ..
             } = statement
             {
-                if environment.borrow().binding(name).is_some() {
+                if environment.borrow().contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
@@ -100,7 +100,7 @@ impl Interpreter {
                 span,
                 ..
             } => {
-                if environment.borrow().binding(name).is_some() {
+                if environment.borrow().contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
@@ -207,7 +207,7 @@ impl Interpreter {
                     .as_ref()
                     .and_then(|ids| ids.get(initializer))
                     .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
-                    .map(|ty| expand_type_aliases(ty, &environment, *span))
+                    .map(|ty| expand_resolved_type(ty, &environment, *span))
                     .transpose()?;
                 let contextual_type = type_annotation.as_ref().or(inferred_type.as_ref());
                 let value = self.evaluate(initializer, environment.clone())?;
@@ -311,7 +311,7 @@ impl Interpreter {
                     if definition.opaque_native
                         && definition.fields.is_empty()
                         && rils_builtins::builtin(name).is_some_and(|builtin| builtin.opaque_native));
-                if environment.borrow().binding(name).is_some() && !shadows_builtin {
+                if environment.borrow().contains_local(name) && !shadows_builtin {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
@@ -364,7 +364,7 @@ impl Interpreter {
                 span,
                 ..
             } => {
-                if environment.borrow().binding(name).is_some() {
+                if environment.borrow().contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
@@ -442,7 +442,7 @@ impl Interpreter {
                 span,
                 ..
             } => {
-                if environment.borrow().binding(name).is_some() {
+                if environment.borrow().contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,

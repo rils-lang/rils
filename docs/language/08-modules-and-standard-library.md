@@ -46,6 +46,39 @@ let answer = sum(20, 22);
 都以 `model::Item` 作为 `type_of` 结果；`use model::Item as LocalItem` 不改变类型身份。
 原生容器布局可以读取未导入的声明和内部私有字段类型，无需把这些名称公开给源码。
 
+嵌套模块可以声明与外层同名的类型别名、struct、enum、trait 和子模块；同一作用域内的
+重复声明仍会报错。模块内的相对路径优先解析当前模块的声明，例如内层和根模块都存在
+`values` 时，内层的 `values::answer()` 使用内层函数及其签名；`crate::values::answer()`
+显式访问根模块。不同模块的同名名义类型或 trait 仍是不同声明，不能相互替代。
+方法直接调用、绑定方法及关联方法函数值均使用解析后的完整类型身份；trait 限定调用同时
+保留 trait 身份，不会仅凭名称末段选中另一个模块或标准库类型的方法。
+同名类型别名也可以具有不同的泛型参数数量；Analyzer 的定义和引用详情按各自声明展开，
+不会把另一个模块的别名目标或参数数量用于当前名称。
+
+模块声明可以遮蔽标准库短名称；需要同时使用标准库类型时，可通过显式导入别名区分：
+
+```rust
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    pub fn check() -> bool {
+        let own = HashMap { value: 7 };
+        let native = NativeMap::<i32, i32>::new();
+        own.value == 7 && native.is_empty()
+    }
+}
+assert!(custom::check());
+```
+
+类型一经解析，构造器结果、类型别名、泛型实参及函数签名就保留该身份，不会在使用处重新
+按短名称绑定到本地声明。标准库方法的 trait 约束仍然适用。
+
+模块内的 `Option`、`Result` 同样按声明解析，可以是用户 struct、enum 或类型别名，
+不必为 `impl Default for Option` 写额外限定路径。需要原生 sum 时，分别从
+`core::option::Option`、`core::result::Result` 导入别名；泛型参数数量以实际声明为准，
+例如用户 `Result<T>` 可以只有一个参数，而原生 `Result<T, E>` 仍要求两个参数。
+根作用域目前仍禁止声明与预置类型同名的类型。
+
 推荐使用项目模式。在项目根目录放置 `rils.toml`，文件名自动映射为模块路径，不需要再写
 `mod name;`：
 

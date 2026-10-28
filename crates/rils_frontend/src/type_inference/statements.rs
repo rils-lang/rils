@@ -172,7 +172,7 @@ impl Inferencer<'_> {
                 let parameter_types = parameters
                     .iter()
                     .map(|parameter| {
-                        self.syntax_type(
+                        self.declaration_types.resolve_canonical(
                             &self
                                 .optional_syntax_type(parameter.type_annotation.as_ref())
                                 .substitute(&bound_types),

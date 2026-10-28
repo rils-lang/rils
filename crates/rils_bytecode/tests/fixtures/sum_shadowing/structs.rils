@@ -1,0 +1,23 @@
+mod custom {
+    use core::option::Option as NativeOption;
+    use core::result::Result as NativeResult;
+    pub struct Option { value: i32 }
+    pub struct Result { value: i32 }
+    impl Default for Option {
+        fn default() -> Self { Option { value: 20 } }
+    }
+    impl Default for Result {
+        fn default() -> Self { Result { value: 22 } }
+    }
+    fn accept(value: Option) -> Option { value }
+    fn native(value: NativeOption<i32>) -> NativeResult<i32, string> {
+        Ok(value.unwrap())
+    }
+    pub fn check() -> bool {
+        let left: Option = accept(Option::default());
+        let right: Result = Result::default();
+        let empty: NativeOption<i32> = NativeOption::default();
+        left.value + right.value == native(Some(42)).unwrap() && empty.is_none()
+    }
+}
+custom::check()

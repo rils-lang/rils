@@ -30,6 +30,11 @@ pub(crate) fn type_tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
             quote!(TypePattern::Generic(#name))
         }
         Type::Named { name, arguments } => {
+            // These signatures belong to the standard library declaration package;
+            // normalize its type names here, after parsing has preserved the path.
+            if let Some(builtin) = Type::from_builtin_name(name, arguments) {
+                return type_tokens(&builtin);
+            }
             let path = if name == "Iterator" { "Iter" } else { name };
             let path = LitStr::new(path, proc_macro2::Span::call_site());
             let arguments = arguments

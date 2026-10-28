@@ -21,11 +21,31 @@ pub(in crate::interpreter) fn expand_type_aliases(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<Type, RuntimeError> {
+    expand_type(ty, environment, span, true)
+}
+
+pub(in crate::interpreter) fn expand_resolved_type(
+    ty: &Type,
+    environment: &EnvironmentRef,
+    span: Span,
+) -> Result<Type, RuntimeError> {
+    expand_type(ty, environment, span, false)
+}
+
+fn expand_type(
+    ty: &Type,
+    environment: &EnvironmentRef,
+    span: Span,
+    source: bool,
+) -> Result<Type, RuntimeError> {
     fn resolve_type_path(
         environment: &EnvironmentRef,
         name: &str,
         span: Span,
     ) -> Option<crate::value::Declaration> {
+        if let Some(declaration) = environment.borrow().canonical_declaration(name) {
+            return Some(declaration);
+        }
         if let Some(
             value @ (crate::value::Declaration::StructType(_)
             | crate::value::Declaration::EnumType(_)
@@ -367,9 +387,14 @@ pub(in crate::interpreter) fn expand_type_aliases(
         }
     }
 
-    let ty = environment.borrow().qualify_type_projections(ty);
+    let ty = if source {
+        let ty = environment.borrow().qualify_type_projections(ty);
+        environment.borrow().resolve_declaration_type(&ty)
+    } else {
+        ty.clone()
+    };
     let ty = environment
         .borrow()
-        .resolve_declaration_type(&ty.substitute(&environment.borrow().type_bindings()));
+        .resolve_canonical_type(&ty.substitute(&environment.borrow().type_bindings()));
     expand(&ty, environment, span, &mut Vec::new())
 }

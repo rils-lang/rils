@@ -21,19 +21,18 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 ## 泛型 trait bound 一致性
 
 - 泛型自由函数与 impl 方法已共用具体实例缓存，普通 trait 约束与条件 impl 已接入共享查询；继续完善 Fn/FnMut/FnOnce 的静态捕获能力检查，以及捕获局部环境的泛型函数实例化。
-- `decl_rils` 导出方法时需保留 `where` 约束并交由共享前端检查；当前 `Cell<T>::get()` 的 `T: Copy` 只能在执行时拒绝不匹配的值。
-- 泛型条件 impl 仍未开放；关联函数的 owner 参数与方法参数需要独立表达，当前不支持 `Owner::<T>::method::<U>` 两组显式参数。
-
+- 标准库结构体固有方法的类型参数约束已从 Rust impl、方法和显式存储映射导出，`Cell<T>::get()` 的 Copy 条件已接入共享静态检查。后续把其他声明形式的约束投影收拢到相同协议，并扩展复合类型谓词；Rils 源码 `where` 语法仍待设计。
+- 关联函数的 owner 参数与方法参数需要独立表达，当前不支持 `Owner::<T>::method::<U>` 两组显式参数。
 - 数组签名已支持 `const N: usize` 与长度推导；后续扩展 const 表达式、函数体内的 const 值读取与显式 const 实参。
 
 ## 优化项
 
 ### 标准库实现继续收拢
 
-- Range 的数值实例化、Formatter 的执行方法与 Debug 派生代码生成仍有专用分支，需基于声明和通用调用上下文继续迁移。原生结构排版已通过格式化注册迁入标准库，解释器与 VM 的派生 Debug 共用标准库排版方法。
+- Range 的数值实例化仍有专用分支，需基于声明继续迁移。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
 - Range 的动态步进后端暂缓，优先沿用 Rust 风格的 trait、泛型和现有标准库方法体收拢；不把动态存储协议作为这一阶段的前置条件。
-- 前端的格式化能力、集合键约束和泛型递归布局检查仍需收拢到声明元数据；不能仅以私有字段或运行时格式化注册推断静态 trait 与间接布局性质。普通函数调用已使用声明签名；用户类型不再因与标准库容器同名而跳过递归检查。
-- 统一内建 sum 名称与用户模块声明的作用域身份：目前模块内定义 `struct Option` 后，裸 `impl Default for Option` 仍会按内建泛型解析；即使用 `self::Option` 限定，解释器仍报预置名称重复。需由共享声明解析处理，并补齐解释器与 VM 对照，不能仅凭规范类型见证测试宣称同名源码类型已可用。
+- HashMap/HashSet 的键与复制约束已由方法声明提供，前端专用键名单已删除。有序集合的语言侧 `Ord` 契约尚未声明，需要先讨论扩展；泛型递归布局性质仍需收拢到声明元数据，不能仅以私有字段或运行时注册推断静态能力。格式化能力与普通函数调用已使用声明；用户同名类型不再跳过递归检查。
+- 根作用域的用户声明与预置名称仍共用名称空间，例如顶层 `struct Option` 被共享前端判为重复定义。需统一 prelude 与用户根声明的作用域和规范身份，不能只放宽重复名称检查。模块内的 `Option`/`Result` 遮蔽已修复，类型路径由共享声明解析确定，覆盖泛型 enum、trait impl、原生 sum 嵌套和跨文件的解释器/VM 对照。
 - opaque Rust 包装内部子值的运行时引用遍历仍缺通用访问协议；当前词法限制继续由完整泛型类型参与静态检查，后续扩展不能隐式提升引用生命周期。泛型参数在递归中持续变化时，也需要从实际子值保留更深层的自定义 native 注册；当前声明遍历按递归链终止，不能穷举这类无限类型展开。
 
 ### Analyzer 与编辑器
@@ -76,7 +75,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 基础类型与标准能力
 
-- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、Formatter、前端能力元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
+- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、有序集合契约、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
 
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 
@@ -93,10 +92,10 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 语言
 
-- 将现有 `Debug` 的派生逻辑从 `rils_syntax` 的固定名称分支迁入对应 trait 的注册生成器，使所有内建 derive 使用同一入口。扩展 `Eq`、`Hash` 派生的字段检查，支持已实现相应 trait 的命名字段和泛型条件 impl。
+- 扩展 `Eq`、`Hash` 派生的字段检查，支持已实现相应 trait 的命名字段和泛型条件 impl。Debug 派生的同作用域字段检查已由标准库生成器负责，后续结合共享声明解析完善跨模块与 trait 身份验证。
 
 - 模式守卫、或模式、`@` 绑定和更完整的 `..` 模式。
-- tuple struct、默认 trait 方法、trait object、条件 impl、`where` 和显式类型实参。
+- tuple struct、trait object 和 `where`；默认 trait 方法、普通条件 impl 与函数显式类型实参已支持，剩余泛型边界见上文。
 - 带标签的循环控制以及更多宏片段类型、嵌套重复和卫生宏能力。
 
 ### 项目与依赖

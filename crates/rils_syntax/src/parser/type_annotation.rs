@@ -248,25 +248,6 @@ impl Parser<'_> {
                 Ok(Type::from_primitive_name(name).expect("primitive name was checked"))
             }
             "function" => Ok(Type::opaque_function()),
-            "Option" => {
-                self.expect(&TokenKind::Less, "expected `<` after `Option`")?;
-                let inner = self.type_annotation()?;
-                self.expect(
-                    &TokenKind::Greater,
-                    "expected `>` after Option element type",
-                )?;
-                self.type_references[reference_index].arguments = vec![inner.clone()];
-                Ok(Type::from_builtin_name("Option", &[inner]).expect("parsed Option argument"))
-            }
-            "Result" => {
-                self.expect(&TokenKind::Less, "expected `<` after `Result`")?;
-                let ok = self.type_annotation()?;
-                self.expect(&TokenKind::Comma, "expected `,` in Result type")?;
-                let error = self.type_annotation()?;
-                self.expect(&TokenKind::Greater, "expected `>` after Result types")?;
-                self.type_references[reference_index].arguments = vec![ok.clone(), error.clone()];
-                Ok(Type::from_builtin_name("Result", &[ok, error]).expect("parsed Result arguments"))
-            }
             _ => {
                 if generic_definition.is_some() || (name == "Self" && self.check(&TokenKind::ColonColon)) {
                     let base = if name == "Self" { Type::named(name) } else { Type::Variable(name) };

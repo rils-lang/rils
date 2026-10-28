@@ -1,0 +1,3 @@
+fn add(value: i32) -> i32 { value + 1 }
+let transform: fn(Option<i32>, fn(i32) -> i32) -> Option<i32> = Option::<i32>::map;
+transform(Some(41), add).unwrap() == 42

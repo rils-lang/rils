@@ -1,7 +1,7 @@
 use super::*;
 
 mod declarations;
-pub(super) use declarations::{expand_source_type, expand_type_aliases};
+pub(super) use declarations::{expand_resolved_type, expand_source_type, expand_type_aliases};
 
 pub(super) fn validate_named_fields(
     definitions: &[NamedField],

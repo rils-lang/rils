@@ -27,11 +27,10 @@ impl Interpreter {
             explicit.len(),
             span,
         )?;
-        let caller_bindings = caller.borrow().type_bindings();
         let mut bindings = function.closure.borrow().type_bindings();
         let explicit = explicit
             .iter()
-            .map(|ty| expand_type_aliases(&ty.substitute(&caller_bindings), caller, span))
+            .map(|ty| expand_source_type(ty, caller, span))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(owner @ Type::Named { name, .. }) = &function.owner_type {
             infer_type_from_type(
@@ -81,14 +80,14 @@ impl Interpreter {
                 .type_annotation
                 .as_ref()
                 .map(|ty| {
-                    expand_type_aliases(&ty.substitute(&bindings), &specialized.closure, span)
+                    expand_resolved_type(&ty.substitute(&bindings), &specialized.closure, span)
                 })
                 .transpose()?;
         }
         specialized.return_type = specialized
             .return_type
             .as_ref()
-            .map(|ty| expand_type_aliases(&ty.substitute(&bindings), &specialized.closure, span))
+            .map(|ty| expand_resolved_type(&ty.substitute(&bindings), &specialized.closure, span))
             .transpose()?;
         Ok(Value::from_callable(Rc::new(specialized)))
     }
@@ -173,7 +172,7 @@ impl Interpreter {
                     .filter(|(_, ty)| ty.is_concrete_type())
                     .map(|(name, ty)| (name.clone(), ty.clone()))
                     .collect();
-                let parameter_type = expand_type_aliases(
+                let parameter_type = expand_resolved_type(
                     &parameter_type.substitute(&known),
                     &function.closure,
                     span,
@@ -191,7 +190,7 @@ impl Interpreter {
                 .map(|(name, ty)| (name.clone(), ty.clone()))
                 .collect();
             let return_type =
-                expand_type_aliases(&return_type.substitute(&known), &function.closure, span)?;
+                expand_resolved_type(&return_type.substitute(&known), &function.closure, span)?;
             infer_type_from_type(&return_type, expected, &mut substitutions)
                 .map_err(|message| RuntimeError::new(message, span))?;
         }
@@ -220,7 +219,7 @@ impl Interpreter {
                 .type_annotation
                 .as_ref()
                 .map(|value| {
-                    expand_type_aliases(&value.substitute(&substitutions), &function.closure, span)
+                    expand_resolved_type(&value.substitute(&substitutions), &function.closure, span)
                 })
                 .transpose()?;
             let argument = apply_type_owned(expected.as_ref(), argument, span, &parameter.name)?;
@@ -255,7 +254,7 @@ impl Interpreter {
                     RuntimeError::new("missing Result value for `?` return", span)
                 })?;
                 if let Some(return_type) = &function.return_type {
-                    let expected = expand_type_aliases(
+                    let expected = expand_resolved_type(
                         &return_type.substitute(&substitutions),
                         &function.closure,
                         span,
@@ -277,7 +276,7 @@ impl Interpreter {
                     ));
                 }
                 if let Some(return_type) = &function.return_type {
-                    let return_type = expand_type_aliases(
+                    let return_type = expand_resolved_type(
                         &return_type.substitute(&substitutions),
                         &function.closure,
                         span,
@@ -296,7 +295,7 @@ impl Interpreter {
                     .return_type
                     .as_ref()
                     .map(|value| {
-                        expand_type_aliases(
+                        expand_resolved_type(
                             &value.substitute(&substitutions),
                             &function.closure,
                             span,

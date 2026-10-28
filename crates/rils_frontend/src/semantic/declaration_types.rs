@@ -9,6 +9,7 @@ use crate::{
 
 mod associated_owner;
 mod bound_projections;
+mod derived_fields;
 mod functions;
 mod incremental;
 mod inheritance;
@@ -56,6 +57,7 @@ struct Alias {
 pub struct DeclarationTypeResolver {
     copy_types: crate::copy_types::CopyTypes,
     types: HashSet<String>,
+    type_arities: HashMap<String, usize>,
     exposed_types: HashMap<String, String>,
     aliases: HashMap<String, Alias>,
     imports: HashMap<String, Vec<(String, String)>>,
@@ -104,6 +106,17 @@ impl DeclarationTypeResolver {
     /// Whether a canonical path denotes a source type declaration.
     pub fn is_declared_type(&self, name: &str) -> bool {
         self.types.contains(name) || self.exposed_types.contains_key(name)
+    }
+
+    /// Generic arity of a source type path before transparent alias expansion.
+    pub fn type_parameter_count(&self, name: &str, module: &[String]) -> Option<usize> {
+        let path = self.path(name, module, &mut HashSet::new())?;
+        self.type_arities.get(&path).copied().or_else(|| {
+            (!self.is_declared_type(&path))
+                .then(|| crate::standard_library::builtin_named_declaration(&path))
+                .flatten()
+                .map(|declaration| declaration.type_parameters.len())
+        })
     }
 
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
@@ -163,6 +176,32 @@ impl DeclarationTypeResolver {
         let namespace = module.join("::");
         for statement in statements {
             self.collect_symbol(statement, module);
+            if let Stmt::Struct {
+                name,
+                generic_parameters,
+                ..
+            }
+            | Stmt::Enum {
+                name,
+                generic_parameters,
+                ..
+            }
+            | Stmt::Trait {
+                name,
+                generic_parameters,
+                ..
+            }
+            | Stmt::TypeAlias {
+                name,
+                generic_parameters,
+                ..
+            } = statement
+            {
+                self.type_arities.insert(
+                    crate::exports::join_path(&namespace, name),
+                    generic_parameters.len(),
+                );
+            }
             if statement
                 .visibility()
                 .is_some_and(|visibility| !visibility.is_public())
@@ -188,6 +227,7 @@ impl DeclarationTypeResolver {
                     generic_parameters,
                     associated_types,
                     methods,
+                    span,
                     ..
                 } => {
                     self.implementations
@@ -200,6 +240,9 @@ impl DeclarationTypeResolver {
                             parameters: generic_parameters.clone(),
                             associated_types: associated_types.clone(),
                             methods: methods.iter().map(|method| method.name.clone()).collect(),
+                            field_traits: derived_fields::for_implementation(
+                                statements, target, trait_name, *span,
+                            ),
                             module: module.to_vec(),
                         });
                 }

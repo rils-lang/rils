@@ -405,7 +405,9 @@ pub fn builtin_trait_name(name: &str) -> Option<&'static str> {
     (declaration.kind == rils_builtins::BuiltinKind::Trait).then_some(declaration.path)
 }
 
-fn builtin_named_declaration(name: &str) -> Option<&'static rils_builtins::BuiltinDeclaration> {
+pub(crate) fn builtin_named_declaration(
+    name: &str,
+) -> Option<&'static rils_builtins::BuiltinDeclaration> {
     rils_builtins::builtin(name).or_else(|| {
         let (module, exported_name) = name.rsplit_once("::")?;
         if rils_builtins::builtin_module_members(module).contains(&exported_name) {

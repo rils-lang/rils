@@ -1,0 +1,11 @@
+use core::option::Option as NativeOption;
+use core::result::Result as NativeResult;
+pub struct Option { value: i32 }
+pub enum Result<T> { Value(T) }
+impl Default for Option {
+    fn default() -> Self { Option { value: 42 } }
+}
+pub fn make() -> NativeOption<NativeResult<Option, string>> {
+    Some(Ok(Option::default()))
+}
+pub fn wrap(value: Option) -> Result<Option> { Result::Value(value) }

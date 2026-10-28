@@ -1,0 +1,13 @@
+mod custom {
+    use core::option::Option as NativeOption;
+    use core::result::Result as NativeResult;
+    pub struct Option { value: i32 }
+    pub enum Result<T> { Value(T) }
+    pub type Nested = NativeOption<NativeResult<Option, Result<i32>>>;
+    impl Default for Option {
+        fn default() -> Self { Option { value: 42 } }
+    }
+    fn identity(value: Option) -> Option { value }
+    pub fn check() -> i32 { identity(Option::default()).value }
+}
+custom::check()

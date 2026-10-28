@@ -236,7 +236,7 @@ impl Inferencer<'_> {
     }
 }
 
-fn map_type(ty: &Type, replace: &mut impl FnMut(&Type) -> Option<Type>) -> Type {
+pub(super) fn map_type(ty: &Type, replace: &mut impl FnMut(&Type) -> Option<Type>) -> Type {
     if let Some(ty) = replace(ty) {
         return ty;
     }

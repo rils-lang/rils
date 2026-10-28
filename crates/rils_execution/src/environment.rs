@@ -263,6 +263,14 @@ impl Environment {
         self.declarations.resolve(ty, &self.module_path)
     }
 
+    pub fn resolve_canonical_type(&self, ty: &Type) -> Type {
+        self.declarations.resolve(ty, &[])
+    }
+
+    pub fn canonical_declaration(&self, name: &str) -> Option<Declaration> {
+        self.declarations.get(name)
+    }
+
     pub fn is_declared_type(&self, name: &str) -> bool {
         self.declarations.is_declared_type(name)
     }

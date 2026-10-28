@@ -218,10 +218,25 @@ for value in values {
 
 `HashMap<K, V>` 和 `HashSet<T>` 位于 prelude，也可通过 `std::collections` 访问。当前可作为键或
 集合元素的类型是实现内建 `Eq + Hash` 的 `bool`、整数、`char`、`string`，以及字段可递归作为键的
-非泛型 struct 和 enum。后两者可用 `#[derive(Eq, Hash)]`；浮点数会在静态分析阶段拒绝。
+非泛型 struct 和 enum。后两者可用 `#[derive(Eq, Hash)]`。约束由各方法的标准库声明提供：
+
+| 操作 | 条件 |
+| --- | --- |
+| `new`、`default`、`len`、`is_empty`、`clear`、`iter`、`into_iter` | 不要求键实现 `Eq`、`Hash` 或 `Clone` |
+| Map 的 `insert`、`remove`、`contains_key` | `K: Eq + Hash` |
+| Map 的 `get_cloned` | `K: Eq + Hash` 且 `V: Clone` |
+| Map 的 `keys_cloned` / `values_cloned` | 分别要求 `K: Clone` / `V: Clone` |
+| Set 的 `insert`、`remove`、`contains` 及集合关系查询 | `T: Eq + Hash` |
+| Set 的 `union`、`intersection`、`difference`、`symmetric_difference` | `T: Eq + Hash + Clone` |
+
+因此可以构造空的 `HashMap<f64, i32>` 并查询长度，但不能调用其键操作。泛型函数即使尚未调用，
+也必须声明所用方法要求的 bound；例如插入函数需要 `K: Eq + Hash`。绑定方法值、限定调用及
+类型别名使用同一检查。用户定义的同名类型或 trait 不会获得标准库能力；嵌套 `Option<f64>`
+也不会因为当前值为 `None` 就绕过键约束。
+
 `HashMap<K, V>::into_iter()` 返回 `core::collections::HashMapIntoIter<K, V>`，逐项移出键值对；`HashSet<T>::into_iter()` 返回 `core::collections::HashSetIntoIter<T>`，逐项移出元素。
 两种容器都提供 `iter()`：Map 产生 `(&K, &V)`，Set 产生 `&T`；哈希容器的遍历顺序不保证固定。
-借用迭代器或其产出的引用仍存活时，不能结构修改原集合。宿主保留的旧 Map/Set 存储也遵守这项规则；投影的比较、原生集合键查询和 Rust 借用读取持有原条目的共享访问 guard，不复制键或值。原生组合投影保留布局与声明上下文，访问冲突、已移出值或失效条目返回错误。 旧 Map/Set 的消费式迭代直接移动键和值，独占字符串与原生复合键不重建负载；若 Map 含已移出的 value，或集合正被借用/访问，则在取出条目前报错并保留集合内容。
+借用迭代器或其产出的引用仍存活时，不能结构修改原集合。投影的比较、原生集合键查询和 Rust 借用读取持有原条目的共享访问 guard，不复制键或值。原生组合投影保留布局与声明上下文，访问冲突、已移出值或失效条目返回错误。Map/Set 的消费式迭代直接移动键和值，独占字符串与原生复合键不重建负载；若 Map 含已移出的 value，或集合正被借用/访问，则在取出条目前报错并保留集合内容。
 
 原生 Map/Set 的 `contains_key` / `contains`、`get_cloned`、`remove` 直接借用查询键，
 支持 Option/Result、tuple、数组及合法用户类型的组合，不要求查询键实现 Clone。
@@ -230,39 +245,25 @@ for value in values {
 由标准库注册，BinaryHeap 的原生比较也复用这套注册。字符串及复合键的不可变身份数据
 仍可能分配空间，但不再构造查询键的旧 Value 快照。
 
-Rust 宿主保留的旧 Map/Set 查询也直接借用提取键身份，不要求查询值实现 Clone。
-查询身份包含完整类型：例如不同整数宽度、`None::<i32>` 与 `None::<string>` 不混用；
-旧包装的缺失类型可由集合声明补全，仍无法确定类型时返回错误。
-`HashKey` 是不透明的拥有型键，直接访问旧 Rust 集合时应使用 `KeyIdentity` 查询，
-避免用 `HashKey::from_value()` 为查询额外创建负载快照。键身份自身仍可能分配字符串或复合数据。
-拥有型插入使用 `call_native_owned_symbol` 传入 `Vec<Value>`，旧集合也直接移入键和值。
-Rust 宿主可用 `HashKey::from_owned_value(value, expected, ordered)` 构造拥有型键。
-`to_value()` 显式复制负载，`into_value()` 消费负载，两者均返回 `Result`；共享非 Copy 键
-不能隐式复制后消费，需显式调用 `clone_owned()`。`HashKey::clone()` 只复制句柄。
-集合的显式 Clone 和产生新集合的集合运算会在调用时复制键；缺少 Clone 返回错误。
-显示与借用键投影读取原负载，不要求 Clone。
-借用集合迭代器的 `keys` 与 `ReferenceValue::new_map_key/new_map_value/new_set_item` 使用
-`Rc<KeyIdentity>`；可从已有拥有型键调用 `key.identity()`，或直接从查询值构造身份。
-这些定位信息不持有键负载；所有迭代器和产出引用释放后，即使仍保留定位缓存，也能移动原键。
-实际读取始终查找集合内的条目并保留访问 guard，失效条目或访问冲突返回错误。
-已移除 `MapCollection::contains_key/value` 和 `SetCollection::contains`；宿主直接查询旧存储时，
-应先使用 `entries.try_borrow()` 获取 guard，再通过 `&KeyIdentity` 查询条目。
-旧集合的方法调用和借用迭代器创建直接读取原 receiver；方法执行期间保留局部槽位、
+Rust 宿主通过原生视图或词法投影观察集合。查询身份包含完整类型，例如不同整数宽度、
+`None::<i32>` 与 `None::<string>` 不混用；类型不匹配会报错。键策略由标准库提供，执行层
+只保留布局、声明和访问凭据；旧 `HashKey` / `KeyIdentity` 接口已删除。复制返回值和集合运算
+按声明执行显式 Clone，借用查询与显示不复制原负载。
+集合的方法调用和借用迭代器创建直接读取原 receiver；方法执行期间保留局部槽位、
 索引元素或外层 Map 条目的来源 guard，集合运算同时保留两个输入的来源 guard。
 这不增加 Rils 的独占可变借用规则；多个词法 `&mut` 仍可依次操作同一集合。
 宿主直接调用修改方法须传入可变引用；条目或类型元数据的访问冲突返回错误，
 Map 删除在取出条目前检查返回类型元数据和原生布局，布局检查失败保留原条目。
-兼容 HashMap/BTreeMap 的 `insert/get_cloned/remove`、BTreeMap 的 `first_key_cloned/last_key_cloned`
+HashMap/BTreeMap 的 `insert/get_cloned/remove`、BTreeMap 的 `first_key_cloned/last_key_cloned`
 及 BTreeSet 的 `first_cloned/last_cloned` 直接返回原生 Option，完整元素类型及描述符在集合变空后仍保留。
 替换/删除移动原负载；带 `cloned` 的接口仍要求 Clone。`None<T>` 的 Copy 能力同样取决于 T 的显式能力。
-Rust 宿主用布局视图读取或 `dynamic_option::take_owned()` 消费返回值；手工构造兼容 Map/Set
-需增加 `option_storage: Default::default()`，显式克隆应保留此字段。
+Rust 宿主用布局视图读取或 `dynamic_option::take_owned()` 消费返回值。
 借用迭代器的 `next()` 返回原生 `Option`，Map 的借用条目是原生引用 tuple；
 两者都保留引用的完整类型及词法来源，不复制键或值。复制这些返回值只复制引用句柄，
 最后一个引用释放前仍禁止结构修改源集合。未知元素类型在推进游标或返回 `None` 前报错。
-Rust 宿主应通过 `Value::Dynamic` 的布局视图读取这些返回值，不能继续按旧
+Rust 宿主应通过原生布局视图读取这些返回值，不能继续按旧
 `Value::Option` / `Value::Tuple` 变体匹配。引用的类型读取及类型匹配直接访问借用视图，
-不要求被引用负载实现 Clone。独立原生 tuple/array 保留稳定字段所有者，Copy 后替换字段不会修改原值；引用字段仍指向同一个来源。原生 tuple 从 Option/Result 解包、序列取出或字段移出后也保持原生布局与声明身份，支持嵌套字段的 move、恢复和引用写回。Rust 宿主应使用布局视图或 `NativeInstancePlace` 访问这些 tuple，不能仅匹配 `Value::Tuple`。原生数组的解包和字段移出也保持原生存储；支持索引与赋值、词法引用、`len/is_empty/contains`、`iter/into_iter` 及 `Vec::from`。索引不能移出非 Copy 元素，消费式迭代和数组转 Vec 可以转移它们的所有权。空数组保留元素声明，原生 `[T; 0]` 只有 T 为 Copy 才可复制。Rust 宿主通过布局视图读取数组，构造布局使用 `DynamicLayout::array(item_layout, length)`。tuple/数组字面量及内建默认值也直接按完整类型构造原生布局，包括泛型实例、空数组和嵌套引用；未能推断元素类型的 `[]` 必须补充类型上下文。宿主函数的返回值参与组合构造时，也需要注册明确签名；解释器从已注册声明向前端提供类型信息。Rust 宿主可使用 `TypedStorageContext::construct_tuple()` / `construct_array()` 消费拥有型元素。兼容集合返回值及旧变体仍在迁移。
+不要求被引用负载实现 Clone。独立原生 tuple/array 保留稳定字段所有者，Copy 后替换字段不会修改原值；引用字段仍指向同一个来源。原生 tuple 从 Option/Result 解包、序列取出或字段移出后也保持原生布局与声明身份，支持嵌套字段的 move、恢复和引用写回。Rust 宿主应使用布局视图或 `NativeInstancePlace` 访问这些 tuple，不能仅匹配 `Value::Tuple`。原生数组的解包和字段移出也保持原生存储；支持索引与赋值、词法引用、`len/is_empty/contains`、`iter/into_iter` 及 `Vec::from`。索引不能移出非 Copy 元素，消费式迭代和数组转 Vec 可以转移它们的所有权。空数组保留元素声明，原生 `[T; 0]` 只有 T 为 Copy 才可复制。Rust 宿主通过布局视图读取数组，构造布局使用 `DynamicLayout::array(item_layout, length)`。tuple/数组字面量及内建默认值也直接按完整类型构造原生布局，包括泛型实例、空数组和嵌套引用；未能推断元素类型的 `[]` 必须补充类型上下文。宿主函数的返回值参与组合构造时，也需要注册明确签名；解释器从已注册声明向前端提供类型信息。Rust 宿主可使用 `TypedStorageContext::construct_tuple()` / `construct_array()` 消费拥有型元素。
 
 
 
@@ -294,7 +295,16 @@ Set 还提供 `is_subset/is_superset/is_disjoint` 与
 
 `Cell<T>` 使用内部可变性，提供 `new`、`get`、`set` 和 `replace`。
 `get()` 仅适用于实现 `Copy` 的值；非 `Copy` 值可用 `replace()` 取出旧值。
-当前方法的泛型约束由运行时检查，前端提前报告此类错误仍待实现。
+这一条件来自标准库声明，由共享前端在执行或编译前检查，Analyzer 使用相同诊断。
+类型别名、`Cell::get(&cell)` 和显式类型参数同样受此约束。泛型函数即使没有被调用，
+也必须声明所需 bound：
+
+```rust
+fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
+```
+
+`Cell<string>` 可以构造、`set` 和 `replace`，调用 `get` 则会静态报错。
+直接原生调用仍保留存储层的 Copy 防御检查。
 
 `RefCell<T>` 提供 `new`、`borrow`、`borrow_mut` 和 `replace`。借用返回词法局部引用，
 同一值允许多个可变引用，它们观察同一份存储；非 Copy 内容不能通过解引用隐式取出。

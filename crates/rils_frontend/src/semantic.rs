@@ -466,13 +466,17 @@ fn resolve_callee(
             Type::Reference { inner, .. } => inner.as_ref(),
             receiver_type => receiver_type,
         };
+        let resolved_trait = callables.declarations.resolve(
+            &Type::named(segments[..segments.len() - 1].join("::")),
+            namespace,
+        );
         if let Type::Named { name: owner, .. } = receiver_type
             && let Some(definition) = unique_method(callables.methods.iter().filter(|method| {
-                owner_matches(&method.owner, owner)
+                &method.owner == owner
                     && method
                         .trait_name
                         .as_deref()
-                        .is_some_and(|name| owner_matches(name, trait_name))
+                        .is_some_and(|name| matches!(&resolved_trait, Type::Named { name: required, .. } if name == required))
                     && method.name == *member
             }))
         {

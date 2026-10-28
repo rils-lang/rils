@@ -462,7 +462,10 @@ impl<'a> Inferencer<'a> {
                             if let Some(value) = &associated.value {
                                 definition.associated_types.insert(
                                     (trait_name.clone(), associated.name.clone()),
-                                    self.host_types.resolved_type(value),
+                                    self.declaration_types.resolve(
+                                        &self.host_types.resolved_type(value),
+                                        &self.module_path,
+                                    ),
                                 );
                             }
                         }
@@ -488,6 +491,7 @@ impl<'a> Inferencer<'a> {
                                 &bounds,
                                 &self.module_path,
                             );
+                            let ty = self.declaration_types.resolve(&ty, &self.module_path);
                             resolve_impl_self(&ty, &target)
                         };
                         let receiver = method

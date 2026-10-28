@@ -14,7 +14,11 @@ use rils_execution::{
         storage::TypedStorageContext,
     },
 };
-use rils_frontend::{ast::Stmt, lex, parse};
+use rils_frontend::{
+    ast::{EnumVariant, NamedField, Stmt},
+    lex, parse,
+    semantic::DeclarationTypeResolver,
+};
 use rils_value::DynamicPathStep;
 
 #[derive(Default)]
@@ -28,6 +32,16 @@ impl Declarations {
         let program =
             parse(lex(include_str!("fixtures/native_instances/declarations.rils")).unwrap())
                 .unwrap();
+        let resolver = DeclarationTypeResolver::from_programs([(&[][..], &program)]);
+        let resolve_fields = |fields: Vec<NamedField>| {
+            fields
+                .into_iter()
+                .map(|mut field| {
+                    field.type_annotation = resolver.resolve(&field.type_annotation, &[]);
+                    field
+                })
+                .collect()
+        };
         let mut declarations = Self::default();
         for statement in program.statements {
             match statement {
@@ -39,7 +53,7 @@ impl Declarations {
                 } => declarations.structs.push(Rc::new(StructType {
                     name,
                     generic_parameters,
-                    fields,
+                    fields: resolve_fields(fields),
                     field_indices: Default::default(),
                     opaque_native: false,
                     methods: RefCell::default(),
@@ -57,7 +71,22 @@ impl Declarations {
                     host_definition: None,
                     name,
                     generic_parameters,
-                    variants,
+                    variants: variants
+                        .into_iter()
+                        .map(|variant| match variant {
+                            EnumVariant::Tuple { name, fields, span } => EnumVariant::Tuple {
+                                name,
+                                span,
+                                fields: fields.iter().map(|ty| resolver.resolve(ty, &[])).collect(),
+                            },
+                            EnumVariant::Record { name, fields, span } => EnumVariant::Record {
+                                name,
+                                span,
+                                fields: resolve_fields(fields),
+                            },
+                            unit => unit,
+                        })
+                        .collect(),
                     methods: RefCell::default(),
                     trait_methods: RefCell::default(),
                     copy_policy: Default::default(),

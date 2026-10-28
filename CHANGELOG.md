@@ -5,19 +5,25 @@
 
 ## Unreleased
 
-- HashMap/HashSet 的 `Eq + Hash` 与复制操作的 `Clone` 条件统一来自标准库方法声明，Analyzer、解释器和字节码入口在调用或绑定方法时检查。空的浮点键集合现在可以构造、查询长度、清空及迭代，实际键操作仍会被拒绝；嵌套键与用户 trait 保留完整声明身份。**迁移：** 泛型键操作增加 `K: Eq + Hash`（Set 使用 `T`）；`get_cloned`、`keys_cloned`、`values_cloned` 及集合代数操作声明对应参数的 `Clone`，不能依赖运行时空分支绕过约束。未改变存储、C ABI 或字节码格式。
+- `#[derive(Eq, Hash)]` 的字段要求由标准库派生声明提供，在共享前端解析字段类型后检查。类型别名、嵌套的原生 sum 和实现相应 trait 的用户类型可作为字段；所有 enum 变体都会检查。解释器、VM 和跨文件编译使用同一约束。**Rust 派生注册迁移：** 手工构造 `NativeDeriveDefinition` 时须增加 `field_traits`（没有字段要求时使用 `&[]`）；标准库声明宏可通过 `#[rils_derive(TraitName, fields(path::Trait))]` 指定要求。
+- 模块内可以声明名为 `Option`、`Result` 的用户类型，并在类型标注、泛型 enum 和 `impl` 中使用短名；原生类型可通过 `core::option::Option` / `core::result::Result` 的导入别名同时使用。类型参数数量在共享语义阶段按实际声明检查。**Rust AST 使用方迁移：** parser 不再把这两种类型路径直接转换为 `Type::Option` / `Type::Result`，原始 AST 保留 `Type::Named`；需要语义类型时使用 `DeclarationTypeResolver::resolve` 或前端类型检查结果。磁盘格式和 C ABI 不变。
+- 修复模块内用户类型与标准库类型同名时，标准库构造器、函数签名和泛型实参被重新解析到用户类型的问题。例如模块同时声明 `HashMap` 并导入标准库 `HashMap as NativeMap`，现在 `NativeMap::<i32, i32>::new()`、类型别名、嵌套泛型和构造器函数值均保留标准库身份；解释器、VM 与加载后的字节码行为一致，trait 约束继续检查。类型显示名称和字节码格式不变。
+- 修复保存函数值或接收函数参数后，局部引用被误报为闭包捕获的问题。`RefCell::<i32>::borrow_mut` 等关联方法保存为函数值后可在同一作用域接收引用返回；外部用户函数和返回的闭包同样不会捕获保存它们的作用域。局部函数声明保留环境时仍禁止在被保留的作用域引入引用，同时补齐父作用域、分支及循环中的捕获检查，引用仍不能逃逸。
+- 修复标准库类型与模块内用户类型同名时的方法误分派：直接调用、方法函数值和绑定方法按解析后的完整 owner 身份选择实现，trait 限定调用同时保留 trait 身份。覆盖导入别名和跨文件调用，避免将标准库 `HashMap` 传入用户 `HashMap` 方法后触发字段类型错误。
+- 字节码支持将具有原生入口的标准库关联方法作为函数值保存、传参和返回，例如 `let query = HashMap::<i32, i32>::get_cloned`。类型别名、泛型实例、共享/可变/消费式 receiver、回调和结果布局沿用声明；签名无法具体化时在原方法路径报告错误。解释器、VM 与加载后的字节码通过对照验证，磁盘格式和 C ABI 不变。
 
-- 标准库结构体固有方法保留 impl 与方法的类型参数约束；隐藏存储后端通过 `#[rils_where(...)]` 显式声明语言侧条件，共享前端从生成声明读取并检查。`Cell<T>::get()` 的 `T: Copy` 现在由 Analyzer、解释器和字节码编译入口提前检查，类型别名及限定调用使用相同规则。**迁移：** 泛型读取函数需增加 `T: Copy`；非 Copy 值使用 `replace` 取出，不能等待执行到 `get` 才处理错误。Rils 语法、字节码格式和 C ABI 不变。
+- 修复嵌套模块中的类型别名、struct、enum、trait 和模块遮蔽外层同名声明时被解释器误报重复定义的问题；当前作用域内重复声明仍报错。函数签名与 enum 穷尽检查保留模块身份，避免同名模块调用取得根模块签名、同名 enum 的变体集合相互覆盖。Analyzer 的别名详情按声明位置区分并复用共享类型展开，同名别名可有不同的泛型参数数量。
+
+- 修复标准库泛型类型别名的关联调用推断：`type Scores<K> = HashMap<K, i32>` 后可由标注推断 `Scores::new()`，`Scores::get_cloned(&map, &key).unwrap()` 与显式类型参数调用保留具体结果类型；多层别名、导入和方法约束使用相同规则。固定类型参数仍参与检查，字节码格式和 C ABI 不变。
+
+- HashMap/HashSet 的 `Eq + Hash` 与复制操作的 `Clone` 条件统一来自标准库方法声明，Analyzer、解释器和字节码入口在调用或绑定方法时检查。空的浮点键集合现在可以构造、查询长度、清空及迭代，实际键操作仍会被拒绝；嵌套键与用户 trait 保留完整声明身份。**迁移：** 泛型键操作增加 `K: Eq + Hash`（Set 使用 `T`）；`get_cloned`、`keys_cloned`、`values_cloned` 及集合代数操作声明对应参数的 `Clone`，不能依赖运行时空分支绕过约束。未改变存储、C ABI 或字节码格式。
 
 - 格式化检查使用标准库声明的能力规则与共享 trait 身份；不同模块的同名 `Debug`、与内建集合同名的用户类型不能冒充标准能力，泛型方法体同时检查 impl 和方法的 bound。Formatter 与派生 Debug 在解释器、VM 和加载后的字节码中共用标准库实现，保留嵌套 native 方法、词法引用和脚本回调错误的源码范围。
   **Rust API 迁移：** `FormatterBuffer` 从 `rils_stdlib::stdlib::fmt` 导入；原 `rils_execution::formatting::formatter_value` 改为 `fmt::context::native_formatter` 后通过 `runtime_builtins::publish_native` 发布，`buffer_from_value` 改用 `runtime_builtins::read_native` 与 `NativeRead::with_rust::<Formatter, _>` 借用读取。`receiver_reference` 移至 `runtime_builtins`；删除 `format_ok`，调用声明方法取得其结果。新增通用 `NativeCallContext` 和 `#[rils_context(...)]` 声明入口；Rils 语法、C ABI 和字节码格式不变。
   `format_arguments_with` 现在保留 renderer 的错误类型 `E: From<String>`；无法推断错误类型或显式指定泛型的调用应使用 `format_arguments_with::<_, String>(...)`，需要保留回调错误上下文的调用使用自身错误类型。
 
 - **Rust 派生注册 API 迁移：** `NativeDeriveDefinition::expand` 回调改为接收 `(&Stmt, &[Stmt])`，第二项为尚未展开的词法作用域；手写注册回调应增加该参数，`#[rils_derive(...)]` 的单参数函数由宏自动适配。裸 `rils_syntax::parse` 不再隐式提供 Debug 派生；需要标准库派生时使用 `rils_frontend::parse`，或向语法解析入口传入标准库派生注册表。Rils 源码的 `#[derive(Debug)]` 用法及格式化行为保持不变。
-- **Rust 派生注册迁移：** 手工构造 `NativeDeriveDefinition` 时须提供 `field_traits`，没有字段要求时填写 `&[]`。
-
-
-- 修复保存函数值或接收函数参数后，局部引用被误报为闭包捕获的问题；局部函数声明仍保留环境，并检查父作用域、分支和循环中的捕获。
+- 标准库结构体固有方法保留 impl 与方法的类型参数约束；隐藏存储后端通过 `#[rils_where(...)]` 显式声明语言侧条件，共享前端从生成声明读取并检查。`Cell<T>::get()` 的 `T: Copy` 现在由 Analyzer、解释器和字节码编译入口提前检查，类型别名及限定调用使用相同规则。**迁移：** 泛型读取函数需增加 `T: Copy`；非 Copy 值使用 `replace` 取出，不能等待执行到 `get` 才处理错误。Rils 语法、字节码格式和 C ABI 不变。
 
 - trait 默认方法在项目模块加载后统一展开，支持跨文件导入别名与重导出；默认方法保留定义模块的函数和类型解析环境，显式实现仍优先。修复 `impl api::Trait for Type` 把模块前缀误报为未定义类型的问题，Analyzer 保留路径各段的符号身份。解释器、VM 和字节码加载使用相同展开结果，字节码格式和 C ABI 不变。
   **Rust AST API 迁移：** 手工构造 `ImplMethod` 时，普通方法设置 `definition_module: None`；`TypeReference` 增加当前段的累计 `path` 与 `is_qualifier`。使用 `CompilationSession` 组装多文件语法后，分析前调用 `prepare_project`；现有文件加载入口已自动调用。

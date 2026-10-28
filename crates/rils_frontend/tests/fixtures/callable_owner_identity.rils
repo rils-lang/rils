@@ -1,0 +1,13 @@
+mod custom {
+    pub struct HashMap { value: i32 }
+    impl HashMap {
+        fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+    }
+}
+let declared = custom::HashMap::get_cloned;
+let native = HashMap::<i32, i32>::get_cloned;
+let mut map = HashMap::<i32, i32>::new();
+map.insert(2, 72);
+let key = 2;
+let direct = map.get_cloned(&key);
+let qualified = HashMap::<i32, i32>::get_cloned(&map, &key);

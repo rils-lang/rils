@@ -1,0 +1,22 @@
+struct Item { value: i32 }
+enum Choice { Number(i32) }
+trait Marker {}
+impl Marker for Item {}
+mod inner {
+    pub struct Item { value: bool }
+    pub enum Choice { Flag(bool) }
+    pub trait Marker {}
+    impl Marker for Item {}
+    pub fn accepts<T: Marker>(value: &T) -> bool { true }
+    pub fn answer() -> bool {
+        let item = Item { value: true };
+        let choice = Choice::Flag(true);
+        accepts(&item) && item.value && match choice { Choice::Flag(value) => value }
+    }
+}
+fn accepts<T: Marker>(value: &T) -> bool { true }
+let outer = Item { value: 42 };
+let choice = Choice::Number(42);
+accepts(&outer) && outer.value == 42
+    && match choice { Choice::Number(value) => value == 42 }
+    && inner::answer()

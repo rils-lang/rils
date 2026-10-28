@@ -1,0 +1,13 @@
+fn take<T>(values: &mut Vec<T>) -> Option<T> {
+    let pop = Vec::<T>::pop;
+    pop(values)
+}
+let make: fn() -> Vec<i32> = Vec::new;
+let make_texts = Vec::<string>::new;
+let push_number = Vec::<i32>::push;
+let push_text = Vec::<string>::push;
+let mut numbers = make();
+let mut texts = make_texts();
+push_number(&mut numbers, 42);
+push_text(&mut texts, "text");
+take(&mut numbers).unwrap() == 42 && take(&mut texts).unwrap() == "text"

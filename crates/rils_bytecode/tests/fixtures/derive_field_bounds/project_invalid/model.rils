@@ -1,0 +1,3 @@
+struct Leaf { value: f32 }
+#[derive(Eq, Hash)]
+pub struct Key { item: Option<Leaf> }

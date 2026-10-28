@@ -1,0 +1,3 @@
+struct Inner { value: i32 }
+#[derive(Eq)]
+struct Outer { item: Option<Inner> }

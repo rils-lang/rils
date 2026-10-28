@@ -135,7 +135,11 @@ impl VirtualMachine<'_> {
                 if !matches!(layout.rils_type(), Type::Named { name, .. } if name == &definition.name)
                 {
                     return Err(BytecodeError::new(
-                        "record field projection does not match its type",
+                        format!(
+                            "record field projection expects `{}`, found `{}`",
+                            definition.name,
+                            layout.rils_type(),
+                        ),
                         span,
                     ));
                 }

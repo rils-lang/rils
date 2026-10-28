@@ -1,0 +1,4 @@
+type Scores<K> = HashMap<K, i32>;
+fn put<K: Eq>(values: &mut Scores<K>, key: K) {
+    Scores::insert(values, key, 42);
+}

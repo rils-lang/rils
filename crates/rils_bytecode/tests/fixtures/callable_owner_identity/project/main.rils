@@ -1,0 +1,10 @@
+mod custom;
+use custom::HashMap as UserMap;
+let read = UserMap::get_cloned;
+let native_read = HashMap::<i32, i32>::get_cloned;
+let item = UserMap { value: 40 };
+let mut map = HashMap::<i32, i32>::new();
+map.insert(2, 72);
+let key = 2;
+read(&item, &key).unwrap() == 42 && native_read(&map, &key).unwrap() == 72
+    && HashMap::get_cloned(&map, &key).unwrap() == 72

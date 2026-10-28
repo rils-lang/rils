@@ -1,0 +1,16 @@
+mod model {
+    pub type Records<K> = HashMap<K, i32>;
+    pub type Named<K> = Records<K>;
+}
+use model::Named as Points;
+type Scores<K> = HashMap<K, i32>;
+let mut scores: Scores<string> = Scores::new();
+scores.insert("answer", 42);
+let mut points: Points<i32> = Points::default();
+points.insert(1, 42);
+let mut inferred = Points::new();
+inferred.insert(true, 42);
+type Items<T> = Vec<T>;
+let mut items: Items<i32> = Items::new();
+Items::push(&mut items, 42);
+scores.len() == 1 && points.len() == 1 && inferred.len() == 1 && items.len() == 1

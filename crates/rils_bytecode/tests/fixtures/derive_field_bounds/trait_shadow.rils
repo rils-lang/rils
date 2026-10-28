@@ -1,0 +1,13 @@
+mod domain {
+    trait Eq {}
+    trait Hash {}
+    #[derive(Eq, Hash)]
+    struct Key { value: i32 }
+    pub fn check() -> bool {
+        let mut values: HashMap<Key, i32> = HashMap::new();
+        values.insert(Key { value: 7 }, 42);
+        let key = Key { value: 7 };
+        values.get_cloned(&key).unwrap() == 42
+    }
+}
+domain::check()

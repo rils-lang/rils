@@ -35,12 +35,14 @@ fn resolves_types_expressions_and_patterns_without_modifying_syntax() {
         .as_ref()
         .expect("parameter type");
     let crate::ast::Stmt::Let {
-        type_annotation: Some(Type::Option(nested_type)),
+        type_annotation: Some(Type::Named { name, arguments }),
         ..
     } = &body.statements[0]
     else {
         panic!("expected nested type");
     };
+    assert_eq!(name, "Option");
+    let nested_type = &arguments[0];
     let crate::ast::Stmt::Expr {
         expression: crate::ast::Expr::Call { callee, .. },
         ..
@@ -84,7 +86,7 @@ fn resolves_types_expressions_and_patterns_without_modifying_syntax() {
     assert!(results.errors().is_empty());
 
     assert!(matches!(parameter_type, Type::Named { name, .. } if name == "Go"));
-    assert!(matches!(nested_type.as_ref(), Type::Named { name, .. } if name == "Go"));
+    assert!(matches!(nested_type, Type::Named { name, .. } if name == "Go"));
     assert!(
         matches!(callee.as_ref(), crate::ast::Expr::Path { segments, .. } if segments == &["Go", "create"])
     );
@@ -164,10 +166,13 @@ fn view_resolves_nested_types_and_paths_without_exposing_identity_maps() {
     );
     assert_eq!(
         resolved,
-        Type::Option(Box::new(Type::Named {
-            name: "Vec".to_owned(),
-            arguments: vec![Type::named("unity_engine::GameObject")],
-        }))
+        Type::Named {
+            name: "Option".into(),
+            arguments: vec![Type::Named {
+                name: "Vec".to_owned(),
+                arguments: vec![Type::named("unity_engine::GameObject")],
+            }]
+        }
     );
 
     let crate::ast::Stmt::Expr {
@@ -198,8 +203,8 @@ fn view_resolves_nested_types_and_paths_without_exposing_identity_maps() {
 
     assert!(matches!(
         parameters[0].type_annotation.as_ref(),
-        Some(Type::Option(inner))
-            if matches!(inner.as_ref(), Type::Named { name, arguments }
+        Some(Type::Named { name, arguments }) if name == "Option"
+            && matches!(arguments.as_slice(), [Type::Named { name, arguments }]
                 if name == "Vec"
                     && matches!(arguments.as_slice(), [Type::Named { name, .. }] if name == "Go"))
     ));

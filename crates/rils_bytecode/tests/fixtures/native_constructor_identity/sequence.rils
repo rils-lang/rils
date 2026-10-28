@@ -1,0 +1,12 @@
+mod custom {
+    use core::collections::Vec as NativeVec;
+    pub struct Vec { value: i32 }
+    impl Vec { fn new(value: i32) -> Self { Vec { value: value } } }
+    pub fn check() -> bool {
+        let own = Vec::new(7);
+        let mut values: NativeVec<i32> = NativeVec::new();
+        values.push(42);
+        own.value == 7 && values.pop().unwrap() == 42
+    }
+}
+custom::check()

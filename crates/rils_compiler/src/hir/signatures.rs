@@ -3,6 +3,24 @@
 use super::*;
 
 impl FunctionLowerer<'_> {
+    pub(super) fn associated_owner_type(&self, ty: &Type) -> Type {
+        let module = self
+            .namespace
+            .split("::")
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        self.resolved_signature_type(&self.declaration_types.associated_owner(ty, &module))
+    }
+
+    pub(super) fn resolved_signature_type(&self, ty: &Type) -> Type {
+        let ty = self
+            .declaration_types
+            .resolve_canonical(&ty.substitute(&self.type_bindings));
+        self.remember_concrete_type(&ty);
+        ty
+    }
+
     pub(super) fn signature_type(&self, ty: &Type) -> Type {
         let module = self
             .namespace
@@ -13,11 +31,10 @@ impl FunctionLowerer<'_> {
         let ty = self
             .declaration_types
             .qualify_projections(ty, &self.type_bounds, &module);
-        let ty = self
-            .declaration_types
-            .resolve(&ty.substitute(&self.type_bindings), &module);
-        let ty = self.canonical_signature_type(&ty);
         let ty = self.declaration_types.resolve(&ty, &module);
+        let ty = ty.substitute(&self.type_bindings);
+        let ty = self.canonical_signature_type(&ty);
+        let ty = self.declaration_types.resolve_canonical(&ty);
         self.remember_concrete_type(&ty);
         ty
     }
@@ -41,14 +58,10 @@ impl FunctionLowerer<'_> {
                     && arguments.is_empty()
                     && let Some(ty) = &self.self_type
                 {
-                    return self.signature_type(ty);
+                    return self.resolved_signature_type(ty);
                 }
-                let name = self
-                    .symbol_id(self.types, name)
-                    .map(|id| self.canonical_type_path(id).join("::"))
-                    .unwrap_or_else(|| name.clone());
                 Type::Named {
-                    name,
+                    name: name.clone(),
                     arguments: children(arguments),
                 }
             }

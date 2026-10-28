@@ -81,16 +81,16 @@ impl<'a> FunctionLowerer<'a> {
         }
         self.return_type = declaration
             .return_type
+            .map(|ty| self.signature_type(ty))
             .or_else(|| {
                 let definition = self.def_map.definition_at(declaration.name_span)?;
                 match definition.inferred_type.as_ref()? {
                     Type::Function { return_type, .. } if return_type.is_type_witness() => {
-                        Some(return_type.as_ref())
+                        Some(self.resolved_signature_type(return_type))
                     }
                     _ => None,
                 }
-            })
-            .map(|ty| self.signature_type(ty));
+            });
         let parameter_types = declaration
             .parameters
             .iter()
@@ -150,7 +150,7 @@ impl<'a> FunctionLowerer<'a> {
                     .map(|ty| self.signature_type(ty))
                     .or_else(|| {
                         self.expression_type(initializer)
-                            .map(|ty| self.signature_type(&ty))
+                            .map(|ty| self.resolved_signature_type(&ty))
                     });
                 let initializer = self.expression(initializer)?;
                 let local = self.mutable.len();

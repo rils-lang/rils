@@ -1,0 +1,1 @@
+let query: fn(&Vec<i32>) -> bool = Vec::<i32>::len;

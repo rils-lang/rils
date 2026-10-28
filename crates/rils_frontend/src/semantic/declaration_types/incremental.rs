@@ -5,6 +5,7 @@ impl DeclarationTypeResolver {
     pub fn extend(&mut self, next: Self) {
         self.copy_types.extend(next.copy_types);
         self.types.extend(next.types);
+        self.type_arities.extend(next.type_arities);
         self.exposed_types.extend(next.exposed_types);
         self.aliases.extend(next.aliases);
         for (module, imports) in next.imports {

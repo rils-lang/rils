@@ -66,13 +66,11 @@ impl CallableDefinitions {
                     _ => owner,
                 };
                 let inherent = unique_method(self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, owner)
-                        && method.name == name
-                        && method.trait_name.is_none()
+                    method.owner == owner && method.name == name && method.trait_name.is_none()
                 }));
                 inherent.or_else(|| {
                     unique_method(self.methods.iter().filter(|method| {
-                        owner_matches(&method.owner, owner)
+                        method.owner == owner
                             && method.name == name
                             && method.trait_name.as_ref().is_some_and(|required| {
                                 self.declarations
@@ -87,13 +85,25 @@ impl CallableDefinitions {
                 member,
                 ..
             } => {
-                let Type::Named { name: owner, .. } = target else {
+                let target = if matches!(target, Type::Named { name, .. } if name == "Self") {
+                    Type::named(self_type?)
+                } else {
+                    target.clone()
+                };
+                let Type::Named { name: owner, .. } = self.declarations.resolve(&target, namespace)
+                else {
                     return None;
                 };
-                let owner = contextual_name(namespace, self_type, owner);
-                let trait_name = contextual_name(namespace, self_type, trait_name);
+                let Type::Named {
+                    name: trait_name, ..
+                } = self
+                    .declarations
+                    .resolve(&Type::named(trait_name), namespace)
+                else {
+                    return None;
+                };
                 unique_method(self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, &owner)
+                    method.owner == owner
                         && method.trait_name.as_deref() == Some(trait_name.as_str())
                         && method.name == *member
                 }))
@@ -110,15 +120,12 @@ impl CallableDefinitions {
                 let Type::Named { name: owner, .. } = receiver else {
                     return None;
                 };
-                let owner = contextual_name(namespace, self_type, owner);
                 let inherent = self.methods.iter().filter(|method| {
-                    owner_matches(&method.owner, &owner)
-                        && method.name == *name
-                        && method.trait_name.is_none()
+                    &method.owner == owner && method.name == *name && method.trait_name.is_none()
                 });
                 unique_method(inherent).or_else(|| {
                     unique_method(self.methods.iter().filter(|method| {
-                        owner_matches(&method.owner, &owner)
+                        &method.owner == owner
                             && method.name == *name
                             && method.trait_name.as_ref().is_some_and(|required| {
                                 self.declarations
@@ -175,11 +182,6 @@ impl CallableDefinitions {
             None => name,
         }
     }
-}
-
-pub(super) fn owner_matches(candidate: &str, requested: &str) -> bool {
-    candidate == requested
-        || (!requested.contains("::") && candidate.ends_with(&format!("::{requested}")))
 }
 
 pub(super) fn unique_method<'a>(

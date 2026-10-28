@@ -1,0 +1,26 @@
+type Scores<K> = HashMap<K, i32>;
+type Entry<T> = Vec<T>;
+mod inner {
+    pub type Scores<K> = HashMap<K, string>;
+    pub type Entry = bool;
+    pub fn keep(value: Entry) -> Entry { value }
+    pub fn answer() -> bool {
+        let mut values: Scores<i32> = Scores::new();
+        Scores::insert(&mut values, 1, "inner");
+        let key = 1;
+        Scores::get_cloned(&values, &key).unwrap() == "inner"
+    }
+}
+use inner::Scores as TextScores;
+let mut values: Scores<string> = Scores::new();
+Scores::insert(&mut values, "outer", 42);
+let key = "outer";
+let mut texts: TextScores<bool> = TextScores::new();
+TextScores::insert(&mut texts, true, "imported");
+let flag = true;
+let entries: Entry<i32> = Entry::new();
+let enabled: inner::Entry = true;
+Scores::get_cloned(&values, &key).unwrap() == 42
+    && TextScores::get_cloned(&texts, &flag).unwrap() == "imported"
+    && inner::answer()
+    && entries.is_empty() && inner::keep(enabled)

@@ -23,6 +23,7 @@ mod instance_traits;
 mod instances;
 mod ir;
 mod literals;
+mod native_values;
 mod program;
 mod signatures;
 mod symbols;
@@ -146,6 +147,7 @@ struct GeneratedFunctions<'a> {
     concrete_types: Rc<RefCell<HashSet<Type>>>,
     templates: Rc<HashMap<FunctionId, FunctionDeclaration<'a>>>,
     instances: Rc<RefCell<instances::FunctionInstances>>,
+    native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
     instance_depth: Rc<Cell<usize>>,
     next_id: Rc<Cell<FunctionId>>,
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,

@@ -204,7 +204,7 @@ impl Analyzer {
                     .iter()
                     .map(|parameter| Type::Variable(parameter.name.clone()))
                     .collect::<Vec<_>>();
-                let detail = self.type_alias_detail(name, &arguments);
+                let detail = self.type_alias_detail(name, &arguments, Some(*name_span));
                 self.result
                     .symbols
                     .last_mut()

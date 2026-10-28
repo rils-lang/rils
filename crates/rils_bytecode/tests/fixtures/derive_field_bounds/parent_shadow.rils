@@ -1,0 +1,7 @@
+mod parent {
+    struct Option { value: i32 }
+    mod child {
+        #[derive(Eq)]
+        struct Invalid { value: Option }
+    }
+}

@@ -8,7 +8,7 @@ pub(super) fn resolve_associated_path(
     owner_environment: EnvironmentRef,
     span: Span,
 ) -> Result<Value, RuntimeError> {
-    let target = owner_environment.borrow().resolve_declaration_type(target);
+    let target = owner_environment.borrow().resolve_canonical_type(target);
     let root = target.to_string();
     let owner = match &base {
         crate::value::Declaration::StructType(definition) if definition.opaque_native => {
@@ -50,11 +50,15 @@ pub(super) fn resolve_associated_path(
                 ));
             };
             let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-            let declaration = super::super::execution::resolve_visible_declaration(
-                &path,
-                &owner_environment,
-                span,
-            )?;
+            let declaration = owner_environment.borrow().canonical_declaration(name);
+            let declaration = match declaration {
+                Some(declaration) => declaration,
+                None => super::super::execution::resolve_visible_declaration(
+                    &path,
+                    &owner_environment,
+                    span,
+                )?,
+            };
             resolve_associated_path(
                 declaration,
                 &target,
@@ -167,7 +171,7 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<Value, RuntimeError> {
-    let target = expand_type_aliases(target, environment, span)?;
+    let target = expand_resolved_type(target, environment, span)?;
     if let Some((declaration, _)) = rils_frontend::standard_library::builtin_type_arguments(&target)
     {
         return native_declared_member(declaration.path, member, span);

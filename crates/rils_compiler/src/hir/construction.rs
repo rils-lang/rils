@@ -107,7 +107,7 @@ impl FunctionLowerer<'_> {
 
     pub(super) fn aggregate_type(&self, expression: &Expr) -> Result<Type, CompileError> {
         self.expression_type(expression)
-            .map(|ty| self.signature_type(&ty))
+            .map(|ty| self.resolved_signature_type(&ty))
             .filter(Type::is_type_witness)
             .ok_or_else(|| {
                 CompileError::new(
@@ -120,7 +120,7 @@ impl FunctionLowerer<'_> {
     pub(super) fn result_type(&self, expression: &Expr) -> Result<Type, CompileError> {
         if let Some(ty @ Type::Result(_, _)) = self
             .expression_type(expression)
-            .map(|ty| self.signature_type(&ty))
+            .map(|ty| self.resolved_signature_type(&ty))
             && ty.is_type_witness()
         {
             return Ok(ty);
@@ -134,7 +134,7 @@ impl FunctionLowerer<'_> {
     pub(super) fn option_item_type(&self, expression: &Expr) -> Result<Type, CompileError> {
         if let Some(Type::Option(inner)) = self
             .expression_type(expression)
-            .map(|ty| self.signature_type(&ty))
+            .map(|ty| self.resolved_signature_type(&ty))
             && inner.is_type_witness()
         {
             return Ok(*inner);
@@ -167,7 +167,7 @@ impl FunctionLowerer<'_> {
             arguments,
         }) = self
             .expression_type(expression)
-            .map(|ty| self.signature_type(&ty))
+            .map(|ty| self.resolved_signature_type(&ty))
             && actual == *name
             && arguments.len() == parameters.len()
         {

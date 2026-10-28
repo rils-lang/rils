@@ -220,28 +220,29 @@ impl Analyzer {
         });
     }
 
-    pub(super) fn collect_type_aliases(&mut self, statements: &[Stmt]) {
+    pub(super) fn collect_type_aliases(&mut self, statements: &[Stmt], module: &mut Vec<String>) {
         for statement in statements {
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.collect_type_aliases(statements),
+                } => {
+                    module.push(name.clone());
+                    self.collect_type_aliases(statements, module);
+                    module.pop();
+                }
                 Stmt::TypeAlias {
-                    name,
-                    generic_parameters,
-                    target,
-                    ..
+                    name, name_span, ..
                 } => {
                     self.type_aliases.insert(
-                        name.clone(),
-                        TypeAliasDefinition {
-                            parameters: generic_parameters
-                                .iter()
-                                .map(|parameter| parameter.name.clone())
-                                .collect(),
-                            target: target.clone(),
-                        },
+                        *name_span,
+                        module
+                            .iter()
+                            .map(String::as_str)
+                            .chain([name.as_str()])
+                            .collect::<Vec<_>>()
+                            .join("::"),
                     );
                 }
                 _ => {}

@@ -3,7 +3,9 @@ use rils_bytecode::{BytecodeModule, compile};
 #[test]
 fn function_values_do_not_capture_the_scope_where_they_are_stored() {
     for source in [
+        include_str!("fixtures/function_value_references/native.rils"),
         include_str!("fixtures/function_value_references/user.rils"),
+        include_str!("fixtures/function_value_references/parameter.rils"),
         include_str!("fixtures/function_value_references/returned.rils"),
         include_str!("fixtures/function_value_references/branches.rils"),
     ] {
@@ -61,6 +63,10 @@ fn local_function_environments_and_reference_results_cannot_escape_reference_rul
         (
             include_str!("fixtures/function_value_references/capture_for.rils"),
             "scope captured by a local function",
+        ),
+        (
+            include_str!("fixtures/function_value_references/escape.rils"),
+            "reference",
         ),
     ] {
         let interpreted = rils_runtime::eval_value(source).unwrap_err().to_string();

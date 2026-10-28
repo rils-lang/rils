@@ -260,13 +260,12 @@ impl Inferencer<'_> {
             } => (segments, arguments.as_slice()),
             _ => return false,
         };
-        let Some((method, owner)) = segments.split_last() else {
+        let Some(method) = segments.last() else {
             return false;
         };
-        let owner = self.syntax_type(&Type::Named {
-            name: owner.join("::"),
-            arguments: arguments.to_vec(),
-        });
+        let Some(owner) = self.associated_owner(segments, arguments) else {
+            return false;
+        };
         if let Type::Named { name, .. } = &owner
             && self.declaration_types.is_declared_type(name)
         {

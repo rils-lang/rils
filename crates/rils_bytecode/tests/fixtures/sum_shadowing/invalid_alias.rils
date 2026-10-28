@@ -1,0 +1,2 @@
+type Maybe<T> = Option<T>;
+fn missing_argument(value: Maybe) {}

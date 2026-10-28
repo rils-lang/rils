@@ -1,0 +1,15 @@
+mod custom {
+    pub struct HashMap { value: i32 }
+    impl HashMap {
+        fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+    }
+}
+let custom_query = custom::HashMap::get_cloned;
+let query = HashMap::<i32, i32>::get_cloned;
+let again = HashMap::<i32, i32>::get_cloned;
+let item = custom::HashMap { value: 40 };
+let mut map = HashMap::<i32, i32>::new();
+map.insert(2, 72);
+let key = 2;
+custom_query(&item, &key).unwrap() == 42
+    && query(&map, &key).unwrap() == 72 && again(&map, &key).unwrap() == 72

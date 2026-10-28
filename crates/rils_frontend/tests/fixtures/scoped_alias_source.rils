@@ -1,0 +1,5 @@
+use std::io::Error;
+
+fn read(path: string) -> Result<string, Error> {
+    std::fs::read_to_string(path)
+}

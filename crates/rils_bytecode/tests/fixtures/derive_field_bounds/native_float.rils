@@ -1,0 +1,3 @@
+use core::option::Option as Maybe;
+#[derive(Hash)]
+enum Invalid { Empty, Value(Maybe<f32>) }

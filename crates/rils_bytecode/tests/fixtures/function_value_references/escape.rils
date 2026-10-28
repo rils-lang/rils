@@ -1,0 +1,6 @@
+fn invalid() -> &mut i32 {
+    let get = RefCell::<i32>::borrow_mut;
+    let cell = RefCell::new(1);
+    get(&cell)
+}
+invalid()

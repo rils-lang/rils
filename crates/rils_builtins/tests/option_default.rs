@@ -29,11 +29,11 @@ fn option_default_source_metadata_and_native_identity_agree() {
         .iter()
         .filter_map(|statement| match statement {
             Stmt::Impl {
-                target: Type::Option(_),
+                target: Type::Named { name: target, .. },
                 trait_name: Some(name),
                 methods,
                 ..
-            } if name == "Default" => Some(methods),
+            } if name == "Default" && target == "Option" => Some(methods),
             _ => None,
         })
         .collect::<Vec<_>>();

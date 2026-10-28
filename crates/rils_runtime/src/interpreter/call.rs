@@ -644,10 +644,13 @@ impl Interpreter {
                 span,
             ));
         }
+        let target = owner_environment
+            .borrow()
+            .resolve_declaration_type(&Type::named(segments[..index].join("::")));
         path::resolve_associated_path(
             base.into_declaration()
                 .ok_or_else(|| RuntimeError::new("associated path requires a declaration", span))?,
-            &Type::named(segments[..index].join("::")),
+            &target,
             &segments[index],
             environment,
             owner_environment,

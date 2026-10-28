@@ -1,0 +1,6 @@
+enum Kind { Root }
+mod nested { pub enum Kind { First, Second } }
+use nested::Kind as Imported;
+fn inspect(value: Option<Imported>) -> i32 {
+    match value { Some(nested::Kind::First) => 1, None => 0 }
+}

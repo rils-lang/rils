@@ -708,19 +708,6 @@ pub(super) fn collect_marker_trait_implementations(
         match statement {
             Stmt::Impl {
                 trait_name: Some(trait_name),
-                target: Type::Named { name, .. },
-                methods,
-                ..
-            } if methods.is_empty() && matches!(trait_name.as_str(), "Eq" | "Hash") => {
-                output.push(HirTraitImplementation {
-                    target: qualified_name(prefix, name),
-                    trait_name: trait_name.clone(),
-                    source,
-                    methods: HashMap::new(),
-                });
-            }
-            Stmt::Impl {
-                trait_name: Some(trait_name),
                 target,
                 methods,
                 ..
@@ -737,18 +724,21 @@ pub(super) fn collect_marker_trait_implementations(
                 else {
                     continue;
                 };
-                if !matches!(trait_path.as_str(), "Copy" | "core::clone::Copy")
-                    || declarations.is_declared_type(&trait_path)
-                {
+                let Some(builtin_trait) =
+                    rils_frontend::standard_library::builtin_trait_name(&trait_path)
+                else {
+                    continue;
+                };
+                if declarations.is_declared_type(&trait_path) {
                     continue;
                 }
                 let Type::Named { name, .. } = declarations.resolve(target, prefix) else {
                     continue;
                 };
-                if declarations.declares_trait(&name, "Copy") {
+                if declarations.declares_trait(&name, &trait_path) {
                     output.push(HirTraitImplementation {
                         target: name,
-                        trait_name: "Copy".into(),
+                        trait_name: builtin_trait.into(),
                         source,
                         methods: HashMap::new(),
                     });

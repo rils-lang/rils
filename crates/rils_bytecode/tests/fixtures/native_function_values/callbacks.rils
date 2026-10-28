@@ -1,0 +1,7 @@
+fn apply(f: fn(Option<i32>) -> i32, value: Option<i32>) -> i32 { f(value) }
+fn factory() -> fn() -> Vec<i32> { Vec::<i32>::new }
+let unwrap = Option::<i32>::unwrap;
+let make = factory();
+let values = make();
+let result = Some(Some(42)).map(unwrap);
+apply(unwrap, Some(42)) == 42 && result.unwrap() == 42 && values.is_empty()

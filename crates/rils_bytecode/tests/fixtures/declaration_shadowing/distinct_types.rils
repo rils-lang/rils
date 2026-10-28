@@ -1,0 +1,4 @@
+struct Item { value: i32 }
+mod inner { pub struct Item { value: i32 } }
+fn accept(value: Item) -> i32 { value.value }
+accept(inner::Item { value: 42 })

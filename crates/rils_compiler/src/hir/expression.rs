@@ -10,7 +10,7 @@ impl<'a> FunctionLowerer<'a> {
         } = &mut value
             && let Some(expected) = self
                 .expression_type(expression)
-                .map(|ty| self.signature_type(&ty))
+                .map(|ty| self.resolved_signature_type(&ty))
             && rils_frontend::standard_library::empty_native_self_factory_result_matches(
                 symbol, &expected,
             )
@@ -26,7 +26,7 @@ impl<'a> FunctionLowerer<'a> {
         {
             let expected = self
                 .expression_type(expression)
-                .map(|ty| self.signature_type(&ty))
+                .map(|ty| self.resolved_signature_type(&ty))
                 .filter(Type::is_type_witness)
                 .ok_or_else(|| {
                     CompileError::new(
@@ -51,7 +51,7 @@ impl<'a> FunctionLowerer<'a> {
         if constructs_storage
             && let Some(expected) = self
                 .expression_type(expression)
-                .map(|ty| self.signature_type(&ty))
+                .map(|ty| self.resolved_signature_type(&ty))
             && rils_frontend::semantic::requires_storage_declaration(&expected)
         {
             return Ok(HirExpression::ApplyStorage {
@@ -114,6 +114,9 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 if let Some(callable) = self.resolved_value(expression_id) {
                     return self.function_value(callable.function, expression);
+                }
+                if let Some(symbol) = self.native_associated_symbol(&segments, expression) {
+                    return self.native_function_value(symbol, expression);
                 }
                 let (type_id, variant) = self.enum_variant_path(&segments, *span)?;
                 if matches!(&self.type_definitions[type_id], HirTypeDefinition::Enum { variants, .. }
@@ -455,31 +458,12 @@ impl<'a> FunctionLowerer<'a> {
                             span: *span,
                         });
                     }
-                    let associated_owner = segments.split_last().map(|(_, owner)| {
-                        self.signature_type(&Type::Named {
-                            name: owner.join("::"),
-                            arguments: match callee.as_ref() {
-                                Expr::GenericPath { arguments, .. } => arguments.clone(),
-                                _ => Vec::new(),
-                            },
-                        })
-                    });
                     if let Some(call) =
                         self.bound_associated_call(expression, callee, &segments, arguments)?
                     {
                         return Ok(call);
                     }
-                    if let Some(member) = segments.last()
-                        && let Some(associated_owner) = &associated_owner
-                        && !matches!(associated_owner, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
-                        && let Some(owner) =
-                            rils_frontend::standard_library::builtin_owner_name(associated_owner)
-                        && !rils_builtins::builtin(owner).is_some_and(|declaration| {
-                            declaration.kind == rils_builtins::BuiltinKind::Trait
-                        })
-                        && let Some(symbol) = rils_builtins::builtin_member(owner, member)
-                            .and_then(|declaration| declaration.native_symbol)
-                    {
+                    if let Some(symbol) = self.native_associated_symbol(&segments, callee) {
                         return Ok(HirExpression::CallNative {
                             symbol: symbol.to_owned(),
                             return_type: None,

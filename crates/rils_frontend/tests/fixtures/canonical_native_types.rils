@@ -1,0 +1,7 @@
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    type Scores = NativeMap<i32, i32>;
+    type Nested<T> = NativeMap<i32, T>;
+    pub fn make() -> Scores { NativeMap::new() }
+}

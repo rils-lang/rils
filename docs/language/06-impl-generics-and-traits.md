@@ -115,6 +115,25 @@ assert!(!flag && marker == '\0' && factory() == 0);
 
 捕获局部环境的泛型函数尚未统一接入这套编译期实例化；`Owner::<T>::method::<U>` 的两组显式参数暂不支持。默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
 
+具有原生入口的标准库关联方法可以作为函数值保存、传参和返回，解释器与字节码均支持：
+
+```rust
+type Scores<K> = HashMap<K, i32>;
+let make = Scores::<string>::new;
+let insert = Scores::<string>::insert;
+let query = Scores::<string>::get_cloned;
+let mut scores = make();
+insert(&mut scores, "score", 42);
+let key = "score";
+assert!(query(&scores, &key).unwrap() == 42);
+```
+
+receiver 是函数的显式首参数，保留 `self`、`&self`、`&mut self` 的所有权语义；方法的 trait 约束在取得函数值时检查。
+可用函数类型标注补全泛型，例如 `let make: fn() -> Vec<i32> = Vec::new`，
+以及 `let transform: fn(Option<i32>, fn(i32) -> i32) -> Option<i32> = Option::<i32>::map`。
+没有足够类型信息的 `let make = Vec::new` 不能编译为字节码。返回引用仍受词法作用域约束；
+当前前端保守地拒绝在同一作用域的函数值绑定之后引入引用，暂可在子作用域中接收返回的引用。
+
 ### Recursive structures and heap indirection
 
 Recursive fields must pass through a fixed-size heap handle or container. The compiler treats `Box<T>`, `Vec<T>`, `HashMap<K, V>`, `HashSet<T>`, iterator handles, and `string` as heap-backed indirection. For example:
@@ -148,6 +167,20 @@ let value: IntBox = Box { value: 42 };
 
 别名不会创建新的名义类型，使用时会递归展开，并严格检查泛型实参数量。同一代码块内的
 类型别名会先于其他声明注册，因此可以在声明位置之前用于函数、字段或变量类型。
+
+标准库类型的关联调用可以省略别名的类型参数，由结果上下文或调用实参推断；别名中固定的
+类型参数仍然生效。多层别名和导入别名使用同一规则：
+
+```rust
+type Scores<K> = HashMap<K, i32>;
+let mut scores: Scores<string> = Scores::new();
+Scores::insert(&mut scores, "answer", 42);
+let key = "answer";
+let answer = Scores::get_cloned(&scores, &key).unwrap();
+```
+
+也可写 `Scores::<string>::get_cloned(...)`。调用仍须满足目标方法的 trait 约束；例如
+泛型函数执行插入时需要 `K: Eq + Hash`。这一推断不放宽类型标注中的泛型参数数量检查。
 
 ## Trait
 
@@ -267,7 +300,15 @@ value.value + pair.0.value
 条件也必须满足；enum 检查全部变体。泛型函数体不能因为某次传入的是整数，就省略重复读取所需的
 `Copy` 约束；可以改用引用、增加 `T: Copy`，或使用 `T: Clone` 与显式 `.clone()`。
 
+标准库方法的条件同样参与共享静态检查。例如 `Cell<T>::get()` 要求 `T: Copy`，
+`fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }` 可以使用；省略 bound 时，
+即使函数尚未被调用也会报告错误。类型别名和类型限定调用保留同一约束，
+`Cell<T>::set`、`replace` 不要求 Copy。详见 [Cell](05-data-types-and-collections.md#cell)。
+
 非泛型 struct 和 enum 还可使用 `#[derive(Eq, Hash)]` 作为 `HashMap` 的键或 `HashSet` 的元素。
+每个字段都必须实现对应的 trait，包括 enum 所有变体中的字段。字段类型先按声明作用域解析，
+因此类型别名、嵌套 `Option` / `Result` 和实现相应 trait 的用户类型都可参与；同名用户类型
+不会被当作标准库类型。
 字段目前支持 `()`、`bool`、整数、`char`、`string` 及由它们组成的 tuple、数组、`Option`、`Result`；
 浮点数、引用和其他命名类型不能派生。`Hash` 和 `Eq` 必须同时存在才能用作哈希键。
 `BitFlags` 只由宿主 manifest 中标记为 flags 的 enum 自动实现；脚本 enum 当前没有位值语义，不能派生或手写实现该 trait。
@@ -528,6 +569,11 @@ impl core::fmt::Display for Point {
 
 `Formatter` 由格式化宏临时提供，不能由脚本自行构造或保存。解释器和字节码 VM 都会在 `{}`、
 `{:?}` 处调用实际 trait 实现；`#[derive(Debug)]` 也使用同一分派通路。
+
+格式化检查按实际 trait 声明解析；用户定义的同名 `Debug` 不等同于 `core::fmt::Debug`，
+模块内与内建集合同名的类型也不会自动获得集合的格式化能力。泛型方法体使用 impl 和方法
+各自声明的约束，例如在 `impl<T: Debug> Wrapper<T>` 中可对 `T` 使用 `{:?}`；缺少约束时
+即使方法尚未调用也会报告错误。
 
 当前暂不支持：
 

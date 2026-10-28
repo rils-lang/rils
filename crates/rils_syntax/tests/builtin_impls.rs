@@ -14,7 +14,8 @@ fn parses_impls_for_builtin_generic_types() {
     else {
         panic!("expected one impl declaration");
     };
-    assert!(matches!(target, Type::Option(_)));
+    assert!(matches!(target, Type::Named { name, arguments }
+        if name == "Option" && arguments == &[Type::Variable("T".into())]));
     assert_eq!(methods[0].name, "take");
 }
 

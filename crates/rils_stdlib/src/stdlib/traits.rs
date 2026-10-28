@@ -137,9 +137,9 @@ pub(crate) mod eq_native {
     #[rils_trait]
     pub trait Eq: ::core::cmp::Eq {}
 
-    #[rils_derive(Eq)]
+    #[rils_derive(Eq, fields(core::cmp::Eq))]
     fn derive_eq(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
-        super::derive_key_marker(statement, "Eq")
+        super::derive_key_marker(statement, "core::cmp::Eq")
     }
 }
 
@@ -151,9 +151,9 @@ pub(crate) mod hash_native {
     #[rils_trait]
     pub trait Hash: ::core::hash::Hash {}
 
-    #[rils_derive(Hash)]
+    #[rils_derive(Hash, fields(core::hash::Hash))]
     fn derive_hash(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
-        super::derive_key_marker(statement, "Hash")
+        super::derive_key_marker(statement, "core::hash::Hash")
     }
 }
 
@@ -168,58 +168,21 @@ fn derive_key_marker(
     statement: &rils_syntax::ast::Stmt,
     trait_name: &str,
 ) -> Result<Option<rils_syntax::quote::QuotedStatement>, rils_syntax::parser::ParseError> {
-    use rils_syntax::{
-        ast::{EnumVariant, Stmt},
-        parser::ParseError,
-        rils_quote,
-        types::Type,
-    };
+    use rils_syntax::{ast::Stmt, parser::ParseError, rils_quote};
 
-    let (name, generics, fields, span) = match statement {
+    let (name, generics, span) = match statement {
         Stmt::Struct {
             name,
             generic_parameters,
-            fields,
             span,
             ..
-        } => (
-            name,
-            generic_parameters,
-            fields
-                .iter()
-                .map(|field| (&field.type_annotation, field.span))
-                .collect::<Vec<_>>(),
-            *span,
-        ),
+        } => (name, generic_parameters, *span),
         Stmt::Enum {
             name,
             generic_parameters,
-            variants,
             span,
             ..
-        } => {
-            let mut fields = Vec::new();
-            for variant in variants {
-                match variant {
-                    EnumVariant::Unit { .. } => {}
-                    EnumVariant::Tuple {
-                        fields: values,
-                        span,
-                        ..
-                    } => {
-                        fields.extend(values.iter().map(|ty| (ty, *span)));
-                    }
-                    EnumVariant::Record { fields: values, .. } => {
-                        fields.extend(
-                            values
-                                .iter()
-                                .map(|field| (&field.type_annotation, field.span)),
-                        );
-                    }
-                }
-            }
-            (name, generic_parameters, fields, *span)
-        }
+        } => (name, generic_parameters, *span),
         _ => unreachable!("derive attributes occur on types"),
     };
     if !generics.is_empty() {
@@ -229,25 +192,6 @@ fn derive_key_marker(
             ),
             span,
         });
-    }
-    fn supported(ty: &Type) -> bool {
-        match ty {
-            Type::Unit | Type::Bool | Type::Char | Type::String | Type::Integer(_) => true,
-            Type::Tuple(elements) => elements.iter().all(supported),
-            Type::Array { element, .. } | Type::Option(element) => supported(element),
-            Type::Result(ok, error) => supported(ok) && supported(error),
-            _ => false,
-        }
-    }
-    for (ty, field_span) in fields {
-        if !supported(ty) {
-            return Err(ParseError {
-                message: format!(
-                    "cannot derive {trait_name} for `{name}`: field type `{ty}` is not a supported structural key"
-                ),
-                span: field_span,
-            });
-        }
     }
     Ok(Some(rils_quote! { impl #trait_name for #name {} }))
 }

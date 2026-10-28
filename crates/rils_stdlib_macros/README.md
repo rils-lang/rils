@@ -2,9 +2,18 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
-## Registered derives and contextual calls
+## Registered derives
 
-`#[rils_derive(TraitName)]` associates a handler with an exported trait. A handler may receive the unexpanded lexical scope as a second argument. `#[rils_context(path)]` registers an exported method using a generic native call context.
+`#[rils_derive(TraitName)]` binds a generator to an exported trait in the same declaration
+module. Its Rust function accepts `&Stmt` and returns `Result<Option<QuotedStatement>, ParseError>`.
+An optional second argument, `&[Stmt]`, receives the unexpanded lexical scope for declaration
+checks. The macro adapts one-argument handlers to the shared scoped callback. Debug uses this
+same registry; neither its expansion nor its field policy is supplied by the syntax crate.
+
+An optional `fields(core::path::Trait, ...)` argument declares trait obligations for every field,
+for example `#[rils_derive(Eq, fields(core::cmp::Eq))]`. The shared frontend resolves field
+types and validates these requirements for every struct field and enum variant, including
+nested derived implementations. An empty field list is rejected; omit `fields` for no requirements.
 
 ## Automatic native call aggregation
 
@@ -19,8 +28,17 @@ free callback functions therefore require no additional runtime module or dispat
 Invalid signatures in a supported bridge remain compile errors. The execution catalogue
 tests verify that declared members and callback functions have callable entry points.
 
-This aggregates existing bridges; it does not add conversion capabilities. Formatter and
-native iterator advancement still use execution-context adapters in
+Exported inherent methods using the general struct bridge can select `#[rils_context(public::handler::path)]` when their
+implementation needs execution services. The handler is generic over `NativeCallContext`
+and accepts `(&mut C, &[C::Value]) -> Result<C::Value, C::Error>`. Generated dispatch keeps
+the declared symbol and checks arity, including the receiver. The marker is rejected on
+unexported methods, trait impl methods and unsupported owner bridges (including enums
+and the specialized string bridge); it must occur only once. The public handler
+path must be accessible from the consuming execution crate. It owns method semantics;
+the execution context supplies checked storage access and generic trait/native calls.
+Formatter uses this path, including derived Debug traversal and script callbacks.
+
+Native iterator advancement still uses an adapter in
 `runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`
 trait's own method and concrete `Iterator` impls, so an inherent method named `next` keeps
 its generated bridge.

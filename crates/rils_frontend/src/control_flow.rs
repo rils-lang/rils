@@ -12,8 +12,9 @@ pub(crate) fn analyze(
     program: &Program,
     expression_types: ExpressionTypes<'_>,
     host_contract: Option<&rils_host::HostContract>,
+    module: &[String],
 ) -> Vec<AnalysisDiagnostic> {
-    Checker::new(program, expression_types, host_contract).run(program)
+    Checker::new(program, expression_types, host_contract, module).run(program)
 }
 
 struct Checker<'a> {
@@ -27,6 +28,7 @@ impl<'a> Checker<'a> {
         program: &Program,
         expression_types: ExpressionTypes<'a>,
         host_contract: Option<&rils_host::HostContract>,
+        module: &[String],
     ) -> Self {
         let mut checker = Self {
             expression_types,
@@ -43,7 +45,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        checker.collect_enums(&program.statements);
+        checker.collect_enums(&program.statements, &mut module.to_vec());
         checker
     }
 
@@ -52,16 +54,26 @@ impl<'a> Checker<'a> {
         self.diagnostics
     }
 
-    fn collect_enums(&mut self, statements: &[Stmt]) {
+    fn collect_enums(&mut self, statements: &[Stmt], module: &mut Vec<String>) {
         for statement in statements {
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.collect_enums(statements),
+                } => {
+                    module.push(name.clone());
+                    self.collect_enums(statements, module);
+                    module.pop();
+                }
                 Stmt::Enum { name, variants, .. } => {
                     self.enums.insert(
-                        name.clone(),
+                        module
+                            .iter()
+                            .map(String::as_str)
+                            .chain([name.as_str()])
+                            .collect::<Vec<_>>()
+                            .join("::"),
                         variants
                             .iter()
                             .map(|variant| match variant {

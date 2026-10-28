@@ -32,7 +32,7 @@ impl Interpreter {
             .and_then(|ids| ids.get(expression))
             .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
             .map(|ty| {
-                expand_type_aliases(
+                expand_resolved_type(
                     &ty.substitute(&environment.borrow().type_bindings()),
                     environment,
                     expression.span(),

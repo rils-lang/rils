@@ -1,5 +1,6 @@
 mod collector;
 mod default_scope;
+mod derive_fields;
 mod details;
 mod scope;
 mod symbols;
@@ -155,12 +156,6 @@ struct Definition {
     id: Option<SymbolId>,
     kind: SymbolKind,
     container: Option<SymbolContainer>,
-}
-
-#[derive(Clone)]
-struct TypeAliasDefinition {
-    parameters: Vec<String>,
-    target: Type,
 }
 
 #[derive(Clone)]
@@ -419,7 +414,7 @@ struct Analyzer {
     declaration_types: crate::semantic::DeclarationTypeResolver,
     self_types: Vec<Option<String>>,
     self_type_references: HashMap<Span, String>,
-    type_aliases: HashMap<String, TypeAliasDefinition>,
+    type_aliases: HashMap<Span, String>,
     host_functions: HashMap<String, FunctionSignature>,
     host_types: HashSet<String>,
     host_type_segments: HashSet<String>,
@@ -695,7 +690,7 @@ impl Analyzer {
         self.collect_inherent_methods(&program.statements);
         self.collect_enum_variants(&program.statements);
         self.collect_struct_fields(&program.statements);
-        self.collect_type_aliases(&program.statements);
+        self.collect_type_aliases(&program.statements, &mut self.module_path.clone());
         self.result
             .diagnostics
             .extend(crate::recursive_types::analyze(
@@ -705,7 +700,15 @@ impl Analyzer {
             ));
         self.macros(program);
         self.statements(&program.statements);
-        self.record_scope(Span::in_source(self.source_id, 0, usize::MAX));
+        let root_sources = program
+            .statements
+            .iter()
+            .map(|statement| statement.span().source)
+            .chain([self.source_id])
+            .collect::<HashSet<_>>();
+        for source in root_sources {
+            self.record_scope(Span::in_source(source, 0, usize::MAX));
+        }
         self.type_references(program);
         let mut inference_functions = self.host_functions.clone();
         let declaration_types = self.declaration_types.clone();
@@ -769,6 +772,7 @@ impl Analyzer {
             program,
             expression_types,
             self.host_contract.as_ref(),
+            &self.module_path,
         ));
         let ownership = crate::ownership::analyze(
             program,
@@ -803,6 +807,12 @@ impl Analyzer {
             &declaration_types,
             &self.module_path,
         );
+        let derive_diagnostics =
+            derive_fields::analyze(program, &self.module_path, &declaration_types);
+        self.result
+            .generic_type_diagnostics
+            .extend(derive_diagnostics.iter().cloned());
+        self.result.diagnostics.extend(derive_diagnostics);
         self.result.diagnostics.extend(trait_check.diagnostics);
         self.result
             .verified_trait_impl_spans

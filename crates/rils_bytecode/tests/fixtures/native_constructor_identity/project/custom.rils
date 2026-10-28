@@ -1,0 +1,9 @@
+use core::collections::HashMap as NativeMap;
+pub struct HashMap { value: i32 }
+impl HashMap { fn new(value: i32) -> Self { HashMap { value: value } } }
+pub fn make() -> NativeMap<i32, i32> { NativeMap::new() }
+pub fn check() -> bool {
+    let user = HashMap::new(7);
+    let native = make();
+    user.value == 7 && native.is_empty()
+}
