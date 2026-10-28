@@ -1,23 +1,27 @@
 use super::*;
-use crate::formatting::FormatterBuffer;
 use rils_frontend::format::{FormatKind, FormatSpec};
 
 impl VirtualMachine<'_> {
     pub(super) fn format_import_arguments(
-        &self,
+        &mut self,
         format: &str,
         arguments: &[Value],
         span: Span,
     ) -> Result<String, BytecodeError> {
         crate::formatting::format_arguments_with(format, arguments, |value, spec| {
             self.format_value(value, spec, span)
-                .map_err(|error| error.message)
+                .map_err(crate::runtime_builtins::NativeCallError::Callback)
         })
-        .map_err(|message| BytecodeError::new(message, span))
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                BytecodeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })
     }
 
     pub(super) fn format_value(
-        &self,
+        &mut self,
         value: &Value,
         spec: &FormatSpec,
         span: Span,
@@ -44,203 +48,23 @@ impl VirtualMachine<'_> {
                 return Ok(crate::formatting::finish_rendered(rendered, spec));
             }
         }
-        let trait_name = match spec.kind {
-            FormatKind::Display => Some("Display"),
-            FormatKind::Debug => Some("Debug"),
-            _ => None,
-        };
-        let Some(trait_name) = trait_name else {
-            return crate::formatting::format_value(value, spec)
-                .map_err(|message| BytecodeError::new(message, span));
-        };
-        let Some(function) = self.format_method(value, trait_name) else {
-            return crate::formatting::format_value(value, spec)
-                .map_err(|message| BytecodeError::new(message, span));
-        };
-        let buffer = Rc::new(FormatterBuffer::new(spec.alternate));
-        self.execute_format_method(function, value, buffer.clone(), span)?;
-        Ok(crate::formatting::finish_rendered(buffer.finish(), spec))
-    }
-
-    fn execute_format_method(
-        &self,
-        function: usize,
-        value: &Value,
-        buffer: Rc<FormatterBuffer>,
-        span: Span,
-    ) -> Result<(), BytecodeError> {
-        let remaining_call_depth = self.max_call_depth.saturating_sub(self.frames.len());
-        if remaining_call_depth == 0 {
-            return Err(BytecodeError::new(
-                "formatting exceeded the bytecode call depth limit",
-                span,
-            ));
-        }
-        let self_reference = crate::formatting::receiver_reference(value)
-            .map_err(|message| BytecodeError::new(message, span))?;
-        let formatter = crate::formatting::formatter_value(buffer)
-            .map_err(|message| BytecodeError::new(message, span))?;
-        let formatter_slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
-        formatter_slot.borrow_mut().initialize(formatter);
-        let arguments = vec![
-            self_reference,
-            Value::from_reference(Rc::new(ReferenceValue::new_storage(formatter_slot, true))),
-        ];
-        let result = VirtualMachine::new_call(
-            self.module,
-            self.imports.clone(),
-            self.host_value_formatter.clone(),
-            self.native_context.clone(),
-            crate::ExecutionLimits {
-                max_steps: self.max_steps.saturating_sub(self.steps),
-                max_call_depth: remaining_call_depth,
+        let rendered = crate::formatting::format_script(
+            value,
+            spec,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
             },
-            function,
-            arguments,
-        )?
-        .execute()?;
-        let result = crate::value::dynamic_result::take_owned(result)
-            .map_err(|message| BytecodeError::new(message, span))?;
-        match result {
-            Ok(value) if value.is_unit() => Ok(()),
-            Err(error) => Err(BytecodeError::new(
-                format!("formatting failed: {error}"),
-                span,
-            )),
-            Ok(value) => Err(BytecodeError::new(
-                format!(
-                    "format method returned {}, expected Result<(), FormatError>",
-                    value.type_name()
-                ),
-                span,
-            )),
-        }
-    }
-
-    fn format_method(&self, value: &Value, trait_name: &str) -> Option<usize> {
-        let ty = rils_execution::runtime_type::receiver_type(value)?;
-        let target = match &ty {
-            Type::Named { name, .. } => name.clone(),
-            ty => ty.to_string(),
-        };
-        self.module
-            .trait_implementations
-            .iter()
-            .find(|implementation| {
-                (implementation.target == ty.to_string() || implementation.target == target)
-                    && trait_name_matches(&implementation.trait_name, trait_name)
-            })?
-            .methods
-            .get("fmt")
-            .copied()
-    }
-
-    pub(super) fn write_derived_debug_builtin(
-        &self,
-        formatter: &Value,
-        value: &Value,
-        span: Span,
-    ) -> Result<Value, BytecodeError> {
-        let buffer = crate::formatting::buffer_from_value(formatter)
-            .map_err(|message| BytecodeError::new(message, span))?;
-        self.write_structural_debug(&buffer, value, span)?;
-        crate::formatting::format_ok().map_err(|message| BytecodeError::new(message, span))
-    }
-
-    fn write_structural_debug(
-        &self,
-        buffer: &Rc<FormatterBuffer>,
-        value: &Value,
-        span: Span,
-    ) -> Result<(), BytecodeError> {
-        let (name, fields, tuple) = match value {
-            value
-                if rils_execution::value::native_instance::enum_variant(value)
-                    .map_err(|message| BytecodeError::new(message, span))?
-                    .is_some() =>
-            {
-                let variant = rils_execution::value::native_instance::enum_variant(value)
-                    .map_err(|message| BytecodeError::new(message, span))?
-                    .expect("checked enum");
-                let name = format!("{}::{}", variant.definition.name, variant.name());
-                if matches!(variant.declaration(), crate::ast::EnumVariant::Unit { .. }) {
-                    buffer.write_str(&name);
-                    return Ok(());
-                }
-                let tuple = matches!(variant.declaration(), crate::ast::EnumVariant::Tuple { .. });
-                let fields = variant
-                    .field_names()
-                    .into_iter()
-                    .map(|field| {
-                        rils_execution::value::native_instance::borrow_variant_field(
-                            value,
-                            variant.index,
-                            &field,
-                        )
-                        .map(|value| (field, value))
-                        .map_err(|message| BytecodeError::new(message, span))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                (name, fields, tuple)
+        )
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                BytecodeError::new(message, span)
             }
-            value
-                if rils_execution::value::native_instance::record_definition(value)
-                    .map_err(|message| BytecodeError::new(message, span))?
-                    .is_some() =>
-            {
-                let definition = rils_execution::value::native_instance::record_definition(value)
-                    .map_err(|message| BytecodeError::new(message, span))?
-                    .expect("checked record");
-                let fields = definition
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        rils_execution::value::native_instance::borrow_field(value, &field.name)
-                            .map(|value| (field.name.clone(), value))
-                            .map_err(|message| BytecodeError::new(message, span))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                (definition.name.clone(), fields, false)
-            }
-
-            value => {
-                return Err(BytecodeError::new(
-                    format!("derived Debug cannot format `{}`", value.type_name()),
-                    span,
-                ));
-            }
-        };
-        if tuple {
-            buffer.write_debug_tuple(&name, fields.iter().map(|(_, value)| value), |value| {
-                self.write_debug_value(buffer, value, span)
-            })
-        } else {
-            buffer.write_debug_record(
-                &name,
-                fields.iter().map(|(name, value)| (name.as_str(), value)),
-                |value| self.write_debug_value(buffer, value, span),
-            )
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })?;
+        match rendered {
+            Some(rendered) => Ok(rendered),
+            None => crate::formatting::format_value(value, spec)
+                .map_err(|message| BytecodeError::new(message, span)),
         }
-    }
-
-    fn write_debug_value(
-        &self,
-        buffer: &Rc<FormatterBuffer>,
-        value: &Value,
-        span: Span,
-    ) -> Result<(), BytecodeError> {
-        if let Some(function) = self.format_method(value, "Debug") {
-            return self.execute_format_method(function, value, buffer.clone(), span);
-        }
-        let spec = FormatSpec {
-            kind: FormatKind::Debug,
-            alternate: buffer.alternate(),
-            ..FormatSpec::default()
-        };
-        buffer.write_str(
-            &crate::formatting::format_value(value, &spec)
-                .map_err(|message| BytecodeError::new(message, span))?,
-        );
-        Ok(())
     }
 }

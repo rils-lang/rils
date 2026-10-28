@@ -1,26 +1,72 @@
 use super::*;
 
 impl VirtualMachine<'_> {
+    pub(in crate::image) fn invoke_context_trait(
+        &mut self,
+        receiver: &Value,
+        trait_name: &str,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Option<Value>, BytecodeError> {
+        let Some(ty) = rils_execution::runtime_type::receiver_type(receiver) else {
+            return Ok(None);
+        };
+        let target = match &ty {
+            Type::Named { name, .. } => name.clone(),
+            ty => ty.to_string(),
+        };
+        let function = self
+            .module
+            .trait_implementations
+            .iter()
+            .find(|implementation| {
+                (implementation.target == ty.to_string() || implementation.target == target)
+                    && crate::runtime_builtins::same_trait(&implementation.trait_name, trait_name)
+            })
+            .and_then(|implementation| implementation.methods.get(method))
+            .copied();
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(
+            0,
+            crate::runtime_builtins::receiver_reference(receiver)
+                .map_err(|message| BytecodeError::new(message, span))?,
+        );
+        let callee = &self.module.functions[function];
+        let callable = Value::from_callable(Rc::new(crate::value::BytecodeFunctionValue {
+            function,
+            name: callee.name.clone(),
+            parameter_count: callee.parameter_count,
+            signature: returns::callable_signature(callee, &[]),
+            captures: Vec::new(),
+            bound_arguments: Vec::new(),
+            type_bindings: HashMap::new(),
+        }));
+        self.invoke_native_callback(&callable, arguments, span)
+            .map(Some)
+    }
+
     pub(super) fn call_native_symbol(
         &mut self,
         symbol: &str,
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let formatter_member =
-            rils_builtins::native_member_owner(symbol).and_then(|(owner, member)| {
-                rils_builtins::builtin("Formatter")
-                    .filter(|formatter| std::ptr::eq(owner, *formatter))
-                    .map(|_| member.name)
+        if let Some(result) = crate::runtime_builtins::call_native_context_symbol(
+            symbol,
+            arguments,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        ) {
+            return result.map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    BytecodeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
             });
-        if formatter_member == Some("write_derived_debug") {
-            let [buffer, value] = arguments else {
-                return Err(BytecodeError::new(
-                    "Formatter::write_derived_debug expects two arguments",
-                    span,
-                ));
-            };
-            return self.write_derived_debug_builtin(buffer, value, span);
         }
         crate::runtime_builtins::call_native_symbol(symbol, arguments)
             .ok_or_else(|| {

@@ -1,13 +1,30 @@
 //! Formatting contracts and the temporary formatting destination.
 
+pub mod capabilities;
+pub mod context;
 mod debug;
+mod derive;
 mod render;
 mod structural;
 
 pub use render::{finish_rendered, format_arguments_with};
 
 pub const NATIVE_FORMAT_STRUCTURAL: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::view(structural::matches, structural::format);
+    rils_native::FormatRegistration::view(structural::matches, structural::format).with_capability(
+        |ty, kind| {
+            use rils_syntax::{Type, format::FormatKind};
+            if kind != FormatKind::Debug {
+                return None;
+            }
+            match ty {
+                Type::Tuple(fields) => Some(fields.clone()),
+                Type::Array { element, .. }
+                | Type::ArrayParameter { element, .. }
+                | Type::Slice(element) => Some(vec![*element.clone()]),
+                _ => None,
+            }
+        },
+    );
 
 use rils_stdlib_macros::decl_rils;
 use std::{
@@ -53,7 +70,7 @@ impl FormatterBuffer {
 }
 
 #[decl_rils(core::fmt)]
-mod native {
+pub(crate) mod native {
     use super::super::{basic::FormatError, result::Result, string::String};
 
     /// Diagnostic textual formatting.
@@ -61,6 +78,15 @@ mod native {
     pub trait Debug: ::std::fmt::Debug {
         /// Writes the diagnostic representation into a formatter.
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError>;
+    }
+
+    #[rils_derive(Debug)]
+    fn derive_debug(
+        statement: &rils_syntax::ast::Stmt,
+        scope: &[rils_syntax::ast::Stmt],
+    ) -> ::std::result::Result<Option<rils_syntax::quote::QuotedStatement>, rils_syntax::ParseError>
+    {
+        super::derive::expand(statement, scope)
     }
 
     /// User-facing textual formatting.
@@ -86,6 +112,7 @@ mod native {
 
         /// Appends text to this formatting destination.
         #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::fmt::context::write_str)]
         pub fn write_str(&mut self, value: String) -> Result<(), FormatError> {
             self.0.write_str(&std::string::String::from(value));
             Result::Ok(())
@@ -93,6 +120,7 @@ mod native {
 
         /// Writes the structural Debug representation used by derived implementations.
         #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::fmt::context::write_derived_debug)]
         pub fn write_derived_debug<T: std::fmt::Debug>(
             &mut self,
             value: &T,

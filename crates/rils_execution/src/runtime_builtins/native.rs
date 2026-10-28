@@ -10,7 +10,6 @@ rils_stdlib::stdlib_definitions!(native_call_registry);
 pub fn call_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
     fallback::iterator_next_symbol(symbol, arguments)
         .or_else(|| call_declared_symbol(symbol, arguments))
-        .or_else(|| fallback::formatter_symbol(symbol, arguments))
         .or_else(|| match arguments.first()? {
             Value::Native(object) => object.call(symbol, &arguments[1..]),
             _ => None,

@@ -58,10 +58,45 @@ pub(in crate::decl_rils) fn validate_impl_parameters(
     item: Option<&ItemStruct>,
     implementation: &ItemImpl,
 ) -> syn::Result<()> {
+    let has_storage = item.map(parameter).transpose()?.flatten().is_some();
+    let has_export = implementation.items.iter().any(|member| {
+        matches!(member,
+        ImplItem::Fn(method) if method.attrs.iter().any(|attr| attr.path().is_ident("export_rils")))
+    });
+    for attr in implementation
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("rils_where"))
+    {
+        if !has_storage || implementation.trait_.is_some() || !has_export {
+            return Err(Error::new_spanned(
+                attr,
+                "#[rils_where] requires a storage-backed inherent impl with exported methods",
+            ));
+        }
+    }
     for member in &implementation.items {
         let ImplItem::Fn(method) = member else {
             continue;
         };
+        for attr in method
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("rils_where"))
+        {
+            if !has_storage
+                || implementation.trait_.is_some()
+                || !method
+                    .attrs
+                    .iter()
+                    .any(|attr| attr.path().is_ident("export_rils"))
+            {
+                return Err(Error::new_spanned(
+                    attr,
+                    "#[rils_where] requires an exported storage-backed inherent method",
+                ));
+            }
+        }
         if implementation.trait_.is_none()
             && method
                 .attrs
@@ -69,7 +104,9 @@ pub(in crate::decl_rils) fn validate_impl_parameters(
                 .any(|attr| attr.path().is_ident("export_rils"))
             && let Some(item) = item
         {
-            language_method(item, method)?;
+            let mut method = method.clone();
+            super::super::requirements::project(item, implementation, &mut method)?;
+            language_method(item, &method)?;
         } else {
             project_signature(&method.sig, false)?;
         }

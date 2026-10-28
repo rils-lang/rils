@@ -2,6 +2,8 @@
 
 `rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
+Formatter methods and derived Debug use the standard library's declared implementations. The execution layer supplies a generic native call context and borrowed child traversal.
+
 Box/Rc/Weak select their Rust instances with `#[rils_native(opaque, RustTypePath)]`.
 Generated layouts instantiate each language parameter as `DynamicValue` and do not resolve
 indirect child layouts eagerly. Generated call adapters invoke the original Rust bodies,

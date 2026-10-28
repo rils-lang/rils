@@ -3,7 +3,7 @@
 use rils_stdlib_macros::decl_rils;
 
 mod format;
-pub use format::NativeFormat;
+pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {

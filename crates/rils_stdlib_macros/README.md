@@ -2,6 +2,10 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
+## Registered derives and contextual calls
+
+`#[rils_derive(TraitName)]` associates a handler with an exported trait. A handler may receive the unexpanded lexical scope as a second argument. `#[rils_context(path)]` registers an exported method using a generic native call context.
+
 ## Automatic native call aggregation
 
 `native_registry!` discovers exported declarations inside the stdlib package and exports

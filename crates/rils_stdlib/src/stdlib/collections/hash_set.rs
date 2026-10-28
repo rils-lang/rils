@@ -206,3 +206,16 @@ mod native {
     }
 }
 pub use native::{HashSet, HashSetIntoIter};
+
+pub const NATIVE_FORMAT_HASHSET: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "HashSet" && arguments.len() == 1 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });

@@ -5,7 +5,7 @@ use rils_stdlib_macros::decl_rils;
 use super::prelude::{Option, Result};
 
 mod format;
-pub use format::NativeFormat;
+pub use format::{NativeFormat, requirements as format_requirements};
 
 /// A value from any Rils integer primitive, used by `try_from`.
 pub enum Integer {

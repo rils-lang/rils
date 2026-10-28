@@ -3,12 +3,12 @@
 use rils_syntax::format::{FormatAlignment, FormatPiece, FormatSpec, parse_format_string};
 
 /// Render placeholders in order. The callback supplies final text, including width.
-pub fn format_arguments_with<T>(
+pub fn format_arguments_with<T, E: From<String>>(
     format: &str,
     arguments: &[T],
-    mut render: impl FnMut(&T, &FormatSpec) -> Result<String, String>,
-) -> Result<String, String> {
-    let pieces = parse_format_string(format).map_err(|error| error.message)?;
+    mut render: impl FnMut(&T, &FormatSpec) -> Result<String, E>,
+) -> Result<String, E> {
+    let pieces = parse_format_string(format).map_err(|error| E::from(error.message))?;
     let mut output = String::new();
     for piece in pieces {
         match piece {

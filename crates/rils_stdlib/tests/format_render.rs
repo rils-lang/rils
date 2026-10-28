@@ -150,7 +150,7 @@ fn layout_uses_unicode_characters_and_preserves_sign_and_radix_prefix() {
         ("{:08}", "-0o7", "-0o00007"),
         ("{:<06}", "12", "000012"),
     ] {
-        let result = format_arguments_with(format, &[content], |value, spec| {
+        let result = format_arguments_with::<_, String>(format, &[content], |value, spec| {
             Ok(finish_rendered((*value).to_owned(), spec))
         })
         .unwrap();
@@ -164,11 +164,12 @@ fn generic_arguments_are_borrowed_and_rendered_in_placeholder_order() {
     struct Argument(&'static str);
     let arguments = [Argument("first"), Argument("second")];
     let mut visits = Vec::new();
-    let result = format_arguments_with("{{{1}}} {0} {1}", &arguments, |value, spec| {
-        visits.push(value.0);
-        Ok(finish_rendered(value.0.to_owned(), spec))
-    })
-    .unwrap();
+    let result =
+        format_arguments_with::<_, String>("{{{1}}} {0} {1}", &arguments, |value, spec| {
+            visits.push(value.0);
+            Ok(finish_rendered(value.0.to_owned(), spec))
+        })
+        .unwrap();
     assert_eq!(result, "{second} first second");
     assert_eq!(visits, ["second", "first", "second"]);
 }
@@ -182,7 +183,7 @@ fn missing_arguments_and_renderer_errors_stop_at_the_failing_placeholder() {
         ("{0} {2} {1}", &["first", "second"][..], 2, 1),
     ] {
         let mut visits = 0;
-        let error = format_arguments_with(format, arguments, |value, _| {
+        let error = format_arguments_with::<_, String>(format, arguments, |value, _| {
             visits += 1;
             Ok((*value).to_owned())
         })
@@ -195,7 +196,7 @@ fn missing_arguments_and_renderer_errors_stop_at_the_failing_placeholder() {
     }
 
     let mut visits = Vec::new();
-    let error = format_arguments_with("{} {} {}", &[1, 2, 3], |value, _| {
+    let error = format_arguments_with::<_, String>("{} {} {}", &[1, 2, 3], |value, _| {
         visits.push(*value);
         if *value == 2 {
             Err("render failure".to_owned())
@@ -212,7 +213,7 @@ fn missing_arguments_and_renderer_errors_stop_at_the_failing_placeholder() {
 fn syntax_errors_are_reported_before_rendering() {
     for format in ["{", "}", "{} {0}", "{:invalid}"] {
         let mut visits = 0;
-        let result = format_arguments_with(format, &["value"], |value, _| {
+        let result = format_arguments_with::<_, String>(format, &["value"], |value, _| {
             visits += 1;
             Ok((*value).to_owned())
         });

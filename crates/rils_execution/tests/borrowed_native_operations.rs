@@ -50,7 +50,7 @@ fn borrowed_display_keeps_storage_guarded_and_never_requests_clone() {
     let nested = Value::from_reference(Rc::new(ReferenceValue::new_storage(nested_slot, false)));
     assert_eq!(nested.to_string(), "observed");
     assert_eq!(nested.type_name(), "&&DisplayProbe");
-    let receiver = rils_execution::formatting::receiver_reference(&nested).unwrap();
+    let receiver = rils_execution::runtime_builtins::receiver_reference(&nested).unwrap();
     assert_eq!(receiver.type_name(), "&DisplayProbe");
     assert_eq!(receiver.to_string(), "observed");
     let Value::Dynamic(tuple) = TypedStorageContext::new(&[], &[])

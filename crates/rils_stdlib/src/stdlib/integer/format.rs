@@ -72,3 +72,20 @@ where
         })
     }
 }
+
+pub fn requirements(ty: &rils_syntax::Type, kind: FormatKind) -> Option<Vec<rils_syntax::Type>> {
+    use rils_syntax::Type;
+    (matches!(
+        ty,
+        Type::Integer(_) | Type::IntegerVariable(_) | Type::IntegerInference(_)
+    ) && matches!(
+        kind,
+        FormatKind::Display
+            | FormatKind::Debug
+            | FormatKind::Binary
+            | FormatKind::Octal
+            | FormatKind::LowerHex
+            | FormatKind::UpperHex
+    ))
+    .then(Vec::new)
+}

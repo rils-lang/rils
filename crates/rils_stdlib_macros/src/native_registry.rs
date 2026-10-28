@@ -69,7 +69,8 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             formats.extend(primitives.iter().map(|primitive| {
                                 quote!(rils_native::FormatRegistration::projected::<#module::Number<#primitive>, #primitive, #module::NativeFormat>()
                                     .with_type(|ty| matches!(ty, rils_syntax::Type::#type_kind(kind)
-                                        if kind.name() == stringify!(#primitive))))
+                                        if kind.name() == stringify!(#primitive)))
+                                    .with_capability(#module::format_requirements))
                             }));
                             equalities.extend(primitives.iter().map(|primitive| {
                                 quote!(rils_native::EqualityRegistration::projected::<#module::Number<#primitive>, #primitive>())

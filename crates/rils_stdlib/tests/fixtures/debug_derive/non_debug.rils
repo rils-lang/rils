@@ -1,0 +1,3 @@
+struct Leaf { value: i32 }
+#[derive(Debug)]
+struct Wrapper { leaf: Leaf }

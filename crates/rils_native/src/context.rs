@@ -1,0 +1,74 @@
+//! Execution services for declaration-owned methods that call back into Rils.
+use std::rc::Rc;
+
+use rils_syntax::Type;
+use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueRef, NativeLeafRef};
+
+/// A scoped read. No pointer or borrow can escape the callback that supplies it.
+pub enum NativeRead<'a> {
+    View(DynamicValueRef<'a>),
+    Leaf(NativeLeafRef<'a>),
+    Host(Type),
+}
+
+impl NativeRead<'_> {
+    pub fn with_rust<T: 'static, R>(&self, callback: impl FnOnce(&T) -> R) -> Result<R, String> {
+        match self {
+            Self::View(view) => view.with_rust(callback),
+            Self::Leaf(leaf) => leaf.with_rust(callback),
+            Self::Host(_) => Err("expected native storage".into()),
+        }
+    }
+}
+
+/// Values and callback errors remain owned by the execution backend. The
+/// standard library chooses operations; the backend only grants checked access.
+pub trait NativeCallContext {
+    type Value;
+    type Error: From<String>;
+
+    fn read<R>(
+        &self,
+        value: &Self::Value,
+        callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error>;
+    fn with_mut<T: 'static, R>(
+        &self,
+        value: &Self::Value,
+        callback: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, Self::Error>;
+    /// Read a projected view, following execution-owned lexical references.
+    fn read_view<R>(
+        &self,
+        view: DynamicValueRef<'_>,
+        callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error>;
+    /// Dispatch a registered native method without materializing or cloning a view.
+    fn invoke_native_view(
+        &self,
+        receiver: DynamicValueRef<'_>,
+        method: &str,
+        arguments: &[Self::Value],
+    ) -> Result<Option<Self::Value>, Self::Error>;
+    fn project(
+        &self,
+        value: &Self::Value,
+        step: DynamicPathStep,
+    ) -> Result<Self::Value, Self::Error>;
+    fn reference(&self, value: Self::Value, mutable: bool) -> Result<Self::Value, Self::Error>;
+    fn publish(&self, value: DynamicValue) -> Result<Self::Value, Self::Error>;
+    fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, Self::Error>;
+    fn invoke_trait(
+        &mut self,
+        receiver: &Self::Value,
+        trait_name: &str,
+        method: &str,
+        arguments: Vec<Self::Value>,
+    ) -> Result<Option<Self::Value>, Self::Error>;
+    fn invoke_native(
+        &self,
+        receiver: &Self::Value,
+        method: &str,
+        arguments: &[Self::Value],
+    ) -> Result<Option<Self::Value>, Self::Error>;
+}

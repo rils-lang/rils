@@ -5,6 +5,14 @@
 
 ## Unreleased
 
+- 格式化检查使用标准库声明的能力规则与共享 trait 身份；不同模块的同名 `Debug`、与内建集合同名的用户类型不能冒充标准能力，泛型方法体同时检查 impl 和方法的 bound。Formatter 与派生 Debug 在解释器、VM 和加载后的字节码中共用标准库实现，保留嵌套 native 方法、词法引用和脚本回调错误的源码范围。
+  **Rust API 迁移：** `FormatterBuffer` 从 `rils_stdlib::stdlib::fmt` 导入；原 `rils_execution::formatting::formatter_value` 改为 `fmt::context::native_formatter` 后通过 `runtime_builtins::publish_native` 发布，`buffer_from_value` 改用 `runtime_builtins::read_native` 与 `NativeRead::with_rust::<Formatter, _>` 借用读取。`receiver_reference` 移至 `runtime_builtins`；删除 `format_ok`，调用声明方法取得其结果。新增通用 `NativeCallContext` 和 `#[rils_context(...)]` 声明入口；Rils 语法、C ABI 和字节码格式不变。
+  `format_arguments_with` 现在保留 renderer 的错误类型 `E: From<String>`；无法推断错误类型或显式指定泛型的调用应使用 `format_arguments_with::<_, String>(...)`，需要保留回调错误上下文的调用使用自身错误类型。
+
+- **Rust 派生注册 API 迁移：** `NativeDeriveDefinition::expand` 回调改为接收 `(&Stmt, &[Stmt])`，第二项为尚未展开的词法作用域；手写注册回调应增加该参数，`#[rils_derive(...)]` 的单参数函数由宏自动适配。裸 `rils_syntax::parse` 不再隐式提供 Debug 派生；需要标准库派生时使用 `rils_frontend::parse`，或向语法解析入口传入标准库派生注册表。Rils 源码的 `#[derive(Debug)]` 用法及格式化行为保持不变。
+- **Rust 派生注册迁移：** 手工构造 `NativeDeriveDefinition` 时须提供 `field_traits`，没有字段要求时填写 `&[]`。
+
+
 - 修复保存函数值或接收函数参数后，局部引用被误报为闭包捕获的问题；局部函数声明仍保留环境，并检查父作用域、分支和循环中的捕获。
 
 - trait 默认方法在项目模块加载后统一展开，支持跨文件导入别名与重导出；默认方法保留定义模块的函数和类型解析环境，显式实现仍优先。修复 `impl api::Trait for Type` 把模块前缀误报为未定义类型的问题，Analyzer 保留路径各段的符号身份。解释器、VM 和字节码加载使用相同展开结果，字节码格式和 C ABI 不变。

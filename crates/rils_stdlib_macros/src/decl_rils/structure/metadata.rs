@@ -80,7 +80,8 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     quote!(#module).to_string().replace(' ', "")
                 )
             };
-            let native_bridge = mapping.is_some();
+            let native_bridge =
+                mapping.is_some() || super::context_call::handler(method)?.is_some();
             let (kind, receiver_mode, parameter_start) =
                 if let Some(receiver) = method.sig.receiver() {
                     let mode = if receiver.reference.is_some() {

@@ -1,10 +1,17 @@
 use std::{cell::RefCell, rc::Rc};
 
-use rils_execution::{
-    Type, Value,
-    formatting::{FormatterBuffer, buffer_from_value, formatter_value},
-    value::record_layout::RecordLayoutResolver,
-};
+use rils_execution::runtime_builtins::{publish_native, read_native};
+use rils_execution::{Type, Value, value::record_layout::RecordLayoutResolver};
+use rils_stdlib::stdlib::fmt::{Formatter, FormatterBuffer, context::native_formatter};
+
+fn formatter_value(buffer: Rc<FormatterBuffer>) -> Result<Value, String> {
+    publish_native(native_formatter(buffer)?)
+}
+fn buffer_from_value(value: &Value) -> Result<Rc<FormatterBuffer>, String> {
+    read_native(value, |read| {
+        read.with_rust::<Formatter, _>(Formatter::buffer)
+    })
+}
 
 fn borrowed(value: Value) -> Value {
     let slot = Rc::new(RefCell::new(

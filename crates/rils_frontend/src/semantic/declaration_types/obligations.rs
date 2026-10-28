@@ -254,15 +254,16 @@ impl DeclarationTypeResolver {
         {
             true
         } else if matches!(name, "Display" | "Debug") {
-            crate::format_traits::implements(target, name, &|ty, bound| {
-                // The outer nominal query is already active. Only its declared
-                // backend requirements recurse, never the same obligation.
-                if ty == target && bound == name {
-                    crate::standard_library::builtin_implements_with(ty, bound, satisfies)
-                } else {
-                    satisfies(ty, bound)
-                }
-            })
+            !matches!(target, Type::Named { name, .. } if self.is_declared_type(name) && !self.host_types.contains(name))
+                && crate::format_traits::implements(target, name, &|ty, bound| {
+                    // The outer nominal query is already active. Only its declared
+                    // backend requirements recurse, never the same obligation.
+                    if ty == target && bound == name {
+                        crate::standard_library::builtin_implements_with(ty, bound, satisfies)
+                    } else {
+                        satisfies(ty, bound)
+                    }
+                })
         } else {
             match target {
                 Type::Tuple(elements) => {

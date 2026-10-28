@@ -105,6 +105,10 @@ impl Registry {
             quote!(mod #name { #tokens })
         });
         let borrowed = self.with("call_symbol").map(|bridge| &bridge.name);
+        let contextual = self
+            .with("call_context_symbol")
+            .map(|bridge| &bridge.name)
+            .collect::<Vec<_>>();
         let owned = self
             .with("call_owned_symbol")
             .map(|bridge| &bridge.name)
@@ -124,6 +128,14 @@ impl Registry {
         });
         quote! {
             #(#modules)*
+
+            pub fn is_context_symbol(symbol: &str) -> bool {
+                false #(|| #contextual::is_context_symbol(symbol))*
+            }
+            pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
+                #(if #contextual::is_context_symbol(symbol) { return #contextual::call_context_symbol(symbol, arguments, context); })*
+                None
+            }
 
             fn call_declared_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
                 #(if let Some(result) = #borrowed::call_symbol(symbol, arguments) { return Some(result); })*

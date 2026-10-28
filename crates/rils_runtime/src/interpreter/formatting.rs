@@ -1,5 +1,4 @@
 use super::*;
-use crate::formatting::FormatterBuffer;
 use rils_frontend::format::{FormatKind, FormatSpec};
 
 impl Interpreter {
@@ -11,9 +10,14 @@ impl Interpreter {
     ) -> Result<String, RuntimeError> {
         crate::formatting::format_arguments_with(format, arguments, |value, spec| {
             self.format_value(value, spec, span)
-                .map_err(|error| error.message)
+                .map_err(crate::runtime_builtins::NativeCallError::Callback)
         })
-        .map_err(|message| RuntimeError::new(message, span))
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                RuntimeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })
     }
 
     pub(super) fn format_value(
@@ -44,190 +48,25 @@ impl Interpreter {
                 return Ok(crate::formatting::finish_rendered(rendered, spec));
             }
         }
-        let trait_name = match spec.kind {
-            FormatKind::Display => Some("Display"),
-            FormatKind::Debug => Some("Debug"),
-            _ => None,
-        };
-        let Some(trait_name) = trait_name else {
-            return crate::formatting::format_value(value, spec)
-                .map_err(|message| RuntimeError::new(message, span));
-        };
-        if self.trait_format_method(value, trait_name).is_none() {
-            return crate::formatting::format_value(value, spec)
-                .map_err(|message| RuntimeError::new(message, span));
-        }
-
-        let buffer = Rc::new(FormatterBuffer::new(spec.alternate));
-        self.call_format_method(value, trait_name, buffer.clone(), span)?;
-        Ok(crate::formatting::finish_rendered(buffer.finish(), spec))
-    }
-
-    fn call_format_method(
-        &mut self,
-        value: &Value,
-        trait_name: &str,
-        buffer: Rc<FormatterBuffer>,
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        let function = self.trait_format_method(value, trait_name).ok_or_else(|| {
-            RuntimeError::new(
-                format!(
-                    "type `{}` does not implement `{trait_name}`",
-                    value.type_name()
-                ),
-                span,
-            )
+        let rendered = crate::formatting::format_script(
+            value,
+            spec,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        )
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                RuntimeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
         })?;
-        let self_reference = crate::formatting::receiver_reference(value)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        let formatter_value = crate::formatting::formatter_value(buffer)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        let formatter_storage = Rc::new(RefCell::new(
-            crate::environment::StorageSlot::uninitialized(true),
-        ));
-        formatter_storage.borrow_mut().initialize(formatter_value);
-        let formatter_reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(
-            formatter_storage,
-            true,
-        )));
-        let result = self.call(
-            Value::from_callable(function),
-            &[self_reference, formatter_reference],
-            span,
-        )?;
-        let result = crate::value::dynamic_result::take_owned(result)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        match result {
-            Ok(value) if value.is_unit() => Ok(()),
-            Err(error) => Err(RuntimeError::new(
-                format!("formatting failed: {error}"),
-                span,
-            )),
-            Ok(value) => Err(RuntimeError::new(
-                format!(
-                    "{trait_name}::fmt returned {}, expected Result<(), FormatError>",
-                    value.type_name()
-                ),
-                span,
-            )),
+        match rendered {
+            Some(rendered) => Ok(rendered),
+            None => crate::formatting::format_value(value, spec)
+                .map_err(|message| RuntimeError::new(message, span)),
         }
     }
-
-    fn trait_format_method(&self, value: &Value, trait_name: &str) -> Option<Rc<UserFunction>> {
-        let definition = rils_execution::value::native_instance::value_definition(value)
-            .ok()
-            .flatten();
-        let methods = match &definition {
-            Some(crate::value::Declaration::StructType(definition)) => {
-                Some(&definition.trait_methods)
-            }
-            Some(crate::value::Declaration::EnumType(definition)) => {
-                Some(&definition.trait_methods)
-            }
-            _ => None,
-        };
-        if let Some(methods) = methods {
-            return methods
-                .borrow()
-                .get(trait_name)
-                .and_then(|methods| methods.get("fmt"))
-                .cloned();
-        }
-        None
-    }
-
-    pub(super) fn write_derived_debug(
-        &mut self,
-        formatter: &Value,
-        value: &Value,
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        let buffer = formatter_buffer(formatter, span)?;
-        if let Some(variant) = rils_execution::value::native_instance::enum_variant(value)
-            .map_err(|message| RuntimeError::new(message, span))?
-        {
-            let name = format!("{}::{}", variant.definition.name, variant.name());
-            let fields = variant
-                .field_names()
-                .into_iter()
-                .map(|field| {
-                    rils_execution::value::native_instance::borrow_variant_field(
-                        value,
-                        variant.index,
-                        &field,
-                    )
-                    .map(|value| (field, value))
-                    .map_err(|message| RuntimeError::new(message, span))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            return match variant.declaration() {
-                EnumVariant::Unit { .. } => {
-                    buffer.write_str(&name);
-                    Ok(())
-                }
-                EnumVariant::Tuple { .. } => buffer.write_debug_tuple(
-                    &name,
-                    fields.iter().map(|(_, value)| value),
-                    |value| self.write_debug_value(&buffer, value, span),
-                ),
-                EnumVariant::Record { .. } => buffer.write_debug_record(
-                    &name,
-                    fields.iter().map(|(name, value)| (name.as_str(), value)),
-                    |value| self.write_debug_value(&buffer, value, span),
-                ),
-            };
-        }
-        if let Some(definition) = rils_execution::value::native_instance::record_definition(value)
-            .map_err(|message| RuntimeError::new(message, span))?
-        {
-            let fields = definition
-                .fields
-                .iter()
-                .map(|field| {
-                    rils_execution::value::native_instance::borrow_field(value, &field.name)
-                        .map(|value| (field.name.clone(), value))
-                        .map_err(|message| RuntimeError::new(message, span))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            return buffer.write_debug_record(
-                &definition.name,
-                fields.iter().map(|(name, value)| (name.as_str(), value)),
-                |value| self.write_debug_value(&buffer, value, span),
-            );
-        }
-        Err(RuntimeError::new(
-            format!("derived Debug cannot format `{}`", value.type_name()),
-            span,
-        ))
-    }
-
-    fn write_debug_value(
-        &mut self,
-        buffer: &Rc<FormatterBuffer>,
-        value: &Value,
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        if self.trait_format_method(value, "Debug").is_some() {
-            return self.call_format_method(value, "Debug", buffer.clone(), span);
-        }
-        let spec = FormatSpec {
-            kind: FormatKind::Debug,
-            alternate: buffer.alternate(),
-            ..FormatSpec::default()
-        };
-        let rendered = crate::formatting::format_value(value, &spec)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        buffer.write_str(&rendered);
-        Ok(())
-    }
-}
-
-pub(super) fn formatter_buffer(
-    value: &Value,
-    span: Span,
-) -> Result<Rc<FormatterBuffer>, RuntimeError> {
-    crate::formatting::buffer_from_value(value).map_err(|message| RuntimeError::new(message, span))
 }
 
 #[cfg(test)]

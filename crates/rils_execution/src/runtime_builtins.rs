@@ -8,6 +8,11 @@ use crate::value::OwnedIteratorValue;
 
 mod callback;
 mod context;
+pub(crate) mod context_call;
+pub use context_call::{
+    TraitCallback, call as call_native_context_symbol, publish_native, read_native,
+    receiver_reference, same_trait,
+};
 mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
@@ -42,6 +47,16 @@ impl<E> From<&str> for NativeCallError<E> {
 /// Calls a native standard-library method by the path generated from its declaration.
 /// Returns `None` when no native bridge has been generated for the symbol yet.
 pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
+    if native::is_context_symbol(symbol) {
+        return call_native_context_symbol(symbol, arguments, &mut |_, _, _, _| {
+            Err::<Option<Value>, String>("native trait callback context is unavailable".into())
+        })
+        .map(|result| {
+            result.map_err(|error| match error {
+                NativeCallError::Bridge(message) | NativeCallError::Callback(message) => message,
+            })
+        });
+    }
     if is_native_constructor_symbol(symbol) {
         return Some(Err(
             "native construction requires an owned call with a type context".into(),

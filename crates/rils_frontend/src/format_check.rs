@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     analysis::AnalysisDiagnostic,
     ast::{Block, Expr, Literal, Program, Stmt},
-    format::{FormatKind, FormatPiece, parse_format_string},
+    format::{FormatPiece, parse_format_string},
     semantic::ExpressionTypes,
     source::Span,
     types::Type,
@@ -13,16 +13,17 @@ pub(crate) fn analyze(
     program: &Program,
     expression_types: ExpressionTypes<'_>,
     host_types: &HashSet<String>,
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
 ) -> Vec<AnalysisDiagnostic> {
     let mut checker = Checker {
         expression_types,
         host_types,
-        nominals: HashSet::new(),
-        implementations: HashMap::new(),
+        declarations,
+        module: module.to_vec(),
         diagnostics: Vec::new(),
         generic_bounds: HashMap::new(),
     };
-    checker.collect(&program.statements);
     checker.statements(&program.statements);
     checker.diagnostics
 }
@@ -30,51 +31,25 @@ pub(crate) fn analyze(
 struct Checker<'a> {
     expression_types: ExpressionTypes<'a>,
     host_types: &'a HashSet<String>,
-    nominals: HashSet<String>,
-    implementations: HashMap<String, HashSet<String>>,
+    declarations: &'a crate::semantic::DeclarationTypeResolver,
+    module: Vec<String>,
     diagnostics: Vec<AnalysisDiagnostic>,
     generic_bounds: HashMap<String, Vec<Type>>,
 }
 
 impl Checker<'_> {
-    fn collect(&mut self, statements: &[Stmt]) {
-        for statement in statements {
-            match statement {
-                Stmt::Module {
-                    statements: Some(statements),
-                    ..
-                } => self.collect(statements),
-                Stmt::Struct { name, .. } | Stmt::Enum { name, .. } => {
-                    self.nominals.insert(name.clone());
-                }
-                Stmt::Impl {
-                    trait_name: Some(trait_name),
-                    target: Type::Named { name, .. },
-                    ..
-                } => {
-                    self.implementations
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(
-                            trait_name
-                                .rsplit("::")
-                                .next()
-                                .unwrap_or(trait_name)
-                                .to_string(),
-                        );
-                }
-                _ => {}
-            }
-        }
-    }
-
     fn statements(&mut self, statements: &[Stmt]) {
         for statement in statements {
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.statements(statements),
+                } => {
+                    self.module.push(name.clone());
+                    self.statements(statements);
+                    self.module.pop();
+                }
                 Stmt::Function {
                     attributes,
                     body,
@@ -91,7 +66,16 @@ impl Checker<'_> {
                         self.generic_bounds = previous;
                     }
                 }
-                Stmt::Impl { methods, .. } => {
+                Stmt::Impl {
+                    methods,
+                    generic_parameters,
+                    ..
+                } => {
+                    let previous_impl = self.generic_bounds.clone();
+                    for parameter in generic_parameters {
+                        self.generic_bounds
+                            .insert(parameter.name.clone(), parameter.bounds.clone());
+                    }
                     for method in methods {
                         if !crate::ast::has_compiler_internal_attribute(&method.attributes) {
                             let previous = self.generic_bounds.clone();
@@ -103,6 +87,7 @@ impl Checker<'_> {
                             self.generic_bounds = previous;
                         }
                     }
+                    self.generic_bounds = previous_impl;
                 }
                 Stmt::Let { initializer, .. } => self.expression(initializer),
                 Stmt::While {
@@ -267,46 +252,18 @@ impl Checker<'_> {
                 .get(value)
                 .cloned()
                 .unwrap_or(Type::Unknown);
-            let required = match spec.kind {
-                FormatKind::Display => "Display",
-                FormatKind::Debug => "Debug",
-                FormatKind::Binary
-                | FormatKind::Octal
-                | FormatKind::LowerHex
-                | FormatKind::UpperHex => {
-                    if !matches!(
-                        deref_type(&ty),
-                        Type::Integer(_) | Type::IntegerVariable(_) | Type::Unknown
-                    ) {
-                        self.error(
-                            format!(
-                                "format type `{:?}` requires an integer, found `{ty}`",
-                                spec.kind
-                            ),
-                            value.span(),
-                        );
-                    }
-                    continue;
-                }
-                FormatKind::LowerExp | FormatKind::UpperExp => {
-                    if !matches!(
-                        deref_type(&ty),
-                        Type::Float(_) | Type::FloatVariable(_) | Type::Unknown
-                    ) {
-                        self.error(
-                            format!(
-                                "format type `{:?}` requires a float, found `{ty}`",
-                                spec.kind
-                            ),
-                            value.span(),
-                        );
-                    }
-                    continue;
-                }
-            };
-            if !self.implements(&ty, required) {
+            let ty = self.resolve_type(&ty);
+            let supported =
+                if let Some(required) = rils_builtins::format_capabilities::trait_name(spec.kind) {
+                    self.implements(&ty, required)
+                } else {
+                    crate::format_traits::supports(&ty, spec.kind, &|ty, _| {
+                        matches!(deref_type(ty), Type::Unknown)
+                    })
+                };
+            if !supported {
                 self.error(
-                    format!("type `{ty}` does not implement `{required}`"),
+                    rils_builtins::format_capabilities::diagnostic(spec.kind, &ty),
                     value.span(),
                 );
             }
@@ -318,7 +275,8 @@ impl Checker<'_> {
             (Type::BoundVariable { bounds, .. }, actual) => {
                 for bound in bounds {
                     if let Type::Named { name, .. } = bound {
-                        let required = name.rsplit("::").next().unwrap_or(name);
+                        let required =
+                            crate::standard_library::builtin_trait_name(name).unwrap_or(name);
                         if matches!(required, "Display" | "Debug")
                             && !self.implements_strict(actual, required)
                         {
@@ -339,25 +297,47 @@ impl Checker<'_> {
         }
     }
 
+    fn resolve_type(&self, ty: &Type) -> Type {
+        let bindings = self
+            .generic_bounds
+            .iter()
+            .map(|(name, bounds)| {
+                (
+                    name.clone(),
+                    Type::BoundVariable {
+                        name: name.clone(),
+                        bounds: bounds
+                            .iter()
+                            .map(|bound| self.declarations.resolve(bound, &self.module))
+                            .collect(),
+                    },
+                )
+            })
+            .collect();
+        self.declarations
+            .resolve(&ty.substitute(&bindings), &self.module)
+    }
+
     fn implements_strict(&self, ty: &Type, required: &str) -> bool {
-        match deref_type(ty) {
-            Type::Unknown | Type::Associated { .. } => false,
-            Type::Variable(name) => self.generic_bounds.get(name).is_some_and(|bounds| bounds.iter().any(|bound| matches!(bound, Type::Named { name, .. } if name.rsplit("::").next() == Some(required)))),
-            Type::BoundVariable { bounds, .. } => bounds.iter().any(|bound| matches!(bound, Type::Named { name, .. } if name.rsplit("::").next() == Some(required))),
-            ty => self.implements(ty, required),
+        let ty = self.resolve_type(ty);
+        if matches!(
+            deref_type(&ty),
+            Type::Unknown | Type::Variable(_) | Type::Associated { .. }
+        ) {
+            return false;
         }
+        self.implements(&ty, required)
     }
 
     fn implements(&self, ty: &Type, required: &str) -> bool {
-        crate::format_traits::implements(ty, required, &|ty, required| match ty {
+        let ty = self.resolve_type(ty);
+        match deref_type(&ty) {
             Type::Unknown | Type::Variable(_) | Type::Associated { .. } => true,
             Type::Named { name, .. } if self.host_types.contains(name) => true,
-            Type::Named { name, .. } => self
-                .implementations
-                .get(name)
-                .is_some_and(|traits| traits.contains(required)),
-            _ => false,
-        })
+            _ => self
+                .declarations
+                .implements_trait(&ty, &format!("core::fmt::{required}")),
+        }
     }
 
     fn error(&mut self, message: String, span: Span) {

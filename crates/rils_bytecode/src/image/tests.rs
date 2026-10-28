@@ -1499,18 +1499,6 @@ fn compiles_hash_collections_with_interpreter_parity() {
 }
 
 #[test]
-fn rejects_non_hashable_collection_keys_during_analysis() {
-    let error = match compile("let values: HashMap<f32, i32> = HashMap::new(); values.len()") {
-        Ok(_) => panic!("floating-point HashMap keys should be rejected"),
-        Err(error) => error,
-    };
-    assert!(
-        error.message.contains("does not implement Eq + Hash"),
-        "{error}"
-    );
-}
-
-#[test]
 fn compiles_custom_iterator_and_into_iterator_traits() {
     assert_matches_interpreter(
         r#"

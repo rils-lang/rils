@@ -155,3 +155,16 @@ mod native {
     }
 }
 pub use native::{HashMap, HashMapIntoIter};
+
+pub const NATIVE_FORMAT_HASHMAP: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "HashMap" && arguments.len() == 2 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });

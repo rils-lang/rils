@@ -4,36 +4,6 @@ use std::{collections::HashSet, sync::OnceLock};
 
 use crate::Value;
 
-pub(super) fn formatter_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
-    let (owner, member) = rils_builtins::native_member_owner(symbol)?;
-    let formatter = rils_builtins::builtin("Formatter")?;
-    if !std::ptr::eq(owner, formatter) {
-        return None;
-    }
-    Some((|| {
-        let [receiver, value] = arguments else {
-            return Err(format!(
-                "Formatter::{} expects a receiver and one argument",
-                member.name
-            ));
-        };
-        match member.name {
-            "write_str" => {
-                let value = value
-                    .get_cloned::<String>()
-                    .ok()
-                    .ok_or("Formatter::write_str expects string")?;
-                crate::formatting::buffer_from_value(receiver)?.write_str(&value);
-                crate::formatting::format_ok()
-            }
-            "write_derived_debug" => {
-                Err("Formatter::write_derived_debug requires a formatting context".into())
-            }
-            _ => Err("unsupported Formatter operation".into()),
-        }
-    })())
-}
-
 pub(super) fn iterator_next_symbol(
     symbol: &str,
     arguments: &[Value],

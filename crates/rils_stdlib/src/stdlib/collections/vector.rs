@@ -203,7 +203,19 @@ pub const NATIVE_FORMAT_VEC: rils_native::FormatRegistration =
     rils_native::FormatRegistration::view(
         |layout| is_native_vec(layout.rils_type()) && layout.sequence_item().is_some(),
         native_format::format,
-    );
+    )
+    .with_capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        if kind != FormatKind::Debug {
+            return None;
+        }
+        match ty {
+            Type::Named { name, arguments } if name == "Vec" && arguments.len() == 1 => {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });
 
 #[path = "vector/equality.rs"]
 mod native_equality;

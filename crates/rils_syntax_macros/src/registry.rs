@@ -86,9 +86,15 @@ fn collect(directory: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                     {
                         found = true;
                         let declaration_name = &declaration.ident;
-                        let target: syn::Ident = attribute.parse_args().map_err(|_| {
-                            Error::new_spanned(attribute, "expected #[rils_derive(TraitName)]")
-                        })?;
+                        let target: syn::Ident = attribute
+                            .parse_args_with(|input: syn::parse::ParseStream<'_>| {
+                                let target = input.parse()?;
+                                let _: proc_macro2::TokenStream = input.parse()?;
+                                Ok(target)
+                            })
+                            .map_err(|_| {
+                                Error::new_spanned(attribute, "expected #[rils_derive(TraitName)]")
+                            })?;
                         let constant =
                             format_ident!("DERIVE_{}", target.to_string().to_uppercase());
                         handlers.push(quote!(crate::stdlib::#module::#declaration_name::#constant));

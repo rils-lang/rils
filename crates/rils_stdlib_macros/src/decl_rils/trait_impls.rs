@@ -7,6 +7,7 @@ use syn::{
     Attribute, Error, GenericParam, Generics, Ident, ItemImpl, Path, Token, Type, TypeParamBound,
 };
 
+#[derive(Clone)]
 pub(super) struct ConditionalImpl {
     pub trait_name: String,
     pub requirements: Vec<(String, String)>,

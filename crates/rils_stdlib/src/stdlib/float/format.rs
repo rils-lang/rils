@@ -49,3 +49,15 @@ where
         })
     }
 }
+
+pub fn requirements(ty: &rils_syntax::Type, kind: FormatKind) -> Option<Vec<rils_syntax::Type>> {
+    use rils_syntax::Type;
+    (matches!(
+        ty,
+        Type::Float(_) | Type::FloatVariable(_) | Type::FloatInference(_)
+    ) && matches!(
+        kind,
+        FormatKind::Display | FormatKind::Debug | FormatKind::LowerExp | FormatKind::UpperExp
+    ))
+    .then(Vec::new)
+}

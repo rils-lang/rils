@@ -3,6 +3,33 @@ use std::{cell::RefCell, rc::Rc};
 use rils_bytecode::{BytecodeHost, BytecodeModule, compile};
 
 #[test]
+fn derived_debug_propagates_the_script_callback_error_with_its_span() {
+    let source = include_str!("fixtures/format_callback_failure.rils");
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    let error = rils_runtime::Engine::new().eval_value(source).unwrap_err();
+    assert!(
+        error.to_string().contains("context callback failure"),
+        "{error}"
+    );
+    assert_eq!(error.span().start, source.find("assert!").unwrap());
+    let mut host = BytecodeHost::standard();
+    host.set_output_handler(|_, _| Ok(())).unwrap();
+    for module in [module, loaded] {
+        let error = module.execute_value_with_host(&host).unwrap_err();
+        assert!(
+            error.message.contains("context callback failure"),
+            "{error}"
+        );
+        assert!(
+            error.span.start == source.find("assert!").unwrap()
+                && source[error.span.start..error.span.end].contains("assert"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn derived_debug_preserves_custom_children_and_all_variant_shapes() {
     let source = include_str!("fixtures/derived_debug_matrix.rils");
     let module = compile(source).unwrap();

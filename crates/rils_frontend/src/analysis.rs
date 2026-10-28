@@ -812,6 +812,8 @@ impl Analyzer {
             program,
             expression_types,
             &self.host_types,
+            &declaration_types,
+            &self.module_path,
         ));
         self.result
             .diagnostics

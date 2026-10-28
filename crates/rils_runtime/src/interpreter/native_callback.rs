@@ -1,28 +1,58 @@
 use super::*;
 
 impl Interpreter {
+    pub(super) fn invoke_context_trait(
+        &mut self,
+        receiver: &Value,
+        trait_name: &str,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let definition = rils_execution::value::native_instance::value_definition(receiver)
+            .map_err(|message| RuntimeError::new(message, span))?;
+        let methods = match &definition {
+            Some(crate::value::Declaration::StructType(definition)) => &definition.trait_methods,
+            Some(crate::value::Declaration::EnumType(definition)) => &definition.trait_methods,
+            _ => return Ok(None),
+        };
+        let function = methods
+            .borrow()
+            .iter()
+            .find(|(name, _)| crate::runtime_builtins::same_trait(name, trait_name))
+            .and_then(|(_, methods)| methods.get(method))
+            .cloned();
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(
+            0,
+            crate::runtime_builtins::receiver_reference(receiver)
+                .map_err(|message| RuntimeError::new(message, span))?,
+        );
+        self.call(Value::from_callable(function), &arguments, span)
+            .map(Some)
+    }
+
     pub(super) fn call_native_symbol(
         &mut self,
         symbol: &str,
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let formatter_member =
-            rils_builtins::native_member_owner(symbol).and_then(|(owner, member)| {
-                rils_builtins::builtin("Formatter")
-                    .filter(|formatter| std::ptr::eq(owner, *formatter))
-                    .map(|_| member.name)
+        if let Some(result) = crate::runtime_builtins::call_native_context_symbol(
+            symbol,
+            arguments,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        ) {
+            return result.map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    RuntimeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
             });
-        if formatter_member == Some("write_derived_debug") {
-            let [receiver, value] = arguments else {
-                return Err(RuntimeError::new(
-                    "Formatter::write_derived_debug expects two arguments",
-                    span,
-                ));
-            };
-            self.write_derived_debug(receiver, value, span)?;
-            return crate::formatting::format_ok()
-                .map_err(|message| RuntimeError::new(message, span));
         }
         crate::runtime_builtins::call_native_symbol(symbol, arguments)
             .ok_or_else(|| {

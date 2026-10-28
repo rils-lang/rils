@@ -80,7 +80,25 @@ fn every_integer_width_uses_native_arithmetic_and_checked_boundaries() {
 
 #[test]
 fn formatter_success_is_a_native_result() {
-    let value = rils_execution::formatting::format_ok().unwrap();
+    let buffer = std::rc::Rc::new(rils_stdlib::stdlib::fmt::FormatterBuffer::new(false));
+    let formatter = rils_execution::runtime_builtins::publish_native(
+        rils_stdlib::stdlib::fmt::context::native_formatter(buffer.clone()).unwrap(),
+    )
+    .unwrap();
+    let symbol = rils_builtins::builtin_member("Formatter", "write_str")
+        .unwrap()
+        .native_symbol
+        .unwrap();
+    let value = rils_execution::runtime_builtins::call_native_symbol(
+        symbol,
+        &[
+            formatter,
+            rils_execution::value::native_string("text").into(),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(buffer.finish(), "text");
     assert!(matches!(&value, Value::Dynamic(_)));
     let result = rils_execution::value::dynamic_result::take_owned(value).unwrap();
     assert!(result.unwrap().is_unit());

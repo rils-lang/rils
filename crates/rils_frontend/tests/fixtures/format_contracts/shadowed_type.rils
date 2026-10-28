@@ -1,0 +1,3 @@
+mod model { pub struct Vec<T> { item: T } }
+let value = model::Vec { item: 1 };
+println!("{:?}", &value);

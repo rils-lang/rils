@@ -2,6 +2,7 @@ use rils_syntax::{Span, ast::Stmt, rils_quote, rils_quote_tokens};
 
 fn invalid_derive(
     _: &Stmt,
+    _: &[Stmt],
 ) -> Result<Option<rils_syntax::quote::QuotedStatement>, rils_syntax::ParseError> {
     Ok(Some(rils_quote! { impl Broken for {} }))
 }
@@ -58,10 +59,37 @@ fn derive_expansion_supplies_the_source_span_without_template_syntax() {
         rils_syntax::macros::STANDARD_NATIVE_MACROS,
         &[rils_syntax::derive::NativeDeriveDefinition {
             name: "Probe",
+            field_traits: &[],
             expand: invalid_derive,
         }],
         rils_syntax::ParseCapabilities::USER,
     )
     .unwrap_err();
     assert_eq!(error.span, Span::new(17, 31));
+}
+
+#[test]
+fn debug_has_no_syntax_owned_expansion_or_field_policy() {
+    let source = include_str!("fixtures/registered_derive.rils");
+    let error = rils_syntax::parse(rils_syntax::lex(source).unwrap()).unwrap_err();
+    assert_eq!(error.message, "unsupported derive `Debug`");
+    let program = rils_syntax::parser::parse_with_native_macros_and_derives(
+        rils_syntax::lex(source).unwrap(),
+        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[rils_syntax::derive::NativeDeriveDefinition {
+            name: "Debug",
+            field_traits: &[],
+            expand: |statement, scope| {
+                assert_eq!(scope.len(), 1);
+                assert!(matches!(statement, Stmt::Struct { name, .. } if name == "Sample"));
+                Ok(Some(rils_quote! { impl Marker for Sample {} }))
+            },
+        }],
+        rils_syntax::ParseCapabilities::USER,
+    )
+    .unwrap();
+    assert_eq!(program.statements.len(), 2);
+    assert!(
+        matches!(&program.statements[1], Stmt::Impl { trait_name: Some(name), .. } if name == "Marker")
+    );
 }

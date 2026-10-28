@@ -8,6 +8,38 @@ use syn::{Attribute, Error, ImplItem, Item, ItemImpl, ItemMod, Path, Type};
 
 use super::{structure, trait_definition, trait_impls};
 
+struct DeriveMarker {
+    name: syn::Ident,
+    fields: Vec<Path>,
+}
+
+impl syn::parse::Parse for DeriveMarker {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let name = input.parse()?;
+        let mut fields = Vec::new();
+        if input.peek(syn::Token![,]) {
+            input.parse::<syn::Token![,]>()?;
+            let marker: syn::Ident = input.parse()?;
+            if marker != "fields" {
+                return Err(Error::new_spanned(marker, "expected fields(...)"));
+            }
+            let content;
+            syn::parenthesized!(content in input);
+            fields = content
+                .parse_terminated(Path::parse_mod_style, syn::Token![,])?
+                .into_iter()
+                .collect();
+            if fields.is_empty() {
+                return Err(content.error("fields requires at least one trait"));
+            }
+        }
+        if !input.is_empty() {
+            return Err(input.error("unexpected derive marker arguments"));
+        }
+        Ok(Self { name, fields })
+    }
+}
+
 const MARKERS: [&str; 4] = ["rils_struct", "rils_enum", "rils_trait", "rils_fn"];
 
 pub(super) fn has_export_markers(module: &ItemMod) -> bool {
@@ -467,9 +499,38 @@ fn expand_with_layouts(
                 *item = syn::parse_quote!(pub use #rust as #name;);
             }
             Item::Impl(value) => {
-                value
-                    .attrs
-                    .retain(|attr| !attr.path().is_ident("rils_impl"));
+                let context_owner = items.iter().find_map(|item| match item {
+                    Item::Struct(item)
+                        if target_name(value) == Some(&item.ident)
+                            && has_attr(&item.attrs, "rils_struct") =>
+                    {
+                        Some(item)
+                    }
+                    _ => None,
+                });
+                let supports_context = context_owner
+                    .map(|owner| {
+                        marker_path(&owner.attrs, "rils_struct", &path, &owner.ident)
+                            .map(|path| !super::string::is_string(&path))
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
+                for item in &value.items {
+                    if let syn::ImplItem::Fn(method) = item
+                        && has_attr(&method.attrs, "rils_context")
+                        && (value.trait_.is_some()
+                            || !has_attr(&method.attrs, "export_rils")
+                            || !supports_context)
+                    {
+                        return Err(Error::new_spanned(
+                            method,
+                            "#[rils_context] requires an exported inherent method on a struct using the general struct bridge",
+                        ));
+                    }
+                }
+                value.attrs.retain(|attr| {
+                    !attr.path().is_ident("rils_impl") && !attr.path().is_ident("rils_where")
+                });
                 let mut shadow_methods = Vec::new();
                 let sum =
                     target_name(value).is_some_and(|name| name == "Option" || name == "Result");
@@ -497,6 +558,8 @@ fn expand_with_layouts(
                         method.attrs.retain(|attr| {
                             !attr.path().is_ident("export_rils")
                                 && !attr.path().is_ident("rils_return")
+                                && !attr.path().is_ident("rils_where")
+                                && !attr.path().is_ident("rils_context")
                         });
                     }
                 }
@@ -515,7 +578,19 @@ fn expand_with_layouts(
                         "one #[rils_derive] marker is allowed per function",
                     ));
                 }
-                let trait_name: syn::Ident = attr.parse_args()?;
+                let marker: DeriveMarker = attr.parse_args()?;
+                let trait_name = marker.name;
+                let field_traits = marker
+                    .fields
+                    .iter()
+                    .map(|path| {
+                        path.segments
+                            .iter()
+                            .map(|segment| segment.ident.to_string())
+                            .collect::<Vec<_>>()
+                            .join("::")
+                    })
+                    .collect::<Vec<_>>();
                 if !exported.contains(&trait_name.to_string())
                     || !trait_aliases.iter().any(|(name, _)| name == &trait_name)
                 {
@@ -530,11 +605,22 @@ fn expand_with_layouts(
                 let const_name = format_ident!("DERIVE_{}", trait_name.to_string().to_uppercase());
                 let function_name = &function.sig.ident;
                 let trait_string = trait_name.to_string();
+                let expand = match function.sig.inputs.len() {
+                    1 => quote!(|statement, _scope| #function_name(statement)),
+                    2 => quote!(#function_name),
+                    _ => {
+                        return Err(Error::new_spanned(
+                            &function.sig,
+                            "derive handler expects a declaration and optionally its lexical scope",
+                        ));
+                    }
+                };
                 derive_constants.push(quote! {
                     pub const #const_name: rils_syntax::derive::NativeDeriveDefinition =
                         rils_syntax::derive::NativeDeriveDefinition {
                             name: #trait_string,
-                            expand: #function_name,
+                            field_traits: &[#(#field_traits),*],
+                            expand: #expand,
                         };
                 });
                 function
@@ -563,8 +649,24 @@ fn expand_with_layouts(
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/context_marker.rs"]
+mod context_marker_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derive_field_requirements_accept_nonempty_trait_paths() {
+        let marker =
+            syn::parse_str::<DeriveMarker>("Marker, fields(core::cmp::Eq, core::hash::Hash)")
+                .unwrap();
+        assert_eq!(marker.name, "Marker");
+        assert_eq!(marker.fields.len(), 2);
+        assert!(syn::parse_str::<DeriveMarker>("Marker, fields()").is_err());
+        assert!(syn::parse_str::<DeriveMarker>("Marker, other(Eq)").is_err());
+        assert!(syn::parse_str::<DeriveMarker>("Marker, fields(Eq), fields(Hash)").is_err());
+    }
 
     #[test]
     fn exported_path_uses_snake_case_type_name() {

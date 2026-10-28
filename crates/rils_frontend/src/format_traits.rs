@@ -1,16 +1,23 @@
-//! Structural formatting contracts shared by static and dynamic checking.
-use crate::types::Type;
+//! Formatting contracts supplied by standard-library declarations.
+use crate::{format::FormatKind, types::Type};
 
 pub fn implements(ty: &Type, required: &str, nominal: &impl Fn(&Type, &str) -> bool) -> bool {
-    match ty {
-        Type::Reference { inner, .. } => implements(inner, required, nominal),
-        Type::Unit | Type::Bool | Type::Integer(_) | Type::IntegerVariable(_) | Type::IntegerInference(_) | Type::Float(_) | Type::FloatVariable(_) | Type::FloatInference(_) | Type::Char | Type::String => matches!(required, "Display" | "Debug"),
-        Type::Tuple(elements) => required == "Debug" && elements.iter().all(|ty| implements(ty, required, nominal)),
-        Type::Array { element, .. } | Type::ArrayParameter { element, .. } | Type::Slice(element) | Type::Option(element) => required == "Debug" && implements(element, required, nominal),
-        Type::Result(ok, error) => required == "Debug" && implements(ok, required, nominal) && implements(error, required, nominal),
-        Type::Named { name, arguments } if matches!(name.as_str(), "Vec" | "HashMap" | "HashSet" | "Range") => required == "Debug" && arguments.iter().all(|ty| implements(ty, required, nominal)),
-        Type::BoundVariable { bounds, .. } => bounds.iter().any(|bound| matches!(bound, Type::Named { name, .. } if name.rsplit("::").next() == Some(required))),
-        Type::Function { .. } | Type::ConstUsize(_) => false,
-        ty => nominal(ty, required),
+    let kind = match required {
+        "Debug" => FormatKind::Debug,
+        "Display" => FormatKind::Display,
+        _ => return false,
+    };
+    supports(ty, kind, &|ty, _| nominal(ty, required))
+}
+
+pub fn supports(ty: &Type, kind: FormatKind, nominal: &impl Fn(&Type, FormatKind) -> bool) -> bool {
+    if let Type::Reference { inner, .. } = ty {
+        return supports(inner, kind, nominal);
     }
+    if let Type::BoundVariable { bounds, .. } = ty {
+        return rils_builtins::format_capabilities::trait_name(kind).is_some_and(|required| bounds.iter().any(|bound| matches!(bound, Type::Named { name, arguments } if arguments.is_empty() && crate::standard_library::builtin_trait_name(name) == Some(required))));
+    }
+    rils_builtins::format_capabilities::requirements(ty, kind)
+        .map(|children| children.iter().all(|child| supports(child, kind, nominal)))
+        .unwrap_or_else(|| nominal(ty, kind))
 }

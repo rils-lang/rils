@@ -180,4 +180,14 @@ pub const NATIVE_FORMAT_OPTION: rils_native::FormatRegistration =
     rils_native::FormatRegistration::view(
         |layout| matches!(layout.rils_type(), rils_syntax::Type::Option(_)),
         format::format,
-    );
+    )
+    .with_capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        if kind != FormatKind::Debug {
+            return None;
+        }
+        match ty {
+            Type::Option(item) => Some(vec![*item.clone()]),
+            _ => None,
+        }
+    });

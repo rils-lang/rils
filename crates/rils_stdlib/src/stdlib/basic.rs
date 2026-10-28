@@ -26,9 +26,29 @@ pub const NATIVE_EQUALITY_CHAR: rils_native::EqualityRegistration =
     rils_native::EqualityRegistration::of::<char>();
 
 pub const NATIVE_FORMAT_BOOL: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::of::<bool>().with_type(|ty| ty == &rils_syntax::Type::Bool);
+    rils_native::FormatRegistration::of::<bool>()
+        .with_type(|ty| ty == &rils_syntax::Type::Bool)
+        .with_capability(|ty, kind| {
+            (ty == &rils_syntax::Type::Bool
+                && matches!(
+                    kind,
+                    rils_syntax::format::FormatKind::Display
+                        | rils_syntax::format::FormatKind::Debug
+                ))
+            .then(Vec::new)
+        });
 pub const NATIVE_FORMAT_CHAR: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::of::<char>().with_type(|ty| ty == &rils_syntax::Type::Char);
+    rils_native::FormatRegistration::of::<char>()
+        .with_type(|ty| ty == &rils_syntax::Type::Char)
+        .with_capability(|ty, kind| {
+            (ty == &rils_syntax::Type::Char
+                && matches!(
+                    kind,
+                    rils_syntax::format::FormatKind::Display
+                        | rils_syntax::format::FormatKind::Debug
+                ))
+            .then(Vec::new)
+        });
 
 struct UnitFormat;
 impl rils_native::LeafFormatPolicy<()> for UnitFormat {
@@ -49,7 +69,16 @@ impl rils_native::LeafFormatPolicy<()> for UnitFormat {
 
 pub const NATIVE_FORMAT_UNIT: rils_native::FormatRegistration =
     rils_native::FormatRegistration::leaf::<(), UnitFormat>()
-        .with_type(|ty| ty == &rils_syntax::Type::Unit);
+        .with_type(|ty| ty == &rils_syntax::Type::Unit)
+        .with_capability(|ty, kind| {
+            (ty == &rils_syntax::Type::Unit
+                && matches!(
+                    kind,
+                    rils_syntax::format::FormatKind::Display
+                        | rils_syntax::format::FormatKind::Debug
+                ))
+            .then(Vec::new)
+        });
 
 #[decl_rils(core::boxed)]
 mod boxed {

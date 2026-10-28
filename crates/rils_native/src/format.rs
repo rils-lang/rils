@@ -29,8 +29,12 @@ pub trait LeafFormatPolicy<T: ?Sized> {
 pub struct FormatRegistration {
     operation: Operation,
     type_matches: fn(&rils_syntax::Type) -> bool,
+    capability: Option<FormatCapability>,
 }
+/// Supported format kinds and recursive child requirements, owned by declarations.
+pub type FormatCapability = fn(&rils_syntax::Type, FormatKind) -> Option<Vec<rils_syntax::Type>>;
 enum Operation {
+    Capability,
     Leaf {
         matches: fn(&NativeLeafRef<'_>) -> bool,
         format: LeafFormat,
@@ -42,6 +46,17 @@ enum Operation {
 }
 
 impl FormatRegistration {
+    pub const fn capability(capability: FormatCapability) -> Self {
+        Self {
+            operation: Operation::Capability,
+            type_matches: |_| false,
+            capability: Some(capability),
+        }
+    }
+    pub const fn with_capability(mut self, capability: FormatCapability) -> Self {
+        self.capability = Some(capability);
+        self
+    }
     /// Register an exact Rust representation without copying its payload.
     pub const fn leaf<T: 'static, P: LeafFormatPolicy<T>>() -> Self {
         fn matches<T: 'static>(leaf: &NativeLeafRef<'_>) -> bool {
@@ -60,6 +75,7 @@ impl FormatRegistration {
                 format: format::<T, P>,
             },
             type_matches: |_| true,
+            capability: None,
         }
     }
 
@@ -85,6 +101,7 @@ impl FormatRegistration {
                 format: format::<W, T, P>,
             },
             type_matches: |_| true,
+            capability: None,
         }
     }
 
@@ -92,6 +109,7 @@ impl FormatRegistration {
         Self {
             operation: Operation::View { matches, format },
             type_matches: |_| true,
+            capability: None,
         }
     }
 
@@ -146,6 +164,15 @@ impl<T: fmt::Display + fmt::Debug> LeafFormatPolicy<T> for DisplayDebugPolicy {
 }
 
 impl NativeRegistry {
+    pub fn format_requirements(
+        &self,
+        ty: &rils_syntax::Type,
+        kind: FormatKind,
+    ) -> Option<Vec<rils_syntax::Type>> {
+        self.formats
+            .iter()
+            .find_map(|registration| (registration.capability?)(ty, kind))
+    }
     pub fn format_leaf(
         &self,
         leaf: &NativeLeafRef<'_>,

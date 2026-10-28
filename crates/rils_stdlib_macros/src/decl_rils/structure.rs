@@ -9,9 +9,11 @@ use syn::{
 
 use crate::type_patterns;
 
+mod context_call;
 pub(in crate::decl_rils) mod mapped_primitive;
 mod metadata;
 mod native;
+mod requirements;
 use metadata::metadata_tokens;
 pub(in crate::decl_rils) mod opaque;
 mod opaque_call;
@@ -48,10 +50,12 @@ pub(crate) fn has_opaque_mapping(item: &ItemStruct) -> syn::Result<bool> {
     Ok(opaque::parameter(item)?.is_some() || slot::wrapper(item)?.is_some())
 }
 
+#[derive(Clone)]
 struct Definition {
     path: Path,
     item: ItemStruct,
     methods: Vec<ImplItemFn>,
+    method_owners: std::collections::HashMap<String, syn::Generics>,
     traits: Vec<Path>,
     trait_impls: Vec<super::trait_impls::ConditionalImpl>,
     exported_impls: Vec<ItemImpl>,
@@ -102,6 +106,7 @@ impl Definition {
             ));
         }
         let mut methods = Vec::new();
+        let mut method_owners = std::collections::HashMap::new();
         let mut trait_impls = Vec::new();
         let mut exported_impls = Vec::new();
         for implementation in items.iter().filter_map(|item| match item {
@@ -176,7 +181,10 @@ impl Definition {
                         "exported struct member requires a public Rust body",
                     ));
                 }
-                methods.push(storage::language_method(&item, method)?);
+                let mut method = method.clone();
+                let owner = requirements::project(&item, implementation, &mut method)?;
+                method_owners.insert(method.sig.ident.to_string(), owner);
+                methods.push(storage::language_method(&item, &method)?);
             }
         }
         if methods.is_empty()
@@ -202,6 +210,7 @@ impl Definition {
             path,
             item,
             methods,
+            method_owners,
             traits,
             trait_impls,
             exported_impls,
@@ -250,11 +259,15 @@ impl Definition {
             }
             source.push_str("}\n");
         }
-        source.push_str(&format!("\nimpl{generics} {name}{generics} {{\n"));
         for method in &self.methods {
+            let owner = &self.method_owners[&method.sig.ident.to_string()];
+            source.push_str(&format!(
+                "\nimpl{} {name}{generics} {{\n",
+                owner.to_token_stream()
+            ));
             write_method(&mut source, method, None)?;
+            source.push_str("}\n");
         }
-        source.push_str("}\n");
         for implementation in &self.exported_impls {
             let trait_name = &implementation
                 .trait_

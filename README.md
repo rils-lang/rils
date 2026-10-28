@@ -48,6 +48,8 @@ Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 `Def
 
 借用值的字面量模式匹配、Display/Debug 和 Formatter 缓冲区读取直接访问原生存储；模式绑定保留原引用，格式化不会克隆 receiver，也不会先读取成临时 Value。格式化 trait 调用支持嵌套引用，解释器与 VM 共用目标引用准备逻辑。
 
+Formatter 方法、派生 Debug 和格式化能力规则由标准库声明提供；解释器与 VM 通过通用上下文调用脚本 trait。
+
 引用取值统一遵守 Copy 规则，非 Copy 字符串、集合元素和 RefCell 负载不再通过读取隐式克隆。Rust 执行层可使用 `with_ref` / `with_native_view` 观察原存储，显式 Clone 才产生独立副本。
 
 消费式绑定方法可以移入局部变量或 tuple 后调用，非 Copy receiver 保持唯一所有权；enum tuple 变体支持作为构造函数值使用。这两种调用均覆盖解释器、VM 和加载后的字节码。

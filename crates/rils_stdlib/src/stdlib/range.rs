@@ -80,3 +80,16 @@ mod native {
 }
 
 pub use native::Range;
+
+pub const NATIVE_FORMAT_RANGE: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "Range" && arguments.len() == 1 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });

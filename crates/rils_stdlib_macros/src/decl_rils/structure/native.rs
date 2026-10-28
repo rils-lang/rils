@@ -22,6 +22,21 @@ fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
 pub(super) fn registry_tokens(
     definition: &Definition,
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    if let Some(context) = super::context_call::tokens(definition)? {
+        let mut ordinary = definition.clone();
+        ordinary.methods.retain(|method| {
+            !method
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("rils_context"))
+        });
+        let rest = if ordinary.methods.is_empty() && ordinary.exported_impls.is_empty() {
+            None
+        } else {
+            registry_tokens(&ordinary)?
+        };
+        return Ok(Some(quote!(#context #rest)));
+    }
     if let Some(tokens) = super::mapped_primitive::native_tokens(definition)? {
         return Ok(Some(tokens));
     }
