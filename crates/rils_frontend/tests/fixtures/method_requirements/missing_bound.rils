@@ -1,0 +1,2 @@
+fn read<T>(cell: &Cell<T>) -> T { cell.get() }
+true

@@ -73,6 +73,7 @@ mod native {
             self.0.into_iter()
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetInsert<T>> HashSet<T, S> {
         /// Inserts a value and reports whether it was new.
         #[export_rils]
@@ -81,6 +82,7 @@ mod native {
             self.0.insert(value, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetRemove<T>> HashSet<T, S> {
         /// Removes a value and reports whether it was present.
         #[export_rils]
@@ -89,6 +91,7 @@ mod native {
             self.0.remove(value, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetSearch<T>> HashSet<T, S> {
         /// Returns whether a value is present.
         #[export_rils]
@@ -98,6 +101,7 @@ mod native {
                 .contains(value, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetRelations> HashSet<T, S> {
         /// Returns whether every element is present in the other set.
         #[export_rils]
@@ -107,6 +111,7 @@ mod native {
                 .is_subset(&other.0, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetRelations> HashSet<T, S> {
         /// Returns whether this set contains every element of the other set.
         #[export_rils]
@@ -116,6 +121,7 @@ mod native {
                 .is_superset(&other.0, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetRelations> HashSet<T, S> {
         /// Returns whether the sets share no elements.
         #[export_rils]
@@ -125,6 +131,7 @@ mod native {
                 .is_disjoint(&other.0, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(T: Eq + Hash + Clone)]
     impl<T, S: rils_stdlib::storage::SetAlgebra> HashSet<T, S> {
         /// Clones the union into a new set.
         #[export_rils]
@@ -137,6 +144,7 @@ mod native {
             )
         }
     }
+    #[rils_where(T: Eq + Hash + Clone)]
     impl<T, S: rils_stdlib::storage::SetAlgebra> HashSet<T, S> {
         /// Clones the intersection into a new set.
         #[export_rils]
@@ -149,6 +157,7 @@ mod native {
             )
         }
     }
+    #[rils_where(T: Eq + Hash + Clone)]
     impl<T, S: rils_stdlib::storage::SetAlgebra> HashSet<T, S> {
         /// Clones elements absent from the other set.
         #[export_rils]
@@ -161,6 +170,7 @@ mod native {
             )
         }
     }
+    #[rils_where(T: Eq + Hash + Clone)]
     impl<T, S: rils_stdlib::storage::SetAlgebra> HashSet<T, S> {
         /// Clones elements present in exactly one set.
         #[export_rils]

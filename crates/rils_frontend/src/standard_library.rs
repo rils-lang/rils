@@ -1,4 +1,6 @@
 mod declarations;
+mod requirements;
+pub use requirements::builtin_method_requirements;
 mod traits;
 pub use declarations::{
     BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_runtime_enum_declarations,

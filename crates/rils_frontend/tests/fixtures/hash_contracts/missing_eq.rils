@@ -1,0 +1,4 @@
+#[derive(Hash)]
+struct Key { value: i32 }
+let mut values: HashSet<Key> = HashSet::new();
+values.insert(Key { value: 1 });

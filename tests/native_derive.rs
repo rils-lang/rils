@@ -333,13 +333,3 @@ fn derived_structural_key_handles_composite_fields_and_replacement() {
         Value::from(rils::value::native_i32(42))
     );
 }
-
-#[test]
-fn hash_collections_require_both_markers() {
-    for source in [
-        "#[derive(Eq)] struct Key { value: i32 } let values: HashSet<Key> = HashSet::new();",
-        "#[derive(Hash)] struct Key { value: i32 } let values: HashSet<Key> = HashSet::new();",
-    ] {
-        assert!(compile(source).is_err(), "{source}");
-    }
-}

@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- HashMap/HashSet 的 `Eq + Hash` 与复制操作的 `Clone` 条件统一来自标准库方法声明，Analyzer、解释器和字节码入口在调用或绑定方法时检查。空的浮点键集合现在可以构造、查询长度、清空及迭代，实际键操作仍会被拒绝；嵌套键与用户 trait 保留完整声明身份。**迁移：** 泛型键操作增加 `K: Eq + Hash`（Set 使用 `T`）；`get_cloned`、`keys_cloned`、`values_cloned` 及集合代数操作声明对应参数的 `Clone`，不能依赖运行时空分支绕过约束。未改变存储、C ABI 或字节码格式。
+
+- 标准库结构体固有方法保留 impl 与方法的类型参数约束；隐藏存储后端通过 `#[rils_where(...)]` 显式声明语言侧条件，共享前端从生成声明读取并检查。`Cell<T>::get()` 的 `T: Copy` 现在由 Analyzer、解释器和字节码编译入口提前检查，类型别名及限定调用使用相同规则。**迁移：** 泛型读取函数需增加 `T: Copy`；非 Copy 值使用 `replace` 取出，不能等待执行到 `get` 才处理错误。Rils 语法、字节码格式和 C ABI 不变。
+
 - 格式化检查使用标准库声明的能力规则与共享 trait 身份；不同模块的同名 `Debug`、与内建集合同名的用户类型不能冒充标准能力，泛型方法体同时检查 impl 和方法的 bound。Formatter 与派生 Debug 在解释器、VM 和加载后的字节码中共用标准库实现，保留嵌套 native 方法、词法引用和脚本回调错误的源码范围。
   **Rust API 迁移：** `FormatterBuffer` 从 `rils_stdlib::stdlib::fmt` 导入；原 `rils_execution::formatting::formatter_value` 改为 `fmt::context::native_formatter` 后通过 `runtime_builtins::publish_native` 发布，`buffer_from_value` 改用 `runtime_builtins::read_native` 与 `NativeRead::with_rust::<Formatter, _>` 借用读取。`receiver_reference` 移至 `runtime_builtins`；删除 `format_ok`，调用声明方法取得其结果。新增通用 `NativeCallContext` 和 `#[rils_context(...)]` 声明入口；Rils 语法、C ABI 和字节码格式不变。
   `format_arguments_with` 现在保留 renderer 的错误类型 `E: From<String>`；无法推断错误类型或显式指定泛型的调用应使用 `format_arguments_with::<_, String>(...)`，需要保留回调错误上下文的调用使用自身错误类型。

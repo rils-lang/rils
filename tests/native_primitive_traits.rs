@@ -54,8 +54,10 @@ fn integer_and_string_keys_work_and_float_keys_are_rejected() {
     );
 
     for ty in ["f32", "f64"] {
-        let source = format!("let values: HashSet<{ty}> = HashSet::new();");
+        let source =
+            format!("let mut values: HashSet<{ty}> = HashSet::new(); values.insert(1.0{ty});");
         assert!(compile(&source).is_err(), "{source}");
+        assert!(eval_value(&source).is_err(), "{source}");
     }
 }
 

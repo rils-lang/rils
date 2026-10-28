@@ -7,7 +7,6 @@ mod types;
 mod visitor;
 pub use scope::VisibleName;
 
-pub(crate) use details::hash_key_type_supported;
 use details::*;
 
 use std::collections::{HashMap, HashSet};

@@ -1,0 +1,4 @@
+#[derive(Eq, Hash)]
+struct Key { value: i32 }
+let set: HashSet<Key> = HashSet::new();
+set.union(&set)

@@ -1,0 +1,3 @@
+type TextCell = core::cell::Cell<string>;
+let cell = TextCell::new("text");
+TextCell::get(&cell)

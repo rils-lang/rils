@@ -1,0 +1,4 @@
+let set: HashSet<f64> = HashSet::new();
+let query = set.contains;
+let key = 1.5f64;
+query(&key)

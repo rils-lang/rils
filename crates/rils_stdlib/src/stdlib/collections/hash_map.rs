@@ -74,6 +74,7 @@ mod native {
             self.0.into_iter()
         }
     }
+    #[rils_where(K: Eq + Hash)]
     impl<K, V, S: rils_stdlib::storage::MapInsert<K, V>> HashMap<K, V, S> {
         /// Inserts an entry and returns the previous value.
         #[export_rils]
@@ -83,6 +84,7 @@ mod native {
                 .insert(key, value, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(K: Eq + Hash)]
     impl<K, V, S: rils_stdlib::storage::MapRemove<K>> HashMap<K, V, S> {
         /// Removes a key and returns its value.
         #[export_rils]
@@ -91,6 +93,7 @@ mod native {
             self.0.remove(key, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(K: Eq + Hash)]
     impl<K, V, S: rils_stdlib::storage::MapSearch<K>> HashMap<K, V, S> {
         /// Returns whether a key is present.
         #[export_rils]
@@ -100,6 +103,7 @@ mod native {
                 .contains_key(key, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(K: Eq + Hash, V: Clone)]
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> HashMap<K, V, S> {
         /// Explicitly clones the value for a key.
         #[export_rils]
@@ -109,6 +113,7 @@ mod native {
                 .get_cloned(key, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(K: Clone)]
     impl<K, V, S: rils_stdlib::storage::MapKeys> HashMap<K, V, S> {
         /// Clones all keys into an owned iterator.
         #[export_rils]
@@ -117,6 +122,7 @@ mod native {
             self.0.keys_cloned()
         }
     }
+    #[rils_where(V: Clone)]
     impl<K, V, S: rils_stdlib::storage::MapValues> HashMap<K, V, S> {
         /// Clones all values into an owned iterator.
         #[export_rils]

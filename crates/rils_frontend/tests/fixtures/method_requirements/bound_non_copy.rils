@@ -1,0 +1,3 @@
+let cell = Cell::new("text");
+let getter = cell.get;
+true

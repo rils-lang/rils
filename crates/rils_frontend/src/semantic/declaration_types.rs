@@ -7,6 +7,7 @@ use crate::{
     ast::{Program, Stmt, UseImportKind},
 };
 
+mod associated_owner;
 mod bound_projections;
 mod functions;
 mod incremental;
@@ -326,6 +327,12 @@ impl DeclarationTypeResolver {
 
     pub fn resolve(&self, ty: &Type, module: &[String]) -> Type {
         self.expand(ty, module, &mut HashSet::new())
+    }
+
+    /// Normalize an already resolved type without rebinding canonical names in
+    /// the consumer's lexical module. Generic substitutions retain their identity.
+    pub fn resolve_canonical(&self, ty: &Type) -> Type {
+        self.resolve(ty, &[])
     }
 
     pub(crate) fn display(&self, ty: &Type) -> String {

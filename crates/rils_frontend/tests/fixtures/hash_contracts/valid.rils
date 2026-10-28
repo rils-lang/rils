@@ -1,0 +1,20 @@
+type Scores<K> = HashMap<K, i32>;
+fn put<K: Eq + Hash>(map: &mut Scores<K>, key: K) { map.insert(key, 42); }
+fn contains<T: Eq + Hash>(set: &HashSet<T>, key: &T) -> bool { set.contains(key) }
+fn values<K, V: Clone>(map: &HashMap<K, V>) { map.values_cloned(); }
+fn keys<K: Clone, V>(map: &HashMap<K, V>) { map.keys_cloned(); }
+fn empty<K, V>(map: &HashMap<K, V>) -> bool { map.is_empty() }
+fn combine<T: Eq + Hash + Clone>(left: &HashSet<T>, right: &HashSet<T>) { left.union(right); }
+mod model {
+    pub struct HashMap<T> { value: T }
+    #[derive(Eq, Hash)]
+    pub struct Key { value: i32 }
+}
+let user: model::HashMap<f64> = model::HashMap { value: 1.5 };
+let unused: HashMap<f64, i32> = HashMap::new();
+let mut map: Scores<model::Key> = Scores::new();
+put(&mut map, model::Key { value: 1 });
+let mut set: HashSet<(i32, Option<string>)> = HashSet::new();
+set.insert((1, Some("key")));
+let query = (1, Some("key"));
+empty(&unused) && user.value == 1.5 && contains(&set, &query)

@@ -8,6 +8,7 @@ use crate::{
     types::{Type, merge_types},
 };
 
+mod builtin_requirements;
 mod generics;
 mod visibility;
 
@@ -362,6 +363,7 @@ impl<'a> Checker<'a> {
     }
 
     fn expression(&mut self, expression: &Expr) {
+        self.check_builtin_requirements(expression, None);
         self.check_conditional_member(expression);
         if matches!(expression, Expr::GenericPath { .. }) {
             let result = match self.ty(expression) {
@@ -548,6 +550,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(callee);
                 self.check_generic_call(callee, arguments, &self.ty(expression));
+                self.check_builtin_requirements(callee, Some((arguments, self.ty(expression))));
                 for argument in arguments {
                     self.expression(argument);
                 }
@@ -556,8 +559,9 @@ impl<'a> Checker<'a> {
                     && let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } =
                         callee.as_ref()
                     && let Some((member, path)) = segments.split_last()
-                    && let Type::Named { name, .. } =
-                        self.syntax_type(&Type::named(path.join("::")))
+                    && let Type::Named { name, .. } = self
+                        .declaration_types
+                        .associated_owner(&Type::named(path.join("::")), &self.module_path)
                     && !self.declaration_types.is_declared_type(&name)
                     && let Some(owner) = crate::standard_library::builtin_type_name(&name)
                     && crate::standard_library::empty_native_self_factory_symbol(owner, member)
@@ -752,8 +756,8 @@ impl<'a> Checker<'a> {
     }
 
     fn expect(&mut self, expected: &Type, actual: Type, span: Span, subject: &str) {
-        let expected = self.expand(&self.declaration_types.resolve(expected, &self.module_path));
-        let actual = self.expand(&self.declaration_types.resolve(&actual, &self.module_path));
+        let expected = self.expand(&self.declaration_types.resolve_canonical(expected));
+        let actual = self.expand(&self.declaration_types.resolve_canonical(&actual));
         // BoundVariable and Variable refer to the same lexical parameter. Its
         // constraints have already selected the projection's trait identity.
         let variables = self

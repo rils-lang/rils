@@ -142,6 +142,35 @@ Only then does `finish()` run that mapping, including `set`'s disposal of the ol
 User-defined destructors therefore observe the updated metadata. Rejected mutations
 do not publish declarations acquired from their inputs.
 
+## Exported inherent method requirements
+
+Struct inherent exports retain type-parameter trait bounds from the Rust impl and
+method, including `where T: Trait` clauses. The generator normalizes these into
+the existing Rils inline bounds and emits each method with its own owner constraints.
+It does not require new Rils `where` syntax or make other methods inherit those bounds.
+Predicates on compound types, higher-ranked bounds and optional bounds are rejected.
+Rust `'static` bounds remain implementation details and never extend Rils lexical references.
+
+A hidden storage parameter's Rust bounds are removed from the language signature.
+Declare their language preconditions explicitly on the inherent impl or exported method:
+
+```rust,ignore
+#[rils_where(T: Copy)]
+impl<T, S: rils_stdlib::storage::SlotCopy<T>> Cell<T, S> {
+    #[export_rils]
+    #[rils_return(T)]
+    pub fn get(&self) -> S::CopyOutput { self.0.copy() }
+}
+```
+
+`#[rils_where(...)]` adds language constraints without imposing Rust `Copy` on the
+erased `DynamicValue` representation. It requires an exported storage-backed inherent
+method or impl; its predicates cannot mention the hidden backend. There is no built-in
+mapping from `SlotCopy` or method names. Generated source is also the input for the
+frontend's cached method contracts. Receiver and call types instantiate those contracts,
+then the shared project trait query checks them for analysis and both execution entries.
+Native storage still validates Copy on direct low-level calls.
+
 ## Implementation-only sequence storage
 
 An exported collection declares its language type parameters followed by one implementation-only Rust storage parameter:

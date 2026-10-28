@@ -1,0 +1,2 @@
+let mut values: HashMap<f32, i32> = HashMap::new();
+values.insert(1.5f32, 42);

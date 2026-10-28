@@ -37,10 +37,9 @@ fn cell_get_rejects_non_copy_values_in_both_backends() {
     let interpreted =
         eval_value(source).expect_err("Cell<string>::get must reject non-Copy values");
     assert!(interpreted.to_string().contains("Copy"));
-    let module = compile(source).expect("the transitional runtime still checks method bounds");
-    let compiled = module
-        .execute_value()
-        .expect_err("VM must reject non-Copy values");
+    let compiled = compile(source)
+        .err()
+        .expect("method bounds must be checked before bytecode execution");
     assert!(compiled.to_string().contains("Copy"));
 }
 

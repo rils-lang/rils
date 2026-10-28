@@ -44,6 +44,7 @@ mod native {
         }
     }
 
+    #[rils_where(T: Copy)]
     impl<T, S: rils_stdlib::storage::SlotCopy<T>> Cell<T, S> {
         /// Copies the current value.
         #[export_rils]

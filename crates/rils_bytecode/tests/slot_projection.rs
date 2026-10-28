@@ -48,7 +48,7 @@ fn slot_aliases_and_recursive_layouts_agree_across_execution_backends() {
 }
 
 #[test]
-fn slot_projection_leases_and_copy_requirements_reject_invalid_operations() {
+fn slot_projection_leases_reject_invalid_operations_at_execution() {
     for (name, source, messages) in [
         (
             "root replacement with a live descendant",
@@ -70,11 +70,6 @@ fn slot_projection_leases_and_copy_requirements_reject_invalid_operations() {
             include_str!("fixtures/slot_projection/iterator_lease.rils"),
             &["borrowed", "referenced", "BorrowedTarget", "iteration"][..],
         ),
-        (
-            "Cell copy of a non-Copy payload",
-            include_str!("fixtures/slot_projection/copy_failure.rils"),
-            &["Copy"][..],
-        ),
     ] {
         for (backend, result) in executions(name, source) {
             let error = result.unwrap_err();
@@ -83,5 +78,18 @@ fn slot_projection_leases_and_copy_requirements_reject_invalid_operations() {
                 "{backend}, {name}: {error}"
             );
         }
+    }
+}
+
+#[test]
+fn slot_copy_requirement_is_checked_before_execution() {
+    let source = include_str!("fixtures/slot_projection/copy_failure.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap_err().to_string();
+    let compiled = compile(source)
+        .err()
+        .expect("non-Copy get must not compile")
+        .to_string();
+    for error in [interpreted, compiled] {
+        assert!(error.contains("required trait `Copy`"), "{error}");
     }
 }

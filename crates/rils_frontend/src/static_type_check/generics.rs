@@ -127,7 +127,9 @@ impl Checker<'_> {
         {
             for (expected, argument) in parameters.iter().zip(arguments) {
                 if let Err(message) = crate::types::infer_generic_arguments(
-                    &self.syntax_type(&expected.substitute(&bindings)),
+                    &self
+                        .declaration_types
+                        .resolve_canonical(&expected.substitute(&bindings)),
                     &self.ty(argument),
                     &mut bindings,
                 ) {
@@ -136,7 +138,9 @@ impl Checker<'_> {
             }
             if result.is_concrete_type()
                 && let Err(message) = crate::types::infer_generic_arguments(
-                    &self.syntax_type(&return_type.substitute(&bindings)),
+                    &self
+                        .declaration_types
+                        .resolve_canonical(&return_type.substitute(&bindings)),
                     result,
                     &mut bindings,
                 )
