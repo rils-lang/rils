@@ -241,6 +241,7 @@ impl Checker<'_> {
                 let else_state = self.snapshot();
                 self.restore(base);
                 self.merge_moved(&[then_state.clone(), else_state.clone()]);
+                self.merge_captured_scopes(&[then_state.clone(), else_state.clone()]);
                 self.merge_active_borrows(&[then_state, else_state]);
                 let mut borrows = then_value.borrows;
                 borrows.extend(else_value.borrows);
@@ -283,6 +284,7 @@ impl Checker<'_> {
                 }
                 self.restore(base);
                 self.merge_moved(&states);
+                self.merge_captured_scopes(&states);
                 self.merge_active_borrows(&states);
                 borrows.dedup_by(|left, right| {
                     left.root == right.root

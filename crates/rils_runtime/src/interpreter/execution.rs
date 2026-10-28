@@ -218,9 +218,9 @@ impl Interpreter {
                             *span,
                         ));
                     }
-                    if environment.borrow().has_local_function() {
+                    if environment.borrow().is_captured_by_function() {
                         return Err(RuntimeError::new(
-                            "a reference cannot be introduced after a closure in the same scope",
+                            "a reference cannot be introduced into a scope captured by a local function",
                             *span,
                         ));
                     }
@@ -291,9 +291,9 @@ impl Interpreter {
                     semantic_expression_ids,
                     typeck_results: self.typeck_results.clone(),
                 }));
-                environment
-                    .borrow_mut()
-                    .define(name.clone(), function, false, None);
+                let mut environment = environment.borrow_mut();
+                environment.mark_captured_by_function();
+                environment.define(name.clone(), function, false, None);
                 Ok(Flow::Value(Value::from(
                     rils_execution::value::native_unit(),
                 )))

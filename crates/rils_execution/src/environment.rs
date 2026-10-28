@@ -165,6 +165,7 @@ pub struct Environment {
     module: bool,
     module_path: Vec<String>,
     declarations: Rc<TypeDeclarations>,
+    captured_by_function: bool,
 }
 
 impl Environment {
@@ -206,6 +207,7 @@ impl Environment {
             module: false,
             module_path: Vec::new(),
             declarations: Rc::default(),
+            captured_by_function: false,
         }))
     }
 
@@ -221,6 +223,7 @@ impl Environment {
             module: false,
             module_path,
             declarations,
+            captured_by_function: false,
         }))
     }
 
@@ -460,13 +463,17 @@ impl Environment {
                 .is_some_and(|parent| parent.borrow().has_visible_reference())
     }
 
-    pub fn has_local_function(&self) -> bool {
-        self.values.values().any(|slot| {
-            slot.borrow()
-                .value
-                .as_ref()
-                .is_some_and(|value| value.as_callable::<crate::value::UserFunction>().is_some())
-        })
+    /// Record a function declaration retaining this lexical environment chain. Moving
+    /// its value into another binding or container does not undo the capture.
+    pub fn mark_captured_by_function(&mut self) {
+        self.captured_by_function = true;
+        if let Some(parent) = &self.parent {
+            parent.borrow_mut().mark_captured_by_function();
+        }
+    }
+
+    pub fn is_captured_by_function(&self) -> bool {
+        self.captured_by_function
     }
 }
 

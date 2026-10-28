@@ -7,6 +7,7 @@ impl Checker<'_> {
             region: self.regions.child(parent),
             bindings: HashMap::new(),
             retained_borrows: Vec::new(),
+            captured_by_function: false,
         });
     }
 
@@ -139,5 +140,15 @@ impl Checker<'_> {
             }
         }
         self.active_borrows = merged;
+    }
+
+    pub(super) fn merge_captured_scopes(&mut self, states: &[Snapshot]) {
+        for (index, scope) in self.scopes.iter_mut().enumerate() {
+            scope.captured_by_function |= states.iter().any(|(scopes, _)| {
+                scopes.get(index).is_some_and(|candidate| {
+                    candidate.region == scope.region && candidate.captured_by_function
+                })
+            });
+        }
     }
 }

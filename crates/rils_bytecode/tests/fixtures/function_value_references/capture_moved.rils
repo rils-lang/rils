@@ -1,0 +1,7 @@
+{
+    let value = 42;
+    fn read() -> i32 { value }
+    let functions = (read,);
+    let reference = &value;
+    functions.0() + *reference
+}

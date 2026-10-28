@@ -1,0 +1,6 @@
+{
+    let value = 42;
+    let read = { fn nested() -> i32 { value } nested };
+    let reference = &value;
+    read() + *reference
+}

@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 修复保存函数值或接收函数参数后，局部引用被误报为闭包捕获的问题；局部函数声明仍保留环境，并检查父作用域、分支和循环中的捕获。
+
 - trait 默认方法在项目模块加载后统一展开，支持跨文件导入别名与重导出；默认方法保留定义模块的函数和类型解析环境，显式实现仍优先。修复 `impl api::Trait for Type` 把模块前缀误报为未定义类型的问题，Analyzer 保留路径各段的符号身份。解释器、VM 和字节码加载使用相同展开结果，字节码格式和 C ABI 不变。
   **Rust AST API 迁移：** 手工构造 `ImplMethod` 时，普通方法设置 `definition_module: None`；`TypeReference` 增加当前段的累计 `path` 与 `is_qualifier`。使用 `CompilationSession` 组装多文件语法后，分析前调用 `prepare_project`；现有文件加载入口已自动调用。
 

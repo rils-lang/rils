@@ -43,6 +43,7 @@ struct Scope {
     region: RegionId,
     bindings: HashMap<String, Binding>,
     retained_borrows: Vec<Borrow>,
+    captured_by_function: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +106,7 @@ impl<'a> Checker<'a> {
                 region: Regions::ROOT,
                 bindings: HashMap::new(),
                 retained_borrows: Vec::new(),
+                captured_by_function: false,
             }],
             regions: Regions::new(),
             active_borrows: HashMap::new(),
@@ -161,15 +163,13 @@ impl<'a> Checker<'a> {
                     self.diagnostic("references cannot be stored in global bindings", *span);
                 }
                 if value.contains_reference()
-                    && self.scopes.last().is_some_and(|scope| {
-                        scope
-                            .bindings
-                            .values()
-                            .any(|binding| matches!(binding.ty, Type::Function { .. }))
-                    })
+                    && self
+                        .scopes
+                        .last()
+                        .is_some_and(|scope| scope.captured_by_function)
                 {
                     self.diagnostic(
-                        "a reference cannot be introduced after a closure in the same scope",
+                        "a reference cannot be introduced into a scope captured by a local function",
                         *span,
                     );
                 }
@@ -188,6 +188,11 @@ impl<'a> Checker<'a> {
                 self.define(name, *name_span, false);
                 if crate::ast::has_compiler_internal_attribute(attributes) {
                     return;
+                }
+                // A declaration retains its lexical environment chain. Merely storing or
+                // passing a function value does not capture its destination scope.
+                for scope in &mut self.scopes {
+                    scope.captured_by_function = true;
                 }
                 if !self.active_borrows.is_empty()
                     || self.scopes.iter().any(|scope| {
@@ -274,15 +279,20 @@ impl<'a> Checker<'a> {
                 self.break_states.push(Vec::new());
                 self.block(body);
                 self.break_states.pop();
+                let body_state = self.snapshot();
                 self.restore(snapshot);
+                self.merge_captured_scopes(&[body_state]);
             }
             Stmt::Loop { body, .. } => {
                 let snapshot = self.snapshot();
                 self.break_states.push(Vec::new());
                 self.block(body);
                 let breaks = self.break_states.pop().expect("loop state exists");
+                let body_state = self.snapshot();
                 self.restore(snapshot);
                 self.merge_moved(&breaks);
+                self.merge_captured_scopes(&breaks);
+                self.merge_captured_scopes(&[body_state]);
             }
             Stmt::For {
                 binding,
@@ -300,7 +310,9 @@ impl<'a> Checker<'a> {
                 self.statements(&body.statements);
                 self.pop_scope();
                 self.break_states.pop();
+                let body_state = self.snapshot();
                 self.restore(snapshot);
+                self.merge_captured_scopes(&[body_state]);
             }
             Stmt::Return { value, span } => {
                 if let Some(value) = value {

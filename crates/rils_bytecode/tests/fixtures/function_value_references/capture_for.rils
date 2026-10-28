@@ -1,0 +1,9 @@
+{
+    let value = 42;
+    for item in [1] {
+        fn nested() -> i32 { value }
+        nested();
+    }
+    let reference = &value;
+    *reference
+}
