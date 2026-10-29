@@ -94,11 +94,16 @@ impl<'a> HostTypeResolutionView<'a> {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => Type::Associated {
                 base: Box::new(self.resolved_type(base)),
                 trait_name: trait_name.clone(),
+                trait_arguments: trait_arguments
+                    .iter()
+                    .map(|ty| self.resolved_type(ty))
+                    .collect(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()
@@ -478,10 +483,13 @@ impl<'a> Resolver<'a> {
                 }
             }
             Type::Associated {
-                base, arguments, ..
+                base,
+                trait_arguments,
+                arguments,
+                ..
             } => {
                 self.resolve_type(base, span);
-                for argument in arguments {
+                for argument in trait_arguments.iter().chain(arguments) {
                     self.resolve_type(argument, span);
                 }
             }
@@ -491,7 +499,18 @@ impl<'a> Resolver<'a> {
 
     fn resolve_expression(&mut self, expression: &Expr) {
         match expression {
-            Expr::QualifiedPath { target, span, .. } | Expr::Cast { target, span, .. } => {
+            Expr::QualifiedPath {
+                target,
+                trait_arguments,
+                span,
+                ..
+            } => {
+                self.resolve_type(target, *span);
+                for argument in trait_arguments {
+                    self.resolve_type(argument, *span);
+                }
+            }
+            Expr::Cast { target, span, .. } => {
                 self.resolve_type(target, *span);
                 if let Expr::Cast { operand, .. } = expression {
                     self.resolve_expression(operand);

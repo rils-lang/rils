@@ -5,8 +5,11 @@
 
 ## Unreleased
 
+- 标准库新增 `Add<Rhs = Self>` 和 `PartialEq<Rhs = Self>`：用户类型可为加法指定右操作数及 `Output`，相等运算优先调用用户实现，默认 `ne` 调用 `eq`；顺序比较的四个运算符支持各自的 trait 方法覆盖。trait 默认方法可引用 trait 类型参数。原生运算及结构相等回退仍在迁移中。
+- **字节码迁移：** 尚未定型的 `.rilbc` v8 编码增加泛型默认类型和带 trait 参数的关联类型投影；此前生成的 v8 文件及包含它们的 `.bytes` / `.rilslib` 需从源码重新编译。Rust 侧手工构造 `GenericParameter`、`Type::Associated` 或 `BuiltinTraitImpl` 时需要补齐新增字段。
+- **Rust 调用接口迁移：** `NativeCallContext::invoke_trait` 与 `TraitCallback` 的 trait 参数由字符串改为 `&Type`，以保留泛型实参；实现 `NativeCallContext` 的宿主需补充 `equal` 实现。手工构造 `TraitMethodSelector` 时，其 `trait_name` 字段改为 `Type`。
 - 标准库新增 `Ordering`、`PartialOrd` 和 `Ord` 声明；基础类型和用户类型可显式调用比较方法。`BTreeMap`、`BTreeSet` 和 `BinaryHeap` 按声明检查 `Ord` / `Clone` 要求并执行用户实现；比较或克隆出错时，有序集合的结构修改不会部分提交。**Rust API 迁移：** 移除 `HeapElement` 和 `native_heap_key`，自定义 Rust 堆元素直接实现 `Ord`；原生比较通过标准库比较注册和通用调用上下文提供。
-- `<`、`<=`、`>`、`>=` 按 `PartialOrd` 分派并借用操作数，支持用户类型和泛型；不可比较时四种结果均为 false。**迁移：** 泛型函数使用这些运算符时需要声明 `T: PartialOrd`；`==` / `!=` 继续使用现有相等比较语义。
+- `<`、`<=`、`>`、`>=` 按 `PartialOrd` 分派并借用操作数，支持用户类型和泛型；默认方法对不可比较的值返回 false。**迁移：** 泛型函数使用这些运算符时需要声明 `T: PartialOrd`。
 
 - `#[derive(Eq, Hash)]` 的字段要求由标准库派生声明提供，在共享前端解析字段类型后检查。类型别名、嵌套的原生 sum 和实现相应 trait 的用户类型可作为字段；所有 enum 变体都会检查。解释器、VM 和跨文件编译使用同一约束。**Rust 派生注册迁移：** 手工构造 `NativeDeriveDefinition` 时须增加 `field_traits`（没有字段要求时使用 `&[]`）；标准库声明宏可通过 `#[rils_derive(TraitName, fields(path::Trait))]` 指定要求。
 - 模块内可以声明名为 `Option`、`Result` 的用户类型，并在类型标注、泛型 enum 和 `impl` 中使用短名；原生类型可通过 `core::option::Option` / `core::result::Result` 的导入别名同时使用。类型参数数量在共享语义阶段按实际声明检查。**Rust AST 使用方迁移：** parser 不再把这两种类型路径直接转换为 `Type::Option` / `Type::Result`，原始 AST 保留 `Type::Named`；需要语义类型时使用 `DeclarationTypeResolver::resolve` 或前端类型检查结果。磁盘格式和 C ABI 不变。

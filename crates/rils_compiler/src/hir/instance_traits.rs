@@ -193,14 +193,40 @@ impl FunctionLowerer<'_> {
                     }
                 }
                 for template in templates.iter().filter(|template| template.target == *name) {
-                    if !self
+                    let Some(declaration) = template
+                        .methods
+                        .values()
+                        .find_map(|id| self.generated.templates.get(id))
+                    else {
+                        continue;
+                    };
+                    let mut bindings = HashMap::new();
+                    let expected =
+                        self.signature_type(declaration.self_type.as_ref().expect("method owner"));
+                    if crate::types::infer_generic_arguments(&expected, &target, &mut bindings)
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let Some(required) = declaration
+                        .trait_type
+                        .as_ref()
+                        .map(|ty| self.signature_type(ty).substitute(&bindings))
+                    else {
+                        continue;
+                    };
+                    let required = self
                         .declaration_types
-                        .implements_trait(&target, &template.trait_name)
+                        .trait_instance(&target, &required)
+                        .unwrap_or(required);
+                    if self.declaration_types.trait_obligation(&target, &required)
+                        != rils_frontend::semantic::TraitObligation::Satisfied
                     {
                         continue;
                     }
                     let mut implementation = template.clone();
                     implementation.target = target.to_string();
+                    implementation.trait_name = required.to_string();
                     let mut methods = template.methods.iter().collect::<Vec<_>>();
                     methods.sort_by_key(|(name, _)| *name);
                     implementation.methods.clear();

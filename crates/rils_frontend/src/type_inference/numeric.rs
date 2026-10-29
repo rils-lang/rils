@@ -178,11 +178,16 @@ impl Inferencer<'_> {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => Type::Associated {
                 base: Box::new(self.resolve_numeric_type(base, defaults)),
                 trait_name: trait_name.clone(),
+                trait_arguments: trait_arguments
+                    .iter()
+                    .map(|ty| self.resolve_numeric_type(ty, defaults))
+                    .collect(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()

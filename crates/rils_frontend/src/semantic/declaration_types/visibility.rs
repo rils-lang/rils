@@ -24,8 +24,13 @@ impl DeclarationTypeResolver {
                 .or_else(|| child(return_type)),
             Type::BoundVariable { bounds, .. } => children(bounds),
             Type::Associated {
-                base, arguments, ..
-            } => child(base).or_else(|| children(arguments)),
+                base,
+                trait_arguments,
+                arguments,
+                ..
+            } => child(base)
+                .or_else(|| children(trait_arguments))
+                .or_else(|| children(arguments)),
             _ => None,
         }
     }

@@ -38,11 +38,13 @@ pub(crate) fn storage_type(ty: &Type) -> Type {
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: child(base),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments.iter().map(|ty| *child(ty)).collect(),
             name: name.clone(),
             arguments: children(arguments),
         },

@@ -125,8 +125,15 @@ pub(crate) fn select_method(
         .filter_map(|(trait_name, methods)| {
             if eligibility.as_ref().is_some_and(|candidates| {
                 !candidates.iter().any(|(required, result)| {
-                    matches!(required, Type::Named { name, .. } if name == trait_name)
-                        && *result == rils_frontend::semantic::TraitObligation::Satisfied
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                        && methods.get(name).is_some_and(|method| {
+                            method
+                                .closure
+                                .borrow()
+                                .declaration_types()
+                                .trait_implementation_template(target, required)
+                                .is_some_and(|template| template.to_string() == *trait_name)
+                        })
                 })
             }) {
                 return None;

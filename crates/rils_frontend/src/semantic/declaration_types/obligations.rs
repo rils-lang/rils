@@ -42,6 +42,26 @@ impl DeclarationTypeResolver {
         self.trait_obligation(target, &Type::named(trait_name)) == TraitObligation::Satisfied
     }
 
+    /// Identify the source implementation selected by a concrete trait obligation.
+    /// The returned template retains the impl's generic parameters for lookup in
+    /// declaration-owned method tables.
+    pub fn trait_implementation_template(&self, target: &Type, required: &Type) -> Option<Type> {
+        let target = self.resolve(target, &[]);
+        let required = self
+            .trait_instance(&target, required)
+            .unwrap_or_else(|| self.resolve(required, &[]));
+        let mut matches = self.implementations.iter().filter_map(|declaration| {
+            self.implementation_bindings(declaration, &target, Some(&required))?;
+            let declared = self.resolve(&declaration.trait_type, &declaration.module);
+            Some(
+                self.trait_instance(&declaration.target, &declared)
+                    .unwrap_or(declared),
+            )
+        });
+        let result = matches.next()?;
+        matches.next().is_none().then_some(result)
+    }
+
     pub fn copy_fields_eligible(&self, target: &Type) -> bool {
         self.copy_types
             .fields_satisfy(target, |field| self.implements_trait(field, "Copy"))
@@ -51,9 +71,12 @@ impl DeclarationTypeResolver {
     /// Cache and recursion state belong to a single query, so extending a project
     /// or host declaration table cannot leave stale positive results behind.
     pub fn trait_obligation(&self, target: &Type, required: &Type) -> TraitObligation {
+        let required = self
+            .trait_instance(target, required)
+            .unwrap_or_else(|| self.resolve(required, &[]));
         self.solve(
             &self.resolve(target, &[]),
-            &self.resolve(required, &[]),
+            &required,
             &RefCell::new(Query::default()),
         )
     }
@@ -68,6 +91,7 @@ impl DeclarationTypeResolver {
         let required = self
             .resolve(&declaration.trait_type, &declaration.module)
             .substitute(&bindings);
+        let required = self.trait_instance(target, &required).unwrap_or(required);
         if self.trait_obligation(target, &required) != TraitObligation::Satisfied {
             return None;
         }
@@ -89,12 +113,9 @@ impl DeclarationTypeResolver {
         )
         .ok()?;
         if let Some(required) = required {
-            crate::types::infer_generic_arguments(
-                &self.resolve(&declaration.trait_type, &declaration.module),
-                required,
-                &mut bindings,
-            )
-            .ok()?;
+            let declared = self.resolve(&declaration.trait_type, &declaration.module);
+            let declared = self.trait_instance(target, &declared).unwrap_or(declared);
+            crate::types::infer_generic_arguments(&declared, required, &mut bindings).ok()?;
         }
         Some(bindings)
     }
@@ -167,7 +188,8 @@ impl DeclarationTypeResolver {
         if let Type::BoundVariable { bounds, .. } = target
             && bounds.iter().any(|bound| {
                 self.trait_ancestors(std::slice::from_ref(bound))
-                    .contains(required)
+                    .iter()
+                    .any(|bound| self.trait_instance(target, bound).as_ref() == Some(required))
             })
         {
             return Satisfied;
@@ -228,8 +250,27 @@ impl DeclarationTypeResolver {
         let Type::Named { name, arguments } = required else {
             return Unsatisfied;
         };
-        if self.is_declared_type(name) || !arguments.is_empty() {
+        if self.is_declared_type(name) {
             return Unsatisfied;
+        }
+        if !arguments.is_empty() {
+            let Some((implementation, bindings)) =
+                self.builtin_trait_implementation(target, required)
+            else {
+                return Unsatisfied;
+            };
+            return if implementation
+                .requirements
+                .iter()
+                .all(|(parameter, bound)| {
+                    bindings.get(parameter).is_some_and(|actual| {
+                        self.solve(actual, &Type::named(*bound), query) == Satisfied
+                    })
+                }) {
+                Satisfied
+            } else {
+                Unsatisfied
+            };
         }
         let Some(name) = crate::standard_library::builtin_trait_name(name) else {
             return Unsatisfied;

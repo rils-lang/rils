@@ -137,7 +137,9 @@ fn invoke<C: NativeCallContext>(
 ) -> Result<bool, C::Error> {
     let formatter = context.publish(native_formatter(buffer.clone())?)?;
     let formatter = context.reference(formatter, true)?;
-    if let Some(result) = context.invoke_trait(value, trait_name, "fmt", vec![formatter])? {
+    if let Some(result) =
+        context.invoke_trait(value, &Type::named(trait_name), "fmt", vec![formatter])?
+    {
         context.read(&result, |read| {
             let NativeRead::View(view) = read else {
                 return Err("format method must return Result<(), FormatError>".into());

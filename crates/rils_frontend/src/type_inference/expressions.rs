@@ -289,21 +289,30 @@ impl Inferencer<'_> {
             Expr::QualifiedPath {
                 target,
                 trait_name,
+                trait_arguments,
                 member,
                 ..
             } => {
                 let target = self.syntax_type(target);
-                let Type::Named { name, .. } = self.syntax_type(&Type::named(trait_name)) else {
+                let required = self.syntax_type(&Type::Named {
+                    name: trait_name.clone(),
+                    arguments: trait_arguments.clone(),
+                });
+                let required = self
+                    .declaration_types
+                    .trait_instance(&target, &required)
+                    .unwrap_or(required);
+                let Type::Named { name, .. } = &required else {
                     return Type::opaque_function();
                 };
-                if self.declaration_types.is_declared_type(&name) {
+                if self.declaration_types.is_declared_type(name) {
                     return self
                         .declaration_types
-                        .trait_member(&name, &target, member)
+                        .trait_member_type(&required, &target, member)
                         .unwrap_or_else(Type::opaque_function);
                 }
-                let Some(trait_name) = crate::standard_library::builtin_trait_name(&name)
-                    .filter(|_| !self.declaration_types.is_declared_type(&name))
+                let Some(trait_name) = crate::standard_library::builtin_trait_name(name)
+                    .filter(|_| !self.declaration_types.is_declared_type(name))
                 else {
                     return Type::opaque_function();
                 };
@@ -454,6 +463,41 @@ impl Inferencer<'_> {
             } => {
                 let left_type = self.expression(left, returns);
                 let right_type = self.expression(right, returns);
+                if let Some((trait_name, _)) = rils_builtins::binary_operator_contract(*operator) {
+                    let left_resolved = self.resolve_type(&left_type);
+                    let right_resolved = self.resolve_type(&right_type);
+                    let constrained_left = match &left_resolved {
+                        Type::Variable(name) => self
+                            .lookup(name)
+                            .map(|binding| binding.ty.clone())
+                            .unwrap_or_else(|| left_resolved.clone()),
+                        _ => left_resolved.clone(),
+                    };
+                    let trait_type = Type::Named {
+                        name: trait_name.into(),
+                        arguments: vec![right_resolved.clone()],
+                    };
+                    if self
+                        .declaration_types
+                        .trait_obligation(&constrained_left, &trait_type)
+                        == crate::semantic::TraitObligation::Satisfied
+                    {
+                        let projection = Type::Associated {
+                            base: Box::new(constrained_left),
+                            trait_name: Some(trait_name.into()),
+                            trait_arguments: vec![right_resolved],
+                            name: "Output".into(),
+                            arguments: vec![],
+                        };
+                        return self.syntax_type(&projection);
+                    }
+                    if matches!(
+                        left_resolved,
+                        Type::Variable(_) | Type::BoundVariable { .. }
+                    ) {
+                        return Type::Unknown;
+                    }
+                }
                 self.unify(&left_type, &right_type);
                 if let Some(expected) = merge_types(
                     &self.resolve_type(&left_type),

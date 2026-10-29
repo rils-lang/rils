@@ -1,5 +1,7 @@
 use crate::{BuiltinSignature, TypePattern};
 
+pub use rils_stdlib::stdlib::ops::arithmetic::binary_contract as binary_operator_contract;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinKind {
     Module,
@@ -104,6 +106,10 @@ pub struct BuiltinSource {
 pub struct BuiltinTraitImpl {
     pub type_name: &'static str,
     pub trait_name: &'static str,
+    /// Explicit trait arguments; omitted arguments use the trait's defaults.
+    pub trait_arguments: &'static [TypePattern],
+    /// Associated type definitions supplied by the native declaration.
+    pub associated_types: &'static [(&'static str, TypePattern)],
     /// Generic parameter and trait pairs required for this implementation.
     pub requirements: &'static [(&'static str, &'static str)],
 }

@@ -238,6 +238,13 @@ pub(crate) fn builtin_trait_member_type_with_iterator_item(
     if let Some(item) = iterator_item {
         generics.insert("Iterator::Item", item);
     }
+    if let Some(declaration) = rils_builtins::builtin(trait_name) {
+        for parameter in declaration.type_parameters {
+            generics
+                .entry(parameter)
+                .or_insert_with(|| Type::Variable((*parameter).into()));
+        }
+    }
     for parameter in member.type_parameters {
         generics.insert(parameter, Type::Variable((*parameter).into()));
     }
@@ -458,7 +465,9 @@ pub fn builtin_type_arguments(
     .then_some((declaration, arguments))
 }
 
-fn builtin_owner(object: &Type) -> Option<(&'static str, Type, HashMap<&'static str, Type>)> {
+pub(crate) fn builtin_owner(
+    object: &Type,
+) -> Option<(&'static str, Type, HashMap<&'static str, Type>)> {
     let mut generics = HashMap::new();
     match object {
         Type::Reference { inner, .. } => builtin_owner(inner),
@@ -533,6 +542,7 @@ pub fn resolve_member_pattern(
         TypePattern::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => {
@@ -554,6 +564,11 @@ pub fn resolve_member_pattern(
             Type::Associated {
                 base: Box::new(base),
                 trait_name: trait_name.map(str::to_owned),
+                trait_arguments: trait_arguments
+                    .iter()
+                    .copied()
+                    .map(|argument| resolve_member_pattern(argument, self_type, generics))
+                    .collect(),
                 name: name.into(),
                 arguments: arguments
                     .iter()
@@ -561,6 +576,11 @@ pub fn resolve_member_pattern(
                     .map(|argument| resolve_member_pattern(argument, self_type, generics))
                     .collect(),
             }
+        }
+        TypePattern::Named { path, arguments }
+            if arguments.is_empty() && generics.contains_key(path) =>
+        {
+            generics[path].clone()
         }
         TypePattern::Named { path, arguments } => Type::Named {
             name: path.into(),
@@ -632,11 +652,17 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
         TypePattern::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(resolve_type_pattern(*base)),
             trait_name: trait_name.map(str::to_owned),
+            trait_arguments: trait_arguments
+                .iter()
+                .copied()
+                .map(resolve_type_pattern)
+                .collect(),
             name: name.into(),
             arguments: arguments
                 .iter()

@@ -251,6 +251,7 @@ impl<'a> Inferencer<'a> {
             trait_name: Some(trait_name),
             name,
             arguments,
+            ..
         } = &ty
             && trait_name == "IntoIterator"
             && arguments.is_empty()
@@ -797,11 +798,16 @@ fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(resolve_impl_self(base, target)),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
             name: name.clone(),
             arguments: arguments
                 .iter()

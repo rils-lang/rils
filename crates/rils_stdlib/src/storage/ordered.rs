@@ -102,9 +102,12 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
     ) -> Result<DynamicValue, C::Error> {
         let value = self.parameter(index, parameter)?;
         let mut context = self.context.borrow_mut();
-        let cloned = if let Some(result) =
-            context.invoke_trait(&value, "core::clone::Clone", "clone", vec![])?
-        {
+        let cloned = if let Some(result) = context.invoke_trait(
+            &value,
+            &rils_syntax::Type::named("core::clone::Clone"),
+            "clone",
+            vec![],
+        )? {
             result
         } else {
             context.clone_referent(&value)?

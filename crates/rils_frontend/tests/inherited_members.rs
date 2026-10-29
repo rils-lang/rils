@@ -29,6 +29,7 @@ fn inherited_queries_preserve_identity_and_terminate_on_cycles() {
     let ty = Type::Associated {
         base: Box::new(target),
         trait_name: None,
+        trait_arguments: vec![],
         name: "Item".into(),
         arguments: vec![],
     };

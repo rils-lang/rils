@@ -17,9 +17,7 @@ impl Parser<'_> {
             else {
                 return Err(self.error_here("expected trait name after `as`"));
             };
-            if !arguments.is_empty() {
-                return Err(self.error_here("generic traits are not supported yet"));
-            }
+            let trait_arguments = arguments;
             self.expect(&TokenKind::Greater, "expected `>` after qualified trait")?;
             self.expect(
                 &TokenKind::ColonColon,
@@ -39,6 +37,7 @@ impl Parser<'_> {
             return Ok(Type::Associated {
                 base: Box::new(base),
                 trait_name: Some(trait_name),
+                trait_arguments,
                 name,
                 arguments,
             });
@@ -258,6 +257,7 @@ impl Parser<'_> {
                         return Ok(Type::Associated {
                             base: Box::new(base),
                             trait_name: None,
+                            trait_arguments: Vec::new(),
                             name: associated,
                             arguments,
                         });

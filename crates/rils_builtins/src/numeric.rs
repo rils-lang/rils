@@ -56,6 +56,7 @@ pub enum TypePattern {
     Associated {
         base: &'static TypePattern,
         trait_name: Option<&'static str>,
+        trait_arguments: &'static [TypePattern],
         name: &'static str,
         arguments: &'static [TypePattern],
     },

@@ -215,8 +215,20 @@ fn check_project_impls(
                     .resolve(&Type::named(trait_name), module_path)
                     .to_string();
                 let target = declarations.resolver.resolve(target, module_path);
+                let required = Type::Named {
+                    name: trait_name.clone(),
+                    arguments: trait_arguments
+                        .iter()
+                        .map(|ty| declarations.resolver.resolve(ty, module_path))
+                        .collect(),
+                };
+                let arguments = match declarations.resolver.trait_instance(&target, &required) {
+                    Some(Type::Named { arguments, .. }) => arguments,
+                    _ => trait_arguments.clone(),
+                };
                 let coherent = check_project_coherence(
                     &trait_name,
+                    &arguments,
                     &target,
                     *span,
                     declarations.trait_ids,

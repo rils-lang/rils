@@ -31,6 +31,7 @@ impl DeclarationTypeResolver {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => {
@@ -51,8 +52,14 @@ impl DeclarationTypeResolver {
                         .cloned()
                 };
                 let owner = trait_name.as_ref().map(|owner| {
-                    self.expand(&Type::named(owner), module, visiting)
-                        .to_string()
+                    self.expand(
+                        &Type::Named {
+                            name: owner.clone(),
+                            arguments: children(trait_arguments, visiting),
+                        },
+                        module,
+                        visiting,
+                    )
                 });
                 if let Some(assumptions) = assumptions {
                     let assumptions = assumptions
@@ -60,7 +67,7 @@ impl DeclarationTypeResolver {
                         .map(|bound| self.expand(bound, module, visiting))
                         .collect::<Vec<_>>();
                     let candidates =
-                        self.bound_projection_owners(&assumptions, owner.as_deref(), name);
+                        self.bound_projection_owners(&assumptions, owner.as_ref(), name);
                     let base = if candidates.len() == 1 {
                         child(base, visiting)
                     } else {
@@ -69,20 +76,31 @@ impl DeclarationTypeResolver {
                             bounds: assumptions,
                         })
                     };
+                    let selected = candidates
+                        .first()
+                        .filter(|_| candidates.len() == 1)
+                        .cloned()
+                        .or(owner);
+                    let (trait_name, trait_arguments) = match selected {
+                        Some(Type::Named { name, arguments }) => (Some(name), arguments),
+                        _ => (None, Vec::new()),
+                    };
                     return Type::Associated {
                         base,
-                        trait_name: candidates
-                            .first()
-                            .filter(|_| candidates.len() == 1)
-                            .cloned()
-                            .or(owner),
+                        trait_name,
+                        trait_arguments,
                         name: name.clone(),
                         arguments: children(arguments, visiting),
                     };
                 }
+                let (trait_name, trait_arguments) = match owner {
+                    Some(Type::Named { name, arguments }) => (Some(name), arguments),
+                    _ => (None, Vec::new()),
+                };
                 Type::Associated {
                     base: child(base, visiting),
-                    trait_name: owner,
+                    trait_name,
+                    trait_arguments,
                     name: name.clone(),
                     arguments: children(arguments, visiting),
                 }
@@ -95,6 +113,7 @@ impl DeclarationTypeResolver {
                         &Type::Associated {
                             base: Box::new(Type::Variable(base.to_owned())),
                             trait_name: None,
+                            trait_arguments: Vec::new(),
                             name: item.to_owned(),
                             arguments: arguments.clone(),
                         },
@@ -138,12 +157,12 @@ impl DeclarationTypeResolver {
     pub(super) fn bound_projection_owners(
         &self,
         bounds: &[Type],
-        owner: Option<&str>,
+        owner: Option<&Type>,
         item: &str,
-    ) -> Vec<String> {
+    ) -> Vec<Type> {
         let mut candidates = HashSet::new();
         for bound in self.trait_ancestors(bounds) {
-            let Type::Named { name, .. } = bound else {
+            let Type::Named { name, arguments } = bound else {
                 continue;
             };
             if let Some(declaration) = self.traits.get(&name) {
@@ -151,9 +170,18 @@ impl DeclarationTypeResolver {
                     .associated_types
                     .iter()
                     .any(|associated| associated.name == item)
-                    && owner.is_none_or(|owner| owner == name)
+                    && owner.is_none_or(|owner| {
+                        owner
+                            == &Type::Named {
+                                name: name.clone(),
+                                arguments: arguments.clone(),
+                            }
+                    })
                 {
-                    candidates.insert(name.clone());
+                    candidates.insert(Type::Named {
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    });
                 }
             } else if let Some(declaration) =
                 crate::standard_library::builtin_trait_name(&name).and_then(rils_builtins::builtin)
@@ -162,11 +190,10 @@ impl DeclarationTypeResolver {
                     member.name == item
                         && member.kind == rils_builtins::BuiltinMemberKind::AssociatedType
                 }) && owner.is_none_or(|owner| {
-                    owner == name
-                        || crate::standard_library::builtin_trait_name(owner)
-                            == Some(declaration.path)
+                    matches!(owner, Type::Named { name: owner_name, arguments: owner_arguments }
+                        if owner_arguments == &arguments && (owner_name == &name || crate::standard_library::builtin_trait_name(owner_name) == Some(declaration.path)))
                 }) {
-                    candidates.insert(declaration.path.to_owned());
+                    candidates.insert(Type::Named { name: declaration.path.to_owned(), arguments });
                 }
             }
         }

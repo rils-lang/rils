@@ -57,6 +57,7 @@ pub struct GenericParameter {
     pub is_const: bool,
     pub name: String,
     pub bounds: Vec<Type>,
+    pub default: Option<Type>,
     pub span: Span,
 }
 
@@ -503,6 +504,7 @@ pub enum Expr {
     QualifiedPath {
         target: Type,
         trait_name: String,
+        trait_arguments: Vec<Type>,
         member: String,
         span: Span,
     },

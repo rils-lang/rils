@@ -380,8 +380,9 @@ impl Interpreter {
                 let selector = callable_value
                     .into_callable::<crate::value::TraitMethodSelector>()
                     .expect("checked call target");
+                let selector_trait_name = selector.trait_name.to_string();
                 {
-                    if selector.trait_name == "Default" && selector.method_name == "default" {
+                    if selector_trait_name == "Default" && selector.method_name == "default" {
                         check_arity("Default::default", 0, 0, arguments.len(), span)?;
                         let target = selector.target.as_ref().ok_or_else(|| {
                         RuntimeError::new(
@@ -393,7 +394,7 @@ impl Interpreter {
                         return self.default_value(&target, &selector.environment, span);
                     }
                     check_arity(
-                        &format!("{}::{}", selector.trait_name, selector.method_name),
+                        &format!("{}::{}", selector_trait_name, selector.method_name),
                         1,
                         usize::MAX,
                         arguments.len(),
@@ -420,7 +421,7 @@ impl Interpreter {
                             ));
                         }
                     }
-                    let has_explicit_clone = if selector.trait_name == "Clone"
+                    let has_explicit_clone = if selector_trait_name == "Clone"
                         && selector.method_name == "clone"
                     {
                         match actual_target {
@@ -448,7 +449,7 @@ impl Interpreter {
                     } else {
                         false
                     };
-                    if selector.trait_name == "Clone"
+                    if selector_trait_name == "Clone"
                         && selector.method_name == "clone"
                         && !has_explicit_clone
                         && type_implements_trait(actual_target, "Clone", &selector.environment)
@@ -462,7 +463,7 @@ impl Interpreter {
                             span,
                         );
                     }
-                    if selector.trait_name == "IntoIterator"
+                    if selector_trait_name == "IntoIterator"
                         && selector.method_name == "into_iter"
                         && type_implements_trait(actual_target, "Iterator", &selector.environment)
                     {
@@ -475,7 +476,7 @@ impl Interpreter {
                             span,
                         );
                     }
-                    if selector.trait_name == "IntoIterator"
+                    if selector_trait_name == "IntoIterator"
                         && selector.method_name == "into_iter"
                         && (matches!(actual_target, Type::Array { .. })
                             || matches!(actual_target, Type::Named { name, .. } if name == "Vec"))
@@ -497,11 +498,10 @@ impl Interpreter {
                             ),
                         };
                     }
-                    let trait_name = selector
-                        .trait_name
+                    let trait_name = selector_trait_name
                         .rsplit("::")
                         .next()
-                        .unwrap_or(&selector.trait_name);
+                        .unwrap_or(&selector_trait_name);
                     if let Some(trait_member) = rils_builtins::builtin(trait_name)
                         .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
                         .and_then(|declaration| declaration.member(&selector.method_name))
@@ -545,17 +545,24 @@ impl Interpreter {
                         .ok_or_else(|| {
                             RuntimeError::new(format!("unknown trait method target `{name}`"), span)
                         })?;
+                    let template = selector
+                        .environment
+                        .borrow()
+                        .declaration_types()
+                        .trait_implementation_template(actual_target, &selector.trait_name)
+                        .map(|ty| ty.to_string())
+                        .unwrap_or_else(|| selector_trait_name.clone());
                     let function = match target {
                         crate::value::Declaration::StructType(definition) => definition
                             .trait_methods
                             .borrow()
-                            .get(&selector.trait_name)
+                            .get(&template)
                             .and_then(|methods| methods.get(&selector.method_name))
                             .cloned(),
                         crate::value::Declaration::EnumType(definition) => definition
                             .trait_methods
                             .borrow()
-                            .get(&selector.trait_name)
+                            .get(&template)
                             .and_then(|methods| methods.get(&selector.method_name))
                             .cloned(),
                         _ => None,
@@ -564,7 +571,7 @@ impl Interpreter {
                         RuntimeError::new(
                             format!(
                                 "type `{name}` does not implement `{}::{}`",
-                                selector.trait_name, selector.method_name
+                                selector_trait_name, selector.method_name
                             ),
                             span,
                         )
@@ -603,7 +610,14 @@ impl Interpreter {
                 .borrow()
                 .generic_member_candidates(&Type::Variable(owner.clone()), member);
             if let [(Type::Named { name, .. }, _)] = candidates.as_slice() {
-                return path::resolve_qualified_path(&target, name, member, &environment, span);
+                return path::resolve_qualified_path(
+                    &target,
+                    name,
+                    &[],
+                    member,
+                    &environment,
+                    span,
+                );
             }
             return path::resolve_bound_type_path(&target, member, &environment, span);
         }
@@ -673,11 +687,19 @@ impl Interpreter {
         &self,
         target: &Type,
         trait_name: &str,
+        trait_arguments: &[Type],
         member: &str,
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let value = path::resolve_qualified_path(target, trait_name, member, environment, span)?;
+        let value = path::resolve_qualified_path(
+            target,
+            trait_name,
+            trait_arguments,
+            member,
+            environment,
+            span,
+        )?;
         if let Some(function) = value.as_callable::<UserFunction>()
             && function.owner_type.is_some()
             && let Type::Named { arguments, .. } = expand_type_aliases(

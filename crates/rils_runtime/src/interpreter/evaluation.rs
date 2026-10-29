@@ -182,9 +182,17 @@ impl Interpreter {
             Expr::QualifiedPath {
                 target,
                 trait_name,
+                trait_arguments,
                 member,
                 span,
-            } => self.resolve_qualified_path(target, trait_name, member, &environment, *span),
+            } => self.resolve_qualified_path(
+                target,
+                trait_name,
+                trait_arguments,
+                member,
+                &environment,
+                *span,
+            ),
             Expr::Member { object, name, span } => {
                 self.evaluate_member(object, name, *span, environment)
             }
@@ -262,7 +270,9 @@ impl Interpreter {
             } => {
                 if matches!(
                     operator,
-                    BinaryOp::Less
+                    BinaryOp::Equal
+                        | BinaryOp::NotEqual
+                        | BinaryOp::Less
                         | BinaryOp::LessEqual
                         | BinaryOp::Greater
                         | BinaryOp::GreaterEqual
@@ -284,17 +294,32 @@ impl Interpreter {
                         crate::runtime_builtins::NativeOwnedContext::from_environment(
                             &environment.borrow(),
                         );
-                    let result = crate::runtime_builtins::test_partial_order(
-                        &left,
-                        *operator,
-                        &right,
-                        &declarations,
-                        &mut |receiver, trait_name, method, arguments| {
+                    let mut callback =
+                        |receiver: &Value,
+                         trait_name: &Type,
+                         method: &str,
+                         arguments: Vec<Value>| {
                             self.invoke_context_trait(
                                 receiver, trait_name, method, arguments, *span,
                             )
-                        },
-                    )
+                        };
+                    let result = if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
+                        crate::runtime_builtins::test_partial_equal(
+                            &left,
+                            &right,
+                            *operator == BinaryOp::NotEqual,
+                            &declarations,
+                            &mut callback,
+                        )
+                    } else {
+                        crate::runtime_builtins::test_partial_order(
+                            &left,
+                            *operator,
+                            &right,
+                            &declarations,
+                            &mut callback,
+                        )
+                    }
                     .map_err(|error| match error {
                         crate::runtime_builtins::NativeCallError::Bridge(message) => {
                             RuntimeError::new(message, *span)
@@ -304,7 +329,33 @@ impl Interpreter {
                     return Ok(Value::from(rils_execution::value::native_bool(result)));
                 }
                 let left = self.evaluate(left, environment.clone())?;
-                let right = self.evaluate(right, environment)?;
+                let right = self.evaluate(right, environment.clone())?;
+                if let Some((trait_name, method)) =
+                    rils_builtins::binary_operator_contract(*operator)
+                    && !Type::of_value(&left)
+                        .is_some_and(|ty| ty.is_numeric() || ty == Type::String)
+                    && let Some(rhs) = Type::of_value(&right)
+                {
+                    let trait_instance = Type::Named {
+                        name: trait_name.into(),
+                        arguments: vec![rhs],
+                    };
+                    return self
+                        .invoke_owned_trait(
+                            left,
+                            &trait_instance,
+                            method,
+                            vec![right],
+                            *span,
+                            environment,
+                        )?
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                format!("no applicable `{trait_instance}` implementation"),
+                                *span,
+                            )
+                        });
+                }
                 self.binary(left, *operator, right, *span)
             }
             Expr::Logical {

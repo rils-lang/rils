@@ -153,7 +153,7 @@ pub(super) fn resolve_associated_path(
             }
             Ok(Value::from_callable(Rc::new(TraitMethodSelector {
                 target: None,
-                trait_name: definition.name.clone(),
+                trait_name: Type::named(&definition.name),
                 method_name: member.into(),
                 environment,
             })))
@@ -200,7 +200,7 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
     if let Some(declaration) = traits.next()
         && traits.next().is_none()
     {
-        return resolve_qualified_path(&target, declaration.path, member, environment, span);
+        return resolve_qualified_path(&target, declaration.path, &[], member, environment, span);
     }
     Err(RuntimeError::new(
         format!(
@@ -234,6 +234,7 @@ fn native_declared_member(owner: &str, member: &str, span: Span) -> Result<Value
 pub(super) fn resolve_qualified_path(
     target: &Type,
     trait_name: &str,
+    trait_arguments: &[Type],
     member: &str,
     environment: &EnvironmentRef,
     span: Span,
@@ -265,16 +266,36 @@ pub(super) fn resolve_qualified_path(
         environment,
         span,
     )?;
+    let required = Type::Named {
+        name: definition.name.clone(),
+        arguments: trait_arguments
+            .iter()
+            .map(|argument| {
+                environment.borrow().resolve_declaration_type(
+                    &argument.substitute(&environment.borrow().type_bindings()),
+                )
+            })
+            .collect(),
+    };
+    let trait_instance = environment
+        .borrow()
+        .declaration_types()
+        .trait_instance(&target, &required)
+        .unwrap_or(required);
     if let Type::Named { name, .. } = &target {
         let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         let methods =
             match super::super::execution::resolve_visible_declaration(&path, environment, span)? {
-                crate::value::Declaration::StructType(owner) => {
-                    owner.trait_methods.borrow().get(&definition.name).cloned()
-                }
-                crate::value::Declaration::EnumType(owner) => {
-                    owner.trait_methods.borrow().get(&definition.name).cloned()
-                }
+                crate::value::Declaration::StructType(owner) => owner
+                    .trait_methods
+                    .borrow()
+                    .get(&trait_instance.to_string())
+                    .cloned(),
+                crate::value::Declaration::EnumType(owner) => owner
+                    .trait_methods
+                    .borrow()
+                    .get(&trait_instance.to_string())
+                    .cloned(),
                 _ => None,
             };
         if let Some(function) = methods.and_then(|methods| methods.get(member).cloned())
@@ -288,7 +309,7 @@ pub(super) fn resolve_qualified_path(
     }
     Ok(Value::from_callable(Rc::new(TraitMethodSelector {
         target: Some(target),
-        trait_name: definition.name.clone(),
+        trait_name: trait_instance,
         method_name: member.into(),
         environment: environment.clone(),
     })))

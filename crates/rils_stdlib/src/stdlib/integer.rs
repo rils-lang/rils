@@ -59,10 +59,17 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 mod native {
     use super::{Integer, IntegerMagnitude, Option, Result};
 
-    #[rils_impl(Clone, Copy, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Copy, Eq, PartialOrd, Ord, Hash, Add<Output = Self>)]
     primitive_integer_family!(
         i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize,
     );
+
+    impl<TNum: ::core::ops::Add<Output = TNum>> ::core::ops::Add for Number<TNum> {
+        type Output = Self;
+        fn add(self, rhs: Self) -> Self {
+            Self(self.0 + rhs.0)
+        }
+    }
 
     #[rils_impl]
     impl<TNum: Default> Default for Number<TNum> {

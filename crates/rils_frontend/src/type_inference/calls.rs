@@ -39,9 +39,11 @@ impl Inferencer<'_> {
                                 trait_name: None,
                                 name,
                                 arguments,
+                                ..
                             } if base.as_ref() == target => Type::Associated {
                                 base: base.clone(),
                                 trait_name: Some(provided.into()),
+                                trait_arguments: Vec::new(),
                                 name: name.clone(),
                                 arguments: arguments.clone(),
                             },
@@ -161,6 +163,7 @@ impl Inferencer<'_> {
                 trait_name,
                 name,
                 arguments,
+                ..
             } = ty
             else {
                 return None;
@@ -248,11 +251,16 @@ pub(super) fn map_type(ty: &Type, replace: &mut impl FnMut(&Type) -> Option<Type
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(map_type(base, replace)),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|ty| map_type(ty, replace))
+                .collect(),
             name: name.clone(),
             arguments: arguments.iter().map(|ty| map_type(ty, replace)).collect(),
         },

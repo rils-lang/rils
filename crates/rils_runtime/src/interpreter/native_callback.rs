@@ -1,10 +1,47 @@
 use super::*;
 
 impl Interpreter {
+    pub(super) fn invoke_owned_trait(
+        &mut self,
+        receiver: Value,
+        trait_type: &Type,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+        environment: EnvironmentRef,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let definition = rils_execution::value::native_instance::value_definition(&receiver)
+            .map_err(|message| RuntimeError::new(message, span))?;
+        let methods = match &definition {
+            Some(crate::value::Declaration::StructType(definition)) => &definition.trait_methods,
+            Some(crate::value::Declaration::EnumType(definition)) => &definition.trait_methods,
+            _ => return Ok(None),
+        };
+        let receiver_type = Type::of_value(&receiver);
+        let template = receiver_type.as_ref().and_then(|target| {
+            environment
+                .borrow()
+                .declaration_types()
+                .trait_implementation_template(target, trait_type)
+        });
+        let trait_name = template.as_ref().unwrap_or(trait_type).to_string();
+        let function = methods
+            .borrow()
+            .iter()
+            .find(|(name, _)| crate::runtime_builtins::same_trait(name, &trait_name))
+            .and_then(|(_, methods)| methods.get(method))
+            .cloned();
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(0, receiver);
+        self.call_owned(Value::from_callable(function), arguments, span, environment)
+            .map(Some)
+    }
     pub(super) fn invoke_context_trait(
         &mut self,
         receiver: &Value,
-        trait_name: &str,
+        trait_type: &Type,
         method: &str,
         mut arguments: Vec<Value>,
         span: Span,
@@ -16,10 +53,18 @@ impl Interpreter {
             Some(crate::value::Declaration::EnumType(definition)) => &definition.trait_methods,
             _ => return Ok(None),
         };
+        let target = rils_execution::runtime_type::receiver_type(receiver);
+        let template = target.as_ref().and_then(|target| {
+            self.globals
+                .borrow()
+                .declaration_types()
+                .trait_implementation_template(target, trait_type)
+        });
+        let trait_name = template.as_ref().unwrap_or(trait_type).to_string();
         let function = methods
             .borrow()
             .iter()
-            .find(|(name, _)| crate::runtime_builtins::same_trait(name, trait_name))
+            .find(|(name, _)| crate::runtime_builtins::same_trait(name, &trait_name))
             .and_then(|(_, methods)| methods.get(method))
             .cloned();
         let Some(function) = function else {

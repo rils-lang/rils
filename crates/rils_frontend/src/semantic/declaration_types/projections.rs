@@ -39,13 +39,21 @@ impl DeclarationTypeResolver {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 ..
             } if matches!(base.as_ref(), Type::BoundVariable { .. }) => {
                 let Type::BoundVariable { bounds, .. } = base.as_ref() else {
                     unreachable!()
                 };
-                let candidates = self.bound_projection_owners(bounds, trait_name.as_deref(), name);
+                let owner = trait_name.as_ref().map(|name| {
+                    let required = Type::Named {
+                        name: name.clone(),
+                        arguments: trait_arguments.clone(),
+                    };
+                    self.trait_instance(base, &required).unwrap_or(required)
+                });
+                let candidates = self.bound_projection_owners(bounds, owner.as_ref(), name);
                 match candidates.len() {
                     1 => None,
                     0 => Some(format!(
@@ -53,19 +61,31 @@ impl DeclarationTypeResolver {
                     )),
                     _ => Some(format!(
                         "associated type `{ty}` is ambiguous between {}; use a qualified trait path",
-                        candidates.join(", ")
+                        candidates
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     )),
                 }
             }
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 ..
             } if base.is_concrete_type()
                 && matches!(base.as_ref(), Type::Named { name, .. } if self.is_declared_type(name)) =>
             {
-                let candidates = self.associated_candidates(base, trait_name.as_deref(), name);
+                let owner = trait_name.as_ref().map(|name| {
+                    let required = Type::Named {
+                        name: name.clone(),
+                        arguments: trait_arguments.clone(),
+                    };
+                    self.trait_instance(base, &required).unwrap_or(required)
+                });
+                let candidates = self.associated_candidates(base, owner.as_ref(), name);
                 let reason = if candidates.len() > 1 {
                     "is ambiguous"
                 } else {
@@ -79,9 +99,17 @@ impl DeclarationTypeResolver {
                 arguments.iter().find_map(|ty| self.projection_error(ty))
             }
             Type::Associated {
-                base, arguments, ..
+                base,
+                trait_arguments,
+                arguments,
+                ..
             } => self
                 .projection_error(base)
+                .or_else(|| {
+                    trait_arguments
+                        .iter()
+                        .find_map(|ty| self.projection_error(ty))
+                })
                 .or_else(|| arguments.iter().find_map(|ty| self.projection_error(ty))),
             Type::Option(inner)
             | Type::Slice(inner)
@@ -104,7 +132,7 @@ impl DeclarationTypeResolver {
     }
 
     /// Source candidates retain their trait identity even when their values agree.
-    fn associated_candidates(&self, target: &Type, owner: Option<&str>, name: &str) -> Vec<Type> {
+    fn associated_candidates(&self, target: &Type, owner: Option<&Type>, name: &str) -> Vec<Type> {
         self.implementations
             .iter()
             .filter_map(|declaration| {
@@ -115,14 +143,12 @@ impl DeclarationTypeResolver {
                 {
                     return None;
                 }
-                let bindings = self.implementation_bindings(declaration, target, None)?;
+                let bindings = self.implementation_bindings(declaration, target, owner)?;
                 let required = self
                     .resolve(&declaration.trait_type, &declaration.module)
                     .substitute(&bindings);
                 owner
-                    .is_none_or(
-                        |owner| matches!(&required, Type::Named { name, .. } if name == owner),
-                    )
+                    .is_none_or(|owner| owner == &required)
                     .then_some(required)
             })
             .collect()
@@ -131,7 +157,7 @@ impl DeclarationTypeResolver {
     pub(super) fn projection(
         &self,
         target: &Type,
-        owner: Option<&str>,
+        owner: Option<&Type>,
         name: &str,
         arguments: &[Type],
         visiting: &mut HashSet<String>,
@@ -142,12 +168,8 @@ impl DeclarationTypeResolver {
         let mut candidates = Vec::new();
         for declaration in &self.implementations {
             let declared_trait = self.resolve(&declaration.trait_type, &declaration.module);
-            if owner.is_some_and(
-                |owner| !matches!(&declared_trait, Type::Named { name, .. } if name == owner),
-            ) {
-                continue;
-            }
-            let Some(mut bindings) = self.implementation_bindings(declaration, target, None) else {
+            let Some(mut bindings) = self.implementation_bindings(declaration, target, owner)
+            else {
                 continue;
             };
             for associated in &self.associated_definitions(declaration) {
@@ -182,6 +204,18 @@ impl DeclarationTypeResolver {
         if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
             return None;
         }
+        if let Some(owner) = owner
+            && let Some((implementation, bindings)) =
+                self.builtin_trait_implementation(target, owner)
+            && let Some((_, result)) = implementation
+                .associated_types
+                .iter()
+                .find(|(associated, _)| *associated == name)
+        {
+            return Some(crate::standard_library::resolve_member_pattern(
+                *result, target, &bindings,
+            ));
+        }
         let (builtin, actual) = crate::standard_library::builtin_type_arguments(target)?;
         let declaration = crate::standard_library::builtin_runtime_struct_declarations()
             .iter()
@@ -197,7 +231,7 @@ impl DeclarationTypeResolver {
                 .associated_types
                 .iter()
                 .filter(|((trait_name, member), _)| {
-                    member == name && owner.is_none_or(|owner| owner == trait_name)
+                    member == name && owner.is_none_or(|owner| matches!(owner, Type::Named { name, arguments } if name == trait_name && arguments.is_empty()))
                 });
         let (_, value) = candidates.next()?;
         if candidates.next().is_some() {

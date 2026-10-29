@@ -1,0 +1,2 @@
+fn invalid<T, U>(left: T, right: U) { left + right; }
+fn valid<T: Add<U>, U>(left: T, right: U) { left + right; }

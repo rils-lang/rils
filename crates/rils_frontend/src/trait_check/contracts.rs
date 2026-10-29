@@ -16,7 +16,19 @@ pub(super) fn check_contract(
 ) -> bool {
     let target = resolver.resolve(target, module);
     let diagnostics_start = diagnostics.len();
-    if requirement.generic_parameters.len() != trait_arguments.len() {
+    let required = resolver.resolve(
+        &Type::Named {
+            name: requirement.name.clone(),
+            arguments: trait_arguments.to_vec(),
+        },
+        &requirement.module,
+    );
+    let completed = resolver.trait_instance(&target, &required);
+    let Some(Type::Named {
+        arguments: trait_arguments,
+        ..
+    }) = completed
+    else {
         diagnostics.push(AnalysisDiagnostic::error(
             format!(
                 "trait `{}` expects {} type arguments, found {}",
@@ -27,11 +39,11 @@ pub(super) fn check_contract(
             impl_span,
         ));
         return false;
-    }
+    };
     let mut substitutions = requirement
         .generic_parameters
         .iter()
-        .zip(trait_arguments)
+        .zip(&trait_arguments)
         .map(|(parameter, argument)| (parameter.name.clone(), resolver.resolve(argument, module)))
         .collect::<HashMap<_, _>>();
     substitutions.insert("Self".to_owned(), target.clone());

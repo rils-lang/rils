@@ -2,6 +2,9 @@
 
 use rils_stdlib_macros::decl_rils;
 
+pub mod arithmetic;
+pub use arithmetic::RilsAdd;
+
 /// Invocation capability exported with the callable traits below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CallableTraitKind {

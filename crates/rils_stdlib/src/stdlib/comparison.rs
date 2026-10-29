@@ -5,6 +5,23 @@ use rils_stdlib_macros::decl_rils;
 pub mod context;
 
 #[decl_rils(core::cmp)]
+mod partial_eq {
+    /// Equality comparison with an explicitly typed right operand.
+    #[rils_trait]
+    pub trait PartialEq<Rhs = Self>: ::core::cmp::PartialEq<Rhs> {
+        /// Returns whether the values compare equal.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::eq)]
+        fn eq(&self, other: &Rhs) -> bool;
+
+        /// Returns whether the values compare unequal.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::ne)]
+        fn ne(&self, other: &Rhs) -> bool {
+            !<Self as PartialEq<Rhs>>::eq(self, other)
+        }
+    }
+}
+
+#[decl_rils(core::cmp)]
 mod ordering {
     /// The result of a total or successful partial comparison.
     #[rils_enum]
@@ -30,6 +47,44 @@ mod partial_ord {
         /// Compares two values, or returns None when they are incomparable.
         #[rils_context(rils_stdlib::stdlib::comparison::context::partial_cmp)]
         fn partial_cmp(&self, other: &Self) -> Option<Ordering>;
+
+        /// Returns whether this value precedes the other.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::lt)]
+        fn lt(&self, other: &Self) -> bool {
+            match <Self as PartialOrd>::partial_cmp(self, other) {
+                Some(Ordering::Less) => true,
+                _ => false,
+            }
+        }
+
+        /// Returns whether this value precedes or equals the other.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::le)]
+        fn le(&self, other: &Self) -> bool {
+            match <Self as PartialOrd>::partial_cmp(self, other) {
+                Some(Ordering::Less) => true,
+                Some(Ordering::Equal) => true,
+                _ => false,
+            }
+        }
+
+        /// Returns whether this value follows the other.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::gt)]
+        fn gt(&self, other: &Self) -> bool {
+            match <Self as PartialOrd>::partial_cmp(self, other) {
+                Some(Ordering::Greater) => true,
+                _ => false,
+            }
+        }
+
+        /// Returns whether this value follows or equals the other.
+        #[rils_context(rils_stdlib::stdlib::comparison::context::ge)]
+        fn ge(&self, other: &Self) -> bool {
+            match <Self as PartialOrd>::partial_cmp(self, other) {
+                Some(Ordering::Greater) => true,
+                Some(Ordering::Equal) => true,
+                _ => false,
+            }
+        }
     }
 }
 
@@ -49,4 +104,5 @@ mod ord {
 
 pub use ord::Ord;
 pub use ordering::Ordering;
+pub use partial_eq::PartialEq;
 pub use partial_ord::PartialOrd;

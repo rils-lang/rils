@@ -21,6 +21,7 @@ fn projections_preserve_trait_identity_arguments_and_cycle_guards() {
         let projection = Type::Associated {
             base: Box::new(target.clone()),
             trait_name: Some(owner.into()),
+            trait_arguments: vec![],
             name: name.into(),
             arguments,
         };
@@ -29,6 +30,7 @@ fn projections_preserve_trait_identity_arguments_and_cycle_guards() {
     let ambiguous = Type::Associated {
         base: Box::new(target),
         trait_name: None,
+        trait_arguments: vec![],
         name: "Item".into(),
         arguments: vec![],
     };
@@ -36,6 +38,7 @@ fn projections_preserve_trait_identity_arguments_and_cycle_guards() {
     let cycle = Type::Associated {
         base: Box::new(Type::named("source::Cycle")),
         trait_name: Some("source::Recursive".into()),
+        trait_arguments: vec![],
         name: "Item".into(),
         arguments: vec![],
     };

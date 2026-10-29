@@ -702,6 +702,7 @@ fn collect_callable_definitions(
             Stmt::Impl {
                 target,
                 trait_name,
+                trait_arguments,
                 methods,
                 ..
             } => {
@@ -712,19 +713,35 @@ fn collect_callable_definitions(
                     Type::Named { name, .. } => name,
                     _ => qualified_name(namespace, owner),
                 };
-                let trait_name = trait_name.as_ref().map(|trait_name| {
-                    match output
-                        .declarations
-                        .resolve(&Type::named(trait_name), namespace)
-                    {
-                        Type::Named { name, .. } => name,
-                        _ => qualified_name(namespace, trait_name),
+                let required = trait_name.as_ref().map(|trait_name| {
+                    match output.declarations.resolve(
+                        &Type::Named {
+                            name: trait_name.clone(),
+                            arguments: trait_arguments.clone(),
+                        },
+                        namespace,
+                    ) {
+                        required @ Type::Named { .. } => output
+                            .declarations
+                            .trait_instance(target, &required)
+                            .unwrap_or(required),
+                        _ => Type::named(qualified_name(namespace, trait_name)),
                     }
                 });
                 output.methods.extend(methods.iter().filter_map(|method| {
                     Some(MethodDefinition {
                         owner: owner.clone(),
-                        trait_name: trait_name.clone(),
+                        trait_name: required.as_ref().and_then(|ty| match ty {
+                            Type::Named { name, .. } => Some(name.clone()),
+                            _ => None,
+                        }),
+                        trait_arguments: required
+                            .as_ref()
+                            .and_then(|ty| match ty {
+                                Type::Named { arguments, .. } => Some(arguments.clone()),
+                                _ => None,
+                            })
+                            .unwrap_or_default(),
                         name: method.name.clone(),
                         definition: definitions.resolution(method.name_span)?,
                     })

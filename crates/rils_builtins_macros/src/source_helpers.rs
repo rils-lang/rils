@@ -77,6 +77,7 @@ pub(crate) fn type_tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => {
@@ -89,6 +90,10 @@ pub(crate) fn type_tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
                 })
                 .unwrap_or_else(|| quote!(None));
             let name = LitStr::new(name, proc_macro2::Span::call_site());
+            let trait_arguments = trait_arguments
+                .iter()
+                .map(type_tokens)
+                .collect::<syn::Result<Vec<_>>>()?;
             let arguments = arguments
                 .iter()
                 .map(type_tokens)
@@ -96,6 +101,7 @@ pub(crate) fn type_tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
             quote!(TypePattern::Associated {
                 base: &#base,
                 trait_name: #trait_name,
+                trait_arguments: &[#(#trait_arguments),*],
                 name: #name,
                 arguments: &[#(#arguments),*],
             })

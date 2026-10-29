@@ -130,14 +130,26 @@ pub(super) fn write_type(writer: &mut Writer, value: &Type, depth: usize) -> Res
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => {
-            writer.u8(15);
+            if trait_name.is_none() && !trait_arguments.is_empty() {
+                return Err(BytecodeFormatError::new(
+                    "associated trait arguments require a trait name",
+                ));
+            }
+            writer.u8(if trait_arguments.is_empty() { 15 } else { 22 });
             write_type(writer, base, next)?;
             writer.bool(trait_name.is_some());
             if let Some(trait_name) = trait_name {
                 writer.string(trait_name)?;
+            }
+            if !trait_arguments.is_empty() {
+                writer.len(trait_arguments.len(), "associated trait arguments")?;
+                for argument in trait_arguments {
+                    write_type(writer, argument, next)?;
+                }
             }
             writer.string(name)?;
             writer.len(arguments.len(), "associated type arguments")?;
@@ -215,18 +227,35 @@ pub(super) fn read_type(reader: &mut Reader<'_>) -> Result<Type> {
             name: reader.string()?,
             arguments: reader.collection(read_type)?,
         }),
-        15 => {
+        tag @ (15 | 22) => {
             let base = Box::new(read_type(reader)?);
             let trait_name = if reader.bool()? {
                 Some(reader.string()?)
             } else {
                 None
             };
+            let trait_arguments = if tag == 22 {
+                if trait_name.is_none() {
+                    return Err(BytecodeFormatError::new(
+                        "associated trait arguments require a trait name",
+                    ));
+                }
+                let arguments = reader.collection(read_type)?;
+                if arguments.is_empty() {
+                    return Err(BytecodeFormatError::new(
+                        "generic associated trait requires arguments",
+                    ));
+                }
+                arguments
+            } else {
+                Vec::new()
+            };
             let name = reader.string()?;
             let arguments = reader.collection(read_type)?;
             Ok(Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             })
@@ -289,6 +318,10 @@ pub(super) fn write_generic_parameter(
     writer.collection(&parameter.bounds, |writer, value| {
         write_type(writer, value, 0)
     })?;
+    writer.bool(parameter.default.is_some());
+    if let Some(default) = &parameter.default {
+        write_type(writer, default, 0)?;
+    }
     writer.span(parameter.span)
 }
 
@@ -297,6 +330,11 @@ pub(super) fn read_generic_parameter(reader: &mut Reader<'_>) -> Result<GenericP
         is_const: reader.bool()?,
         name: reader.string()?,
         bounds: reader.collection(read_type)?,
+        default: if reader.bool()? {
+            Some(read_type(reader)?)
+        } else {
+            None
+        },
         span: reader.span()?,
     })
 }
@@ -406,5 +444,34 @@ pub(super) fn read_runtime_type(reader: &mut Reader<'_>) -> Result<RuntimeType> 
         value => Err(BytecodeFormatError::new(format!(
             "invalid runtime type tag {value}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_trait_projection_round_trips_and_rejects_malformed_tags() {
+        let projection = Type::Associated {
+            base: Box::new(Type::named("Distance")),
+            trait_name: Some("Add".into()),
+            trait_arguments: vec![Type::named("Step")],
+            name: "Output".into(),
+            arguments: Vec::new(),
+        };
+        let mut writer = Writer::default();
+        write_type(&mut writer, &projection, 0).unwrap();
+        let encoded = writer.finish();
+        assert_eq!(encoded[0], 22);
+        assert_eq!(read_type(&mut Reader::new(&encoded)).unwrap(), projection);
+        assert!(read_type(&mut Reader::new(&[22, 0, 0])).is_err());
+        let mut malformed = Writer::default();
+        malformed.u8(22);
+        malformed.u8(0);
+        malformed.bool(true);
+        malformed.string("Add").unwrap();
+        malformed.len(0, "trait arguments").unwrap();
+        assert!(read_type(&mut Reader::new(&malformed.finish())).is_err());
     }
 }

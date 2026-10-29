@@ -22,10 +22,16 @@ impl Type {
             Self::Variable(_) | Self::BoundVariable { .. } => parameters,
             Self::ArrayParameter { element, .. } => parameters && element.check_witness(parameters),
             Self::Associated {
-                base, arguments, ..
+                base,
+                trait_arguments,
+                arguments,
+                ..
             } => {
                 parameters
                     && base.check_witness(parameters)
+                    && trait_arguments
+                        .iter()
+                        .all(|ty| ty.check_witness(parameters))
                     && arguments.iter().all(|ty| ty.check_witness(parameters))
             }
             Self::Named { arguments, .. } | Self::Tuple(arguments) => {

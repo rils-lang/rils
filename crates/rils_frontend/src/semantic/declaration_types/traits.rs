@@ -10,6 +10,97 @@ pub(super) struct TraitDeclaration {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn trait_parameters(&self, name: &str) -> Option<Vec<crate::ast::GenericParameter>> {
+        self.traits
+            .get(name)
+            .map(|declaration| declaration.parameters.clone())
+            .or_else(|| builtin_trait_parameters(name).map(<[_]>::to_vec))
+    }
+    pub(super) fn builtin_trait_implementation(
+        &self,
+        target: &Type,
+        required: &Type,
+    ) -> Option<(
+        &'static rils_builtins::BuiltinTraitImpl,
+        HashMap<&'static str, Type>,
+    )> {
+        let Type::Named { name, .. } = required else {
+            return None;
+        };
+        let trait_name = crate::standard_library::builtin_trait_name(name)?;
+        let (owner, self_type, generics) = crate::standard_library::builtin_owner(target)?;
+        let declaration = rils_builtins::builtin(owner)?;
+        declaration.trait_impls.iter().find_map(|implementation| {
+            if implementation.trait_name != trait_name {
+                return None;
+            }
+            let arguments = implementation
+                .trait_arguments
+                .iter()
+                .map(|argument| {
+                    crate::standard_library::resolve_member_pattern(
+                        *argument, &self_type, &generics,
+                    )
+                })
+                .collect();
+            let declared = Type::Named {
+                name: trait_name.into(),
+                arguments,
+            };
+            let declared = self.trait_instance(target, &declared).unwrap_or(declared);
+            (declared == *required).then(|| (implementation, generics.clone()))
+        })
+    }
+    pub fn type_parameter_range(&self, name: &str, module: &[String]) -> Option<(usize, usize)> {
+        let path = self.path(name, module, &mut HashSet::new())?;
+        let parameters = self
+            .traits
+            .get(&path)
+            .map(|trait_| trait_.parameters.as_slice())
+            .or_else(|| builtin_trait_parameters(&path));
+        if let Some(parameters) = parameters {
+            return Some((
+                parameters
+                    .iter()
+                    .filter(|parameter| parameter.default.is_none())
+                    .count(),
+                parameters.len(),
+            ));
+        }
+        self.type_parameter_count(name, module)
+            .map(|count| (count, count))
+    }
+
+    /// Complete omitted trait arguments from their declaration, substituting Self
+    /// and any earlier type parameters in each default.
+    pub fn trait_instance(&self, target: &Type, required: &Type) -> Option<Type> {
+        let Type::Named { name, arguments } = self.resolve(required, &[]) else {
+            return None;
+        };
+        let parameters = if let Some(declaration) = self.traits.get(&name) {
+            declaration.parameters.clone()
+        } else {
+            builtin_trait_parameters(&name)?.to_vec()
+        };
+        if arguments.len() > parameters.len() {
+            return None;
+        }
+        let mut result = arguments;
+        let mut bindings = HashMap::from([("Self".to_owned(), target.clone())]);
+        for (parameter, argument) in parameters.iter().zip(&result) {
+            bindings.insert(parameter.name.clone(), argument.clone());
+        }
+        for parameter in parameters.iter().skip(result.len()) {
+            let default = parameter.default.as_ref()?.substitute(&bindings);
+            bindings.insert(parameter.name.clone(), default.clone());
+            result.push(default);
+        }
+        Some(Type::Named {
+            name,
+            arguments: result,
+        })
+    }
+
     pub fn trait_member(&self, trait_name: &str, target: &Type, member: &str) -> Option<Type> {
         self.trait_member_type(&Type::named(trait_name), target, member)
     }
@@ -87,6 +178,48 @@ impl DeclarationTypeResolver {
                 .substitute(&bindings),
             ));
         }
-        crate::standard_library::builtin_trait_member_type(trait_name, target, member)
+        let signature =
+            crate::standard_library::builtin_trait_member_type(trait_name, target, member)?;
+        let Type::Named { arguments, .. } = self.trait_instance(target, required)? else {
+            return None;
+        };
+        let bindings = builtin_trait_parameters(trait_name)?
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .zip(arguments)
+            .collect();
+        Some(signature.substitute(&bindings))
     }
+}
+
+fn builtin_trait_parameters(name: &str) -> Option<&'static [crate::ast::GenericParameter]> {
+    static PARAMETERS: std::sync::OnceLock<HashMap<String, Vec<crate::ast::GenericParameter>>> =
+        std::sync::OnceLock::new();
+    let parameters = PARAMETERS.get_or_init(|| {
+        rils_builtins::BUILTINS
+            .iter()
+            .filter_map(|builtin| {
+                if builtin.kind != rils_builtins::BuiltinKind::Trait {
+                    return None;
+                }
+                let source = builtin.source?;
+                let program =
+                    rils_syntax::parser::parse_builtin_declarations(rils_syntax::lex(source).ok()?)
+                        .ok()?;
+                let parameters =
+                    program
+                        .statements
+                        .into_iter()
+                        .find_map(|statement| match statement {
+                            crate::ast::Stmt::Trait {
+                                generic_parameters, ..
+                            } => Some(generic_parameters),
+                            _ => None,
+                        })?;
+                Some((builtin.path.to_owned(), parameters))
+            })
+            .collect()
+    });
+    let name = crate::standard_library::builtin_trait_name(name)?;
+    parameters.get(name).map(Vec::as_slice)
 }

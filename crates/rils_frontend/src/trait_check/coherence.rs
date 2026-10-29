@@ -24,12 +24,14 @@ impl CoherenceIdentity {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(super) struct CoherenceKey {
     trait_id: CoherenceIdentity,
+    trait_arguments: Vec<Type>,
     target_id: CoherenceIdentity,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_project_coherence(
     trait_name: &str,
+    trait_arguments: &[Type],
     target: &Type,
     span: crate::Span,
     trait_ids: &HashMap<String, DefId>,
@@ -53,7 +55,7 @@ pub(super) fn check_project_coherence(
         target => foreign_type_identity(target),
     };
     check_coherence_pair(
-        trait_name,
+        (trait_name, trait_arguments),
         target,
         span,
         trait_id,
@@ -64,7 +66,7 @@ pub(super) fn check_project_coherence(
 }
 
 fn check_coherence_pair(
-    trait_name: &str,
+    trait_instance: (&str, &[Type]),
     target: &Type,
     span: crate::Span,
     trait_id: Option<CoherenceIdentity>,
@@ -72,6 +74,7 @@ fn check_coherence_pair(
     implementations: &mut HashMap<CoherenceKey, crate::Span>,
     result: &mut TraitCheckResult,
 ) -> bool {
+    let (trait_name, trait_arguments) = trait_instance;
     let (Some(trait_id), Some(target_id)) = (trait_id, target_id) else {
         return true;
     };
@@ -92,6 +95,7 @@ fn check_coherence_pair(
     }
     let key = CoherenceKey {
         trait_id,
+        trait_arguments: trait_arguments.to_vec(),
         target_id,
     };
     if let CoherenceIdentity::Foreign(path) = &key.trait_id {
@@ -123,13 +127,24 @@ fn check_coherence_pair(
             return false;
         }
     }
-    if implementations.insert(key, span).is_some() {
+    let overlaps = implementations.keys().any(|existing| {
+        existing.trait_id == key.trait_id
+            && existing.target_id == key.target_id
+            && existing.trait_arguments.len() == key.trait_arguments.len()
+            && existing
+                .trait_arguments
+                .iter()
+                .zip(&key.trait_arguments)
+                .all(|(left, right)| crate::types::merge_types(left, right).is_some())
+    });
+    if overlaps {
         result.diagnostics.push(AnalysisDiagnostic::error(
             format!("trait `{trait_name}` is already implemented for `{target}`"),
             span,
         ));
         return false;
     }
+    implementations.insert(key, span);
     true
 }
 
@@ -229,12 +244,24 @@ pub(super) fn check_local_coherence(
                 }
                 Stmt::Impl {
                     trait_name: Some(name),
+                    trait_arguments,
                     target,
                     span,
                     ..
                 } => {
                     let name = resolver.resolve(&Type::named(name), module).to_string();
                     let target = resolver.resolve(target, module);
+                    let required = Type::Named {
+                        name: name.clone(),
+                        arguments: trait_arguments
+                            .iter()
+                            .map(|ty| resolver.resolve(ty, module))
+                            .collect(),
+                    };
+                    let arguments = match resolver.trait_instance(&target, &required) {
+                        Some(Type::Named { arguments, .. }) => arguments,
+                        _ => trait_arguments.clone(),
+                    };
                     let local =
                         |name: &str| resolver.is_declared_type(name) && !host_types.contains(name);
                     let trait_id = if local(&name) {
@@ -251,7 +278,7 @@ pub(super) fn check_local_coherence(
                         target => foreign_type_identity(target),
                     };
                     if !check_coherence_pair(
-                        &name,
+                        (&name, &arguments),
                         &target,
                         *span,
                         trait_id,

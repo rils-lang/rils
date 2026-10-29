@@ -38,7 +38,10 @@ fn script_comparison_result_and_callback_error_are_preserved() {
             &mut |receiver, trait_name, method, arguments| {
                 assert!(receiver.as_reference().is_some());
                 assert!(!receiver.as_reference().unwrap().mutable);
-                assert_eq!((trait_name, method), ("core::cmp::Ord", "cmp"));
+                assert_eq!(
+                    (trait_name, method),
+                    (&Type::named("core::cmp::Ord"), "cmp")
+                );
                 assert!(arguments[0].as_reference().is_some());
                 assert!(!arguments[0].as_reference().unwrap().mutable);
                 Ok::<_, u32>(Some(ordering(index)))

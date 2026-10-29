@@ -1,0 +1,7 @@
+struct Wrapper<T> { value: T }
+impl<T> Add<T> for Wrapper<T> {
+    type Output = T;
+    fn add(self, rhs: T) -> T { rhs }
+}
+let value = Wrapper { value: 3i32 } + 4i32;
+value == 4

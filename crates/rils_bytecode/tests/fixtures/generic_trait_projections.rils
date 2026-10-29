@@ -1,0 +1,25 @@
+trait Convert<R> {
+    type Output;
+    fn convert(self, input: R) -> Self::Output;
+}
+trait Defaulted<R = Self> {
+    type Output;
+    fn combine(self, other: R) -> Self::Output;
+}
+struct Value { number: i32 }
+impl Convert<i32> for Value {
+    type Output = i32;
+    fn convert(self, input: i32) -> i32 { self.number + input }
+}
+impl Convert<bool> for Value {
+    type Output = bool;
+    fn convert(self, input: bool) -> bool { input }
+}
+impl Defaulted for Value {
+    type Output = i32;
+    fn combine(self, other: Value) -> i32 { self.number + other.number }
+}
+let integer: <Value as Convert<i32>>::Output = <Value as Convert<i32>>::convert(Value { number: 40 }, 2);
+let boolean: <Value as Convert<bool>>::Output = <Value as Convert<bool>>::convert(Value { number: 1 }, true);
+let sum: <Value as Defaulted>::Output = <Value as Defaulted>::combine(Value { number: 20 }, Value { number: 22 });
+integer == 42 && boolean && sum == 42

@@ -75,6 +75,11 @@ fn associated_tokens(path: &syn::TypePath) -> syn::Result<proc_macro2::TokenStre
         .ok_or_else(|| Error::new_spanned(path, "missing associated member"))?;
     let name = LitStr::new(&member.ident.to_string(), member.ident.span());
     let arguments = type_arguments(&member.arguments)?;
+    let trait_arguments = if qself.position == 0 {
+        Vec::new()
+    } else {
+        type_arguments(&segments[qself.position - 1].arguments)?
+    };
     let trait_name = if qself.position == 0 {
         quote!(None)
     } else {
@@ -88,6 +93,7 @@ fn associated_tokens(path: &syn::TypePath) -> syn::Result<proc_macro2::TokenStre
     Ok(quote!(TypePattern::Associated {
         base: &#base,
         trait_name: #trait_name,
+        trait_arguments: &[#(#trait_arguments),*],
         name: #name,
         arguments: &[#(#arguments),*],
     }))

@@ -41,11 +41,12 @@ impl FunctionLowerer<'_> {
         Ok(candidates
             .first()
             .and_then(|(owner_trait, _)| {
-                let Type::Named { name, .. } = owner_trait else {
-                    return None;
-                };
+                let template = self
+                    .declaration_types
+                    .trait_implementation_template(&target, owner_trait)
+                    .unwrap_or_else(|| owner_trait.clone());
                 self.trait_callables
-                    .get(&(owner.clone(), name.clone(), member.to_owned()))
+                    .get(&(owner.clone(), template.to_string(), member.to_owned()))
             })
             .copied())
     }
@@ -110,7 +111,7 @@ impl FunctionLowerer<'_> {
             .bound_member_candidates(&bounds, &target, member);
         let [
             (
-                Type::Named {
+                required @ Type::Named {
                     name: trait_name, ..
                 },
                 _,
@@ -138,10 +139,15 @@ impl FunctionLowerer<'_> {
             }
             return self.default_expression(&target, call.span()).map(Some);
         }
+        let template = self
+            .declaration_types
+            .trait_implementation_template(&target, required)
+            .unwrap_or_else(|| required.clone())
+            .to_string();
         if let Type::Named { name, .. } = &target
             && let Some(callable) =
                 self.trait_callables
-                    .get(&(name.clone(), trait_name.clone(), member.clone()))
+                    .get(&(name.clone(), template, member.clone()))
         {
             return self
                 .direct_function_call(callable.function, call, callee, arguments)

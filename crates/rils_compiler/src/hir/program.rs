@@ -175,6 +175,12 @@ impl ProgramLowerer {
             )?;
         }
 
+        let mut declaration_types = rils_frontend::semantic::DeclarationTypeResolver::from_programs(
+            units
+                .iter()
+                .map(|unit| (unit.module_path.as_slice(), unit.program)),
+        );
+        declaration_types.extend_host_contract(host);
         let mut methods = HashMap::new();
         let mut next_method_id = functions.values().copied().max().unwrap_or(0) + 1;
         for unit in units {
@@ -183,6 +189,7 @@ impl ProgramLowerer {
                 &mut unit.module_path.clone(),
                 &mut next_method_id,
                 &mut methods,
+                &declaration_types,
             );
         }
         let mut declarations = Vec::new();
@@ -203,6 +210,7 @@ impl ProgramLowerer {
                 &mut unit.module_path.clone(),
                 &methods,
                 &mut declarations,
+                &declaration_types,
             );
         }
         let method_by_function = methods
@@ -257,12 +265,6 @@ impl ProgramLowerer {
                 unit.source,
             ));
         }
-        let mut declaration_types = rils_frontend::semantic::DeclarationTypeResolver::from_programs(
-            units
-                .iter()
-                .map(|unit| (unit.module_path.as_slice(), unit.program)),
-        );
-        declaration_types.extend_host_contract(host);
         let mut trait_callables = TraitCallables::new();
         for unit in units {
             collect_trait_callables(
@@ -319,6 +321,7 @@ impl ProgramLowerer {
                 &mut unit.module_path.clone(),
                 &self.methods,
                 &mut declarations,
+                &self.declaration_types,
             );
         }
         declarations.sort_by_key(|(id, _)| *id);

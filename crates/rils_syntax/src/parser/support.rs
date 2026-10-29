@@ -174,6 +174,7 @@ impl Parser<'_> {
             return Ok(Vec::new());
         }
         let mut parameters = Vec::new();
+        let first_reference = self.type_references.len();
         self.generic_scopes.push(Vec::new());
         loop {
             let is_const = self.take(&TokenKind::Const).is_some();
@@ -218,10 +219,26 @@ impl Parser<'_> {
                     }
                 }
             }
+            let default = if self.take(&TokenKind::Equal).is_some() {
+                if is_const {
+                    return Err(self.error_here("const generic defaults are not supported yet"));
+                }
+                Some(self.type_annotation()?)
+            } else {
+                if parameters
+                    .iter()
+                    .any(|parameter: &GenericParameter| parameter.default.is_some())
+                {
+                    return Err(self
+                        .error_here("generic parameters without defaults must precede defaults"));
+                }
+                None
+            };
             parameters.push(GenericParameter {
                 is_const,
                 name,
                 bounds,
+                default,
                 span,
             });
             *self
@@ -234,6 +251,38 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::Greater, "expected `>` after generic parameters")?;
         self.generic_scopes.pop();
+        // Bounds and defaults may mention a parameter declared later in the same list.
+        let bindings = parameters
+            .iter()
+            .filter(|parameter| !parameter.is_const)
+            .map(|parameter| {
+                (
+                    parameter.name.clone(),
+                    Type::Variable(parameter.name.clone()),
+                )
+            })
+            .collect();
+        for parameter in &mut parameters {
+            parameter.bounds = parameter
+                .bounds
+                .iter()
+                .map(|bound| bound.substitute(&bindings))
+                .collect();
+            parameter.default = parameter
+                .default
+                .as_ref()
+                .map(|default| default.substitute(&bindings));
+        }
+        for reference in &mut self.type_references[first_reference..] {
+            if reference.path.len() == 1
+                && reference.definition_span.is_none()
+                && let Some(parameter) = parameters
+                    .iter()
+                    .find(|parameter| parameter.name == reference.name)
+            {
+                reference.definition_span = Some(parameter.span);
+            }
+        }
         Ok(parameters)
     }
 }

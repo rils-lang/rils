@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub type TraitCallback<'a, E> =
-    dyn FnMut(&Value, &str, &str, Vec<Value>) -> Result<Option<Value>, E> + 'a;
+    dyn FnMut(&Value, &Type, &str, Vec<Value>) -> Result<Option<Value>, E> + 'a;
 
 pub fn same_trait(left: &str, right: &str) -> bool {
     left == right
@@ -126,6 +126,18 @@ pub fn test_partial_order<E>(
     )
 }
 
+pub fn test_partial_equal<E>(
+    left: &Value,
+    right: &Value,
+    negate: bool,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<bool, NativeCallError<E>> {
+    let mut context =
+        Context::with_declarations(&[left.clone(), right.clone()], callback, declarations)?;
+    rils_stdlib::stdlib::comparison::context::test_partial_equal(&mut context, left, right, negate)
+}
+
 pub fn call<E>(
     symbol: &str,
     arguments: &[Value],
@@ -188,6 +200,10 @@ pub fn call_owned_with_declarations<E>(
 impl<E> NativeCallContext for Context<'_, E> {
     type Value = Value;
     type Error = NativeCallError<E>;
+
+    fn equal(&self, left: &Value, right: &Value) -> Result<bool, Self::Error> {
+        crate::value::equality::borrowed_equal(left, right).map_err(Into::into)
+    }
 
     fn read<R>(
         &self,
@@ -347,7 +363,7 @@ impl<E> NativeCallContext for Context<'_, E> {
     fn invoke_trait(
         &mut self,
         receiver: &Value,
-        trait_name: &str,
+        trait_name: &Type,
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Option<Value>, Self::Error> {

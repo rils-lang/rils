@@ -850,9 +850,16 @@ impl BytecodeModule {
             }
             Type::BoundVariable { bounds, .. } => bounds.iter().all(|ty| self.valid_type(ty)),
             Type::Associated {
-                base, arguments, ..
+                base,
+                trait_arguments,
+                arguments,
+                ..
             } => {
-                self.valid_type(base) && arguments.iter().all(|argument| self.valid_type(argument))
+                self.valid_type(base)
+                    && trait_arguments
+                        .iter()
+                        .all(|argument| self.valid_type(argument))
+                    && arguments.iter().all(|argument| self.valid_type(argument))
             }
             _ => true,
         }

@@ -30,6 +30,7 @@ fn definition(name: &str, generics: &[&str], fields: Vec<(&str, Type)>) -> Rc<St
                 is_const: false,
                 name: (*name).into(),
                 bounds: vec![],
+                default: None,
                 span: Span::default(),
             })
             .collect(),
@@ -130,6 +131,7 @@ fn resolves_generic_enum_payloads_as_tagged_native_layouts() {
             is_const: false,
             name: "T".into(),
             bounds: vec![],
+            default: None,
             span: Span::default(),
         }],
         variants: vec![

@@ -1307,6 +1307,7 @@ fn string_methods_use_native_imports_without_legacy_ids() {
     );
 
     let bytes = module.to_bytes().unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 8);
     let loaded = BytecodeModule::from_bytes(&bytes).unwrap();
     assert_eq!(
         loaded.execute_value().unwrap(),

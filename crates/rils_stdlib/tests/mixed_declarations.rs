@@ -5,6 +5,8 @@ use rils_stdlib_macros::{
 pub struct BuiltinTraitImpl {
     pub type_name: &'static str,
     pub trait_name: &'static str,
+    pub trait_arguments: &'static [()],
+    pub associated_types: &'static [(&'static str, ())],
     pub requirements: &'static [(&'static str, &'static str)],
 }
 

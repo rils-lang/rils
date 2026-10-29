@@ -121,6 +121,7 @@ fn expand_type(
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => {
@@ -129,9 +130,14 @@ fn expand_type(
                     .iter()
                     .map(|argument| expand(argument, environment, span, stack))
                     .collect::<Result<Vec<_>, _>>()?;
+                let trait_arguments = trait_arguments
+                    .iter()
+                    .map(|argument| expand(argument, environment, span, stack))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let projection = Type::Associated {
                     base: Box::new(base.clone()),
                     trait_name: trait_name.clone(),
+                    trait_arguments: trait_arguments.clone(),
                     name: name.clone(),
                     arguments: arguments.clone(),
                 };
@@ -159,6 +165,7 @@ fn expand_type(
                     let projection = Type::Associated {
                         base: Box::new(base.clone()),
                         trait_name: lookup_trait.map(str::to_owned),
+                        trait_arguments: trait_arguments.clone(),
                         name: name.clone(),
                         arguments: arguments.clone(),
                     };
@@ -181,6 +188,7 @@ fn expand_type(
                     return Ok(Type::Associated {
                         base: Box::new(base),
                         trait_name: trait_name.clone(),
+                        trait_arguments: trait_arguments.clone(),
                         name: name.clone(),
                         arguments,
                     });
@@ -242,6 +250,7 @@ fn expand_type(
                     return Ok(Type::Associated {
                         base: Box::new(base),
                         trait_name: trait_name.clone(),
+                        trait_arguments: trait_arguments.clone(),
                         name: name.clone(),
                         arguments,
                     });
@@ -309,6 +318,7 @@ fn expand_type(
                             &Type::Associated {
                                 base: Box::new(Type::named(*base)),
                                 trait_name: None,
+                                trait_arguments: Vec::new(),
                                 name: (*associated).into(),
                                 arguments,
                             },

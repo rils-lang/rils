@@ -80,6 +80,7 @@ pub fn builtin_runtime_struct_declarations() -> &'static [BuiltinStructDeclarati
                         is_const: false,
                         name: (*name).into(),
                         bounds: Vec::new(),
+                        default: None,
                         span: Span::default(),
                     })
                     .collect(),

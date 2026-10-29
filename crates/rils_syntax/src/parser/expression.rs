@@ -409,9 +409,6 @@ impl Parser<'_> {
                 else {
                     return Err(self.error_here("expected trait name after `as`"));
                 };
-                if !arguments.is_empty() {
-                    return Err(self.error_here("generic traits are not supported yet"));
-                }
                 let greater = self.expect(&TokenKind::Greater, "expected `>` after trait name")?;
                 self.expect(&TokenKind::ColonColon, "expected `::` after qualified path")?;
                 let (member, member_span) =
@@ -419,6 +416,7 @@ impl Parser<'_> {
                 Expr::QualifiedPath {
                     target,
                     trait_name,
+                    trait_arguments: arguments,
                     member,
                     span: token.span.merge(greater.span).merge(member_span),
                 }

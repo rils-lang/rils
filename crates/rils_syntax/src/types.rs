@@ -196,6 +196,8 @@ pub enum Type {
     Associated {
         base: Box<Type>,
         trait_name: Option<String>,
+        /// Type arguments of the qualifying trait, distinct from associated item arguments.
+        trait_arguments: Vec<Type>,
         name: String,
         arguments: Vec<Type>,
     },
@@ -290,8 +292,15 @@ impl Type {
             }
             Self::Named { arguments, .. } => arguments.iter().any(Self::contains_reference),
             Self::Associated {
-                base, arguments, ..
-            } => base.contains_reference() || arguments.iter().any(Self::contains_reference),
+                base,
+                trait_arguments,
+                arguments,
+                ..
+            } => {
+                base.contains_reference()
+                    || trait_arguments.iter().any(Self::contains_reference)
+                    || arguments.iter().any(Self::contains_reference)
+            }
             _ => false,
         }
     }
@@ -335,6 +344,11 @@ impl Type {
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
+            Self::Named { name, arguments }
+                if arguments.is_empty() && substitutions.contains_key(name) =>
+            {
+                substitutions[name].clone()
+            }
             Self::Option(inner) => Self::Option(Box::new(inner.substitute(substitutions))),
             Self::Result(ok, error) => Self::Result(
                 Box::new(ok.substitute(substitutions)),
@@ -394,11 +408,16 @@ impl Type {
             Self::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => Self::Associated {
                 base: Box::new(base.substitute(substitutions)),
                 trait_name: trait_name.clone(),
+                trait_arguments: trait_arguments
+                    .iter()
+                    .map(|argument| argument.substitute(substitutions))
+                    .collect(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()
@@ -603,11 +622,23 @@ impl fmt::Display for Type {
             Self::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => {
                 if let Some(trait_name) = trait_name {
-                    write!(f, "<{base} as {trait_name}>::{name}")?;
+                    write!(f, "<{base} as {trait_name}")?;
+                    if !trait_arguments.is_empty() {
+                        write!(f, "<")?;
+                        for (index, argument) in trait_arguments.iter().enumerate() {
+                            if index > 0 {
+                                write!(f, ", ")?;
+                            }
+                            write!(f, "{argument}")?;
+                        }
+                        write!(f, ">")?;
+                    }
+                    write!(f, ">::{name}")?;
                 } else {
                     write!(f, "{base}::{name}")?;
                 }

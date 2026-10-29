@@ -275,7 +275,9 @@ impl<'a> FunctionLowerer<'a> {
                 let borrowed = !numeric
                     && matches!(
                         operator,
-                        BinaryOp::Less
+                        BinaryOp::Equal
+                            | BinaryOp::NotEqual
+                            | BinaryOp::Less
                             | BinaryOp::LessEqual
                             | BinaryOp::Greater
                             | BinaryOp::GreaterEqual

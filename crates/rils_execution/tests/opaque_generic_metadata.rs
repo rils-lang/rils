@@ -25,6 +25,7 @@ fn parameter() -> GenericParameter {
         is_const: false,
         name: "T".into(),
         bounds: vec![],
+        default: None,
         span: Default::default(),
     }
 }

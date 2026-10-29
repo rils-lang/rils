@@ -2,7 +2,7 @@
 
 [← 返回语言手册目录](README.md)
 
-标准库比较契约包括 `PartialOrd::partial_cmp`、`Ord::cmp` 和 `Ordering`。用户类型可以实现这些 trait，基础类型支持显式比较调用；有序集合与堆检查方法要求的 `Ord` 并调用对应实现，复制操作还检查 `Clone`。顺序比较运算符调用 `PartialOrd`，泛型函数需要声明相应约束。
+标准库比较契约包括 `PartialEq<Rhs = Self>`、`PartialOrd`、`Ord` 和 `Ordering`，算术契约包括 `Add<Rhs = Self>`。`Add` 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；有序集合与堆检查方法要求的 `Ord` 并调用对应实现，复制操作还检查 `Clone`。顺序比较和泛型加法需要声明相应约束。相等比较的既有结构回退与原生运算桥接仍在迁移中。
 
 ## Impl
 

@@ -342,7 +342,7 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
         .iter()
         .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
     {
-        let source_methods = declaration
+        let source_trait = declaration
             .source
             .map(|source| {
                 let tokens = rils_frontend::lexer::lex(source)
@@ -355,11 +355,16 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
                     .statements
                     .into_iter()
                     .find_map(|statement| match statement {
-                        crate::ast::Stmt::Trait { methods, .. } => Some(methods),
+                        crate::ast::Stmt::Trait {
+                            methods,
+                            generic_parameters,
+                            ..
+                        } => Some((methods, generic_parameters)),
                         _ => None,
                     })
             })
             .unwrap_or_default();
+        let (source_methods, source_generics) = source_trait;
         let associated_types = declaration
             .members
             .iter()
@@ -438,6 +443,7 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
                             is_const: false,
                             name: (*name).into(),
                             bounds: Vec::new(),
+                            default: None,
                             span,
                         })
                         .collect(),
@@ -453,16 +459,7 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
             .collect();
         let definition = TraitType {
             name: declaration.path.into(),
-            generic_parameters: declaration
-                .type_parameters
-                .iter()
-                .map(|name| GenericParameter {
-                    is_const: false,
-                    name: (*name).into(),
-                    bounds: Vec::new(),
-                    span: Span::default(),
-                })
-                .collect(),
+            generic_parameters: source_generics,
             bounds: declaration
                 .supertraits
                 .iter()

@@ -90,6 +90,7 @@ fn failed_conditions_do_not_resolve_associated_types() {
                 arguments: vec![item.clone()],
             }),
             trait_name: Some("Source".into()),
+            trait_arguments: vec![],
             name: "Item".into(),
             arguments: vec![],
         };

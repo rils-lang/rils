@@ -530,6 +530,7 @@ impl DeclarationTypeResolver {
                             &Type::Associated {
                                 base: Box::new(base),
                                 trait_name: None,
+                                trait_arguments: Vec::new(),
                                 name: member.to_owned(),
                                 arguments,
                             },
@@ -593,11 +594,13 @@ impl DeclarationTypeResolver {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => {
                 let base = self.expand(base, module, visiting);
                 let arguments = children(arguments, visiting);
+                let trait_arguments = children(trait_arguments, visiting);
                 let trait_name = trait_name.as_ref().map(|name| {
                     self.path(name, module, &mut HashSet::new())
                         .unwrap_or_else(|| name.clone())
@@ -605,13 +608,21 @@ impl DeclarationTypeResolver {
                 let projection = Type::Associated {
                     base: Box::new(base.clone()),
                     trait_name: trait_name.clone(),
+                    trait_arguments: trait_arguments.clone(),
                     name: name.clone(),
                     arguments: arguments.clone(),
                 };
                 let key = format!("projection:{projection}");
                 if visiting.insert(key.clone()) {
+                    let owner = trait_name.as_ref().map(|name| {
+                        let required = Type::Named {
+                            name: name.clone(),
+                            arguments: trait_arguments.clone(),
+                        };
+                        self.trait_instance(&base, &required).unwrap_or(required)
+                    });
                     let resolved =
-                        self.projection(&base, trait_name.as_deref(), name, &arguments, visiting);
+                        self.projection(&base, owner.as_ref(), name, &arguments, visiting);
                     if let Some(resolved) = resolved {
                         let result = self.expand(&resolved, &[], visiting);
                         visiting.remove(&key);

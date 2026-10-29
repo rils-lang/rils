@@ -29,9 +29,28 @@ pub(super) fn entries(
 ) -> Vec<proc_macro2::TokenStream> {
     let direct = traits.iter().map(|path| {
         let trait_name = path.segments[0].ident.to_string();
+        let mut arguments = Vec::new();
+        let mut associated = Vec::new();
+        if let syn::PathArguments::AngleBracketed(values) = &path.segments[0].arguments {
+            for value in &values.args {
+                match value {
+                    syn::GenericArgument::Type(ty) => arguments
+                        .push(crate::type_patterns::tokens(ty).expect("validated trait argument")),
+                    syn::GenericArgument::AssocType(item) => {
+                        let name = item.ident.to_string();
+                        let ty = crate::type_patterns::tokens(&item.ty)
+                            .expect("validated associated type");
+                        associated.push(quote!((#name, #ty)));
+                    }
+                    _ => unreachable!("validated trait marker"),
+                }
+            }
+        }
         quote!(crate::BuiltinTraitImpl {
             type_name: #type_name,
             trait_name: #trait_name,
+            trait_arguments: &[#(#arguments),*],
+            associated_types: &[#(#associated),*],
             requirements: &[],
         })
     });
@@ -44,6 +63,8 @@ pub(super) fn entries(
         quote!(crate::BuiltinTraitImpl {
             type_name: #type_name,
             trait_name: #trait_name,
+            trait_arguments: &[],
+            associated_types: &[],
             requirements: &[#(#requirements),*],
         })
     });
@@ -229,13 +250,40 @@ pub(super) fn parse(attributes: &[Attribute]) -> syn::Result<Vec<Path>> {
             return Err(Error::new_spanned(attribute, "expected a native trait"));
         }
         for path in paths {
-            if !path
-                .get_ident()
-                .is_some_and(|name| supported_trait(&name.to_string()))
-            {
+            if path.segments.len() != 1 || !supported_trait(&path.segments[0].ident.to_string()) {
                 return Err(Error::new_spanned(
                     &path,
                     "unsupported native trait binding",
+                ));
+            }
+            if let syn::PathArguments::AngleBracketed(values) = &path.segments[0].arguments {
+                let supported_add = path.segments[0].ident == "Add"
+                    && values.args.len() == 1
+                    && matches!(values.args.first(), Some(syn::GenericArgument::AssocType(item))
+                        if item.ident == "Output" && matches!(&item.ty, Type::Path(ty) if ty.path.is_ident("Self")));
+                if !supported_add {
+                    return Err(Error::new_spanned(
+                        &path,
+                        "native generic trait markers currently support only Add<Output = Self>",
+                    ));
+                }
+                for value in &values.args {
+                    let ty = match value {
+                        syn::GenericArgument::Type(ty) => ty,
+                        syn::GenericArgument::AssocType(item) => &item.ty,
+                        _ => {
+                            return Err(Error::new_spanned(
+                                value,
+                                "expected a type argument or associated type",
+                            ));
+                        }
+                    };
+                    crate::type_patterns::tokens(ty)?;
+                }
+            } else if path.segments[0].ident == "Add" {
+                return Err(Error::new_spanned(
+                    &path,
+                    "native Add requires an explicit Output = Self",
                 ));
             }
             if !names.insert(path.segments[0].ident.to_string()) {
@@ -262,6 +310,7 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
             "Eq" => quote!(::core::cmp::Eq),
             "PartialOrd" => quote!(::core::cmp::PartialOrd),
             "Ord" => quote!(::core::cmp::Ord),
+            "Add" => quote!(::core::ops::Add<Output = T>),
             "Hash" => quote!(::core::hash::Hash),
             _ => unreachable!("validated native trait"),
         };
@@ -273,7 +322,7 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
 fn supported_trait(name: &str) -> bool {
     matches!(
         name,
-        "Clone" | "Copy" | "Default" | "Eq" | "PartialOrd" | "Ord" | "Hash"
+        "Clone" | "Copy" | "Default" | "Eq" | "PartialOrd" | "Ord" | "Hash" | "Add"
     )
 }
 
@@ -289,6 +338,7 @@ mod tests {
             syn::parse_quote!(#[rils_impl(Copy)]),
             syn::parse_quote!(#[rils_impl(Debug)]),
             syn::parse_quote!(#[rils_impl(Clone, Clone)]),
+            syn::parse_quote!(#[rils_impl(Add<i32, Output = bool>)]),
         ] {
             assert!(parse(&[attr]).is_err());
         }

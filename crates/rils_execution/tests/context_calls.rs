@@ -72,7 +72,7 @@ fn context_callbacks_reenter_without_a_rust_borrow_and_preserve_errors() {
         &[receiver.clone(), record],
         &mut |value, trait_name, method, arguments| {
             assert!(value.as_reference().is_some());
-            assert_eq!((trait_name, method), ("Debug", "fmt"));
+            assert_eq!((trait_name, method), (&Type::named("Debug"), "fmt"));
             assert_eq!(arguments.len(), 1);
             call_native_symbol(
                 symbol("write_str"),

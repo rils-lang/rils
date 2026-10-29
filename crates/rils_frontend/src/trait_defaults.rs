@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, sync::OnceLock};
 mod project;
+mod substitution;
 pub(crate) use project::expand_project;
 
 use crate::{
@@ -29,6 +30,7 @@ pub fn append_bytecode_iterator_defaults(
     let item = Type::Associated {
         base: Box::new(target.clone()),
         trait_name: Some("Iterator".into()),
+        trait_arguments: Vec::new(),
         name: "Item".into(),
         arguments: Vec::new(),
     };
@@ -51,6 +53,7 @@ pub fn append_bytecode_iterator_defaults(
             // Keep its member contract on the receiver type; Rust-only backend
             // bounds (such as RangeStep) are not language generic constraints.
             bounds: Vec::new(),
+            default: None,
             span: method.span,
         }];
         generics.extend(method.generic_parameters);
@@ -173,6 +176,7 @@ fn expand_statements(
         match statement {
             Stmt::Impl {
                 trait_name: Some(trait_name),
+                trait_arguments,
                 target,
                 associated_types,
                 methods,
@@ -208,6 +212,25 @@ fn expand_statements(
                         {
                             let mut body = body.clone();
                             let target = resolver.resolve(target, module);
+                            let required = Type::Named {
+                                name: name.to_owned(),
+                                arguments: trait_arguments
+                                    .iter()
+                                    .map(|ty| resolver.resolve(ty, module))
+                                    .collect(),
+                            };
+                            let instance = resolver
+                                .trait_instance(&target, &required)
+                                .unwrap_or(required);
+                            let mut bindings = match (&instance, resolver.trait_parameters(name)) {
+                                (Type::Named { arguments, .. }, Some(parameters)) => parameters
+                                    .into_iter()
+                                    .map(|p| p.name)
+                                    .zip(arguments.iter().cloned())
+                                    .collect(),
+                                _ => HashMap::new(),
+                            };
+                            bindings.insert("Self".into(), target.clone());
                             let definition_module =
                                 local_trait_spans.contains_key(name).then(|| {
                                     name.rsplit_once("::").map_or_else(Vec::new, |(module, _)| {
@@ -231,8 +254,10 @@ fn expand_statements(
                                     |module| resolver.resolve(&ty, module),
                                 );
                                 resolve_associated_type(ty, &target, trait_name, &associated_types)
+                                    .substitute(&bindings)
                             };
                             resolve_block_types(&mut body, &target, trait_name, &associated_types);
+                            substitution::block(&mut body, &bindings);
                             methods.push(ImplMethod {
                                 definition_module: definition_module.clone(),
                                 attributes: Vec::new(),
@@ -406,6 +431,7 @@ pub(crate) fn resolve_associated_type(
         Type::Associated {
             base,
             trait_name: projection_trait,
+            trait_arguments,
             name,
             arguments,
         } if matches!(base.as_ref(), Type::Named { name, arguments } if name == "Self" && arguments.is_empty())
@@ -421,6 +447,7 @@ pub(crate) fn resolve_associated_type(
                 .unwrap_or(Type::Associated {
                     base: Box::new(target.clone()),
                     trait_name: projection_trait,
+                    trait_arguments,
                     name,
                     arguments,
                 })
@@ -509,6 +536,7 @@ pub(crate) fn resolve_associated_type(
         Type::Associated {
             base,
             trait_name: projection_trait,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
@@ -519,6 +547,12 @@ pub(crate) fn resolve_associated_type(
                 associated_types,
             )),
             trait_name: projection_trait,
+            trait_arguments: trait_arguments
+                .into_iter()
+                .map(|argument| {
+                    resolve_associated_type(argument, target, trait_name, associated_types)
+                })
+                .collect(),
             name,
             arguments: arguments
                 .into_iter()

@@ -503,6 +503,13 @@ fn expand_with_layouts(
                     value
                         .attrs
                         .retain(|attr| !attr.path().is_ident("rils_trait"));
+                    for item in &mut value.items {
+                        if let syn::TraitItem::Fn(method) = item {
+                            method
+                                .attrs
+                                .retain(|attr| !attr.path().is_ident("rils_context"));
+                        }
+                    }
                     continue;
                 }
                 let (name, rust) = trait_aliases

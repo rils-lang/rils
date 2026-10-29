@@ -316,11 +316,11 @@ impl Input {
                 let FnArg::Typed(argument) = argument else {
                     return Err(Error::new_spanned(argument, "unexpected receiver"));
                 };
-                type_patterns::tokens(&argument.ty)
+                type_patterns::with_generics(&argument.ty, &self.item.generics)
             }).collect::<syn::Result<Vec<_>>>()?;
             let result = match &method.sig.output {
                 ReturnType::Default => quote!(crate::TypePattern::Unit),
-                ReturnType::Type(_, ty) => type_patterns::tokens(ty)?,
+                ReturnType::Type(_, ty) => type_patterns::with_generics(ty, &self.item.generics)?,
             };
             let kind = if has_receiver { quote!(crate::BuiltinMemberKind::Method) } else { quote!(crate::BuiltinMemberKind::AssociatedFunction) };
             let receiver = match method.sig.receiver() {
@@ -331,7 +331,7 @@ impl Input {
             };
             let required = method.default.is_none();
             let native_bridge = method.attrs.iter().any(|attribute| attribute.path().is_ident("rils_context"));
-            let native_symbol = if required && has_receiver {
+            let native_symbol = if (required || native_bridge) && has_receiver {
                 let symbol = format!("{trait_name}::{name}");
                 quote!(Some(#symbol))
             } else {
@@ -432,10 +432,10 @@ pub(crate) fn registry_tokens(
                 ));
             }
         };
-        if method.default.is_some() || method.sig.receiver().is_none() {
+        if method.sig.receiver().is_none() {
             return Err(Error::new_spanned(
                 method,
-                "trait context handlers require a required receiver method",
+                "trait context handlers require a receiver method",
             ));
         }
         let symbol = format!("{trait_name}::{}", method.sig.ident);

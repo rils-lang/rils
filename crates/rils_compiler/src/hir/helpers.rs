@@ -7,7 +7,7 @@ impl<'a> FunctionLowerer<'a> {
     ) -> Result<HirExpression, CompileError> {
         fn is_place(expression: &Expr) -> bool {
             match expression {
-                Expr::Variable { .. } => true,
+                Expr::Variable { name, .. } => name != "None",
                 Expr::Member { object, .. } | Expr::Index { object, .. } => is_place(object),
                 _ => false,
             }

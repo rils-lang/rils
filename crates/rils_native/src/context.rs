@@ -29,6 +29,9 @@ pub trait NativeCallContext {
     type Value;
     type Error: From<String>;
 
+    /// Compare borrowed native values through the execution-independent storage service.
+    fn equal(&self, left: &Self::Value, right: &Self::Value) -> Result<bool, Self::Error>;
+
     fn read<R>(
         &self,
         value: &Self::Value,
@@ -86,7 +89,7 @@ pub trait NativeCallContext {
     fn invoke_trait(
         &mut self,
         receiver: &Self::Value,
-        trait_name: &str,
+        trait_type: &Type,
         method: &str,
         arguments: Vec<Self::Value>,
     ) -> Result<Option<Self::Value>, Self::Error>;

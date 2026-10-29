@@ -13,6 +13,7 @@ pub(super) struct CallableDefinitions {
 pub(super) struct MethodDefinition {
     pub(super) owner: String,
     pub(super) trait_name: Option<String>,
+    pub(super) trait_arguments: Vec<Type>,
     pub(super) name: String,
     pub(super) definition: DefId,
 }
@@ -82,6 +83,7 @@ impl CallableDefinitions {
             Expr::QualifiedPath {
                 target,
                 trait_name,
+                trait_arguments,
                 member,
                 ..
             } => {
@@ -94,17 +96,28 @@ impl CallableDefinitions {
                 else {
                     return None;
                 };
-                let Type::Named {
-                    name: trait_name, ..
-                } = self
+                let required = self.declarations.resolve(
+                    &Type::Named {
+                        name: trait_name.clone(),
+                        arguments: trait_arguments.clone(),
+                    },
+                    namespace,
+                );
+                let required = self
                     .declarations
-                    .resolve(&Type::named(trait_name), namespace)
+                    .trait_instance(&target, &required)
+                    .unwrap_or(required);
+                let Type::Named {
+                    name: trait_name,
+                    arguments: trait_arguments,
+                } = required
                 else {
                     return None;
                 };
                 unique_method(self.methods.iter().filter(|method| {
                     method.owner == owner
                         && method.trait_name.as_deref() == Some(trait_name.as_str())
+                        && method.trait_arguments == trait_arguments
                         && method.name == *member
                 }))
             }

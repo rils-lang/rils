@@ -49,3 +49,17 @@ fn ordering_operators_require_partial_ord_for_concrete_and_generic_types() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn addition_requires_the_declared_generic_trait_bound() {
+    let source = include_str!("fixtures/add_operator_requirements.rils");
+    let program = parse(lex(source).unwrap()).unwrap();
+    let analysis = analyze_program(&program);
+    let messages: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("required trait `Add"), "{messages:?}");
+}

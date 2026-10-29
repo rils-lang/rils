@@ -239,7 +239,18 @@ impl SyntaxIdentityMaps {
 
     fn visit_expression(&mut self, expression: &Expr, fallback_source: SourceId) {
         match expression {
-            Expr::QualifiedPath { target, span, .. } | Expr::Cast { target, span, .. } => {
+            Expr::QualifiedPath {
+                target,
+                trait_arguments,
+                span,
+                ..
+            } => {
+                self.visit_type(target, *span, fallback_source);
+                for argument in trait_arguments {
+                    self.visit_type(argument, *span, fallback_source);
+                }
+            }
+            Expr::Cast { target, span, .. } => {
                 self.visit_type(target, *span, fallback_source);
                 if let Expr::Cast { operand, .. } = expression {
                     self.visit_expression(operand, fallback_source);
@@ -375,10 +386,13 @@ impl SyntaxIdentityMaps {
                 }
             }
             Type::Associated {
-                base, arguments, ..
+                base,
+                trait_arguments,
+                arguments,
+                ..
             } => {
                 self.visit_type(base, span, fallback_source);
-                for argument in arguments {
+                for argument in trait_arguments.iter().chain(arguments) {
                     self.visit_type(argument, span, fallback_source);
                 }
             }

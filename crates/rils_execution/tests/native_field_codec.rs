@@ -259,6 +259,7 @@ fn generic_enum_record_payload_keeps_nested_struct_inline() {
             name: "T".into(),
             is_const: false,
             bounds: vec![],
+            default: None,
             span: Span::default(),
         }],
         variants: vec![
@@ -330,6 +331,7 @@ fn generic_struct_fields_use_concrete_native_layouts() {
             name: "T".into(),
             is_const: false,
             bounds: vec![],
+            default: None,
             span: Span::default(),
         }],
         fields: vec![NamedField {

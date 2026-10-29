@@ -7,8 +7,15 @@ pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {
-    #[rils_impl(Clone, Copy, PartialOrd)]
+    #[rils_impl(Clone, Copy, PartialOrd, Add<Output = Self>)]
     primitive_float_family!(f32, f64);
+
+    impl<TNum: ::core::ops::Add<Output = TNum>> ::core::ops::Add for Number<TNum> {
+        type Output = Self;
+        fn add(self, rhs: Self) -> Self {
+            Self(self.0 + rhs.0)
+        }
+    }
 
     #[rils_impl]
     impl<TNum: Default> Default for Number<TNum> {

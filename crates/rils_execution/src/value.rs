@@ -260,7 +260,7 @@ pub struct BuiltinBoundMethod {
 #[derive(Clone)]
 pub struct TraitMethodSelector {
     pub target: Option<Type>,
-    pub trait_name: String,
+    pub trait_name: Type,
     pub method_name: String,
     pub environment: EnvironmentRef,
 }

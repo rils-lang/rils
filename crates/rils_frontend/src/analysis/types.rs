@@ -7,15 +7,20 @@ impl Analyzer {
                 .unwrap_or_else(|| self.module_path.clone());
             if !reference.is_qualifier
                 && reference.definition_span.is_none()
-                && let Some(expected) = self
+                && let Some((minimum, expected)) = self
                     .declaration_types
-                    .type_parameter_count(&reference.path.join("::"), &module)
-                && expected != reference.arguments.len()
+                    .type_parameter_range(&reference.path.join("::"), &module)
+                && !(minimum..=expected).contains(&reference.arguments.len())
             {
                 let diagnostic = AnalysisDiagnostic::error(
                     format!(
-                        "`{}` expects {expected} type arguments, found {}",
+                        "`{}` expects {} type arguments, found {}",
                         reference.path.join("::"),
+                        if minimum == expected {
+                            expected.to_string()
+                        } else {
+                            format!("{minimum}..={expected}")
+                        },
                         reference.arguments.len()
                     ),
                     reference.span,

@@ -54,6 +54,31 @@ impl Interpreter {
                         })
                     })
                     .transpose()?;
+                let normalized_arguments = trait_definition
+                    .as_ref()
+                    .and_then(|definition| {
+                        let required = Type::Named {
+                            name: definition.name.clone(),
+                            arguments: trait_arguments.clone(),
+                        };
+                        match environment
+                            .borrow()
+                            .declaration_types()
+                            .trait_instance(target, &required)
+                        {
+                            Some(Type::Named { arguments, .. }) => Some(arguments),
+                            _ => None,
+                        }
+                    })
+                    .unwrap_or_else(|| trait_arguments.clone());
+                let trait_arguments = &normalized_arguments;
+                let trait_instance = trait_definition.as_ref().map(|definition| {
+                    Type::Named {
+                        name: definition.name.clone(),
+                        arguments: trait_arguments.clone(),
+                    }
+                    .to_string()
+                });
                 if let Some(definition) = &trait_definition {
                     if rils_stdlib::stdlib::ops::callable_trait_kind(&definition.name).is_some() {
                         return Err(RuntimeError::new(
@@ -159,6 +184,7 @@ impl Interpreter {
                                         .then(|| Type::Associated {
                                             base: Box::new(iterator.clone()),
                                             trait_name: Some("Iterator".into()),
+                                            trait_arguments: Vec::new(),
                                             name: "Item".into(),
                                             arguments: Vec::new(),
                                         })
@@ -287,7 +313,11 @@ impl Interpreter {
                     let pending = self
                         .pending_value_traits
                         .remove(&(target_type_name.clone(), definition.name.clone()));
-                    if implemented.borrow().contains(&definition.name) && !pending {
+                    if implemented
+                        .borrow()
+                        .contains(trait_instance.as_ref().expect("trait instance"))
+                        && !pending
+                    {
                         return Err(RuntimeError::new(
                             format!(
                                 "trait `{}` is already implemented for `{target_name}`",
@@ -440,7 +470,7 @@ impl Interpreter {
                     if let Some(trait_definition) = &trait_definition {
                         let mut all_trait_methods = trait_methods.borrow_mut();
                         let trait_table = all_trait_methods
-                            .entry(trait_definition.name.clone())
+                            .entry(trait_instance.clone().expect("trait instance"))
                             .or_default();
                         if trait_table.contains_key(&method.name) {
                             return Err(RuntimeError::new(
@@ -464,26 +494,26 @@ impl Interpreter {
                             .insert(method.name.clone(), function);
                     }
                 }
-                if let Some(definition) = trait_definition {
+                if trait_definition.is_some() {
                     match &target_value {
                         crate::value::Declaration::StructType(target_definition) => {
-                            target_definition
-                                .associated_types
-                                .borrow_mut()
-                                .insert(definition.name.clone(), associated_type_values.clone());
+                            target_definition.associated_types.borrow_mut().insert(
+                                trait_instance.clone().expect("trait instance"),
+                                associated_type_values.clone(),
+                            );
                         }
                         crate::value::Declaration::EnumType(target_definition) => {
-                            target_definition
-                                .associated_types
-                                .borrow_mut()
-                                .insert(definition.name.clone(), associated_type_values.clone());
+                            target_definition.associated_types.borrow_mut().insert(
+                                trait_instance.clone().expect("trait instance"),
+                                associated_type_values.clone(),
+                            );
                         }
                         _ => {}
                     }
                     implemented_traits(&target_value)
                         .expect("validated nominal impl target")
                         .borrow_mut()
-                        .insert(definition.name.clone());
+                        .insert(trait_instance.expect("trait instance"));
                 }
                 Ok(Flow::Value(Value::from(
                     rils_execution::value::native_unit(),

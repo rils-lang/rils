@@ -2507,7 +2507,7 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
     assert_eq!(
         integer(
             r#"
-                fn add_twice<T: Copy>(value: T) -> i32 {
+                fn add_twice<T: Copy + Add>(value: T) -> T::Output {
                     value + value
                 }
 
@@ -2942,11 +2942,17 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
 }
 
 #[test]
-fn assert_macro_reports_non_copy_string_index_moves_without_overflowing() {
+fn equality_borrows_string_index_but_explicit_move_is_rejected() {
+    let borrowed = r#"
+        let values = ["first", "second"];
+        assert!(values[0usize] == "first");
+    "#;
+    eval_value(borrowed).unwrap();
+    compile(borrowed).unwrap().execute_value().unwrap();
     let error = match compile(
         r#"
             let values = ["first", "second"];
-            assert!(values[0usize] == "first");
+            let value = values[0usize];
         "#,
     ) {
         Ok(_) => panic!("moving a string through indexing should be rejected"),

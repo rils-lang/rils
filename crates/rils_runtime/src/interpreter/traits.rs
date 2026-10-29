@@ -272,11 +272,16 @@ pub(super) fn substitute_self(value: &Type, target: &Type) -> Type {
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(substitute_self(base, target)),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|argument| substitute_self(argument, target))
+                .collect(),
             name: name.clone(),
             arguments: arguments
                 .iter()
@@ -308,6 +313,7 @@ pub(super) fn substitute_associated(
             trait_name: _,
             name,
             arguments,
+            ..
         } if matches!(base.as_ref(), Type::Named { name, arguments } if name == "Self" && arguments.is_empty()) =>
         {
             let Some(alias) = associated_types.get(name) else {
@@ -364,11 +370,16 @@ pub(super) fn substitute_associated(
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(substitute_associated(base, target, associated_types)),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|argument| substitute_associated(argument, target, associated_types))
+                .collect(),
             name: name.clone(),
             arguments: arguments
                 .iter()

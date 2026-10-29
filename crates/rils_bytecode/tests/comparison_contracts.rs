@@ -153,3 +153,93 @@ fn ordering_operator_propagates_user_comparison_failure() {
         assert!(error.contains("zero"), "{error}");
     }
 }
+
+#[test]
+fn ordering_operators_honor_overridden_trait_methods() {
+    let source = include_str!("fixtures/comparison_contracts/partial_ord_overrides.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn add_uses_trait_arguments_and_associated_output() {
+    let source = include_str!("fixtures/comparison_contracts/add_operator.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn equality_operators_honor_trait_overrides_without_moving_values() {
+    let source = include_str!("fixtures/comparison_contracts/partial_eq_overrides.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn equality_supports_distinct_rhs_and_default_ne() {
+    let source = include_str!("fixtures/comparison_contracts/partial_eq_generic.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn add_dispatches_generic_implementations() {
+    let source = include_str!("fixtures/comparison_contracts/add_generic_impl.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn equality_dispatches_generic_implementations() {
+    let source = include_str!("fixtures/comparison_contracts/partial_eq_generic_impl.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}

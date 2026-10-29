@@ -22,7 +22,8 @@ impl Interpreter {
             raw = inner;
         }
         let candidates = environment.borrow().generic_member_candidates(raw, member);
-        let [(Type::Named { name: owner, .. }, signature)] = candidates.as_slice() else {
+        let [(required @ Type::Named { name: owner, .. }, signature)] = candidates.as_slice()
+        else {
             return Ok(None);
         };
         if !environment
@@ -50,17 +51,26 @@ impl Interpreter {
         };
         let definition = rils_execution::value::native_instance::value_definition(&receiver)
             .map_err(|message| RuntimeError::new(message, span))?;
+        let key = rils_execution::runtime_type::receiver_type(&receiver)
+            .and_then(|target| {
+                environment
+                    .borrow()
+                    .declaration_types()
+                    .trait_implementation_template(&target, required)
+            })
+            .unwrap_or_else(|| required.clone())
+            .to_string();
         let function = match definition {
             Some(crate::value::Declaration::StructType(definition)) => definition
                 .trait_methods
                 .borrow()
-                .get(owner)
+                .get(&key)
                 .and_then(|methods| methods.get(member))
                 .cloned(),
             Some(crate::value::Declaration::EnumType(definition)) => definition
                 .trait_methods
                 .borrow()
-                .get(owner)
+                .get(&key)
                 .and_then(|methods| methods.get(member))
                 .cloned(),
             _ => None,

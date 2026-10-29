@@ -49,6 +49,7 @@ pub(super) fn collect_trait_callables(
             Stmt::Impl {
                 target,
                 trait_name: Some(trait_name),
+                trait_arguments,
                 methods,
                 ..
             } => {
@@ -63,13 +64,24 @@ pub(super) fn collect_trait_callables(
                 };
                 let trait_name = rils_frontend::standard_library::builtin_trait_name(&trait_name)
                     .unwrap_or(&trait_name);
+                let required = Type::Named {
+                    name: trait_name.to_owned(),
+                    arguments: trait_arguments
+                        .iter()
+                        .map(|argument| resolver.resolve(argument, module))
+                        .collect(),
+                };
+                let trait_name = resolver
+                    .trait_instance(&Type::named(&target), &required)
+                    .unwrap_or(required)
+                    .to_string();
                 for method in methods {
                     if let Some(callable) = definitions
                         .resolution(method.name_span)
                         .and_then(|definition| callables.get(&definition))
                     {
                         result.insert(
-                            (target.clone(), trait_name.to_owned(), method.name.clone()),
+                            (target.clone(), trait_name.clone(), method.name.clone()),
                             *callable,
                         );
                     }
@@ -476,12 +488,14 @@ pub(super) fn collect_method_symbols(
     prefix: &mut Vec<String>,
     next_function_id: &mut FunctionId,
     methods: &mut HashMap<String, MethodInfo>,
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
 ) {
     for statement in statements {
         match statement {
             Stmt::Impl {
                 target,
                 trait_name,
+                trait_arguments,
                 methods: definitions,
                 span,
                 ..
@@ -489,9 +503,15 @@ pub(super) fn collect_method_symbols(
                 let Some(target_name) = qualified_type_name(prefix, target) else {
                     continue;
                 };
-                let trait_name = trait_name
-                    .as_deref()
-                    .map(|name| qualify_symbol(prefix, name));
+                let trait_name = trait_name.as_deref().map(|name| {
+                    normalized_trait_name(
+                        resolver,
+                        target,
+                        prefix,
+                        &qualify_symbol(prefix, name),
+                        trait_arguments,
+                    )
+                });
                 for method in definitions {
                     let info = MethodInfo {
                         function: *next_function_id,
@@ -511,7 +531,13 @@ pub(super) fn collect_method_symbols(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_method_symbols(module_statements, prefix, next_function_id, methods);
+                collect_method_symbols(
+                    module_statements,
+                    prefix,
+                    next_function_id,
+                    methods,
+                    resolver,
+                );
                 prefix.pop();
             }
             _ => {}
@@ -524,6 +550,7 @@ pub(super) fn collect_method_declarations<'a>(
     prefix: &mut Vec<String>,
     methods: &HashMap<String, MethodInfo>,
     declarations: &mut Vec<(FunctionId, FunctionDeclaration<'a>)>,
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
 ) {
     for statement in statements {
         match statement {
@@ -541,8 +568,11 @@ pub(super) fn collect_method_declarations<'a>(
                 let trait_name = trait_name
                     .as_deref()
                     .map(|name| qualify_symbol(prefix, name));
+                let trait_instance = trait_name.as_ref().map(|name| {
+                    normalized_trait_name(resolver, target, prefix, name, trait_arguments)
+                });
                 for method in definitions {
-                    let key = method_key(&target_name, trait_name.as_deref(), &method.name);
+                    let key = method_key(&target_name, trait_instance.as_deref(), &method.name);
                     let info = methods[&key];
                     declarations.push((
                         info.function,
@@ -585,7 +615,13 @@ pub(super) fn collect_method_declarations<'a>(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_method_declarations(module_statements, prefix, methods, declarations);
+                collect_method_declarations(
+                    module_statements,
+                    prefix,
+                    methods,
+                    declarations,
+                    resolver,
+                );
                 prefix.pop();
             }
             _ => {}
@@ -631,6 +667,27 @@ pub(super) fn method_key(target: &str, trait_name: Option<&str>, method: &str) -
         Some(trait_name) => format!("<{target} as {trait_name}>::{method}"),
         None => format!("{target}::{method}"),
     }
+}
+
+fn normalized_trait_name(
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
+    target: &Type,
+    module: &[String],
+    name: &str,
+    arguments: &[Type],
+) -> String {
+    let required = resolver.resolve(
+        &Type::Named {
+            name: name.to_owned(),
+            arguments: arguments.to_vec(),
+        },
+        module,
+    );
+    let target = resolver.resolve(target, module);
+    resolver
+        .trait_instance(&target, &required)
+        .unwrap_or(required)
+        .to_string()
 }
 
 pub(super) fn iterator_methods(

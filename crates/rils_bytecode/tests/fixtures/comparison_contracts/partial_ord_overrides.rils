@@ -1,0 +1,13 @@
+struct Key { value: i32 }
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(Ordering::Equal) }
+    fn lt(&self, other: &Self) -> bool { self.value < other.value }
+    fn le(&self, other: &Self) -> bool { self.value < other.value }
+    fn gt(&self, other: &Self) -> bool { self.value > other.value }
+    fn ge(&self, other: &Self) -> bool { self.value > other.value }
+}
+let a = Key { value: 1 };
+let b = Key { value: 2 };
+let one = 1i32;
+let two = 2i32;
+(a < b) && (a <= b) && (b > a) && (b >= a) && !(a <= a) && !(a >= a) && <Key as PartialOrd>::lt(&a, &b) && <i32 as PartialOrd>::lt(&one, &two)

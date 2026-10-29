@@ -516,7 +516,47 @@ impl<'a> Checker<'a> {
                 self.expression(right);
                 let left_type = self.ty(left);
                 let right_type = self.ty(right);
-                if !binary_compatible(*operator, &left_type, &right_type) {
+                let target = match &left_type {
+                    Type::Variable(name) => self
+                        .generic_bounds
+                        .get(name)
+                        .map(|bounds| Type::BoundVariable {
+                            name: name.clone(),
+                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
+                        })
+                        .unwrap_or_else(|| left_type.clone()),
+                    _ => self.declaration_types.resolve_canonical(&left_type),
+                };
+                let right_contract_type = match &target {
+                    Type::BoundVariable { name, .. } => {
+                        right_type.substitute(&HashMap::from([(name.clone(), target.clone())]))
+                    }
+                    _ => right_type.clone(),
+                };
+                let contract = rils_builtins::binary_operator_contract(*operator);
+                let overloaded = contract.is_some_and(|(trait_name, _)| {
+                    self.declaration_types.trait_obligation(
+                        &target,
+                        &Type::Named {
+                            name: trait_name.into(),
+                            arguments: vec![
+                                self.declaration_types
+                                    .resolve_canonical(&right_contract_type),
+                            ],
+                        },
+                    ) == crate::semantic::TraitObligation::Satisfied
+                });
+                if let Some((trait_name, _)) = contract
+                    && matches!(target, Type::Variable(_) | Type::BoundVariable { .. })
+                    && !overloaded
+                {
+                    let message = format!(
+                        "type `{target}` does not implement required trait `{trait_name}<{right_type}>` for operator"
+                    );
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(message.clone(), left.span()));
+                    self.diagnostic(message, left.span());
+                } else if !overloaded && !binary_compatible(*operator, &left_type, &right_type) {
                     self.diagnostic(
                         format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
                         right.span(),
@@ -824,6 +864,7 @@ impl<'a> Checker<'a> {
                 trait_name: Some(trait_name),
                 name,
                 arguments,
+                ..
             } if trait_name == "IntoIterator" && name == "Item" && arguments.is_empty() => {
                 let base = self.expand(base);
                 if let Type::Named { name, arguments } = &base {
@@ -856,6 +897,7 @@ impl<'a> Checker<'a> {
                 trait_name: Some(trait_name),
                 name,
                 arguments,
+                ..
             } if trait_name == "IntoIterator" && name == "IntoIter" && arguments.is_empty() => {
                 let base = self.expand(base);
                 if let Type::Named { name, .. } = &base

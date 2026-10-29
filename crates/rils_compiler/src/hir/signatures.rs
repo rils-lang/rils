@@ -91,11 +91,16 @@ impl FunctionLowerer<'_> {
             Type::Associated {
                 base,
                 trait_name,
+                trait_arguments,
                 name,
                 arguments,
             } => Type::Associated {
                 base: child(base),
                 trait_name: trait_name.clone(),
+                trait_arguments: trait_arguments
+                    .iter()
+                    .map(|ty| self.resolved_signature_type(ty))
+                    .collect(),
                 name: name.clone(),
                 arguments: children(arguments),
             },

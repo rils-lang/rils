@@ -63,7 +63,7 @@ fn compare_partial<C: NativeCallContext>(
     let argument = context.shared_reference(right)?;
     if let Some(result) = context.invoke_trait(
         &receiver,
-        "core::cmp::PartialOrd",
+        &Type::named("core::cmp::PartialOrd"),
         "partial_cmp",
         vec![argument],
     )? {
@@ -105,6 +105,56 @@ fn with_leaf<R>(
     }
 }
 
+/// Apply the declared equality operation, preserving user overrides of `ne`.
+pub fn test_partial_equal<C: NativeCallContext>(
+    context: &mut C,
+    left: &C::Value,
+    right: &C::Value,
+    negate: bool,
+) -> Result<bool, C::Error> {
+    let rhs = context.read(right, |value| match value {
+        NativeRead::View(view) => Ok(view.layout()?.rils_type().clone()),
+        NativeRead::Leaf(leaf) => Ok(leaf.rils_type().clone()),
+        NativeRead::Host(ty) => Ok(ty),
+    })?;
+    let required = Type::Named {
+        name: "PartialEq".into(),
+        arguments: vec![rhs],
+    };
+    let receiver = context.shared_reference(left)?;
+    let argument = context.shared_reference(right)?;
+    let method = if negate { "ne" } else { "eq" };
+    if let Some(result) = context.invoke_trait(&receiver, &required, method, vec![argument])? {
+        return context.read(&result, |value| match value {
+            NativeRead::View(view) => view.with_rust::<bool, _>(|value| *value),
+            NativeRead::Leaf(leaf) => leaf.with_rust::<bool, _>(|value| *value),
+            NativeRead::Host(_) => Err("PartialEq method must return bool".into()),
+        });
+    }
+    let result = context.equal(left, right)?;
+    Ok(if negate { !result } else { result })
+}
+
+macro_rules! equality_method {
+    ($name:ident, $negate:expr) => {
+        pub fn $name<C: NativeCallContext>(
+            context: &mut C,
+            arguments: &[C::Value],
+        ) -> Result<C::Value, C::Error> {
+            let [left, right] = arguments else {
+                return Err(String::from("PartialEq comparison expects two arguments").into());
+            };
+            let value = test_partial_equal(context, left, right, $negate)?;
+            context.publish(rils_value::DynamicValue::from_rust(
+                rils_value::DynamicLayout::copy_of::<bool>(Type::Bool),
+                value,
+            )?)
+        }
+    };
+}
+equality_method!(eq, false);
+equality_method!(ne, true);
+
 /// Apply an ordering operator to the declared partial comparison.
 pub fn test_partial_order<C: NativeCallContext>(
     context: &mut C,
@@ -113,6 +163,28 @@ pub fn test_partial_order<C: NativeCallContext>(
     right: &C::Value,
 ) -> Result<bool, C::Error> {
     use rils_syntax::ast::BinaryOp;
+    let method = match operator {
+        BinaryOp::Less => "lt",
+        BinaryOp::LessEqual => "le",
+        BinaryOp::Greater => "gt",
+        BinaryOp::GreaterEqual => "ge",
+        _ => return Err(String::from("expected a partial ordering operator").into()),
+    };
+    check_types(context, left, right)?;
+    let receiver = context.shared_reference(left)?;
+    let argument = context.shared_reference(right)?;
+    if let Some(result) = context.invoke_trait(
+        &receiver,
+        &Type::named("core::cmp::PartialOrd"),
+        method,
+        vec![argument],
+    )? {
+        return context.read(&result, |value| match value {
+            NativeRead::View(view) => view.with_rust::<bool, _>(|value| *value),
+            NativeRead::Leaf(leaf) => leaf.with_rust::<bool, _>(|value| *value),
+            NativeRead::Host(_) => Err("PartialOrd method must return bool".into()),
+        });
+    }
     let result = compare_partial(context, left, right)?;
     Ok(match operator {
         BinaryOp::Less => result == Some(Ordering::Less),
@@ -122,6 +194,29 @@ pub fn test_partial_order<C: NativeCallContext>(
         _ => return Err(String::from("expected a partial ordering operator").into()),
     })
 }
+
+macro_rules! comparison_method {
+    ($name:ident, $operator:ident) => {
+        pub fn $name<C: NativeCallContext>(
+            context: &mut C,
+            arguments: &[C::Value],
+        ) -> Result<C::Value, C::Error> {
+            let [left, right] = arguments else {
+                return Err(String::from("PartialOrd comparison expects two arguments").into());
+            };
+            let value =
+                test_partial_order(context, left, rils_syntax::ast::BinaryOp::$operator, right)?;
+            context.publish(rils_value::DynamicValue::from_rust(
+                rils_value::DynamicLayout::copy_of::<bool>(Type::Bool),
+                value,
+            )?)
+        }
+    };
+}
+comparison_method!(lt, Less);
+comparison_method!(le, LessEqual);
+comparison_method!(gt, Greater);
+comparison_method!(ge, GreaterEqual);
 
 /// Compare borrowed values using a script trait implementation when present.
 /// Native leaf operations are supplied by the standard-library registration table.
@@ -133,9 +228,12 @@ pub fn compare<C: NativeCallContext>(
     check_types(context, left, right)?;
     let receiver = context.shared_reference(left)?;
     let argument = context.shared_reference(right)?;
-    if let Some(result) =
-        context.invoke_trait(&receiver, "core::cmp::Ord", "cmp", vec![argument])?
-    {
+    if let Some(result) = context.invoke_trait(
+        &receiver,
+        &Type::named("core::cmp::Ord"),
+        "cmp",
+        vec![argument],
+    )? {
         return context.read(&result, |value| {
             let NativeRead::View(view) = value else {
                 return Err("Ord::cmp must return Ordering".into());
