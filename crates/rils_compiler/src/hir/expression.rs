@@ -1,4 +1,5 @@
 use super::*;
+use crate::ast::BinaryOp;
 
 impl<'a> FunctionLowerer<'a> {
     pub(super) fn expression(&mut self, expression: &Expr) -> Result<HirExpression, CompileError> {
@@ -265,16 +266,36 @@ impl<'a> FunctionLowerer<'a> {
                 operator,
                 right,
                 span,
-            } => Ok(HirExpression::Binary {
-                left: Box::new(self.expression(left)?),
-                operator: *operator,
-                right: Box::new(self.expression(right)?),
-                integer: self.expression_type(left).and_then(|value| match value {
+            } => {
+                let integer = self.expression_type(left).and_then(|value| match value {
                     Type::Integer(integer) => Some(integer),
                     _ => None,
-                }),
-                span: *span,
-            }),
+                });
+                let numeric = self.expression_type(left).is_some_and(|ty| ty.is_numeric());
+                let borrowed = !numeric
+                    && matches!(
+                        operator,
+                        BinaryOp::Less
+                            | BinaryOp::LessEqual
+                            | BinaryOp::Greater
+                            | BinaryOp::GreaterEqual
+                    );
+                Ok(HirExpression::Binary {
+                    left: Box::new(if borrowed {
+                        self.comparison_operand(left)?
+                    } else {
+                        self.expression(left)?
+                    }),
+                    operator: *operator,
+                    right: Box::new(if borrowed {
+                        self.comparison_operand(right)?
+                    } else {
+                        self.expression(right)?
+                    }),
+                    integer,
+                    span: *span,
+                })
+            }
             Expr::Logical {
                 left,
                 operator,

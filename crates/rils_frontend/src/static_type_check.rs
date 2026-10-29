@@ -521,6 +521,45 @@ impl<'a> Checker<'a> {
                         format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
                         right.span(),
                     );
+                } else if matches!(
+                    operator,
+                    BinaryOp::Less
+                        | BinaryOp::LessEqual
+                        | BinaryOp::Greater
+                        | BinaryOp::GreaterEqual
+                ) {
+                    let assumptions = self
+                        .generic_bounds
+                        .iter()
+                        .map(|(name, bounds)| {
+                            (
+                                name.clone(),
+                                Type::BoundVariable {
+                                    name: name.clone(),
+                                    bounds: bounds
+                                        .iter()
+                                        .map(|bound| self.syntax_type(bound))
+                                        .collect(),
+                                },
+                            )
+                        })
+                        .collect();
+                    let actual = self
+                        .declaration_types
+                        .resolve_canonical(&left_type)
+                        .substitute(&assumptions);
+                    let required = Type::named("core::cmp::PartialOrd");
+                    if !matches!(actual, Type::Unknown | Type::IntegerVariable(_))
+                        && self.declaration_types.trait_obligation(&actual, &required)
+                            != crate::semantic::TraitObligation::Satisfied
+                    {
+                        let message = format!(
+                            "type `{actual}` does not implement required trait `PartialOrd` for comparison"
+                        );
+                        self.generic_type_diagnostics
+                            .push(AnalysisDiagnostic::error(message.clone(), left.span()));
+                        self.diagnostic(message, left.span());
+                    }
                 }
             }
             Expr::Logical { left, right, .. } => {
@@ -892,6 +931,12 @@ fn binary_compatible(operator: BinaryOp, left: &Type, right: &Type) -> bool {
         || matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual)
     {
         return true;
+    }
+    if matches!(
+        operator,
+        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual
+    ) {
+        return merge_types(left, right).is_some();
     }
     (left == right && left.is_numeric())
         || (operator == BinaryOp::Add && left == &Type::String && right == &Type::String)

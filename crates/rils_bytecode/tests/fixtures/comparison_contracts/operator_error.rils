@@ -1,0 +1,11 @@
+struct Key { value: i32 }
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let divisor = other.value - other.value;
+        let result = self.value / divisor;
+        if result == 0 { Some(Ordering::Equal) } else { None }
+    }
+}
+let left = Key { value: 1 };
+let right = Key { value: 2 };
+left < right

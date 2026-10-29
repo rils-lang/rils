@@ -44,6 +44,20 @@ pub fn partial_cmp<C: NativeCallContext>(
     let [left, right] = arguments else {
         return Err(String::from("PartialOrd::partial_cmp expects two arguments").into());
     };
+    let result = compare_partial(context, left, right)?;
+    let layout = context.layout(&Type::Option(Box::new(Type::named("Ordering"))))?;
+    let value = match result {
+        Some(result) => rils_value::DynamicValue::some(layout, ordering_value(context, result)?)?,
+        None => rils_value::DynamicValue::none(layout)?,
+    };
+    context.publish(value)
+}
+
+fn compare_partial<C: NativeCallContext>(
+    context: &mut C,
+    left: &C::Value,
+    right: &C::Value,
+) -> Result<Option<Ordering>, C::Error> {
     check_types(context, left, right)?;
     let receiver = context.shared_reference(left)?;
     let argument = context.shared_reference(right)?;
@@ -53,36 +67,31 @@ pub fn partial_cmp<C: NativeCallContext>(
         "partial_cmp",
         vec![argument],
     )? {
-        context.read(&result, |value| {
+        return context.read(&result, |value| {
             let NativeRead::View(view) = value else {
                 return Err("PartialOrd::partial_cmp must return Option<Ordering>".into());
             };
             if view.layout()?.rils_type() != &Type::Option(Box::new(Type::named("Ordering"))) {
                 return Err("PartialOrd::partial_cmp must return Option<Ordering>".into());
             }
-            if view.option_is_some()? {
-                let item = view.option_item()?;
-                if item.variant_index()? > 2 {
-                    return Err("PartialOrd::partial_cmp returned an invalid Ordering".into());
-                }
+            if !view.option_is_some()? {
+                return Ok(None);
             }
-            Ok(())
-        })?;
-        return Ok(result);
+            match view.option_item()?.variant_index()? {
+                0 => Ok(Some(Ordering::Less)),
+                1 => Ok(Some(Ordering::Equal)),
+                2 => Ok(Some(Ordering::Greater)),
+                _ => Err("PartialOrd::partial_cmp returned an invalid Ordering".into()),
+            }
+        });
     }
-    let result = context.read_pair(left, right, |left, right| {
+    context.read_pair(left, right, |left, right| {
         with_leaf(left, |left| {
             with_leaf(right, |right| {
                 crate::native::registry().partial_compare_leaf(left, right)
             })
         })
-    })?;
-    let layout = context.layout(&Type::Option(Box::new(Type::named("Ordering"))))?;
-    let value = match result {
-        Some(result) => rils_value::DynamicValue::some(layout, ordering_value(context, result)?)?,
-        None => rils_value::DynamicValue::none(layout)?,
-    };
-    context.publish(value)
+    })
 }
 
 fn with_leaf<R>(
@@ -94,6 +103,24 @@ fn with_leaf<R>(
         NativeRead::Leaf(leaf) => callback(&leaf),
         NativeRead::Host(ty) => Err(format!("{ty} has no registered comparison implementation")),
     }
+}
+
+/// Apply an ordering operator to the declared partial comparison.
+pub fn test_partial_order<C: NativeCallContext>(
+    context: &mut C,
+    left: &C::Value,
+    operator: rils_syntax::ast::BinaryOp,
+    right: &C::Value,
+) -> Result<bool, C::Error> {
+    use rils_syntax::ast::BinaryOp;
+    let result = compare_partial(context, left, right)?;
+    Ok(match operator {
+        BinaryOp::Less => result == Some(Ordering::Less),
+        BinaryOp::LessEqual => matches!(result, Some(Ordering::Less | Ordering::Equal)),
+        BinaryOp::Greater => result == Some(Ordering::Greater),
+        BinaryOp::GreaterEqual => matches!(result, Some(Ordering::Greater | Ordering::Equal)),
+        _ => return Err(String::from("expected a partial ordering operator").into()),
+    })
 }
 
 /// Compare borrowed values using a script trait implementation when present.

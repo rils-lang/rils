@@ -108,6 +108,24 @@ pub fn compare_script<E>(
     rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
 }
 
+/// Compare through the declared PartialOrd implementation using the caller's context.
+pub fn test_partial_order<E>(
+    left: &Value,
+    operator: crate::ast::BinaryOp,
+    right: &Value,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<bool, NativeCallError<E>> {
+    let mut context =
+        Context::with_declarations(&[left.clone(), right.clone()], callback, declarations)?;
+    rils_stdlib::stdlib::comparison::context::test_partial_order(
+        &mut context,
+        left,
+        operator,
+        right,
+    )
+}
+
 pub fn call<E>(
     symbol: &str,
     arguments: &[Value],

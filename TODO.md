@@ -32,7 +32,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 - Range 的数值实例化仍有专用分支，需基于声明继续迁移。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
 - Range 的动态步进后端暂缓，优先沿用 Rust 风格的 trait、泛型和现有标准库方法体收拢；不把动态存储协议作为这一阶段的前置条件。
 - HashMap/HashSet 和有序集合的键与复制约束已由方法声明提供，前端专用键名单已删除。泛型递归布局性质仍需收拢到声明元数据，不能仅以私有字段或运行时注册推断静态能力。格式化能力与普通函数调用已使用声明；用户同名类型不再跳过递归检查。
-- 比较运算符仍使用现有分派；后续统一到 `PartialOrd` / `Ord` 时，需要明确浮点数、用户类型及现有代码的兼容语义，并补齐解释器与字节码对照。
+- `==` / `!=` 仍使用现有相等比较；后续统一 `PartialEq` 时，需要明确现有结构相等与用户实现的兼容语义，并补齐解释器与字节码对照。
 - 根作用域的用户声明与预置名称仍共用名称空间，例如顶层 `struct Option` 被共享前端判为重复定义。需统一 prelude 与用户根声明的作用域和规范身份，不能只放宽重复名称检查。模块内的 `Option`/`Result` 遮蔽已修复，类型路径由共享声明解析确定，覆盖泛型 enum、trait impl、原生 sum 嵌套和跨文件的解释器/VM 对照。
 - opaque Rust 包装内部子值的运行时引用遍历仍缺通用访问协议；当前词法限制继续由完整泛型类型参与静态检查，后续扩展不能隐式提升引用生命周期。泛型参数在递归中持续变化时，也需要从实际子值保留更深层的自定义 native 注册；当前声明遍历按递归链终止，不能穷举这类无限类型展开。
 
@@ -76,7 +76,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 基础类型与标准能力
 
-- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、比较运算符、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
+- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、相等运算符、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
 
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 

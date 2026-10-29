@@ -8,7 +8,7 @@ use regions::{RegionId, Regions};
 
 use crate::{
     analysis::AnalysisDiagnostic,
-    ast::{Block, EnumVariant, Expr, Pattern, Program, Stmt, UnaryOp},
+    ast::{BinaryOp, Block, EnumVariant, Expr, Pattern, Program, Stmt, UnaryOp},
     semantic::ExpressionTypes,
     source::Span,
     types::Type,

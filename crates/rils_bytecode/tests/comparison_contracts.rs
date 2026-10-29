@@ -123,3 +123,33 @@ fn ordered_cloned_results_use_the_user_clone_implementation() {
         assert_eq!(value.get_cloned::<bool>(), Ok(true));
     }
 }
+
+#[test]
+fn ordering_operators_use_partial_ord_without_moving_values() {
+    let source = include_str!("fixtures/comparison_contracts/operators.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn ordering_operator_propagates_user_comparison_failure() {
+    let source = include_str!("fixtures/comparison_contracts/operator_error.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap_err().to_string();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for error in [
+        interpreted,
+        compiled.execute_value().unwrap_err().to_string(),
+        loaded.execute_value().unwrap_err().to_string(),
+    ] {
+        assert!(error.contains("zero"), "{error}");
+    }
+}

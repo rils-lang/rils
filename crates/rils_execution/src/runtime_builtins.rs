@@ -13,7 +13,7 @@ pub use context_call::{
     TraitCallback, call as call_native_context_symbol,
     call_owned_with_declarations as call_native_context_owned_symbol,
     call_with_declarations as call_native_context_symbol_with_declarations, compare_script,
-    publish_native, read_native, receiver_reference, same_trait,
+    publish_native, read_native, receiver_reference, same_trait, test_partial_order,
 };
 mod opaque;
 pub use context::NativeOwnedContext;

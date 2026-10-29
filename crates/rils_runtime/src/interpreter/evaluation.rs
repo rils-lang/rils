@@ -260,6 +260,49 @@ impl Interpreter {
                 right,
                 span,
             } => {
+                if matches!(
+                    operator,
+                    BinaryOp::Less
+                        | BinaryOp::LessEqual
+                        | BinaryOp::Greater
+                        | BinaryOp::GreaterEqual
+                ) {
+                    let numeric = self
+                        .semantic_expression_ids
+                        .as_ref()
+                        .and_then(|ids| ids.get(left))
+                        .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
+                        .is_some_and(Type::is_numeric);
+                    if numeric {
+                        let left = self.evaluate(left, environment.clone())?;
+                        let right = self.evaluate(right, environment)?;
+                        return self.binary(left, *operator, right, *span);
+                    }
+                    let left = self.comparison_operand(left, environment.clone())?;
+                    let right = self.comparison_operand(right, environment.clone())?;
+                    let declarations =
+                        crate::runtime_builtins::NativeOwnedContext::from_environment(
+                            &environment.borrow(),
+                        );
+                    let result = crate::runtime_builtins::test_partial_order(
+                        &left,
+                        *operator,
+                        &right,
+                        &declarations,
+                        &mut |receiver, trait_name, method, arguments| {
+                            self.invoke_context_trait(
+                                receiver, trait_name, method, arguments, *span,
+                            )
+                        },
+                    )
+                    .map_err(|error| match error {
+                        crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                            RuntimeError::new(message, *span)
+                        }
+                        crate::runtime_builtins::NativeCallError::Callback(error) => error,
+                    })?;
+                    return Ok(Value::from(rils_execution::value::native_bool(result)));
+                }
                 let left = self.evaluate(left, environment.clone())?;
                 let right = self.evaluate(right, environment)?;
                 self.binary(left, *operator, right, *span)

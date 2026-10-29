@@ -1,6 +1,31 @@
 use super::*;
 
 impl Checker<'_> {
+    fn comparison_operand(&mut self, expression: &Expr) -> ExpressionValue {
+        if place_root(expression).is_none() {
+            return self.expression(expression);
+        }
+        self.comparison_indices(expression);
+        self.borrow_place(expression, false, expression.span())
+    }
+
+    fn comparison_indices(&mut self, expression: &Expr) {
+        match expression {
+            Expr::Index { object, index, .. } => {
+                self.comparison_indices(object);
+                let value = self.expression(index);
+                self.discard(value);
+            }
+            Expr::Member { object, .. } => self.comparison_indices(object),
+            Expr::Unary {
+                operator: UnaryOp::Dereference,
+                operand,
+                ..
+            } => self.comparison_indices(operand),
+            _ => {}
+        }
+    }
+
     pub(super) fn expression(&mut self, expression: &Expr) -> ExpressionValue {
         match expression {
             Expr::Literal { .. }
@@ -133,6 +158,19 @@ impl Checker<'_> {
             Expr::Cast { operand, .. } => {
                 let value = self.expression(operand);
                 self.discard(value);
+                self.typed_value(expression)
+            }
+            Expr::Binary {
+                left,
+                operator:
+                    BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual,
+                right,
+                ..
+            } => {
+                let left = self.comparison_operand(left);
+                let right = self.comparison_operand(right);
+                self.discard(left);
+                self.discard(right);
                 self.typed_value(expression)
             }
             Expr::Binary { left, right, .. }

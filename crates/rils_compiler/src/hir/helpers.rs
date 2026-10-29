@@ -1,6 +1,35 @@
 use super::*;
 
 impl<'a> FunctionLowerer<'a> {
+    pub(super) fn comparison_operand(
+        &mut self,
+        expression: &Expr,
+    ) -> Result<HirExpression, CompileError> {
+        fn is_place(expression: &Expr) -> bool {
+            match expression {
+                Expr::Variable { .. } => true,
+                Expr::Member { object, .. } | Expr::Index { object, .. } => is_place(object),
+                _ => false,
+            }
+        }
+        if let Expr::Unary {
+            operator: UnaryOp::Dereference,
+            operand,
+            ..
+        } = expression
+        {
+            return Ok(HirExpression::Reborrow {
+                reference: Box::new(self.expression(operand)?),
+                mutable: false,
+                span: expression.span(),
+            });
+        }
+        if is_place(expression) {
+            self.method_receiver(expression, ReceiverMode::Reference { mutable: false })
+        } else {
+            self.expression(expression)
+        }
+    }
     pub(super) fn block_statements(
         &mut self,
         block: &Block,

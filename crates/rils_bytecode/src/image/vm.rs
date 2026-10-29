@@ -1,6 +1,7 @@
 use super::*;
 
 mod calls;
+mod ordering;
 mod places;
 mod records;
 mod returns;
@@ -356,8 +357,8 @@ impl<'a> VirtualMachine<'a> {
                 } => {
                     let left = self.take_register(left, instruction.span)?;
                     let right = self.take_register(right, instruction.span)?;
-                    self.frame_mut().registers[destination] =
-                        Some(binary(left, operator, right, instruction.span)?);
+                    let result = self.binary_value(left, operator, right, instruction.span)?;
+                    self.frame_mut().registers[destination] = Some(result);
                 }
                 Instruction::IntegerBinary {
                     destination,

@@ -1,6 +1,29 @@
 use super::*;
 
 impl Interpreter {
+    pub(super) fn comparison_operand(
+        &mut self,
+        expression: &Expr,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
+        fn is_place(expression: &Expr) -> bool {
+            match expression {
+                Expr::Variable { .. } => true,
+                Expr::Member { object, .. } | Expr::Index { object, .. } => is_place(object),
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    ..
+                } => true,
+                _ => false,
+            }
+        }
+        if is_place(expression) {
+            self.resolve_place(expression, &environment, expression.span())?
+                .borrow(false, expression.span())
+        } else {
+            self.evaluate(expression, environment)
+        }
+    }
     pub(super) fn unary(
         &self,
         operator: UnaryOp,
