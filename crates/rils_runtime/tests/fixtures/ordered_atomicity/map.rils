@@ -1,0 +1,5 @@
+let mut values: BTreeMap<i32, i32> = BTreeMap::new();
+values.insert(3, 30);
+values.insert(1, 10);
+values.insert(5, 50);
+values

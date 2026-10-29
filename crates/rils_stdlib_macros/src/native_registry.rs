@@ -18,6 +18,7 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
     let mut keys = Vec::new();
     let mut formats = Vec::new();
     let mut equalities = Vec::new();
+    let mut comparisons = Vec::new();
     let mut dependencies = Vec::new();
     let mut call_definitions = Vec::new();
     for source in crate::registry_sources::collect(folder)? {
@@ -39,6 +40,9 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                         formats.push(quote!(#module::#ident));
                     } else if name == "NATIVE_EQUALITY" || name.starts_with("NATIVE_EQUALITY_") {
                         equalities.push(quote!(#module::#ident));
+                    } else if name == "NATIVE_COMPARISON" || name.starts_with("NATIVE_COMPARISON_")
+                    {
+                        comparisons.push(quote!(#module::#ident));
                     }
                 }
                 Item::Mod(item)
@@ -74,6 +78,9 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             }));
                             equalities.extend(primitives.iter().map(|primitive| {
                                 quote!(rils_native::EqualityRegistration::projected::<#module::Number<#primitive>, #primitive>())
+                            }));
+                            comparisons.extend(primitives.iter().map(|primitive| {
+                                quote!(rils_native::ComparisonRegistration::projected::<#module::Number<#primitive>, #primitive>())
                             }));
                             if family.mac.path.is_ident("primitive_integer_family") {
                                 keys.extend(primitives.iter().map(|primitive| {
@@ -142,8 +149,9 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
         static KEYS: &[rils_native::KeyRegistration] = &[#(#keys),*];
         static FORMATS: &[rils_native::FormatRegistration] = &[#(#formats),*];
         static EQUALITIES: &[rils_native::EqualityRegistration] = &[#(#equalities),*];
+        static COMPARISONS: &[rils_native::ComparisonRegistration] = &[#(#comparisons),*];
         static REGISTRY: rils_native::NativeRegistry = rils_native::NativeRegistry::with_keys(LAYOUTS, ELEMENTS, KEYS)
-            .with_formats(FORMATS).with_equalities(EQUALITIES);
+            .with_formats(FORMATS).with_equalities(EQUALITIES).with_comparisons(COMPARISONS);
 
         pub fn registry() -> &'static rils_native::NativeRegistry {
             &REGISTRY

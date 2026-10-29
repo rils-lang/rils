@@ -37,6 +37,8 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
     let mut symbols = Vec::new();
     let mut constructors = Vec::new();
     let mut constructor_symbols = Vec::new();
+    let mut context_symbols = Vec::new();
+    let mut contextual = Vec::new();
     for (method, implementation) in definition
         .methods
         .iter()
@@ -50,6 +52,29 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
         let method_name = name.to_string();
         let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
         let arity = method.sig.inputs.len();
+        let markers = method
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("rils_sequence_context"))
+            .collect::<Vec<_>>();
+        if !markers.is_empty() {
+            if markers.len() != 1 || implementation.is_some() || method.sig.receiver().is_none() {
+                return Err(Error::new_spanned(
+                    method,
+                    "sequence context requires one handler on an inherent receiver method",
+                ));
+            }
+            let handler: Path = markers[0].parse_args()?;
+            context_symbols.push(symbol.clone());
+            contextual.push(quote! {
+                #symbol => Some(if arguments.len() == #arity {
+                    #handler(context, arguments, &SCHEMA)
+                } else {
+                    Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len()).into())
+                }),
+            });
+            continue;
+        }
         let constructor = construction::input(method, &parameters);
         if let Some(input) = constructor {
             let body = construction::call(input, method, receiver, &owner, &generics);
@@ -105,6 +130,12 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
             match symbol { #(#constructors)* _ => None }
         }
     });
+    let context_dispatch = (!context_symbols.is_empty()).then(|| quote! {
+        pub fn is_context_owned_symbol(symbol: &str) -> bool { [#(#context_symbols),*].contains(&symbol) }
+        pub fn call_context_owned_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: Vec<C::Value>, context: &mut C) -> Option<Result<C::Value, C::Error>> {
+            match symbol { #(#contextual)* _ => None }
+        }
+    });
     Ok(quote! {
         const SCHEMA: rils_stdlib::storage::EntrySchema = rils_stdlib::storage::EntrySchema { owner: #owner, parameters: #count, entry: #schema };
         pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
@@ -112,5 +143,6 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
         }
         #owned_dispatch
         #constructor_dispatch
+        #context_dispatch
     })
 }

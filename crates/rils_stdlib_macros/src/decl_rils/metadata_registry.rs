@@ -53,6 +53,7 @@ fn collect(input: Input) -> syn::Result<Tokens> {
                 NativeDeclaration::Function { path, function } => {
                     quote!(rils_stdlib_macros::decl_rils_function_metadata! { #path; #function })
                 }
+                NativeDeclaration::Trait { .. } => continue,
             };
             modules.push(quote!(mod #name { #metadata }));
             groups.push(quote!(&[#name::DECLARATION]));

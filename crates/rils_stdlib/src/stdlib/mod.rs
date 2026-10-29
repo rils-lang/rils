@@ -1,6 +1,7 @@
 pub mod basic;
 pub mod cell;
 pub mod collections;
+pub mod comparison;
 pub mod float;
 pub mod fmt;
 pub mod fs;
@@ -18,7 +19,7 @@ pub mod string;
 pub mod traits;
 
 pub mod binary_heap {
-    pub use super::collections::{BinaryHeap, HeapElement};
+    pub use super::collections::BinaryHeap;
 }
 
 pub mod vec_deque {

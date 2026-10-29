@@ -109,13 +109,6 @@ fn generated_integer_keys_support_raw_and_wrapped_storage_at_every_width() {
                 let ty = Type::Integer(IntegerType::$kind);
                 let wrapped = Number::<$ty>(raw);
                 let expected = NativeKey::$identity(raw as $wide);
-                let stored =
-                    DynamicValue::from_rust(DynamicLayout::copy_of::<$ty>(ty.clone()), raw)
-                        .unwrap();
-                assert_eq!(
-                    rils_stdlib::stdlib::collections::native_heap_key(stored.view()),
-                    Ok(expected.clone())
-                );
                 for leaf in [
                     NativeLeafRef::from_rust(&raw, ty.clone()),
                     NativeLeafRef::from_rust(&wrapped, ty),
@@ -174,10 +167,5 @@ fn key_registrations_reject_wrong_physical_types_and_unsupported_ordering() {
     assert_eq!(
         registry.ordered_key(boolean.view()),
         Ok(NativeKey::Bool(true))
-    );
-    assert!(
-        rils_stdlib::stdlib::collections::native_heap_key(boolean.view())
-            .unwrap_err()
-            .contains("does not support ordering")
     );
 }

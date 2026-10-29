@@ -1,0 +1,14 @@
+fn invalid_key(mut map: BTreeMap<f64, i32>) {
+    map.insert(1.0f64, 1);
+}
+
+fn invalid_heap(mut heap: BinaryHeap<f64>) {
+    heap.push(1.0f64);
+}
+
+fn empty_collections() -> bool {
+    let map: BTreeMap<f64, i32> = BTreeMap::new();
+    let set: BTreeSet<f64> = BTreeSet::new();
+    let heap: BinaryHeap<f64> = BinaryHeap::new();
+    map.is_empty() && set.is_empty() && heap.is_empty()
+}

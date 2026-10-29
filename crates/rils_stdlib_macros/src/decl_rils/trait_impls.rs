@@ -260,6 +260,8 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
             "Copy" => quote!(::core::marker::Copy),
             "Default" => quote!(::core::default::Default),
             "Eq" => quote!(::core::cmp::Eq),
+            "PartialOrd" => quote!(::core::cmp::PartialOrd),
+            "Ord" => quote!(::core::cmp::Ord),
             "Hash" => quote!(::core::hash::Hash),
             _ => unreachable!("validated native trait"),
         };
@@ -269,7 +271,10 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
 }
 
 fn supported_trait(name: &str) -> bool {
-    matches!(name, "Clone" | "Copy" | "Default" | "Eq" | "Hash")
+    matches!(
+        name,
+        "Clone" | "Copy" | "Default" | "Eq" | "PartialOrd" | "Ord" | "Hash"
+    )
 }
 
 #[cfg(test)]

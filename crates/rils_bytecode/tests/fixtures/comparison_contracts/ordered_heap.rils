@@ -1,0 +1,22 @@
+#[derive(Clone)]
+struct Ranked { value: i32 }
+impl Eq for Ranked {}
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(<Ranked as Ord>::cmp(self, other)) }
+}
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.value > other.value { Ordering::Less }
+        else if self.value < other.value { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut heap: BinaryHeap<Ranked> = BinaryHeap::new();
+heap.push(Ranked { value: 3 });
+heap.push(Ranked { value: 1 });
+heap.push(Ranked { value: 2 });
+let first = heap.pop().unwrap();
+let peek = heap.peek_cloned().unwrap();
+let second = heap.pop().unwrap();
+let third = heap.pop().unwrap();
+first.value == 1 && peek.value == 2 && second.value == 2 && third.value == 3 && heap.is_empty()

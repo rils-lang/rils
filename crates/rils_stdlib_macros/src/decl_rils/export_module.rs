@@ -137,6 +137,10 @@ pub(crate) enum NativeDeclaration {
         path: Path,
         function: Box<syn::ItemFn>,
     },
+    Trait {
+        path: Path,
+        item: Box<syn::ItemTrait>,
+    },
 }
 
 /// Use the same declaration identity and impl selection as the exported callback macros.
@@ -160,6 +164,15 @@ pub(crate) fn native_declarations(
     }
     let mut declarations = Vec::new();
     for item in items {
+        if let Item::Trait(item) = item
+            && has_attr(&item.attrs, "rils_trait")
+        {
+            declarations.push(NativeDeclaration::Trait {
+                path: marker_path(&item.attrs, "rils_trait", path, &item.ident)?,
+                item: Box::new(item.clone()),
+            });
+            continue;
+        }
         let (attrs, marker, name) = match item {
             Item::Struct(item) if has_attr(&item.attrs, "rils_struct") => {
                 (&item.attrs, "rils_struct", &item.ident)
@@ -515,6 +528,11 @@ fn expand_with_layouts(
                     })
                     .transpose()?
                     .unwrap_or(false);
+                let supports_sequence_context = context_owner
+                    .map(structure::storage::kind)
+                    .transpose()?
+                    .flatten()
+                    .is_some_and(|kind| matches!(kind, structure::storage::Kind::Sequence));
                 for item in &value.items {
                     if let syn::ImplItem::Fn(method) = item
                         && has_attr(&method.attrs, "rils_context")
@@ -525,6 +543,17 @@ fn expand_with_layouts(
                         return Err(Error::new_spanned(
                             method,
                             "#[rils_context] requires an exported inherent method on a struct using the general struct bridge",
+                        ));
+                    }
+                    if let syn::ImplItem::Fn(method) = item
+                        && has_attr(&method.attrs, "rils_sequence_context")
+                        && (value.trait_.is_some()
+                            || !has_attr(&method.attrs, "export_rils")
+                            || !supports_sequence_context)
+                    {
+                        return Err(Error::new_spanned(
+                            method,
+                            "#[rils_sequence_context] requires an exported inherent method on sequence storage",
                         ));
                     }
                 }
@@ -560,6 +589,7 @@ fn expand_with_layouts(
                                 && !attr.path().is_ident("rils_return")
                                 && !attr.path().is_ident("rils_where")
                                 && !attr.path().is_ident("rils_context")
+                                && !attr.path().is_ident("rils_sequence_context")
                         });
                     }
                 }

@@ -67,6 +67,10 @@ impl Registry {
                     decl_rils::function_definition::registry_tokens(path, *function)?,
                     true,
                 ),
+                NativeDeclaration::Trait { path, item } => (
+                    decl_rils::trait_definition::registry_tokens(path, *item)?,
+                    false,
+                ),
             };
             let Some(tokens) = tokens else { continue };
             // Capabilities come from the bridge itself, so adding a supported
@@ -109,6 +113,10 @@ impl Registry {
             .with("call_context_symbol")
             .map(|bridge| &bridge.name)
             .collect::<Vec<_>>();
+        let contextual_owned = self
+            .with("call_context_owned_symbol")
+            .map(|bridge| &bridge.name)
+            .collect::<Vec<_>>();
         let owned = self
             .with("call_owned_symbol")
             .map(|bridge| &bridge.name)
@@ -134,6 +142,14 @@ impl Registry {
             }
             pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
                 #(if #contextual::is_context_symbol(symbol) { return #contextual::call_context_symbol(symbol, arguments, context); })*
+                None
+            }
+
+            pub fn is_context_owned_symbol(symbol: &str) -> bool {
+                false #(|| #contextual_owned::is_context_owned_symbol(symbol))*
+            }
+            pub fn call_context_owned_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: Vec<C::Value>, context: &mut C) -> Option<Result<C::Value, C::Error>> {
+                #(if #contextual_owned::is_context_owned_symbol(symbol) { return #contextual_owned::call_context_owned_symbol(symbol, arguments, context); })*
                 None
             }
 
@@ -274,5 +290,27 @@ mod tests {
             .add_module(&syn::parse_quote!(core::fixture), &module)
             .unwrap_err();
         assert!(error.to_string().contains("opaque"), "{error}");
+    }
+
+    #[test]
+    fn contextual_trait_methods_are_collected_from_their_declarations() {
+        let module = syn::parse_quote! {
+            mod native {
+                #[rils_trait]
+                pub trait Probe: ::fixture::Probe {
+                    #[rils_context(fixture::dispatch)]
+                    fn apply(&self, other: &Self) -> bool;
+                }
+            }
+        };
+        let mut registry = Registry::default();
+        registry
+            .add_module(&syn::parse_quote!(core::fixture), &module)
+            .unwrap();
+        assert_eq!(registry.with("call_context_symbol").count(), 1);
+        let generated = registry.tokens().to_string();
+        assert!(generated.contains("Probe::apply"));
+        assert!(generated.contains("fixture :: dispatch"));
+        syn::parse2::<syn::File>(registry.tokens()).unwrap();
     }
 }

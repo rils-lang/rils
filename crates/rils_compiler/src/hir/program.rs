@@ -90,6 +90,14 @@ impl ProgramLowerer {
                 fields: declaration.fields.clone(),
             });
         }
+        for declaration in rils_frontend::standard_library::builtin_runtime_enum_declarations() {
+            types.insert(declaration.name.into(), type_definitions.len());
+            type_definitions.push(HirTypeDefinition::Enum {
+                name: declaration.name.into(),
+                generic_parameters: declaration.generic_parameters.clone(),
+                variants: declaration.variants.clone(),
+            });
+        }
         for declaration in host.types() {
             let Some(host_enum) = declaration.enum_definition.as_ref() else {
                 continue;

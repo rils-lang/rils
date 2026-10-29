@@ -79,6 +79,9 @@ pub mod core {
 
     pub mod cmp {
         pub use Eq;
+        pub use Ord;
+        pub use PartialOrd;
+        pub use Ordering;
     }
 
     pub mod hash {
@@ -125,6 +128,8 @@ pub mod prelude {
     pub use Clone;
     pub use Default;
     pub use Eq;
+    pub use Ord;
+    pub use PartialOrd;
     pub use Hash;
     pub use Iterator;
     pub use IntoIterator;

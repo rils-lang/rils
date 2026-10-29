@@ -10,6 +10,7 @@ mod collections;
 mod collections_native;
 mod collections_rust;
 mod keys;
+pub mod ordered;
 pub use access::{EntrySchema, EntryShape, MutableAccess, NativeServices, SharedAccess};
 pub use collections::*;
 pub use keys::{KeyPolicy, KeyQuery};

@@ -7,7 +7,7 @@ pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {
-    #[rils_impl(Clone, Copy)]
+    #[rils_impl(Clone, Copy, PartialOrd)]
     primitive_float_family!(f32, f64);
 
     #[rils_impl]

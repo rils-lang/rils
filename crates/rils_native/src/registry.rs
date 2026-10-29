@@ -34,6 +34,7 @@ pub struct NativeRegistry {
     pub(crate) keys: &'static [KeyRegistration],
     pub(crate) formats: &'static [crate::FormatRegistration],
     pub(crate) equalities: &'static [crate::EqualityRegistration],
+    pub(crate) comparisons: &'static [crate::ComparisonRegistration],
 }
 
 impl NativeRegistry {
@@ -47,6 +48,7 @@ impl NativeRegistry {
             keys: &[],
             formats: &[],
             equalities: &[],
+            comparisons: &[],
         }
     }
 
@@ -61,6 +63,7 @@ impl NativeRegistry {
             keys,
             formats: &[],
             equalities: &[],
+            comparisons: &[],
         }
     }
 
@@ -85,6 +88,14 @@ impl NativeRegistry {
         equalities: &'static [crate::EqualityRegistration],
     ) -> Self {
         self.equalities = equalities;
+        self
+    }
+
+    pub const fn with_comparisons(
+        mut self,
+        comparisons: &'static [crate::ComparisonRegistration],
+    ) -> Self {
+        self.comparisons = comparisons;
         self
     }
 

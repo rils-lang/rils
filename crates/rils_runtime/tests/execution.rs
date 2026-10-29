@@ -230,10 +230,18 @@ fn evaluates_binary_heap_max_order_and_empty_cases() {
 
 #[test]
 fn binary_heap_rejects_unorderable_values() {
-    let error =
-        eval_value(r#"let mut heap: BinaryHeap<bool> = BinaryHeap::new(); heap.push(true);"#)
-            .unwrap_err();
-    assert!(error.to_string().contains("does not support ordering"));
+    let error = eval_value(r#"let mut heap: BinaryHeap<f64> = BinaryHeap::new(); heap.push(1.5);"#)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("f64` does not implement required trait `Ord`"),
+        "{error}"
+    );
+    assert_eq!(
+        eval_value(r#"let mut heap: BinaryHeap<bool> = BinaryHeap::new(); heap.push(false); heap.push(true); heap.pop().unwrap()"#).unwrap(),
+        Value::from(rils_execution::value::native_bool(true)),
+    );
 }
 
 #[test]
@@ -395,7 +403,7 @@ fn btree_map_handles_replacement_removal_and_invalid_keys() {
     assert!(
         error
             .to_string()
-            .contains("f64 has no registered native key identity"),
+            .contains("f64` does not implement required trait `Ord`"),
         "{error}"
     );
 }
@@ -449,7 +457,7 @@ fn btree_set_handles_boundaries_and_invalid_elements() {
     assert!(
         error
             .to_string()
-            .contains("f64 has no registered native key identity"),
+            .contains("f64` does not implement required trait `Ord`"),
         "{error}"
     );
 }

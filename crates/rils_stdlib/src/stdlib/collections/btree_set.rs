@@ -76,6 +76,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetInsert<T>> BTreeSet<T, S> {
         /// Inserts a value and reports whether it was new.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_insert)]
         #[rils_return(bool)]
         pub fn insert(&mut self, value: T) -> S::InsertOutput {
             self.0
@@ -85,6 +87,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRemove<T>> BTreeSet<T, S> {
         /// Removes a value and reports whether it was present.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_remove)]
         #[rils_return(bool)]
         pub fn remove(&mut self, value: &T) -> S::RemoveOutput {
             self.0
@@ -94,6 +98,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetSearch<T>> BTreeSet<T, S> {
         /// Returns whether a value is present.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_contains)]
         #[rils_return(bool)]
         pub fn contains(&self, value: &T) -> S::SearchOutput {
             self.0
@@ -103,6 +109,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRelations> BTreeSet<T, S> {
         /// Returns whether every element is present in the other set.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_subset)]
         #[rils_return(bool)]
         pub fn is_subset(&self, other: &Self) -> S::RelationOutput {
             self.0
@@ -112,6 +120,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRelations> BTreeSet<T, S> {
         /// Returns whether this set contains every element of the other set.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_superset)]
         #[rils_return(bool)]
         pub fn is_superset(&self, other: &Self) -> S::RelationOutput {
             self.0
@@ -121,6 +131,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRelations> BTreeSet<T, S> {
         /// Returns whether the sets share no elements.
         #[export_rils]
+        #[rils_where(T: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_disjoint)]
         #[rils_return(bool)]
         pub fn is_disjoint(&self, other: &Self) -> S::RelationOutput {
             self.0
@@ -130,6 +142,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetAlgebra> BTreeSet<T, S> {
         /// Clones the union into a new set.
         #[export_rils]
+        #[rils_where(T: Ord + Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_union)]
         #[rils_return(Self)]
         pub fn union(&self, other: &Self) -> S::AlgebraOutput<BTreeSet<T, S::Storage>> {
             self.0.union(
@@ -142,6 +156,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetAlgebra> BTreeSet<T, S> {
         /// Clones the intersection into a new set.
         #[export_rils]
+        #[rils_where(T: Ord + Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_intersection)]
         #[rils_return(Self)]
         pub fn intersection(&self, other: &Self) -> S::AlgebraOutput<BTreeSet<T, S::Storage>> {
             self.0.intersection(
@@ -154,6 +170,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetAlgebra> BTreeSet<T, S> {
         /// Clones elements absent from the other set.
         #[export_rils]
+        #[rils_where(T: Ord + Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_difference)]
         #[rils_return(Self)]
         pub fn difference(&self, other: &Self) -> S::AlgebraOutput<BTreeSet<T, S::Storage>> {
             self.0.difference(
@@ -166,6 +184,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetAlgebra> BTreeSet<T, S> {
         /// Clones elements present in exactly one set.
         #[export_rils]
+        #[rils_where(T: Ord + Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_symmetric_difference)]
         #[rils_return(Self)]
         pub fn symmetric_difference(
             &self,
@@ -181,6 +201,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceClone> BTreeSet<T, S> {
         /// Clones the smallest element.
         #[export_rils]
+        #[rils_where(T: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_first_cloned)]
         #[rils_return(Option<T>)]
         pub fn first_cloned(&self) -> S::CloneOutput {
             self.0.front_cloned()
@@ -189,6 +211,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceClone> BTreeSet<T, S> {
         /// Clones the largest element.
         #[export_rils]
+        #[rils_where(T: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_last_cloned)]
         #[rils_return(Option<T>)]
         pub fn last_cloned(&self) -> S::CloneOutput {
             self.0.back_cloned()

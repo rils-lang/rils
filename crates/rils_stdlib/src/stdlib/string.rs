@@ -21,7 +21,7 @@ mod native {
 
     /// An owned UTF-8 string.
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    #[rils_impl(Clone, Eq, Hash)]
+    #[rils_impl(Clone, Eq, PartialOrd, Ord, Hash)]
     #[rils_struct]
     pub struct String(std::string::String);
 
@@ -258,3 +258,5 @@ pub const NATIVE_KEY_STRING: rils_native::KeyRegistration = rils_native::KeyRegi
 pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration =
     rils_native::FormatRegistration::projected::<String, std::string::String, format::NativeFormat>(
     ).with_type(native_element_matches).with_capability(|ty, kind| (ty == &rils_syntax::Type::String && matches!(kind, rils_syntax::format::FormatKind::Display | rils_syntax::format::FormatKind::Debug)).then(std::vec::Vec::new));
+pub const NATIVE_COMPARISON_STRING: rils_native::ComparisonRegistration =
+    rils_native::ComparisonRegistration::of::<String>();

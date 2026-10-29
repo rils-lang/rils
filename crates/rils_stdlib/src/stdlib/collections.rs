@@ -11,7 +11,7 @@ pub mod hash_set;
 pub mod heap;
 pub mod vector;
 pub use deque::{VecDeque, vec_deque_layout};
-pub use heap::{BinaryHeap, HeapElement, binary_heap_layout, native_heap_key};
+pub use heap::{BinaryHeap, binary_heap_layout};
 
 #[decl_rils(core::collections)]
 mod native {

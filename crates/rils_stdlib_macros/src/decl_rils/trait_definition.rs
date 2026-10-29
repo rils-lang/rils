@@ -330,6 +330,7 @@ impl Input {
                 None => quote!(None),
             };
             let required = method.default.is_none();
+            let native_bridge = method.attrs.iter().any(|attribute| attribute.path().is_ident("rils_context"));
             let native_symbol = if required && has_receiver {
                 let symbol = format!("{trait_name}::{name}");
                 quote!(Some(#symbol))
@@ -346,7 +347,7 @@ impl Input {
                     value_type: None,
                     receiver: #receiver,
                     native_symbol: #native_symbol,
-                    native_bridge: false,
+                    native_bridge: #native_bridge,
                     required: #required,
                     type_parameters: &[#(#type_parameters),*],
                     documentation: #docs,
@@ -395,6 +396,68 @@ pub(super) fn mixed_trait_binding(module: Path, item: ItemTrait) -> syn::Result<
     };
     input.validate()?;
     Ok(input.rust_binding()?.clone())
+}
+
+/// Collect trait-owned context implementations without a separate runtime catalogue.
+pub(crate) fn registry_tokens(
+    module: Path,
+    item: ItemTrait,
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    if !item.items.iter().any(|item| {
+        matches!(item, TraitItem::Fn(method) if method.attrs.iter().any(|attribute| attribute.path().is_ident("rils_context")))
+    }) {
+        return Ok(None);
+    }
+    let input = Input {
+        header: Header { module },
+        item,
+    };
+    input.validate()?;
+    let trait_name = &input.item.ident;
+    let mut arms = Vec::new();
+    let mut symbols = Vec::new();
+    for method in input.methods()? {
+        let markers = method
+            .attrs
+            .iter()
+            .filter(|attribute| attribute.path().is_ident("rils_context"))
+            .collect::<Vec<_>>();
+        let handler: Path = match markers.as_slice() {
+            [] => continue,
+            [marker] => marker.parse_args()?,
+            _ => {
+                return Err(Error::new_spanned(
+                    method,
+                    "only one context handler is allowed",
+                ));
+            }
+        };
+        if method.default.is_some() || method.sig.receiver().is_none() {
+            return Err(Error::new_spanned(
+                method,
+                "trait context handlers require a required receiver method",
+            ));
+        }
+        let symbol = format!("{trait_name}::{}", method.sig.ident);
+        let arity = method.sig.inputs.len();
+        arms.push(quote! {
+            #symbol => Some(if arguments.len() == #arity {
+                #handler(context, arguments)
+            } else {
+                Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len()).into())
+            }),
+        });
+        symbols.push(symbol);
+    }
+    if arms.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(quote! {
+        pub fn is_context_symbol(symbol: &str) -> bool { matches!(symbol, #(#symbols)|*) }
+        pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
+            match symbol { #(#arms)* _ => None }
+        }
+    }))
 }
 
 pub(crate) fn expand_source(input: TokenStream) -> TokenStream {

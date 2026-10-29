@@ -2,7 +2,9 @@
 use std::rc::Rc;
 
 use rils_syntax::Type;
-use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueRef, NativeLeafRef};
+use rils_value::{
+    DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueMut, DynamicValueRef, NativeLeafRef,
+};
 
 /// A scoped read. No pointer or borrow can escape the callback that supplies it.
 pub enum NativeRead<'a> {
@@ -32,11 +34,32 @@ pub trait NativeCallContext {
         value: &Self::Value,
         callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
     ) -> Result<R, Self::Error>;
+    /// Borrow two values for one native operation without exposing their storage.
+    fn read_pair<R>(
+        &self,
+        left: &Self::Value,
+        right: &Self::Value,
+        callback: impl FnOnce(NativeRead<'_>, NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error>;
     fn with_mut<T: 'static, R>(
         &self,
         value: &Self::Value,
         callback: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Error>;
+    /// Commit a short storage operation after all script callbacks have returned.
+    fn with_storage_mut<R>(
+        &self,
+        value: &Self::Value,
+        callback: impl FnOnce(DynamicValueMut<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error>;
+    /// Move a language value into a validated layout while retaining its declarations.
+    fn encode_owned(
+        &mut self,
+        value: Self::Value,
+        layout: Rc<DynamicLayout>,
+    ) -> Result<DynamicValue, Self::Error>;
+    /// Explicitly clone a borrowed value using its registered native operations.
+    fn clone_referent(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
     /// Read a projected view, following execution-owned lexical references.
     fn read_view<R>(
         &self,
@@ -56,6 +79,8 @@ pub trait NativeCallContext {
         step: DynamicPathStep,
     ) -> Result<Self::Value, Self::Error>;
     fn reference(&self, value: Self::Value, mutable: bool) -> Result<Self::Value, Self::Error>;
+    /// Reborrow an existing value without moving or cloning its language payload.
+    fn shared_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
     fn publish(&self, value: DynamicValue) -> Result<Self::Value, Self::Error>;
     fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, Self::Error>;
     fn invoke_trait(

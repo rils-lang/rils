@@ -1,0 +1,23 @@
+#[derive(Clone)]
+struct Ranked { value: i32 }
+impl Eq for Ranked {}
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Ranked as Ord>::cmp(self, other))
+    }
+}
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.value > other.value { Ordering::Less }
+        else if self.value < other.value { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut values: BTreeSet<Ranked> = BTreeSet::new();
+values.insert(Ranked { value: 3 });
+values.insert(Ranked { value: 8 });
+let query = Ranked { value: 3 };
+let present = values.contains(&query);
+let removed = values.remove(&query);
+let first = values.first_cloned().unwrap();
+present && removed && !values.contains(&query) && first.value == 8

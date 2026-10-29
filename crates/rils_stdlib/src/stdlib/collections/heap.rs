@@ -1,47 +1,9 @@
 //! Max-priority queue methods over a replaceable storage backend.
 use rils_stdlib_macros::decl_rils;
 
-/// Values accepted by the Rils max-priority queue.
-pub trait HeapElement: Ord + Clone {}
-
-macro_rules! heap_elements {
-    ($($ty:ty),* $(,)?) => {
-        $(impl HeapElement for $ty {})*
-
-        /// Extract an ordered identity using the same element declarations as
-        /// the Rust implementation; the execution layer needs no type list.
-        pub fn native_heap_key(
-            view: rils_value::DynamicValueRef<'_>,
-        ) -> Result<rils_native::NativeKey, String> {
-            let leaf = view.leaf()?;
-            if !($(leaf.is_rust_type::<$ty>())||*) {
-                return Err(format!("BinaryHeap does not support ordering {}", leaf.rils_type()));
-            }
-            crate::native::registry().ordered_key_leaf(&leaf)
-        }
-    };
-}
-
-heap_elements!(
-    i8,
-    i16,
-    i32,
-    i64,
-    i128,
-    isize,
-    u8,
-    u16,
-    u32,
-    u64,
-    u128,
-    usize,
-    char,
-    crate::stdlib::string::String
-);
-
 #[decl_rils(core::collections)]
 mod native {
-    /// An owned max-priority queue. Elements must be orderable integers, char, or string.
+    /// An owned max-priority queue.
     #[rils_struct]
     pub struct BinaryHeap<
         T,
@@ -68,15 +30,18 @@ mod native {
             self.len() == 0
         }
     }
+    #[rils_where(T: Ord)]
     impl<T, S: rils_stdlib::storage::SequenceHeap<T>> BinaryHeap<T, S> {
-        /// Inserts an element, rejecting unsupported ordering types.
+        /// Inserts an element using its total order.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::heap_push)]
         #[rils_return(())]
         pub fn push(&mut self, value: T) -> S::WriteOutput {
             self.0.push(value)
         }
         /// Removes and returns the greatest element.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::heap_pop)]
         #[rils_return(Option<T>)]
         pub fn pop(&mut self) -> S::PopOutput {
             self.0.pop()
@@ -85,6 +50,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceClone> BinaryHeap<T, S> {
         /// Explicitly clones the highest-priority element.
         #[export_rils]
+        #[rils_where(T: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::heap_peek_cloned)]
         #[rils_return(Option<T>)]
         pub fn peek_cloned(&self) -> S::CloneOutput {
             self.0.front_cloned()

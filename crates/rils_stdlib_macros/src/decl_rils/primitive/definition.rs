@@ -233,7 +233,7 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
                 && !matches!(item, Item::Macro(inner) if inner.mac.path.is_ident("primitive_integer_family") || inner.mac.path.is_ident("primitive_float_family"))
         });
         items.push(syn::parse_quote!(
-            #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+            #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
             pub struct Number<T>(pub T);
         ));
         items.push(syn::parse_quote!(

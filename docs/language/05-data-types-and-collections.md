@@ -167,8 +167,7 @@ let characters = "R世".chars().count(); // 2
 `VecDeque<T>` 提供双端 `push_front/push_back`、`pop_front/pop_back`、`front_cloned/back_cloned`，
 适合队列。`VecDeque<T>::into_iter()` 返回 `core::collections::VecDequeIntoIter<T>`；`for` 也会消费队列，并从队首到队尾产出元素。
 `BinaryHeap<T>` 是最大优先队列，提供 `new/len/is_empty/push/pop/peek_cloned/clear`；
-`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。它目前支持整数、`char` 和 `string` 元素；
-不支持的类型在 `push` 时返回明确错误。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
+`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。排序操作要求 `T: Ord`，`peek_cloned` 还要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
 两个类型都可由 prelude 或 `std::collections` 访问。
 
 ```rust
@@ -185,9 +184,8 @@ let highest = priorities.pop(); // Some(5)
 `first_key_cloned/last_key_cloned` 返回两端键的显式克隆；`into_iter()` 或直接用于 `for` 会消费 Map，
 按键从小到大产生 `(K, V)`，返回的具体类型是 `core::collections::BTreeMapIntoIter<K, V>`。
 `iter()` 则按键顺序借用并产生 `(&K, &V)`，不会消费 Map。
-当前键类型限于 `bool`、整数、`char` 和 `string`；
-浮点键等不支持的类型会在操作时返回错误。Rils 尚未提供通用 `Ord` trait，
-因此自定义类型暂不能作为有序 Map 的键。
+键操作要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
+两端键的克隆要求 `K: Clone`。浮点类型只实现偏序，不能直接用于这些有序键操作。
 
 ```rust
 let mut scores: BTreeMap<string, i32> = BTreeMap::new();
@@ -204,6 +202,7 @@ for entry in scores {
 以及 `is_subset/is_superset/is_disjoint/union/intersection/difference/symmetric_difference`。
 集合运算返回新的拥有型 Set；`into_iter()` 返回 `core::collections::BTreeSetIntoIter<T>`，直接用于 `for` 也会消费 Set 并按升序遍历。
 `iter()` 产生按升序排列的 `&T`，且保留原 Set。
+集合关系查询要求 `T: Ord`，产生新集合的运算还要求 `T: Clone`。比较失败时，插入、删除和堆调整不会提交部分结构修改。
 
 ```rust
 let mut values: BTreeSet<i32> = BTreeSet::new();
@@ -212,6 +211,30 @@ values.insert(1);
 for value in values {
     println!("{}", value); // 1, 3
 }
+```
+
+用户类型可以按自己的顺序排列。例如，下面的 `Ord` 让较大的编号排在前面：
+
+```rust
+#[derive(Clone)]
+struct Rank { number: i32 }
+impl Eq for Rank {}
+impl PartialOrd for Rank {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Rank as Ord>::cmp(self, other))
+    }
+}
+impl Ord for Rank {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.number > other.number { Ordering::Less }
+        else if self.number < other.number { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut ranks: BTreeSet<Rank> = BTreeSet::new();
+ranks.insert(Rank { number: 1 });
+ranks.insert(Rank { number: 2 });
+let first = ranks.first_cloned().unwrap(); // first.number == 2
 ```
 
 ## HashMap 与 HashSet
@@ -241,8 +264,8 @@ for value in values {
 原生 Map/Set 的 `contains_key` / `contains`、`get_cloned`、`remove` 直接借用查询键，
 支持 Option/Result、tuple、数组及合法用户类型的组合，不要求查询键实现 Clone。
 `get_cloned` 仍需复制返回值。查询检查完整键类型，用户 struct/enum 仍须实现 `Eq + Hash`；
-字段可 Copy 不会自动使用户类型成为 Copy。整数、bool、char、string 的键身份与有序键能力
-由标准库注册，BinaryHeap 的原生比较也复用这套注册。字符串及复合键的不可变身份数据
+字段可 Copy 不会自动使用户类型成为 Copy。整数、bool、char、string 的哈希键身份
+由标准库注册，有序集合则使用标准库的 `Ord` 比较。字符串及复合键的不可变身份数据
 仍可能分配空间，但不再构造查询键的旧 Value 快照。
 
 Rust 宿主通过原生视图或词法投影观察集合。查询身份包含完整类型，例如不同整数宽度、

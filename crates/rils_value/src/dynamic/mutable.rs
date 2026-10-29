@@ -29,6 +29,24 @@ impl DynamicValue {
 }
 
 impl DynamicValueMut<'_> {
+    /// Continue a mutable projection without retaining a borrow of its parent view.
+    pub fn into_project(mut self, step: DynamicPathStep) -> Result<Self, String> {
+        self.path.push(step);
+        self.root.project(&self.path)?;
+        Ok(self)
+    }
+
+    /// Borrow a checked child projection for the duration of a storage operation.
+    pub fn project(&mut self, step: DynamicPathStep) -> Result<DynamicValueMut<'_>, String> {
+        let mut path = self.path.clone();
+        path.push(step);
+        self.root.project(&path)?;
+        Ok(DynamicValueMut {
+            root: self.root,
+            path,
+        })
+    }
+
     /// Borrow the projected Rust leaf without moving or copying its bytes.
     pub fn with_rust_mut<T: 'static, R>(
         &mut self,

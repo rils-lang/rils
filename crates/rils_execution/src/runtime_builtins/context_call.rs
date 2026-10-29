@@ -1,6 +1,6 @@
 //! Generic execution services for declared context methods.
 use rils_native::{NativeCallContext, NativeRead};
-use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueRef};
+use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueMut, DynamicValueRef};
 use std::{cell::RefCell, rc::Rc};
 
 use super::NativeCallError;
@@ -34,10 +34,18 @@ impl<'a, E> Context<'a, E> {
         arguments: &[Value],
         callback: &'a mut TraitCallback<'a, E>,
     ) -> Result<Self, String> {
+        Self::with_declarations(arguments, callback, &super::NativeOwnedContext::default())
+    }
+
+    fn with_declarations(
+        arguments: &[Value],
+        callback: &'a mut TraitCallback<'a, E>,
+        declarations: &super::NativeOwnedContext,
+    ) -> Result<Self, String> {
         let mut context = Self {
             callback,
-            codec: NativeRecordCodec::default(),
-            hosts: Vec::new(),
+            codec: NativeRecordCodec::with_definitions(&declarations.structs, &declarations.enums),
+            hosts: declarations.hosts.clone(),
         };
         for argument in arguments {
             context.retain(argument)?;
@@ -50,8 +58,16 @@ impl<'a, E> Context<'a, E> {
             self.hosts.push(host);
         }
         if let Value::Native(object) = value {
-            self.codec
-                .register_native_type(object.descriptor_handle())?;
+            let descriptor = object.descriptor_handle();
+            let compatible = self
+                .codec
+                .resolve_layout(descriptor.rils_type(), &self.hosts)
+                .map_or(true, |layout| {
+                    layout.compatible_with(&descriptor.layout_handle())
+                });
+            if compatible {
+                self.codec.register_native_type(descriptor)?;
+            }
         }
         if let Some(source) = borrowed::native_codec(value)? {
             borrowed::with_referent(value, |read| match read {
@@ -82,6 +98,16 @@ pub fn publish_native(value: DynamicValue) -> Result<Value, String> {
     crate::value::native_instance::from_native(value, Rc::new(NativeRecordCodec::default()))
 }
 
+/// Compare values through standard-library policy and the caller's trait dispatch.
+pub fn compare_script<E>(
+    left: &Value,
+    right: &Value,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<std::cmp::Ordering, NativeCallError<E>> {
+    let mut context = Context::new(&[left.clone(), right.clone()], callback)?;
+    rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
+}
+
 pub fn call<E>(
     symbol: &str,
     arguments: &[Value],
@@ -97,6 +123,50 @@ pub fn call<E>(
     super::native::call_context_symbol(symbol, arguments, &mut context)
 }
 
+pub fn call_with_declarations<E>(
+    symbol: &str,
+    arguments: &[Value],
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Option<Result<Value, NativeCallError<E>>> {
+    if !super::native::is_context_symbol(symbol) {
+        return None;
+    }
+    let mut context = match Context::with_declarations(arguments, callback, declarations) {
+        Ok(context) => context,
+        Err(error) => return Some(Err(error.into())),
+    };
+    super::native::call_context_symbol(symbol, arguments, &mut context)
+}
+
+pub fn call_owned_with_declarations<E>(
+    symbol: &str,
+    arguments: Vec<Value>,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Option<Result<Value, NativeCallError<E>>> {
+    if !super::native::is_context_owned_symbol(symbol) {
+        return None;
+    }
+    if let Some((_, member)) = rils_builtins::native_member_owner(symbol)
+        && member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
+        && member
+            .signature
+            .is_some_and(|signature| signature.parameters.len() + 1 == arguments.len())
+        && !arguments
+            .first()
+            .and_then(Value::as_reference)
+            .is_some_and(|reference| reference.mutable)
+    {
+        return Some(Err("storage mutation requires a mutable reference".into()));
+    }
+    let mut context = match Context::with_declarations(&arguments, callback, declarations) {
+        Ok(context) => context,
+        Err(error) => return Some(Err(error.into())),
+    };
+    super::native::call_context_owned_symbol(symbol, arguments, &mut context)
+}
+
 impl<E> NativeCallContext for Context<'_, E> {
     type Value = Value;
     type Error = NativeCallError<E>;
@@ -109,6 +179,27 @@ impl<E> NativeCallContext for Context<'_, E> {
         read_native(value, callback).map_err(Into::into)
     }
 
+    fn read_pair<R>(
+        &self,
+        left: &Value,
+        right: &Value,
+        callback: impl FnOnce(NativeRead<'_>, NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error> {
+        borrowed::with_referent(left, |left| {
+            borrowed::with_referent(right, |right| {
+                let native = |read| match read {
+                    borrowed::Read::View(view) => NativeRead::View(view),
+                    borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                    borrowed::Read::Host(host) => {
+                        NativeRead::Host(Type::named(&host.type_definition.name))
+                    }
+                };
+                callback(native(left), native(right))
+            })?
+        })?
+        .map_err(Into::into)
+    }
+
     fn with_mut<T: 'static, R>(
         &self,
         value: &Value,
@@ -118,6 +209,42 @@ impl<E> NativeCallContext for Context<'_, E> {
         receiver
             .with_mut(|mut view| view.with_rust_mut(callback))?
             .map_err(Into::into)
+    }
+
+    fn with_storage_mut<R>(
+        &self,
+        value: &Value,
+        callback: impl FnOnce(DynamicValueMut<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error> {
+        if !value
+            .as_reference()
+            .is_some_and(|reference| reference.mutable)
+        {
+            return Err("storage mutation requires a mutable reference".into());
+        }
+        let receiver = NativeReceiver::from_value(value)?.ok_or("expected native receiver")?;
+        receiver.commit_codec(&self.codec)?;
+        receiver.with_mut(callback)?.map_err(Into::into)
+    }
+
+    fn encode_owned(
+        &mut self,
+        value: Value,
+        layout: Rc<DynamicLayout>,
+    ) -> Result<DynamicValue, Self::Error> {
+        self.retain(&value)?;
+        let mut codec = self.codec.clone().with_owned_conversion();
+        let result = codec.into_native(value, layout)?;
+        self.codec = codec;
+        Ok(result)
+    }
+
+    fn clone_referent(&self, value: &Value) -> Result<Value, Self::Error> {
+        if let Some(reference) = value.as_reference() {
+            reference.clone_referent().map_err(Into::into)
+        } else {
+            value.clone_owned().map_err(Into::into)
+        }
     }
 
     fn read_view<R>(
@@ -178,6 +305,14 @@ impl<E> NativeCallContext for Context<'_, E> {
         Ok(Value::from_reference(Rc::new(ReferenceValue::new_storage(
             slot, mutable,
         ))))
+    }
+
+    fn shared_reference(&self, value: &Value) -> Result<Value, Self::Error> {
+        let receiver = receiver_reference(value)?;
+        let reference = receiver.as_reference().ok_or("expected a reference")?;
+        Ok(Value::from_reference(Rc::new(
+            ReferenceValue::shared_reborrow(reference)?,
+        )))
     }
 
     fn publish(&self, value: DynamicValue) -> Result<Value, Self::Error> {

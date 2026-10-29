@@ -505,11 +505,22 @@ impl Interpreter {
                     if let Some(trait_member) = rils_builtins::builtin(trait_name)
                         .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
                         .and_then(|declaration| declaration.member(&selector.method_name))
-                        && rils_frontend::standard_library::builtin_member_for_type(
+                        && (rils_frontend::standard_library::builtin_member_for_type(
                             actual_target,
                             &selector.method_name,
                         )
                         .is_some()
+                            || (trait_member.native_bridge
+                                && rils_frontend::standard_library::builtin_owner_name(
+                                    actual_target,
+                                )
+                                .is_some()
+                                && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))
+                                && type_implements_trait(
+                                    actual_target,
+                                    trait_name,
+                                    &selector.environment,
+                                )))
                         && let Some(symbol) = trait_member.native_symbol
                     {
                         return self.call(

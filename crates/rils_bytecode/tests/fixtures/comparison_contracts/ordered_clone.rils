@@ -1,0 +1,32 @@
+struct Key { rank: i32, marker: i32 }
+impl Clone for Key {
+    fn clone(&self) -> Self { Key { rank: self.rank, marker: self.marker + 100 } }
+}
+impl Eq for Key {}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(<Key as Ord>::cmp(self, other)) }
+}
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.rank < other.rank { Ordering::Less }
+        else if self.rank > other.rank { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut set: BTreeSet<Key> = BTreeSet::new();
+set.insert(Key { rank: 1, marker: 1 });
+set.insert(Key { rank: 2, marker: 2 });
+let first = set.first_cloned().unwrap();
+let last = set.last_cloned().unwrap();
+let mut map: BTreeMap<Key, Key> = BTreeMap::new();
+map.insert(Key { rank: 1, marker: 3 }, Key { rank: 3, marker: 4 });
+map.insert(Key { rank: 2, marker: 5 }, Key { rank: 4, marker: 6 });
+let first_key = map.first_key_cloned().unwrap();
+let last_key = map.last_key_cloned().unwrap();
+let query = Key { rank: 1, marker: 0 };
+let value = map.get_cloned(&query).unwrap();
+let mut heap: BinaryHeap<Key> = BinaryHeap::new();
+heap.push(Key { rank: 1, marker: 7 });
+heap.push(Key { rank: 2, marker: 8 });
+let peek = heap.peek_cloned().unwrap();
+first.marker == 101 && last.marker == 102 && first_key.marker == 103 && last_key.marker == 105 && value.marker == 104 && peek.marker == 108

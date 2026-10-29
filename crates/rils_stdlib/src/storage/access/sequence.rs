@@ -1,8 +1,8 @@
 //! Existing sequence capabilities share the same checked call access as collections.
 use super::{MutableAccess, SharedAccess};
 use crate::storage::{
-    ElementQuery, SequenceClone, SequenceDeque, SequenceExtend, SequenceHeap, SequenceSearch,
-    SequenceTransfer, SequenceTruncate,
+    ElementQuery, SequenceClone, SequenceDeque, SequenceExtend, SequenceSearch, SequenceTransfer,
+    SequenceTruncate,
 };
 use rils_value::DynamicValue;
 
@@ -76,17 +76,6 @@ impl SequenceDeque<DynamicValue> for MutableAccess<'_> {
     }
     fn pop_back(&mut self) -> Self::PopOutput {
         self.view.pop_back()
-    }
-}
-
-impl SequenceHeap<DynamicValue> for MutableAccess<'_> {
-    type WriteOutput = Result<(), String>;
-    type PopOutput = Result<Option<DynamicValue>, String>;
-    fn push(&mut self, value: DynamicValue) -> Self::WriteOutput {
-        SequenceHeap::push(&mut self.view, value)
-    }
-    fn pop(&mut self) -> Self::PopOutput {
-        SequenceHeap::pop(&mut self.view)
     }
 }
 

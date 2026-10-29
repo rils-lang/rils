@@ -77,6 +77,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapInsert<K, V>> BTreeMap<K, V, S> {
         /// Inserts an entry and returns the previous value.
         #[export_rils]
+        #[rils_where(K: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_insert)]
         #[rils_return(Option<V>)]
         pub fn insert(&mut self, key: K, value: V) -> S::InsertOutput {
             self.0
@@ -86,6 +88,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapRemove<K>> BTreeMap<K, V, S> {
         /// Removes a key and returns its value.
         #[export_rils]
+        #[rils_where(K: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_remove)]
         #[rils_return(Option<V>)]
         pub fn remove(&mut self, key: &K) -> S::RemoveOutput {
             self.0.remove(key, rils_stdlib::storage::KeyPolicy::Ordered)
@@ -94,6 +98,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapSearch<K>> BTreeMap<K, V, S> {
         /// Returns whether a key is present.
         #[export_rils]
+        #[rils_where(K: Ord)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_contains)]
         #[rils_return(bool)]
         pub fn contains_key(&self, key: &K) -> S::SearchOutput {
             self.0
@@ -103,6 +109,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> BTreeMap<K, V, S> {
         /// Explicitly clones the value for a key.
         #[export_rils]
+        #[rils_where(K: Ord, V: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_get_cloned)]
         #[rils_return(Option<V>)]
         pub fn get_cloned(&self, key: &K) -> S::CloneOutput {
             self.0
@@ -112,6 +120,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapBoundary> BTreeMap<K, V, S> {
         /// Clones the smallest key.
         #[export_rils]
+        #[rils_where(K: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_first_key_cloned)]
         #[rils_return(Option<K>)]
         pub fn first_key_cloned(&self) -> S::BoundaryOutput {
             self.0.first_key_cloned()
@@ -120,6 +130,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapBoundary> BTreeMap<K, V, S> {
         /// Clones the largest key.
         #[export_rils]
+        #[rils_where(K: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_last_key_cloned)]
         #[rils_return(Option<K>)]
         pub fn last_key_cloned(&self) -> S::BoundaryOutput {
             self.0.last_key_cloned()

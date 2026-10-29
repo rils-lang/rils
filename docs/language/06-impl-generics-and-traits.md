@@ -2,6 +2,8 @@
 
 [← 返回语言手册目录](README.md)
 
+标准库比较契约包括 `PartialOrd::partial_cmp`、`Ord::cmp` 和 `Ordering`。用户类型可以实现这些 trait，基础类型支持显式比较调用；有序集合与堆检查方法要求的 `Ord` 并调用对应实现，复制操作还检查 `Clone`。比较运算符暂时保持原有分派。
+
 ## Impl
 
 Struct 和 enum 都可以拥有 `impl`：

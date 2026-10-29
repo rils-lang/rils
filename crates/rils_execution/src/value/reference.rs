@@ -217,6 +217,19 @@ impl ReferenceValue {
         }
     }
 
+    /// Create a shared reborrow while retaining the original storage lease.
+    /// This does not require exclusive access to the slot's bookkeeping.
+    pub(crate) fn shared_reborrow(reference: Rc<Self>) -> Result<Self, String> {
+        if let ReferenceTarget::Storage(target) = &reference.target {
+            return Ok(Self {
+                mutable: false,
+                target: ReferenceTarget::Storage(target.clone()),
+                _guard: Some(reference),
+            });
+        }
+        reference.reborrow(false)
+    }
+
     /// Copy the referent without moving it or implicitly invoking Clone.
     /// Non-Copy values must be observed through a borrowed view or cloned explicitly.
     pub fn read(&self) -> Result<Value, String> {
@@ -341,7 +354,10 @@ impl ReferenceValue {
 impl Drop for ReferenceValue {
     fn drop(&mut self) {
         match &self.target {
-            ReferenceTarget::Storage(target) => target.borrow_mut().remove_reference(),
+            ReferenceTarget::Storage(target) if self._guard.is_none() => {
+                target.borrow_mut().remove_reference()
+            }
+            ReferenceTarget::Storage(_) => {}
 
             ReferenceTarget::DynamicIndexedElement { .. } => {}
             ReferenceTarget::DynamicField(_) => {}

@@ -54,9 +54,11 @@ impl VirtualMachine<'_> {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        if let Some(result) = crate::runtime_builtins::call_native_context_symbol(
+        let declarations = self.native_context.clone();
+        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_declarations(
             symbol,
             arguments,
+            &declarations,
             &mut |receiver, trait_name, method, arguments| {
                 self.invoke_context_trait(receiver, trait_name, method, arguments, span)
             },
@@ -83,6 +85,23 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<Value, BytecodeError> {
         let context = self.native_context.clone();
+        if crate::runtime_builtins::is_native_context_owned_symbol(symbol) {
+            return crate::runtime_builtins::call_native_context_owned_symbol(
+                symbol,
+                arguments,
+                &context,
+                &mut |receiver, trait_name, method, arguments| {
+                    self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+                },
+            )
+            .expect("context symbol was checked")
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    BytecodeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            });
+        }
         let result = crate::runtime_builtins::call_native_symbol_with_callback(
             symbol,
             arguments,

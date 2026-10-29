@@ -1,6 +1,6 @@
 use rils_stdlib::{
     stdlib::collections::{
-        BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, HeapElement, VecDeque, vector::Vec,
+        BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque, vector::Vec,
     },
     storage::OwnedSequence,
 };
@@ -9,7 +9,6 @@ use rils_value::DynamicValue;
 // Empty collections do not require their elements or keys to implement Default.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct NoDefault;
-impl HeapElement for NoDefault {}
 
 #[test]
 fn rust_collection_defaults_do_not_construct_elements() {

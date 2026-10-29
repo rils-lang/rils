@@ -10,8 +10,10 @@ mod callback;
 mod context;
 pub(crate) mod context_call;
 pub use context_call::{
-    TraitCallback, call as call_native_context_symbol, publish_native, read_native,
-    receiver_reference, same_trait,
+    TraitCallback, call as call_native_context_symbol,
+    call_owned_with_declarations as call_native_context_owned_symbol,
+    call_with_declarations as call_native_context_symbol_with_declarations, compare_script,
+    publish_native, read_native, receiver_reference, same_trait,
 };
 mod opaque;
 pub use context::NativeOwnedContext;
@@ -47,6 +49,24 @@ impl<E> From<&str> for NativeCallError<E> {
 /// Calls a native standard-library method by the path generated from its declaration.
 /// Returns `None` when no native bridge has been generated for the symbol yet.
 pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
+    if native::is_context_owned_symbol(symbol) {
+        let borrowed = rils_builtins::native_member_owner(symbol).is_some_and(|(_, member)| {
+            matches!(
+                member.receiver,
+                Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable)
+            ) && member.signature.is_some_and(|signature| {
+                signature.parameters.iter().all(|parameter| {
+                    matches!(parameter, rils_builtins::TypePattern::Reference { .. })
+                })
+            })
+        });
+        return Some(if borrowed {
+            call_native_owned_symbol(symbol, arguments.to_vec(), &NativeOwnedContext::default())
+                .expect("context symbol is registered")
+        } else {
+            Err("owned native call requires an owned argument frame".into())
+        });
+    }
     if native::is_context_symbol(symbol) {
         return call_native_context_symbol(symbol, arguments, &mut |_, _, _, _| {
             Err::<Option<Value>, String>("native trait callback context is unavailable".into())
@@ -104,14 +124,29 @@ pub fn call_native_owned_symbol(
     if is_native_constructor_symbol(symbol) {
         return call_native_constructor_symbol(symbol, arguments, context, None);
     }
+    if native::is_context_owned_symbol(symbol) {
+        return call_native_context_owned_symbol(symbol, arguments, context, &mut |_, _, _, _| {
+            Ok::<Option<Value>, String>(None)
+        })
+        .map(|result| {
+            result.map_err(|error| match error {
+                NativeCallError::Bridge(message) | NativeCallError::Callback(message) => message,
+            })
+        });
+    }
     native::call_owned_symbol(symbol, arguments, context)
 }
 
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
+        || native::is_context_owned_symbol(symbol)
         || requires_native_callback(symbol)
         || owned_sum_member(symbol).is_some()
         || native::is_owned_symbol(symbol)
+}
+
+pub fn is_native_context_owned_symbol(symbol: &str) -> bool {
+    native::is_context_owned_symbol(symbol)
 }
 
 fn is_native_constructor_symbol(symbol: &str) -> bool {

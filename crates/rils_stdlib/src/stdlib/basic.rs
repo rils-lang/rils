@@ -140,3 +140,9 @@ pub const NATIVE_LAYOUT_FORMAT_ERROR: rils_native::LayoutRegistration =
                 .then(|| Ok(rils_value::DynamicLayout::of::<FormatError>(ty.clone())))
         },
     };
+pub const NATIVE_COMPARISON_UNIT: rils_native::ComparisonRegistration =
+    rils_native::ComparisonRegistration::of::<()>();
+pub const NATIVE_COMPARISON_BOOL: rils_native::ComparisonRegistration =
+    rils_native::ComparisonRegistration::of::<bool>();
+pub const NATIVE_COMPARISON_CHAR: rils_native::ComparisonRegistration =
+    rils_native::ComparisonRegistration::of::<char>();

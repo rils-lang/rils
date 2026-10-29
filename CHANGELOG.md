@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 标准库新增 `Ordering`、`PartialOrd` 和 `Ord` 声明；基础类型和用户类型可显式调用比较方法。`BTreeMap`、`BTreeSet` 和 `BinaryHeap` 按声明检查 `Ord` / `Clone` 要求并执行用户实现；比较或克隆出错时，有序集合的结构修改不会部分提交。比较运算符仍使用原有分派。**Rust API 迁移：** 移除 `HeapElement` 和 `native_heap_key`，自定义 Rust 堆元素直接实现 `Ord`；原生比较通过标准库比较注册和通用调用上下文提供。
+
 - `#[derive(Eq, Hash)]` 的字段要求由标准库派生声明提供，在共享前端解析字段类型后检查。类型别名、嵌套的原生 sum 和实现相应 trait 的用户类型可作为字段；所有 enum 变体都会检查。解释器、VM 和跨文件编译使用同一约束。**Rust 派生注册迁移：** 手工构造 `NativeDeriveDefinition` 时须增加 `field_traits`（没有字段要求时使用 `&[]`）；标准库声明宏可通过 `#[rils_derive(TraitName, fields(path::Trait))]` 指定要求。
 - 模块内可以声明名为 `Option`、`Result` 的用户类型，并在类型标注、泛型 enum 和 `impl` 中使用短名；原生类型可通过 `core::option::Option` / `core::result::Result` 的导入别名同时使用。类型参数数量在共享语义阶段按实际声明检查。**Rust AST 使用方迁移：** parser 不再把这两种类型路径直接转换为 `Type::Option` / `Type::Result`，原始 AST 保留 `Type::Named`；需要语义类型时使用 `DeclarationTypeResolver::resolve` 或前端类型检查结果。磁盘格式和 C ABI 不变。
 - 修复模块内用户类型与标准库类型同名时，标准库构造器、函数签名和泛型实参被重新解析到用户类型的问题。例如模块同时声明 `HashMap` 并导入标准库 `HashMap as NativeMap`，现在 `NativeMap::<i32, i32>::new()`、类型别名、嵌套泛型和构造器函数值均保留标准库身份；解释器、VM 与加载后的字节码行为一致，trait 约束继续检查。类型显示名称和字节码格式不变。

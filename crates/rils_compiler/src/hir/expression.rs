@@ -369,6 +369,29 @@ impl<'a> FunctionLowerer<'a> {
                         );
                     }
                     let target = self.signature_type(target);
+                    if let Type::Named { name, .. } = &resolved_trait
+                        && let Some(trait_name) =
+                            rils_frontend::standard_library::builtin_trait_name(name)
+                        && let Some(declaration) = rils_builtins::builtin_member(trait_name, member)
+                        && declaration.native_bridge
+                        && rils_frontend::standard_library::builtin_owner_name(&target).is_some()
+                        && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                        && self
+                            .declaration_types
+                            .trait_obligation(&target, &resolved_trait)
+                            == rils_frontend::semantic::TraitObligation::Satisfied
+                        && let Some(symbol) = declaration.native_symbol
+                    {
+                        return Ok(HirExpression::CallNative {
+                            symbol: symbol.into(),
+                            return_type: None,
+                            arguments: arguments
+                                .iter()
+                                .map(|argument| self.expression(argument))
+                                .collect::<Result<_, _>>()?,
+                            span: *span,
+                        });
+                    }
                     if let (
                         Type::Named { name: owner, .. },
                         Type::Named {
