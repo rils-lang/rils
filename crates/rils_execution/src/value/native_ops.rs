@@ -48,14 +48,32 @@ pub fn clone_owned(object: &NativeObject) -> Result<NativeObject, String> {
     }
 }
 
-pub fn equal(left: &NativeObject, right: &NativeObject) -> bool {
+pub fn equal(left: &NativeObject, right: &NativeObject) -> Result<bool, String> {
     if left.descriptor().rils_type() != right.descriptor().rils_type() {
-        return false;
+        return Ok(false);
     }
-    matches!(
-        left.call(EQUAL, &[Value::Native(right.clone())]),
-        Some(Ok(value)) if value.get_cloned::<bool>().ok() == Some(true)
-    )
+    let left_has_method = left.descriptor().has_method(EQUAL);
+    let right_has_method = right.descriptor().has_method(EQUAL);
+    if left_has_method != right_has_method {
+        return Err(format!(
+            "{} has incompatible native equality registrations",
+            left.descriptor().rils_type()
+        ));
+    }
+    if !left_has_method {
+        return Value::Native(left.clone()).try_equal(&Value::Native(right.clone()));
+    }
+    let result = left
+        .call(EQUAL, &[Value::Native(right.clone())])
+        .ok_or_else(|| {
+            format!(
+                "{} has no registered native equality",
+                left.descriptor().rils_type()
+            )
+        })??;
+    result
+        .get_cloned::<bool>()
+        .map_err(|_| "native equality must return bool".to_owned())
 }
 
 pub fn next(object: &NativeObject) -> Option<Result<Option<Value>, String>> {

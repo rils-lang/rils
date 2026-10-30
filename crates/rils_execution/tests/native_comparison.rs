@@ -8,8 +8,8 @@ use rils_execution::{
     environment::StorageSlot,
     runtime_builtins::call_native_symbol,
     value::{
-        ReferenceValue, equality::borrowed_equal, record_codec::NativeRecordCodec,
-        record_layout::RecordLayoutResolver,
+        NativeObject, NativeType, ReferenceValue, equality::borrowed_equal,
+        record_codec::NativeRecordCodec, record_layout::RecordLayoutResolver,
     },
 };
 use rils_stdlib::stdlib::string::String as NativeString;
@@ -159,6 +159,7 @@ fn every_scalar_compares_directly_and_inside_native_sums() {
             Type::String,
         ),
     ] {
+        assert_eq!(left.try_equal(&equal), Ok(true), "standalone {ty}");
         assert_eq!(
             native(left.clone(), &ty).try_equal(&equal),
             Ok(true),
@@ -170,6 +171,7 @@ fn every_scalar_compares_directly_and_inside_native_sums() {
             "Option<{ty}>"
         );
         if let Some(different) = different {
+            assert_eq!(left.try_equal(&different), Ok(false), "standalone {ty}");
             assert_eq!(
                 some(left, &ty).try_equal(&some(different, &ty)),
                 Ok(false),
@@ -177,6 +179,86 @@ fn every_scalar_compares_directly_and_inside_native_sums() {
             );
         }
     }
+}
+
+#[test]
+fn native_descriptor_equality_propagates_errors_and_checks_return_type() {
+    let ty = Type::named("CustomEquality");
+    let make = |descriptor: NativeType| {
+        Value::Native(NativeObject::new(Rc::new(descriptor), 7u8).unwrap())
+    };
+    let failed = make(
+        NativeType::new::<u8>(ty.clone())
+            .register_method("PartialEq::eq", |_| Err("equality failed".into())),
+    );
+    assert_eq!(failed.try_equal(&failed), Err("equality failed".into()));
+    assert_ne!(failed, failed);
+
+    let invalid = make(
+        NativeType::new::<u8>(ty.clone()).register_method("PartialEq::eq", |_| {
+            Ok(Value::from(rils_execution::value::native_unit()))
+        }),
+    );
+    assert_eq!(
+        invalid.try_equal(&invalid),
+        Err("native equality must return bool".into())
+    );
+
+    let missing = make(NativeType::new::<u8>(ty));
+    // The u8 payload is supported by the same leaf registry used for composed values.
+    assert_eq!(missing.try_equal(&missing), Ok(true));
+    for (left, right) in [(&missing, &failed), (&failed, &missing)] {
+        assert!(
+            left.try_equal(right)
+                .unwrap_err()
+                .contains("incompatible native equality")
+        );
+    }
+
+    struct Unsupported;
+    let unsupported = Value::Native(
+        NativeObject::new(
+            Rc::new(NativeType::new::<Unsupported>(Type::named("Unsupported"))),
+            Unsupported,
+        )
+        .unwrap(),
+    );
+    assert!(
+        unsupported
+            .try_equal(&unsupported)
+            .unwrap_err()
+            .contains("no registered native equality")
+    );
+}
+
+#[test]
+fn standalone_native_leaf_comparison_checks_the_rils_type() {
+    let boolean = Value::from(rils_execution::value::native_bool(true));
+    let character = Value::from(rils_execution::value::native_char('x'));
+    assert_eq!(boolean.try_equal(&character), Ok(false));
+    assert_eq!(character.try_equal(&boolean), Ok(false));
+}
+
+#[test]
+fn native_ops_equality_uses_the_leaf_registry() {
+    use rils_execution::value::{native_bool, native_char, native_ops};
+
+    assert_eq!(
+        native_ops::equal(&native_bool(true), &native_bool(true)),
+        Ok(true)
+    );
+    assert_eq!(
+        native_ops::equal(&native_bool(true), &native_bool(false)),
+        Ok(false)
+    );
+    assert_eq!(
+        native_ops::equal(&native_char('a'), &native_char('a')),
+        Ok(true)
+    );
+    assert_eq!(
+        native_ops::equal(&native_bool(true), &native_char('a')),
+        Ok(false)
+    );
 }
 
 #[test]

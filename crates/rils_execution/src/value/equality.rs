@@ -13,7 +13,10 @@ impl Value {
     /// Compare values without cloning their native payloads.
     pub fn try_equal(&self, other: &Self) -> Result<bool, String> {
         if let (Self::Native(left), Self::Native(right)) = (self, other) {
-            return Ok(super::native_ops::equal(left, right));
+            let symbol = super::native_ops::EQUAL;
+            if left.descriptor().has_method(symbol) || right.descriptor().has_method(symbol) {
+                return super::native_ops::equal(left, right);
+            }
         }
         with_read(self, false, |left| {
             with_read(other, false, |right| compare(left, right))

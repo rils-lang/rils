@@ -5,6 +5,7 @@
 
 ## Unreleased
 
+- **Rust API 迁移：** `rils_execution::value::native_ops::equal` 的返回值由 `bool` 改为 `Result<bool, String>`，调用方需处理缺少注册、比较失败和非 bool 返回值等错误。`Value::try_equal` 对缺少原生相等注册或比较失败返回错误；Rust `PartialEq` 的 `eq` 仍将错误转换为 `false`。
 - `Hash` 从标记迁移为 `hash<H: Hasher>(&self, state: &mut H)` 方法；标准库提供 `Hasher` 与 `DefaultHasher`，派生实现按字段调用 Hash。组合类型中的用户泛型 Hash 通过声明驱动的具体实例回调，在解释器、VM 和加载后的字节码中执行。**迁移：** 用户手写的 `impl Hash` 需要实现 `hash`；Rust 侧手工构造 `StructType` / `EnumType` 时需初始化 `trait_instances`，`NativeCallContext` 实现需提供 `mutable_reference`。尚未冻结的 v8 trait 表新增泛型方法实例，格式号不变，旧 `.rilbc`、`.bytes` 及包含旧字节码的 `.rilslib` 需从源码重新编译。
 - 满足约束的组合原生值支持标准库 trait 的方法调用，例如 `Option<T>`、tuple 和数组可以使用 `value.hash(&mut state)`；Analyzer 同步提供相应补全和签名。
 - HashMap/HashSet 的查找、修改、集合关系与集合运算使用键的 `Hash` 和 `PartialEq`；哈希冲突通过相等比较处理，Map 用相等键替换值时保留原键。相等键必须产生相同哈希；当前后端线性扫描，尚无哈希索引。**Rust API 迁移：** 删除 `NativeKey`、`KeyRegistration`、`NativeRegistry::with_keys`、`KeyQuery`、`KeyPolicy::identity/leaf_identity` 及无上下文的动态键操作；使用标准库声明的集合方法与通用 `NativeCallContext`。`NativeServices::implements` 删除，`MutableAccess::new` 不再接收 services。序列声明中借用元素、共享 `Self` 或返回 `Self` 的方法改用 `#[rils_sequence_context(...)]` 提供受检上下文。旧字节码需从源码重新编译以包含集合回调实例。

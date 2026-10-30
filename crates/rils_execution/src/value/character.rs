@@ -2,20 +2,12 @@
 
 use std::rc::Rc;
 
-use super::{NativeObject, NativeType, Value, native_ops};
+use super::{NativeObject, NativeType, Value};
 use crate::Type;
 
 thread_local! {
     static DESCRIPTOR: Rc<NativeType> = Rc::new(
-        NativeType::new::<char>(Type::Char)
-            .with_copy::<char>()
-            .register_method(native_ops::EQUAL, |context| {
-                let [other] = context.arguments() else {
-                    return Err("char equality expects one argument".into());
-                };
-                let other = char_payload(other).ok_or("char equality expects char")?;
-                Ok(Value::from(crate::value::native_bool(context.receiver::<char, _>(|value| *value == other)?)))
-            }),
+        NativeType::new::<char>(Type::Char).with_copy::<char>(),
     );
 }
 

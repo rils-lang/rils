@@ -114,7 +114,7 @@ Option/Result 的普通消费式方法和回调方法由过程宏按签名生成
 前端推断、类型检查和 HIR 使用共享的声明类型解析器，保留定义模块内的完整类型路径，并展开参数、返回值及字段中的透明类型别名。嵌套模块可以遮蔽外层同名声明，函数签名与 enum 穷尽检查保留各自模块身份。标准库泛型别名的关联调用支持从结果标注和实参推断类型，包括多层别名、导入及链式结果调用。跨模块原生 Option/Result 字段替换、直接赋值 `None` 和链式泛型别名返回值在解释器、VM 与字节码加载后执行中保持一致。
 独立的 [`rils_value`](crates/rils_value/README.md) crate 提供按 Rust 布局存储的原生值与类型操作注册；小型 Copy 值直接内联，其他值使用共享存储。`NativeType` 也会自动登记组合叶子布局及拥有型转换，使任意注册的 Rust 负载可移入动态组合存储再取回；执行层已在 tuple 中保留描述符上下文，兼容 HashMap/BTreeMap 的拥有型条目也直接返回原生 tuple。兼容 Map 的插入、查询、删除以及有序集合首尾查询直接返回原生 Option；集合保留输出布局和声明，删除至空或清空后仍能构造带完整类型的 None。`Range<T>`、所有标准库整数宽度、`f32`、`f64` 和 `string` 已在解释器与字节码 VM 中使用原生负载；Rust 宿主通过 `native_i16` / `Value::get_cloned::<i16>` 等对应宽度的方法构造和读取整数，浮点与字符串分别使用 `native_f32` / `get_cloned::<f32>`、`native_f64` / `get_cloned::<f64>`、`native_string` / `get_cloned::<String>`。整数与浮点方法由标准库声明生成注册，并通过类型化上下文调用 Rust 方法。`type_of(1..3)` 保留泛型参数，返回 `"Range<i32>"`。
 
-原生 Option/Result、记录、enum 和 Vec 的比较直接借用活动负载与字段。`Vec`、数组和切片的 `contains(&value)` 要求元素实现 `PartialEq`，逐项调用声明的比较方法，不隐式复制内容；引用元素比较其被引用的值。基础数值比较由标准库声明生成注册，包装类型与原始标量通过安全的借用映射比较。Rust 宿主可用 `Value::try_equal()` 获取缺失注册、已 move 字段或访问冲突等错误；旧 sum 变体及拥有型快照接口仍在迁移。
+原生 Option/Result、记录、enum 和 Vec 的比较直接借用活动负载与字段。`Vec`、数组和切片的 `contains(&value)` 要求元素实现 `PartialEq`，逐项调用声明的比较方法，不隐式复制内容；引用元素比较其被引用的值。基础标量比较由标准库声明生成注册，包装类型与原始标量通过安全的借用映射比较。Rust 宿主可用 `Value::try_equal()` 获取缺失注册、比较失败、已 move 字段或访问冲突等错误；`native_ops::equal` 返回 `Result<bool, String>`，Rust `PartialEq` 的 `eq` 则将错误转换为 `false`。
 
 原生 HashMap/HashSet/BTreeMap/BTreeSet 的键查询读取原始借用值，不复制查询键；`get_cloned` 仅复制返回值。哈希集合调用声明的 `Hash` 和 `PartialEq`，有序集合和 BinaryHeap 调用 `Ord`。哈希集合目前线性扫描条目，尚无哈希索引。集合迭代和投影保留原生布局、声明上下文及借用保护；宿主可通过 `RilsValue::with_ref()` 读取叶子，通过 `with_native_view()` 读取组合负载。消费式迭代移动键和值，共享的非 Copy 值需先显式 Clone 才能独立消费。
 

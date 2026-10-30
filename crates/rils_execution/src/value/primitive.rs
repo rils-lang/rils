@@ -2,30 +2,15 @@
 
 use std::rc::Rc;
 
-use super::{NativeObject, NativeType, Value, native_ops};
+use super::{NativeObject, NativeType, Value};
 use crate::Type;
 
 thread_local! {
     static UNIT: Rc<NativeType> = Rc::new(
-        NativeType::new::<()>(Type::Unit)
-            .with_copy::<()>()
-            .register_method(native_ops::EQUAL, |context| {
-                let [other] = context.arguments() else {
-                    return Err("unit equality expects one argument".into());
-                };
-                Ok(Value::from(crate::value::native_bool(other.is_unit())))
-            }),
+        NativeType::new::<()>(Type::Unit).with_copy::<()>(),
     );
     static BOOL: Rc<NativeType> = Rc::new(
-        NativeType::new::<bool>(Type::Bool)
-            .with_copy::<bool>()
-            .register_method(native_ops::EQUAL, |context| {
-                let [other] = context.arguments() else {
-                    return Err("bool equality expects one argument".into());
-                };
-                let other = other.get_cloned::<bool>().ok().ok_or("bool equality expects bool")?;
-                Ok(Value::from(crate::value::native_bool(context.receiver::<bool, _>(|value| *value == other)?)))
-            }),
+        NativeType::new::<bool>(Type::Bool).with_copy::<bool>(),
     );
 }
 
