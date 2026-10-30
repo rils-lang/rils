@@ -1,0 +1,2 @@
+#[derive(PartialEq, Eq, Hash)]
+struct Key<T> { value: T, extra: f64 }

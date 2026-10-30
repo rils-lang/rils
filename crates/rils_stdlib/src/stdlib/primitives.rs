@@ -6,7 +6,7 @@ use rils_stdlib_macros::decl_rils;
 mod mapped {
     /// The boolean primitive.
     #[rils_struct]
-    #[rils_impl(Clone, Copy, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_primitive(bool, rils_stdlib::stdlib::primitives::Bool)]
     pub struct Bool(bool);
@@ -21,7 +21,7 @@ mod mapped {
 
     /// A Unicode scalar value.
     #[rils_struct]
-    #[rils_impl(Clone, Copy, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_primitive(char, rils_stdlib::stdlib::primitives::Char)]
     pub struct Char(char);
@@ -36,7 +36,7 @@ mod mapped {
 
     /// The unit primitive, representing an empty value.
     #[rils_struct]
-    #[rils_impl(Clone, Copy, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_primitive((), rils_stdlib::stdlib::primitives::Unit)]
     pub struct Unit(());

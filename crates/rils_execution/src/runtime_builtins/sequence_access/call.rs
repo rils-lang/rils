@@ -97,7 +97,7 @@ impl<'a> Call<'a> {
             return Err("sequence argument requires an owned value".into());
         };
         let payload = value.into_value().map_err(|error| error.1)?;
-        Ok(OwnedSource { payload, services })
+        Ok(OwnedSource { payload })
     }
     pub(crate) fn shared<R: StorageOutput>(
         self,
@@ -117,48 +117,18 @@ impl<'a> Call<'a> {
         self.receiver.commit_codec(&self.services.0)?;
         let output = self
             .receiver
-            .with_mut(|view| call(MutableAccess::new(view, self.schema, &self.services)?))??;
-        output.into_value(shape, &self)
-    }
-    pub(crate) fn pair<R: StorageOutput>(
-        mut self,
-        other: &Value,
-        shape: ResultShape,
-        call: impl FnOnce(SharedAccess<'_>, SharedAccess<'_>) -> Result<R, String>,
-    ) -> Result<Value, String> {
-        let other = Self::prepare(other, self.schema, false)?;
-        if !self
-            .receiver
-            .descriptor()
-            .layout()
-            .compatible_with(other.receiver.descriptor().layout())
-        {
-            return Err("sequence argument has a different layout".into());
-        }
-        let mut output_codec = self.services.0.clone();
-        output_codec
-            .retain_layout_declarations(&other.services.0, other.receiver.descriptor().layout())?;
-        let output = self.receiver.with(|left| {
-            other.receiver.with(|right| {
-                call(
-                    SharedAccess::new(left, self.schema, &self.services)?,
-                    SharedAccess::new(right, self.schema, &other.services)?,
-                )
-            })?
-        })??;
-        self.services = Services(output_codec);
+            .with_mut(|view| call(MutableAccess::new(view, self.schema)?))??;
         output.into_value(shape, &self)
     }
 }
 pub(crate) struct OwnedSource {
     payload: DynamicValue,
-    services: Services,
 }
 impl OwnedSource {
     pub(crate) fn access<'a>(
         &'a mut self,
         schema: &'a EntrySchema,
     ) -> Result<MutableAccess<'a>, String> {
-        MutableAccess::new(self.payload.view_mut(), schema, &self.services)
+        MutableAccess::new(self.payload.view_mut(), schema)
     }
 }

@@ -505,7 +505,7 @@ fn comparison_reports_conflicting_access_and_releases_read_guards() {
 }
 
 #[test]
-fn vec_contains_dereferences_the_outer_argument_but_preserves_reference_elements() {
+fn vec_contains_compares_reference_elements_by_referent_value() {
     let symbol = rils_builtins::builtin("Vec")
         .unwrap()
         .member("contains")
@@ -529,7 +529,8 @@ fn vec_contains_dereferences_the_outer_argument_but_preserves_reference_elements
     {
         let (receiver, _) = reference(collection, false);
         let (other, _) = reference(Value::from(rils_execution::value::native_i32(42)), false);
-        for (needle, expected) in [(item.clone(), true), (other, false)] {
+        let (different, _) = reference(Value::from(rils_execution::value::native_i32(43)), false);
+        for (needle, expected) in [(item.clone(), true), (other, true), (different, false)] {
             let (argument, _) = reference(needle, false);
             assert_eq!(
                 call_native_symbol(symbol, &[receiver.clone(), argument]).unwrap(),

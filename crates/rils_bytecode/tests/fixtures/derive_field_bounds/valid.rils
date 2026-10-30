@@ -1,10 +1,10 @@
 mod domain {
     use core::option::Option as Maybe;
     use core::result::Result as Outcome;
-    #[derive(Eq, Hash)]
+    #[derive(PartialEq, Eq, Hash)]
     struct Leaf { value: i32 }
     type Wrapped = Maybe<Outcome<Leaf, string>>;
-    #[derive(Eq, Hash)]
+    #[derive(PartialEq, Eq, Hash)]
     struct Key { item: Wrapped, extra: (i32, bool) }
     pub fn check() -> bool {
         let mut values: HashMap<Key, i32> = HashMap::new();

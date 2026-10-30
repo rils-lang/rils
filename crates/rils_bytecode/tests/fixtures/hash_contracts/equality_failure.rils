@@ -1,0 +1,18 @@
+use core::hash::Hasher as HashState;
+struct Key { value: u8 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        let bytes = [self.value];
+        bytes[42] == other.value
+    }
+}
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [1u8];
+        state.write(&bytes);
+    }
+}
+let mut set: HashSet<Key> = HashSet::new();
+set.insert(Key { value: 1u8 });
+set.insert(Key { value: 2u8 });

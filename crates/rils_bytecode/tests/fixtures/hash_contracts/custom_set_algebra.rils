@@ -1,0 +1,28 @@
+use core::hash::Hasher as HashState;
+#[derive(Clone)]
+struct Key { value: i32 }
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool { self.value % 5 == other.value % 5 } }
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [1u8];
+        state.write(&bytes);
+    }
+}
+let mut left: HashSet<Key> = HashSet::new();
+left.insert(Key { value: 2 });
+left.insert(Key { value: 3 });
+let mut right: HashSet<Key> = HashSet::new();
+right.insert(Key { value: 7 });
+right.insert(Key { value: 4 });
+let union = left.union(&right);
+let intersection = left.intersection(&right);
+let difference = left.difference(&right);
+let symmetric = left.symmetric_difference(&right);
+let two = Key { value: 12 };
+let three = Key { value: 3 };
+let four = Key { value: 4 };
+union.len() == 3usize && intersection.len() == 1usize && intersection.contains(&two) &&
+difference.len() == 1usize && difference.contains(&three) &&
+symmetric.len() == 2usize && symmetric.contains(&three) && symmetric.contains(&four) &&
+intersection.is_subset(&left) && left.is_superset(&intersection) && !left.is_disjoint(&right)

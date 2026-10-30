@@ -19,6 +19,7 @@ fn key_definition(traits: &[&str]) -> Rc<StructType> {
         methods: Default::default(),
         trait_methods: Default::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: std::cell::RefCell::new(
             traits.iter().map(|name| (*name).into()).collect(),
         ),
@@ -64,7 +65,7 @@ fn call(method: &str, arguments: &[Value]) -> Result<Value, String> {
 }
 
 #[test]
-fn borrowed_key_queries_use_the_querys_declarations() {
+fn borrowed_nominal_key_queries_require_a_trait_callback() {
     let stored_definition = key_definition(&["Eq", "Hash"]);
     let receiver = set(key_layout(&stored_definition), codec(&stored_definition));
     for traits in [vec![], vec!["Eq"], vec!["Hash"], vec!["Eq", "Hash"]] {
@@ -75,16 +76,16 @@ fn borrowed_key_queries_use_the_querys_declarations() {
         )
         .unwrap();
         let result = call("contains", &[receiver.clone(), query]);
-        if traits.len() == 2 {
-            assert_eq!(result.unwrap().get_cloned::<bool>(), Ok(true));
-        } else {
-            assert!(result.unwrap_err().contains("Eq + Hash"));
-        }
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("hash") || error.contains("conflicting native declaration"),
+            "{error}"
+        );
     }
 }
 
 #[test]
-fn set_binary_operations_do_not_borrow_missing_declarations_from_other_operand() {
+fn set_binary_operations_do_not_use_structural_hashing_without_a_callback() {
     let definition = key_definition(&["Eq", "Hash", "Clone"]);
     let layout = key_layout(&definition);
     for method in [
@@ -106,7 +107,7 @@ fn set_binary_operations_do_not_borrow_missing_declarations_from_other_operand()
             };
             let error = call(method, &arguments).unwrap_err();
             assert!(
-                error.contains("Eq + Hash"),
+                error.contains("hash"),
                 "{method}, missing_left={missing_left}: {error}"
             );
         }

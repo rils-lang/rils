@@ -57,6 +57,8 @@ impl FunctionLowerer<'_> {
                 span,
             ));
         };
+        self.remember_concrete_type(&signature);
+        self.remember_fixed_callbacks(symbol, span)?;
         let key = (symbol, signature.clone());
         if let Some(function) = self.generated.native_instances.borrow().get(&key).copied() {
             return Ok(HirExpression::Function { function, span });

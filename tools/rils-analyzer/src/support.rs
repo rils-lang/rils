@@ -57,6 +57,22 @@ pub(super) fn builtin_member_completion(ty: &Type, member: &rils_builtins::Built
     })
 }
 
+pub(super) fn builtin_trait_member_completion(
+    ty: &Type,
+    owner: &str,
+    member: &rils_builtins::BuiltinMember,
+) -> Value {
+    let detail = rils_frontend::standard_library::builtin_trait_member_type(owner, ty, member.name)
+        .map(|signature| function_declaration(member.name, &signature))
+        .unwrap_or_else(|| format!("fn {}(...) ", member.name));
+    json!({
+        "label": detail, "filterText": member.name, "insertText": member.name,
+        "kind": 2, "detail": detail,
+        "documentation": { "kind": "markdown", "value": member.documentation },
+        "sortText": format!("0_{}", member.name)
+    })
+}
+
 pub(super) fn method_completion_target(text: &str, byte_offset: usize) -> Option<(usize, String)> {
     let end = floor_char_boundary(text, byte_offset.min(text.len()));
     let before = &text[..end];

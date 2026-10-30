@@ -36,6 +36,7 @@ pub fn install(
         methods: RefCell::new(HashMap::new()),
         trait_methods: RefCell::new(HashMap::new()),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::new(HashSet::new()),
         associated_types: RefCell::new(HashMap::new()),
     });
@@ -61,6 +62,7 @@ pub fn install(
         methods: RefCell::new(HashMap::new()),
         trait_methods: RefCell::new(HashMap::new()),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::new(HashSet::new()),
         associated_types: RefCell::new(HashMap::new()),
     });

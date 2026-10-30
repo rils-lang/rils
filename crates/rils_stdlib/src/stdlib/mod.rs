@@ -5,6 +5,7 @@ pub mod comparison;
 pub mod float;
 pub mod fmt;
 pub mod fs;
+pub mod hash;
 pub mod integer;
 pub mod io;
 pub mod iterator;
@@ -16,6 +17,7 @@ pub mod range;
 pub mod rc;
 pub mod result;
 pub mod string;
+pub mod structural;
 pub mod traits;
 
 pub mod binary_heap {

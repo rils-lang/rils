@@ -64,10 +64,18 @@ impl FunctionLowerer<'_> {
         {
             return None;
         }
+        let candidates =
+            rils_frontend::standard_library::native_trait_method_candidates(member, |owner| {
+                self.declaration_types.implements_trait(target, owner)
+            });
         let declaration = rils_frontend::standard_library::builtin_member_for_type(target, member)
             .or_else(|| {
                 rils_frontend::standard_library::builtin_iterator_item_type(target)?;
                 rils_builtins::builtin_member("Iterator", member)
+            })
+            .or(match candidates.as_slice() {
+                [(_, member)] => Some(*member),
+                _ => None,
             })?;
         if let Some(symbol) = declaration.native_symbol {
             return Some(rils_frontend::semantic::ResolvedCall::Native {

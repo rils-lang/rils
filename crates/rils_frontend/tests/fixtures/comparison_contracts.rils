@@ -1,5 +1,8 @@
 struct Ranked { value: i32 }
 
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}
 impl Eq for Ranked {}
 
 impl PartialOrd for Ranked {

@@ -561,6 +561,38 @@ impl<'a> Checker<'a> {
                         format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
                         right.span(),
                     );
+                } else if let Some(trait_name) = rils_builtins::equality_contract(*operator) {
+                    let required = Type::Named {
+                        name: trait_name.into(),
+                        arguments: vec![
+                            self.declaration_types
+                                .resolve_canonical(&right_contract_type),
+                        ],
+                    };
+                    if !matches!(
+                        target,
+                        Type::Unknown
+                            | Type::IntegerVariable(_)
+                            | Type::FloatVariable(_)
+                            | Type::IntegerInference(_)
+                            | Type::FloatInference(_)
+                    ) && !matches!(
+                        right_contract_type,
+                        Type::Unknown
+                            | Type::IntegerVariable(_)
+                            | Type::FloatVariable(_)
+                            | Type::IntegerInference(_)
+                            | Type::FloatInference(_)
+                    ) && self.declaration_types.trait_obligation(&target, &required)
+                        != crate::semantic::TraitObligation::Satisfied
+                    {
+                        let message = format!(
+                            "type `{target}` does not implement required trait `{trait_name}<{right_type}>` for comparison"
+                        );
+                        self.generic_type_diagnostics
+                            .push(AnalysisDiagnostic::error(message.clone(), left.span()));
+                        self.diagnostic(message, left.span());
+                    }
                 } else if matches!(
                     operator,
                     BinaryOp::Less
@@ -784,11 +816,40 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Block(block) => self.block(block),
+            Expr::QualifiedPath {
+                target,
+                trait_name,
+                trait_arguments,
+                span,
+                ..
+            } => {
+                let target = self.syntax_type(target);
+                let required = self.syntax_type(&Type::Named {
+                    name: trait_name.clone(),
+                    arguments: trait_arguments.clone(),
+                });
+                let required = self
+                    .declaration_types
+                    .trait_instance(&target, &required)
+                    .unwrap_or(required);
+                if matches!(&required, Type::Named { arguments, .. } if !arguments.is_empty())
+                    && !span.source.is_generated()
+                    && target.is_concrete_type()
+                    && required.is_concrete_type()
+                    && self.declaration_types.trait_obligation(&target, &required)
+                        == crate::semantic::TraitObligation::Unsatisfied
+                {
+                    let message =
+                        format!("type `{target}` does not implement required trait `{required}`");
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(message.clone(), *span));
+                    self.diagnostic(message, *span);
+                }
+            }
             Expr::Literal { .. }
             | Expr::Variable { .. }
             | Expr::Path { .. }
-            | Expr::GenericPath { .. }
-            | Expr::QualifiedPath { .. } => {}
+            | Expr::GenericPath { .. } => {}
         }
     }
 

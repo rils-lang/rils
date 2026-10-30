@@ -42,13 +42,6 @@ pub fn literal_matches(literal: &Value, value: &Value) -> Result<bool, String> {
     })??
 }
 
-pub(crate) fn view_query_equal(
-    view: DynamicValueRef<'_>,
-    argument: &Value,
-) -> Result<bool, String> {
-    with_read(argument, true, |value| compare(Read::View(view), value))?
-}
-
 fn compare(left: Read<'_>, right: Read<'_>) -> Result<bool, String> {
     match (left, right) {
         (Read::View(left), Read::View(right)) => equal_views(&left, &right),

@@ -5,9 +5,7 @@ use super::*;
 pub(super) enum Input {
     Index,
     Element(usize),
-    Query(usize),
     Owned,
-    Shared,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Output {
@@ -16,7 +14,6 @@ pub(super) enum Output {
     Usize,
     Element(usize),
     Optional(usize),
-    Owned,
     Iterator(usize),
 }
 impl Output {
@@ -27,7 +24,6 @@ impl Output {
             Self::Usize => quote!(Usize),
             Self::Element(index) => quote!(Element(#index)),
             Self::Optional(index) => quote!(Optional(#index)),
-            Self::Owned => quote!(Owned),
             Self::Iterator(index) => quote!(Iterator(#index)),
         };
         quote!(super::super::sequence_access::ResultShape::#shape)
@@ -53,30 +49,27 @@ impl Signature {
             .receiver()
             .filter(|r| r.reference.is_some())
             .ok_or_else(unsupported)?;
-        let inputs = method.sig.inputs.iter().skip(1).map(|input| {
-            let FnArg::Typed(input) = input else { return None; };
-            let ty = input.ty.as_ref();
-            if let Some(index) = parameter(ty, parameters) { return Some(Input::Element(index)); }
-            match ty {
-                Type::Path(path) if path.path.is_ident("usize") => Some(Input::Index),
-                Type::Path(path) if path.path.is_ident("Self") => Some(Input::Owned),
-                Type::Reference(reference) if reference.mutability.is_none() => {
-                    if let Some(index) = parameter(&reference.elem, parameters) { Some(Input::Query(index)) }
-                    else if matches!(reference.elem.as_ref(), Type::Path(path) if path.path.is_ident("Self")) { Some(Input::Shared) }
-                    else { None }
-                }
-                _ => None,
-            }
-        }).collect::<Option<Vec<_>>>().ok_or_else(unsupported)?;
-        if inputs
+        let inputs = method
+            .sig
+            .inputs
             .iter()
-            .filter(|input| matches!(input, Input::Shared))
-            .count()
-            > 1
-            || (receiver.mutability.is_some() && inputs.contains(&Input::Shared))
-        {
-            return Err(unsupported());
-        }
+            .skip(1)
+            .map(|input| {
+                let FnArg::Typed(input) = input else {
+                    return None;
+                };
+                let ty = input.ty.as_ref();
+                if let Some(index) = parameter(ty, parameters) {
+                    return Some(Input::Element(index));
+                }
+                match ty {
+                    Type::Path(path) if path.path.is_ident("usize") => Some(Input::Index),
+                    Type::Path(path) if path.path.is_ident("Self") => Some(Input::Owned),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(unsupported)?;
         let (ty, fallible) = language_output(method)?;
         let output = if let Some(index) = parameter(&ty, parameters) {
             Output::Element(index)
@@ -85,7 +78,6 @@ impl Signature {
                 Type::Tuple(tuple) if tuple.elems.is_empty() => Output::Unit,
                 Type::Path(path) if path.path.is_ident("bool") => Output::Bool,
                 Type::Path(path) if path.path.is_ident("usize") => Output::Usize,
-                Type::Path(path) if path.path.is_ident("Self") => Output::Owned,
                 Type::Path(path) if path.qself.is_none() && path.path.segments.len() == 1 => {
                     let segment = &path.path.segments[0];
                     let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
@@ -156,7 +148,7 @@ pub(super) fn language_output(method: &ImplItemFn) -> syn::Result<(Type, bool)> 
 mod tests {
     use super::*;
     #[test]
-    fn generic_parameter_identity_controls_queries_and_results() {
+    fn generic_parameter_identity_controls_arguments_and_results() {
         let parameters = [syn::parse_quote!(K), syn::parse_quote!(V)];
         let method = syn::parse_quote!(
             #[rils_return(Option<V>)]
@@ -164,10 +156,7 @@ mod tests {
                 todo!()
             }
         );
-        let parsed = Signature::parse(&method, &parameters).unwrap();
-        assert_eq!(parsed.inputs, [Input::Query(0)]);
-        assert_eq!(parsed.output, Output::Optional(1));
-        assert!(!parsed.owns_arguments());
+        assert!(Signature::parse(&method, &parameters).is_err());
         let method = syn::parse_quote!(
             #[rils_return(Option<K>)]
             fn replace(&mut self, value: V, key: K) -> S::Output {

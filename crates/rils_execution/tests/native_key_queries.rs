@@ -330,7 +330,7 @@ fn projected_keys_keep_their_native_owner_and_conflicting_access_is_reported() {
 }
 
 #[test]
-fn nominal_keys_require_eq_and_hash_but_never_gain_copy_implicitly() {
+fn nominal_keys_without_a_trait_callback_never_fall_back_to_structural_hashing() {
     use rils_execution::value::{StructType, native_instance};
     let definition = Rc::new(StructType {
         field_indices: Default::default(),
@@ -341,6 +341,7 @@ fn nominal_keys_require_eq_and_hash_but_never_gain_copy_implicitly() {
         methods: Default::default(),
         trait_methods: Default::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     });
@@ -384,14 +385,7 @@ fn nominal_keys_require_eq_and_hash_but_never_gain_copy_implicitly() {
         let (query, slot) = reference(make());
         let reading = slot.borrow();
         let found = contains("HashSet", &receiver, query.clone());
-        if traits.len() == 2 {
-            assert_eq!(
-                found,
-                Ok(Value::from(rils_execution::value::native_bool(true)))
-            );
-        } else {
-            assert!(found.unwrap_err().contains("Eq + Hash"));
-        }
+        assert!(found.unwrap_err().to_lowercase().contains("hash"));
         drop(reading);
         drop(query);
         assert!(!slot.borrow_mut().take().unwrap().is_copy());

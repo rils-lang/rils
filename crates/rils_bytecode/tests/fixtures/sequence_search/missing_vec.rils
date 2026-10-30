@@ -1,0 +1,4 @@
+struct Missing { value: i32 }
+let values = Vec::from([Missing { value: 1 }]);
+let query = Missing { value: 1 };
+values.contains(&query)

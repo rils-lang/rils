@@ -4,6 +4,20 @@ use crate::ast::BinaryOp;
 impl<'a> FunctionLowerer<'a> {
     pub(super) fn expression(&mut self, expression: &Expr) -> Result<HirExpression, CompileError> {
         let mut value = self.expression_value(expression)?;
+        if let (
+            HirExpression::CallNative { symbol, .. },
+            Expr::Call {
+                callee, arguments, ..
+            },
+        ) = (&value, expression)
+        {
+            let mut inputs = Vec::new();
+            if let Expr::Member { object, .. } = callee.as_ref() {
+                inputs.push(object.as_ref());
+            }
+            inputs.extend(arguments.iter());
+            self.remember_callbacks(symbol, &inputs, expression.span())?;
+        }
         if let HirExpression::CallNative {
             symbol,
             return_type,
@@ -366,11 +380,15 @@ impl<'a> FunctionLowerer<'a> {
                 if let Expr::QualifiedPath {
                     target,
                     trait_name,
+                    trait_arguments,
                     member,
                     ..
                 } = callee.as_ref()
                 {
-                    let resolved_trait = self.signature_type(&Type::named(trait_name));
+                    let resolved_trait = self.signature_type(&Type::Named {
+                        name: trait_name.clone(),
+                        arguments: trait_arguments.clone(),
+                    });
                     if matches!(&resolved_trait, Type::Named { name, .. }
                         if rils_frontend::standard_library::builtin_trait_name(name) == Some("Default"))
                         && member == "default"
@@ -383,7 +401,22 @@ impl<'a> FunctionLowerer<'a> {
                         }
                         return self.default_expression(&self.signature_type(target), *span);
                     }
-                    if let Some(callable) = self.resolved_definition(expression_id) {
+                    let target = self.signature_type(target);
+                    let qualified_trait = self
+                        .declaration_types
+                        .trait_instance(&target, &resolved_trait)
+                        .unwrap_or_else(|| resolved_trait.clone());
+                    let implementation_trait = self
+                        .declaration_types
+                        .trait_implementation_template(&target, &qualified_trait)
+                        .unwrap_or_else(|| qualified_trait.clone());
+                    if let Type::Named { name: owner, .. } = &target
+                        && let Some(callable) = self.trait_callables.get(&(
+                            owner.clone(),
+                            implementation_trait.to_string(),
+                            member.clone(),
+                        ))
+                    {
                         return self.direct_function_call(
                             callable.function,
                             expression,
@@ -391,13 +424,13 @@ impl<'a> FunctionLowerer<'a> {
                             arguments,
                         );
                     }
-                    let target = self.signature_type(target);
                     if let Type::Named { name, .. } = &resolved_trait
                         && let Some(trait_name) =
                             rils_frontend::standard_library::builtin_trait_name(name)
                         && let Some(declaration) = rils_builtins::builtin_member(trait_name, member)
                         && declaration.native_bridge
-                        && rils_frontend::standard_library::builtin_owner_name(&target).is_some()
+                        && (rils_frontend::standard_library::builtin_owner_name(&target).is_some()
+                            || !matches!(&target, Type::Named { .. }))
                         && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
                         && self
                             .declaration_types
@@ -426,6 +459,20 @@ impl<'a> FunctionLowerer<'a> {
                             trait_name.clone(),
                             member.clone(),
                         ))
+                    {
+                        return self.direct_function_call(
+                            callable.function,
+                            expression,
+                            callee,
+                            arguments,
+                        );
+                    }
+                    if let Some(callable) = self.resolved_definition(expression_id)
+                        && self
+                            .generated
+                            .templates
+                            .get(&callable.function)
+                            .is_none_or(|declaration| declaration.name == member)
                     {
                         return self.direct_function_call(
                             callable.function,

@@ -4,10 +4,10 @@ use super::*;
 use proc_macro2::TokenStream as Tokens;
 use syn::{Token, parse::Parse, parse::ParseStream};
 
-pub(in crate::decl_rils) struct Mapping {
+pub(crate) struct Mapping {
     pub name: String,
-    raw: Type,
-    wrapper: Path,
+    pub(crate) raw: Type,
+    pub(crate) wrapper: Path,
 }
 
 struct Specification(Type, Path);
@@ -20,7 +20,7 @@ impl Parse for Specification {
     }
 }
 
-pub(in crate::decl_rils) fn mapping(item: &ItemStruct) -> syn::Result<Option<Mapping>> {
+pub(crate) fn mapping(item: &ItemStruct) -> syn::Result<Option<Mapping>> {
     let mut markers = item
         .attrs
         .iter()

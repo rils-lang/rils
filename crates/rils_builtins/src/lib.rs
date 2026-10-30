@@ -9,6 +9,7 @@ pub use rils_stdlib::NATIVE_DERIVES;
 pub use rils_stdlib::stdlib::fmt::capabilities as format_capabilities;
 pub use rils_stdlib::stdlib::iterator::BLANKET_TRAIT_IMPLS;
 pub use rils_stdlib::stdlib::ops::callable_trait_kind;
+pub use rils_stdlib::stdlib::structural::structural_trait_requirements;
 
 #[doc(hidden)]
 pub use rils_stdlib_macros::type_pattern as __type_pattern;

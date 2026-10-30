@@ -171,6 +171,8 @@ pub struct StructType {
     pub trait_methods: RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
     pub copy_policy: RefCell<copy_policy::CopyPolicy>,
     pub implemented_traits: RefCell<HashSet<String>>,
+    /// Traits registered for specific concrete instantiations of this type.
+    pub trait_instances: RefCell<HashSet<(Type, String)>>,
     pub associated_types: RefCell<HashMap<String, HashMap<String, TypeAliasType>>>,
 }
 
@@ -200,6 +202,8 @@ pub struct EnumType {
     pub trait_methods: RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
     pub copy_policy: RefCell<copy_policy::CopyPolicy>,
     pub implemented_traits: RefCell<HashSet<String>>,
+    /// Traits registered for specific concrete instantiations of this type.
+    pub trait_instances: RefCell<HashSet<(Type, String)>>,
     pub associated_types: RefCell<HashMap<String, HashMap<String, TypeAliasType>>>,
 }
 

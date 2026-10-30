@@ -28,15 +28,25 @@ free callback functions therefore require no additional runtime module or dispat
 Invalid signatures in a supported bridge remain compile errors. The execution catalogue
 tests verify that declared members and callback functions have callable entry points.
 
-Exported inherent methods using the general struct bridge can select `#[rils_context(public::handler::path)]` when their
+Exported methods and supported trait declarations or impls can select `#[rils_context(public::handler::path)]` when their
 implementation needs execution services. The handler is generic over `NativeCallContext`
 and accepts `(&mut C, &[C::Value]) -> Result<C::Value, C::Error>`. Generated dispatch keeps
 the declared symbol and checks arity, including the receiver. The marker is rejected on
-unexported methods, trait impl methods and unsupported owner bridges (including enums
+unexported methods and unsupported owner bridges (including enums
 and the specialized string bridge); it must occur only once. The public handler
 path must be accessible from the consuming execution crate. It owns method semantics;
 the execution context supplies checked storage access and generic trait/native calls.
 Formatter uses this path, including derived Debug traversal and script callbacks.
+
+A contextual trait method can declare a generic script callback dependency with
+`#[rils_callback(core::hash::Hash, hash, 1)]`. The last argument selects the source
+method argument whose type supplies the callback method's type argument; indices include
+the receiver. Currently this form requires one method type parameter and an argument of
+that type or a reference to it. The metadata registry derives the callback requirement
+from the declaration, and the bytecode compiler materializes concrete script instances.
+Sequence-context methods may instead declare a fixed type with
+`#[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]`;
+the compiler records the dependency for both direct calls and native function values.
 
 Native iterator advancement still uses an adapter in
 `runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`
@@ -218,15 +228,15 @@ pub struct Map<
 
 The explicit element may be a language type parameter or a tuple of those parameters, including nested or reordered tuples. Every language parameter must occur exactly once; omitted and repeated parameters are rejected. Source, metadata, associated type projection, and generated layouts preserve every language parameter and omit only the trailing backend. Tuple fields retain numeric names (`0`, `1`, ...), so `(K, V)` has the same entry layout as the existing native maps. Omitting the element expression is supported only with one language type parameter. The generated `EntrySchema` describes these parameter positions for argument conversion, output layouts, and borrowed iterator projections. Parameter identity is retained even when different parameters instantiate to the same concrete type.
 
-The receiver provides `with_storage(S) -> Self`. Generated calls specialize owned language parameters to `DynamicValue`, borrowed query parameters to a query adapter, and storage to validated `SharedAccess` or `MutableAccess` views. Query and mutation bodies remain generic over their backend. `SequenceRead` supplies length metadata, including indexed reads of fixed arrays; calls between query methods execute normally. No method body is copied into the execution crate, and no method-name registration is needed.
+The receiver provides `with_storage(S) -> Self`. Generated calls specialize owned language parameters to `DynamicValue` and storage to validated `SharedAccess` or `MutableAccess` views. `SequenceRead` supplies length metadata, including indexed reads of fixed arrays; calls between query methods execute normally. No method body is copied into the execution crate, and no method-name registration is needed.
 
-The generic call adapter handles shared or mutable receivers, `usize` arguments, owned or borrowed language parameters, and owned or borrowed `Self` inputs. At most one shared `Self` argument is supported, and it requires a shared receiver. Results may be `()`, `bool`, `usize`, a language parameter, `Option<parameter>`, an owning iterator of a parameter, or `Self`. The native specialization is checked against the required Rust output representation; `#[rils_return(...)]` preserves the language signature when Rust returns an associated backend output. Input mappings use `#[rils_param(...)]` as described below. Backend types cannot leak into public fields or exported language signatures.
+The generic call adapter handles shared or mutable receivers, `usize` arguments, owned language parameters and owned `Self` inputs. Results may be `()`, `bool`, `usize`, a language parameter, `Option<parameter>`, or an owning iterator of a parameter. Borrowed element inputs, shared `Self` inputs and `Self` results require a declared sequence-context handler. The native specialization is checked against the required Rust output representation; `#[rils_return(...)]` preserves the language signature when Rust returns an associated backend output. Input mappings use `#[rils_param(...)]` as described below. Backend types cannot leak into public fields or exported language signatures.
 
 `SequenceTruncate` supplies suffix removal. Its `TruncateOutput` is `()` for Rust Vec and `Result<(), String>` for Rils mutable views. Standard-library `clear` calls `truncate(0)` using the same method bodies on both backends. Borrow checks and destruction remain in the storage implementation; the execution bridge requires a mutable reference and rejects fixed arrays.
 
 `SequenceTransfer<T>` covers push, insert, pop, remove, and swap-remove. Rust Vec keeps its existing return types; Rils storage uses `DynamicValue` transfers and fallible results. Signatures with owned element inputs require an owned argument frame. Arguments are decoded before obtaining the mutable view, in declaration order; conversion or mutation failures release consumed inputs normally. The execution adapter retains the receiver, converts elements, and wraps output values, including the concrete element layout of an empty Option. It does not choose collection operations by name.
 
-Borrowed language-parameter arguments retain their original query value and declaration context. `SequenceSearch<T>` uses `ElementQuery` for Vec equality and preserves short-circuiting and comparison errors. Hash keys require nominal `Eq + Hash` recursively; named enum payload records share their enum declaration. Ordered methods use `#[rils_sequence_context(handler)]` to invoke their standard-library body with an owned call context and declaration-generated entry schema. The generic context supplies projections, trait calls, cloning and short-lived mutable storage access; comparison finishes before structural changes are committed.
+Borrowed language-parameter arguments retain their original query value and declaration context. `SequenceSearch<T>` uses a context-backed storage implementation to project elements and call the declared `PartialEq`; it preserves short-circuiting and comparison errors for vectors, arrays, and borrowed slices. Hash and ordered collection operations likewise call declared trait implementations. Methods needing callbacks use `#[rils_sequence_context(handler)]` to invoke their standard-library body with an owned call context and declaration-generated entry schema. The generic context supplies projections, trait calls, cloning and short-lived mutable storage access; comparison finishes before structural changes are committed.
 
 Owned `Self` inputs also use the generated mutable-call path. The call frame retains each owned container and lends its mutable view only during the method call; aliases of the receiver, borrowed inputs, and incompatible layouts are rejected before mutation. `SequenceExtend` moves elements between storage backends, so `Vec::extend(&mut self, other: Self)` executes its declared body without a method-name branch, an argument-type override, or a temporary element array. Source and destination borrow checks precede element transfer.
 

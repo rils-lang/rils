@@ -78,6 +78,7 @@ pub struct BytecodeTraitImplementation {
     trait_name: String,
     source: SourceId,
     methods: HashMap<String, usize>,
+    generic_methods: Vec<(String, usize)>,
 }
 
 impl BytecodeTraitImplementation {

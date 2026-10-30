@@ -2,7 +2,7 @@ use rils_syntax::ast::GenericParameter;
 
 /// Derive bounds belong to the standard-library generator, including bounds
 /// already required by the original type declaration.
-pub(super) fn generics(parameters: &[GenericParameter], required: &str) -> (String, String) {
+pub(crate) fn generics(parameters: &[GenericParameter], required: &str) -> (String, String) {
     if parameters.is_empty() {
         return (String::new(), String::new());
     }

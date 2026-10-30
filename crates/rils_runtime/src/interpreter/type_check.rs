@@ -163,12 +163,17 @@ pub(super) fn validate_generic_bounds(
                     span,
                 ));
             };
-            let trait_value = environment
-                .borrow()
-                .get_declaration(bound_name)
-                .ok_or_else(|| RuntimeError::new(format!("unknown trait bound `{bound}`"), span))?;
-            if !matches!(trait_value, crate::value::Declaration::TraitType(_)) {
-                return Err(RuntimeError::new(format!("`{bound}` is not a trait"), span));
+            let trait_value = environment.borrow().get_declaration(bound_name);
+            if !matches!(trait_value, Some(crate::value::Declaration::TraitType(_))) {
+                if trait_value.is_some() {
+                    return Err(RuntimeError::new(format!("`{bound}` is not a trait"), span));
+                }
+                if rils_frontend::standard_library::builtin_trait_name(bound_name).is_none() {
+                    return Err(RuntimeError::new(
+                        format!("unknown trait bound `{bound}`"),
+                        span,
+                    ));
+                }
             }
             if actual == Type::Unknown {
                 continue;
@@ -238,9 +243,15 @@ pub(super) fn type_implements_trait(
     trait_name: &str,
     environment: &EnvironmentRef,
 ) -> bool {
-    let canonical_trait = match environment.borrow().get_declaration(trait_name) {
-        Some(crate::value::Declaration::TraitType(definition)) => definition.name.clone(),
-        _ => trait_name.to_owned(),
+    let canonical_trait = if trait_name.contains("::")
+        && rils_frontend::standard_library::builtin_trait_name(trait_name).is_some()
+    {
+        trait_name.to_owned()
+    } else {
+        match environment.borrow().get_declaration(trait_name) {
+            Some(crate::value::Declaration::TraitType(definition)) => definition.name.clone(),
+            _ => trait_name.to_owned(),
+        }
     };
     let trait_name = rils_frontend::standard_library::builtin_type_name(&canonical_trait)
         .unwrap_or(&canonical_trait);

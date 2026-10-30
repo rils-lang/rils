@@ -109,6 +109,24 @@ impl Analyzer {
             if symbol.kind == SymbolKind::Method
                 && let Some(method_type) =
                     crate::standard_library::builtin_member_type(receiver_type, &symbol.name)
+                        .or_else(|| {
+                            let candidates =
+                                crate::standard_library::native_trait_method_candidates(
+                                    &symbol.name,
+                                    |owner| {
+                                        self.declaration_types
+                                            .implements_trait(receiver_type, owner)
+                                    },
+                                );
+                            let [(owner, _)] = candidates.as_slice() else {
+                                return None;
+                            };
+                            crate::standard_library::builtin_trait_member_type(
+                                owner,
+                                receiver_type,
+                                &symbol.name,
+                            )
+                        })
             {
                 updates.push((
                     index,

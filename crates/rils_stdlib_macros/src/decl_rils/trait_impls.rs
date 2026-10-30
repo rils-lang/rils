@@ -237,7 +237,7 @@ fn add_bound(
     Ok(())
 }
 
-pub(super) fn parse(attributes: &[Attribute]) -> syn::Result<Vec<Path>> {
+pub(crate) fn parse(attributes: &[Attribute]) -> syn::Result<Vec<Path>> {
     let mut names = BTreeSet::new();
     let mut traits = Vec::new();
     for attribute in attributes
@@ -308,6 +308,7 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
             "Copy" => quote!(::core::marker::Copy),
             "Default" => quote!(::core::default::Default),
             "Eq" => quote!(::core::cmp::Eq),
+            "PartialEq" => quote!(::core::cmp::PartialEq),
             "PartialOrd" => quote!(::core::cmp::PartialOrd),
             "Ord" => quote!(::core::cmp::Ord),
             "Add" => quote!(::core::ops::Add<Output = T>),
@@ -322,7 +323,7 @@ pub(super) fn checks(ty: &syn::Type, traits: &[Path]) -> proc_macro2::TokenStrea
 fn supported_trait(name: &str) -> bool {
     matches!(
         name,
-        "Clone" | "Copy" | "Default" | "Eq" | "PartialOrd" | "Ord" | "Hash" | "Add"
+        "Clone" | "Copy" | "Default" | "Eq" | "PartialEq" | "PartialOrd" | "Ord" | "Hash" | "Add"
     )
 }
 

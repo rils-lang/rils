@@ -380,9 +380,14 @@ impl Interpreter {
                 let selector = callable_value
                     .into_callable::<crate::value::TraitMethodSelector>()
                     .expect("checked call target");
-                let selector_trait_name = selector.trait_name.to_string();
+                let selector_trait_name = match &selector.trait_name {
+                    Type::Named { name, .. } => name.clone(),
+                    other => other.to_string(),
+                };
+                let builtin_trait =
+                    rils_frontend::standard_library::builtin_trait_name(&selector_trait_name);
                 {
-                    if selector_trait_name == "Default" && selector.method_name == "default" {
+                    if builtin_trait == Some("Default") && selector.method_name == "default" {
                         check_arity("Default::default", 0, 0, arguments.len(), span)?;
                         let target = selector.target.as_ref().ok_or_else(|| {
                         RuntimeError::new(
@@ -421,7 +426,7 @@ impl Interpreter {
                             ));
                         }
                     }
-                    let has_explicit_clone = if selector_trait_name == "Clone"
+                    let has_explicit_clone = if builtin_trait == Some("Clone")
                         && selector.method_name == "clone"
                     {
                         match actual_target {
@@ -449,7 +454,7 @@ impl Interpreter {
                     } else {
                         false
                     };
-                    if selector_trait_name == "Clone"
+                    if builtin_trait == Some("Clone")
                         && selector.method_name == "clone"
                         && !has_explicit_clone
                         && type_implements_trait(actual_target, "Clone", &selector.environment)
@@ -463,7 +468,7 @@ impl Interpreter {
                             span,
                         );
                     }
-                    if selector_trait_name == "IntoIterator"
+                    if builtin_trait == Some("IntoIterator")
                         && selector.method_name == "into_iter"
                         && type_implements_trait(actual_target, "Iterator", &selector.environment)
                     {
@@ -476,7 +481,7 @@ impl Interpreter {
                             span,
                         );
                     }
-                    if selector_trait_name == "IntoIterator"
+                    if builtin_trait == Some("IntoIterator")
                         && selector.method_name == "into_iter"
                         && (matches!(actual_target, Type::Array { .. })
                             || matches!(actual_target, Type::Named { name, .. } if name == "Vec"))
@@ -498,27 +503,27 @@ impl Interpreter {
                             ),
                         };
                     }
-                    let trait_name = selector_trait_name
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(&selector_trait_name);
-                    if let Some(trait_member) = rils_builtins::builtin(trait_name)
-                        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
-                        .and_then(|declaration| declaration.member(&selector.method_name))
+                    if let Some(trait_name) = builtin_trait
+                        && let Some(trait_member) = rils_builtins::builtin(trait_name)
+                            .filter(|declaration| {
+                                declaration.kind == rils_builtins::BuiltinKind::Trait
+                            })
+                            .and_then(|declaration| declaration.member(&selector.method_name))
                         && (rils_frontend::standard_library::builtin_member_for_type(
                             actual_target,
                             &selector.method_name,
                         )
                         .is_some()
                             || (trait_member.native_bridge
-                                && rils_frontend::standard_library::builtin_owner_name(
+                                && (rils_frontend::standard_library::builtin_owner_name(
                                     actual_target,
                                 )
                                 .is_some()
+                                    || !matches!(actual_target, Type::Named { .. }))
                                 && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))
                                 && type_implements_trait(
                                     actual_target,
-                                    trait_name,
+                                    &selector_trait_name,
                                     &selector.environment,
                                 )))
                         && let Some(symbol) = trait_member.native_symbol

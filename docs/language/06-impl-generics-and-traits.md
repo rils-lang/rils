@@ -2,7 +2,7 @@
 
 [← 返回语言手册目录](README.md)
 
-标准库比较契约包括 `PartialEq<Rhs = Self>`、`PartialOrd`、`Ord` 和 `Ordering`，算术契约包括 `Add<Rhs = Self>`。`Add` 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；有序集合与堆检查方法要求的 `Ord` 并调用对应实现，复制操作还检查 `Clone`。顺序比较和泛型加法需要声明相应约束。相等比较的既有结构回退与原生运算桥接仍在迁移中。
+标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd`、`Ord` 和 `Ordering`，算术契约包括 `Add<Rhs = Self>`。`Eq` 要求 `PartialEq`。`Add` 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和加法需要声明相应约束。原生运算桥接仍在迁移中。
 
 ## Impl
 
@@ -307,12 +307,18 @@ value.value + pair.0.value
 即使函数尚未被调用也会报告错误。类型别名和类型限定调用保留同一约束，
 `Cell<T>::set`、`replace` 不要求 Copy。详见 [Cell](05-data-types-and-collections.md#cell)。
 
-非泛型 struct 和 enum 还可使用 `#[derive(Eq, Hash)]` 作为 `HashMap` 的键或 `HashSet` 的元素。
+struct 和 enum 可使用 `#[derive(PartialEq, Eq, Hash)]` 作为 `HashMap` 的键或 `HashSet` 的元素。
 每个字段都必须实现对应的 trait，包括 enum 所有变体中的字段。字段类型先按声明作用域解析，
 因此类型别名、嵌套 `Option` / `Result` 和实现相应 trait 的用户类型都可参与；同名用户类型
-不会被当作标准库类型。
-字段目前支持 `()`、`bool`、整数、`char`、`string` 及由它们组成的 tuple、数组、`Option`、`Result`；
-浮点数、引用和其他命名类型不能派生。`Hash` 和 `Eq` 必须同时存在才能用作哈希键。
+不会被当作标准库类型。泛型类型的派生为类型参数增加相应的 trait 条件，具体实例仍须满足
+字段约束；浮点数和引用不能满足 `Eq` / `Hash`。`Hash` 和 `Eq` 必须同时存在才能用作哈希键；
+哈希集合使用用户定义的 `Hash` 与 `PartialEq`；相等的键必须产生相同的哈希。
+`Hash::hash<H: Hasher>(&self, state: &mut H)` 可向哈希状态写入数据；
+`core::hash::Hasher` 目前提供 `write(&mut self, bytes: &[u8])` 和 `finish(&self) -> u64`，
+`core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`。
+派生 Hash 会按字段调用对应实现，枚举还会写入变体标识。组合类型中的用户 `Hash::hash` 也会按具体
+`Hasher` 类型调用对应实现；解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
+组合原生值当前请使用 `<Type as Hash>::hash(&value, &mut state)`；`value.hash(&mut state)` 尚未接通。
 `BitFlags` 只由宿主 manifest 中标记为 flags 的 enum 自动实现；脚本 enum 当前没有位值语义，不能派生或手写实现该 trait。
 整数类型实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`；浮点类型实现 `Clone`、`Copy`、`Default`，
 但不实现 `Eq`、`Hash`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`，不实现 `Copy`。
@@ -453,6 +459,8 @@ Left::value(&both);
 `&mut self` 方法需要显式传入引用。
 `Iterator::next(&mut iterator)`、`Clone::clone(&value)` 等 trait 路径调用可在解释器和字节码 VM 中使用；
 标准库原生方法按 trait 导出符号分派，脚本类型则调用其对应的 trait impl。
+
+标准库 trait 的原生方法也可以使用方法语法，包括满足约束的 `Option<T>`、`Result<T, E>`、tuple 和数组。例如 `value.hash(&mut state)` 会借用 `value`，并通过字段的 `Hash` 实现处理嵌套用户类型；与 `<Type as Hash>::hash(&value, &mut state)` 使用同一实现。
 
 泛型参数支持一个或多个 trait bound：
 

@@ -7,7 +7,7 @@ fn empty<K, V>(map: &HashMap<K, V>) -> bool { map.is_empty() }
 fn combine<T: Eq + Hash + Clone>(left: &HashSet<T>, right: &HashSet<T>) { left.union(right); }
 mod model {
     pub struct HashMap<T> { value: T }
-    #[derive(Eq, Hash)]
+    #[derive(PartialEq, Eq, Hash)]
     pub struct Key { value: i32 }
 }
 let user: model::HashMap<f64> = model::HashMap { value: 1.5 };

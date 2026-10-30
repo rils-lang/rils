@@ -20,6 +20,15 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl<T: PartialEq, S: PartialEq> PartialEq for Vec<T, S> {
+        /// Compares elements in sequence order.
+        #[rils_sequence_context(rils_stdlib::stdlib::comparison::context::sequence_eq)]
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+
     impl<T, S: rils_stdlib::storage::SequenceRead> Vec<T, S> {
         /// Returns the element count.
         #[export_rils]
@@ -183,6 +192,8 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceSearch<T>> Vec<T, S> {
         /// Returns true when an equal element is present.
         #[export_rils]
+        #[rils_where(T: core::cmp::PartialEq)]
+        #[rils_sequence_context(rils_stdlib::storage::search_contains)]
         #[rils_return(bool)]
         pub fn contains(&self, value: &T) -> S::SearchOutput {
             self.0.contains(value)

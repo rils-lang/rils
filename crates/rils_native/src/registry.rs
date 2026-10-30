@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rils_syntax::Type;
-use rils_value::{DynamicLayout, DynamicValue, DynamicValueRef, NativeLeafRef};
+use rils_value::{DynamicLayout, DynamicValue, DynamicValueRef};
 
 pub type LayoutResolver<'a> = dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String> + 'a;
 pub type LayoutFactory =
@@ -19,21 +19,13 @@ pub struct ElementRegistration {
     pub clone_borrowed: fn(DynamicValueRef<'_>) -> Result<DynamicValue, String>,
 }
 
-/// A native leaf's immutable identity for hash and ordered collections.
-pub struct KeyRegistration {
-    pub matches: fn(&Type) -> bool,
-    pub key: fn(&NativeLeafRef<'_>) -> Result<crate::NativeKey, String>,
-    /// Whether this identity preserves the declaration's total ordering.
-    pub ordered: bool,
-}
-
 /// Immutable registration table. It stores function pointers, not runtime values.
 pub struct NativeRegistry {
     layouts: &'static [LayoutRegistration],
     elements: &'static [ElementRegistration],
-    pub(crate) keys: &'static [KeyRegistration],
     pub(crate) formats: &'static [crate::FormatRegistration],
     pub(crate) equalities: &'static [crate::EqualityRegistration],
+    pub(crate) hashes: &'static [crate::HashRegistration],
     pub(crate) comparisons: &'static [crate::ComparisonRegistration],
 }
 
@@ -45,24 +37,9 @@ impl NativeRegistry {
         Self {
             layouts,
             elements,
-            keys: &[],
             formats: &[],
             equalities: &[],
-            comparisons: &[],
-        }
-    }
-
-    pub const fn with_keys(
-        layouts: &'static [LayoutRegistration],
-        elements: &'static [ElementRegistration],
-        keys: &'static [KeyRegistration],
-    ) -> Self {
-        Self {
-            layouts,
-            elements,
-            keys,
-            formats: &[],
-            equalities: &[],
+            hashes: &[],
             comparisons: &[],
         }
     }
@@ -96,6 +73,11 @@ impl NativeRegistry {
         comparisons: &'static [crate::ComparisonRegistration],
     ) -> Self {
         self.comparisons = comparisons;
+        self
+    }
+
+    pub const fn with_hashes(mut self, hashes: &'static [crate::HashRegistration]) -> Self {
+        self.hashes = hashes;
         self
     }
 

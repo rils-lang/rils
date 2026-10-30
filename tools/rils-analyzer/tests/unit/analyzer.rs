@@ -34,6 +34,49 @@ fn formats_higher_order_function_declarations() {
 }
 
 #[test]
+fn completes_and_describes_structural_native_trait_methods() {
+    let text = include_str!("../fixtures/native_trait_methods.rils");
+    let analyzed = rils_frontend::analysis::analyze(text).unwrap();
+    assert!(
+        analyzed.diagnostics.is_empty(),
+        "{:?}",
+        analyzed.diagnostics
+    );
+    let uri = "file:///native-trait-methods.rils".to_owned();
+    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    for line in [4, 5] {
+        let items = server
+            .completion(&json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": 7 }
+            }))
+            .unwrap();
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, "hash")
+                    && item["detail"].as_str().unwrap_or_default().contains("&mut")),
+            "{items}"
+        );
+        let help = server
+            .signature_help(&json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": 12 }
+            }))
+            .unwrap();
+        assert!(
+            help["signatures"][0]["label"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("hash"),
+            "{help}"
+        );
+    }
+}
+
+#[test]
 fn provides_signature_help_for_incomplete_user_calls() {
     let text = "fn add(left: i32, right: i32) -> i32 { left + right }\nadd(1, ";
     let uri = "file:///signature.rils".to_owned();

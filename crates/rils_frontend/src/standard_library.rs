@@ -223,6 +223,7 @@ pub(crate) fn builtin_trait_member_type_with_iterator_item(
     name: &str,
     iterator_item: Option<Type>,
 ) -> Option<Type> {
+    let trait_name = builtin_trait_name(trait_name).unwrap_or(trait_name);
     let (member, self_type, mut generics) =
         if let Some(member) = builtin_trait_member_for_type(object, trait_name, name) {
             let (_, self_type, generics) = builtin_owner(object)?;
@@ -261,6 +262,27 @@ pub(crate) fn builtin_trait_member_type_with_iterator_item(
 
 pub fn builtin_receiver_mode(object: &Type, name: &str) -> Option<rils_builtins::ReceiverMode> {
     builtin_member_for_type(object, name)?.receiver
+}
+
+/// Resolve native trait methods through their declared trait and an obligation
+/// query. Structural types need not have a named built-in owner.
+pub fn native_trait_method_candidates(
+    name: &str,
+    mut satisfies: impl FnMut(&str) -> bool,
+) -> Vec<(String, &'static rils_builtins::BuiltinMember)> {
+    rils_builtins::BUILTINS
+        .iter()
+        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+        .filter_map(|declaration| {
+            let member = declaration.member(name)?;
+            let (module, _) = rils_builtins::native_definitions::TRAIT_EXPORTS
+                .iter()
+                .find(|(_, name)| *name == declaration.path)?;
+            let owner = format!("{module}::{}", declaration.path);
+            (member.receiver.is_some() && member.native_symbol.is_some() && satisfies(&owner))
+                .then_some((owner, member))
+        })
+        .collect()
 }
 
 pub fn builtin_member_for_type(

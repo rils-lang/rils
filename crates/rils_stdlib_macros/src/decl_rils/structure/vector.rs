@@ -58,10 +58,10 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
             .filter(|attr| attr.path().is_ident("rils_sequence_context"))
             .collect::<Vec<_>>();
         if !markers.is_empty() {
-            if markers.len() != 1 || implementation.is_some() || method.sig.receiver().is_none() {
+            if markers.len() != 1 || method.sig.receiver().is_none() {
                 return Err(Error::new_spanned(
                     method,
-                    "sequence context requires one handler on an inherent receiver method",
+                    "sequence context requires one handler on a receiver method",
                 ));
             }
             let handler: Path = markers[0].parse_args()?;

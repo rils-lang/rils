@@ -40,8 +40,7 @@ pub(super) fn collect_trait_callables(
     statements: &[Stmt],
     module: &[String],
     resolver: &rils_frontend::semantic::DeclarationTypeResolver,
-    definitions: &rils_frontend::semantic::DefMap,
-    callables: &HashMap<rils_frontend::DefId, MethodInfo>,
+    callables: &HashMap<String, MethodInfo>,
     result: &mut TraitCallables,
 ) {
     for statement in statements {
@@ -53,7 +52,13 @@ pub(super) fn collect_trait_callables(
                 methods,
                 ..
             } => {
-                let Type::Named { name: target, .. } = resolver.resolve(target, module) else {
+                let Some(method_target) = qualified_type_name(module, target) else {
+                    continue;
+                };
+                let method_trait =
+                    normalized_trait_name(resolver, target, module, trait_name, trait_arguments);
+                let resolved_target = resolver.resolve(target, module);
+                let Type::Named { name: target, .. } = &resolved_target else {
                     continue;
                 };
                 let Type::Named {
@@ -72,14 +77,15 @@ pub(super) fn collect_trait_callables(
                         .collect(),
                 };
                 let trait_name = resolver
-                    .trait_instance(&Type::named(&target), &required)
+                    .trait_instance(&resolved_target, &required)
                     .unwrap_or(required)
                     .to_string();
                 for method in methods {
-                    if let Some(callable) = definitions
-                        .resolution(method.name_span)
-                        .and_then(|definition| callables.get(&definition))
-                    {
+                    if let Some(callable) = callables.get(&method_key(
+                        &method_target,
+                        Some(&method_trait),
+                        &method.name,
+                    )) {
                         result.insert(
                             (target.clone(), trait_name.clone(), method.name.clone()),
                             *callable,
@@ -94,14 +100,7 @@ pub(super) fn collect_trait_callables(
             } => {
                 let mut module = module.to_vec();
                 module.push(name.clone());
-                collect_trait_callables(
-                    children,
-                    &module,
-                    resolver,
-                    definitions,
-                    callables,
-                    result,
-                );
+                collect_trait_callables(children, &module, resolver, callables, result);
             }
             _ => {}
         }
@@ -504,13 +503,7 @@ pub(super) fn collect_method_symbols(
                     continue;
                 };
                 let trait_name = trait_name.as_deref().map(|name| {
-                    normalized_trait_name(
-                        resolver,
-                        target,
-                        prefix,
-                        &qualify_symbol(prefix, name),
-                        trait_arguments,
-                    )
+                    normalized_trait_name(resolver, target, prefix, name, trait_arguments)
                 });
                 for method in definitions {
                     let info = MethodInfo {
@@ -565,12 +558,12 @@ pub(super) fn collect_method_declarations<'a>(
                 let Some(target_name) = qualified_type_name(prefix, target) else {
                     continue;
                 };
-                let trait_name = trait_name
-                    .as_deref()
-                    .map(|name| qualify_symbol(prefix, name));
                 let trait_instance = trait_name.as_ref().map(|name| {
                     normalized_trait_name(resolver, target, prefix, name, trait_arguments)
                 });
+                let trait_name = trait_name
+                    .as_deref()
+                    .map(|name| qualify_symbol(prefix, name));
                 for method in definitions {
                     let key = method_key(&target_name, trait_instance.as_deref(), &method.name);
                     let info = methods[&key];
@@ -745,6 +738,7 @@ pub(super) fn trait_implementations(
                 trait_name,
                 source,
                 methods,
+                generic_methods: Vec::new(),
             },
         )
         .collect::<Vec<_>>();
@@ -798,6 +792,7 @@ pub(super) fn collect_marker_trait_implementations(
                         trait_name: builtin_trait.into(),
                         source,
                         methods: HashMap::new(),
+                        generic_methods: Vec::new(),
                     });
                 }
             }

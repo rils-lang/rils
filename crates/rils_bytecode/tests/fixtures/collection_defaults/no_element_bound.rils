@@ -1,4 +1,4 @@
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 struct Item { value: i32 }
 
 #[derive(Default)]

@@ -463,6 +463,19 @@ impl Inferencer<'_> {
             } => {
                 let left_type = self.expression(left, returns);
                 let right_type = self.expression(right, returns);
+                if let Some(trait_name) = rils_builtins::equality_contract(*operator) {
+                    let target = self.resolve_type(&left_type);
+                    let rhs = self.resolve_type(&right_type);
+                    let required = Type::Named {
+                        name: trait_name.into(),
+                        arguments: vec![rhs],
+                    };
+                    if self.declaration_types.trait_obligation(&target, &required)
+                        == crate::semantic::TraitObligation::Satisfied
+                    {
+                        return Type::Bool;
+                    }
+                }
                 if let Some((trait_name, _)) = rils_builtins::binary_operator_contract(*operator) {
                     let left_resolved = self.resolve_type(&left_type);
                     let right_resolved = self.resolve_type(&right_type);

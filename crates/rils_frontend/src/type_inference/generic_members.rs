@@ -2,6 +2,20 @@
 use super::*;
 
 impl Inferencer<'_> {
+    pub(super) fn native_trait_member_type(&self, target: &Type, member: &str) -> Option<Type> {
+        if matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+        {
+            return None;
+        }
+        let candidates = crate::standard_library::native_trait_method_candidates(member, |owner| {
+            self.declaration_types.implements_trait(target, owner)
+        });
+        let [(owner, _)] = candidates.as_slice() else {
+            return None;
+        };
+        crate::standard_library::builtin_trait_member_type(owner, target, member)
+    }
+
     pub(super) fn selected_member_type(
         &self,
         target: &Type,

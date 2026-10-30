@@ -91,8 +91,8 @@ impl Input {
         }
         let methods = self.methods()?;
         self.associated_types()?;
-        if (matches!(name.as_str(), "Clone" | "Default") && methods.len() != 1)
-            || (matches!(name.as_str(), "Copy" | "Eq" | "Hash" | "BitFlags") && !methods.is_empty())
+        if (matches!(name.as_str(), "Clone" | "Default" | "Hash") && methods.len() != 1)
+            || (matches!(name.as_str(), "Copy" | "Eq" | "BitFlags") && !methods.is_empty())
         {
             return Err(Error::new_spanned(
                 &self.item,
@@ -107,6 +107,7 @@ impl Input {
                         && matches!(method.sig.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_some() && receiver.mutability.is_none())
                 }
                 "Default" => method.sig.ident == "default" && method.sig.inputs.is_empty(),
+                "Hash" => valid_hash_signature(method),
                 _ => true,
             };
             if !valid_signature
@@ -312,15 +313,19 @@ impl Input {
             let name = method.sig.ident.to_string();
             let docs = super::documentation(&method.attrs);
             let has_receiver = matches!(method.sig.inputs.first(), Some(FnArg::Receiver(_)));
+            // Method parameters can appear in argument and result types just as
+            // trait parameters do. Preserve their bounds in the shared metadata.
+            let mut generics = self.item.generics.clone();
+            generics.params.extend(method.sig.generics.params.iter().cloned());
             let parameters = method.sig.inputs.iter().skip(usize::from(has_receiver)).map(|argument| {
                 let FnArg::Typed(argument) = argument else {
                     return Err(Error::new_spanned(argument, "unexpected receiver"));
                 };
-                type_patterns::with_generics(&argument.ty, &self.item.generics)
+                type_patterns::with_generics(&argument.ty, &generics)
             }).collect::<syn::Result<Vec<_>>>()?;
             let result = match &method.sig.output {
                 ReturnType::Default => quote!(crate::TypePattern::Unit),
-                ReturnType::Type(_, ty) => type_patterns::with_generics(ty, &self.item.generics)?,
+                ReturnType::Type(_, ty) => type_patterns::with_generics(ty, &generics)?,
             };
             let kind = if has_receiver { quote!(crate::BuiltinMemberKind::Method) } else { quote!(crate::BuiltinMemberKind::AssociatedFunction) };
             let receiver = match method.sig.receiver() {
@@ -387,6 +392,25 @@ impl Input {
             };
         })
     }
+}
+
+fn valid_hash_signature(method: &TraitItemFn) -> bool {
+    let mut generics = method.sig.generics.type_params();
+    let Some(parameter) = generics.next() else {
+        return false;
+    };
+    let hasher_bound = matches!(parameter.bounds.iter().collect::<Vec<_>>().as_slice(),
+        [syn::TypeParamBound::Trait(bound)] if bound.path.segments.last().is_some_and(|part| part.ident == "Hasher"));
+    let state = method.sig.inputs.iter().nth(1);
+    method.sig.ident == "hash"
+        && method.sig.inputs.len() == 2
+        && method.sig.generics.params.len() == 1
+        && method.sig.generics.where_clause.is_none()
+        && hasher_bound
+        && matches!(method.sig.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_some() && receiver.mutability.is_none())
+        && matches!(state, Some(FnArg::Typed(argument)) if matches!(argument.ty.as_ref(), Type::Reference(reference)
+            if reference.mutability.is_some() && matches!(reference.elem.as_ref(), Type::Path(path) if path.path.is_ident(&parameter.ident))))
+        && matches!(method.sig.output, ReturnType::Default)
 }
 
 pub(super) fn mixed_trait_binding(module: Path, item: ItemTrait) -> syn::Result<Path> {
@@ -591,13 +615,6 @@ mod tests {
                     pub trait Eq: ::core::cmp::Eq {}
                 ),
                 "pub trait Eq {}",
-            ),
-            (
-                syn::parse_quote!(core::hash::hash),
-                syn::parse_quote!(
-                    pub trait Hash: ::core::hash::Hash {}
-                ),
-                "pub trait Hash {}",
             ),
             (
                 syn::parse_quote!(core::bit_flags::bit_flags),

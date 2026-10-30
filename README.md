@@ -114,9 +114,9 @@ Option/Result 的普通消费式方法和回调方法由过程宏按签名生成
 前端推断、类型检查和 HIR 使用共享的声明类型解析器，保留定义模块内的完整类型路径，并展开参数、返回值及字段中的透明类型别名。嵌套模块可以遮蔽外层同名声明，函数签名与 enum 穷尽检查保留各自模块身份。标准库泛型别名的关联调用支持从结果标注和实参推断类型，包括多层别名、导入及链式结果调用。跨模块原生 Option/Result 字段替换、直接赋值 `None` 和链式泛型别名返回值在解释器、VM 与字节码加载后执行中保持一致。
 独立的 [`rils_value`](crates/rils_value/README.md) crate 提供按 Rust 布局存储的原生值与类型操作注册；小型 Copy 值直接内联，其他值使用共享存储。`NativeType` 也会自动登记组合叶子布局及拥有型转换，使任意注册的 Rust 负载可移入动态组合存储再取回；执行层已在 tuple 中保留描述符上下文，兼容 HashMap/BTreeMap 的拥有型条目也直接返回原生 tuple。兼容 Map 的插入、查询、删除以及有序集合首尾查询直接返回原生 Option；集合保留输出布局和声明，删除至空或清空后仍能构造带完整类型的 None。`Range<T>`、所有标准库整数宽度、`f32`、`f64` 和 `string` 已在解释器与字节码 VM 中使用原生负载；Rust 宿主通过 `native_i16` / `Value::get_cloned::<i16>` 等对应宽度的方法构造和读取整数，浮点与字符串分别使用 `native_f32` / `get_cloned::<f32>`、`native_f64` / `get_cloned::<f64>`、`native_string` / `get_cloned::<String>`。整数与浮点方法由标准库声明生成注册，并通过类型化上下文调用 Rust 方法。`type_of(1..3)` 保留泛型参数，返回 `"Range<i32>"`。
 
-原生 Option/Result、记录、enum 和 Vec 的比较直接借用活动负载与字段，`Vec::contains(&value)` 也读取原元素和查询值，不隐式复制内容。基础数值比较由标准库声明生成注册，包装类型与原始标量通过安全的借用映射比较。Rust 宿主可用 `Value::try_equal()` 获取缺失注册、已 move 字段或访问冲突等错误；旧 sum 变体及拥有型快照接口仍在迁移。
+原生 Option/Result、记录、enum 和 Vec 的比较直接借用活动负载与字段。`Vec`、数组和切片的 `contains(&value)` 要求元素实现 `PartialEq`，逐项调用声明的比较方法，不隐式复制内容；引用元素比较其被引用的值。基础数值比较由标准库声明生成注册，包装类型与原始标量通过安全的借用映射比较。Rust 宿主可用 `Value::try_equal()` 获取缺失注册、已 move 字段或访问冲突等错误；旧 sum 变体及拥有型快照接口仍在迁移。
 
-原生 HashMap/HashSet/BTreeMap/BTreeSet 的键查询读取原始借用值，不再复制键负载或还原成旧 `Value`；`get_cloned` 仅复制返回值。整数、bool、char、string 的哈希键能力来自标准库注册；有序集合和 BinaryHeap 按标准库声明调用 Ord。查询保留完整泛型类型与 `Eq + Hash` 检查，不隐式授予 Copy/Clone。不可变键身份仍可能分配字符串或复合身份数据。旧 Map/Set 的键、值和元素投影也已接入共享借用入口，宿主可通过 `RilsValue::with_ref()` 读取原始叶子，通过 `with_native_view()` 读取原生组合负载；读取保留集合 guard 与声明元数据，失效引用和访问冲突返回错误。 旧 Map/Set 自身的查询也通过独立 `KeyIdentity` 借用提取键身份，保留完整类型，支持非 Clone 查询负载；`HashKey` 已改为不透明键对象。旧 Map/Set 的消费式迭代器直接移出键负载，独占字符串保留原缓冲区；部分 move 的 Map 或冲突访问会在转移条目前报错。 旧集合的拥有型插入也直接移动键和值；共享非 Copy 键须先显式 Clone 才能独立消费。`HashKey::to_value/into_value` 返回 `Result`，缺少 Clone 等错误可由宿主处理，显示键时不复制负载。 借用迭代器及条目引用只保存共享键身份，不再额外持有键负载；保留定位身份不会阻止借用结束后移动原键。 旧集合方法也直接借用 receiver 执行，嵌套来源与集合运算的两个输入均保留访问 guard，访问冲突返回错误。 借用迭代器的 Option 返回值和 Map 引用 tuple 已直接使用原生布局；引用的类型判断也直接读取借用视图，不要求负载实现 Clone。 原生 tuple 和定长数组在 Option/Result 解包、序列取出和字段移出后也保留原生布局与声明身份；Rust 宿主应通过布局视图或 `NativeInstancePlace` 读取，tuple/数组字面量及默认值也直接使用完整类型构造原生布局；兼容集合返回值继续迁移。
+原生 HashMap/HashSet/BTreeMap/BTreeSet 的键查询读取原始借用值，不复制查询键；`get_cloned` 仅复制返回值。哈希集合调用声明的 `Hash` 和 `PartialEq`，有序集合和 BinaryHeap 调用 `Ord`。哈希集合目前线性扫描条目，尚无哈希索引。集合迭代和投影保留原生布局、声明上下文及借用保护；宿主可通过 `RilsValue::with_ref()` 读取叶子，通过 `with_native_view()` 读取组合负载。消费式迭代移动键和值，共享的非 Copy 值需先显式 Clone 才能独立消费。
 
 原生数组支持索引、引用写回、共享查询和迭代；消费式迭代按需移出元素，`Vec::from(array)` 直接转移原生元素存储。索引不能移出非 Copy 元素。空数组保留完整元素声明，原生 `[T; 0]` 的 Copy 仍由 T 的能力决定；用户类型不会因字段均为 Copy 自动获得 Copy。Rust 宿主构造数组布局使用 `DynamicLayout::array(item_layout, length)`。
 
@@ -150,9 +150,9 @@ Option/Result 的普通消费式方法和回调方法由过程宏按签名生成
 数组、`Vec<T>`、Map 和 Set 还提供 `iter()` 借用遍历，遍历后可继续使用原集合。数组和 `Vec<T>` 的拥有型 `into_iter()` 按 `next()` 的调用逐项移出元素。
 `Iterator::next(&mut iterator)` 等显式 trait 路径调用在解释器和字节码 VM 中均可用。
 Struct 和 enum 支持 `#[derive(Clone)]`、`#[derive(Copy)]`、`#[derive(Eq, Hash)]`；struct 也支持 `#[derive(Default)]`。`Clone` 逐字段调用对应 trait 实现，用户类型必须显式实现 `Copy`，并同时实现父 trait `Clone`；所有字段（enum 的所有变体）均须为 Copy，仅含 Copy 字段不会自动获得 Copy。
-`Eq` / `Hash` 派生目前适用于非泛型类型，要求每个字段实现对应 trait；字段可包含类型别名、原生 `Option` / `Result` 和已实现相应 trait 的用户类型。
+`Eq` / `Hash` 派生支持泛型类型并要求字段实现对应 trait；字段可包含类型别名、原生 `Option` / `Result` 和已实现相应 trait 的用户类型。组合值可用 `value.hash(&mut state)` 调用标准库 trait 方法；哈希集合通过 `Hash::hash` 和 `PartialEq` 调用用户实现；当前使用线性扫描，哈希索引仍待实现。
 整数实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`、`PartialOrd` 和 `Ord`；`f32`、`f64` 实现 `Clone`、`Copy`、`Default` 和 `PartialOrd`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`、`PartialOrd` 和 `Ord`。
-标准库声明 `Ordering`、`PartialEq`、`PartialOrd`、`Ord` 和 `Add`。用户类型可实现 `Add<Rhs>` 并声明 `Output`；`==` 和 `!=` 优先调用用户声明的 `PartialEq<Rhs>` 方法。比较借用非 Copy 操作数；未声明相等实现的值目前仍沿用既有结构比较。`<`、`<=`、`>`、`>=` 使用 `PartialOrd`，不可比较的值（如 NaN）使这四种比较均为 false。有序容器按声明检查 `Ord` 并执行用户自定义比较。
+标准库声明 `Ordering`、`PartialEq`、`PartialOrd`、`Ord` 和 `Add`。用户类型可实现 `Add<Rhs>` 并声明 `Output`；`==` 和 `!=` 要求 `PartialEq<Rhs>` 并借用操作数。结构体和枚举可派生 `PartialEq`，组合值比较递归调用元素的相等实现；`Eq` 要求 `PartialEq`。`<`、`<=`、`>`、`>=` 使用 `PartialOrd`，不可比较的值（如 NaN）使这四种比较均为 false。有序容器按声明检查 `Ord` 并执行用户自定义比较。
 泛型 trait 可声明类型参数；解释器可按函数签名和捕获行为检查标准库的 `FnOnce<Args, Output>`、`FnMut<Args, Output>`、`Fn<Args, Output>` bound。字节码编译器当前会明确拒绝这组三种 bound，直到共享前端完成相同的检查。Option/Result 的 `map`、`and_then`、`or_else` 等导出方法，以及 `core::ops::apply_twice`、`combine`、`chain` 等导出自由函数，已可在解释器和字节码中调用 Rils 函数或闭包；`Option::filter` 还可把共享引用交给谓词。回调错误保留源码位置。
 
 实现 `Iterator` 的 Rils 类型只需声明 `Item` 并实现 `next`，可使用或重写标准库 trait 中定义的默认方法；解释器和字节码均从这些方法体执行，元素类型从关联类型 `Item` 解析。它还会自动实现 `IntoIterator`，`into_iter()` 返回自身，可直接用于 `for`。

@@ -19,7 +19,7 @@ mod sum;
 use sum::native_tokens;
 pub(crate) mod structure;
 pub(crate) mod trait_definition;
-mod trait_impls;
+pub(crate) mod trait_impls;
 
 struct DefinitionInput {
     path: Path,

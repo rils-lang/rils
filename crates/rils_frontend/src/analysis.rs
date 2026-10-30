@@ -102,6 +102,7 @@ impl AnalysisDiagnostic {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentAnalysis {
     lexical_scopes: Vec<scope::LexicalScope>,
+    native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     /// Generic bodies must be valid for their declared bounds, independently of
     /// the concrete arguments a dynamic interpreter happens to receive.
@@ -117,6 +118,16 @@ pub struct DocumentAnalysis {
 }
 
 impl DocumentAnalysis {
+    /// Applicable native trait methods for a resolved receiver type.
+    pub fn native_trait_members(&self, receiver: &Type) -> &[(String, String)] {
+        let receiver = match receiver {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            receiver => receiver,
+        };
+        self.native_trait_members
+            .get(receiver)
+            .map_or(&[], Vec::as_slice)
+    }
     /// Returns the first blocking diagnostic in source order.
     pub fn first_error(&self) -> Option<&AnalysisDiagnostic> {
         self.diagnostics
@@ -125,6 +136,7 @@ impl DocumentAnalysis {
     }
 
     pub(crate) fn extend(&mut self, other: Self) {
+        self.native_trait_members.extend(other.native_trait_members);
         self.lexical_scopes.extend(other.lexical_scopes);
         self.diagnostics.extend(other.diagnostics);
         self.generic_ownership_diagnostics
@@ -759,6 +771,57 @@ impl Analyzer {
             self.host_contract.as_ref(),
             (&declaration_types, &self.module_path),
         );
+        for ty in inference.expression_types_by_id.values() {
+            let ty = match ty {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                ty => ty,
+            };
+            if self.result.native_trait_members.contains_key(ty) {
+                continue;
+            }
+            let mut members = Vec::new();
+            if matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name)) {
+                self.result.native_trait_members.insert(ty.clone(), members);
+                continue;
+            }
+            if !ty.is_concrete_type() {
+                self.result.native_trait_members.insert(ty.clone(), members);
+                continue;
+            }
+            for declaration in rils_builtins::BUILTINS
+                .iter()
+                .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+            {
+                for member in declaration
+                    .members
+                    .iter()
+                    .filter(|member| member.receiver.is_some() && member.native_symbol.is_some())
+                {
+                    let candidates = crate::standard_library::native_trait_method_candidates(
+                        member.name,
+                        |owner| declaration_types.implements_trait(ty, owner),
+                    );
+                    if let [(owner, _)] = candidates.as_slice()
+                        && declaration_types
+                            .member_candidates(ty, member.name)
+                            .is_none_or(|available| {
+                                available
+                                    .iter()
+                                    .filter(|(_, result)| {
+                                        *result == crate::semantic::TraitObligation::Satisfied
+                                    })
+                                    .count()
+                                    == 1
+                            })
+                    {
+                        members.push((owner.clone(), member.name.to_owned()));
+                    }
+                }
+            }
+            members.sort();
+            members.dedup();
+            self.result.native_trait_members.insert(ty.clone(), members);
+        }
         // Every checker consumes the same immutable source AST. Canonical Host
         // identities live in side tables and must not be written back into syntax.
         let checker_expression_ids =

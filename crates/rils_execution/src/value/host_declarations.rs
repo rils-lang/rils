@@ -19,6 +19,7 @@ pub fn enum_definition(name: String, definition: &HostEnumDefinition) -> Rc<Enum
         methods: RefCell::default(),
         trait_methods: RefCell::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::new(["Clone".into(), "Copy".into()].into_iter().collect()),
         associated_types: RefCell::default(),
     })

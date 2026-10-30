@@ -576,6 +576,20 @@ fn resolve_callee(
                 }
                 return None;
             }
+            let candidates = crate::standard_library::native_trait_method_candidates(
+                name,
+                |owner| {
+                    receiver.is_concrete_type()
+                        && !matches!(receiver, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
+                        && callables.declarations.implements_trait(receiver, owner)
+                },
+            );
+            if let [(_, member)] = candidates.as_slice() {
+                return Some(ResolvedCall::Native {
+                    symbol: member.native_symbol?,
+                    receiver: member.receiver,
+                });
+            }
             let Type::Named { name: owner, .. } = receiver else {
                 return None;
             };

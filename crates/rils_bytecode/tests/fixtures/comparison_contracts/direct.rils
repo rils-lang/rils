@@ -1,3 +1,4 @@
+#[derive(PartialEq)]
 struct Ranked { value: i32 }
 
 impl Eq for Ranked {}

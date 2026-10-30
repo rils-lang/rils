@@ -103,7 +103,7 @@ let values: [i32; 3] = [7, 8, 9];
 let result = first(&values);
 ```
 
-数组和切片可调用 `len()`、`is_empty()`、`contains()`、`iter()` 等共享读取方法。只有拥有型数组可调用消费式 `into_iter()`；对 `&[T]` 或 `&[T; N]` 请使用 `iter()` 借用遍历。
+数组和切片可调用 `len()`、`is_empty()`、`contains()`、`iter()` 等共享读取方法。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。只有拥有型数组可调用消费式 `into_iter()`；对 `&[T]` 或 `&[T; N]` 请使用 `iter()` 借用遍历。
 
 数组元素必须同型，索引必须是 `usize`。无后缀整数字面量及由它初始化的绑定可从索引用法推导为 `usize`。索引表达式只复制 `Copy` 元素；非 Copy 元素不能
 通过索引移出，但可以通过 `&values[index]` 或 `&mut values[index]` 局部借用。
@@ -239,9 +239,9 @@ let first = ranks.first_cloned().unwrap(); // first.number == 2
 
 ## HashMap 与 HashSet
 
-`HashMap<K, V>` 和 `HashSet<T>` 位于 prelude，也可通过 `std::collections` 访问。当前可作为键或
-集合元素的类型是实现内建 `Eq + Hash` 的 `bool`、整数、`char`、`string`，以及字段可递归作为键的
-非泛型 struct 和 enum。后两者可用 `#[derive(Eq, Hash)]`。约束由各方法的标准库声明提供：
+`HashMap<K, V>` 和 `HashSet<T>` 位于 prelude，也可通过 `std::collections` 访问。键或集合元素须满足
+`Eq + Hash`；基础类型、组合类型及实现相应 trait 的用户 struct/enum 均可使用。用户类型可派生
+`PartialEq, Eq, Hash`，也可手写实现。约束由各方法的标准库声明提供：
 
 | 操作 | 条件 |
 | --- | --- |
@@ -264,9 +264,9 @@ let first = ranks.first_cloned().unwrap(); // first.number == 2
 原生 Map/Set 的 `contains_key` / `contains`、`get_cloned`、`remove` 直接借用查询键，
 支持 Option/Result、tuple、数组及合法用户类型的组合，不要求查询键实现 Clone。
 `get_cloned` 仍需复制返回值。查询检查完整键类型，用户 struct/enum 仍须实现 `Eq + Hash`；
-字段可 Copy 不会自动使用户类型成为 Copy。整数、bool、char、string 的哈希键身份
-由标准库注册，有序集合则使用标准库的 `Ord` 比较。字符串及复合键的不可变身份数据
-仍可能分配空间，但不再构造查询键的旧 Value 快照。
+字段可 Copy 不会自动使用户类型成为 Copy。哈希集合调用键的 `Hash`，哈希相同时再调用
+`PartialEq`；相等的键必须产生相同的哈希。Map 对相等键插入新值时保留原键。
+目前底层使用线性扫描并逐项计算哈希，不保证哈希表的平均常数时间性能。
 
 Rust 宿主通过原生视图或词法投影观察集合。查询身份包含完整类型，例如不同整数宽度、
 `None::<i32>` 与 `None::<string>` 不混用；类型不匹配会报错。键策略由标准库提供，执行层

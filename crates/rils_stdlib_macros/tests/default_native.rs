@@ -48,17 +48,6 @@ mod sequence_access {
             Value::Bool(self)
         }
     }
-    pub struct Query<'a>(&'a Value);
-    impl<'a> Query<'a> {
-        pub fn new(value: &'a Value) -> Self {
-            Self(value)
-        }
-    }
-    impl fixture::Search<Query<'_>> for fixture::Length {
-        fn matches(&self, value: &Query<'_>) -> Result<bool, String> {
-            fixture::Search::<usize>::matches(self, &value.0.get_cloned::<usize>()?)
-        }
-    }
     pub struct Call<'a>(&'a Value);
     impl<'a> Call<'a> {
         pub fn prepare(value: &'a Value, schema: &EntrySchema, _: bool) -> Result<Self, String> {
@@ -176,31 +165,6 @@ fn custom_mutation_methods_execute_their_bodies_and_preserve_failures() {
         Some(Ok(Value::Usize(0)))
     );
     assert!(items.borrow().is_empty());
-}
-
-#[test]
-fn custom_shared_element_queries_execute_the_body_and_propagate_errors() {
-    let symbol = "core::fixture::vec::lacks";
-    for (needle, expected) in [
-        (3, Ok(Value::Bool(false))),
-        (4, Ok(Value::Bool(true))),
-        (13, Err("query refused".into())),
-    ] {
-        assert_eq!(
-            generated::vector::call_symbol(symbol, &[Value::Usize(3), Value::Usize(needle)]),
-            Some(expected)
-        );
-    }
-    assert!(
-        generated::vector::call_symbol(symbol, &[Value::Usize(3)])
-            .unwrap()
-            .is_err()
-    );
-    assert!(
-        generated::vector::call_symbol(symbol, &[Value::Usize(3), Value::Bool(true)])
-            .unwrap()
-            .is_err()
-    );
 }
 
 #[test]

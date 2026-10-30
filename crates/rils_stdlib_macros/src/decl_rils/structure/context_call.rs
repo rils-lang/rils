@@ -25,12 +25,19 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<proc_macro2:
     let mut arms = Vec::new();
     let mut symbols = Vec::new();
     let module = &definition.path;
-    for method in &definition.methods {
+    for (method, implementation) in definition
+        .methods
+        .iter()
+        .map(|method| (method, None))
+        .chain(
+            exported_trait_methods(definition)
+                .map(|(method, implementation)| (method, Some(implementation))),
+        )
+    {
         let Some(handler) = handler(method)? else {
             continue;
         };
-        let name = &method.sig.ident;
-        let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
+        let symbol = symbol(module, method, implementation);
         let arity = method.sig.inputs.len();
         arms.push(quote! {
             #symbol => Some(if arguments.len() == #arity {
@@ -50,4 +57,17 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<proc_macro2:
             match symbol { #(#arms)* _ => None }
         }
     }))
+}
+
+pub(super) fn symbol(
+    module: &Path,
+    method: &ImplItemFn,
+    implementation: Option<&ItemImpl>,
+) -> String {
+    let module = quote!(#module).to_string().replace(' ', "");
+    let name = &method.sig.ident;
+    match implementation.and_then(|item| item.trait_.as_ref()) {
+        Some((_, path, _)) => format!("{module}::{}::{name}", path.segments.last().unwrap().ident),
+        None => format!("{module}::{name}"),
+    }
 }

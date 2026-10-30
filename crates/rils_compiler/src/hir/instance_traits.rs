@@ -1,7 +1,68 @@
 //! Materialize dynamic trait entry points for concrete types seen by lowering.
 use super::*;
 
+pub(super) type CallbackRequirements = HashSet<(String, String, Vec<Type>)>;
+
 impl FunctionLowerer<'_> {
+    pub(super) fn remember_callbacks(
+        &self,
+        symbol: &str,
+        arguments: &[&Expr],
+        span: Span,
+    ) -> Result<(), CompileError> {
+        for (_, trait_name, method, index) in
+            rils_builtins::native_definitions::CALLBACK_REQUIREMENTS
+                .iter()
+                .filter(|(native, _, _, _)| *native == symbol)
+        {
+            let ty = arguments
+                .get(*index)
+                .and_then(|argument| self.expression_type(argument))
+                .map(|ty| self.resolved_signature_type(&ty))
+                .map(|ty| match ty {
+                    Type::Reference { inner, .. } => *inner,
+                    other => other,
+                })
+                .filter(Type::is_concrete_type)
+                .ok_or_else(|| {
+                    CompileError::new("native callback requires a concrete argument type", span)
+                })?;
+            self.remember_concrete_type(&ty);
+            self.generated.callbacks.borrow_mut().insert((
+                (*trait_name).into(),
+                (*method).into(),
+                vec![ty],
+            ));
+        }
+        self.remember_fixed_callbacks(symbol, span)
+    }
+
+    pub(super) fn remember_fixed_callbacks(
+        &self,
+        symbol: &str,
+        span: Span,
+    ) -> Result<(), CompileError> {
+        for (_, trait_name, method, argument) in
+            rils_builtins::native_definitions::FIXED_CALLBACK_REQUIREMENTS
+                .iter()
+                .filter(|(native, _, _, _)| *native == symbol)
+        {
+            let ty = self.resolved_signature_type(&Type::named(*argument));
+            if !ty.is_concrete_type() {
+                return Err(CompileError::new(
+                    "native callback requires a concrete declared type",
+                    span,
+                ));
+            }
+            self.remember_concrete_type(&ty);
+            self.generated.callbacks.borrow_mut().insert((
+                (*trait_name).into(),
+                (*method).into(),
+                vec![ty],
+            ));
+        }
+        Ok(())
+    }
     pub(super) fn remember_concrete_type(&self, ty: &Type) {
         self.remember_type(ty, &mut HashSet::new());
     }
@@ -109,14 +170,18 @@ impl FunctionLowerer<'_> {
         iterators: &mut HashMap<String, HirIteratorMethods>,
         implementations: &mut Vec<HirTraitImplementation>,
     ) -> Result<(), CompileError> {
-        let copy_templates = implementations
+        let marker_templates = implementations
             .iter()
-            .filter(|implementation| implementation.trait_name == "Copy")
+            .filter(|implementation| {
+                implementation.methods.is_empty()
+                    && matches!(implementation.trait_name.as_str(), "Eq" | "Hash" | "Copy")
+            })
             .cloned()
             .collect::<Vec<_>>();
         // Generic markers are materialized by exact instance, just like methods.
         implementations.retain(|implementation| {
-            implementation.trait_name != "Copy"
+            !implementation.methods.is_empty()
+                || !matches!(implementation.trait_name.as_str(), "Eq" | "Hash" | "Copy")
                 || !self
                     .type_definitions
                     .iter()
@@ -160,124 +225,221 @@ impl FunctionLowerer<'_> {
                 .any(|id| self.generated.templates.contains_key(&id))
         });
         let mut visited = HashSet::new();
+        let mut instantiated = HashSet::new();
         loop {
-            let mut pending = self
+            loop {
+                let mut pending = self
+                    .generated
+                    .concrete_types
+                    .borrow()
+                    .iter()
+                    .filter(|ty| !visited.contains(*ty))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                pending.sort_by_key(ToString::to_string);
+                if pending.is_empty() {
+                    break;
+                }
+                for target in pending {
+                    visited.insert(target.clone());
+                    let Type::Named { name, .. } = &target else {
+                        continue;
+                    };
+                    for template in marker_templates
+                        .iter()
+                        .filter(|template| template.target == *name)
+                    {
+                        if self
+                            .declaration_types
+                            .implements_trait(&target, &template.trait_name)
+                            && !implementations.iter().any(|entry| {
+                                entry.trait_name == template.trait_name
+                                    && entry.target == target.to_string()
+                            })
+                        {
+                            let mut entry = template.clone();
+                            entry.target = target.to_string();
+                            implementations.push(entry);
+                        }
+                    }
+                    for template in templates.iter().filter(|template| template.target == *name) {
+                        let Some(declaration) = template
+                            .methods
+                            .values()
+                            .find_map(|id| self.generated.templates.get(id))
+                        else {
+                            continue;
+                        };
+                        let mut bindings = HashMap::new();
+                        let expected = self
+                            .signature_type(declaration.self_type.as_ref().expect("method owner"));
+                        if crate::types::infer_generic_arguments(&expected, &target, &mut bindings)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let Some(required) = declaration
+                            .trait_type
+                            .as_ref()
+                            .map(|ty| self.signature_type(ty).substitute(&bindings))
+                        else {
+                            continue;
+                        };
+                        let required = self
+                            .declaration_types
+                            .trait_instance(&target, &required)
+                            .unwrap_or(required);
+                        if self.declaration_types.trait_obligation(&target, &required)
+                            != rils_frontend::semantic::TraitObligation::Satisfied
+                        {
+                            continue;
+                        }
+                        let mut implementation = template.clone();
+                        implementation.target = target.to_string();
+                        implementation.trait_name = required.to_string();
+                        let mut methods = template.methods.iter().collect::<Vec<_>>();
+                        methods.sort_by_key(|(name, _)| *name);
+                        implementation.methods.clear();
+                        for (member, id) in methods {
+                            if let Some(declaration) = self.generated.templates.get(id) {
+                                // A method with its own type parameters has no single dynamic entry.
+                                if declaration.generic_parameters.len()
+                                    != declaration.owner_parameter_count
+                                {
+                                    continue;
+                                }
+                                let expected = self.signature_type(
+                                    declaration.self_type.as_ref().expect("method owner"),
+                                );
+                                if crate::types::infer_generic_arguments(
+                                    &expected,
+                                    &target,
+                                    &mut HashMap::new(),
+                                )
+                                .is_err()
+                                {
+                                    continue;
+                                }
+                            }
+                            let id = self.instantiate_with_owner(
+                                *id,
+                                &[],
+                                None,
+                                &[],
+                                Some(&target),
+                                self.generated
+                                    .templates
+                                    .get(id)
+                                    .map_or(Span::default(), |declaration| declaration.name_span),
+                            )?;
+                            implementation.methods.insert(member.clone(), id);
+                            match (template.trait_name.as_str(), member.as_str()) {
+                                ("Iterator", "next") => {
+                                    iterators.entry(target.to_string()).or_default().next = Some(id)
+                                }
+                                ("IntoIterator", "into_iter") => {
+                                    iterators.entry(target.to_string()).or_default().into_iter =
+                                        Some(id)
+                                }
+                                _ => {}
+                            }
+                        }
+                        // Generic methods need call-site instantiation, but their
+                        // concrete owner still implements the trait even when no
+                        // single dynamic method entry can be emitted.
+                        implementations.push(implementation);
+                    }
+                }
+            }
+            loop {
+                let mut callbacks = self
+                    .generated
+                    .callbacks
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                callbacks.sort_by_key(|(trait_name, member, arguments)| {
+                    (trait_name.clone(), member.clone(), format!("{arguments:?}"))
+                });
+                let mut targets = self
+                    .generated
+                    .concrete_types
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                targets.sort_by_key(ToString::to_string);
+                let mut changed = false;
+                for target in targets {
+                    if !visited.contains(&target) {
+                        continue;
+                    }
+                    let Type::Named { name, .. } = &target else {
+                        continue;
+                    };
+                    for template in templates.iter().filter(|template| template.target == *name) {
+                        for (trait_name, member, type_arguments) in &callbacks {
+                            if template.trait_name != *trait_name
+                                && !rils_frontend::standard_library::builtin_trait_name(
+                                    &template.trait_name,
+                                )
+                                .is_some_and(|name| {
+                                    Some(name)
+                                        == rils_frontend::standard_library::builtin_trait_name(
+                                            trait_name,
+                                        )
+                                })
+                            {
+                                continue;
+                            }
+                            let Some(id) = template.methods.get(member) else {
+                                continue;
+                            };
+                            let Some(declaration) = self.generated.templates.get(id) else {
+                                continue;
+                            };
+                            if declaration.generic_parameters.len()
+                                - declaration.owner_parameter_count
+                                != type_arguments.len()
+                                || !self.declaration_types.implements_trait(&target, trait_name)
+                                || !instantiated.insert((
+                                    target.clone(),
+                                    trait_name.clone(),
+                                    member.clone(),
+                                    type_arguments.clone(),
+                                ))
+                            {
+                                continue;
+                            }
+                            let Some(entry_index) = implementations.iter().position(|entry| entry.target == target.to_string() && (entry.trait_name == *trait_name || rils_frontend::standard_library::builtin_trait_name(&entry.trait_name).is_some_and(|name| Some(name) == rils_frontend::standard_library::builtin_trait_name(trait_name)))) else { continue };
+                            let function = self.instantiate_with_owner(
+                                *id,
+                                &[],
+                                None,
+                                type_arguments,
+                                Some(&target),
+                                declaration.name_span,
+                            )?;
+                            implementations[entry_index]
+                                .generic_methods
+                                .push((member.clone(), function));
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            if self
                 .generated
                 .concrete_types
                 .borrow()
                 .iter()
-                .filter(|ty| !visited.contains(*ty))
-                .cloned()
-                .collect::<Vec<_>>();
-            pending.sort_by_key(ToString::to_string);
-            if pending.is_empty() {
+                .all(|target| visited.contains(target))
+            {
                 break;
-            }
-            for target in pending {
-                visited.insert(target.clone());
-                let Type::Named { name, .. } = &target else {
-                    continue;
-                };
-                for template in copy_templates
-                    .iter()
-                    .filter(|template| template.target == *name)
-                {
-                    if self.declaration_types.implements_trait(&target, "Copy")
-                        && !implementations.iter().any(|entry| {
-                            entry.trait_name == "Copy" && entry.target == target.to_string()
-                        })
-                    {
-                        let mut entry = template.clone();
-                        entry.target = target.to_string();
-                        implementations.push(entry);
-                    }
-                }
-                for template in templates.iter().filter(|template| template.target == *name) {
-                    let Some(declaration) = template
-                        .methods
-                        .values()
-                        .find_map(|id| self.generated.templates.get(id))
-                    else {
-                        continue;
-                    };
-                    let mut bindings = HashMap::new();
-                    let expected =
-                        self.signature_type(declaration.self_type.as_ref().expect("method owner"));
-                    if crate::types::infer_generic_arguments(&expected, &target, &mut bindings)
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    let Some(required) = declaration
-                        .trait_type
-                        .as_ref()
-                        .map(|ty| self.signature_type(ty).substitute(&bindings))
-                    else {
-                        continue;
-                    };
-                    let required = self
-                        .declaration_types
-                        .trait_instance(&target, &required)
-                        .unwrap_or(required);
-                    if self.declaration_types.trait_obligation(&target, &required)
-                        != rils_frontend::semantic::TraitObligation::Satisfied
-                    {
-                        continue;
-                    }
-                    let mut implementation = template.clone();
-                    implementation.target = target.to_string();
-                    implementation.trait_name = required.to_string();
-                    let mut methods = template.methods.iter().collect::<Vec<_>>();
-                    methods.sort_by_key(|(name, _)| *name);
-                    implementation.methods.clear();
-                    for (member, id) in methods {
-                        if let Some(declaration) = self.generated.templates.get(id) {
-                            // A method with its own type parameters has no single dynamic entry.
-                            if declaration.generic_parameters.len()
-                                != declaration.owner_parameter_count
-                            {
-                                continue;
-                            }
-                            let expected = self.signature_type(
-                                declaration.self_type.as_ref().expect("method owner"),
-                            );
-                            if crate::types::infer_generic_arguments(
-                                &expected,
-                                &target,
-                                &mut HashMap::new(),
-                            )
-                            .is_err()
-                            {
-                                continue;
-                            }
-                        }
-                        let id = self.instantiate_with_owner(
-                            *id,
-                            &[],
-                            None,
-                            &[],
-                            Some(&target),
-                            self.generated
-                                .templates
-                                .get(id)
-                                .map_or(Span::default(), |declaration| declaration.name_span),
-                        )?;
-                        implementation.methods.insert(member.clone(), id);
-                        match (template.trait_name.as_str(), member.as_str()) {
-                            ("Iterator", "next") => {
-                                iterators.entry(target.to_string()).or_default().next = Some(id)
-                            }
-                            ("IntoIterator", "into_iter") => {
-                                iterators.entry(target.to_string()).or_default().into_iter =
-                                    Some(id)
-                            }
-                            _ => {}
-                        }
-                    }
-                    if !implementation.methods.is_empty() {
-                        implementations.push(implementation);
-                    }
-                }
             }
         }
         Ok(())

@@ -53,8 +53,9 @@ impl DeclarationTypeResolver {
         let mut matches = self.implementations.iter().filter_map(|declaration| {
             self.implementation_bindings(declaration, &target, Some(&required))?;
             let declared = self.resolve(&declaration.trait_type, &declaration.module);
+            let declared_target = self.resolve(&declaration.target, &declaration.module);
             Some(
-                self.trait_instance(&declaration.target, &declared)
+                self.trait_instance(&declared_target, &declared)
                     .unwrap_or(declared),
             )
         });
@@ -161,6 +162,10 @@ impl DeclarationTypeResolver {
     }
 
     fn solve(&self, target: &Type, required: &Type, query: &RefCell<Query>) -> TraitObligation {
+        let normalized = self
+            .trait_instance(target, required)
+            .unwrap_or_else(|| required.clone());
+        let required = &normalized;
         let key = (target.clone(), required.clone());
         {
             let mut state = query.borrow_mut();
@@ -253,6 +258,16 @@ impl DeclarationTypeResolver {
         if self.is_declared_type(name) {
             return Unsatisfied;
         }
+        if let Some(fields) = rils_builtins::structural_trait_requirements(target, required) {
+            return if fields
+                .iter()
+                .all(|field| self.solve(field, &Type::named(name), query) == Satisfied)
+            {
+                Satisfied
+            } else {
+                Unsatisfied
+            };
+        }
         if !arguments.is_empty() {
             let Some((implementation, bindings)) =
                 self.builtin_trait_implementation(target, required)
@@ -326,12 +341,12 @@ impl DeclarationTypeResolver {
         } else {
             match target {
                 Type::Tuple(elements) => {
-                    matches!(name, "Default" | "Clone" | "Eq" | "Hash")
+                    matches!(name, "Default" | "Clone" | "Eq")
                         && elements.iter().all(|ty| satisfies(ty, name))
                 }
                 Type::Array { .. } if name == "IntoIterator" => true,
                 Type::Array { element, length } => {
-                    matches!(name, "Default" | "Clone" | "Eq" | "Hash")
+                    matches!(name, "Default" | "Clone" | "Eq")
                         && (name != "Default" || crate::default::default_plan(target).is_some())
                         && (*length == 0 && name == "Default" || satisfies(element, name))
                 }

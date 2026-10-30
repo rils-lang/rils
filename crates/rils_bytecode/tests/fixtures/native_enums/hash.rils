@@ -1,4 +1,4 @@
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 enum Choice { Empty, Tuple(i32), Record { item: i32 } }
 let mut values: HashSet<Choice> = HashSet::new();
 values.insert(Choice::Empty);

@@ -1,0 +1,12 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+fn write<H: HashState>(state: &mut H, input: &[u8]) {
+    state.write(input);
+}
+
+let mut state = HashBuilder::new();
+let fresh = HashBuilder::default();
+let bytes = [1u8, 2u8, 3u8];
+write(&mut state, &bytes);
+if fresh.finish() == HashBuilder::new().finish() { state.finish() } else { 0u64 }

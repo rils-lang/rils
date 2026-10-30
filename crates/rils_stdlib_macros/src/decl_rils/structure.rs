@@ -10,7 +10,7 @@ use syn::{
 use crate::type_patterns;
 
 mod context_call;
-pub(in crate::decl_rils) mod mapped_primitive;
+pub(crate) mod mapped_primitive;
 mod metadata;
 mod native;
 mod requirements;

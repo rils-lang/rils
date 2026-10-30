@@ -57,6 +57,26 @@ impl Server {
                         )
                     })
                     .unwrap_or_default();
+                if let Some(analysis) = current_analysis {
+                    inherent_items.extend(
+                        analysis
+                            .native_trait_members(receiver_type)
+                            .iter()
+                            .filter_map(|(owner, name)| {
+                                if !name.starts_with(&member_prefix) {
+                                    return None;
+                                }
+                                let owner =
+                                    rils_frontend::standard_library::builtin_trait_name(owner)?;
+                                let member = rils_builtins::builtin_member(owner, name)?;
+                                Some(builtin_trait_member_completion(
+                                    receiver_type,
+                                    owner,
+                                    member,
+                                ))
+                            }),
+                    );
+                }
                 if let Type::Named { name, arguments } = receiver_type
                     && arguments.is_empty()
                     && (name == "HostHandle" || self.host_contract.host_type(name).is_some())
@@ -99,7 +119,8 @@ impl Server {
                         })
                         .map(integer_intrinsic_completion)
                         .collect::<Vec<_>>();
-                    return Ok(json!(items));
+                    inherent_items.extend(items);
+                    return Ok(json!(inherent_items));
                 }
                 if receiver_type.is_float() {
                     let items = rils_builtins::FLOAT_INTRINSICS
@@ -107,7 +128,8 @@ impl Server {
                         .filter(|item| item.name.starts_with(&member_prefix))
                         .map(integer_intrinsic_completion)
                         .collect::<Vec<_>>();
-                    return Ok(json!(items));
+                    inherent_items.extend(items);
+                    return Ok(json!(inherent_items));
                 }
                 let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type)
                     .or_else(|| {

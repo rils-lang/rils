@@ -2,7 +2,8 @@
 
 use rils_stdlib_macros::decl_rils;
 
-mod derive;
+pub(crate) mod derive;
+mod hash_derive;
 
 /// Marker for host-defined flag enums. The Rils implementation is registered
 /// by the host, so this Rust trait has no blanket implementation.
@@ -135,7 +136,7 @@ pub(crate) mod eq_native {
 
     /// Values with reflexive equality suitable for hashed collections.
     #[rils_trait]
-    pub trait Eq: ::core::cmp::Eq {}
+    pub trait Eq: ::core::cmp::Eq + super::super::comparison::PartialEq {}
 
     #[rils_derive(Eq, fields(core::cmp::Eq))]
     fn derive_eq(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
@@ -147,13 +148,28 @@ pub(crate) mod eq_native {
 pub(crate) mod hash_native {
     use rils_syntax::{ast::Stmt, parser::ParseError, quote::QuotedStatement};
 
+    /// Receives bytes and produces a hash value for a single hashing operation.
+    #[rils_trait]
+    pub trait Hasher: ::core::hash::Hasher {
+        /// Returns the hash for the bytes written so far without resetting the state.
+        fn finish(&self) -> u64;
+
+        /// Adds a byte sequence to the current hashing state.
+        fn write(&mut self, bytes: &[u8]);
+    }
+
     /// Values that can be used as hash collection keys.
     #[rils_trait]
-    pub trait Hash: ::core::hash::Hash {}
+    pub trait Hash: ::core::hash::Hash {
+        /// Feeds this value into the supplied hashing state.
+        #[rils_context(rils_stdlib::stdlib::hash::context::hash)]
+        #[rils_callback(core::hash::Hash, hash, 1)]
+        fn hash<H: Hasher>(&self, state: &mut H);
+    }
 
     #[rils_derive(Hash, fields(core::hash::Hash))]
     fn derive_hash(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
-        super::derive_key_marker(statement, "core::hash::Hash")
+        super::hash_derive::expand(statement)
     }
 }
 
@@ -168,32 +184,25 @@ fn derive_key_marker(
     statement: &rils_syntax::ast::Stmt,
     trait_name: &str,
 ) -> Result<Option<rils_syntax::quote::QuotedStatement>, rils_syntax::parser::ParseError> {
-    use rils_syntax::{ast::Stmt, parser::ParseError, rils_quote};
+    use rils_syntax::{ast::Stmt, rils_quote};
 
-    let (name, generics, span) = match statement {
+    let (name, generics) = match statement {
         Stmt::Struct {
             name,
             generic_parameters,
-            span,
             ..
-        } => (name, generic_parameters, *span),
+        } => (name, generic_parameters),
         Stmt::Enum {
             name,
             generic_parameters,
-            span,
             ..
-        } => (name, generic_parameters, *span),
+        } => (name, generic_parameters),
         _ => unreachable!("derive attributes occur on types"),
     };
-    if !generics.is_empty() {
-        return Err(ParseError {
-            message: format!(
-                "deriving {trait_name} for generic types requires conditional trait impls"
-            ),
-            span,
-        });
-    }
-    Ok(Some(rils_quote! { impl #trait_name for #name {} }))
+    let (impl_generics, type_arguments) = derive::generics(generics, trait_name);
+    Ok(Some(
+        rils_quote! { impl #impl_generics #trait_name for #name #type_arguments {} },
+    ))
 }
 
 #[decl_rils(core::clone)]
@@ -337,4 +346,4 @@ pub use clone_native::Clone;
 pub use copy_native::Copy;
 pub use default_native::Default;
 pub use eq_native::Eq;
-pub use hash_native::Hash;
+pub use hash_native::{Hash, Hasher};

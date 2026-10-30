@@ -60,6 +60,7 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
                 trait_name: implementation.trait_name,
                 source: implementation.source,
                 methods: implementation.methods,
+                generic_methods: implementation.generic_methods,
             })
             .collect(),
         entry: program.entry,
@@ -86,6 +87,7 @@ fn runtime_type(definition: HirTypeDefinition) -> RuntimeType {
             methods: RefCell::new(HashMap::new()),
             trait_methods: RefCell::new(HashMap::new()),
             copy_policy: Default::default(),
+            trait_instances: Default::default(),
             implemented_traits: RefCell::new(HashSet::new()),
             associated_types: RefCell::new(HashMap::new()),
         })),
@@ -101,6 +103,7 @@ fn runtime_type(definition: HirTypeDefinition) -> RuntimeType {
             methods: RefCell::new(HashMap::new()),
             trait_methods: RefCell::new(HashMap::new()),
             copy_policy: Default::default(),
+            trait_instances: Default::default(),
             implemented_traits: RefCell::new(HashSet::new()),
             associated_types: RefCell::new(HashMap::new()),
         })),

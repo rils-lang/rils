@@ -1,4 +1,5 @@
 use super::*;
+use quote::ToTokens;
 use syn::{Ident, punctuated::Punctuated};
 
 fn exported(items: &[Item]) -> Vec<String> {
@@ -72,7 +73,10 @@ fn every_marked_fixture_export_is_collected_once() {
     expected.sort();
     actual.sort();
     assert_eq!(actual, expected);
-    let Item::Const(declarations) = output.items.last().unwrap() else {
+    let Some(declarations) = output.items.iter().find_map(|item| match item {
+        Item::Const(item) if item.ident == "DECLARATIONS" => Some(item),
+        _ => None,
+    }) else {
         panic!("metadata registry must expose the aggregate");
     };
     let syn::Expr::Macro(concat) = declarations.expr.as_ref() else {
@@ -83,12 +87,27 @@ fn every_marked_fixture_export_is_collected_once() {
         .parse_body_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
         .unwrap();
     assert_eq!(groups.len(), generated_modules);
+    let exports = output
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Const(item) if item.ident == "TRAIT_EXPORTS" => Some(item),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        exports
+            .expr
+            .to_token_stream()
+            .to_string()
+            .contains("\"core::fixture\" , \"Inspect\"")
+    );
 }
 
 #[test]
 fn empty_registry_emits_an_empty_declaration_group() {
     let output: syn::File = syn::parse2(collect(Input(Vec::new())).unwrap()).unwrap();
-    assert_eq!(output.items.len(), 1);
+    assert_eq!(output.items.len(), 4);
     let Item::Const(declarations) = &output.items[0] else {
         unreachable!()
     };
@@ -96,4 +115,79 @@ fn empty_registry_emits_an_empty_declaration_group() {
         unreachable!()
     };
     assert!(concat.mac.tokens.is_empty());
+}
+
+#[test]
+fn callback_requirements_are_collected_and_validate_the_argument_index() {
+    let input: Input = syn::parse_quote! {
+        core::example;
+        mod example {
+            #[rils_trait]
+            pub trait Example: ::core::fmt::Debug {
+                #[rils_context(crate::call)]
+                #[rils_callback(core::other::Visit, visit, 1)]
+                fn apply<H>(&self, state: &mut H);
+            }
+        }
+    };
+    let tokens = collect(input).unwrap().to_string();
+    assert!(
+        tokens.contains("\"Example::apply\" , \"core::other::Visit\" , \"visit\" , 1"),
+        "{tokens}"
+    );
+    let invalid: Input = syn::parse_quote! {
+        core::example;
+        mod example {
+            #[rils_trait]
+            pub trait Example: ::core::fmt::Debug {
+                #[rils_context(crate::call)]
+                #[rils_callback(core::other::Visit, visit, 2)]
+                fn apply<H>(&self, state: &mut H);
+            }
+        }
+    };
+    assert!(
+        collect(invalid)
+            .unwrap_err()
+            .to_string()
+            .contains("out of bounds")
+    );
+}
+
+#[test]
+fn fixed_callback_requirements_follow_sequence_method_declarations() {
+    let input: Input = syn::parse_quote! {
+        core::fixture;
+        mod native {
+            #[rils_struct]
+            pub struct Bag<T>(T);
+            impl<T> Bag<T> {
+                #[export_rils]
+                #[rils_sequence_context(crate::run)]
+                #[rils_callback_fixed(core::fixture::Visit, visit, core::fixture::State)]
+                fn inspect(&self) {}
+            }
+        }
+    };
+    let output = collect(input).unwrap().to_string();
+    assert!(output.contains("\"core::fixture::bag::inspect\" , \"core::fixture::Visit\" , \"visit\" , \"core::fixture::State\""), "{output}");
+
+    let invalid: Input = syn::parse_quote! {
+        core::fixture;
+        mod native {
+            #[rils_struct]
+            pub struct Bag<T>(T);
+            impl<T> Bag<T> {
+                #[export_rils]
+                #[rils_callback_fixed(core::fixture::Visit, visit, core::fixture::State)]
+                fn inspect(&self) {}
+            }
+        }
+    };
+    assert!(
+        collect(invalid)
+            .unwrap_err()
+            .to_string()
+            .contains("sequence context")
+    );
 }

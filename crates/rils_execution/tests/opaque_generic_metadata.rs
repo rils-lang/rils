@@ -48,6 +48,7 @@ fn structure(name: &str, fields: Vec<NamedField>) -> Rc<StructType> {
         methods: Default::default(),
         trait_methods: Default::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     })
@@ -76,6 +77,7 @@ fn enumeration(record: bool) -> Rc<EnumType> {
         methods: Default::default(),
         trait_methods: Default::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     })

@@ -9,11 +9,17 @@ mod access;
 mod collections;
 mod collections_native;
 mod collections_rust;
-mod keys;
+pub mod hashed;
 pub mod ordered;
 pub use access::{EntrySchema, EntryShape, MutableAccess, NativeServices, SharedAccess};
 pub use collections::*;
-pub use keys::{KeyPolicy, KeyQuery};
+
+/// Policy selected by a collection's standard-library method body.
+#[derive(Clone, Copy, Debug)]
+pub enum KeyPolicy {
+    Hash,
+    Ordered,
+}
 
 /// Read-only sequence metadata. Element access and mutation are separate capabilities.
 pub trait SequenceRead {
@@ -61,7 +67,7 @@ mod transfer;
 pub use transfer::SequenceTransfer;
 
 mod search;
-pub use search::{ElementQuery, SequenceSearch};
+pub use search::{SequenceSearch, search_contains};
 
 mod extend;
 pub use extend::SequenceExtend;

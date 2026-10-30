@@ -10,6 +10,10 @@ pub trait Tagged {
     fn tag(&self) -> i32;
 }
 
+pub trait Encoder {
+    fn encode<Writer: Clone>(&self, writer: &mut Writer) -> Writer;
+}
+
 #[decl_rils(core::fixture)]
 mod native {
     #[rils_struct]
@@ -35,6 +39,11 @@ mod native {
         fn tag(&self) -> i32;
     }
 
+    #[rils_trait]
+    pub trait Encoder: super::Encoder {
+        fn encode<Writer: Clone>(&self, writer: &mut Writer) -> Writer;
+    }
+
     #[rils_impl]
     impl Tagged for Sample {
         fn tag(&self) -> i32 {
@@ -55,6 +64,12 @@ mod native {
     }
 }
 
+impl Encoder for native::Sample {
+    fn encode<Writer: Clone>(&self, writer: &mut Writer) -> Writer {
+        writer.clone()
+    }
+}
+
 mod sample_metadata {
     use super::*;
     sample_definition!(decl_rils_metadata);
@@ -71,10 +86,43 @@ mod tagged_metadata {
     tagged_definition!(decl_rils_trait_metadata);
 }
 
+mod encoder_metadata {
+    use super::*;
+    encoder_definition!(decl_rils_trait_metadata);
+}
+
 mod generic_metadata {
     use super::*;
     generic_definition!(decl_rils_metadata);
     generic_definition!(decl_rils_trait_impls);
+}
+
+#[test]
+fn trait_method_generics_keep_their_bounds_in_parameter_and_result_metadata() {
+    let declaration = &encoder_metadata::DECLARATION;
+    let method = declaration.member("encode").unwrap();
+    let signature = method.signature.unwrap();
+    const WRITER: TypePattern = TypePattern::BoundGeneric {
+        name: "Writer",
+        bounds: &[TypePattern::Named {
+            path: "Clone",
+            arguments: &[],
+        }],
+    };
+    assert_eq!(method.type_parameters, &["Writer"]);
+    assert_eq!(
+        signature.parameters,
+        &[TypePattern::Reference {
+            mutable: true,
+            inner: &WRITER,
+        }]
+    );
+    assert_eq!(signature.result, WRITER);
+    let source = declaration.source.unwrap();
+    assert!(source.contains("fn encode < Writer : Clone >"));
+
+    fn uses_bound<T: native::Encoder>() {}
+    uses_bound::<native::Sample>();
 }
 
 #[test]

@@ -556,12 +556,14 @@ impl<'a> Inferencer<'a> {
             return crate::standard_library::float_intrinsic_type(intrinsic, *float);
         }
         if let Type::Tuple(elements) = object_type {
-            return field
+            if let Some(ty) = field
                 .parse::<usize>()
                 .ok()
                 .and_then(|index| elements.get(index))
                 .cloned()
-                .unwrap_or(Type::Unknown);
+            {
+                return ty;
+            }
         }
         if let Some(member) = crate::standard_library::builtin_member_type(object_type, field) {
             return member;
@@ -613,7 +615,9 @@ impl<'a> Inferencer<'a> {
             .as_type();
         }
         let Type::Named { name, arguments } = object_type else {
-            return Type::Unknown;
+            return self
+                .native_trait_member_type(object_type, field)
+                .unwrap_or(Type::Unknown);
         };
         let iterator_item = self.iterable_item_type(object_type);
         self.types
@@ -647,6 +651,7 @@ impl<'a> Inferencer<'a> {
                 member.map(|member| member.substitute(&substitutions))
             })
             .or_else(|| self.blanket_member_type(object_type, field))
+            .or_else(|| self.native_trait_member_type(object_type, field))
             .unwrap_or(Type::Unknown)
     }
 

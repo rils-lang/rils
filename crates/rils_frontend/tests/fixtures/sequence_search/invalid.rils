@@ -1,0 +1,7 @@
+struct Missing { value: i32 }
+fn find<T>(values: &Vec<T>, query: &T) -> bool {
+    values.contains(query)
+}
+let values = [Missing { value: 1 }];
+let query = Missing { value: 1 };
+values.contains(&query)

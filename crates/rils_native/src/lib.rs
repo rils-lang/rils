@@ -4,7 +4,7 @@ mod comparison;
 mod context;
 mod equality;
 mod format;
-mod key;
+mod hash;
 mod opaque;
 mod registry;
 
@@ -14,8 +14,6 @@ pub use equality::{EqualChildren, EqualityRegistration, ViewEquality};
 pub use format::{
     FormatCapability, FormatChild, FormatRegistration, LeafFormatPolicy, NativeFormat,
 };
-pub use key::NativeKey;
+pub use hash::HashRegistration;
 pub use opaque::OpaqueNative;
-pub use registry::{
-    ElementRegistration, KeyRegistration, LayoutRegistration, LayoutResolver, NativeRegistry,
-};
+pub use registry::{ElementRegistration, LayoutRegistration, LayoutResolver, NativeRegistry};

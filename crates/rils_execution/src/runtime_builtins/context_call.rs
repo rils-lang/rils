@@ -17,9 +17,18 @@ pub type TraitCallback<'a, E> =
     dyn FnMut(&Value, &Type, &str, Vec<Value>) -> Result<Option<Value>, E> + 'a;
 
 pub fn same_trait(left: &str, right: &str) -> bool {
-    left == right
-        || rils_frontend::standard_library::builtin_trait_name(left).is_some_and(|left| {
-            Some(left) == rils_frontend::standard_library::builtin_trait_name(right)
+    if left == right {
+        return true;
+    }
+    let (left_name, left_arguments) = left
+        .split_once('<')
+        .map_or((left, ""), |(name, args)| (name, args));
+    let (right_name, right_arguments) = right
+        .split_once('<')
+        .map_or((right, ""), |(name, args)| (name, args));
+    left_arguments == right_arguments
+        && rils_frontend::standard_library::builtin_trait_name(left_name).is_some_and(|left| {
+            Some(left) == rils_frontend::standard_library::builtin_trait_name(right_name)
         })
 }
 
@@ -201,10 +210,6 @@ impl<E> NativeCallContext for Context<'_, E> {
     type Value = Value;
     type Error = NativeCallError<E>;
 
-    fn equal(&self, left: &Value, right: &Value) -> Result<bool, Self::Error> {
-        crate::value::equality::borrowed_equal(left, right).map_err(Into::into)
-    }
-
     fn read<R>(
         &self,
         value: &Value,
@@ -347,6 +352,11 @@ impl<E> NativeCallContext for Context<'_, E> {
         Ok(Value::from_reference(Rc::new(
             ReferenceValue::shared_reborrow(reference)?,
         )))
+    }
+
+    fn mutable_reference(&self, value: &Value) -> Result<Value, Self::Error> {
+        let reference = value.as_reference().ok_or("expected a mutable reference")?;
+        Ok(Value::from_reference(Rc::new(reference.reborrow(true)?)))
     }
 
     fn publish(&self, value: DynamicValue) -> Result<Value, Self::Error> {

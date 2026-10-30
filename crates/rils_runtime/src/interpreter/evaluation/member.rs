@@ -20,6 +20,9 @@ impl Interpreter {
             if value.as_reference().is_some() {
                 // A reference binding already carries receiver mutability and
                 // provenance. Reusing it also gives fields priority over methods.
+                if let Some(member) = native_trait_member(&value, name, &environment) {
+                    return bind_native_trait_member(value, member, span);
+                }
                 return self.resolve_member(value, name, span);
             }
             if matches!(&value, Value::Dynamic(object) if object.descriptor().layout().record_field_index(name).is_some())
@@ -54,6 +57,20 @@ impl Interpreter {
                 let receiver =
                     self.reference_variable(variable_name, mutable, &environment, span)?;
                 return self.resolve_member(receiver, name, span);
+            }
+            if method.is_none()
+                && let Some(member) = native_trait_member(&value, name, &environment)
+            {
+                let receiver = match member.receiver.expect("trait method has a receiver") {
+                    rils_builtins::ReceiverMode::Owned => value,
+                    rils_builtins::ReceiverMode::Shared => {
+                        self.reference_variable(variable_name, false, &environment, span)?
+                    }
+                    rils_builtins::ReceiverMode::Mutable => {
+                        self.reference_variable(variable_name, true, &environment, span)?
+                    }
+                };
+                return bind_native_trait_member(receiver, member, span);
             }
             if method.is_none() && name == "clone" {
                 let receiver = self.reference_variable(variable_name, false, &environment, span)?;
@@ -149,6 +166,18 @@ impl Interpreter {
                     };
                     return self.resolve_member(receiver, name, span);
                 }
+                if let Some(member) = native_trait_member(&projected, name, &environment) {
+                    let receiver = match member.receiver.expect("trait method has a receiver") {
+                        rils_builtins::ReceiverMode::Owned => {
+                            drop(projected);
+                            drop(reference);
+                            place.read(span)?
+                        }
+                        rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
+                        rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
+                    };
+                    return bind_native_trait_member(receiver, member, span);
+                }
                 if let Some(mode) =
                     super::super::call::builtin_iterator_default_receiver(&projected, name)
                 {
@@ -199,9 +228,58 @@ impl Interpreter {
                 return self.resolve_member(receiver, name, span);
             }
         }
-        let object = self.evaluate(object, environment)?;
+        let object = self.evaluate(object, environment.clone())?;
+        if let Some(member) = native_trait_member(&object, name, &environment) {
+            return bind_native_trait_member(object, member, span);
+        }
         self.resolve_member(object, name, span)
     }
+}
+
+fn native_trait_member(
+    value: &Value,
+    name: &str,
+    environment: &EnvironmentRef,
+) -> Option<&'static rils_builtins::BuiltinMember> {
+    if rils_execution::value::native_instance::value_definition(value)
+        .ok()
+        .flatten()
+        .is_some()
+        || value.host_type_definition().ok().flatten().is_some()
+        || super::super::call::builtin_runtime_member(value, name).is_some()
+    {
+        return None;
+    }
+    let target = rils_execution::runtime_type::receiver_type(value)?;
+    let candidates =
+        rils_frontend::standard_library::native_trait_method_candidates(name, |owner| {
+            super::super::type_check::type_implements_trait(&target, owner, environment)
+        });
+    match candidates.as_slice() {
+        [(_, member)] => Some(*member),
+        _ => None,
+    }
+}
+
+fn bind_native_trait_member(
+    receiver: Value,
+    member: &rils_builtins::BuiltinMember,
+    span: Span,
+) -> Result<Value, RuntimeError> {
+    if member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
+        && receiver
+            .as_reference()
+            .is_some_and(|reference| !reference.mutable)
+    {
+        return Err(RuntimeError::new(
+            format!("method `{}` requires `&mut self`", member.name),
+            span,
+        ));
+    }
+    Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
+        receiver: Rc::new(receiver),
+        method: BuiltinMethod::Native(member.native_symbol.expect("native trait method")),
+    })))
 }
 
 fn selected_method(

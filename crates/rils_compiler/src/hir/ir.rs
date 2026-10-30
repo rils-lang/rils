@@ -36,6 +36,7 @@ pub struct HirTraitImplementation {
     pub trait_name: String,
     pub source: crate::source::SourceId,
     pub methods: HashMap<String, FunctionId>,
+    pub generic_methods: Vec<(String, FunctionId)>,
 }
 
 #[derive(Clone, Default)]

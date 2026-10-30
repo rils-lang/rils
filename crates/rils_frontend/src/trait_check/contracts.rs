@@ -242,11 +242,16 @@ fn method_signature_matches(
     context: &SignatureContext<'_>,
 ) -> bool {
     let mut substitutions = context.substitutions.clone();
-    for parameter in &required.generic_parameters {
-        substitutions.insert(
-            parameter.name.clone(),
-            Type::Variable(parameter.name.clone()),
-        );
+    let mut actual_bindings = context.actual_bindings();
+    for (index, (parameter, actual)) in required
+        .generic_parameters
+        .iter()
+        .zip(&implementation.generic_parameters)
+        .enumerate()
+    {
+        let variable = Type::Variable(format!("__rils_trait_method_parameter_{index}"));
+        substitutions.insert(parameter.name.clone(), variable.clone());
+        actual_bindings.insert(actual.name.clone(), variable);
     }
     required.generic_parameters.len() == implementation.generic_parameters.len()
         && required.parameters.len() == implementation.parameters.len()
@@ -255,34 +260,29 @@ fn method_signature_matches(
             .iter()
             .zip(&implementation.generic_parameters)
             .all(|(required, actual)| {
-                required.name == actual.name
-                    && required
+                required
+                    .bounds
+                    .iter()
+                    .map(|ty| context.normalize(ty, &context.requirement.module, &substitutions))
+                    .collect::<Vec<_>>()
+                    == actual
                         .bounds
                         .iter()
-                        .map(|ty| {
-                            context.normalize(ty, &context.requirement.module, &substitutions)
-                        })
+                        .map(|ty| context.normalize(ty, context.module, &actual_bindings))
                         .collect::<Vec<_>>()
-                        == actual
-                            .bounds
-                            .iter()
-                            .map(|ty| {
-                                context.normalize(ty, context.module, &context.actual_bindings())
-                            })
-                            .collect::<Vec<_>>()
             })
         && required
             .parameters
             .iter()
             .zip(&implementation.parameters)
             .all(|(required, actual)| {
-                required.name == actual.name
+                (required.name == "self") == (actual.name == "self")
                     && required.type_annotation.as_ref().map(|ty| {
                         context.normalize(ty, &context.requirement.module, &substitutions)
                     }) == actual
                         .type_annotation
                         .as_ref()
-                        .map(|ty| context.normalize(ty, context.module, &context.actual_bindings()))
+                        .map(|ty| context.normalize(ty, context.module, &actual_bindings))
                     && required.mutable == actual.mutable
             })
         && required
@@ -292,7 +292,7 @@ fn method_signature_matches(
             == implementation
                 .return_type
                 .as_ref()
-                .map(|ty| context.normalize(ty, context.module, &context.actual_bindings()))
+                .map(|ty| context.normalize(ty, context.module, &actual_bindings))
 }
 
 struct SignatureContext<'a> {

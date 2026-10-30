@@ -1,4 +1,4 @@
-#[derive(Eq)]
+#[derive(PartialEq, Eq)]
 struct Item { text: string, count: i32 }
 fn run() -> i32 {
     let mut items: Vec<Item> = Vec::new();

@@ -4,9 +4,7 @@ use crate::{
     Value,
     value::{OwnedIteratorValue, storage::PreparedOption},
 };
-use rils_stdlib::storage::OwnedSequence;
 use rils_value::DynamicValue;
-use std::rc::Rc;
 #[derive(Clone, Copy)]
 pub(crate) enum ResultShape {
     Unit,
@@ -14,7 +12,6 @@ pub(crate) enum ResultShape {
     Usize,
     Element(usize),
     Optional(usize),
-    Owned,
     Iterator(usize),
 }
 pub(crate) trait StorageOutput {
@@ -61,18 +58,6 @@ impl StorageOutput for Option<DynamicValue> {
         };
         let layout = call.parameter_layout(parameter)?;
         PreparedOption::from_layout(layout, call.services.0.clone())?.construct_native(self)
-    }
-}
-impl StorageOutput for OwnedSequence {
-    fn into_value(self, shape: ResultShape, call: &Call<'_>) -> Result<Value, String> {
-        if !matches!(shape, ResultShape::Owned) {
-            return Err("storage result shape mismatch".into());
-        }
-        let payload = DynamicValue::sequence(
-            call.receiver.descriptor().layout_handle(),
-            self.into_elements(),
-        )?;
-        crate::value::native_instance::from_native(payload, Rc::new(call.services.0.clone()))
     }
 }
 impl StorageOutput for Vec<DynamicValue> {

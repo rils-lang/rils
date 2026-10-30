@@ -1,17 +1,9 @@
 //! Existing sequence capabilities share the same checked call access as collections.
 use super::{MutableAccess, SharedAccess};
 use crate::storage::{
-    ElementQuery, SequenceClone, SequenceDeque, SequenceExtend, SequenceSearch, SequenceTransfer,
-    SequenceTruncate,
+    SequenceClone, SequenceDeque, SequenceExtend, SequenceTransfer, SequenceTruncate,
 };
 use rils_value::DynamicValue;
-
-impl<Q: ElementQuery> SequenceSearch<Q> for SharedAccess<'_> {
-    type SearchOutput = Result<bool, String>;
-    fn contains(&self, value: &Q) -> Self::SearchOutput {
-        self.view.indexed()?.contains(value)
-    }
-}
 
 impl SequenceClone for SharedAccess<'_> {
     type CloneOutput = Result<Option<DynamicValue>, String>;

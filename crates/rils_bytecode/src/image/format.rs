@@ -263,6 +263,19 @@ fn write_trait_implementation(
         writer.string(name)?;
         writer.index(*function, "trait method function")?;
     }
+    ensure_limit(
+        implementation.generic_methods.len(),
+        MAX_FUNCTIONS,
+        "generic trait method table",
+    )?;
+    writer.len(
+        implementation.generic_methods.len(),
+        "generic trait method table",
+    )?;
+    for (name, function) in &implementation.generic_methods {
+        writer.string(name)?;
+        writer.index(*function, "generic trait method function")?;
+    }
     Ok(())
 }
 
@@ -282,11 +295,18 @@ fn read_trait_implementation(reader: &mut Reader<'_>) -> Result<BytecodeTraitImp
             )));
         }
     }
+    let generic_count = reader.len()?;
+    ensure_limit(generic_count, MAX_FUNCTIONS, "generic trait method table")?;
+    let mut generic_methods = Vec::with_capacity(generic_count);
+    for _ in 0..generic_count {
+        generic_methods.push((reader.string()?, reader.index()?));
+    }
     Ok(BytecodeTraitImplementation {
         target,
         trait_name,
         source,
         methods,
+        generic_methods,
     })
 }
 

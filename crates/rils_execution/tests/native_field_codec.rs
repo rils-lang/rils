@@ -176,6 +176,7 @@ fn definition(name: &str, fields: Vec<(&str, Type)>) -> Rc<StructType> {
         methods: RefCell::default(),
         trait_methods: RefCell::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::default(),
         associated_types: RefCell::default(),
     })
@@ -280,6 +281,7 @@ fn generic_enum_record_payload_keeps_nested_struct_inline() {
         methods: RefCell::default(),
         trait_methods: RefCell::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::default(),
         associated_types: RefCell::default(),
     });
@@ -343,6 +345,7 @@ fn generic_struct_fields_use_concrete_native_layouts() {
         methods: RefCell::default(),
         trait_methods: RefCell::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: RefCell::default(),
         associated_types: RefCell::default(),
     });

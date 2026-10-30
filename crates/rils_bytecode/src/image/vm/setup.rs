@@ -124,19 +124,45 @@ fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
         if !matches!(implementation.trait_name.as_str(), "Eq" | "Hash" | "Copy") {
             continue;
         }
+        let target = super::super::copy_targets::target(
+            module,
+            &implementation.target,
+            &implementation.trait_name,
+        )?;
+        let Type::Named {
+            name: target_name,
+            arguments,
+        } = &target
+        else {
+            continue;
+        };
         for ty in &module.types {
             match ty {
-                RuntimeType::Struct(definition) if definition.name == implementation.target => {
-                    definition
-                        .implemented_traits
-                        .borrow_mut()
-                        .insert(implementation.trait_name.clone());
+                RuntimeType::Struct(definition) if &definition.name == target_name => {
+                    if !arguments.is_empty() && target.is_concrete_type() {
+                        definition
+                            .trait_instances
+                            .borrow_mut()
+                            .insert((target.clone(), implementation.trait_name.clone()));
+                    } else {
+                        definition
+                            .implemented_traits
+                            .borrow_mut()
+                            .insert(implementation.trait_name.clone());
+                    }
                 }
-                RuntimeType::Enum(definition) if definition.name == implementation.target => {
-                    definition
-                        .implemented_traits
-                        .borrow_mut()
-                        .insert(implementation.trait_name.clone());
+                RuntimeType::Enum(definition) if &definition.name == target_name => {
+                    if !arguments.is_empty() && target.is_concrete_type() {
+                        definition
+                            .trait_instances
+                            .borrow_mut()
+                            .insert((target.clone(), implementation.trait_name.clone()));
+                    } else {
+                        definition
+                            .implemented_traits
+                            .borrow_mut()
+                            .insert(implementation.trait_name.clone());
+                    }
                 }
                 _ => {}
             }

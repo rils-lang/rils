@@ -1,0 +1,5 @@
+struct Equal { value: i32 }
+impl PartialEq for Equal {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}
+struct Missing { value: i32 }

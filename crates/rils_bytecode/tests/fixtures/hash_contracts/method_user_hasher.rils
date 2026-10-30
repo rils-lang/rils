@@ -1,0 +1,18 @@
+use core::hash::Hasher as HashState;
+
+struct State { value: u64 }
+impl HashState for State {
+    fn finish(&self) -> u64 { self.value }
+    fn write(&mut self, bytes: &[u8]) { self.value = self.value + bytes[0] as u64; }
+}
+struct Digit { value: u8 }
+impl Hash for Digit {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [self.value];
+        state.write(&bytes);
+    }
+}
+let value = Some(Digit { value: 7u8 });
+let mut state = State { value: 0u64 };
+value.hash(&mut state);
+state.finish() == 8u64

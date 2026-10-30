@@ -14,6 +14,7 @@ fn declaration(name: String) -> Rc<StructType> {
         methods: Default::default(),
         trait_methods: Default::default(),
         copy_policy: Default::default(),
+        trait_instances: Default::default(),
         implemented_traits: Default::default(),
         associated_types: Default::default(),
     })

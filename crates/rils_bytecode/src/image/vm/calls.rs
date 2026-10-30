@@ -1,6 +1,47 @@
 use super::*;
 
 impl VirtualMachine<'_> {
+    fn callback_function(
+        &self,
+        implementation: &BytecodeTraitImplementation,
+        method: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Option<usize>, BytecodeError> {
+        if let Some(function) = implementation.methods.get(method) {
+            return Ok(Some(*function));
+        }
+        let mut matches = implementation
+            .generic_methods
+            .iter()
+            .filter(|(name, function)| {
+                let callee = &self.module.functions[*function];
+                name == method
+                    && callee.parameter_count == arguments.len() + 1
+                    && callee
+                        .parameter_types
+                        .iter()
+                        .skip(1)
+                        .zip(arguments)
+                        .all(|(ty, value)| ty.as_ref().is_some_and(|ty| ty.accepts(value)))
+            });
+        let first = matches.next().map(|(_, function)| *function);
+        if matches.next().is_some() {
+            return Err(BytecodeError::new("ambiguous generic trait callback", span));
+        }
+        if first.is_none()
+            && implementation
+                .generic_methods
+                .iter()
+                .any(|(name, _)| name == method)
+        {
+            return Err(BytecodeError::new(
+                "no compiled generic trait callback matches the arguments",
+                span,
+            ));
+        }
+        Ok(first)
+    }
     pub(super) fn invoke_owned_trait(
         &mut self,
         receiver: Value,
@@ -16,16 +57,20 @@ impl VirtualMachine<'_> {
             Type::Named { name, .. } => name.clone(),
             ty => ty.to_string(),
         };
-        let function = self
+        let implementation = self
             .module
             .trait_implementations
             .iter()
             .find(|implementation| {
                 (implementation.target == ty.to_string() || implementation.target == target)
                     && crate::runtime_builtins::same_trait(&implementation.trait_name, trait_name)
-            })
-            .and_then(|implementation| implementation.methods.get(method))
-            .copied();
+            });
+        let function = match implementation {
+            Some(implementation) => {
+                self.callback_function(implementation, method, &arguments, span)?
+            }
+            None => None,
+        };
         let Some(function) = function else {
             return Ok(None);
         };
@@ -59,16 +104,20 @@ impl VirtualMachine<'_> {
             ty => ty.to_string(),
         };
         let trait_name = trait_type.to_string();
-        let function = self
+        let implementation = self
             .module
             .trait_implementations
             .iter()
             .find(|implementation| {
                 (implementation.target == ty.to_string() || implementation.target == target)
                     && crate::runtime_builtins::same_trait(&implementation.trait_name, &trait_name)
-            })
-            .and_then(|implementation| implementation.methods.get(method))
-            .copied();
+            });
+        let function = match implementation {
+            Some(implementation) => {
+                self.callback_function(implementation, method, &arguments, span)?
+            }
+            None => None,
+        };
         let Some(function) = function else {
             return Ok(None);
         };

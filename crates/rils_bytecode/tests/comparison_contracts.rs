@@ -243,3 +243,125 @@ fn equality_dispatches_generic_implementations() {
         assert_eq!(value.get_cloned::<bool>(), Ok(true));
     }
 }
+
+#[test]
+fn nested_comparisons_call_the_element_partial_eq() {
+    let source = include_str!("fixtures/comparison_contracts/nested_partial_eq.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (name, value) in [
+        ("interpreter", interpreted),
+        ("vm", compiled.execute_value().unwrap()),
+        ("loaded", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{name}");
+    }
+}
+
+#[test]
+fn derived_partial_eq_dispatches_struct_and_enum_fields() {
+    let source = include_str!("fixtures/comparison_contracts/derived_partial_eq.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (name, value) in [
+        ("interpreter", interpreted),
+        ("vm", compiled.execute_value().unwrap()),
+        ("loaded", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{name}");
+    }
+}
+
+#[test]
+fn multiple_derived_traits_preserve_distinct_methods() {
+    let source = include_str!("fixtures/comparison_contracts/combined_derive.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn generic_nested_equality_uses_element_bound() {
+    let source = include_str!("fixtures/comparison_contracts/generic_nested_partial_eq.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn module_derived_equality_calls_module_trait_implementations() {
+    let source = include_str!("fixtures/comparison_contracts/module_partial_eq.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (name, value) in [
+        ("interpreter", interpreted),
+        ("vm", compiled.execute_value().unwrap()),
+        ("loaded", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{name}");
+    }
+}
+
+#[test]
+fn standard_equality_keeps_its_identity_when_a_local_trait_has_the_same_name() {
+    let source = include_str!("fixtures/comparison_contracts/shadowed_partial_eq.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (name, value) in [
+        ("interpreter", interpreted),
+        ("vm", compiled.execute_value().unwrap()),
+        ("loaded", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{name}");
+    }
+}
+
+#[test]
+fn equality_contracts_reject_undeclared_or_invalid_implementations() {
+    for (source, expected) in [
+        (
+            include_str!("fixtures/comparison_contracts/missing_partial_eq.rils"),
+            "PartialEq",
+        ),
+        (
+            include_str!("fixtures/comparison_contracts/missing_vector_partial_eq.rils"),
+            "PartialEq",
+        ),
+        (
+            include_str!("fixtures/comparison_contracts/derived_missing_partial_eq.rils"),
+            "cannot derive",
+        ),
+        (
+            include_str!("fixtures/comparison_contracts/missing_eq_supertrait.rils"),
+            "supertrait",
+        ),
+    ] {
+        let compile_error = compile(source)
+            .err()
+            .unwrap_or_else(|| panic!("must reject: {source}"));
+        assert!(
+            compile_error.to_string().contains(expected),
+            "{compile_error}"
+        );
+        let runtime_error = rils_runtime::eval_value(source).unwrap_err().to_string();
+        assert!(runtime_error.contains(expected), "{runtime_error}");
+    }
+}

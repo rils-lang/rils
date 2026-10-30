@@ -277,11 +277,17 @@ pub(super) fn resolve_qualified_path(
             })
             .collect(),
     };
-    let trait_instance = environment
+    let mut trait_instance = environment
         .borrow()
         .declaration_types()
         .trait_instance(&target, &required)
         .unwrap_or(required);
+    if trait_name.contains("::")
+        && rils_frontend::standard_library::builtin_trait_name(trait_name).is_some()
+        && let Type::Named { name, .. } = &mut trait_instance
+    {
+        *name = trait_name.to_owned();
+    }
     if let Type::Named { name, .. } = &target {
         let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         let methods =

@@ -1,0 +1,5 @@
+use core::hash::DefaultHasher as HashBuilder;
+struct Missing { value: i32 }
+let value = Some(Missing { value: 1 });
+let mut state = HashBuilder::new();
+value.hash(&mut state);

@@ -198,9 +198,8 @@ impl EntryShape {
     }
 }
 
-/// Execution supplies nominal metadata and cloning without defining collection policy.
+/// Execution supplies cloning without defining collection policy.
 pub trait NativeServices {
-    fn implements(&self, ty: &Type, required: &str) -> bool;
     fn clone_value(&self, value: DynamicValueRef<'_>) -> Result<DynamicValue, String>;
 }
 
@@ -227,22 +226,12 @@ impl<'a> SharedAccess<'a> {
 
 pub struct MutableAccess<'a> {
     pub(crate) view: DynamicValueMut<'a>,
-    pub(crate) schema: &'a EntrySchema,
-    pub(crate) services: &'a dyn NativeServices,
 }
 impl<'a> MutableAccess<'a> {
-    pub fn new(
-        view: DynamicValueMut<'a>,
-        schema: &'a EntrySchema,
-        services: &'a dyn NativeServices,
-    ) -> Result<Self, String> {
+    pub fn new(view: DynamicValueMut<'a>, schema: &EntrySchema) -> Result<Self, String> {
         schema.validate(view.view().layout()?.as_ref())?;
         view.sequence_len()?;
-        Ok(Self {
-            view,
-            schema,
-            services,
-        })
+        Ok(Self { view })
     }
 }
 

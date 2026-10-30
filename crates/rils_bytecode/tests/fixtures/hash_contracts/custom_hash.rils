@@ -1,0 +1,19 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+struct Digit { value: u8 }
+
+impl Hash for Digit {
+    fn hash<H: HashState>(&self, hasher: &mut H) {
+        let bytes = [self.value];
+        hasher.write(&bytes);
+    }
+}
+
+#[derive(Hash)]
+struct Wrapper<T> { digit: T }
+
+let value = Wrapper { digit: Digit { value: 7u8 } };
+let mut state = HashBuilder::new();
+<Wrapper<Digit> as Hash>::hash(&value, &mut state);
+state.finish()

@@ -1,4 +1,4 @@
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 struct Key { value: i32 }
 let set: HashSet<Key> = HashSet::new();
 set.union(&set)

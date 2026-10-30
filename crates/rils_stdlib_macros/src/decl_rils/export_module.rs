@@ -543,24 +543,24 @@ fn expand_with_layouts(
                 for item in &value.items {
                     if let syn::ImplItem::Fn(method) = item
                         && has_attr(&method.attrs, "rils_context")
-                        && (value.trait_.is_some()
-                            || !has_attr(&method.attrs, "export_rils")
+                        && (!(value.trait_.is_some() && has_attr(&value.attrs, "rils_impl"))
+                            && !has_attr(&method.attrs, "export_rils")
                             || !supports_context)
                     {
                         return Err(Error::new_spanned(
                             method,
-                            "#[rils_context] requires an exported inherent method on a struct using the general struct bridge",
+                            "#[rils_context] requires an exported method on a struct using the general struct bridge",
                         ));
                     }
                     if let syn::ImplItem::Fn(method) = item
                         && has_attr(&method.attrs, "rils_sequence_context")
-                        && (value.trait_.is_some()
-                            || !has_attr(&method.attrs, "export_rils")
+                        && (!(value.trait_.is_some() && has_attr(&value.attrs, "rils_impl"))
+                            && !has_attr(&method.attrs, "export_rils")
                             || !supports_sequence_context)
                     {
                         return Err(Error::new_spanned(
                             method,
-                            "#[rils_sequence_context] requires an exported inherent method on sequence storage",
+                            "#[rils_sequence_context] requires an exported method on sequence storage",
                         ));
                     }
                 }
@@ -597,6 +597,7 @@ fn expand_with_layouts(
                                 && !attr.path().is_ident("rils_where")
                                 && !attr.path().is_ident("rils_context")
                                 && !attr.path().is_ident("rils_sequence_context")
+                                && !attr.path().is_ident("rils_callback_fixed")
                         });
                     }
                 }

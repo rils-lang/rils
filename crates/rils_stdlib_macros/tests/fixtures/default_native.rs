@@ -32,14 +32,6 @@ mod native {
         }
     }
 
-    impl<T, S: super::Search<T>> Vec<T, S> {
-        #[export_rils]
-        #[rils_return(bool)]
-        pub fn lacks(&self, value: &T) -> Result<bool, String> {
-            self.0.matches(value).map(|found| !found)
-        }
-    }
-
     impl<T, S: super::SequenceIter> Vec<T, S> {
         #[export_rils]
         #[rils_return(Iter<&T>)]
@@ -101,18 +93,6 @@ impl SequenceTruncate for Mutable<'_> {
         }
         self.0.truncate(length);
         Ok(())
-    }
-}
-
-pub trait Search<T> {
-    fn matches(&self, value: &T) -> Result<bool, String>;
-}
-impl Search<usize> for Length {
-    fn matches(&self, value: &usize) -> Result<bool, String> {
-        if *value == 13 {
-            return Err("query refused".into());
-        }
-        Ok(self.0 == *value)
     }
 }
 

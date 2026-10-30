@@ -1,0 +1,4 @@
+fn has<T>(values: &Vec<T>, query: &T) -> bool {
+    values.contains(query)
+}
+true

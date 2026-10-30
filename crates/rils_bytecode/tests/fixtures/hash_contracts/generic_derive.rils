@@ -1,0 +1,13 @@
+#[derive(PartialEq, Eq, Hash)]
+struct Key<T> { value: Option<T> }
+
+#[derive(PartialEq, Eq, Hash)]
+enum Choice<T> { Empty, Item(T) }
+
+let mut map: HashMap<Key<i32>, i32> = HashMap::new();
+map.insert(Key { value: Some(7) }, 42);
+let query = Key { value: Some(7) };
+let mut set: HashSet<Choice<i32>> = HashSet::new();
+set.insert(Choice::Item(11));
+let member = Choice::Item(11);
+map.get_cloned(&query).unwrap() == 42 && set.contains(&member)

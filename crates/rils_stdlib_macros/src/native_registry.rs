@@ -15,9 +15,9 @@ pub(crate) fn expand(input: TokenStream) -> TokenStream {
 fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
     let mut layouts = Vec::new();
     let mut elements = Vec::new();
-    let mut keys = Vec::new();
     let mut formats = Vec::new();
     let mut equalities = Vec::new();
+    let mut hashes = Vec::new();
     let mut comparisons = Vec::new();
     let mut dependencies = Vec::new();
     let mut call_definitions = Vec::new();
@@ -34,12 +34,12 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                         layouts.push(quote!(#module::#ident));
                     } else if name == "NATIVE_ELEMENT" || name.starts_with("NATIVE_ELEMENT_") {
                         elements.push(quote!(#module::#ident));
-                    } else if name == "NATIVE_KEY" || name.starts_with("NATIVE_KEY_") {
-                        keys.push(quote!(#module::#ident));
                     } else if name == "NATIVE_FORMAT" || name.starts_with("NATIVE_FORMAT_") {
                         formats.push(quote!(#module::#ident));
                     } else if name == "NATIVE_EQUALITY" || name.starts_with("NATIVE_EQUALITY_") {
                         equalities.push(quote!(#module::#ident));
+                    } else if name == "NATIVE_HASH" || name.starts_with("NATIVE_HASH_") {
+                        hashes.push(quote!(#module::#ident));
                     } else if name == "NATIVE_COMPARISON" || name.starts_with("NATIVE_COMPARISON_")
                     {
                         comparisons.push(quote!(#module::#ident));
@@ -82,33 +82,42 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             comparisons.extend(primitives.iter().map(|primitive| {
                                 quote!(rils_native::ComparisonRegistration::projected::<#module::Number<#primitive>, #primitive>())
                             }));
-                            if family.mac.path.is_ident("primitive_integer_family") {
-                                keys.extend(primitives.iter().map(|primitive| {
-                                    let (identity, width) = if primitive.to_string().starts_with('i') {
-                                        (format_ident!("Signed"), quote!(i128))
-                                    } else {
-                                        (format_ident!("Unsigned"), quote!(u128))
-                                    };
-                                    quote!(rils_native::KeyRegistration {
-                                        matches: |ty| matches!(ty, rils_syntax::Type::Integer(kind)
-                                            if kind.name() == stringify!(#primitive)),
-                                        key: |leaf| {
-                                            if leaf.is_rust_type::<#primitive>() {
-                                                leaf.with_rust::<#primitive, _>(|value|
-                                                    rils_native::NativeKey::#identity(*value as #width))
-                                            } else {
-                                                leaf.with_rust::<#module::Number<#primitive>, _>(|value|
-                                                    rils_native::NativeKey::#identity(*value.as_ref() as #width))
-                                            }
-                                        },
-                                        ordered: true,
-                                    })
+                            if crate::decl_rils::trait_impls::parse(&family.attrs)?
+                                .iter()
+                                .any(|path| path.is_ident("Hash"))
+                            {
+                                hashes.extend(primitives.iter().map(|primitive| {
+                                    quote!(rils_native::HashRegistration::projected::<#module::Number<#primitive>, #primitive>())
                                 }));
                             }
                         }
                         let Item::Struct(structure) = declaration else {
                             continue;
                         };
+                        if structure.generics.params.is_empty()
+                            && structure
+                                .attrs
+                                .iter()
+                                .any(|attr| attr.path().is_ident("rils_struct"))
+                            && crate::decl_rils::trait_impls::parse(&structure.attrs)?
+                                .iter()
+                                .any(|path| path.is_ident("Hash"))
+                        {
+                            if let Some(mapping) =
+                                crate::decl_rils::structure::mapped_primitive::mapping(&structure)?
+                            {
+                                let raw = mapping.raw;
+                                let wrapper = mapping.wrapper;
+                                hashes.push(quote!(rils_native::HashRegistration::of::<#raw>()));
+                                hashes
+                                    .push(quote!(rils_native::HashRegistration::of::<#wrapper>()));
+                            } else {
+                                let name = &structure.ident;
+                                hashes.push(
+                                    quote!(rils_native::HashRegistration::of::<#module::#name>()),
+                                );
+                            }
+                        }
                         if !structure
                             .attrs
                             .iter()
@@ -146,12 +155,12 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
         }
         static LAYOUTS: &[rils_native::LayoutRegistration] = &[#(#layouts),*];
         static ELEMENTS: &[rils_native::ElementRegistration] = &[#(#elements),*];
-        static KEYS: &[rils_native::KeyRegistration] = &[#(#keys),*];
         static FORMATS: &[rils_native::FormatRegistration] = &[#(#formats),*];
         static EQUALITIES: &[rils_native::EqualityRegistration] = &[#(#equalities),*];
+        static HASHES: &[rils_native::HashRegistration] = &[#(#hashes),*];
         static COMPARISONS: &[rils_native::ComparisonRegistration] = &[#(#comparisons),*];
-        static REGISTRY: rils_native::NativeRegistry = rils_native::NativeRegistry::with_keys(LAYOUTS, ELEMENTS, KEYS)
-            .with_formats(FORMATS).with_equalities(EQUALITIES).with_comparisons(COMPARISONS);
+        static REGISTRY: rils_native::NativeRegistry = rils_native::NativeRegistry::new(LAYOUTS, ELEMENTS)
+            .with_formats(FORMATS).with_equalities(EQUALITIES).with_hashes(HASHES).with_comparisons(COMPARISONS);
 
         pub fn registry() -> &'static rils_native::NativeRegistry {
             &REGISTRY

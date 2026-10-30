@@ -118,7 +118,7 @@ pub fn test_partial_equal<C: NativeCallContext>(
         NativeRead::Host(ty) => Ok(ty),
     })?;
     let required = Type::Named {
-        name: "PartialEq".into(),
+        name: "core::cmp::PartialEq".into(),
         arguments: vec![rhs],
     };
     let receiver = context.shared_reference(left)?;
@@ -131,8 +131,24 @@ pub fn test_partial_equal<C: NativeCallContext>(
             NativeRead::Host(_) => Err("PartialEq method must return bool".into()),
         });
     }
-    let result = context.equal(left, right)?;
+    let result = super::equality::equal(context, left, right)?;
     Ok(if negate { !result } else { result })
+}
+
+/// Compare a storage-backed sequence through its declared element equality.
+pub fn sequence_eq<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    _schema: &crate::storage::EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let [left, right] = arguments.as_slice() else {
+        return Err(String::from("sequence equality expects two arguments").into());
+    };
+    let result = super::equality::equal(context, left, right)?;
+    context.publish(rils_value::DynamicValue::from_rust(
+        rils_value::DynamicLayout::copy_of::<bool>(Type::Bool),
+        result,
+    )?)
 }
 
 macro_rules! equality_method {

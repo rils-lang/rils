@@ -14,15 +14,17 @@ pub(super) fn analyze(
         diagnostics: &mut Vec<AnalysisDiagnostic>,
     ) {
         for statement in statements {
-            let (name, attributes, fields) = match statement {
+            let (name, attributes, parameters, fields) = match statement {
                 Stmt::Struct {
                     name,
                     attributes,
+                    generic_parameters,
                     fields,
                     ..
                 } => (
                     name,
                     attributes,
+                    generic_parameters,
                     fields
                         .iter()
                         .map(|field| (&field.type_annotation, field.span))
@@ -31,11 +33,13 @@ pub(super) fn analyze(
                 Stmt::Enum {
                     name,
                     attributes,
+                    generic_parameters,
                     variants,
                     ..
                 } => (
                     name,
                     attributes,
+                    generic_parameters,
                     variants
                         .iter()
                         .flat_map(|variant| match variant {
@@ -69,8 +73,25 @@ pub(super) fn analyze(
                 }) {
                     continue;
                 }
+                // Derived implementations add the declared field obligations to
+                // their type parameters. Check fields under those same bounds;
+                // concrete instantiations still go through the obligation solver.
+                let assumptions = parameters
+                    .iter()
+                    .map(|parameter| {
+                        let mut bounds = parameter.bounds.clone();
+                        bounds.extend(derive.field_traits.iter().map(|bound| Type::named(*bound)));
+                        (
+                            parameter.name.clone(),
+                            Type::BoundVariable {
+                                name: parameter.name.clone(),
+                                bounds,
+                            },
+                        )
+                    })
+                    .collect();
                 for (field, span) in &fields {
-                    let field = resolver.resolve(field, module);
+                    let field = resolver.resolve(&field.substitute(&assumptions), module);
                     for required in derive.field_traits {
                         let required = resolver.resolve_canonical(&Type::named(*required));
                         if resolver.trait_obligation(&field, &required)

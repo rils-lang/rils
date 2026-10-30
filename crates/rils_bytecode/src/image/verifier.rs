@@ -114,6 +114,13 @@ impl BytecodeModule {
         }
         let mut implementations = HashSet::new();
         for implementation in &self.trait_implementations {
+            if matches!(implementation.trait_name.as_str(), "Eq" | "Hash") {
+                super::copy_targets::target(
+                    self,
+                    &implementation.target,
+                    &implementation.trait_name,
+                )?;
+            }
             if implementation.target.is_empty()
                 || implementation.trait_name.is_empty()
                 || !self.valid_span(Span {
@@ -125,18 +132,51 @@ impl BytecodeModule {
                     implementation.target.as_str(),
                     implementation.trait_name.as_str(),
                 ))
-                || (implementation.methods.is_empty()
-                    && !matches!(implementation.trait_name.as_str(), "Eq" | "Hash" | "Copy"))
                 || implementation.methods.iter().any(|(name, function)| {
                     name.is_empty()
                         || *function >= self.functions.len()
                         || self.functions[*function].capture_count != 0
                 })
+                || implementation
+                    .generic_methods
+                    .iter()
+                    .any(|(name, function)| {
+                        name.is_empty()
+                            || implementation.methods.contains_key(name)
+                            || *function >= self.functions.len()
+                            || self.functions[*function].capture_count != 0
+                            || self.functions[*function].parameter_count == 0
+                            || self.functions[*function]
+                                .parameter_types
+                                .iter()
+                                .any(|ty| !ty.as_ref().is_some_and(Type::is_concrete_type))
+                            || self.functions[*function]
+                                .parameter_types
+                                .first()
+                                .and_then(Option::as_ref)
+                                .is_none_or(|receiver| {
+                                    let owner = match receiver {
+                                        Type::Reference { inner, .. } => inner.as_ref(),
+                                        other => other,
+                                    };
+                                    owner.to_string() != implementation.target
+                                })
+                    })
             {
                 return Err(BytecodeError::new(
                     "trait implementation table is invalid",
                     Span::default(),
                 ));
+            }
+            let mut signatures = HashSet::new();
+            for (name, function) in &implementation.generic_methods {
+                let signature = &self.functions[*function].parameter_types;
+                if !signatures.insert((name, signature)) {
+                    return Err(BytecodeError::new(
+                        "duplicate generic trait callback signature",
+                        Span::default(),
+                    ));
+                }
             }
         }
         copy::verify(self)?;

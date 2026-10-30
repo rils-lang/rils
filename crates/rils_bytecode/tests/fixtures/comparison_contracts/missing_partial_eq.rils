@@ -1,0 +1,4 @@
+struct Missing { value: i32 }
+let left = Missing { value: 1 };
+let right = Missing { value: 1 };
+left == right

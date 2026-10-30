@@ -6,14 +6,18 @@ pub(super) fn targets(module: &BytecodeModule) -> Result<Vec<Type>, BytecodeErro
         .trait_implementations
         .iter()
         .filter(|entry| entry.trait_name == "Copy")
-        .map(|entry| target(module, &entry.target))
+        .map(|entry| target(module, &entry.target, &entry.trait_name))
         .collect()
 }
 
-fn target(module: &BytecodeModule, text: &str) -> Result<Type, BytecodeError> {
+pub(super) fn target(
+    module: &BytecodeModule,
+    text: &str,
+    trait_name: &str,
+) -> Result<Type, BytecodeError> {
     let invalid = || {
         BytecodeError::new(
-            "Copy implementation references an invalid or unknown type",
+            format!("{trait_name} implementation references an invalid or unknown type"),
             Span::default(),
         )
     };

@@ -29,9 +29,6 @@ pub trait NativeCallContext {
     type Value;
     type Error: From<String>;
 
-    /// Compare borrowed native values through the execution-independent storage service.
-    fn equal(&self, left: &Self::Value, right: &Self::Value) -> Result<bool, Self::Error>;
-
     fn read<R>(
         &self,
         value: &Self::Value,
@@ -84,6 +81,8 @@ pub trait NativeCallContext {
     fn reference(&self, value: Self::Value, mutable: bool) -> Result<Self::Value, Self::Error>;
     /// Reborrow an existing value without moving or cloning its language payload.
     fn shared_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
+    /// Reborrow a mutable reference without consuming its language value.
+    fn mutable_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
     fn publish(&self, value: DynamicValue) -> Result<Self::Value, Self::Error>;
     fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, Self::Error>;
     fn invoke_trait(

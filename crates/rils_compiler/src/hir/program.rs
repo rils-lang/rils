@@ -271,8 +271,7 @@ impl ProgramLowerer {
                 &unit.program.statements,
                 &unit.module_path,
                 &declaration_types,
-                &analysis.def_map,
-                &resolved_definitions,
+                &methods,
                 &mut trait_callables,
             );
         }
@@ -327,6 +326,7 @@ impl ProgramLowerer {
         declarations.sort_by_key(|(id, _)| *id);
         let generated = GeneratedFunctions {
             concrete_types: Rc::new(RefCell::new(HashSet::new())),
+            callbacks: Rc::new(RefCell::new(HashSet::new())),
             templates: Rc::new(
                 declarations
                     .iter()
@@ -440,6 +440,7 @@ impl ProgramLowerer {
                     .first()
                     .map_or(crate::SourceId::UNKNOWN, |unit| unit.source),
                 methods: HashMap::new(),
+                generic_methods: Vec::new(),
             });
         }
         let mut iterators = iterator_methods(&self.methods);

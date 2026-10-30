@@ -1,0 +1,8 @@
+struct Digit { value: i32 }
+impl PartialEq for Digit {
+    fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+}
+fn same<T: PartialEq>(left: Option<T>, right: Option<T>) -> bool {
+    left == right
+}
+same(Some(Digit { value: 11 }), Some(Digit { value: 21 }))

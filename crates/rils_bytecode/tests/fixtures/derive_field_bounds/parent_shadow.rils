@@ -1,7 +1,8 @@
 mod parent {
+    #[derive(PartialEq)]
     struct Option { value: i32 }
     mod child {
-        #[derive(Eq)]
+        #[derive(PartialEq, Eq)]
         struct Invalid { value: Option }
     }
 }

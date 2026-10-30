@@ -344,6 +344,7 @@ impl Interpreter {
                     methods: Default::default(),
                     trait_methods: Default::default(),
                     copy_policy: RefCell::new(environment.borrow().copy_policy()),
+                    trait_instances: Default::default(),
                     implemented_traits: RefCell::new(declared_traits),
                     associated_types: Default::default(),
                 };
@@ -417,6 +418,7 @@ impl Interpreter {
                     methods: Default::default(),
                     trait_methods: Default::default(),
                     copy_policy: RefCell::new(environment.borrow().copy_policy()),
+                    trait_instances: Default::default(),
                     implemented_traits: RefCell::new(declared_traits),
                     associated_types: Default::default(),
                 };

@@ -1,5 +1,6 @@
 use crate::{BuiltinSignature, TypePattern};
 
+pub use rils_stdlib::stdlib::comparison::equality_contract;
 pub use rils_stdlib::stdlib::ops::arithmetic::binary_contract as binary_operator_contract;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,9 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
                 .iter()
                 .map(|module| (module.path, module.members.to_vec()))
                 .collect::<std::collections::HashMap<_, _>>();
+            for &(module, name) in crate::native_definitions::TRAIT_EXPORTS {
+                members.entry(module).or_default().push(name);
+            }
             for declaration in BUILTINS {
                 if declaration.kind == BuiltinKind::Function
                     && let Some((module, name)) = declaration.path.rsplit_once("::")

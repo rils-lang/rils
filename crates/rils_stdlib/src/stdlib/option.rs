@@ -5,12 +5,23 @@ mod native {
     use ::core::hash::Hash;
     /// An optional value.
     #[rils_enum]
-    #[derive(PartialEq)]
     pub enum Option<T> {
         /// An absent optional value.
         None,
         /// A present optional value.
         Some(T),
+    }
+
+    #[rils_impl]
+    impl<T: PartialEq> PartialEq for Option<T> {
+        /// Compares the active variant and its value.
+        fn eq(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Self::None, Self::None) => true,
+                (Self::Some(left), Self::Some(right)) => left == right,
+                _ => false,
+            }
+        }
     }
 
     #[rils_impl]

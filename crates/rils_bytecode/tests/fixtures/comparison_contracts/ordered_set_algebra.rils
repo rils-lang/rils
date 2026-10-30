@@ -1,5 +1,8 @@
 #[derive(Clone)]
 struct Key { rank: i32, tag: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.rank == other.rank }
+}
 impl Eq for Key {}
 impl PartialOrd for Key {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(<Key as Ord>::cmp(self, other)) }

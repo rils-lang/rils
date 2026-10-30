@@ -1,0 +1,5 @@
+#[derive(PartialEq, Eq, Hash)]
+struct Key<T> { value: T }
+
+let mut values: HashSet<Key<f64>> = HashSet::new();
+values.insert(Key { value: 1.0 });

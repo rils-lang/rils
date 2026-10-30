@@ -1,6 +1,6 @@
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 struct Key { text: string, number: i32 }
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 enum Tag { Empty, Tuple(string), Record { text: string, number: i32 } }
 let mut records: HashMap<Key, i32> = HashMap::new();
 records.insert(Key { text: "owned", number: 7 }, 42);

@@ -1,4 +1,4 @@
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 enum Key { Empty, Text(string) }
 let mut keys: HashSet<Option<Result<Key, string>>> = HashSet::new();
 keys.insert(None);

@@ -7,12 +7,23 @@ mod native {
 
     /// A successful value or a structured error.
     #[rils_enum]
-    #[derive(PartialEq)]
     pub enum Result<T, E> {
         /// A successful result.
         Ok(T),
         /// A failed result.
         Err(E),
+    }
+
+    #[rils_impl]
+    impl<T: PartialEq, E: PartialEq> PartialEq for Result<T, E> {
+        /// Compares the active variant and its value.
+        fn eq(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Self::Ok(left), Self::Ok(right)) => left == right,
+                (Self::Err(left), Self::Err(right)) => left == right,
+                _ => false,
+            }
+        }
     }
 
     #[rils_impl]

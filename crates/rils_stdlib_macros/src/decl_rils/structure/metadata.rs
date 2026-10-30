@@ -74,6 +74,8 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             let method_docs = super::super::documentation(&method.attrs);
             let id_path = if mapping.is_some() {
                 mapped_primitive::symbol(definition, method, implementation)
+            } else if super::context_call::handler(method)?.is_some() {
+                super::context_call::symbol(module, method, implementation)
             } else {
                 format!(
                     "{}::{method_name}",

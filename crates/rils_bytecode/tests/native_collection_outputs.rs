@@ -129,13 +129,18 @@ fn collection_outputs_retain_declarations_after_leaving_the_execution_context() 
             .unwrap()
             .take()
             .unwrap();
-        let receiver = borrow(set);
-        let union = call_native_symbol(symbol("HashSet", "union"), &[receiver.clone(), receiver])
-            .unwrap()
-            .unwrap();
+        let receiver = borrow(set.clone());
+        let error = call_native_symbol(
+            symbol("HashSet", "union"),
+            &[receiver.clone(), receiver.clone()],
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(error.contains("hash"), "{error}");
+        drop(receiver);
         let iterator = call_native_owned_symbol(
             symbol("HashSet", "into_iter"),
-            vec![union],
+            vec![set],
             &NativeOwnedContext::default(),
         )
         .unwrap()

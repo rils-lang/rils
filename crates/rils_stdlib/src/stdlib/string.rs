@@ -21,7 +21,7 @@ mod native {
 
     /// An owned UTF-8 string.
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    #[rils_impl(Clone, Eq, PartialOrd, Ord, Hash)]
+    #[rils_impl(Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[rils_struct]
     pub struct String(std::string::String);
 
@@ -242,18 +242,6 @@ pub const NATIVE_ELEMENT_STRING: rils_native::ElementRegistration =
         matches: native_element_matches,
         clone_borrowed: clone_borrowed_element,
     };
-
-fn native_string_key(
-    item: &rils_value::NativeLeafRef<'_>,
-) -> Result<rils_native::NativeKey, std::string::String> {
-    item.with_rust::<String, _>(|value| rils_native::NativeKey::String(value.as_ref().clone()))
-}
-
-pub const NATIVE_KEY_STRING: rils_native::KeyRegistration = rils_native::KeyRegistration {
-    matches: native_element_matches,
-    key: native_string_key,
-    ordered: true,
-};
 
 pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration =
     rils_native::FormatRegistration::projected::<String, std::string::String, format::NativeFormat>(

@@ -261,9 +261,9 @@ fn native_default_derive_rejects_explicit_impl() {
 #[test]
 fn derived_eq_and_hash_support_struct_and_enum_collection_keys() {
     let source = r#"
-        #[derive(Eq, Hash)]
+        #[derive(PartialEq, Eq, Hash)]
         struct Key { code: i32, label: string }
-        #[derive(Eq, Hash)]
+        #[derive(PartialEq, Eq, Hash)]
         enum Signal { Stop, Number(i32), Named { label: string } }
         let mut map: HashMap<Key, i32> = HashMap::new();
         map.insert(Key { code: 7, label: "seven" }, 40);
@@ -298,7 +298,7 @@ fn derived_eq_and_hash_support_struct_and_enum_collection_keys() {
 #[test]
 fn hash_and_eq_derive_reject_floats_and_script_bitflags() {
     for source in [
-        "#[derive(Eq)] struct Bad { value: f32 }",
+        "#[derive(PartialEq, Eq)] struct Bad { value: f32 }",
         "#[derive(Hash)] enum Bad { Value(f64) }",
         "#[derive(BitFlags)] enum Flags { Read, Write }",
         "enum Flags { Read, Write } impl BitFlags for Flags {}",
@@ -311,7 +311,7 @@ fn hash_and_eq_derive_reject_floats_and_script_bitflags() {
 #[test]
 fn derived_structural_key_handles_composite_fields_and_replacement() {
     let source = r#"
-        #[derive(Eq, Hash)]
+        #[derive(PartialEq, Eq, Hash)]
         struct Key { parts: (i32, string), optional: Option<i32> }
         let mut map: HashMap<Key, i32> = HashMap::new();
         let first = Key { parts: (1, "one"), optional: Some(2) };

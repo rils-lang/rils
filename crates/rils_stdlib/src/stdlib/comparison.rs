@@ -3,9 +3,22 @@
 use rils_stdlib_macros::decl_rils;
 
 pub mod context;
+mod derive;
+mod equality;
+
+/// The declared equality contract used by equality expressions.
+pub fn equality_contract(operator: rils_syntax::ast::BinaryOp) -> Option<&'static str> {
+    match operator {
+        rils_syntax::ast::BinaryOp::Equal | rils_syntax::ast::BinaryOp::NotEqual => {
+            Some("core::cmp::PartialEq")
+        }
+        _ => None,
+    }
+}
 
 #[decl_rils(core::cmp)]
-mod partial_eq {
+pub(crate) mod partial_eq {
+    use rils_syntax::{ast::Stmt, parser::ParseError, quote::QuotedStatement};
     /// Equality comparison with an explicitly typed right operand.
     #[rils_trait]
     pub trait PartialEq<Rhs = Self>: ::core::cmp::PartialEq<Rhs> {
@@ -16,8 +29,13 @@ mod partial_eq {
         /// Returns whether the values compare unequal.
         #[rils_context(rils_stdlib::stdlib::comparison::context::ne)]
         fn ne(&self, other: &Rhs) -> bool {
-            !<Self as PartialEq<Rhs>>::eq(self, other)
+            !<Self as core::cmp::PartialEq<Rhs>>::eq(self, other)
         }
+    }
+
+    #[rils_derive(PartialEq, fields(core::cmp::PartialEq))]
+    fn derive_partial_eq(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseError> {
+        super::derive::expand(statement)
     }
 }
 

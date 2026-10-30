@@ -78,6 +78,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapInsert<K, V>> HashMap<K, V, S> {
         /// Inserts an entry and returns the previous value.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_insert)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(Option<V>)]
         pub fn insert(&mut self, key: K, value: V) -> S::InsertOutput {
             self.0
@@ -88,6 +90,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapRemove<K>> HashMap<K, V, S> {
         /// Removes a key and returns its value.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_remove)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(Option<V>)]
         pub fn remove(&mut self, key: &K) -> S::RemoveOutput {
             self.0.remove(key, rils_stdlib::storage::KeyPolicy::Hash)
@@ -97,6 +101,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapSearch<K>> HashMap<K, V, S> {
         /// Returns whether a key is present.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_contains)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(bool)]
         pub fn contains_key(&self, key: &K) -> S::SearchOutput {
             self.0
@@ -107,6 +113,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> HashMap<K, V, S> {
         /// Explicitly clones the value for a key.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_get_cloned)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(Option<V>)]
         pub fn get_cloned(&self, key: &K) -> S::CloneOutput {
             self.0

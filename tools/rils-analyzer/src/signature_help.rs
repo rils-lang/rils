@@ -204,9 +204,20 @@ fn semantic_signature_at_call(
         }
         rils_frontend::ResolvedCall::Native { symbol, .. } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
-            let member = rils_builtins::native_member(symbol)?;
+            let (owner, member) = rils_builtins::native_member_owner(symbol)?;
             let member_type =
-                rils_frontend::standard_library::builtin_member_type(receiver_type, member.name)?;
+                rils_frontend::standard_library::builtin_member_type(receiver_type, member.name)
+                    .or_else(|| {
+                        (owner.kind == rils_builtins::BuiltinKind::Trait)
+                            .then(|| {
+                                rils_frontend::standard_library::builtin_trait_member_type(
+                                    owner.path,
+                                    receiver_type,
+                                    member.name,
+                                )
+                            })
+                            .flatten()
+                    })?;
             function_signature(member.name.into(), member_type)
         }
         rils_frontend::ResolvedCall::Host { .. } => None,

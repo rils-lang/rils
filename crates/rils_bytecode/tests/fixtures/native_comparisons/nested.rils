@@ -1,5 +1,6 @@
-#[derive(Eq)]
+#[derive(PartialEq, Eq)]
 struct Item { text: string, count: i32 }
+#[derive(PartialEq)]
 enum Choice { Empty, Item(Item) }
 fn build(text: string, count: i32) -> Option<Vec<Result<Choice, string>>> {
     let mut items: Vec<Result<Choice, string>> = Vec::new();

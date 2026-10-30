@@ -74,21 +74,19 @@ pub(super) fn validate_trait_method_signature(
     environment: &EnvironmentRef,
 ) -> Result<(), RuntimeError> {
     let mut substitutions = trait_substitutions.clone();
-    for parameter in &required.generic_parameters {
-        substitutions.insert(
-            parameter.name.clone(),
-            Type::Variable(parameter.name.clone()),
-        );
+    let mut actual_substitutions = HashMap::new();
+    for (index, (parameter, actual)) in required
+        .generic_parameters
+        .iter()
+        .zip(&implementation.generic_parameters)
+        .enumerate()
+    {
+        let variable = Type::Variable(format!("__rils_trait_method_parameter_{index}"));
+        substitutions.insert(parameter.name.clone(), variable.clone());
+        actual_substitutions.insert(actual.name.clone(), variable);
     }
     if required.generic_parameters.len() != implementation.generic_parameters.len()
         || required.parameters.len() != implementation.parameters.len()
-        || required
-            .generic_parameters
-            .iter()
-            .zip(&implementation.generic_parameters)
-            .any(|(required, actual)| {
-                required.name != actual.name || required.bounds != actual.bounds
-            })
     {
         return Err(RuntimeError::new(
             format!(
@@ -97,6 +95,35 @@ pub(super) fn validate_trait_method_signature(
             ),
             implementation.span,
         ));
+    }
+    for (required_parameter, actual) in required
+        .generic_parameters
+        .iter()
+        .zip(&implementation.generic_parameters)
+    {
+        let normalize = |bounds: &[Type], bindings: &HashMap<String, Type>| {
+            bounds
+                .iter()
+                .map(|bound| {
+                    expand_type_aliases(
+                        &bound.substitute(bindings),
+                        environment,
+                        implementation.span,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let left = normalize(&required_parameter.bounds, &substitutions)?;
+        let right = normalize(&actual.bounds, &actual_substitutions)?;
+        if left != right {
+            return Err(RuntimeError::new(
+                format!(
+                    "method `{}` does not match its trait signature",
+                    required.name
+                ),
+                implementation.span,
+            ));
+        }
     }
     for (required_parameter, actual_parameter) in
         required.parameters.iter().zip(&implementation.parameters)
@@ -113,7 +140,13 @@ pub(super) fn validate_trait_method_signature(
         let actual = actual_parameter
             .type_annotation
             .as_ref()
-            .map(|value| substitute_associated(value, target, associated_types))
+            .map(|value| {
+                substitute_associated(
+                    &value.substitute(&actual_substitutions),
+                    target,
+                    associated_types,
+                )
+            })
             .or_else(|| (actual_parameter.name == "self").then(|| target.clone()));
         let expected =
             expected.or_else(|| (required_parameter.name == "self").then(|| target.clone()));
@@ -143,7 +176,13 @@ pub(super) fn validate_trait_method_signature(
     let actual_return = implementation
         .return_type
         .as_ref()
-        .map(|value| substitute_associated(value, target, associated_types))
+        .map(|value| {
+            substitute_associated(
+                &value.substitute(&actual_substitutions),
+                target,
+                associated_types,
+            )
+        })
         .unwrap_or(Type::Unit);
     let expected_return = expand_type_aliases(&expected_return, environment, implementation.span)?;
     let actual_return = expand_type_aliases(&actual_return, environment, implementation.span)?;

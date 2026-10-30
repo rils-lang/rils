@@ -29,6 +29,9 @@ pub(super) fn compact(
         for id in implementation.methods.values_mut() {
             visitor.id(id, Span::default())?;
         }
+        for (_, id) in &mut implementation.generic_methods {
+            visitor.id(id, Span::default())?;
+        }
     }
     Ok(functions
         .into_iter()

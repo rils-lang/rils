@@ -1,0 +1,17 @@
+use core::hash::Hasher as HashState;
+
+struct Counter { value: u64 }
+impl HashState for Counter {
+    fn finish(&self) -> u64 { self.value }
+    fn write(&mut self, bytes: &[u8]) {
+        self.value = self.value + bytes[0] as u64;
+    }
+}
+
+#[derive(Hash)]
+struct Wrapper { value: u8 }
+
+let mut state = Counter { value: 0u64 };
+let value = Wrapper { value: 7u8 };
+<Wrapper as Hash>::hash(&value, &mut state);
+state.finish()

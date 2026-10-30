@@ -31,6 +31,12 @@ impl DeclarationTypeResolver {
         {
             return None;
         }
+        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
+            && crate::standard_library::builtin_member_for_type(target, member)
+                .is_some_and(|method| method.receiver.is_some() && method.trait_name.is_none())
+        {
+            return None;
+        }
         let candidates = self.implementations.iter().filter_map(|declaration| {
             if !declaration.methods.iter().any(|name| name == member) {
                 return None;
@@ -47,6 +53,35 @@ impl DeclarationTypeResolver {
                 (required, result)
             })
             .collect::<Vec<_>>();
+        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
+            && crate::standard_library::builtin_member_for_type(target, member).is_none()
+        {
+            for (owner, _) in
+                crate::standard_library::native_trait_method_candidates(member, |owner| {
+                    self.implements_trait(target, owner)
+                        || rils_builtins::structural_trait_requirements(target, &Type::named(owner))
+                            .is_some()
+                        || crate::standard_library::builtin_trait_name(owner).is_some_and(|name| {
+                            crate::standard_library::builtin_implements_with(
+                                target,
+                                name,
+                                |_, _| true,
+                            )
+                        })
+                })
+            {
+                let already_present = candidates.iter().any(|(required, _)| {
+                    matches!(required, Type::Named { name, .. }
+                        if crate::standard_library::builtin_trait_name(name)
+                            == crate::standard_library::builtin_trait_name(&owner))
+                });
+                if !already_present {
+                    let required = Type::named(owner);
+                    let result = self.trait_obligation(target, &required);
+                    candidates.push((required, result));
+                }
+            }
+        }
         candidates.sort_by_key(|(required, _)| required.to_string());
         candidates.dedup();
         (!candidates.is_empty()).then_some(candidates)

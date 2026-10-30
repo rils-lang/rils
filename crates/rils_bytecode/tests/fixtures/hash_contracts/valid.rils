@@ -2,7 +2,7 @@ use core::collections::HashMap as Map;
 type Scores<K> = HashMap<K, i32>;
 fn put<K: Eq + Hash>(map: &mut Scores<K>, key: K) { map.insert(key, 42); }
 fn lookup<T: Eq + Hash>(set: &HashSet<T>, key: &T) -> bool { set.contains(key) }
-#[derive(Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 struct Key { value: i32 }
 let mut empty_map: Map<f64, i32> = Map::new();
 empty_map.clear();

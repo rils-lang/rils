@@ -30,6 +30,15 @@ pub(super) fn registry_tokens(
                 .iter()
                 .any(|attr| attr.path().is_ident("rils_context"))
         });
+        for implementation in &mut ordinary.exported_impls {
+            implementation.items.retain(|item| {
+                !matches!(item, ImplItem::Fn(method)
+                if method.attrs.iter().any(|attr| attr.path().is_ident("rils_context")))
+            });
+        }
+        ordinary
+            .exported_impls
+            .retain(|implementation| !implementation.items.is_empty());
         let rest = if ordinary.methods.is_empty() && ordinary.exported_impls.is_empty() {
             None
         } else {

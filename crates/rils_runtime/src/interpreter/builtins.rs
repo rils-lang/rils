@@ -305,6 +305,7 @@ fn install_builtin_structs(environment: &EnvironmentRef) {
                 methods: Default::default(),
                 trait_methods: Default::default(),
                 copy_policy: Default::default(),
+                trait_instances: Default::default(),
                 implemented_traits: Default::default(),
                 associated_types: RefCell::new(associated_types),
             })),
@@ -326,6 +327,7 @@ fn install_builtin_enums(environment: &EnvironmentRef) {
                 methods: Default::default(),
                 trait_methods: Default::default(),
                 copy_policy: Default::default(),
+                trait_instances: Default::default(),
                 implemented_traits: Default::default(),
                 associated_types: Default::default(),
             })),
@@ -436,17 +438,23 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
                     attributes: Vec::new(),
                     name: member.name.into(),
                     name_span: span,
-                    generic_parameters: member
-                        .type_parameters
+                    generic_parameters: source_methods
                         .iter()
-                        .map(|name| GenericParameter {
-                            is_const: false,
-                            name: (*name).into(),
-                            bounds: Vec::new(),
-                            default: None,
-                            span,
-                        })
-                        .collect(),
+                        .find(|method| method.name == member.name)
+                        .map(|method| method.generic_parameters.clone())
+                        .unwrap_or_else(|| {
+                            member
+                                .type_parameters
+                                .iter()
+                                .map(|name| GenericParameter {
+                                    is_const: false,
+                                    name: (*name).into(),
+                                    bounds: Vec::new(),
+                                    default: None,
+                                    span,
+                                })
+                                .collect()
+                        }),
                     parameters,
                     return_type: Some(*return_type),
                     body: source_methods

@@ -145,6 +145,7 @@ fn collect_host_use_aliases(
 #[derive(Clone)]
 struct GeneratedFunctions<'a> {
     concrete_types: Rc<RefCell<HashSet<Type>>>,
+    callbacks: Rc<RefCell<instance_traits::CallbackRequirements>>,
     templates: Rc<HashMap<FunctionId, FunctionDeclaration<'a>>>,
     instances: Rc<RefCell<instances::FunctionInstances>>,
     native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
