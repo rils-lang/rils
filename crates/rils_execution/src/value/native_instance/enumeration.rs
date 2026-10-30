@@ -119,6 +119,20 @@ pub fn enum_variant(value: &Value) -> Result<Option<NativeEnumVariant>, String> 
 }
 
 pub fn borrow_variant_field(value: &Value, index: usize, name: &str) -> Result<Value, String> {
+    project_variant_field(value, index, name, false)
+}
+
+/// Bind a variant field with the permissions of its borrowed source.
+pub fn bind_variant_field(value: &Value, index: usize, name: &str) -> Result<Value, String> {
+    project_variant_field(value, index, name, true)
+}
+
+fn project_variant_field(
+    value: &Value,
+    index: usize,
+    name: &str,
+    preserve_mutability: bool,
+) -> Result<Value, String> {
     let reference = match value {
         __reference_value if __reference_value.as_reference().is_some() => {
             let reference = __reference_value
@@ -130,10 +144,10 @@ pub fn borrow_variant_field(value: &Value, index: usize, name: &str) -> Result<V
                         .project_native_variant(index)?
                         .ok_or("enum reference has no native payload")?,
                 );
-                payload
+                let child = payload
                     .project_native_field(name)?
-                    .ok_or_else(|| format!("variant has no field `{name}`"))?
-                    .reborrow(false)?
+                    .ok_or_else(|| format!("variant has no field `{name}`"))?;
+                child.reborrow(preserve_mutability && child.mutable)?
             }
         }
         Value::Dynamic(object) => NativeInstancePlace::new(object.clone())?

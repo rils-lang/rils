@@ -277,6 +277,31 @@ impl Builder {
         })
     }
 
+    fn dereference_operand(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Register, CompileError> {
+        if let HirExpression::Unary {
+            operator: UnaryOp::Dereference,
+            operand,
+            span,
+        } = expression
+        {
+            let source = self.dereference_operand(operand)?;
+            let destination = self.register();
+            self.emit(
+                MirInstruction::FollowReference {
+                    destination,
+                    source,
+                },
+                *span,
+            );
+            Ok(destination)
+        } else {
+            self.expression(expression)
+        }
+    }
+
     fn expression(&mut self, expression: &HirExpression) -> Result<Register, CompileError> {
         match expression {
             HirExpression::ApplyStorage {
@@ -447,7 +472,11 @@ impl Builder {
                 operand,
                 span,
             } => {
-                let operand = self.expression(operand)?;
+                let operand = if *operator == UnaryOp::Dereference {
+                    self.dereference_operand(operand)?
+                } else {
+                    self.expression(operand)?
+                };
                 let destination = self.register();
                 if *operator == UnaryOp::Dereference {
                     self.emit(

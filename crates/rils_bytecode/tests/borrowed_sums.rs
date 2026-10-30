@@ -22,6 +22,14 @@ fn borrowed_sums_and_nested_patterns_match_in_every_backend() {
             include_str!("fixtures/borrowed_sums/references.rils"),
         ),
         (
+            "shared reference read",
+            include_str!("fixtures/borrowed_sums/shared_reference_read.rils"),
+        ),
+        (
+            "mutable nested pattern",
+            include_str!("fixtures/borrowed_sums/mutable_nested.rils"),
+        ),
+        (
             "cleanup",
             include_str!("fixtures/borrowed_sums/cleanup.rils"),
         ),
@@ -83,4 +91,26 @@ fn borrowed_payloads_cannot_escape_local_sources() {
     let source = include_str!("fixtures/borrowed_sums/escape.rils");
     assert!(eval_value(source).is_err());
     assert!(compile(source).is_err());
+}
+
+#[test]
+fn shared_sum_pattern_cannot_extract_mutable_reference() {
+    for source in [
+        include_str!("fixtures/borrowed_sums/shared_mutable_reference.rils"),
+        include_str!("fixtures/borrowed_sums/shared_nested.rils"),
+    ] {
+        let error = eval_value(source).unwrap_err().to_string();
+        assert!(
+            error.contains("immutable reference")
+                || (error.contains("shared") && error.contains("mutable")),
+            "{error}"
+        );
+        let error = compile(source)
+            .err()
+            .expect("shared reference must not expose mutable reference");
+        assert!(
+            error.to_string().contains("shared") && error.to_string().contains("mutable"),
+            "{error}"
+        );
+    }
 }

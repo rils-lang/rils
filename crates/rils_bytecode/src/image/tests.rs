@@ -6,6 +6,8 @@ mod conditional_copy;
 mod construction;
 mod copy;
 mod returns;
+#[path = "../../tests/unit/shared_reference_permissions.rs"]
+mod shared_reference_permissions;
 mod storage;
 
 fn assert_matches_interpreter(source: &str) {

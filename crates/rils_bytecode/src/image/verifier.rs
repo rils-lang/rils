@@ -390,6 +390,10 @@ impl BytecodeModule {
                 Instruction::Dereference {
                     destination,
                     source,
+                }
+                | Instruction::FollowReference {
+                    destination,
+                    source,
                 } => {
                     if invalid_register(*destination) || invalid_register(*source) {
                         return Err(BytecodeError::new("invalid dereference", instruction.span));

@@ -233,18 +233,12 @@ impl Interpreter {
                 operand,
                 span,
             } => {
-                let value = self.evaluate(operand, environment)?;
                 if *operator == UnaryOp::Dereference {
-                    let Some(reference) = value.as_reference() else {
-                        return Err(RuntimeError::new(
-                            "cannot dereference a non-reference value",
-                            *span,
-                        ));
-                    };
-                    return reference
-                        .read()
-                        .map_err(|message| RuntimeError::new(message, *span));
+                    return self
+                        .resolve_place(expression, &environment, *span)?
+                        .read(*span);
                 }
+                let value = self.evaluate(operand, environment)?;
                 self.unary(*operator, value, *span)
             }
             Expr::Cast {

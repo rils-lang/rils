@@ -4,6 +4,27 @@ use super::record_codec::native::{NativeChildState, any_native_child};
 use super::*;
 
 impl Value {
+    /// Whether a value carries a writable reference, including in native aggregates.
+    pub fn contains_mutable_reference(&self) -> bool {
+        if let Some(reference) = self.as_reference() {
+            return reference.mutable;
+        }
+        match self {
+            Self::Dynamic(object) => {
+                any_native_child(
+                    object,
+                    Value::contains_mutable_reference,
+                    NativeChildState::None,
+                ) || object
+                    .with(|value| runtime_layouts::contains_mutable_reference(value.view()))
+                    .and_then(|result| result)
+                    .unwrap_or(true)
+            }
+            Self::Native(object) => object.any_child(Value::contains_mutable_reference),
+            _ => false,
+        }
+    }
+
     pub fn is_copy(&self) -> bool {
         if let Some(callable) = self.callable() {
             return callable.is_copy();

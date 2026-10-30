@@ -234,13 +234,13 @@ impl<'a> VirtualMachine<'a> {
                     place,
                     mutable,
                 } => {
-                    if mutable && !self.place_is_mutable(place.local, instruction.span)? {
+                    let place = self.resolve_place(place, instruction.span)?;
+                    if mutable && !self.place_path_is_mutable(&place, instruction.span)? {
                         return Err(BytecodeError::new(
                             "cannot mutably borrow through immutable local",
                             instruction.span,
                         ));
                     }
-                    let place = self.resolve_place(place, instruction.span)?;
                     let reference = self.place_reference(&place, mutable, instruction.span)?;
                     self.frame_mut().registers[destination] =
                         Some(Value::from_reference(Rc::new(reference)));
@@ -262,6 +262,28 @@ impl<'a> VirtualMachine<'a> {
                             .map_err(|message| BytecodeError::new(message, instruction.span))?,
                     );
                 }
+                Instruction::FollowReference {
+                    destination,
+                    source,
+                } => {
+                    let value = self.take_register(source, instruction.span)?;
+                    let Some(reference) = value.as_reference() else {
+                        return Err(BytecodeError::new(
+                            "cannot dereference a non-reference value",
+                            instruction.span,
+                        ));
+                    };
+                    let nested = reference
+                        .projection_next()
+                        .map_err(|message| BytecodeError::new(message, instruction.span))?
+                        .ok_or_else(|| {
+                            BytecodeError::new(
+                                "cannot dereference a non-reference value",
+                                instruction.span,
+                            )
+                        })?;
+                    self.frame_mut().registers[destination] = Some(Value::from_reference(nested));
+                }
                 Instruction::StoreDereference { reference, source } => {
                     let reference = self.take_register(reference, instruction.span)?;
                     let value = self.take_register(source, instruction.span)?;
@@ -276,13 +298,13 @@ impl<'a> VirtualMachine<'a> {
                         .map_err(|error| assign_error(error, instruction.span))?;
                 }
                 Instruction::StorePlace { place, source } => {
-                    if !self.place_is_mutable(place.local, instruction.span)? {
+                    let place = self.resolve_place(place, instruction.span)?;
+                    if !self.place_path_is_mutable(&place, instruction.span)? {
                         return Err(BytecodeError::new(
                             "cannot assign through immutable local",
                             instruction.span,
                         ));
                     }
-                    let place = self.resolve_place(place, instruction.span)?;
                     let value = self.take_register(source, instruction.span)?;
                     self.store_place(&place, value, instruction.span)?;
                 }

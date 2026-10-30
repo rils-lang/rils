@@ -24,6 +24,19 @@ pub fn branch(value: &Value) -> Result<Option<Branch>, String> {
 
 /// Bind shared references as required by Rils borrowed-pattern semantics.
 pub fn payload(value: &Value, branch: Branch) -> Result<Value, String> {
+    project_payload(value, branch, false)
+}
+
+/// Bind a sum payload with the permissions of its borrowed source.
+pub fn bind_payload(value: &Value, branch: Branch) -> Result<Value, String> {
+    project_payload(value, branch, true)
+}
+
+fn project_payload(
+    value: &Value,
+    branch: Branch,
+    preserve_mutability: bool,
+) -> Result<Value, String> {
     if self::branch(value)? != Some(branch) {
         return Err("borrowed sum payload does not match its branch".into());
     }
@@ -39,5 +52,6 @@ pub fn payload(value: &Value, branch: Branch) -> Result<Value, String> {
     let child = reference
         .project_native_step(step)?
         .ok_or("borrowed sum has no native storage")?;
-    Ok(Value::from_reference(Rc::new(child.reborrow(false)?)))
+    let mutable = preserve_mutability && child.mutable;
+    Ok(Value::from_reference(Rc::new(child.reborrow(mutable)?)))
 }

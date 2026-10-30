@@ -9,15 +9,32 @@ impl ReferenceValue {
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
+        self.with_host_ref_inner(
+            callback,
+            &mut std::collections::HashSet::from([self as *const Self]),
+        )
+    }
+
+    fn with_host_ref_inner<T: RilsHostType, R>(
+        &self,
+        callback: impl FnOnce(&T) -> R,
+        visited: &mut std::collections::HashSet<*const ReferenceValue>,
+    ) -> Result<R, String> {
         self.with_borrowed_target(|value| match value {
             Read::View(view) if view.layout()?.is_rust_type::<std::rc::Rc<ReferenceValue>>() => {
                 view.with_rust::<std::rc::Rc<ReferenceValue>, _>(|reference| {
-                    reference.with_host_ref(callback)
+                    if visited.len() >= 256 || !visited.insert(std::rc::Rc::as_ptr(reference)) {
+                        return Err("cyclic or excessively deep reference projection".to_owned());
+                    }
+                    reference.with_host_ref_inner(callback, visited)
                 })?
             }
             Read::Leaf(leaf) if leaf.is_rust_type::<std::rc::Rc<ReferenceValue>>() => {
                 leaf.with_rust::<std::rc::Rc<ReferenceValue>, _>(|reference| {
-                    reference.with_host_ref(callback)
+                    if visited.len() >= 256 || !visited.insert(std::rc::Rc::as_ptr(reference)) {
+                        return Err("cyclic or excessively deep reference projection".to_owned());
+                    }
+                    reference.with_host_ref_inner(callback, visited)
                 })?
             }
             Read::View(view) => T::with_composed_ref(view, callback),

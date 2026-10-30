@@ -1,5 +1,8 @@
 use super::*;
-use rils_execution::value::{borrowed_sum::Branch, sum};
+use rils_execution::value::{
+    borrowed_sum::{self, Branch},
+    sum,
+};
 
 pub(super) fn matches(
     pattern: &Pattern,
@@ -33,8 +36,18 @@ pub(super) fn matches(
             return false;
         }
         if borrowed || value.as_reference().is_some() {
-            bindings.extend(probes);
-            return true;
+            drop(probes);
+            drop(child);
+            if !native_record::has_binding(pattern) {
+                return true;
+            }
+            let child = if value.as_reference().is_some() {
+                borrowed_sum::bind_payload(value, actual)
+            } else {
+                sum::borrow_payload(value, actual)
+            };
+            return child
+                .is_ok_and(|child| pattern_matches(pattern, &child, bindings, environment));
         }
         drop(probes);
         drop(child);

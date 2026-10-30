@@ -22,7 +22,26 @@ use native_path::NativePath;
 pub struct ReferenceValue {
     pub mutable: bool,
     target: ReferenceTarget,
-    _guard: Option<Rc<ReferenceValue>>,
+    _guard: Option<Rc<ReferenceGuards>>,
+    owns_storage_lease: bool,
+}
+
+struct ReferenceGuards {
+    outer: Rc<ReferenceValue>,
+    inner: Option<Rc<ReferenceValue>>,
+}
+
+impl ReferenceGuards {
+    fn single(outer: Rc<ReferenceValue>) -> Rc<Self> {
+        Rc::new(Self { outer, inner: None })
+    }
+
+    fn pair(outer: Rc<ReferenceValue>, inner: Rc<ReferenceValue>) -> Rc<Self> {
+        Rc::new(Self {
+            outer,
+            inner: Some(inner),
+        })
+    }
 }
 
 enum ReferenceTarget {
@@ -39,14 +58,18 @@ enum ReferenceTarget {
 
 impl ReferenceValue {
     pub fn is_local_to(&self, environment: &EnvironmentRef) -> bool {
-        self._guard
-            .as_ref()
-            .is_some_and(|guard| guard.is_local_to(environment))
-            || match &self.target {
-                ReferenceTarget::Storage(target) => environment.borrow().owns_storage(target),
-                ReferenceTarget::DynamicIndexedElement { .. }
-                | ReferenceTarget::DynamicField(_) => false,
+        self._guard.as_ref().is_some_and(|guard| {
+            guard.outer.is_local_to(environment)
+                || guard
+                    .inner
+                    .as_ref()
+                    .is_some_and(|inner| inner.is_local_to(environment))
+        }) || match &self.target {
+            ReferenceTarget::Storage(target) => environment.borrow().owns_storage(target),
+            ReferenceTarget::DynamicIndexedElement { .. } | ReferenceTarget::DynamicField(_) => {
+                false
             }
+        }
     }
 
     pub fn new_storage(target: StorageRef, mutable: bool) -> Self {
@@ -55,6 +78,7 @@ impl ReferenceValue {
             mutable,
             target: ReferenceTarget::Storage(target),
             _guard: None,
+            owns_storage_lease: true,
         }
     }
 
@@ -122,7 +146,8 @@ impl ReferenceValue {
                 _lease: lease,
                 codec,
             },
-            _guard: guard,
+            _guard: guard.map(ReferenceGuards::single),
+            owns_storage_lease: false,
         })
     }
 
@@ -141,7 +166,8 @@ impl ReferenceValue {
         Ok(Self {
             mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
-            _guard: guard,
+            _guard: guard.map(ReferenceGuards::single),
+            owns_storage_lease: false,
         })
     }
 
@@ -177,7 +203,8 @@ impl ReferenceValue {
         Ok(Self {
             mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
-            _guard: guard,
+            _guard: guard.map(ReferenceGuards::single),
+            owns_storage_lease: false,
         })
     }
 
@@ -186,7 +213,11 @@ impl ReferenceValue {
             return Err("cannot mutably borrow through an immutable reference".into());
         }
         match &self.target {
-            ReferenceTarget::Storage(target) => Ok(Self::new_storage(target.clone(), mutable)),
+            ReferenceTarget::Storage(target) => {
+                let mut reference = Self::new_storage(target.clone(), mutable);
+                reference._guard = self._guard.clone();
+                Ok(reference)
+            }
 
             ReferenceTarget::DynamicIndexedElement {
                 sequence,
@@ -207,12 +238,14 @@ impl ReferenceValue {
                         codec: codec.clone(),
                     },
                     _guard: self._guard.clone(),
+                    owns_storage_lease: false,
                 })
             }
             ReferenceTarget::DynamicField(path) => Ok(Self {
                 mutable,
                 target: ReferenceTarget::DynamicField(Box::new(path.reborrow()?)),
                 _guard: self._guard.clone(),
+                owns_storage_lease: false,
             }),
         }
     }
@@ -224,7 +257,8 @@ impl ReferenceValue {
             return Ok(Self {
                 mutable: false,
                 target: ReferenceTarget::Storage(target.clone()),
-                _guard: Some(reference),
+                _guard: Some(ReferenceGuards::single(reference)),
+                owns_storage_lease: false,
             });
         }
         reference.reborrow(false)
@@ -241,7 +275,8 @@ impl ReferenceValue {
                     if !value.is_copy() {
                         return Err("cannot move a non-Copy value out of a reference".into());
                     }
-                    value.clone_owned()
+                    let copied = value.clone_owned()?;
+                    self.check_shared_read(copied)
                 });
         }
         let codec = self.native_codec()?.unwrap_or_default();
@@ -250,6 +285,13 @@ impl ReferenceValue {
         if !value.is_copy() {
             return Err("cannot move a non-Copy value out of a reference".into());
         }
+        self.check_shared_read(value)
+    }
+
+    fn check_shared_read(&self, value: Value) -> Result<Value, String> {
+        if !self.mutable && value.contains_mutable_reference() {
+            return Err("cannot extract a mutable reference through a shared reference".into());
+        }
         Ok(value)
     }
 
@@ -257,15 +299,35 @@ impl ReferenceValue {
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
+        self.with_rust_inner(
+            callback,
+            &mut std::collections::HashSet::from([self as *const Self]),
+        )
+    }
+
+    fn with_rust_inner<T: 'static, R>(
+        &self,
+        callback: impl FnOnce(&T) -> R,
+        visited: &mut std::collections::HashSet<*const ReferenceValue>,
+    ) -> Result<R, String> {
         self.with_borrowed_target(|value| match value {
             super::borrowed::Read::View(view)
                 if view.layout()?.is_rust_type::<Rc<ReferenceValue>>() =>
             {
-                view.with_rust::<Rc<ReferenceValue>, _>(|reference| reference.with_rust(callback))?
+                view.with_rust::<Rc<ReferenceValue>, _>(|reference| {
+                    if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
+                        return Err("cyclic or excessively deep reference projection".to_owned());
+                    }
+                    reference.with_rust_inner(callback, visited)
+                })?
             }
-            super::borrowed::Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => {
-                leaf.with_rust::<Rc<ReferenceValue>, _>(|reference| reference.with_rust(callback))?
-            }
+            super::borrowed::Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => leaf
+                .with_rust::<Rc<ReferenceValue>, _>(|reference| {
+                    if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
+                        return Err("cyclic or excessively deep reference projection".to_owned());
+                    }
+                    reference.with_rust_inner(callback, visited)
+                })?,
             super::borrowed::Read::View(view) => view.with_rust(callback),
             super::borrowed::Read::Leaf(leaf) => leaf.with_rust(callback),
             super::borrowed::Read::Host(object) => Err(format!(
@@ -354,7 +416,7 @@ impl ReferenceValue {
 impl Drop for ReferenceValue {
     fn drop(&mut self) {
         match &self.target {
-            ReferenceTarget::Storage(target) if self._guard.is_none() => {
+            ReferenceTarget::Storage(target) if self.owns_storage_lease => {
                 target.borrow_mut().remove_reference()
             }
             ReferenceTarget::Storage(_) => {}

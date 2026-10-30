@@ -71,6 +71,10 @@ pub(super) enum Instruction {
         destination: usize,
         source: usize,
     },
+    FollowReference {
+        destination: usize,
+        source: usize,
+    },
     StoreDereference {
         reference: usize,
         source: usize,

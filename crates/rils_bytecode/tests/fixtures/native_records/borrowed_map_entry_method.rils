@@ -1,0 +1,12 @@
+struct Item { value: i32 }
+impl Item {
+    fn read(&self) -> i32 { self.value }
+}
+let mut map: HashMap<i32, Item> = HashMap::new();
+map.insert(1, Item { value: 42 });
+let mut result = 0;
+for entry in map.iter() {
+    result = result + entry.1.read();
+}
+assert!(result == 42);
+result

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 mod declarations;
 mod expressions;
+mod reference_permissions;
 mod regions;
 mod scopes;
 use regions::{RegionId, Regions};
@@ -538,10 +539,7 @@ impl<'a> Checker<'a> {
                     span,
                 );
             }
-            if mutable
-                && !binding.mutable
-                && !matches!(binding.ty, Type::Reference { mutable: true, .. })
-            {
+            if mutable && !self.place_allows_mutation(target, binding.mutable) {
                 self.diagnostic(
                     format!("cannot mutably reference immutable variable `{root}`"),
                     span,
@@ -649,20 +647,34 @@ impl<'a> Checker<'a> {
                 operand,
                 ..
             } => {
-                if let Some(Type::Reference { mutable: false, .. }) =
-                    self.expression_types.get(operand)
-                {
-                    self.diagnostic("cannot assign through immutable reference", span);
+                let immutable = if let Some((root, _)) = place_root(target) {
+                    self.lookup(&root)
+                        .is_some_and(|binding| !self.place_allows_mutation(target, binding.mutable))
+                } else {
+                    matches!(
+                        self.expression_types.get(operand),
+                        Some(Type::Reference { mutable: false, .. })
+                    )
+                };
+                if immutable {
+                    self.diagnostic(
+                        "cannot assign through immutable reference (shared reference blocks mutable reference)",
+                        span,
+                    );
                 }
-                let operand = self.expression(operand);
-                self.discard(operand);
+                if place_root(operand).is_some() {
+                    self.comparison_indices(operand);
+                    self.read_place(operand);
+                } else {
+                    let operand = self.expression(operand);
+                    self.discard(operand);
+                }
             }
             _ => {
                 if let Some((root, _)) = place_root(target)
-                    && self.lookup(&root).is_some_and(|binding| {
-                        !binding.mutable
-                            && !matches!(binding.ty, Type::Reference { mutable: true, .. })
-                    })
+                    && self
+                        .lookup(&root)
+                        .is_some_and(|binding| !self.place_allows_mutation(target, binding.mutable))
                 {
                     self.diagnostic(
                         format!("cannot assign through immutable place `{root}`"),

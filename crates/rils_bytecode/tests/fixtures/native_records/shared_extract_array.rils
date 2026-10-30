@@ -1,0 +1,9 @@
+struct Item { value: i32 }
+{
+    let mut item = Item { value: 1 };
+    let array = [&mut item];
+    let view = &array;
+    let alias = view[0];
+    alias.value = 42;
+    item.value
+}

@@ -1,5 +1,8 @@
 use super::*;
-use rils_execution::value::{borrowed_sum::Branch, sum};
+use rils_execution::value::{
+    borrowed_sum::{self, Branch},
+    sum,
+};
 
 fn parts(pattern: &HirPattern) -> Option<(Branch, Option<&HirPattern>)> {
     match pattern {
@@ -46,7 +49,9 @@ pub(super) fn collect(
         if let Some(pattern) = inner
             && native_record::has_binding(pattern)
         {
-            let child = if borrowed {
+            let child = if value.as_reference().is_some() {
+                borrowed_sum::bind_payload(value, actual)?
+            } else if borrowed {
                 sum::borrow_payload(value, actual)?
             } else {
                 sum::bind_payload(value, actual)?

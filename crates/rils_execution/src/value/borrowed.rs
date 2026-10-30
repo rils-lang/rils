@@ -47,8 +47,9 @@ pub(crate) fn with_referent<R>(
 ) -> Result<R, String> {
     let mut callback = Some(callback);
     let mut output = None;
+    let mut visited = std::collections::HashSet::new();
     with_raw_read(value, |target| {
-        dereference_read(target, &mut |target| {
+        dereference_read(target, &mut visited, &mut |target| {
             output = Some(callback.take().expect("called once")(target));
         })
     })??;
@@ -66,19 +67,31 @@ pub(crate) fn with_raw_read<R>(
     }
 }
 
-fn dereference_read(value: Read<'_>, callback: &mut dyn FnMut(Read<'_>)) -> Result<(), String> {
+fn dereference_read(
+    value: Read<'_>,
+    visited: &mut std::collections::HashSet<*const super::ReferenceValue>,
+    callback: &mut dyn FnMut(Read<'_>),
+) -> Result<(), String> {
     use super::ReferenceValue;
     use std::rc::Rc;
     match value {
         Read::View(view) if view.layout()?.is_rust_type::<Rc<ReferenceValue>>() => {
             view.with_rust::<Rc<ReferenceValue>, _>(|reference| {
-                reference.with_borrowed_target(|target| dereference_read(target, callback))
-            })???;
+                if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
+                    return Err("cyclic or excessively deep reference projection".to_owned());
+                }
+                reference
+                    .with_borrowed_target(|target| dereference_read(target, visited, callback))?
+            })??;
         }
         Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => {
             leaf.with_rust::<Rc<ReferenceValue>, _>(|reference| {
-                reference.with_borrowed_target(|target| dereference_read(target, callback))
-            })???;
+                if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
+                    return Err("cyclic or excessively deep reference projection".to_owned());
+                }
+                reference
+                    .with_borrowed_target(|target| dereference_read(target, visited, callback))?
+            })??;
         }
         value => callback(value),
     }

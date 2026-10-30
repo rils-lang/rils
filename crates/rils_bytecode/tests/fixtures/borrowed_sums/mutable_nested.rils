@@ -1,0 +1,13 @@
+struct Holder<T> { value: T }
+enum Choice<T> { Empty, Full(T) }
+
+fn run() -> i32 {
+    let mut number = 41;
+    let mut value: Option<Choice<Holder<&mut i32>>> = Some(Choice::Full(Holder { value: &mut number }));
+    match &mut value {
+        Some(Choice::Full(Holder { value: reference })) => { **reference = **reference + 1; },
+        _ => {},
+    }
+    number
+}
+run()

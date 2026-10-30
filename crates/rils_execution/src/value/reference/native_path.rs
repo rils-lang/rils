@@ -1,14 +1,42 @@
 //! Native projections retain the owner, layout, and path instead of a snapshot.
 
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 use rils_value::{
     CompactDynamicObject, DynamicLayout, DynamicPathLease, DynamicPathStep, DynamicProjection,
     DynamicValueMut, DynamicValueRef,
 };
 
-use super::{NativeRecordCodec, ReferenceTarget, ReferenceValue, Value};
+use super::{NativeRecordCodec, ReferenceGuards, ReferenceTarget, ReferenceValue, Value};
 use crate::environment::AssignError;
+
+thread_local! {
+    static REFERENCE_SCANS: RefCell<HashSet<(*const ReferenceValue, u8)>> = RefCell::new(HashSet::new());
+}
+
+struct ReferenceScan(*const ReferenceValue, u8);
+
+impl Drop for ReferenceScan {
+    fn drop(&mut self) {
+        REFERENCE_SCANS.with(|visited| visited.borrow_mut().remove(&(self.0, self.1)));
+    }
+}
+
+fn enter_scan(reference: &ReferenceValue, operation: u8) -> Result<ReferenceScan, String> {
+    let identity = reference as *const ReferenceValue;
+    if !REFERENCE_SCANS.with(|visited| {
+        let mut visited = visited.borrow_mut();
+        visited
+            .iter()
+            .filter(|(_, kind)| *kind == operation)
+            .count()
+            < 256
+            && visited.insert((identity, operation))
+    }) {
+        return Err("cyclic reference projection".into());
+    }
+    Ok(ReferenceScan(identity, operation))
+}
 
 pub(super) struct NativePath {
     object: Rc<CompactDynamicObject<Value>>,
@@ -149,6 +177,7 @@ impl ReferenceValue {
     }
 
     fn native_path(&self) -> Result<Option<NativePath>, String> {
+        let _scan = enter_scan(self, 0)?;
         let path = match &self.target {
             ReferenceTarget::DynamicField(path) => path.reborrow()?,
             ReferenceTarget::DynamicIndexedElement {
@@ -171,9 +200,10 @@ impl ReferenceValue {
             }
             _ => {
                 return match &self.target {
-                    ReferenceTarget::Storage(target) => {
-                        target.borrow_mut().with_value_mut(Self::retain_native_root)
-                    }
+                    ReferenceTarget::Storage(target) => target
+                        .try_borrow_mut()
+                        .map_err(|_| "reference target is already accessed".to_owned())?
+                        .with_value_mut(Self::retain_native_root),
 
                     _ => Ok(None),
                 };
@@ -210,7 +240,7 @@ impl ReferenceValue {
         &self,
         callback: impl FnOnce(DynamicValueMut<'_>) -> R,
     ) -> Result<R, String> {
-        if !self.mutable {
+        if !self.effective_mutability()? {
             return Err("native receiver requires a mutable reference".into());
         }
         let path = self
@@ -221,6 +251,7 @@ impl ReferenceValue {
     }
 
     pub fn native_layout(&self) -> Result<Option<Rc<DynamicLayout>>, String> {
+        let _scan = enter_scan(self, 1)?;
         if let ReferenceTarget::Storage(target) = &self.target {
             return target
                 .try_borrow()
@@ -233,6 +264,7 @@ impl ReferenceValue {
     }
 
     pub(crate) fn native_codec(&self) -> Result<Option<Rc<NativeRecordCodec>>, String> {
+        let _scan = enter_scan(self, 2)?;
         // Declaration lookup must not promote storage or acquire a mutable borrow.
         match &self.target {
             ReferenceTarget::DynamicField(path) => Ok(Some(path.codec.clone())),
@@ -273,7 +305,8 @@ impl ReferenceValue {
     }
 
     pub fn project_native_field(self: &Rc<Self>, name: &str) -> Result<Option<Self>, String> {
-        let Some(path) = self.native_path()? else {
+        let reference = self.projection_referent()?;
+        let Some(path) = reference.native_path()? else {
             return Ok(None);
         };
         let layout = path.with_view(|view| view.layout())??;
@@ -282,9 +315,10 @@ impl ReferenceValue {
         };
         let path = path.project(DynamicPathStep::Field(index))?;
         Ok(Some(Self {
-            mutable: self.mutable,
+            mutable: reference.mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
-            _guard: Some(self.clone()),
+            _guard: Some(ReferenceGuards::single(reference)),
+            owns_storage_lease: false,
         }))
     }
 
@@ -298,14 +332,16 @@ impl ReferenceValue {
         self: &Rc<Self>,
         step: DynamicPathStep,
     ) -> Result<Option<Self>, String> {
-        let Some(path) = self.native_path()? else {
+        let reference = self.projection_referent()?;
+        let Some(path) = reference.native_path()? else {
             return Ok(None);
         };
         let path = path.project(step)?;
         Ok(Some(Self {
-            mutable: self.mutable,
+            mutable: reference.mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
-            _guard: Some(self.clone()),
+            _guard: Some(ReferenceGuards::single(reference)),
+            owns_storage_lease: false,
         }))
     }
 
@@ -318,7 +354,8 @@ impl ReferenceValue {
         index: usize,
         codec: Option<Rc<NativeRecordCodec>>,
     ) -> Result<Option<Self>, String> {
-        let Some(mut path) = self.native_path()? else {
+        let reference = self.projection_referent()?;
+        let Some(mut path) = reference.native_path()? else {
             return Ok(None);
         };
         let layout = path.with_view(|view| view.layout())??;
@@ -334,15 +371,27 @@ impl ReferenceValue {
         };
         let path = path.project(step)?;
         Ok(Some(Self {
-            mutable: self.mutable,
+            mutable: reference.mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
-            _guard: Some(self.clone()),
+            _guard: Some(ReferenceGuards::single(reference)),
+            owns_storage_lease: false,
         }))
     }
 
     /// Copy a projected value according to both its physical layout and its
     /// Rils Copy rules, without cloning a non-Copy payload.
     pub fn copy_native(&self) -> Result<Option<Value>, String> {
-        self.native_path()?.map(|path| path.copy()).transpose()
+        let mutable = self.effective_mutability()?;
+        self.native_path()?
+            .map(|path| {
+                let value = path.copy()?;
+                if !mutable && value.contains_mutable_reference() {
+                    return Err(
+                        "cannot extract a mutable reference through a shared reference".into(),
+                    );
+                }
+                Ok(value)
+            })
+            .transpose()
     }
 }

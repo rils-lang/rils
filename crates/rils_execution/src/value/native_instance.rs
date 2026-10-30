@@ -9,8 +9,8 @@ use super::{DynamicObject, ReferenceValue, Value, record_codec::NativeRecordCode
 mod enumeration;
 mod record;
 pub(crate) use enumeration::validate_layout as validate_enum_layout;
-pub use enumeration::{NativeEnumVariant, borrow_variant_field, enum_variant};
-pub use record::{borrow_field, record_definition, record_field_names};
+pub use enumeration::{NativeEnumVariant, bind_variant_field, borrow_variant_field, enum_variant};
+pub use record::{bind_field, borrow_field, record_definition, record_field_names};
 
 /// Retain declaration identities alongside bytes, without reconstructing
 /// legacy field slots. Copy instances still need a stable

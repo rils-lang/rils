@@ -1,0 +1,12 @@
+struct Item { value: i32 }
+impl Item {
+    fn set(&mut self) { self.value = 42; }
+}
+
+let mut item = Item { value: 1 };
+{
+    let mut pair = (&mut item, 0);
+    let view = &mut pair;
+    view.0.set();
+}
+item.value

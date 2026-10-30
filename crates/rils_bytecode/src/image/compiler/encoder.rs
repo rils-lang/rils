@@ -220,6 +220,13 @@ fn encode_function(
                         destination,
                         source,
                     },
+                    MirInstruction::FollowReference {
+                        destination,
+                        source,
+                    } => Instruction::FollowReference {
+                        destination,
+                        source,
+                    },
                     MirInstruction::StoreDereference { reference, source } => {
                         Instruction::StoreDereference { reference, source }
                     }

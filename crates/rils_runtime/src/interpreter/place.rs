@@ -371,6 +371,24 @@ impl Interpreter {
                 operand,
                 ..
             } => {
+                if matches!(
+                    operand.as_ref(),
+                    Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        ..
+                    }
+                ) {
+                    let place = self.resolve_place(operand, environment, span)?;
+                    if let Some(reference) = place.projection_guard(span)? {
+                        let reference = reference
+                            .projection_next()
+                            .map_err(|message| RuntimeError::new(message, span))?
+                            .ok_or_else(|| {
+                                RuntimeError::new("dereference target is not a reference", span)
+                            })?;
+                        return Ok(Place::Reference { reference });
+                    }
+                }
                 let value = self.evaluate(operand, environment.clone())?;
                 let Some(reference) = value.as_reference() else {
                     return Err(RuntimeError::new(

@@ -1,6 +1,6 @@
 use super::*;
 use rils_execution::value::native_instance::{
-    NativeInstancePlace, borrow_field, record_definition, record_field_names,
+    NativeInstancePlace, bind_field, borrow_field, record_definition, record_field_names,
 };
 
 pub(super) fn matches(pattern: &HirPattern, value: &Value) -> Option<bool> {
@@ -46,7 +46,7 @@ pub(super) fn collect(
                         .field(name)?
                         .take()?
                 }
-                _ => borrow_field(value, name)?,
+                _ => bind_field(value, name)?,
             };
             collect_pattern_bindings(pattern, &field, bindings)?;
         }

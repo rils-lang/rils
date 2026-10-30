@@ -1,0 +1,30 @@
+struct Item { value: i32 }
+struct Token<T> { number: i32 }
+
+impl<T> Clone for Token<T> {
+    fn clone(&self) -> Self { Token { number: self.number } }
+}
+impl<T: Copy> Copy for Token<T> {}
+
+fn owned_projection() {
+    let mut item = Item { value: 0 };
+    let pair = (&mut item, 0);
+    let alias = pair.0;
+    alias.value = 1;
+}
+
+fn shared_reborrow() {
+    let mut item = Item { value: 0 };
+    let pair = (&mut item, 0);
+    let view = &pair;
+    let shared = &view.0.value;
+    let value = *shared;
+}
+
+fn phantom_type_parameter() {
+    let token: Token<&mut i32> = Token { number: 42 };
+    let pair = (token, 0);
+    let view = &pair;
+    let copy = view.0;
+    let value = copy.number;
+}

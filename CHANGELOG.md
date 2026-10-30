@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 修复共享引用取出内部 `&mut` 或包含可变引用的聚合值后获得写权限的问题；共享路径可用于读取和共享借用，拥有型不可变 tuple 中的 `&mut` 仍可用于写入，多个可变引用仍可并存。借用模式按匹配源保留共享或可变权限。**迁移：** 通过共享引用取得可写引用的代码应改为共享借用或从可写路径取得引用。未冻结的 v8 新增 `FollowReference` 指令，格式号不变；旧 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 须从源码重新编译，新产物需要支持该指令的运行时。
+- 修复借用 Map 条目直接调用值的方法，以及通过不可变 tuple 中保存的 `&mut T` 修改或再借用子字段；解释器、VM 和加载后的字节码覆盖这些路径。
 - **Rust API 迁移：** `rils_execution::value::native_ops::equal` 的返回值由 `bool` 改为 `Result<bool, String>`，调用方需处理缺少注册、比较失败和非 bool 返回值等错误。`Value::try_equal` 对缺少原生相等注册或比较失败返回错误；Rust `PartialEq` 的 `eq` 仍将错误转换为 `false`。
 - `Hash` 从标记迁移为 `hash<H: Hasher>(&self, state: &mut H)` 方法；标准库提供 `Hasher` 与 `DefaultHasher`，派生实现按字段调用 Hash。组合类型中的用户泛型 Hash 通过声明驱动的具体实例回调，在解释器、VM 和加载后的字节码中执行。**迁移：** 用户手写的 `impl Hash` 需要实现 `hash`；Rust 侧手工构造 `StructType` / `EnumType` 时需初始化 `trait_instances`，`NativeCallContext` 实现需提供 `mutable_reference`。尚未冻结的 v8 trait 表新增泛型方法实例，格式号不变，旧 `.rilbc`、`.bytes` 及包含旧字节码的 `.rilslib` 需从源码重新编译。
 - 满足约束的组合原生值支持标准库 trait 的方法调用，例如 `Option<T>`、tuple 和数组可以使用 `value.hash(&mut state)`；Analyzer 同步提供相应补全和签名。

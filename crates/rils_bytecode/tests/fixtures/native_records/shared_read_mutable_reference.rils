@@ -1,0 +1,10 @@
+struct Item { value: i32 }
+let mut item = Item { value: 42 };
+{
+    let pair = (&mut item, 0);
+    let view = &pair;
+    let read = &view.0.value;
+    assert!(*read == 42);
+    assert!(view.0.value == 42);
+}
+item.value

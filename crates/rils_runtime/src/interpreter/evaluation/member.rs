@@ -145,8 +145,12 @@ impl Interpreter {
                             drop(reference);
                             place.read(span)?
                         }
-                        rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
-                        rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
+                        rils_builtins::ReceiverMode::Shared => {
+                            reborrow_projected(&reference, false, span)?
+                        }
+                        rils_builtins::ReceiverMode::Mutable => {
+                            reborrow_projected(&reference, true, span)?
+                        }
                     };
                     return self.resolve_member(receiver, name, span);
                 }
@@ -157,7 +161,9 @@ impl Interpreter {
                         .first()
                         .and_then(|parameter| parameter.type_annotation.as_ref())
                     {
-                        Some(Type::Reference { mutable, .. }) => place.borrow(*mutable, span)?,
+                        Some(Type::Reference { mutable, .. }) => {
+                            reborrow_projected(&reference, *mutable, span)?
+                        }
                         _ => {
                             drop(projected);
                             drop(reference);
@@ -173,8 +179,12 @@ impl Interpreter {
                             drop(reference);
                             place.read(span)?
                         }
-                        rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
-                        rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
+                        rils_builtins::ReceiverMode::Shared => {
+                            reborrow_projected(&reference, false, span)?
+                        }
+                        rils_builtins::ReceiverMode::Mutable => {
+                            reborrow_projected(&reference, true, span)?
+                        }
                     };
                     return bind_native_trait_member(receiver, member, span);
                 }
@@ -187,8 +197,12 @@ impl Interpreter {
                             drop(reference);
                             place.read(span)?
                         }
-                        rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
-                        rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
+                        rils_builtins::ReceiverMode::Shared => {
+                            reborrow_projected(&reference, false, span)?
+                        }
+                        rils_builtins::ReceiverMode::Mutable => {
+                            reborrow_projected(&reference, true, span)?
+                        }
                     };
                     return self.resolve_member(receiver, name, span);
                 }
@@ -234,6 +248,17 @@ impl Interpreter {
         }
         self.resolve_member(object, name, span)
     }
+}
+
+fn reborrow_projected(
+    reference: &Rc<ReferenceValue>,
+    mutable: bool,
+    span: Span,
+) -> Result<Value, RuntimeError> {
+    reference
+        .reborrow(mutable)
+        .map(|reference| Value::from_reference(Rc::new(reference)))
+        .map_err(|message| RuntimeError::new(message, span))
 }
 
 fn native_trait_member(

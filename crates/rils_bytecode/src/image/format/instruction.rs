@@ -244,6 +244,14 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
         }
+        Instruction::FollowReference {
+            destination,
+            source,
+        } => {
+            writer.u8(48);
+            writer.index(*destination, "destination")?;
+            writer.index(*source, "source")?;
+        }
         Instruction::StoreDereference { reference, source } => {
             writer.u8(14);
             writer.index(*reference, "reference")?;
@@ -770,6 +778,10 @@ pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruc
             destination: reader.index()?,
             source: reader.index()?,
             expected: read_type(reader)?,
+        },
+        48 => Instruction::FollowReference {
+            destination: reader.index()?,
+            source: reader.index()?,
         },
         value => {
             return Err(BytecodeFormatError::new(format!(

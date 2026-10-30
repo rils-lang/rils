@@ -1,6 +1,6 @@
 use super::*;
 use rils_execution::value::native_instance::{
-    NativeEnumVariant, NativeInstancePlace, borrow_variant_field, enum_variant,
+    NativeEnumVariant, NativeInstancePlace, bind_variant_field, borrow_variant_field, enum_variant,
 };
 use rils_value::DynamicPathStep;
 
@@ -38,7 +38,16 @@ pub(super) fn matches(
                 }
             }
             if borrowed || value.as_reference().is_some() {
-                bindings.extend(probes);
+                drop(probes);
+                for (name, pattern) in fields {
+                    if !native_record::has_binding(pattern) {
+                        continue;
+                    }
+                    let field = bind_variant_field(value, variant.index, &name).ok()?;
+                    if !pattern_matches(pattern, &field, bindings, environment) {
+                        return Some(false);
+                    }
+                }
                 return Some(true);
             }
             drop(probes);

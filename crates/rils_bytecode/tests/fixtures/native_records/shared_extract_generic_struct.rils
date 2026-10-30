@@ -1,0 +1,10 @@
+struct Item { value: i32 }
+struct Holder<T> { value: T }
+{
+    let mut item = Item { value: 1 };
+    let holder = Holder { value: &mut item };
+    let view = &holder;
+    let alias = view.value;
+    alias.value = 42;
+    item.value
+}

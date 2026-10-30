@@ -125,6 +125,11 @@ pub enum MirInstruction {
         destination: Register,
         source: Register,
     },
+    /// Follow an intermediate reference in a nested dereference expression.
+    FollowReference {
+        destination: Register,
+        source: Register,
+    },
     StoreDereference {
         reference: Register,
         source: Register,

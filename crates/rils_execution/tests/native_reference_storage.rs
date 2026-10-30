@@ -27,9 +27,10 @@ fn reference_reads_copy_values_but_never_clone_noncopy_payloads() {
             Value::from_reference(reference.clone()),
             false,
         )));
-        let nested = ReferenceValue::new_storage(nested_slot, false);
-        let copied_reference = nested.read().unwrap().as_reference().unwrap();
-        assert!(Rc::ptr_eq(&copied_reference, &reference));
+        let nested = Rc::new(ReferenceValue::new_storage(nested_slot, false));
+        assert!(nested.read().unwrap_err().contains("shared reference"));
+        let copied_reference = nested.projection_next().unwrap().unwrap();
+        assert!(!copied_reference.mutable);
         let writing = slot.borrow_mut();
         assert!(reference.read().is_err());
         drop(writing);

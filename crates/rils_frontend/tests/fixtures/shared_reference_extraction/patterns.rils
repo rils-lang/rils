@@ -1,0 +1,17 @@
+fn read_shared() -> i32 {
+    let mut number = 42;
+    let value: Option<&mut i32> = Some(&mut number);
+    match &value { Some(reference) => **reference, None => 0 }
+}
+
+fn write_shared() {
+    let mut number = 41;
+    let value: Option<&mut i32> = Some(&mut number);
+    match &value { Some(reference) => { **reference = 42; }, None => {} }
+}
+
+fn write_mutable() {
+    let mut number = 41;
+    let mut value: Option<&mut i32> = Some(&mut number);
+    match &mut value { Some(reference) => { **reference = 42; }, None => {} }
+}

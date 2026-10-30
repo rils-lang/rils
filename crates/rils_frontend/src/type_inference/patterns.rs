@@ -3,7 +3,7 @@
 use super::*;
 
 impl Inferencer<'_> {
-    pub(super) fn pattern(&mut self, pattern: &Pattern, expected: &Type, borrowed: bool) {
+    pub(super) fn pattern(&mut self, pattern: &Pattern, expected: &Type, borrowed: Option<bool>) {
         match pattern {
             Pattern::Binding { name, span } => {
                 self.define_binding(
@@ -11,9 +11,9 @@ impl Inferencer<'_> {
                     *span,
                     Binding {
                         constructor: None,
-                        ty: if borrowed {
+                        ty: if let Some(mutable) = borrowed {
                             Type::Reference {
-                                mutable: false,
+                                mutable,
                                 inner: Box::new(expected.clone()),
                             }
                         } else {

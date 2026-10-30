@@ -646,7 +646,10 @@ impl Inferencer<'_> {
                                 Type::Reference { inner, .. } => inner,
                                 ty => ty,
                             },
-                            matches!(value_type, Type::Reference { .. }),
+                            match &value_type {
+                                Type::Reference { mutable, .. } => Some(*mutable),
+                                _ => None,
+                            },
                         );
                         inferencer.expression(&arm.expression, returns)
                     }));

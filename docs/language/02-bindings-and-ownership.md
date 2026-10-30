@@ -63,6 +63,34 @@ let mut answer = 0;
 保留原对象与路径，写入会反映到容器原值。通过引用读取拥有型字段仍要求 Copy；借用非 Copy
 字段应显式使用 `&` 或 `&mut`。存在后代字段引用时，不能替换其父字段。
 
+不可变 tuple 中保存的 `&mut T` 仍可用于修改被引用的值或再借用其字段：
+
+```rust
+struct Item { value: i32 }
+let mut item = Item { value: 1 };
+let pair = (&mut item, 0);
+pair.0.value = 41;
+let field = &mut pair.0.value;
+*field = 42;
+```
+
+可写性由实际访问路径决定。共享引用不能用于取出内部的 `&mut`，也不能取出包含可变引用的聚合值；需要读取时，可沿共享路径借用目标：
+
+```rust
+struct Item { value: i32 }
+let mut item = Item { value: 42 };
+{
+    let pair = (&mut item, 0);
+    let view = &pair;
+    let read = &view.0.value;
+    assert!(*read == 42);
+    // let write = view.0;  // 共享路径不能取出可写引用
+}
+```
+
+这不会改变 Rils 允许多个可变引用指向同一位置的规则。
+读取和投影引用时最多跟随 256 层嵌套引用；超过限制或遇到循环引用时会报错。
+
 Rust 宿主的 `RilsValue::field()` 可直接借用带声明上下文的原生用户记录，并保留原对象与词法路径；字段名和类型查询不会复制非 Copy 负载。`with_ref::<i32>()` 等读取按实际叶子布局处理组合字段与独立包装值，借用字段 handle 不能通过 `into_owned` 移出。执行层已经支持原生实例的字段 move、部分 move 检查和恢复；普通脚本 struct/enum 构造器仍在迁移中。
 
 引用当前受以下限制：
@@ -74,7 +102,7 @@ Rust 宿主的 `RilsValue::field()` 可直接借用带声明上下文的原生�
 - 直接声明为 `&T` / `&mut T` 的 struct/enum 字段仍被禁止；泛型字段实例可以携带引用。
 - 可以引用局部变量、多层 struct 字段，以及通过引用访问的字段。
 - 引用存在期间，所有者不能被移动；字段引用存在期间也不能整体替换所有者。
-- `&mut` 只能从 `let mut` 绑定或其字段创建。
+- 创建 `&mut` 需要可写的访问路径，例如 `let mut` 绑定的字段或已有 `&mut` 指向的字段；共享引用不能提供可写路径。
 
 引用不会延长目标生命周期，也不需要显式生命周期参数；生命周期由词法作用域和引用来源自动推导。
 

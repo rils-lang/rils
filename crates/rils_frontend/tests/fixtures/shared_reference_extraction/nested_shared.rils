@@ -1,0 +1,9 @@
+struct Item { value: i32 }
+
+fn nested() {
+    let mut item = Item { value: 0 };
+    let pair = (item, 0);
+    let mut shared = &pair;
+    let outer = &mut shared;
+    outer.0.value = 1;
+}

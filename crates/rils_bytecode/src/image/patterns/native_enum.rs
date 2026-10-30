@@ -1,7 +1,7 @@
 use super::*;
 use crate::ast::EnumVariant;
 use rils_execution::value::native_instance::{
-    NativeEnumVariant, NativeInstancePlace, borrow_variant_field, enum_variant,
+    NativeEnumVariant, NativeInstancePlace, bind_variant_field, borrow_variant_field, enum_variant,
 };
 use rils_value::DynamicPathStep;
 
@@ -58,7 +58,7 @@ pub(super) fn collect(
                         .field(&name)?
                         .take()?
                 }
-                _ => borrow_variant_field(value, variant.index, &name)?,
+                _ => bind_variant_field(value, variant.index, &name)?,
             };
             collect_pattern_bindings(pattern, &field, bindings)?;
         }

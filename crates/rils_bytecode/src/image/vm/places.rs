@@ -244,6 +244,9 @@ impl VirtualMachine<'_> {
         projection: &ResolvedProjection,
         span: Span,
     ) -> Result<ReferenceValue, BytecodeError> {
+        let reference = reference
+            .projection_referent()
+            .map_err(|message| BytecodeError::new(message, span))?;
         let result = match projection {
             ResolvedProjection::Index(index) => reference.project_native_index(*index),
             _ => {
@@ -330,6 +333,18 @@ impl VirtualMachine<'_> {
             );
         }
         Ok((container, last))
+    }
+
+    pub(super) fn place_path_is_mutable(
+        &self,
+        place: &ResolvedPlace,
+        span: Span,
+    ) -> Result<bool, BytecodeError> {
+        let (container, _) = self.place_parent(place, span)?;
+        match container {
+            PlaceContainer::NativeReference(reference) => Ok(reference.mutable),
+            _ => self.place_is_mutable(place.local, span),
+        }
     }
 
     pub(super) fn take_place(

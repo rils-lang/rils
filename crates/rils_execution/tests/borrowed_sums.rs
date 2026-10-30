@@ -132,6 +132,31 @@ fn every_sum_branch_uses_original_storage_and_lexical_guards() {
 }
 
 #[test]
+fn sum_payload_projection_preserves_nested_reference_permissions() {
+    for (outer_mutable, inner_mutable) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let (_environment, source_slot, initial) = source(number_sum(Branch::Some));
+        drop(initial);
+        let inner = Rc::new(ReferenceValue::new_storage(source_slot, inner_mutable));
+        let (_outer_environment, nested, initial_outer) = source(Value::from_reference(inner));
+        drop(initial_outer);
+        let outer = Rc::new(ReferenceValue::new_storage(nested, outer_mutable));
+        let payload = outer
+            .project_native_step(DynamicPathStep::Some)
+            .unwrap()
+            .unwrap();
+        assert_eq!(payload.mutable, outer_mutable && inner_mutable);
+        assert_eq!(
+            payload
+                .write(Value::from(rils_execution::value::native_i32(42)))
+                .is_ok(),
+            outer_mutable && inner_mutable
+        );
+    }
+}
+
+#[test]
 fn nested_sum_projection_does_not_clone_unregistered_non_copy_payloads() {
     struct Probe(Rc<Cell<usize>>);
     impl Drop for Probe {

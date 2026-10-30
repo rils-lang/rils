@@ -9,7 +9,7 @@ impl Checker<'_> {
         self.borrow_place(expression, false, expression.span())
     }
 
-    fn comparison_indices(&mut self, expression: &Expr) {
+    pub(super) fn comparison_indices(&mut self, expression: &Expr) {
         match expression {
             Expr::Index { object, index, .. } => {
                 self.comparison_indices(object);
@@ -52,6 +52,7 @@ impl Checker<'_> {
                 }
             }
             Expr::Member { .. } => {
+                self.check_shared_reference_extraction(expression);
                 self.read_place(expression);
                 if let Some(ty) = self.expression_types.get(expression)
                     && !self.is_copy(ty)
@@ -61,6 +62,7 @@ impl Checker<'_> {
                 self.typed_value(expression)
             }
             Expr::Index { object, index, .. } => {
+                self.check_shared_reference_extraction(expression);
                 self.read_place(object);
                 let index = self.expression(index);
                 self.discard(index);
@@ -145,7 +147,17 @@ impl Checker<'_> {
                 operand,
                 span,
             } => {
-                let value = self.expression(operand);
+                if *operator == UnaryOp::Dereference {
+                    self.check_shared_reference_extraction(expression);
+                }
+                let value = if *operator == UnaryOp::Dereference && place_root(operand).is_some() {
+                    // Intermediate dereferences are places, not extracted values.
+                    self.comparison_indices(operand);
+                    self.read_place(operand);
+                    ExpressionValue::default()
+                } else {
+                    self.expression(operand)
+                };
                 if *operator == UnaryOp::Dereference
                     && let Some(Type::Reference { inner, .. }) = self.expression_types.get(operand)
                     && !self.is_copy(inner)
@@ -196,6 +208,26 @@ impl Checker<'_> {
                 arguments,
                 span: _,
             } => {
+                let shared_clone_returns_reference = match callee.as_ref() {
+                    Expr::Member { object, name, .. }
+                        if name == "clone" && arguments.is_empty() =>
+                    {
+                        let mut owner = self.expression_types.get(object);
+                        while let Some(Type::Reference { inner, .. }) = owner {
+                            owner = Some(inner);
+                        }
+                        self.expression_types.get(expression).is_some_and(|result| {
+                            owner == Some(result) && self.carries_mutable_reference(result)
+                        })
+                    }
+                    _ => false,
+                };
+                if shared_clone_returns_reference {
+                    self.diagnostic(
+                        "cannot clone a mutable reference through a shared reference",
+                        expression.span(),
+                    );
+                }
                 if matches!(
                     callee_name(callee),
                     Some("#rils_native_print" | "#rils_native_println")

@@ -41,15 +41,24 @@ pub fn record_field_names(value: &Value) -> Result<Vec<String>, String> {
 
 /// Field bindings and formatters retain a checked path into the actual owner.
 pub fn borrow_field(value: &Value, name: &str) -> Result<Value, String> {
+    project_field(value, name, false)
+}
+
+/// Bind a record field with the permissions of its borrowed source.
+pub fn bind_field(value: &Value, name: &str) -> Result<Value, String> {
+    project_field(value, name, true)
+}
+
+fn project_field(value: &Value, name: &str, preserve_mutability: bool) -> Result<Value, String> {
     let reference = match value {
         __reference_value if __reference_value.as_reference().is_some() => {
             let reference = __reference_value
                 .as_reference()
                 .expect("checked reference handle");
-            reference
+            let child = reference
                 .project_native_field(name)?
-                .ok_or_else(|| format!("record has no field `{name}`"))?
-                .reborrow(false)?
+                .ok_or_else(|| format!("record has no field `{name}`"))?;
+            child.reborrow(preserve_mutability && child.mutable)?
         }
         Value::Dynamic(object) => NativeInstancePlace::new(object.clone())?
             .field(name)?

@@ -1,6 +1,6 @@
 use super::*;
 use rils_execution::value::native_instance::{
-    NativeInstancePlace, borrow_field, record_definition, record_field_names,
+    NativeInstancePlace, bind_field, borrow_field, record_definition, record_field_names,
 };
 
 pub(super) fn matches(
@@ -35,7 +35,16 @@ pub(super) fn matches(
                 }
             }
             if borrowed || value.as_reference().is_some() {
-                bindings.extend(probes);
+                drop(probes);
+                for (name, pattern) in fields {
+                    if !has_binding(pattern) {
+                        continue;
+                    }
+                    let field = bind_field(value, name).ok()?;
+                    if !pattern_matches(pattern, &field, bindings, environment) {
+                        return Some(false);
+                    }
+                }
                 return Some(true);
             }
             drop(probes);

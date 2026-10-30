@@ -277,6 +277,18 @@ pub(super) fn contains_reference(view: DynamicValueRef<'_>) -> Result<bool, Stri
     })
 }
 
+pub(super) fn contains_mutable_reference(view: DynamicValueRef<'_>) -> Result<bool, String> {
+    view.any_leaf(&mut |leaf| {
+        if leaf.layout()?.is_rust_type::<Rc<ReferenceValue>>() {
+            leaf.with_rust::<Rc<ReferenceValue>, _>(|reference| reference.mutable)
+        } else if leaf.layout()?.is_rust_type::<Callable>() {
+            leaf.with_rust::<Callable, _>(Callable::contains_mutable_reference)
+        } else {
+            Ok(false)
+        }
+    })
+}
+
 pub(super) fn contains_local_reference(
     view: DynamicValueRef<'_>,
     environment: &EnvironmentRef,

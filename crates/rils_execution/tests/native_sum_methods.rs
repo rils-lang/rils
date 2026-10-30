@@ -173,6 +173,46 @@ fn invalid_replacements_preserve_the_native_target() {
 }
 
 #[test]
+fn mutable_sum_method_cannot_cross_a_shared_nested_reference() {
+    let context = NativeOwnedContext::default();
+    let ty = Type::Option(Box::new(Type::I32));
+    let value = context
+        .storage()
+        .construct_option(
+            &ty,
+            Some(Value::from(rils_execution::value::native_i32(42))),
+        )
+        .unwrap();
+    let environment = Environment::global();
+    environment.borrow_mut().define("value", value, true, None);
+    let inner = Rc::new(ReferenceValue::new_storage(
+        environment.borrow().slot("value").unwrap(),
+        false,
+    ));
+    environment
+        .borrow_mut()
+        .define("inner", Value::from_reference(inner.clone()), true, None);
+    let outer = Value::from_reference(Rc::new(ReferenceValue::new_storage(
+        environment.borrow().slot("inner").unwrap(),
+        true,
+    )));
+    let result = call_native_owned_symbol(symbol("Option", "take"), vec![outer], &context).unwrap();
+    assert!(
+        result.is_err(),
+        "a shared inner reference must prohibit mutation"
+    );
+    RilsValue::new(Value::from_reference(inner))
+        .with_native_view(|view| {
+            assert!(view.option_is_some().unwrap());
+            assert_eq!(
+                view.option_item().unwrap().with_rust::<i32, _>(|x| *x),
+                Ok(42)
+            );
+        })
+        .unwrap();
+}
+
+#[test]
 fn mutable_sum_calls_reject_partial_payloads_before_replacing_the_target() {
     let context = NativeOwnedContext::default();
     let item_type = Type::Tuple(vec![Type::I32, Type::I32]);

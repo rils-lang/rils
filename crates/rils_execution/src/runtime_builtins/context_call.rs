@@ -356,6 +356,7 @@ impl<E> NativeCallContext for Context<'_, E> {
 
     fn mutable_reference(&self, value: &Value) -> Result<Value, Self::Error> {
         let reference = value.as_reference().ok_or("expected a mutable reference")?;
+        let reference = reference.projection_referent()?;
         Ok(Value::from_reference(Rc::new(reference.reborrow(true)?)))
     }
 
@@ -425,23 +426,9 @@ impl<E> NativeCallContext for Context<'_, E> {
 
 /// Prepare a shared method receiver, following nested lexical references.
 pub fn receiver_reference(value: &Value) -> Result<Value, String> {
-    use crate::value::{ReferenceValue, borrowed::Read};
-    if let Some(mut reference) = value.as_reference() {
-        loop {
-            let nested = reference.with_borrowed_target(|target| match target {
-                Read::View(view) if view.layout()?.is_rust_type::<Rc<ReferenceValue>>() => {
-                    view.with_rust::<Rc<ReferenceValue>, _>(Rc::clone).map(Some)
-                }
-                Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => {
-                    leaf.with_rust::<Rc<ReferenceValue>, _>(Rc::clone).map(Some)
-                }
-                _ => Ok(None),
-            })??;
-            match nested {
-                Some(inner) => reference = inner,
-                None => return Ok(Value::from_reference(reference)),
-            }
-        }
+    use crate::value::ReferenceValue;
+    if let Some(reference) = value.as_reference() {
+        return Ok(Value::from_reference(reference.projection_referent()?));
     }
     let slot = Rc::new(std::cell::RefCell::new(
         crate::environment::StorageSlot::uninitialized(false),

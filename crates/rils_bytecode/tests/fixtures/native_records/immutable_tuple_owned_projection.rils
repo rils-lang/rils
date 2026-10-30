@@ -1,0 +1,6 @@
+struct Item { value: i32 }
+fn run() {
+    let pair = (Item { value: 1 }, 0);
+    pair.0.value = 42;
+}
+run();
