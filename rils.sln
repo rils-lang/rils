@@ -2,15 +2,15 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.5.2.0
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "crates", "crates", "{0831A136-015D-79DC-48C9-239783299D57}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{0831A136-015D-79DC-48C9-239783299D57}"
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "rils_capi", "rils_capi", "{D9DBEDE4-731E-CB0E-385C-52A74EB3B331}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "rils-capi", "rils-capi", "{D9DBEDE4-731E-CB0E-385C-52A74EB3B331}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "csharp", "csharp", "{72C0686C-DFFA-9AB6-17CB-7BEAA26EA8D4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rils.CSharp", "crates\rils_capi\csharp\Rils.CSharp\Rils.CSharp.csproj", "{9AC90A09-3C37-FB9E-0A63-A25CB875D187}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rils.CSharp", "tools\rils-capi\csharp\Rils.CSharp\Rils.CSharp.csproj", "{9AC90A09-3C37-FB9E-0A63-A25CB875D187}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rils.CSharp.SmokeTests", "crates\rils_capi\csharp\Rils.CSharp.SmokeTests\Rils.CSharp.SmokeTests.csproj", "{157BF5E8-A822-1BB9-B89D-FC766B413E13}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Rils.CSharp.SmokeTests", "tools\rils-capi\csharp\Rils.CSharp.SmokeTests\Rils.CSharp.SmokeTests.csproj", "{157BF5E8-A822-1BB9-B89D-FC766B413E13}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
