@@ -1,0 +1,14 @@
+mod checked {
+    pub fn read<T: Copy>(input: &(T,)) -> T { input.0 }
+}
+mod unchecked {
+    pub fn read<T: Copy>(input: T) -> T { input }
+}
+{
+    let plain = (41,);
+    let valid = checked::read(&plain);
+    let mut value = 1;
+    let alias = unchecked::read(&mut value);
+    *alias = valid + 1;
+    value
+}

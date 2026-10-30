@@ -477,6 +477,9 @@ fn expand_with_layouts(
     }
 
     let mut emitted = module.clone();
+    emitted
+        .attrs
+        .retain(|attr| !attr.path().is_ident("rils_context_entry"));
     let (_, emitted_items) = emitted.content.as_mut().expect("inline module");
     let mut shadow_functions = Vec::new();
     for item in emitted_items.iter_mut() {
@@ -505,9 +508,11 @@ fn expand_with_layouts(
                         .retain(|attr| !attr.path().is_ident("rils_trait"));
                     for item in &mut value.items {
                         if let syn::TraitItem::Fn(method) = item {
-                            method
-                                .attrs
-                                .retain(|attr| !attr.path().is_ident("rils_context"));
+                            method.attrs.retain(|attr| {
+                                !attr.path().is_ident("rils_context")
+                                    && !attr.path().is_ident("rils_callback")
+                                    && !attr.path().is_ident("rils_callback_receiver")
+                            });
                         }
                     }
                     continue;
@@ -598,6 +603,7 @@ fn expand_with_layouts(
                                 && !attr.path().is_ident("rils_context")
                                 && !attr.path().is_ident("rils_sequence_context")
                                 && !attr.path().is_ident("rils_callback_fixed")
+                                && !attr.path().is_ident("rils_callback_receiver")
                         });
                     }
                 }

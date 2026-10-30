@@ -107,7 +107,7 @@ fn every_marked_fixture_export_is_collected_once() {
 #[test]
 fn empty_registry_emits_an_empty_declaration_group() {
     let output: syn::File = syn::parse2(collect(Input(Vec::new())).unwrap()).unwrap();
-    assert_eq!(output.items.len(), 4);
+    assert_eq!(output.items.len(), 5);
     let Item::Const(declarations) = &output.items[0] else {
         unreachable!()
     };
@@ -115,6 +115,92 @@ fn empty_registry_emits_an_empty_declaration_group() {
         unreachable!()
     };
     assert!(concat.mac.tokens.is_empty());
+}
+
+#[test]
+fn receiver_callback_requirements_follow_context_receiver() {
+    let input: Input = syn::parse_quote! {
+        core::example;
+        mod example {
+            #[rils_trait]
+            pub trait Example: ::core::fmt::Debug {
+                #[rils_context(crate::call)]
+                #[rils_callback_receiver(core::other::Visit, visit, 0)]
+                fn apply(&self);
+            }
+        }
+    };
+    let output: syn::File = syn::parse2(collect(input).unwrap()).unwrap();
+    let receiver = output
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Const(item) if item.ident == "RECEIVER_CALLBACK_REQUIREMENTS" => Some(item),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        receiver
+            .expr
+            .to_token_stream()
+            .to_string()
+            .contains("\"Example::apply\" , \"core::other::Visit\" , \"visit\" , 0")
+    );
+    let generic = output
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Const(item) if item.ident == "CALLBACK_REQUIREMENTS" => Some(item),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !generic
+            .expr
+            .to_token_stream()
+            .to_string()
+            .contains("Example::apply")
+    );
+
+    let no_context: Input = syn::parse_quote! {
+        core::example;
+        mod example {
+            #[rils_trait]
+            pub trait Example: ::core::fmt::Debug {
+                #[rils_callback_receiver(core::other::Visit, visit, 0)]
+                fn apply(&self);
+            }
+        }
+    };
+    assert!(
+        collect(no_context)
+            .unwrap_err()
+            .to_string()
+            .contains("context")
+    );
+    for index in [1, 2] {
+        let input: Input = syn::parse2(quote! {
+            core::example;
+            mod example {
+                #[rils_trait]
+                pub trait Example: ::core::fmt::Debug {
+                    #[rils_context(crate::call)]
+                    #[rils_callback_receiver(core::other::Visit, visit, #index)]
+                    fn apply(&self, arg: i32);
+                }
+            }
+        })
+        .unwrap();
+        let error = collect(input).unwrap_err().to_string();
+        assert!(
+            error.contains(if index == 1 {
+                "method receiver"
+            } else {
+                "out of bounds"
+            }),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -189,5 +275,65 @@ fn fixed_callback_requirements_follow_sequence_method_declarations() {
             .unwrap_err()
             .to_string()
             .contains("sequence context")
+    );
+}
+
+#[test]
+fn receiver_callback_requirements_follow_exported_sequence_methods() {
+    let input: Input = syn::parse_quote! {
+        core::fixture;
+        mod native {
+            #[rils_struct]
+            pub struct Bag<T>(T);
+            impl<T> Bag<T> {
+                #[export_rils]
+                #[rils_sequence_context(crate::run)]
+                #[rils_callback_receiver(core::fixture::Visit, visit, 0)]
+                fn inspect(&self) {}
+            }
+        }
+    };
+    let output = collect(input).unwrap().to_string();
+    assert!(
+        output
+            .contains("\"core::fixture::bag::inspect\" , \"core::fixture::Visit\" , \"visit\" , 0"),
+        "{output}"
+    );
+
+    let missing_context: Input = syn::parse_quote! {
+        core::fixture;
+        mod native {
+            #[rils_struct]
+            pub struct Bag<T>(T);
+            impl<T> Bag<T> {
+                #[export_rils]
+                #[rils_callback_receiver(core::fixture::Visit, visit, 0)]
+                fn inspect(&self) {}
+            }
+        }
+    };
+    assert!(
+        collect(missing_context)
+            .unwrap_err()
+            .to_string()
+            .contains("context")
+    );
+    let missing_export: Input = syn::parse_quote! {
+        core::fixture;
+        mod native {
+            #[rils_struct]
+            pub struct Bag<T>(T);
+            impl<T> Bag<T> {
+                #[rils_sequence_context(crate::run)]
+                #[rils_callback_receiver(core::fixture::Visit, visit, 0)]
+                fn inspect(&self) {}
+            }
+        }
+    };
+    assert!(
+        collect(missing_export)
+            .unwrap_err()
+            .to_string()
+            .contains("exported")
     );
 }

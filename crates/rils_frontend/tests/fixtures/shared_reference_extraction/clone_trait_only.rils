@@ -1,0 +1,5 @@
+fn run() {
+    let mut number = 1;
+    let value: Option<&mut i32> = Some(&mut number);
+    let copied = Clone::clone(&value);
+}

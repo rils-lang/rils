@@ -2,6 +2,80 @@
 use super::*;
 
 impl FunctionLowerer<'_> {
+    /// Resolve a trait-qualified associated call against the concrete receiver
+    /// before considering a native fallback. This also handles trait aliases
+    /// and calls from an instantiated generic body.
+    pub(super) fn concrete_trait_associated_call(
+        &mut self,
+        call: &Expr,
+        segments: &[String],
+        arguments: &[Expr],
+    ) -> Result<Option<HirExpression>, CompileError> {
+        let Some((member, owner)) = segments.split_last() else {
+            return Ok(None);
+        };
+        let Some(receiver) = arguments
+            .first()
+            .and_then(|argument| self.expression_type(argument))
+        else {
+            return Ok(None);
+        };
+        let target = match receiver {
+            Type::Reference { inner, .. } => *inner,
+            target => target,
+        };
+        let Type::Named {
+            name: owner_name, ..
+        } = &target
+        else {
+            return Ok(None);
+        };
+        let required = self.signature_type(&Type::named(owner.join("::")));
+        if !self
+            .declaration_types
+            .is_nongeneric_trait_receiver(&required, member)
+        {
+            return Ok(None);
+        }
+        let Some(required) = self.declaration_types.trait_instance(&target, &required) else {
+            return Ok(None);
+        };
+        let Some(template) = self
+            .declaration_types
+            .trait_implementation_template(&target, &required)
+        else {
+            return Ok(None);
+        };
+        let Some(callable) = self
+            .trait_callables
+            .get(&(owner_name.clone(), template.to_string(), member.clone()))
+            .copied()
+        else {
+            return Ok(None);
+        };
+        let actual = arguments
+            .iter()
+            .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+            .collect::<Vec<_>>();
+        let expected = self.expression_type(call);
+        let function = self.instantiate_with_owner(
+            callable.function,
+            &actual,
+            expected.as_ref(),
+            &[],
+            Some(&target),
+            call.span(),
+        )?;
+        Ok(Some(HirExpression::Call {
+            function,
+            arguments: arguments
+                .iter()
+                .map(|argument| self.expression(argument))
+                .collect::<Result<_, _>>()?,
+            span: call.span(),
+        }))
+    }
+
     pub(super) fn bound_receiver_method(
         &self,
         object: &Expr,

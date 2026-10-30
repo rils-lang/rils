@@ -1,0 +1,10 @@
+struct Failure { value: i32 }
+impl Clone for Failure {
+    fn clone(&self) -> Self {
+        let values = [self.value];
+        Failure { value: values[5usize] }
+    }
+}
+let mut map: HashMap<i32, Failure> = HashMap::new();
+map.insert(1, Failure { value: 1 });
+map.values_cloned();

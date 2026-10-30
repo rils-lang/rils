@@ -95,3 +95,18 @@ fn nested_collection_keys_dispatch_user_hash_and_equality() {
         assert_eq!(value.get_cloned::<bool>(), Ok(true));
     }
 }
+
+#[test]
+fn collection_value_clones_dispatch_nested_user_implementations() {
+    let source = include_str!("fixtures/hash_contracts/nested_clone_collections.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (backend, value) in [
+        ("interpreter", interpreted),
+        ("vm", compiled.execute_value().unwrap()),
+        ("loaded", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{backend}");
+    }
+}

@@ -6,18 +6,9 @@ impl DeclarationTypeResolver {
         matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.contains(field)))
     }
 
-    /// Matching source traits, with concrete obligations evaluated before selection.
-    /// None leaves inherent methods and unresolved receiver types to their own lookup.
-    pub fn member_candidates(
-        &self,
-        target: &Type,
-        member: &str,
-    ) -> Option<Vec<(Type, TraitObligation)>> {
-        if !target.is_concrete_type() {
-            return None;
-        }
-        if self
-            .inherent_methods
+    /// Inherent methods take precedence over trait methods with the same name.
+    pub fn has_inherent_method(&self, target: &Type, member: &str) -> bool {
+        self.inherent_methods
             .iter()
             .any(|(pattern, methods, module)| {
                 methods.iter().any(|name| name == member)
@@ -28,7 +19,19 @@ impl DeclarationTypeResolver {
                     )
                     .is_ok()
             })
-        {
+    }
+
+    /// Matching source traits, with concrete obligations evaluated before selection.
+    /// None leaves inherent methods and unresolved receiver types to their own lookup.
+    pub fn member_candidates(
+        &self,
+        target: &Type,
+        member: &str,
+    ) -> Option<Vec<(Type, TraitObligation)>> {
+        if !target.is_concrete_type() {
+            return None;
+        }
+        if self.has_inherent_method(target, member) {
             return None;
         }
         if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))

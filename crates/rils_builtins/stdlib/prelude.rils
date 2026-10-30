@@ -30,5 +30,5 @@ pub fn is_ok<T, E>(value: Result<T, E>) -> bool {}
 pub fn is_err<T, E>(value: Result<T, E>) -> bool {}
 
 /// Explicitly duplicates an owned value.
-#[native_method(Clone::clone)]
+#[native_method(core::clone::structural_clone)]
 pub fn clone<T>(value: &T) -> T {}

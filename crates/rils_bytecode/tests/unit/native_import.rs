@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn structural_clone_import_checks_symbol_and_signature_on_load() {
+    let module = compile("let value = 42; clone(&value)").unwrap();
+    let symbol = rils_builtins::builtin_function("clone")
+        .unwrap()
+        .native_symbol
+        .unwrap();
+    let index = module
+        .native_imports
+        .iter()
+        .position(|import| import.symbol == symbol)
+        .expect("the prelude clone uses its declared native symbol");
+    module.verify().unwrap();
+    assert_eq!(module.execute_value().unwrap().get_cloned::<i32>(), Ok(42));
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.execute_value().unwrap().get_cloned::<i32>(), Ok(42));
+
+    let mut invalid_symbol = loaded.clone();
+    invalid_symbol.native_imports[index].symbol = "core::clone::unknown_entry".into();
+    let mut wrong_parameters = loaded.clone();
+    wrong_parameters.native_imports[index].signature.parameters = Some(vec![Type::Bool]);
+    let mut wrong_result = loaded.clone();
+    wrong_result.native_imports[index].signature.return_type = Type::Bool;
+    for invalid in [invalid_symbol, wrong_parameters, wrong_result] {
+        assert!(
+            invalid
+                .verify()
+                .unwrap_err()
+                .message
+                .contains("invalid native import")
+        );
+        assert!(invalid.to_bytes().is_err());
+    }
+}
+
+#[test]
 fn primitive_factory_imports_reject_nominal_and_wrong_primitive_witnesses() {
     let module = compile(include_str!("../fixtures/primitive_default/paths.rils")).unwrap();
     for owner in ["bool", "char", "()"] {

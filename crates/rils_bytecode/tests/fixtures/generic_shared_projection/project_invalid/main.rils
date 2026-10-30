@@ -1,0 +1,8 @@
+mod checked;
+{
+    let mut value = 1;
+    let pair = (&mut value,);
+    let alias = checked::read(&pair);
+    *alias = 42;
+    value
+}

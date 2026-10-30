@@ -11,6 +11,7 @@ mod collections_native;
 mod collections_rust;
 pub mod hashed;
 pub mod ordered;
+pub mod sequence_context;
 pub use access::{EntrySchema, EntryShape, MutableAccess, NativeServices, SharedAccess};
 pub use collections::*;
 

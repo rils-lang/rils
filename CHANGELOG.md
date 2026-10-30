@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- 修复跨模块类型别名使借用型方法值绕过引用捕获检查的问题。`let read = value.read` 在 `read` 使用 `&self` 或 `&mut self` 时会捕获局部引用，应遵守已有的引用捕获限制。**迁移：** 使用关联方法值并在调用时显式传入引用，例如 `let read = Type::read; read(&value)`；需要转移 receiver 所有权时，可使用消费式 `self` 方法。
+- `Option`、`Result`、tuple 和数组的 Clone 会调用嵌套用户类型的实际 Clone 实现；`VecDeque` 首尾克隆及 Hash/BTree 集合的克隆操作，包括 `HashMap::keys_cloned/values_cloned`，也会分派元素实现。解释器、VM 和加载后的字节码使用相同的回调路径，引用作为克隆值时保留层级和身份。**迁移：** `VecDeque::front_cloned/back_cloned` 现在按声明要求 `T: Clone`，泛型调用者需声明该约束，即使队列为空也不能绕过。Rust 中实现 `NativeCallContext` 的调用方需要实现单层读取、单层共享借用和拥有型迭代器发布接口。自由函数 `clone` 与 trait 方法使用独立的原生符号；此前生成的 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 应从源码重新编译。
+- 共享引用权限诊断现覆盖标准 `Clone::clone`、UFCS 和导入别名，并区分同名固有方法及用户 trait；对用户手写 Clone 按实际方法体检查。字节码编译器在模块级泛型自由函数实例化后复查共享投影和已知逐字段 Clone，诊断保留函数体源码位置，跨文件调用也适用。泛型方法、局部泛型函数和未解析类型仍有静态诊断缺口；解释器对可遍历值保留运行时检查，opaque 标准库值及宿主对象的内部子值尚无统一遍历协议。
 - 修复共享引用取出内部 `&mut` 或包含可变引用的聚合值后获得写权限的问题；共享路径可用于读取和共享借用，拥有型不可变 tuple 中的 `&mut` 仍可用于写入，多个可变引用仍可并存。借用模式按匹配源保留共享或可变权限。**迁移：** 通过共享引用取得可写引用的代码应改为共享借用或从可写路径取得引用。未冻结的 v8 新增 `FollowReference` 指令，格式号不变；旧 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 须从源码重新编译，新产物需要支持该指令的运行时。
 - 修复借用 Map 条目直接调用值的方法，以及通过不可变 tuple 中保存的 `&mut T` 修改或再借用子字段；解释器、VM 和加载后的字节码覆盖这些路径。
 - **Rust API 迁移：** `rils_execution::value::native_ops::equal` 的返回值由 `bool` 改为 `Result<bool, String>`，调用方需处理缺少注册、比较失败和非 bool 返回值等错误。`Value::try_equal` 对缺少原生相等注册或比较失败返回错误；Rust `PartialEq` 的 `eq` 仍将错误转换为 `false`。

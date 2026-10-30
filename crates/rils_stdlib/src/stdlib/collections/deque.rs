@@ -65,12 +65,18 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceClone> VecDeque<T, S> {
         /// Clones the first element, or returns None when empty.
         #[export_rils]
+        #[rils_where(T: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::sequence_context::deque_front_cloned)]
+        #[rils_callback_receiver(core::clone::Clone, clone, 0)]
         #[rils_return(Option<T>)]
         pub fn front_cloned(&self) -> S::CloneOutput {
             self.0.front_cloned()
         }
         /// Clones the last element, or returns None when empty.
         #[export_rils]
+        #[rils_where(T: Clone)]
+        #[rils_sequence_context(rils_stdlib::storage::sequence_context::deque_back_cloned)]
+        #[rils_callback_receiver(core::clone::Clone, clone, 0)]
         #[rils_return(Option<T>)]
         pub fn back_cloned(&self) -> S::CloneOutput {
             self.0.back_cloned()

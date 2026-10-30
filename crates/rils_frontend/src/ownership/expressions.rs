@@ -208,26 +208,7 @@ impl Checker<'_> {
                 arguments,
                 span: _,
             } => {
-                let shared_clone_returns_reference = match callee.as_ref() {
-                    Expr::Member { object, name, .. }
-                        if name == "clone" && arguments.is_empty() =>
-                    {
-                        let mut owner = self.expression_types.get(object);
-                        while let Some(Type::Reference { inner, .. }) = owner {
-                            owner = Some(inner);
-                        }
-                        self.expression_types.get(expression).is_some_and(|result| {
-                            owner == Some(result) && self.carries_mutable_reference(result)
-                        })
-                    }
-                    _ => false,
-                };
-                if shared_clone_returns_reference {
-                    self.diagnostic(
-                        "cannot clone a mutable reference through a shared reference",
-                        expression.span(),
-                    );
-                }
+                self.check_shared_clone(expression, callee, arguments);
                 if matches!(
                     callee_name(callee),
                     Some("#rils_native_print" | "#rils_native_println")

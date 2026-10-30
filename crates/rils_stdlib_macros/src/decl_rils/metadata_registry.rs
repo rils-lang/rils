@@ -57,6 +57,43 @@ impl Parse for Callback {
     }
 }
 
+fn receiver_callback(
+    attribute: &syn::Attribute,
+    attributes: &[syn::Attribute],
+    signature: &syn::Signature,
+    context: &str,
+) -> syn::Result<(String, String, usize)> {
+    if !attributes.iter().any(|attr| attr.path().is_ident(context)) {
+        return Err(syn::Error::new_spanned(
+            attribute,
+            "receiver callback dependency requires a context handler",
+        ));
+    }
+    let Callback {
+        trait_path,
+        method,
+        argument,
+    } = attribute.parse_args()?;
+    let index = argument.base10_parse::<usize>()?;
+    if index >= signature.inputs.len() {
+        return Err(syn::Error::new_spanned(
+            argument,
+            "receiver callback argument index is out of bounds",
+        ));
+    }
+    if !matches!(signature.inputs[index], syn::FnArg::Receiver(_)) {
+        return Err(syn::Error::new_spanned(
+            argument,
+            "receiver callback argument must select the method receiver",
+        ));
+    }
+    Ok((
+        trait_path.to_token_stream().to_string().replace(' ', ""),
+        method.to_string(),
+        index,
+    ))
+}
+
 impl Parse for Input {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         let mut modules = Vec::new();
@@ -81,6 +118,7 @@ fn collect(input: Input) -> syn::Result<Tokens> {
     let mut groups = Vec::new();
     let mut trait_exports = Vec::new();
     let mut callbacks = Vec::new();
+    let mut receiver_callbacks = Vec::new();
     let mut fixed_callbacks = Vec::new();
     for (path, module) in input.0 {
         if super::primitive::contains_mapping(&module) {
@@ -107,6 +145,35 @@ fn collect(input: Input) -> syn::Result<Tokens> {
                             let syn::ImplItem::Fn(method) = item else {
                                 continue;
                             };
+                            for attribute in method
+                                .attrs
+                                .iter()
+                                .filter(|attr| attr.path().is_ident("rils_callback_receiver"))
+                            {
+                                if !method
+                                    .attrs
+                                    .iter()
+                                    .any(|attr| attr.path().is_ident("export_rils"))
+                                {
+                                    return Err(syn::Error::new_spanned(
+                                        attribute,
+                                        "receiver callback dependency requires an exported sequence method",
+                                    ));
+                                }
+                                let (trait_path, callback_method, index) = receiver_callback(
+                                    attribute,
+                                    &method.attrs,
+                                    &method.sig,
+                                    "rils_sequence_context",
+                                )?;
+                                let symbol = format!(
+                                    "{}::{}",
+                                    path.to_token_stream().to_string().replace(' ', ""),
+                                    method.sig.ident
+                                );
+                                receiver_callbacks
+                                    .push(quote!((#symbol, #trait_path, #callback_method, #index)));
+                            }
                             for attribute in method
                                 .attrs
                                 .iter()
@@ -178,6 +245,17 @@ fn collect(input: Input) -> syn::Result<Tokens> {
                 for attribute in method
                     .attrs
                     .iter()
+                    .filter(|attr| attr.path().is_ident("rils_callback_receiver"))
+                {
+                    let (trait_path, callback_method, index) =
+                        receiver_callback(attribute, &method.attrs, &method.sig, "rils_context")?;
+                    let symbol = format!("{}::{}", item.ident, method.sig.ident);
+                    receiver_callbacks
+                        .push(quote!((#symbol, #trait_path, #callback_method, #index)));
+                }
+                for attribute in method
+                    .attrs
+                    .iter()
                     .filter(|attr| attr.path().is_ident("rils_callback"))
                 {
                     if !method
@@ -246,6 +324,7 @@ fn collect(input: Input) -> syn::Result<Tokens> {
             crate::native_definitions::concat_declarations!(#(#groups),*);
         pub const TRAIT_EXPORTS: &[(&str, &str)] = &[#(#trait_exports),*];
         pub const CALLBACK_REQUIREMENTS: &[(&str, &str, &str, usize)] = &[#(#callbacks),*];
+        pub const RECEIVER_CALLBACK_REQUIREMENTS: &[(&str, &str, &str, usize)] = &[#(#receiver_callbacks),*];
         pub const FIXED_CALLBACK_REQUIREMENTS: &[(&str, &str, &str, &str)] = &[#(#fixed_callbacks),*];
     })
 }

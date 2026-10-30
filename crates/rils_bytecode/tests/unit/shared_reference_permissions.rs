@@ -46,6 +46,7 @@ fn verified_bytecode_cannot_extract_mutable_references_through_shared_borrows() 
         include_str!("../fixtures/native_records/bytecode_mutable_tuple_extract.rils"),
         include_str!("../fixtures/native_records/bytecode_mutable_tuple_copy_extract.rils"),
         include_str!("../fixtures/native_records/bytecode_mutable_reference_extract.rils"),
+        include_str!("../fixtures/native_records/one_dereference.rils"),
     ] {
         let mut module = compile(source).expect("the mutable version is legal");
         assert_eq!(module.execute_value().unwrap().get_cloned::<i32>(), Ok(42));

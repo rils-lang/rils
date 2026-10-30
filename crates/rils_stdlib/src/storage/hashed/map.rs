@@ -1,6 +1,6 @@
 //! Hash map methods preserve stored keys when equal keys replace values.
 use super::*;
-use crate::storage::{MapClone, MapInsert, MapRemove, MapSearch};
+use crate::storage::{MapClone, MapInsert, MapKeys, MapRemove, MapSearch, MapValues};
 
 impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {
     type InsertOutput = Result<Option<DynamicValue>, C::Error>;
@@ -82,6 +82,63 @@ impl<C: NativeCallContext> MapClone<C::Value> for HashAccess<'_, C> {
             .map(Some)
     }
 }
+
+impl<C: NativeCallContext> HashAccess<'_, C> {
+    fn clone_parameters(&self, parameter: usize) -> Result<Vec<DynamicValue>, C::Error> {
+        // Keep the collection stable across user callbacks and release the lease on error.
+        let _lease = self.lease()?;
+        let (length, layout) = self.sequence()?;
+        let item_layout = self.schema.parameter_layout(&layout, parameter)?;
+        (0..length)
+            .map(|index| self.clone_parameter(index, parameter, item_layout.clone()))
+            .collect()
+    }
+}
+
+impl<C: NativeCallContext> MapKeys for HashAccess<'_, C> {
+    type KeysOutput = Result<Vec<DynamicValue>, C::Error>;
+    fn keys_cloned(&self) -> Self::KeysOutput {
+        self.clone_parameters(0)
+    }
+}
+
+impl<C: NativeCallContext> MapValues for HashAccess<'_, C> {
+    type ValuesOutput = Result<Vec<DynamicValue>, C::Error>;
+    fn values_cloned(&self) -> Self::ValuesOutput {
+        self.clone_parameters(1)
+    }
+}
+
+macro_rules! map_cloned_iterator {
+    ($name:ident, $method:ident, $parameter:expr) => {
+        pub fn $name<C: NativeCallContext>(
+            context: &mut C,
+            arguments: Vec<C::Value>,
+            schema: &EntrySchema,
+        ) -> Result<C::Value, C::Error> {
+            let [owner]: [C::Value; 1] = arguments
+                .try_into()
+                .map_err(|_| String::from("map clone iterator expects one receiver"))?;
+            let storage = HashAccess {
+                context: Rc::new(RefCell::new(&mut *context)),
+                owner: &owner,
+                schema,
+            };
+            let items =
+                crate::stdlib::collections::HashMap::<C::Value, C::Value, _>::with_storage(storage)
+                    .$method()?;
+            let layout = context.read(&owner, |read| match read {
+                NativeRead::View(view) => {
+                    schema.parameter_layout(view.layout()?.as_ref(), $parameter)
+                }
+                _ => Err("hash collection requires native sequence storage".into()),
+            })?;
+            context.publish_owned_iterator(layout, items)
+        }
+    };
+}
+map_cloned_iterator!(map_keys_cloned, keys_cloned, 0);
+map_cloned_iterator!(map_values_cloned, values_cloned, 1);
 
 fn option<C: NativeCallContext>(
     context: &C,

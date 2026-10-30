@@ -10,23 +10,34 @@ impl FunctionLowerer<'_> {
         arguments: &[&Expr],
         span: Span,
     ) -> Result<(), CompileError> {
+        let argument_types = arguments
+            .iter()
+            .map(|argument| self.expression_type(argument))
+            .collect::<Vec<_>>();
+        self.remember_callback_types(symbol, &argument_types, span)
+    }
+
+    /// Record callback dependencies from either a call site or a native
+    /// function value's concrete signature. Both use the same declarations.
+    pub(super) fn remember_callback_types(
+        &self,
+        symbol: &str,
+        arguments: &[Option<Type>],
+        span: Span,
+    ) -> Result<(), CompileError> {
+        for (_, _, _, index) in rils_builtins::native_definitions::RECEIVER_CALLBACK_REQUIREMENTS
+            .iter()
+            .filter(|(native, _, _, _)| *native == symbol)
+        {
+            let ty = self.callback_argument_type(arguments, *index, span)?;
+            self.remember_concrete_type(&ty);
+        }
         for (_, trait_name, method, index) in
             rils_builtins::native_definitions::CALLBACK_REQUIREMENTS
                 .iter()
                 .filter(|(native, _, _, _)| *native == symbol)
         {
-            let ty = arguments
-                .get(*index)
-                .and_then(|argument| self.expression_type(argument))
-                .map(|ty| self.resolved_signature_type(&ty))
-                .map(|ty| match ty {
-                    Type::Reference { inner, .. } => *inner,
-                    other => other,
-                })
-                .filter(Type::is_concrete_type)
-                .ok_or_else(|| {
-                    CompileError::new("native callback requires a concrete argument type", span)
-                })?;
+            let ty = self.callback_argument_type(arguments, *index, span)?;
             self.remember_concrete_type(&ty);
             self.generated.callbacks.borrow_mut().insert((
                 (*trait_name).into(),
@@ -35,6 +46,26 @@ impl FunctionLowerer<'_> {
             ));
         }
         self.remember_fixed_callbacks(symbol, span)
+    }
+
+    fn callback_argument_type(
+        &self,
+        arguments: &[Option<Type>],
+        index: usize,
+        span: Span,
+    ) -> Result<Type, CompileError> {
+        arguments
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|ty| self.resolved_signature_type(ty))
+            .map(|ty| match ty {
+                Type::Reference { inner, .. } => *inner,
+                other => other,
+            })
+            .filter(Type::is_concrete_type)
+            .ok_or_else(|| {
+                CompileError::new("native callback requires a concrete argument type", span)
+            })
     }
 
     pub(super) fn remember_fixed_callbacks(

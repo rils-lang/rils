@@ -13,6 +13,8 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
     }
 
     fn all_in(&self, other: &Self, disjoint: bool) -> Result<bool, C::Error> {
+        let _left_lease = self.lease()?;
+        let _right_lease = other.lease()?;
         let (length, _, _) = self.compatible(other)?;
         for index in 0..length {
             let item = self.parameter(index, 0)?;
@@ -25,6 +27,8 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
     }
 
     fn merge(&self, other: &Self, mode: Algebra) -> Result<OwnedSequence, C::Error> {
+        let _left_lease = self.lease()?;
+        let _right_lease = other.lease()?;
         let (left_len, right_len, layout) = self.compatible(other)?;
         let item_layout = self.schema.parameter_layout(&layout, 0)?;
         let mut selected = Vec::new();

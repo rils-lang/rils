@@ -69,8 +69,20 @@ pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Va
         });
     }
     if native::is_context_symbol(symbol) {
-        return call_native_context_symbol(symbol, arguments, &mut |_, _, _, _| {
-            Err::<Option<Value>, String>("native trait callback context is unavailable".into())
+        return call_native_context_symbol(symbol, arguments, &mut |_, trait_type, method, _| {
+            let declared_receiver_callback =
+                rils_builtins::native_definitions::RECEIVER_CALLBACK_REQUIREMENTS
+                    .iter()
+                    .any(|(native, trait_name, callback_method, _)| {
+                        *native == symbol
+                            && *callback_method == method
+                            && same_trait(trait_name, &trait_type.to_string())
+                    });
+            if declared_receiver_callback {
+                Ok(None)
+            } else {
+                Err::<Option<Value>, String>("native trait callback context is unavailable".into())
+            }
         })
         .map(|result| {
             result.map_err(|error| match error {
@@ -90,20 +102,6 @@ pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Va
                 target,
                 arguments,
             ));
-        }
-        if rils_builtins::builtin_member("Clone", "clone")
-            .is_some_and(|member| member.native_symbol == Some(symbol))
-        {
-            return Some(match arguments {
-                [value] if value.as_reference().is_some() => {
-                    value.as_reference().unwrap().clone_referent()
-                }
-                [value] => value.clone_owned(),
-                _ => Err(format!(
-                    "Clone::clone expects one argument, found {}",
-                    arguments.len()
-                )),
-            });
         }
         if let Some((declaration, _)) = rils_builtins::native_member_owner(symbol)
             && declaration.kind == rils_builtins::BuiltinKind::Trait

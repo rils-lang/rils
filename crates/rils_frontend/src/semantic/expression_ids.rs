@@ -134,6 +134,10 @@ pub(crate) struct ExpressionTypes<'a> {
 }
 
 impl<'a> ExpressionTypes<'a> {
+    pub(crate) fn id(self, expression: &Expr) -> Option<ExprId> {
+        self.identities.get(expression)
+    }
+
     pub(crate) fn new(
         identities: &'a ExpressionIdentityMap,
         types: &'a HashMap<ExprId, Type>,

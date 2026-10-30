@@ -42,13 +42,11 @@ impl BytecodeModule {
                     )
                 })
                 .or_else(|| {
-                    rils_builtins::builtin_function(&import.symbol)
-                        .filter(|function| function.native_symbol == Some(import.symbol.as_str()))
-                        .and_then(|_| {
-                            rils_frontend::standard_library::erased_standard_function_signature(
-                                &import.symbol,
-                            )
-                        })
+                    rils_builtins::native_function(&import.symbol).and_then(|function| {
+                        rils_frontend::standard_library::erased_standard_function_signature(
+                            function.path,
+                        )
+                    })
                 });
             let specialized_self_factory = import.specialized_self_factory_type().is_some();
             let declared_self_factory = rils_builtins::native_member_owner(&import.symbol)

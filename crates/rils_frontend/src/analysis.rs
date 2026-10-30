@@ -108,6 +108,8 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    /// Source-owned projections requiring a concrete generic instantiation.
+    pub generic_shared_projections: HashMap<crate::BodyId, Vec<crate::SharedProjectionConstraint>>,
     pub symbols: Vec<SymbolOccurrence>,
     pub inlay_hints: Vec<InlayTypeHint>,
     pub def_map: crate::semantic::DefMap,
@@ -143,6 +145,12 @@ impl DocumentAnalysis {
             .extend(other.generic_ownership_diagnostics);
         self.generic_type_diagnostics
             .extend(other.generic_type_diagnostics);
+        for (body, projections) in other.generic_shared_projections {
+            self.generic_shared_projections
+                .entry(body)
+                .or_default()
+                .extend(projections);
+        }
         self.symbols.extend(other.symbols);
         self.inlay_hints.extend(other.inlay_hints);
         self.def_map.extend(other.def_map);
@@ -847,6 +855,7 @@ impl Analyzer {
         self.result
             .generic_ownership_diagnostics
             .extend(ownership.generic_diagnostics);
+        let deferred_projections = ownership.deferred_projections;
         self.result.diagnostics.extend(crate::copy_types::validate(
             program,
             &self.module_path,
@@ -965,6 +974,23 @@ impl Analyzer {
             &self.result.symbols,
             std::mem::take(&mut self.owner_ids),
         );
+        for pending in deferred_projections {
+            let Some(body) = def_map
+                .resolution(pending.owner_name)
+                .and_then(|definition| def_map.body(definition))
+            else {
+                self.result.diagnostics.push(AnalysisDiagnostic::error(
+                    "generic projection has no source function identity",
+                    pending.owner_name,
+                ));
+                continue;
+            };
+            self.result
+                .generic_shared_projections
+                .entry(body)
+                .or_default()
+                .push(pending.constraint);
+        }
         self.result.verified_trait_impls =
             std::mem::take(&mut self.result.verified_trait_impl_spans)
                 .into_iter()

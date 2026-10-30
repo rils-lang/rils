@@ -1,0 +1,10 @@
+mod model {
+    pub struct Item { value: i32 }
+    impl Item { fn read(&self) -> i32 { self.value } }
+}
+use model::Item as Alias;
+{
+    let item = Alias { value: 42 };
+    let bound = item.read;
+    bound()
+}

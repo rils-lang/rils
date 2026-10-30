@@ -457,7 +457,11 @@ impl Interpreter {
                     if builtin_trait == Some("Clone")
                         && selector.method_name == "clone"
                         && !has_explicit_clone
-                        && type_implements_trait(actual_target, "Clone", &selector.environment)
+                        && type_implements_trait(
+                            actual_target,
+                            &selector_trait_name,
+                            &selector.environment,
+                        )
                     {
                         return self.call(
                             Value::from_callable(Rc::new(BuiltinBoundMethod {

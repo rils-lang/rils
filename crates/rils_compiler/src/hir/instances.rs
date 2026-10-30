@@ -213,6 +213,22 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(instance) = self.generated.instances.borrow().get(&key) {
             return Ok(*instance);
         }
+        if let Some(body) = self
+            .def_map
+            .resolution(declaration.name_span)
+            .and_then(|definition| self.def_map.body(definition))
+            && let Some(constraints) = self.generated.shared_projections.get(&body)
+        {
+            for constraint in constraints {
+                if let Some(diagnostic) = rils_frontend::check_shared_projection(
+                    self.declaration_types,
+                    constraint,
+                    &bindings,
+                ) {
+                    return Err(CompileError::new(diagnostic.message, diagnostic.span));
+                }
+            }
+        }
         let depth = self.generated.instance_depth.get();
         if depth >= 64 || self.generated.instances.borrow().len() >= 4096 {
             return Err(CompileError::unsupported(

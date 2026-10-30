@@ -147,6 +147,8 @@ struct GeneratedFunctions<'a> {
     concrete_types: Rc<RefCell<HashSet<Type>>>,
     callbacks: Rc<RefCell<instance_traits::CallbackRequirements>>,
     templates: Rc<HashMap<FunctionId, FunctionDeclaration<'a>>>,
+    shared_projections:
+        Rc<HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>>,
     instances: Rc<RefCell<instances::FunctionInstances>>,
     native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
     instance_depth: Rc<Cell<usize>>,

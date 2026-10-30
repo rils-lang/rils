@@ -218,6 +218,23 @@ impl<E> NativeCallContext for Context<'_, E> {
         read_native(value, callback).map_err(Into::into)
     }
 
+    fn read_once<R>(
+        &self,
+        value: &Value,
+        callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error> {
+        borrowed::with_read(value, true, |value| {
+            callback(match value {
+                borrowed::Read::View(view) => NativeRead::View(view),
+                borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                borrowed::Read::Host(host) => {
+                    NativeRead::Host(Type::named(&host.type_definition.name))
+                }
+            })
+        })?
+        .map_err(Into::into)
+    }
+
     fn read_pair<R>(
         &self,
         left: &Value,
@@ -354,6 +371,15 @@ impl<E> NativeCallContext for Context<'_, E> {
         )))
     }
 
+    fn shared_reference_once(&self, value: &Value) -> Result<Value, Self::Error> {
+        if let Some(reference) = value.as_reference() {
+            return Ok(Value::from_reference(Rc::new(
+                ReferenceValue::shared_reborrow(reference)?,
+            )));
+        }
+        self.shared_reference(value)
+    }
+
     fn mutable_reference(&self, value: &Value) -> Result<Value, Self::Error> {
         let reference = value.as_reference().ok_or("expected a mutable reference")?;
         let reference = reference.projection_referent()?;
@@ -421,6 +447,16 @@ impl<E> NativeCallContext for Context<'_, E> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn publish_owned_iterator(
+        &self,
+        item_layout: Rc<DynamicLayout>,
+        items: Vec<DynamicValue>,
+    ) -> Result<Value, Self::Error> {
+        let iterator =
+            crate::value::OwnedIteratorValue::from_native(items, item_layout, self.codec.clone())?;
+        Ok(Value::from_owned_iterator(iterator))
     }
 }
 

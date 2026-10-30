@@ -91,6 +91,34 @@ let mut item = Item { value: 42 };
 这不会改变 Rils 允许多个可变引用指向同一位置的规则。
 读取和投影引用时最多跟随 256 层嵌套引用；超过限制或遇到循环引用时会报错。
 
+标准库 `Clone` 通过共享 receiver 调用，因此也不能借它取出可变引用。这一检查适用于
+`value.clone()`、`Clone::clone(&value)`、`<Type as Clone>::clone(&value)` 和标准 trait 的导入别名；
+解析时保留 trait 身份，同名固有方法或用户 trait 不会被当成标准库 `Clone`。已知逐字段复制的标准组合类型
+和派生实现按实际字段检查，不把未存储的泛型参数当作字段；用户手写 Clone 可以选择不复制含引用的字段，
+其方法体按实际访问检查。类型级检查不区分 `Option` 当前是否为 `None`。
+
+`Option` 和 `Result` 克隆活动分支，tuple 和数组逐项调用元素的 `Clone`，包括嵌套用户类型的手写实现；
+`VecDeque::front_cloned/back_cloned` 及 Hash/BTree 集合中使用上下文的克隆操作也会分派元素实现。
+这些操作保留共享访问权限，并校验返回值的布局。`HashMap::keys_cloned/values_cloned` 也按键或值的声明
+调用 `Clone`，返回独立的拥有型迭代器。引用作为克隆值时保留引用层级和身份。
+
+模块级泛型自由函数中的共享投影或已知逐字段 `Clone` 调用，可能在声明处尚无法确定引用权限。字节码编译器会在函数
+具体实例化后再次检查，并把诊断定位到函数体中对应的表达式；跨文件调用也保留原始文件位置。例如：
+
+```rust
+fn read<T: Copy>(input: &(T,)) -> T { input.0 }
+
+fn example() {
+    let mut number = 1;
+    let pair = (&mut number,);
+    // let write = read(&pair); // 具体的 T 是 &mut i32，不能从共享路径取出
+}
+```
+
+泛型方法、局部泛型函数和未能解析的类型尚未全部覆盖实例化后的静态诊断。解释器没有字节码实例化阶段，对可遍历的
+值继续在运行时检查；opaque 标准库值和宿主对象的内部子值尚无统一遍历协议，不能假定这些内部引用
+都能被运行时检查。
+
 Rust 宿主的 `RilsValue::field()` 可直接借用带声明上下文的原生用户记录，并保留原对象与词法路径；字段名和类型查询不会复制非 Copy 负载。`with_ref::<i32>()` 等读取按实际叶子布局处理组合字段与独立包装值，借用字段 handle 不能通过 `into_owned` 移出。执行层已经支持原生实例的字段 move、部分 move 检查和恢复；普通脚本 struct/enum 构造器仍在迁移中。
 
 引用当前受以下限制：

@@ -975,7 +975,10 @@ fn links_and_executes_core_imports() {
             .map(|import| import.symbol.as_str())
             .collect::<HashSet<_>>(),
         HashSet::from([
-            "Clone::clone",
+            rils_builtins::builtin_function("clone")
+                .unwrap()
+                .native_symbol
+                .unwrap(),
             "core::option::option::is_some",
             "core::option::option::is_none",
             "core::option::option::unwrap_or",

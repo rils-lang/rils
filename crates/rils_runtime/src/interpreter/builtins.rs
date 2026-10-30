@@ -210,11 +210,11 @@ pub(super) fn install_builtins(environment: &EnvironmentRef) {
 }
 
 fn runtime_clone(arguments: &[Value]) -> Result<Value, String> {
-    let symbol = rils_builtins::builtin_member("Clone", "clone")
-        .and_then(|member| member.native_symbol)
-        .expect("Clone::clone exports a native symbol");
+    let symbol = rils_builtins::builtin_function("clone")
+        .and_then(|function| function.native_symbol)
+        .expect("clone exports a native symbol");
     crate::runtime_builtins::call_native_symbol(symbol, arguments)
-        .expect("Clone::clone native adapter is registered")
+        .expect("clone native adapter is registered")
 }
 
 fn install_builtin_modules(environment: &EnvironmentRef) {

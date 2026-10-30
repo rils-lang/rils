@@ -4,6 +4,22 @@ use rils_execution::runtime_builtins::{
 };
 
 #[test]
+fn internal_context_entry_resolves_the_language_function_symbol() {
+    let declaration = rils_builtins::builtin_function("clone").unwrap();
+    let symbol = declaration.native_symbol.unwrap();
+    assert_eq!(
+        rils_builtins::native_function(symbol).unwrap().path,
+        "clone"
+    );
+    assert!(rils_builtins::builtin(symbol).is_none());
+    assert!(call_native_symbol(symbol, &[]).unwrap().is_err());
+    let result = call_native_symbol(symbol, &[rils_execution::value::native_i32(42).into()])
+        .expect("the declared internal context entry must have a native bridge")
+        .unwrap();
+    assert_eq!(result.get_cloned::<i32>(), Ok(42));
+}
+
+#[test]
 fn every_native_member_has_a_bridge_and_rejects_missing_arguments() {
     for declaration in rils_builtins::BUILTINS {
         for member in declaration.members {

@@ -1,6 +1,23 @@
 use rils_bytecode::{BytecodeModule, compile};
 
 #[test]
+fn imported_alias_cannot_capture_a_borrowed_method_receiver() {
+    let source = include_str!("fixtures/callable_owner_identity/borrowed_alias.rils");
+    let analysis = rils_frontend::analysis::analyze(source).unwrap();
+    assert!(
+        analysis.diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("bound method values cannot capture a local reference")),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let error = compile(source)
+        .err()
+        .expect("borrowed bound method must be rejected");
+    assert!(error.message.contains("bound method values"), "{error:?}");
+}
+
+#[test]
 fn method_calls_and_values_keep_their_resolved_owner() {
     for source in [
         include_str!("fixtures/callable_owner_identity/nested_native.rils"),

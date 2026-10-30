@@ -38,6 +38,12 @@ path must be accessible from the consuming execution crate. It owns method seman
 the execution context supplies checked storage access and generic trait/native calls.
 Formatter uses this path, including derived Debug traversal and script callbacks.
 
+For a function declared directly in the shared Rils prelude, a declaration module can
+register `#[rils_context_entry(function_name, public::handler::path)]`. This adds no
+language declaration: the generated bridge resolves the native symbol from the existing
+function metadata and delegates to the handler. The handler validates its arguments.
+Duplicate entries for the same function are rejected.
+
 A contextual trait method can declare a generic script callback dependency with
 `#[rils_callback(core::hash::Hash, hash, 1)]`. The last argument selects the source
 method argument whose type supplies the callback method's type argument; indices include
@@ -47,6 +53,13 @@ from the declaration, and the bytecode compiler materializes concrete script ins
 Sequence-context methods may instead declare a fixed type with
 `#[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]`;
 the compiler records the dependency for both direct calls and native function values.
+
+When a context handler may invoke a trait method on a receiver or its nested values,
+`#[rils_callback_receiver(core::clone::Clone, clone, 0)]` declares that dependency.
+The index selects the method receiver. The declaration is supported on contextual
+trait methods and exported sequence-context methods; compilation records concrete
+receiver and nested types for direct calls and native function values. Unlike
+`rils_callback`, it does not supply a generic argument to the callback method.
 
 Native iterator advancement still uses an adapter in
 `runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`

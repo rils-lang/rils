@@ -5,16 +5,23 @@ impl Checker<'_> {
         for statement in statements {
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.collect_nominals(statements),
+                } => {
+                    self.module_path.push(name.clone());
+                    self.collect_nominals(statements);
+                    self.module_path.pop();
+                }
                 Stmt::Impl {
                     target,
                     trait_name,
                     methods,
                     ..
                 } => {
-                    let Type::Named { name, .. } = target else {
+                    let Type::Named { name, .. } =
+                        self.declaration_types.resolve(target, &self.module_path)
+                    else {
                         continue;
                     };
                     if trait_name.as_deref() == Some("Iterator") {
@@ -57,6 +64,10 @@ impl Checker<'_> {
                         };
                         self.receivers
                             .insert((name.clone(), method.name.clone()), mode);
+                        if trait_name.is_none() {
+                            self.inherent_receivers
+                                .insert((name.clone(), method.name.clone()), mode);
+                        }
                     }
                 }
                 _ => {}

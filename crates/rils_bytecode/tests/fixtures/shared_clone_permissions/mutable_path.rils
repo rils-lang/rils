@@ -1,0 +1,8 @@
+fn run() -> i32 {
+    let mut number = 41;
+    let pair = (&mut number, 0);
+    let alias = pair.0;
+    *alias = 42;
+    number
+}
+run()

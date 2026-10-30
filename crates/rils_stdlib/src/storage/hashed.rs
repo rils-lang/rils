@@ -9,7 +9,9 @@ use super::{EntrySchema, KeyPolicy, SetInsert, SetRemove, SetSearch};
 
 mod map;
 mod set;
-pub use map::{map_contains, map_get_cloned, map_insert, map_remove};
+pub use map::{
+    map_contains, map_get_cloned, map_insert, map_keys_cloned, map_remove, map_values_cloned,
+};
 pub use set::{
     set_difference, set_disjoint, set_intersection, set_subset, set_superset,
     set_symmetric_difference, set_union,
@@ -95,16 +97,7 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
     ) -> Result<DynamicValue, C::Error> {
         let value = self.parameter(index, parameter)?;
         let mut context = self.context.borrow_mut();
-        let cloned = if let Some(result) = context.invoke_trait(
-            &value,
-            &rils_syntax::Type::named("core::clone::Clone"),
-            "clone",
-            vec![],
-        )? {
-            result
-        } else {
-            context.clone_referent(&value)?
-        };
+        let cloned = crate::stdlib::clone::context::clone_value(&mut **context, &value)?;
         context.encode_owned(cloned, layout)
     }
 }

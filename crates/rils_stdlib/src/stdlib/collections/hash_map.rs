@@ -125,6 +125,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapKeys> HashMap<K, V, S> {
         /// Clones all keys into an owned iterator.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_keys_cloned)]
+        #[rils_callback_receiver(core::clone::Clone, clone, 0)]
         #[rils_return(Iterator<K>)]
         pub fn keys_cloned(&self) -> S::KeysOutput {
             self.0.keys_cloned()
@@ -134,6 +136,8 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapValues> HashMap<K, V, S> {
         /// Clones all values into an owned iterator.
         #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_values_cloned)]
+        #[rils_callback_receiver(core::clone::Clone, clone, 0)]
         #[rils_return(Iterator<V>)]
         pub fn values_cloned(&self) -> S::ValuesOutput {
             self.0.values_cloned()

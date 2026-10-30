@@ -1,0 +1,14 @@
+struct Marker<T> { value: i32, payload: T }
+
+impl<T: Copy> Clone for Marker<T> {
+    fn clone(&self) -> Self { Marker { value: self.value + 40, payload: self.payload } }
+}
+
+fn run() -> i32 {
+    let mut queue: VecDeque<Option<Marker<i32>>> = VecDeque::new();
+    queue.push_back(Some(Marker { value: 2, payload: 7 }));
+    let get = VecDeque::<Option<Marker<i32>>>::front_cloned;
+    let cloned = get(&queue).unwrap().unwrap();
+    cloned.value
+}
+run()

@@ -27,4 +27,6 @@ fn phantom_type_parameter() {
     let view = &pair;
     let copy = view.0;
     let value = copy.number;
+    let clone = token.clone();
+    let explicit = Clone::clone(&token);
 }

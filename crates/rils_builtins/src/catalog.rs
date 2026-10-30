@@ -175,6 +175,13 @@ pub fn builtin_function(path: &str) -> Option<&'static BuiltinDeclaration> {
         .filter(|item| item.kind == BuiltinKind::Function)
 }
 
+/// Resolve a native function symbol through its language declaration.
+pub fn native_function(symbol: &str) -> Option<&'static BuiltinDeclaration> {
+    BUILTINS
+        .iter()
+        .find(|item| item.kind == BuiltinKind::Function && item.native_symbol == Some(symbol))
+}
+
 pub fn standard_host_capabilities() -> Vec<&'static str> {
     let mut capabilities = BUILTINS
         .iter()
@@ -276,7 +283,7 @@ pub fn native_member(symbol: &str) -> Option<&'static BuiltinMember> {
 pub fn requires_native_callback(symbol: &str) -> bool {
     native_member(symbol)
         .and_then(|member| member.signature)
-        .or_else(|| builtin_function(symbol).and_then(|function| function.signature))
+        .or_else(|| native_function(symbol).and_then(|function| function.signature))
         .is_some_and(|signature| {
             signature
                 .parameters

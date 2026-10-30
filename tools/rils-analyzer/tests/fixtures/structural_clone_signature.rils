@@ -1,0 +1,2 @@
+struct Message { text: string }
+fn duplicate(value: &Message) -> Message { clone(value) }

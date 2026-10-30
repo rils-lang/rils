@@ -34,6 +34,12 @@ pub trait NativeCallContext {
         value: &Self::Value,
         callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
     ) -> Result<R, Self::Error>;
+    /// Read exactly the referent of a value, preserving any reference stored there.
+    fn read_once<R>(
+        &self,
+        value: &Self::Value,
+        callback: impl FnOnce(NativeRead<'_>) -> Result<R, String>,
+    ) -> Result<R, Self::Error>;
     /// Borrow two values for one native operation without exposing their storage.
     fn read_pair<R>(
         &self,
@@ -81,6 +87,8 @@ pub trait NativeCallContext {
     fn reference(&self, value: Self::Value, mutable: bool) -> Result<Self::Value, Self::Error>;
     /// Reborrow an existing value without moving or cloning its language payload.
     fn shared_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
+    /// Borrow the immediate value, without following references stored inside it.
+    fn shared_reference_once(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
     /// Reborrow a mutable reference without consuming its language value.
     fn mutable_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
     fn publish(&self, value: DynamicValue) -> Result<Self::Value, Self::Error>;
@@ -98,4 +106,10 @@ pub trait NativeCallContext {
         method: &str,
         arguments: &[Self::Value],
     ) -> Result<Option<Self::Value>, Self::Error>;
+    /// Publish owned native elements with their concrete item layout and declarations.
+    fn publish_owned_iterator(
+        &self,
+        item_layout: Rc<DynamicLayout>,
+        items: Vec<DynamicValue>,
+    ) -> Result<Self::Value, Self::Error>;
 }

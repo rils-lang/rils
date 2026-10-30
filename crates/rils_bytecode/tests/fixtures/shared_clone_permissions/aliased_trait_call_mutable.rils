@@ -1,0 +1,9 @@
+use core::clone::Clone as Duplicate;
+
+fn run() -> i32 {
+    let mut number = 1;
+    let value: Option<&mut i32> = Some(&mut number);
+    let copied = Duplicate::clone(&value);
+    42
+}
+run()

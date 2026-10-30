@@ -106,10 +106,22 @@ impl Inferencer<'_> {
             return None;
         };
         let (method, owner) = segments.split_last()?;
-        let declaration = rils_builtins::builtin(&owner.join("::"))?;
-        if declaration.kind != rils_builtins::BuiltinKind::Trait {
+        let owner = owner.join("::");
+        if self
+            .declaration_types
+            .type_path_symbol(&owner, &self.module_path)
+            .is_some()
+        {
             return None;
         }
+        let Type::Named { name, .. } = self
+            .declaration_types
+            .resolve(&Type::named(&owner), &self.module_path)
+        else {
+            return None;
+        };
+        let declaration =
+            rils_builtins::builtin(crate::standard_library::builtin_trait_name(&name)?)?;
         let receiver_mode = declaration.member(method)?.receiver?;
         let actual = arguments.first()?;
         let target = match actual {

@@ -146,14 +146,41 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
-            Expr::QualifiedPath { span, .. } => {
-                let method = self.resolved_value(expression_id).ok_or_else(|| {
-                    CompileError::unsupported(
-                        "semantic analysis did not resolve UFCS function value",
-                        *span,
-                    )
-                })?;
-                self.function_value(method.function, expression)
+            Expr::QualifiedPath {
+                target,
+                trait_name,
+                trait_arguments,
+                member,
+                span,
+                ..
+            } => {
+                if let Some(method) = self.resolved_value(expression_id) {
+                    return self.function_value(method.function, expression);
+                }
+                let target = self.signature_type(target);
+                let required = self.signature_type(&Type::Named {
+                    name: trait_name.clone(),
+                    arguments: trait_arguments.clone(),
+                });
+                if let Type::Named { name, .. } = &required
+                    && !self.declaration_types.is_declared_type(name)
+                    && let Some(trait_name) =
+                        rils_frontend::standard_library::builtin_trait_name(name)
+                    && let Some(declaration) = rils_builtins::builtin_member(trait_name, member)
+                    && declaration.native_bridge
+                    && (rils_frontend::standard_library::builtin_owner_name(&target).is_some()
+                        || !matches!(&target, Type::Named { .. }))
+                    && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                    && self.declaration_types.trait_obligation(&target, &required)
+                        == rils_frontend::semantic::TraitObligation::Satisfied
+                    && let Some(symbol) = declaration.native_symbol
+                {
+                    return self.native_function_value(symbol, expression);
+                }
+                Err(CompileError::unsupported(
+                    "semantic analysis did not resolve UFCS function value",
+                    *span,
+                ))
             }
             Expr::Member { object, name, span } if self.resolved_value(expression_id).is_some() => {
                 let method = self
@@ -481,9 +508,15 @@ impl<'a> FunctionLowerer<'a> {
                             arguments,
                         );
                     }
-                    if trait_name == "Clone" && member == "clone" && arguments.len() == 1 {
-                        let symbol = rils_builtins::builtin_function("clone")
-                            .and_then(|function| function.native_symbol)
+                    if let Type::Named { name, .. } = &resolved_trait
+                        && rils_frontend::standard_library::builtin_trait_name(name)
+                            == Some("Clone")
+                        && !self.declaration_types.is_declared_type(name)
+                        && member == "clone"
+                        && arguments.len() == 1
+                    {
+                        let symbol = rils_builtins::builtin_member("Clone", "clone")
+                            .and_then(|member| member.native_symbol)
                             .ok_or_else(|| {
                                 CompileError::unsupported("Clone has no native symbol", *span)
                             })?;
@@ -515,6 +548,12 @@ impl<'a> FunctionLowerer<'a> {
                             callee,
                             arguments,
                         );
+                    }
+                    if matches!(callee.as_ref(), Expr::Path { .. })
+                        && let Some(call) =
+                            self.concrete_trait_associated_call(expression, &segments, arguments)?
+                    {
+                        return Ok(call);
                     }
                     if let [type_name, _] = segments.as_slice()
                         && let Some(target) = crate::types::IntegerType::from_name(type_name)
@@ -567,7 +606,15 @@ impl<'a> FunctionLowerer<'a> {
                             span: *span,
                         });
                     }
-                    if let [.., trait_name, member_name] = segments.as_slice()
+                    if let [.., _, member_name] = segments.as_slice()
+                        && let Type::Named {
+                            name: resolved_name,
+                            ..
+                        } = self
+                            .signature_type(&Type::named(segments[..segments.len() - 1].join("::")))
+                        && !self.declaration_types.is_declared_type(&resolved_name)
+                        && let Some(trait_name) =
+                            rils_frontend::standard_library::builtin_trait_name(&resolved_name)
                         && rils_builtins::builtin(trait_name).is_some_and(|declaration| {
                             declaration.kind == rils_builtins::BuiltinKind::Trait
                         })
@@ -590,14 +637,6 @@ impl<'a> FunctionLowerer<'a> {
                                 .and_then(|member| member.native_symbol)
                             })
                             .or(trait_member.native_symbol)
-                            .or_else(|| {
-                                (trait_name == "Clone" && member_name == "clone")
-                                    .then(|| {
-                                        rils_builtins::builtin_function("clone")
-                                            .and_then(|function| function.native_symbol)
-                                    })
-                                    .flatten()
-                            })
                     {
                         return Ok(HirExpression::CallNative {
                             symbol: symbol.to_owned(),

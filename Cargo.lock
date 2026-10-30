@@ -625,8 +625,10 @@ dependencies = [
  "rils_execution",
  "rils_frontend",
  "rils_host",
+ "rils_native",
  "rils_project",
  "rils_runtime",
+ "rils_stdlib",
  "rils_value",
 ]
 

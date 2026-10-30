@@ -1,0 +1,10 @@
+mod checked;
+mod unchecked;
+{
+    let plain = (41,);
+    let valid = checked::read(&plain);
+    let mut value = 1;
+    let alias = unchecked::read(&mut value);
+    *alias = valid + 1;
+    value
+}

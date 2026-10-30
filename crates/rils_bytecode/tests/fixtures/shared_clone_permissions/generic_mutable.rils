@@ -1,0 +1,11 @@
+fn duplicate<T: Clone>(value: &T) -> T {
+    Clone::clone(value)
+}
+
+fn run() -> i32 {
+    let mut number = 1;
+    let value: Option<&mut i32> = Some(&mut number);
+    let copied = duplicate(&value);
+    42
+}
+run()

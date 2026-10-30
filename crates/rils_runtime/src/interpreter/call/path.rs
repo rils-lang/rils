@@ -151,9 +151,27 @@ pub(super) fn resolve_associated_path(
                     span,
                 ));
             }
+            // Standard traits are installed once and may also be imported
+            // through module paths or aliases. Preserve their declaration
+            // identity when a local trait shadows the same short name.
+            let root = crate::environment::Environment::root(&environment);
+            let is_builtin = matches!(
+                root.borrow().get_declaration(&definition.name),
+                Some(crate::value::Declaration::TraitType(ref candidate))
+                    if Rc::ptr_eq(candidate, &definition)
+            );
+            let name = if is_builtin {
+                rils_builtins::native_definitions::TRAIT_EXPORTS
+                    .iter()
+                    .find(|(_, name)| *name == definition.name)
+                    .map(|(module, name)| format!("{module}::{name}"))
+                    .unwrap_or_else(|| definition.name.clone())
+            } else {
+                definition.name.clone()
+            };
             Ok(Value::from_callable(Rc::new(TraitMethodSelector {
                 target: None,
-                trait_name: Type::named(&definition.name),
+                trait_name: Type::named(name),
                 method_name: member.into(),
                 environment,
             })))

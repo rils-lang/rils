@@ -56,6 +56,15 @@ impl<C: NativeCallContext> SetSearch<C::Value> for OrderedAccess<'_, C> {
 }
 
 impl<C: NativeCallContext> OrderedAccess<'_, C> {
+    fn lease(&self) -> Result<rils_value::SequenceIteratorLease, C::Error> {
+        self.context.borrow().read(self.owner, |read| {
+            let NativeRead::View(view) = read else {
+                return Err("ordered collection requires native sequence storage".into());
+            };
+            view.sequence_borrows()?.begin_iteration()
+        })
+    }
+
     fn sequence(&self) -> Result<(usize, Rc<DynamicLayout>), C::Error> {
         self.context.borrow().read(self.owner, |read| {
             let NativeRead::View(view) = read else {
@@ -68,6 +77,7 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
     }
 
     fn position(&self, key: &C::Value) -> Result<(usize, bool, Rc<DynamicLayout>), C::Error> {
+        let _lease = self.lease()?;
         let (length, layout) = self.sequence()?;
         for index in 0..length {
             let mut context = self.context.borrow_mut();
@@ -102,16 +112,7 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
     ) -> Result<DynamicValue, C::Error> {
         let value = self.parameter(index, parameter)?;
         let mut context = self.context.borrow_mut();
-        let cloned = if let Some(result) = context.invoke_trait(
-            &value,
-            &rils_syntax::Type::named("core::clone::Clone"),
-            "clone",
-            vec![],
-        )? {
-            result
-        } else {
-            context.clone_referent(&value)?
-        };
+        let cloned = crate::stdlib::clone::context::clone_value(&mut **context, &value)?;
         context.encode_owned(cloned, layout)
     }
 }

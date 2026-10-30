@@ -70,6 +70,8 @@ struct ProgramLowerer {
     declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
     resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
     trait_callables: TraitCallables,
+    shared_projections:
+        HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>,
 }
 
 impl ProgramLowerer {
@@ -290,6 +292,7 @@ impl ProgramLowerer {
             declaration_types,
             resolved_definitions,
             trait_callables,
+            shared_projections: analysis.generic_shared_projections.clone(),
         })
     }
 
@@ -334,6 +337,7 @@ impl ProgramLowerer {
                     .map(|(id, declaration)| (*id, declaration.clone()))
                     .collect(),
             ),
+            shared_projections: Rc::new(self.shared_projections.clone()),
             instances: Rc::new(RefCell::new(HashMap::new())),
             native_instances: Rc::new(RefCell::new(HashMap::new())),
             instance_depth: Rc::new(Cell::new(0)),

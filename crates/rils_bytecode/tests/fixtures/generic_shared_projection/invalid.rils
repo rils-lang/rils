@@ -1,0 +1,8 @@
+fn read<T: Copy>(input: &(T,)) -> T { input.0 }
+{
+    let mut value = 1;
+    let pair = (&mut value,);
+    let alias = read(&pair);
+    *alias = 42;
+    value
+}

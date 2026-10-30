@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Item,
     parse::{Parse, ParseStream},
@@ -54,10 +54,63 @@ struct Bridge {
 #[derive(Default)]
 struct Registry {
     bridges: Vec<Bridge>,
+    context_functions: BTreeSet<String>,
+}
+
+struct ContextEntry {
+    function: syn::Path,
+    handler: syn::Path,
+}
+
+impl Parse for ContextEntry {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let function = input.parse()?;
+        input.parse::<syn::Token![,]>()?;
+        let handler = input.parse()?;
+        if !input.is_empty() {
+            return Err(input.error("unexpected tokens in context entry"));
+        }
+        Ok(Self { function, handler })
+    }
 }
 
 impl Registry {
     fn add_module(&mut self, path: &syn::Path, module: &syn::ItemMod) -> syn::Result<()> {
+        for attribute in module
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("rils_context_entry"))
+        {
+            let ContextEntry { function, handler } = attribute.parse_args()?;
+            let function = function.to_token_stream().to_string().replace(' ', "");
+            if !self.context_functions.insert(function.clone()) {
+                return Err(syn::Error::new_spanned(
+                    attribute,
+                    "duplicate context function entry",
+                ));
+            }
+            let tokens = quote! {
+                pub fn is_context_symbol(symbol: &str) -> bool {
+                    rils_builtins::builtin_function(#function)
+                        .and_then(|declaration| declaration.native_symbol)
+                        .is_some_and(|declared| declared == symbol)
+                }
+                pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
+                    if is_context_symbol(symbol) { Some(#handler(context, arguments)) } else { None }
+                }
+            };
+            self.bridges.push(Bridge {
+                name: format_ident!("__native_bridge_{}", self.bridges.len()),
+                tokens,
+                functions: [
+                    "is_context_symbol".to_owned(),
+                    "call_context_symbol".to_owned(),
+                ]
+                .into_iter()
+                .collect(),
+                free_function: true,
+            });
+        }
         for declaration in decl_rils::export_module::native_declarations(path, module)? {
             let (tokens, free_function) = match declaration {
                 NativeDeclaration::Type { path, module } => {
@@ -312,5 +365,28 @@ mod tests {
         assert!(generated.contains("Probe::apply"));
         assert!(generated.contains("fixture :: dispatch"));
         syn::parse2::<syn::File>(registry.tokens()).unwrap();
+    }
+
+    #[test]
+    fn internal_context_entry_resolves_symbol_from_the_language_declaration() {
+        let module: syn::ItemMod = syn::parse_quote! {
+            #[rils_context_entry(clone, fixture::structural_clone)]
+            mod native {}
+        };
+        let mut registry = Registry::default();
+        registry
+            .add_module(&syn::parse_quote!(core::fixture), &module)
+            .unwrap();
+        assert_eq!(registry.with("call_context_symbol").count(), 1);
+        let generated = registry.tokens().to_string();
+        assert!(generated.contains("builtin_function (\"clone\")"));
+        assert!(generated.contains("fixture :: structural_clone"));
+        assert!(!generated.contains("core::clone::structural_clone"));
+        syn::parse2::<syn::File>(registry.tokens()).unwrap();
+        assert!(
+            registry
+                .add_module(&syn::parse_quote!(core::fixture), &module)
+                .is_err()
+        );
     }
 }

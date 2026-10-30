@@ -1,5 +1,6 @@
 pub mod basic;
 pub mod cell;
+pub mod clone;
 pub mod collections;
 pub mod comparison;
 pub mod float;

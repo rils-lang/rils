@@ -10,6 +10,32 @@ pub(super) struct TraitDeclaration {
 }
 
 impl DeclarationTypeResolver {
+    /// Whether a trait method has an explicit receiver and the trait has no
+    /// type parameters that would need inference from the remaining arguments.
+    pub fn is_nongeneric_trait_receiver(&self, required: &Type, member: &str) -> bool {
+        let Type::Named { name, arguments } = self.resolve(required, &[]) else {
+            return false;
+        };
+        if !arguments.is_empty()
+            || !self
+                .trait_parameters(&name)
+                .is_some_and(|parameters| parameters.is_empty())
+        {
+            return false;
+        }
+        if let Some(declaration) = self.traits.get(&name) {
+            return declaration
+                .methods
+                .iter()
+                .find(|method| method.name == member)
+                .and_then(|method| method.parameters.first())
+                .is_some_and(|parameter| parameter.name == "self");
+        }
+        crate::standard_library::builtin_trait_name(&name)
+            .and_then(|name| rils_builtins::builtin_member(name, member))
+            .is_some_and(|method| method.receiver.is_some())
+    }
+
     pub(crate) fn trait_parameters(&self, name: &str) -> Option<Vec<crate::ast::GenericParameter>> {
         self.traits
             .get(name)

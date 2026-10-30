@@ -10,6 +10,9 @@ mod host_analysis;
 mod host_type_resolution;
 mod numeric_literals;
 mod ownership;
+pub use ownership::{
+    SharedAccess, SharedProjectionConstraint, SharedProjectionStep, check_shared_projection,
+};
 pub mod parser;
 mod project_analysis;
 mod recursive_types;

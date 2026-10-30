@@ -1,9 +1,6 @@
 //! Results follow language parameter indices, never entry field positions.
 use super::call::Call;
-use crate::{
-    Value,
-    value::{OwnedIteratorValue, storage::PreparedOption},
-};
+use crate::{Value, value::storage::PreparedOption};
 use rils_value::DynamicValue;
 #[derive(Clone, Copy)]
 pub(crate) enum ResultShape {
@@ -12,7 +9,6 @@ pub(crate) enum ResultShape {
     Usize,
     Element(usize),
     Optional(usize),
-    Iterator(usize),
 }
 pub(crate) trait StorageOutput {
     fn into_value(self, shape: ResultShape, call: &Call<'_>) -> Result<Value, String>;
@@ -58,18 +54,5 @@ impl StorageOutput for Option<DynamicValue> {
         };
         let layout = call.parameter_layout(parameter)?;
         PreparedOption::from_layout(layout, call.services.0.clone())?.construct_native(self)
-    }
-}
-impl StorageOutput for Vec<DynamicValue> {
-    fn into_value(self, shape: ResultShape, call: &Call<'_>) -> Result<Value, String> {
-        let ResultShape::Iterator(parameter) = shape else {
-            return Err("storage result shape mismatch".into());
-        };
-        let layout = call.parameter_layout(parameter)?;
-        Ok(Value::from_owned_iterator(OwnedIteratorValue::from_native(
-            self,
-            layout,
-            call.services.0.clone(),
-        )?))
     }
 }

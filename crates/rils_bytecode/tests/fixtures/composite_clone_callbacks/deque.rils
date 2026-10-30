@@ -1,0 +1,25 @@
+struct Marker { value: i32 }
+
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 40 } }
+}
+
+fn first<T: Clone>(queue: &VecDeque<T>) -> Option<T> {
+    queue.front_cloned()
+}
+
+fn run() -> i32 {
+    let mut queue: VecDeque<Option<Marker>> = VecDeque::new();
+    assert!(queue.front_cloned().is_none());
+    assert!(queue.back_cloned().is_none());
+    queue.push_back(Some(Marker { value: 2 }));
+    queue.push_back(Some(Marker { value: 3 }));
+    let front = queue.front_cloned().unwrap().unwrap();
+    let back = queue.back_cloned().unwrap().unwrap();
+    let generic = first(&queue).unwrap().unwrap();
+    assert!(front.value == 42 && back.value == 43 && generic.value == 42);
+    let original = queue.pop_front().unwrap().unwrap();
+    assert!(original.value == 2);
+    42
+}
+run()

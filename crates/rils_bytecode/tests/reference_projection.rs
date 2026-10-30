@@ -1,6 +1,32 @@
 use rils_bytecode::{BytecodeModule, compile};
 
 #[test]
+fn explicit_dereference_uses_only_its_outer_permission() {
+    let source = include_str!("fixtures/native_records/one_dereference.rils");
+    let interpreted = rils_runtime::eval_value(source).unwrap();
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(42));
+    }
+
+    let invalid = include_str!("fixtures/native_records/one_dereference_invalid.rils");
+    let error = compile(invalid)
+        .err()
+        .expect("shared extraction must be rejected");
+    assert!(
+        error.message.contains("cannot extract a mutable reference"),
+        "{error:?}"
+    );
+    let error = rils_runtime::eval_value(invalid).expect_err("interpreter must reject extraction");
+    assert!(error.to_string().contains("mutable reference"), "{error:?}");
+}
+
+#[test]
 fn immutable_tuple_preserves_mutable_reference_field() {
     for source in [
         include_str!("fixtures/native_records/tuple_mutable_reference_projection.rils"),

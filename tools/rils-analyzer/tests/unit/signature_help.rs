@@ -24,6 +24,22 @@ fn constructor_signature_help_uses_shared_declarations_for_paths_and_aliases() {
 }
 
 #[test]
+fn structural_clone_signature_comes_from_the_prelude_declaration() {
+    let text = include_str!("../fixtures/structural_clone_signature.rils");
+    let program = rils_frontend::parse(rils_frontend::lex(text).unwrap()).unwrap();
+    let analysis = rils_frontend::analysis::analyze_program(&program);
+    let open = text.find("clone(").unwrap() + "clone".len();
+    let (name, signature) =
+        semantic_signature_at_call(&analysis, rils_frontend::SourceId::UNKNOWN, text, open)
+            .unwrap();
+    assert_eq!(name, "clone");
+    assert_eq!(
+        signature,
+        rils_frontend::standard_library::standard_function_signature("clone").unwrap()
+    );
+}
+
+#[test]
 fn finds_nested_active_call_and_argument() {
     let text = "outer(1, inner(2, 3";
     assert_eq!(

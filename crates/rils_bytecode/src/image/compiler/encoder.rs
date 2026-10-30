@@ -358,9 +358,8 @@ fn encode_function(
                                 .and_then(rils_frontend::standard_library::erased_builtin_member_signature)
                                 .or_else(|| rils_frontend::standard_library::erased_intrinsic_symbol_signature(&symbol))
                                 .or_else(|| {
-                                    rils_builtins::builtin_function(&symbol)
-                                        .filter(|function| function.native_symbol == Some(symbol.as_str()))
-                                        .and_then(|_| rils_frontend::standard_library::erased_standard_function_signature(&symbol))
+                                    rils_builtins::native_function(&symbol)
+                                        .and_then(|function| rils_frontend::standard_library::erased_standard_function_signature(function.path))
                                 })
                                 .ok_or_else(|| {
                                     CompileError::unsupported(

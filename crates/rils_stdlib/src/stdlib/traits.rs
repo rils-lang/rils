@@ -206,6 +206,7 @@ fn derive_key_marker(
 }
 
 #[decl_rils(core::clone)]
+#[rils_context_entry(clone, rils_stdlib::stdlib::clone::context::structural_clone)]
 pub(crate) mod clone_native {
     use rils_syntax::{
         ast::{EnumVariant, Stmt},
@@ -218,6 +219,8 @@ pub(crate) mod clone_native {
     #[rils_trait]
     pub trait Clone: ::core::clone::Clone {
         /// Explicitly duplicates an owned value.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        #[rils_callback_receiver(core::clone::Clone, clone, 0)]
         fn clone(&self) -> Self;
     }
 

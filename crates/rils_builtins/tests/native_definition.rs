@@ -26,6 +26,24 @@ fn every_collected_native_declaration_is_published_once() {
 }
 
 #[test]
+fn structural_clone_has_one_language_declaration_and_a_distinct_native_symbol() {
+    let function = rils_builtins::builtin_function("clone").unwrap();
+    let symbol = function.native_symbol.unwrap();
+    assert_eq!(
+        rils_builtins::native_function(symbol).unwrap().path,
+        "clone"
+    );
+    assert!(rils_builtins::builtin(symbol).is_none());
+    assert_ne!(
+        rils_builtins::builtin_member("Clone", "clone")
+            .unwrap()
+            .native_symbol,
+        Some(symbol)
+    );
+    assert_eq!(function.type_parameters, &["T"]);
+}
+
+#[test]
 fn basic_metadata_types_come_from_rust_definitions() {
     for (name, definition) in [
         ("Box", native("Box")),
