@@ -21,6 +21,8 @@ pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
 mod native;
+mod native_trait;
+pub use native_trait::native_owned_trait_symbol;
 pub(crate) mod native_output;
 pub mod native_value;
 mod range;

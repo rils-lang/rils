@@ -46,23 +46,6 @@ mod host_value {
     }
 }
 
-mod arithmetic {
-    #[allow(dead_code)]
-    pub enum ArithmeticResult<T> {
-        Number(T),
-        Bool(bool),
-    }
-    #[allow(dead_code)]
-    pub trait PrimitiveArithmetic: Sized {
-        fn binary(
-            self,
-            operator: rils_syntax::ast::BinaryOp,
-            right: Self,
-        ) -> Result<ArithmeticResult<Self>, String>;
-        fn negate(self) -> Result<Self, String>;
-    }
-}
-
 mod runtime_builtins {
     pub struct NativeOwnedContext;
     pub type NativeCallError<E> = E;
@@ -273,7 +256,7 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(implementations.len(), 6);
+    assert_eq!(implementations.len(), 8);
     for (_, methods) in implementations
         .iter()
         .filter(|(name, _)| *name == Some("Default"))
@@ -289,4 +272,38 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             .count(),
         2
     );
+}
+
+#[test]
+fn consuming_trait_bridge_uses_the_body_and_returns_explicit_failures() {
+    let symbol = "core::integer::i16::Accumulate::accumulate";
+    assert!(integer_calls::is_owned_symbol(symbol));
+    assert!(!integer_calls::is_constructor_symbol(symbol));
+    for (arguments, expected) in [
+        (vec![Value::I16(20), Value::I16(22)], Ok(Value::I16(42))),
+        (
+            vec![Value::I16(i16::MAX), Value::I16(1)],
+            Err("fixture overflow".into()),
+        ),
+        (
+            vec![Value::U32(20), Value::I16(22)],
+            Err("wrong scalar argument".into()),
+        ),
+    ] {
+        assert_eq!(
+            integer_calls::call_owned_symbol(
+                symbol,
+                arguments,
+                &runtime_builtins::NativeOwnedContext
+            ),
+            Some(expected)
+        );
+    }
+    assert!(
+        integer_calls::call_owned_symbol(symbol, vec![], &runtime_builtins::NativeOwnedContext)
+            .unwrap()
+            .unwrap_err()
+            .contains("expects 2 arguments")
+    );
+    assert!(SOURCE.contains("type Output = Self"));
 }

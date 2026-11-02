@@ -13,6 +13,36 @@ pub(super) struct ConditionalImpl {
     pub requirements: Vec<(String, String)>,
 }
 
+/// Retain concrete associated type bindings from an exported Rust impl.
+pub(super) fn implementation_path(item: &ItemImpl) -> syn::Result<Path> {
+    let (_, path, _) = item.trait_.as_ref().expect("trait impl");
+    let segment = path.segments.last().expect("trait path");
+    let mut path: Path = syn::parse_quote!(#segment);
+    for member in &item.items {
+        if let syn::ImplItem::Type(associated) = member {
+            if !associated.generics.params.is_empty() || associated.generics.where_clause.is_some()
+            {
+                return Err(Error::new_spanned(
+                    associated,
+                    "generic associated types have no native mapping",
+                ));
+            }
+            let name = &associated.ident;
+            let ty = &associated.ty;
+            crate::type_patterns::tokens(ty)?;
+            let segment = path.segments.last_mut().unwrap();
+            if matches!(segment.arguments, syn::PathArguments::None) {
+                segment.arguments = syn::PathArguments::AngleBracketed(syn::parse_quote!(<>));
+            }
+            let syn::PathArguments::AngleBracketed(arguments) = &mut segment.arguments else {
+                return Err(Error::new_spanned(segment, "expected trait type arguments"));
+            };
+            arguments.args.push(syn::parse_quote!(#name = #ty));
+        }
+    }
+    Ok(path)
+}
+
 pub(super) fn tokens(
     type_name: &str,
     traits: &[Path],

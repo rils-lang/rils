@@ -51,16 +51,6 @@ pub(super) fn binary(
             if operator == Equal { equal } else { !equal },
         )));
     }
-    if operator == Add
-        && let (Some(left), Some(right)) = (
-            left.get_cloned::<String>().ok(),
-            right.get_cloned::<String>().ok(),
-        )
-    {
-        return Ok(Value::from(rils_execution::value::native_string(format!(
-            "{left}{right}"
-        ))));
-    }
     crate::numeric::binary(left, operator, right)
         .map_err(|message| BytecodeError::new(message, span))
 }

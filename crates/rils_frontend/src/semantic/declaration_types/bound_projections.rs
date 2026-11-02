@@ -80,7 +80,8 @@ impl DeclarationTypeResolver {
                         .first()
                         .filter(|_| candidates.len() == 1)
                         .cloned()
-                        .or(owner);
+                        .or(owner)
+                        .map(|required| self.trait_instance(&base, &required).unwrap_or(required));
                     let (trait_name, trait_arguments) = match selected {
                         Some(Type::Named { name, arguments }) => (Some(name), arguments),
                         _ => (None, Vec::new()),

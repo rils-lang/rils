@@ -4,6 +4,7 @@ use super::*;
 mod defaults;
 mod helpers;
 mod member;
+mod native_trait;
 pub(super) mod path;
 mod trait_defaults;
 mod user_function;
@@ -40,6 +41,9 @@ impl Interpreter {
         environment: EnvironmentRef,
         expected: Option<&Type>,
     ) -> Result<Value, RuntimeError> {
+        if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
+            return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
+        }
         if let Some(method) = callee.as_callable::<crate::value::BuiltinBoundMethod>()
             && matches!(method.method, BuiltinMethod::Native(symbol) if crate::runtime_builtins::requires_owned_native_call(symbol))
         {

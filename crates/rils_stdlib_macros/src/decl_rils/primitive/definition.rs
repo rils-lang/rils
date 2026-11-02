@@ -1,6 +1,6 @@
 //! Parse and specialize the real Rust numeric implementation templates.
 
-use super::{Definition, Mapping, arithmetic, storage};
+use super::{Definition, Mapping, storage};
 use proc_macro::TokenStream;
 use proc_macro2::{Group, TokenStream as Tokens, TokenTree};
 use quote::{ToTokens, format_ident, quote};
@@ -142,7 +142,9 @@ impl Definition {
                 }
                 // A family has no language type parameters: Rust checks each
                 // specialized impl's concrete bounds before it can be registered.
-                traits.push(syn::parse_str(&parsed.trait_name)?);
+                traits.push(super::super::trait_impls::implementation_path(
+                    implementation,
+                )?);
                 super::trait_calls::validate(implementation)?;
                 exported_impls.push(implementation.clone());
             }
@@ -246,7 +248,17 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
         for mapping in &definition.family {
             let primitive = &mapping.primitive;
             items.push(storage::host_mapping(primitive));
-            items.push(arithmetic::implementation(primitive, definition.float));
+
+            for implementation in &definition.exported_impls {
+                for method in super::trait_calls::fallible_methods(implementation) {
+                    let template: ItemImpl =
+                        syn::parse_quote! { impl<TNum> Number<TNum> { #method } };
+                    match specialize(&template, primitive) {
+                        Ok(item) => items.push(Item::Impl(item)),
+                        Err(error) => return error.into_compile_error().into(),
+                    }
+                }
+            }
             for template in &templates {
                 match specialize(template, primitive) {
                     Ok(item) => items.push(Item::Impl(item)),

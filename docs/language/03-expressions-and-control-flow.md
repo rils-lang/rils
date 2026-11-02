@@ -2,7 +2,19 @@
 
 [← 返回语言手册目录](README.md)
 
-`<`、`<=`、`>`、`>=` 要求操作数实现 `PartialOrd`，分别调用其 `lt`、`le`、`gt`、`ge` 方法并借用操作数，比较后仍可使用非 Copy 值。默认方法基于 `partial_cmp`；返回 `None` 表示不可比较，四种默认运算结果均为 `false`，例如浮点数与 `NaN` 比较。泛型函数应声明 `T: PartialOrd`。`==` 和 `!=` 要求 `PartialEq<Rhs>`，分别调用 `eq` 和 `ne`，默认 `ne` 取反 `eq`。用户结构体和枚举可显式实现或派生 `PartialEq`；组合值比较递归调用元素的实现。`+` 支持用户实现 `Add<Rhs>`，结果类型来自其 `Output`；泛型函数应声明对应约束。原生数值仍使用受检运算路径。
+`<`、`<=`、`>`、`>=` 要求操作数实现 `PartialOrd`，分别调用其 `lt`、`le`、`gt`、`ge` 方法并借用操作数，比较后仍可使用非 Copy 值。默认方法基于 `partial_cmp`；返回 `None` 表示不可比较，四种默认运算结果均为 `false`，例如浮点数与 `NaN` 比较。泛型函数应声明 `T: PartialOrd`。`==` 和 `!=` 要求 `PartialEq<Rhs>`，分别调用 `eq` 和 `ne`，默认 `ne` 取反 `eq`。用户结构体和枚举可显式实现或派生 `PartialEq`；组合值比较递归调用元素的实现。
+
+二元算术遵循 `core::ops` 的声明，结果类型来自实际 impl 的 `Output`，泛型函数需要相应约束：
+
+| 运算符 | Trait | 方法 |
+| --- | --- | --- |
+| `+` | `Add<Rhs = Self>` | `add(self, rhs)` |
+| `-` | `Sub<Rhs = Self>` | `sub(self, rhs)` |
+| `*` | `Mul<Rhs = Self>` | `mul(self, rhs)` |
+| `/` | `Div<Rhs = Self>` | `div(self, rhs)` |
+| `%` | `Rem<Rhs = Self>` | `rem(self, rhs)` |
+
+这五种运算消费两侧操作数，非 Copy 值不能在运算后继续使用。数值的 `a + b`、`a.add(b)` 和 `<i32 as Add>::add(a, b)` 等写法执行相同标准库方法体；混合数值类型需要显式转换。整数溢出、整数和浮点除零（包括余数及负零除数）返回执行错误，浮点 NaN、无穷和有符号零保持 IEEE-754 行为。字符串实现 `Add`，拼接消费两侧字符串。自定义固有方法仍优先于同名 trait 方法，运算符始终选择对应 trait。单目取负仍只支持原有数值类型，尚不提供 `Neg` 重载。
 
 ## 表达式与分号
 

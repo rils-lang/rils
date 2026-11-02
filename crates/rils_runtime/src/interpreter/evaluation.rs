@@ -326,8 +326,7 @@ impl Interpreter {
                 let right = self.evaluate(right, environment.clone())?;
                 if let Some((trait_name, method)) =
                     rils_builtins::binary_operator_contract(*operator)
-                    && !Type::of_value(&left)
-                        .is_some_and(|ty| ty.is_numeric() || ty == Type::String)
+                    && !Type::of_value(&left).is_some_and(|ty| ty.is_numeric())
                     && let Some(rhs) = Type::of_value(&right)
                 {
                     let trait_instance = Type::Named {

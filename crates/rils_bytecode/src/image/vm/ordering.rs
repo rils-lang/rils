@@ -11,15 +11,13 @@ impl VirtualMachine<'_> {
     ) -> Result<Value, BytecodeError> {
         let numeric = Type::of_value(&left).is_some_and(|ty| ty.is_numeric());
         if !numeric
-            && Type::of_value(&left) != Some(Type::String)
             && let Some((trait_name, method)) = rils_builtins::binary_operator_contract(operator)
             && let Some(rhs) = Type::of_value(&right)
         {
             let trait_instance = Type::Named {
                 name: trait_name.into(),
                 arguments: vec![rhs],
-            }
-            .to_string();
+            };
             return self
                 .invoke_owned_trait(left, &trait_instance, method, vec![right], span)?
                 .ok_or_else(|| {

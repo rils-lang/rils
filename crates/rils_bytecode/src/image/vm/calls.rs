@@ -45,7 +45,7 @@ impl VirtualMachine<'_> {
     pub(super) fn invoke_owned_trait(
         &mut self,
         receiver: Value,
-        trait_name: &str,
+        trait_type: &Type,
         method: &str,
         mut arguments: Vec<Value>,
         span: Span,
@@ -53,6 +53,15 @@ impl VirtualMachine<'_> {
         let Some(ty) = rils_execution::runtime_type::receiver_type(&receiver) else {
             return Ok(None);
         };
+        if let Some(symbol) =
+            crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
+        {
+            arguments.insert(0, receiver);
+            return self
+                .call_native_owned_symbol(symbol, arguments, None, span)
+                .map(Some);
+        }
+        let trait_name = trait_type.to_string();
         let target = match &ty {
             Type::Named { name, .. } => name.clone(),
             ty => ty.to_string(),
@@ -63,7 +72,7 @@ impl VirtualMachine<'_> {
             .iter()
             .find(|implementation| {
                 (implementation.target == ty.to_string() || implementation.target == target)
-                    && crate::runtime_builtins::same_trait(&implementation.trait_name, trait_name)
+                    && crate::runtime_builtins::same_trait(&implementation.trait_name, &trait_name)
             });
         let function = match implementation {
             Some(implementation) => {

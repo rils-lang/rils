@@ -2,7 +2,23 @@
 
 [← 返回语言手册目录](README.md)
 
-标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd`、`Ord` 和 `Ordering`，算术契约包括 `Add<Rhs = Self>`。`Eq` 要求 `PartialEq`。`Add` 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和加法需要声明相应约束。原生运算桥接仍在迁移中。
+标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd`、`Ord` 和 `Ordering`；算术契约包括 `Add/Sub/Mul/Div/Rem<Rhs = Self>`。`Eq` 要求 `PartialEq`。算术 trait 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和算术需要声明相应约束。全部整数与浮点的算术 trait、字符串的 `Add` 支持方法调用和 UFCS，执行与运算符相同的标准库实现。
+
+```rils
+fn subtract<T: Sub<U>, U>(left: T, right: U) -> T::Output {
+    left - right
+}
+
+struct Wrapper<T> { value: T }
+impl<T: Mul> Mul for Wrapper<T> {
+    type Output = T::Output;
+    fn mul(self, rhs: Self) -> T::Output { self.value * rhs.value }
+}
+
+let difference = subtract(20i32, 3i32);
+let product = Wrapper { value: 6i32 } * Wrapper { value: 7i32 };
+assert!(difference == 17 && product == 42);
+```
 
 ## Impl
 

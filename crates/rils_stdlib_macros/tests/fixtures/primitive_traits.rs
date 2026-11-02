@@ -3,6 +3,11 @@ pub trait Factory {
     fn repack(other: Self) -> Self;
 }
 
+pub trait Accumulate {
+    type Output;
+    fn accumulate(self, rhs: Self) -> Self;
+}
+
 #[macro_use]
 pub mod integer {
     use rils_stdlib_macros::decl_rils;
@@ -27,6 +32,17 @@ pub mod integer {
 
             fn repack(other: Self) -> Self {
                 Self(other.0 + 2)
+            }
+        }
+
+        #[rils_impl]
+        impl<TNum> rils_stdlib::fixture::Accumulate for Number<TNum> {
+            type Output = Self;
+            fn accumulate(self, rhs: Self) -> Self {
+                match self.0.checked_add(rhs.0) {
+                    Some(value) => Self(value),
+                    None => panic!("fixture overflow"),
+                }
             }
         }
 

@@ -67,11 +67,19 @@ trait's own method and concrete `Iterator` impls, so an inherent method named `n
 its generated bridge.
 Range retains its existing adapter; its dynamic stepping backend remains deferred.
 Numeric families retain their existing intrinsic methods and constants, while marked
-Rust trait templates now export static Self factories through the existing typed
-constructor entry point. Each concrete primitive has its own member symbol and exact
-expected-type witness. The bridge calls the Rust method and uses NativeOutput; it does
-not select behavior by the method name or add a separate runtime registration protocol.
-Arguments may be Self or Copy scalars (integers, floats, bool and char).
+Rust trait templates export static Self factories through the existing typed
+constructor entry point and consuming methods through owned argument frames. Each
+concrete primitive has its own member symbol; factories require an exact expected-type
+witness. Arguments may be Self or Copy scalars (integers, floats, bool and char), and
+associated types may resolve to Self. The bridge calls the Rust method and uses
+NativeOutput. Explicit `panic!` branches reuse the fallible body transformation and
+become bridge errors; checked arithmetic and zero checks live in the stdlib bodies.
+The primitive fast path calls the same fallible methods. The generator does not select
+arithmetic behavior by method name or provide a separate implementation of the operator.
+
+String trait impls retain associated type bindings and support `self`, `mut self` and
+`&self`. Consuming methods move string payloads through the owned call frame; the
+stdlib `Add` body provides concatenation for operators, method calls and UFCS.
 
 Enum declarations export marked zero-argument trait factories returning Self through the
 same typed constructor interface and the existing Option/Result conversion bridge.

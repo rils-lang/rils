@@ -297,21 +297,19 @@ impl<'a> Inferencer<'a> {
     }
 
     fn impl_parameter_type(&self, parameter: &Parameter, target: &Type) -> Type {
-        if parameter.name != "self" {
-            let ty = self.optional_syntax_type(parameter.type_annotation.as_ref());
-            let bindings = self
-                .scopes
-                .iter()
-                .flat_map(|scope| scope.iter())
-                .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
-                .map(|(name, binding)| (name.clone(), binding.ty.clone()))
-                .collect();
-            return ty.substitute(&bindings);
-        }
-        let Some(ty) = parameter.type_annotation.as_ref() else {
-            return target.clone();
+        let ty = match parameter.type_annotation.as_ref() {
+            Some(ty) => resolve_impl_self(&self.syntax_type(ty), target),
+            None if parameter.name == "self" => target.clone(),
+            None => Type::Unknown,
         };
-        resolve_impl_self(&self.syntax_type(ty), target)
+        let bindings = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
+            .map(|(name, binding)| (name.clone(), binding.ty.clone()))
+            .collect();
+        ty.substitute(&bindings)
     }
 
     fn run(mut self, program: &Program) -> InferenceResult {

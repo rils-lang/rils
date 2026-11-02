@@ -15,6 +15,9 @@ use std::{
     path::Path,
 };
 
+#[path = "arithmetic_traits.rs"]
+mod arithmetic_traits;
+
 #[test]
 fn positions_use_utf16_characters() {
     let source = "let 名字 = \"😀\";\n名字";

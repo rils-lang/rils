@@ -7,13 +7,85 @@ pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {
-    #[rils_impl(Clone, Copy, PartialEq, PartialOrd, Add<Output = Self>)]
+    #[rils_impl(Clone, Copy, PartialEq, PartialOrd)]
     primitive_float_family!(f32, f64);
 
-    impl<TNum: ::core::ops::Add<Output = TNum>> ::core::ops::Add for Number<TNum> {
+    #[rils_impl]
+    impl<TNum> ::core::ops::Add for Number<TNum> {
         type Output = Self;
+        /// Adds two floating-point values.
         fn add(self, rhs: Self) -> Self {
             Self(self.0 + rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Sub for Number<TNum> {
+        type Output = Self;
+        /// Subtracts two floating-point values.
+        fn sub(self, rhs: Self) -> Self {
+            Self(self.0 - rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Mul for Number<TNum> {
+        type Output = Self;
+        /// Multiplies two floating-point values.
+        fn mul(self, rhs: Self) -> Self {
+            Self(self.0 * rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Div for Number<TNum> {
+        type Output = Self;
+        /// Divides two floating-point values, rejecting zero divisors.
+        fn div(self, rhs: Self) -> Self {
+            if rhs.0 == 0.0 {
+                panic!("division by zero");
+            }
+            Self(self.0 / rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Rem for Number<TNum> {
+        type Output = Self;
+        /// Returns the floating-point remainder, rejecting zero divisors.
+        fn rem(self, rhs: Self) -> Self {
+            if rhs.0 == 0.0 {
+                panic!("division by zero");
+            }
+            Self(self.0 % rhs.0)
+        }
+    }
+
+    impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
+        fn binary(
+            self,
+            operator: rils_syntax::ast::BinaryOp,
+            right: Self,
+        ) -> std::result::Result<rils_stdlib::arithmetic::ArithmeticResult<Self>, std::string::String>
+        {
+            use rils_stdlib::arithmetic::ArithmeticResult;
+            use rils_syntax::ast::BinaryOp::*;
+            Ok(match operator {
+                Add => ArithmeticResult::Number(<Self as ::core::ops::Add>::add(self, right)),
+                Subtract => ArithmeticResult::Number(<Self as ::core::ops::Sub>::sub(self, right)),
+                Multiply => ArithmeticResult::Number(<Self as ::core::ops::Mul>::mul(self, right)),
+                Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
+                Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                Greater => ArithmeticResult::Bool(self.0 > right.0),
+                GreaterEqual => ArithmeticResult::Bool(self.0 >= right.0),
+                Less => ArithmeticResult::Bool(self.0 < right.0),
+                LessEqual => ArithmeticResult::Bool(self.0 <= right.0),
+                Equal => ArithmeticResult::Bool(self.0 == right.0),
+                NotEqual => ArithmeticResult::Bool(self.0 != right.0),
+            })
+        }
+        fn negate(self) -> std::result::Result<Self, std::string::String> {
+            Ok(Self(-self.0))
         }
     }
 

@@ -158,7 +158,7 @@ Option/Result 的普通消费式方法和回调方法由过程宏按签名生成
 Struct 和 enum 支持 `#[derive(Clone)]`、`#[derive(Copy)]`、`#[derive(Eq, Hash)]`；struct 也支持 `#[derive(Default)]`。`Clone` 逐字段调用对应 trait 实现，用户类型必须显式实现 `Copy`，并同时实现父 trait `Clone`；所有字段（enum 的所有变体）均须为 Copy，仅含 Copy 字段不会自动获得 Copy。
 `Eq` / `Hash` 派生支持泛型类型并要求字段实现对应 trait；字段可包含类型别名、原生 `Option` / `Result` 和已实现相应 trait 的用户类型。组合值可用 `value.hash(&mut state)` 调用标准库 trait 方法；哈希集合通过 `Hash::hash` 和 `PartialEq` 调用用户实现；当前使用线性扫描，哈希索引仍待实现。
 整数实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`、`PartialOrd` 和 `Ord`；`f32`、`f64` 实现 `Clone`、`Copy`、`Default` 和 `PartialOrd`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`、`PartialOrd` 和 `Ord`。
-标准库声明 `Ordering`、`PartialEq`、`PartialOrd`、`Ord` 和 `Add`。用户类型可实现 `Add<Rhs>` 并声明 `Output`；`==` 和 `!=` 要求 `PartialEq<Rhs>` 并借用操作数。结构体和枚举可派生 `PartialEq`，组合值比较递归调用元素的相等实现；`Eq` 要求 `PartialEq`。`<`、`<=`、`>`、`>=` 使用 `PartialOrd`，不可比较的值（如 NaN）使这四种比较均为 false。有序容器按声明检查 `Ord` 并执行用户自定义比较。
+标准库声明 `Ordering`、`PartialEq`、`PartialOrd`、`Ord` 和 `Add/Sub/Mul/Div/Rem`。`+ - * / %` 分别使用对应的算术 trait，用户类型可指定 `Rhs` 和关联结果 `Output`；数值的运算符、方法调用与 UFCS 共享标准库实现，字符串拼接使用消费式 `Add`。`==` 和 `!=` 要求 `PartialEq<Rhs>` 并借用操作数。结构体和枚举可派生 `PartialEq`，组合值比较递归调用元素的相等实现；`Eq` 要求 `PartialEq`。`<`、`<=`、`>`、`>=` 使用 `PartialOrd`，不可比较的值（如 NaN）使这四种比较均为 false。有序容器按声明检查 `Ord` 并执行用户自定义比较。
 泛型 trait 可声明类型参数；解释器可按函数签名和捕获行为检查标准库的 `FnOnce<Args, Output>`、`FnMut<Args, Output>`、`Fn<Args, Output>` bound。字节码编译器当前会明确拒绝这组三种 bound，直到共享前端完成相同的检查。Option/Result 的 `map`、`and_then`、`or_else` 等导出方法，以及 `core::ops::apply_twice`、`combine`、`chain` 等导出自由函数，已可在解释器和字节码中调用 Rils 函数或闭包；`Option::filter` 还可把共享引用交给谓词。回调错误保留源码位置。
 
 实现 `Iterator` 的 Rils 类型只需声明 `Item` 并实现 `next`，可使用或重写标准库 trait 中定义的默认方法；解释器和字节码均从这些方法体执行，元素类型从关联类型 `Item` 解析。它还会自动实现 `IntoIterator`，`into_iter()` 返回自身，可直接用于 `for`。

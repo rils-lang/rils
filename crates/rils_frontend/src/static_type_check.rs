@@ -1041,6 +1041,5 @@ fn binary_compatible(operator: BinaryOp, left: &Type, right: &Type) -> bool {
     ) {
         return merge_types(left, right).is_some();
     }
-    (left == right && left.is_numeric())
-        || (operator == BinaryOp::Add && left == &Type::String && right == &Type::String)
+    left == right && left.is_numeric()
 }

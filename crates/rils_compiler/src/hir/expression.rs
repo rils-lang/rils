@@ -454,8 +454,14 @@ impl<'a> FunctionLowerer<'a> {
                     if let Type::Named { name, .. } = &resolved_trait
                         && let Some(trait_name) =
                             rils_frontend::standard_library::builtin_trait_name(name)
-                        && let Some(declaration) = rils_builtins::builtin_member(trait_name, member)
-                        && declaration.native_bridge
+                        && let Some(declaration) =
+                            rils_frontend::standard_library::builtin_trait_member_for_type(
+                                &target, trait_name, member,
+                            )
+                            .or_else(|| {
+                                rils_builtins::builtin_member(trait_name, member)
+                                    .filter(|member| member.native_bridge)
+                            })
                         && (rils_frontend::standard_library::builtin_owner_name(&target).is_some()
                             || !matches!(&target, Type::Named { .. }))
                         && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))

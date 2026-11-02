@@ -10,6 +10,14 @@ impl Interpreter {
         span: Span,
         environment: EnvironmentRef,
     ) -> Result<Option<Value>, RuntimeError> {
+        if let Some(symbol) = Type::of_value(&receiver).and_then(|ty| {
+            crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
+        }) {
+            arguments.insert(0, receiver);
+            return self
+                .call_native_owned_symbol(symbol, arguments, None, span, environment)
+                .map(Some);
+        }
         let definition = rils_execution::value::native_instance::value_definition(&receiver)
             .map_err(|message| RuntimeError::new(message, span))?;
         let methods = match &definition {

@@ -28,7 +28,9 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 `rils_stdlib::stdlib_definitions!` 导出共享声明集合；`native_metadata_registry` 与 `native_call_registry` 分别消费它，生成内建元数据与执行入口，不在消费 crate 中另列标准库类型和方法。`rils_builtins::native_definitions::DECLARATIONS` 是聚合声明入口；数值家族的展开来自原有家族声明。`BUILTINS` 使用统一静态表保存声明身份。
 
-结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器也支持已标记 trait impl，数值族返回 Self 的静态 trait 方法已接通同一 constructor 协议（参数可为 Self 或 Copy 标量）；enum 的无参 Self trait 工厂也复用此入口，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
+结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器支持已标记 trait impl 的关联类型、共享及拥有型 receiver；数值族返回 Self 的静态方法接入 constructor，消费式方法接入拥有型调用（参数可为 Self 或 Copy 标量）。enum 的无参 Self trait 工厂也复用 constructor，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
+
+`Add/Sub/Mul/Div/Rem` 的受检整数运算、浮点运算及字符串 `Add` 均由标准库方法体定义。声明宏只生成签名适配、类型族分派和显式失败分支的可失败调用，不再内置算术算法；数值指令快速路径和显式 trait 调用执行同一方法体，字符串拼接不再由解释器和 VM 各自实现。单目取负的现有算法也位于标准库，但 `Neg` 的语言重载尚未接入。
 
 `rils_native` 提供注册协议，`rils_stdlib::native::registry()` 汇集定义旁的注册。数值、字符串及 Option/Result/Vec 的格式化策略已由这条路径提供；独立 Native 负载与 Dynamic 借用视图共享策略和 `FormatSpec`。显式自定义 Native 操作保留其注册身份，不能仅因底层 Rust 类型相同而被标准库策略覆盖。
 

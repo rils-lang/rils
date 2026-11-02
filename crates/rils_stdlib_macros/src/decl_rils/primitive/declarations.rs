@@ -60,6 +60,10 @@ impl Definition {
                     .ident;
                 source.push_str(&format!("impl {trait_name} for {} {{\n", mapping.primitive));
                 for member in &implementation.items {
+                    if let syn::ImplItem::Type(item) = member {
+                        source.push_str(&format!("    {}\n", item.to_token_stream()));
+                        continue;
+                    }
                     let syn::ImplItem::Fn(method) = member else {
                         unreachable!()
                     };

@@ -1,4 +1,4 @@
-//! Trait factories use their concrete Rust implementation and shared native output.
+//! Signature-driven numeric trait factories and consuming methods.
 
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
@@ -6,15 +6,33 @@ use syn::{Error, FnArg, ImplItem, ImplItemFn, ItemImpl, ItemMod, Path, ReturnTyp
 
 use super::{Definition, Mapping};
 
+fn methods(implementation: &ItemImpl) -> impl Iterator<Item = &ImplItemFn> {
+    implementation.items.iter().filter_map(|item| match item {
+        ImplItem::Fn(method) => Some(method),
+        _ => None,
+    })
+}
+
 pub(super) fn validate(implementation: &ItemImpl) -> syn::Result<()> {
     for member in &implementation.items {
-        let ImplItem::Fn(method) = member else {
+        if let ImplItem::Type(item) = member {
+            if item.generics.params.is_empty()
+                && matches!(&item.ty, Type::Path(path) if path.path.is_ident("Self"))
+            {
+                continue;
+            }
             return Err(Error::new_spanned(
-                member,
-                "numeric trait bridges currently support method items only",
+                item,
+                "numeric associated types must resolve to Self",
             ));
+        }
+        let ImplItem::Fn(method) = member else {
+            return Err(Error::new_spanned(member, "unsupported numeric trait item"));
         };
-        if method.sig.receiver().is_some()
+        if method
+            .sig
+            .receiver()
+            .is_some_and(|receiver| receiver.reference.is_some())
             || !method.sig.generics.params.is_empty()
             || method.sig.generics.where_clause.is_some()
             || method.sig.asyncness.is_some()
@@ -25,12 +43,12 @@ pub(super) fn validate(implementation: &ItemImpl) -> syn::Result<()> {
         {
             return Err(Error::new_spanned(
                 method,
-                "numeric trait bridge requires a non-generic associated function returning Self",
+                "numeric trait bridge requires a non-generic factory or owned receiver returning Self",
             ));
         }
         for input in &method.sig.inputs {
             let FnArg::Typed(parameter) = input else {
-                unreachable!()
+                continue;
             };
             if !matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self") || path.path.get_ident().is_some_and(|name| matches!(rils_syntax::Type::from_primitive_name(&name.to_string()), Some(rils_syntax::Type::Integer(_) | rils_syntax::Type::Float(_) | rils_syntax::Type::Bool | rils_syntax::Type::Char))))
             {
@@ -44,6 +62,36 @@ pub(super) fn validate(implementation: &ItemImpl) -> syn::Result<()> {
     Ok(())
 }
 
+fn trait_name(implementation: &ItemImpl) -> &syn::Ident {
+    &implementation
+        .trait_
+        .as_ref()
+        .expect("trait impl")
+        .1
+        .segments
+        .last()
+        .unwrap()
+        .ident
+}
+
+fn fallible_method(implementation: &ItemImpl, method: &ImplItemFn) -> Option<ImplItemFn> {
+    let mut shadow = super::super::sum::fallible::method(method)?;
+    let owner = trait_name(implementation);
+    let name = &method.sig.ident;
+    shadow.sig.ident = format_ident!("__rils_try_{owner}_{name}");
+    shadow.vis = syn::parse_quote!(pub);
+    shadow
+        .attrs
+        .push(syn::parse_quote!(#[allow(non_snake_case)]));
+    Some(shadow)
+}
+
+pub(super) fn fallible_methods(implementation: &ItemImpl) -> Vec<ImplItemFn> {
+    methods(implementation)
+        .filter_map(|method| fallible_method(implementation, method))
+        .collect()
+}
+
 fn symbol(
     definition: &Definition,
     mapping: &Mapping,
@@ -55,36 +103,19 @@ fn symbol(
     } else {
         "core::integer"
     };
-    let primitive = &mapping.primitive;
-    let trait_name = &implementation
-        .trait_
-        .as_ref()
-        .expect("validated trait impl")
-        .1
-        .segments
-        .last()
-        .expect("trait name")
-        .ident;
-    format!("{family}::{primitive}::{trait_name}::{}", method.sig.ident)
+    format!(
+        "{family}::{}::{}::{}",
+        mapping.primitive,
+        trait_name(implementation),
+        method.sig.ident
+    )
 }
 
 pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result<Vec<Tokens>> {
     let mut members = Vec::new();
     for implementation in &definition.exported_impls {
-        let trait_name = implementation
-            .trait_
-            .as_ref()
-            .expect("trait impl")
-            .1
-            .segments
-            .last()
-            .expect("trait name")
-            .ident
-            .to_string();
-        for member in &implementation.items {
-            let ImplItem::Fn(method) = member else {
-                unreachable!()
-            };
+        let trait_name = trait_name(implementation).to_string();
+        for method in methods(implementation) {
             let name = method.sig.ident.to_string();
             let symbol = symbol(definition, mapping, implementation, method);
             let documentation = super::super::documentation(&method.attrs);
@@ -92,28 +123,30 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                 .sig
                 .inputs
                 .iter()
-                .map(|input| {
-                    let FnArg::Typed(parameter) = input else {
-                        unreachable!()
-                    };
-                    crate::type_patterns::tokens(&parameter.ty)
+                .filter_map(|input| match input {
+                    FnArg::Typed(parameter) => Some(crate::type_patterns::tokens(&parameter.ty)),
+                    _ => None,
                 })
                 .collect::<syn::Result<Vec<_>>>()?;
+            let (kind, receiver) = if method.sig.receiver().is_some() {
+                (
+                    quote!(crate::BuiltinMemberKind::Method),
+                    quote!(Some(crate::ReceiverMode::Owned)),
+                )
+            } else {
+                (
+                    quote!(crate::BuiltinMemberKind::AssociatedFunction),
+                    quote!(None),
+                )
+            };
             members.push(quote! {
                 crate::BuiltinMember {
-                    name: #name,
-                    trait_name: Some(#trait_name),
-                    kind: crate::BuiltinMemberKind::AssociatedFunction,
+                    name: #name, trait_name: Some(#trait_name), kind: #kind,
                     signature: Some(crate::BuiltinSignature {
                         parameters: &[#(#parameters),*], result: crate::TypePattern::SelfType, variadic: false,
                     }),
-                    value_type: None,
-                    receiver: None,
-                    native_symbol: Some(#symbol),
-                    native_bridge: true,
-                    required: true,
-                    type_parameters: &[],
-                    documentation: #documentation,
+                    value_type: None, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,
+                    required: true, type_parameters: &[], documentation: #documentation,
                 }
             });
         }
@@ -123,8 +156,10 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
 
 pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option<Tokens>> {
     let definition = Definition::parse(path, module)?;
-    let mut symbols = Vec::new();
-    let mut calls = Vec::new();
+    let mut constructors = Vec::new();
+    let mut constructor_calls = Vec::new();
+    let mut owned = Vec::new();
+    let mut owned_calls = Vec::new();
     let family = if definition.float {
         format_ident!("float")
     } else {
@@ -140,55 +175,70 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
         };
         let owner = quote!(rils_stdlib::stdlib::#family::Number<#primitive>);
         for implementation in &definition.exported_impls {
-            let trait_path = &implementation.trait_.as_ref().expect("trait impl").1;
-            for member in &implementation.items {
-                let ImplItem::Fn(method) = member else {
-                    unreachable!()
-                };
+            let trait_path = &implementation.trait_.as_ref().unwrap().1;
+            for method in methods(implementation) {
                 let name = &method.sig.ident;
                 let symbol = symbol(&definition, mapping, implementation, method);
                 let arity = method.sig.inputs.len();
                 let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
-                    let FnArg::Typed(parameter) = input else { unreachable!() };
-                    if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
+                    if matches!(input, FnArg::Receiver(_)) || matches!(input, FnArg::Typed(parameter) if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
                         quote!(<#owner as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
                     } else {
+                        let FnArg::Typed(parameter) = input else { unreachable!() };
                         let ty = &parameter.ty;
                         quote!(arguments[#index].get_cloned::<#ty>()?)
                     }
                 });
-                calls.push(quote! {
-                    #symbol => Some((|| {
-                        if arguments.len() != #arity {
-                            return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
-                        }
+                let call = if let Some(shadow) = fallible_method(implementation, method) {
+                    let name = shadow.sig.ident;
+                    quote!(<#owner>::#name(#(#inputs),*)?)
+                } else {
+                    quote!(<#owner as #trait_path>::#name(#(#inputs),*))
+                };
+                let witness = if method.sig.receiver().is_none() {
+                    quote! {
                         let actual = #expected_type;
                         if expected != Some(&actual) {
                             return Err(format!("{} expects result type {}, found {:?}", #symbol, actual, expected));
                         }
-                        let result = <#owner as #trait_path>::#name(#(#inputs),*);
+                    }
+                } else {
+                    quote!()
+                };
+                let arm = quote! {
+                    #symbol => Some((|| {
+                        if arguments.len() != #arity {
+                            return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
+                        }
+                        #witness
+                        let result = #call;
                         crate::runtime_builtins::native_output::NativeOutput::into_value(result)
                     })()),
-                });
-                symbols.push(symbol);
+                };
+                if method.sig.receiver().is_some() {
+                    owned.push(symbol);
+                    owned_calls.push(arm);
+                } else {
+                    constructors.push(symbol);
+                    constructor_calls.push(arm);
+                }
             }
         }
     }
-    if symbols.is_empty() {
+    if constructors.is_empty() && owned.is_empty() {
         return Ok(None);
     }
-    Ok(Some(quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool {
-            matches!(symbol, #(#symbols)|*)
+    let constructors = (!constructors.is_empty()).then(|| quote! {
+        pub fn is_constructor_symbol(symbol: &str) -> bool { false #(|| symbol == #constructors)* }
+        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>) -> Option<Result<crate::Value, String>> {
+            match symbol { #(#constructor_calls)* _ => None }
         }
-
-        pub fn call_constructor_symbol(
-            symbol: &str,
-            arguments: Vec<crate::Value>,
-            _context: &crate::runtime_builtins::NativeOwnedContext,
-            expected: Option<&crate::Type>,
-        ) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
+    });
+    let owned = (!owned.is_empty()).then(|| quote! {
+        pub fn is_owned_symbol(symbol: &str) -> bool { false #(|| symbol == #owned)* }
+        pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
+            match symbol { #(#owned_calls)* _ => None }
         }
-    }))
+    });
+    Ok(Some(quote! { #constructors #owned }))
 }

@@ -1,0 +1,7 @@
+struct Wrapper<T> { value: T }
+impl<T: __TRAIT__> __TRAIT__ for Wrapper<T> {
+    type Output = T::Output;
+    fn __METHOD__(self, rhs: Self) -> T::Output { self.value __OP__ rhs.value }
+}
+let result = Wrapper { value: 20i32 } __OP__ Wrapper { value: 3i32 };
+result == __EXPECTED__
