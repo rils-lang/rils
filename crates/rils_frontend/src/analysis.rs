@@ -1,3 +1,4 @@
+mod associated;
 mod collector;
 mod default_scope;
 mod derive_fields;
@@ -102,6 +103,7 @@ impl AnalysisDiagnostic {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentAnalysis {
     lexical_scopes: Vec<scope::LexicalScope>,
+    associated_owners: HashMap<Span, Type>,
     native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     /// Generic bodies must be valid for their declared bounds, independently of
@@ -138,6 +140,7 @@ impl DocumentAnalysis {
     }
 
     pub(crate) fn extend(&mut self, other: Self) {
+        self.associated_owners.extend(other.associated_owners);
         self.native_trait_members.extend(other.native_trait_members);
         self.lexical_scopes.extend(other.lexical_scopes);
         self.diagnostics.extend(other.diagnostics);

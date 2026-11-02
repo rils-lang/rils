@@ -35,10 +35,10 @@ use crate::{
     source::Span,
     types::{FunctionSignature, Type, merge_types},
     value::{
-        BoundMethod, BuiltinBoundMethod, BuiltinFunction, BuiltinMethod, EnumType, HostBoundMethod,
-        HostFunction, HostFunctionHandler, HostType, ModuleValue, NativeFunction,
-        NativeFunctionBody, ReferenceValue, StructType, TraitMethodSelector, TraitType,
-        TypeAliasType, UserFunction, Value, VariantConstructor, enum_variant_name, native_range,
+        BoundMethod, BuiltinBoundMethod, BuiltinMethod, EnumType, HostBoundMethod, HostFunction,
+        HostFunctionHandler, HostType, ModuleValue, NativeFunction, NativeFunctionBody,
+        ReferenceValue, StructType, TraitMethodSelector, TraitType, TypeAliasType, UserFunction,
+        Value, VariantConstructor, enum_variant_name, native_range,
     },
 };
 

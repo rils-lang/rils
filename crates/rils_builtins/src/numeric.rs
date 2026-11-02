@@ -84,45 +84,6 @@ pub struct IntrinsicDeclaration {
     pub documentation: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum IntegerConstantId {
-    Min,
-    Max,
-    Bits,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct IntegerConstantDeclaration {
-    pub id: IntegerConstantId,
-    pub name: &'static str,
-    pub value_type: TypePattern,
-    pub documentation: &'static str,
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum FloatConstantId {
-    Min,
-    Max,
-    Epsilon,
-    MinPositive,
-    Nan,
-    Infinity,
-    NegInfinity,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct FloatConstantDeclaration {
-    pub id: FloatConstantId,
-    pub name: &'static str,
-    pub documentation: &'static str,
-}
-
-pub fn integer_constant(name: &str) -> Option<&'static IntegerConstantDeclaration> {
-    crate::INTEGER_CONSTANTS
-        .iter()
-        .find(|item| item.name == name)
-}
-
 pub fn integer_method(name: &str) -> Option<&'static IntrinsicDeclaration> {
     crate::INTEGER_INTRINSICS
         .iter()
@@ -139,10 +100,6 @@ pub fn float_method(name: &str) -> Option<&'static IntrinsicDeclaration> {
     crate::FLOAT_INTRINSICS
         .iter()
         .find(|item| item.name == name)
-}
-
-pub fn float_constant(name: &str) -> Option<&'static FloatConstantDeclaration> {
-    crate::FLOAT_CONSTANTS.iter().find(|item| item.name == name)
 }
 
 pub fn intrinsic(symbol: &str) -> Option<&'static IntrinsicDeclaration> {

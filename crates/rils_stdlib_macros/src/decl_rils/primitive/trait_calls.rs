@@ -112,7 +112,7 @@ fn symbol(
 }
 
 pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result<Vec<Tokens>> {
-    let mut members = Vec::new();
+    let mut members = super::associated::members(definition, mapping)?;
     for implementation in &definition.exported_impls {
         let trait_name = trait_name(implementation).to_string();
         for method in methods(implementation) {
@@ -166,6 +166,9 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
         format_ident!("integer")
     };
     for mapping in &definition.family {
+        let (symbols, calls) = super::associated::registry(&definition, mapping);
+        owned.extend(symbols);
+        owned_calls.extend(calls);
         let primitive = &mapping.primitive;
         let variant = mapping.variant();
         let expected_type = if definition.float {

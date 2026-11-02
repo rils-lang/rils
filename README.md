@@ -46,6 +46,8 @@ Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 `Def
 
 全部 12 种整数和 `f32`、`f64` 的 Default 也执行标准库类型族的真实 Rust trait 方法。`i16::default()`、`<f32 as Default>::default()` 及类型、trait 别名保留具体数值类型，整数返回零、浮点返回正零；tuple、数组和派生字段使用同一声明调用，仍保持 Copy。
 
+数值类型别名也可访问关联常量，例如 `type Number = i8; let maximum = Number::MAX;`。多层别名、导入与重导出保留实际类型，`BITS` 仍为 `u32`；常量、关联函数与 trait 方法共用标准库成员声明，Analyzer 提供对应补全和类型信息。
+
 `Option::<T>::default()`、带类型上下文的 `Option::default()` 及 UFCS、别名调用同样执行标准库的 Rust Default，返回保留 T 类型的 None，不要求 T 实现 Default。嵌套数组、tuple 和派生字段共用此入口。
 
 `bool::default()`、`char::default()` 和 `<() as Default>::default()` 也由标准库声明提供，分别返回 false、空字符和 unit；支持 UFCS、类型及 trait 别名，保留现有原生存储。

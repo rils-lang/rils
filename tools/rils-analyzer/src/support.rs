@@ -20,37 +20,21 @@ pub(super) fn integer_intrinsic_completion(item: &rils_builtins::IntrinsicDeclar
     })
 }
 
-pub(super) fn integer_constant_completion(
-    item: &rils_builtins::IntegerConstantDeclaration,
-) -> Value {
-    json!({
-        "label": item.name,
-        "kind": 21,
-        "detail": format!("const {}: {:?}", item.name, item.value_type),
-        "documentation": { "kind": "markdown", "value": item.documentation },
-        "sortText": format!("0_{}", item.name)
-    })
-}
-
-pub(super) fn float_constant_completion(item: &rils_builtins::FloatConstantDeclaration) -> Value {
-    json!({
-        "label": item.name,
-        "kind": 21,
-        "detail": format!("const {}: Self", item.name),
-        "documentation": { "kind": "markdown", "value": item.documentation },
-        "sortText": format!("0_{}", item.name)
-    })
-}
-
 pub(super) fn builtin_member_completion(ty: &Type, member: &rils_builtins::BuiltinMember) -> Value {
-    let detail = rils_frontend::standard_library::builtin_member_type(ty, member.name)
-        .map(|member_type| function_declaration(member.name, &member_type))
-        .unwrap_or_else(|| format!("fn {}(...) ", member.name));
+    let constant = member.kind == rils_builtins::BuiltinMemberKind::Constant;
+    let detail = if constant {
+        rils_frontend::standard_library::builtin_associated_member_type(ty, member.name)
+            .map(|value_type| format!("const {}: {value_type}", member.name))
+    } else {
+        rils_frontend::standard_library::builtin_member_type(ty, member.name)
+            .map(|member_type| function_declaration(member.name, &member_type))
+    }
+    .unwrap_or_else(|| member.name.to_owned());
     json!({
-        "label": detail,
+        "label": if constant { member.name } else { &detail },
         "filterText": member.name,
         "insertText": member.name,
-        "kind": 2,
+        "kind": if constant { 21 } else { 2 },
         "detail": detail,
         "documentation": { "kind": "markdown", "value": member.documentation },
         "sortText": format!("0_{}", member.name)

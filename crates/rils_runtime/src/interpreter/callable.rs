@@ -26,7 +26,6 @@ pub(super) fn callable_kind(value: &Value) -> Option<CallableKind> {
     }
     if value.as_callable::<NativeFunction>().is_some()
         || value.as_callable::<HostFunction>().is_some()
-        || value.as_callable::<BuiltinFunction>().is_some()
         || value.as_callable::<VariantConstructor>().is_some()
     {
         return Some(CallableKind::Shared);

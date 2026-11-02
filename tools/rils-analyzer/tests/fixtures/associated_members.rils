@@ -1,0 +1,17 @@
+mod model {
+    pub type Number = i16;
+    pub type Real = f32;
+}
+mod facade { pub use model::Number as Count; }
+use facade::Count as Number;
+type Real = model::Real;
+let limit = Number::MAX;
+let bits = facade::Count::BITS;
+let epsilon = Real::EPSILON;
+let value = Number::default();
+let sum = Number::add(1i16, 2i16);
+mod shadow {
+    struct Vec {}
+    impl Vec { fn marker() -> i32 { 1 } }
+    let value = Vec::marker();
+}

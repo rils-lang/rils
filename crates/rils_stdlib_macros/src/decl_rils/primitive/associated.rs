@@ -1,0 +1,110 @@
+//! Associated values and functions use the ordinary declaration/native registry.
+
+use proc_macro2::TokenStream as Tokens;
+use quote::{ToTokens, format_ident, quote};
+use syn::{FnArg, ImplItemFn, ReturnType, Type};
+
+use super::{Definition, Mapping};
+
+fn methods(definition: &Definition) -> impl Iterator<Item = &ImplItemFn> {
+    definition
+        .methods
+        .iter()
+        .filter(|method| method.sig.receiver().is_none())
+}
+
+fn symbol(definition: &Definition, mapping: &Mapping, method: &ImplItemFn) -> String {
+    format!(
+        "{}::{}::{}",
+        definition
+            .path
+            .to_token_stream()
+            .to_string()
+            .replace(' ', ""),
+        mapping.primitive,
+        method.sig.ident
+    )
+}
+
+fn concrete_pattern(ty: &Type, mapping: &Mapping) -> syn::Result<Tokens> {
+    if matches!(ty, Type::Path(path) if path.path.is_ident("Integer")) {
+        return Ok(quote!(TypePattern::AnyInteger));
+    }
+    let ty = syn::parse2(super::definition::replace_ident(
+        ty.to_token_stream(),
+        &format_ident!("Self"),
+        &mapping.primitive,
+    ))?;
+    crate::type_patterns::tokens(&ty)
+}
+
+pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result<Vec<Tokens>> {
+    methods(definition).map(|method| {
+        let name = method.sig.ident.to_string();
+        let symbol = symbol(definition, mapping, method);
+        let documentation = super::super::documentation(&method.attrs);
+        let ReturnType::Type(_, result) = &method.sig.output else {
+            return Err(syn::Error::new_spanned(method, "associated member requires a return type"));
+        };
+        let result = concrete_pattern(result, mapping)?;
+        let parameters = method.sig.inputs.iter().map(|input| {
+            let FnArg::Typed(parameter) = input else { unreachable!() };
+            concrete_pattern(&parameter.ty, mapping)
+        }).collect::<syn::Result<Vec<_>>>()?;
+        let constant = method.attrs.iter().any(|attr| attr.path().is_ident("constant"));
+        if constant && !parameters.is_empty() {
+            return Err(syn::Error::new_spanned(method, "constant cannot have parameters"));
+        }
+        let (kind, value_type) = if constant {
+            (quote!(crate::BuiltinMemberKind::Constant), quote!(Some(#result)))
+        } else {
+            (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None))
+        };
+        Ok(quote! {
+            crate::BuiltinMember {
+                name: #name, trait_name: None, kind: #kind,
+                signature: Some(crate::BuiltinSignature { parameters: &[#(#parameters),*], result: #result, variadic: false }),
+                value_type: #value_type, receiver: None, native_symbol: Some(#symbol), native_bridge: true,
+                required: true, type_parameters: &[], documentation: #documentation,
+            }
+        })
+    }).collect()
+}
+
+pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<String>, Vec<Tokens>) {
+    let family = if definition.float {
+        format_ident!("float")
+    } else {
+        format_ident!("integer")
+    };
+    let primitive = &mapping.primitive;
+    let owner = quote!(rils_stdlib::stdlib::#family::Number<#primitive>);
+    let mut symbols = Vec::new();
+    let mut calls = Vec::new();
+    for method in methods(definition) {
+        let name = &method.sig.ident;
+        let symbol = symbol(definition, mapping, method);
+        let arity = method.sig.inputs.len();
+        let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
+            let FnArg::Typed(parameter) = input else { unreachable!() };
+            if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
+                quote!(<#owner as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
+            } else if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Integer")) {
+                quote!(<rils_stdlib::stdlib::integer::Integer as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
+            } else {
+                let ty = &parameter.ty;
+                quote!(arguments[#index].get_cloned::<#ty>()?)
+            }
+        });
+        calls.push(quote! {
+            #symbol => Some((|| {
+                if arguments.len() != #arity {
+                    return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
+                }
+                crate::runtime_builtins::native_output::NativeOutput::into_value(<#owner>::#name(#(#inputs),*))
+            })()),
+        });
+        symbols.push(symbol);
+    }
+    (symbols, calls)
+}

@@ -247,14 +247,6 @@ pub enum BuiltinMethod {
     IteratorIdentity,
 }
 
-#[derive(Clone, Copy)]
-pub enum BuiltinFunction {
-    IntegerIntrinsic {
-        symbol: &'static str,
-        target: crate::IntegerType,
-    },
-}
-
 #[derive(Clone)]
 pub struct BuiltinBoundMethod {
     pub receiver: Rc<Value>,

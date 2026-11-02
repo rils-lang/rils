@@ -153,12 +153,8 @@ rils_builtins_macros::builtin_stdlib! {
     pub const BUILTIN_MODULES, BUILTIN_SOURCES;
 }
 
-pub use crate::native_definitions::float::{
-    CONSTANTS as FLOAT_CONSTANTS, INTRINSICS as FLOAT_INTRINSICS,
-};
-pub use crate::native_definitions::integer::{
-    CONSTANTS as INTEGER_CONSTANTS, INTRINSICS as INTEGER_INTRINSICS,
-};
+pub use crate::native_definitions::float::INTRINSICS as FLOAT_INTRINSICS;
+pub use crate::native_definitions::integer::INTRINSICS as INTEGER_INTRINSICS;
 
 pub fn builtin(path: &str) -> Option<&'static BuiltinDeclaration> {
     BUILTINS.iter().find(|item| item.path == path)

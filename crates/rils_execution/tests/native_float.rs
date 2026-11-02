@@ -1,8 +1,4 @@
-use rils_builtins::FloatConstantId;
-use rils_execution::{
-    FloatType, Value,
-    numeric::{execute_intrinsic, float_constant},
-};
+use rils_execution::{FloatType, Value, numeric::execute_intrinsic};
 
 #[test]
 fn float_family_uses_rust_methods_for_both_widths() {
@@ -22,7 +18,7 @@ fn float_family_uses_rust_methods_for_both_widths() {
             execute_intrinsic("core::float::abs", None, &[value]),
             Ok(expected)
         );
-        let nan = float_constant(target, FloatConstantId::Nan);
+        let nan = declared_constant(target.name(), "NAN");
         assert!(matches!(&nan, Value::Native(_)));
         assert!(
             nan.get_cloned::<f32>().ok().is_some_and(f32::is_nan)
@@ -58,8 +54,13 @@ fn every_float_method_and_constant_has_a_native_binding() {
         }
     }
     for target in [FloatType::F32, FloatType::F64] {
-        for constant in rils_builtins::FLOAT_CONSTANTS {
-            let value = float_constant(target, constant.id);
+        for constant in rils_builtins::builtin(target.name())
+            .unwrap()
+            .members
+            .iter()
+            .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Constant)
+        {
+            let value = declared_constant(target.name(), constant.name);
             assert!(matches!(&value, Value::Native(_)));
             assert!(match target {
                 FloatType::F32 => value.get_cloned::<f32>().ok().is_some(),
@@ -111,4 +112,15 @@ fn native_float_values_preserve_bits_and_support_intrinsics() {
         ),
         Ok(Value::from(rils_execution::value::native_f64(3.5)))
     );
+}
+
+fn declared_constant(owner: &str, name: &str) -> Value {
+    let member = rils_builtins::builtin_member(owner, name).unwrap();
+    rils_execution::runtime_builtins::call_native_owned_symbol(
+        member.native_symbol.unwrap(),
+        Vec::new(),
+        &Default::default(),
+    )
+    .unwrap()
+    .unwrap()
 }

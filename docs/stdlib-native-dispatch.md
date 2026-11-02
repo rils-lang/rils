@@ -20,6 +20,17 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 ## 声明与注册的唯一来源
 
+数值关联常量、关联函数和具体 trait 方法统一进入 `BuiltinDeclaration.members`。
+类型别名与导入先解析为规范类型，再查找成员；`Constant` 的 `value_type` 描述语言中的值，
+生成的零参数 native 符号复用现有调用注册执行标准库方法体。编译器不再另存 MIN/MAX 等值表，
+也不依赖整数/浮点常量 ID。解释器、HIR 和 Analyzer 共用成员及类型解析，用户同名声明保留自身身份。
+
+Rust 调用方原先使用 `numeric::integer_constant/float_constant` 的位置，改为查询
+`rils_builtins::builtin_member(owner, name)`，检查 `kind == BuiltinMemberKind::Constant`，
+然后用 `native_symbol` 调用 `runtime_builtins::call_native_owned_symbol(symbol, Vec::new(), &Default::default())`。
+`IntegerConstantId`、`FloatConstantId` 与专用常量目录已删除；整数关联函数的 callable 使用 `NativeFunction`，
+不再使用 `BuiltinFunction::IntegerIntrinsic`。
+
 标准库 API 和 Rust 方法体位于 `rils_stdlib/src/stdlib` 的 `#[decl_rils(...)]` 模块。类型、trait、自由函数、固有方法和 trait impl 使用各自的显式导出标记；未导出的 Rust 辅助代码不进入语言目录。同一份定义产生：
 
 - Rils 声明源码与 `rils_builtins` 目录，供名称解析、类型检查、Analyzer 和运行时查询。

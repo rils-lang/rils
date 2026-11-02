@@ -5,6 +5,7 @@ use proc_macro2::TokenStream as Tokens;
 use syn::{Ident, ImplItemFn, Item, ItemImpl, ItemMod, Path};
 
 mod arithmetic;
+mod associated;
 mod conversion;
 mod declarations;
 mod definition;

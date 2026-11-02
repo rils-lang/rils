@@ -1,3 +1,5 @@
+mod associated;
+pub use associated::builtin_associated_member_type;
 mod declarations;
 mod requirements;
 pub use requirements::builtin_method_requirements;
@@ -138,6 +140,9 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
             None
         };
     };
+    if member.kind == rils_builtins::BuiltinMemberKind::Constant {
+        return None;
+    }
     let signature = member.signature?;
     for parameter in member.type_parameters {
         generics.insert(parameter, Type::Variable((*parameter).into()));
@@ -604,6 +609,11 @@ pub fn resolve_member_pattern(
         {
             generics[path].clone()
         }
+        TypePattern::Named { path, arguments }
+            if arguments.is_empty() && Type::from_primitive_name(path).is_some() =>
+        {
+            Type::from_primitive_name(path).expect("declared primitive")
+        }
         TypePattern::Named { path, arguments } => Type::Named {
             name: path.into(),
             arguments: arguments
@@ -630,6 +640,11 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
         TypePattern::U32 => Type::Integer(crate::types::IntegerType::U32),
         TypePattern::U8 => Type::Integer(crate::types::IntegerType::U8),
         TypePattern::Usize => Type::USIZE,
+        TypePattern::Named { path, arguments }
+            if arguments.is_empty() && Type::from_primitive_name(path).is_some() =>
+        {
+            Type::from_primitive_name(path).expect("declared primitive")
+        }
         TypePattern::Named { path, arguments } => Type::Named {
             name: path.into(),
             arguments: arguments

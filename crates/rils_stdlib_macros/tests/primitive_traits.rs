@@ -109,6 +109,14 @@ fn concrete_trait_calls_run_the_real_rust_body_and_preserve_trait_identity() {
     assert_eq!(stdlib::integer::Number::<i16>::default().0, 7);
     assert_eq!(stdlib::float::Number::<f32>::default().0, 2.5);
     assert_eq!(stdlib::integer::Number::<i16>::make(10).0, 110);
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::i16::make",
+            vec![Value::U16(10)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        Some(Ok(Value::I16(110))),
+    );
     for (symbol, arguments, ty, expected) in [
         (
             "core::integer::i16::Default::default",

@@ -1,7 +1,4 @@
-use rils_execution::{
-    Type, Value,
-    numeric::{execute_integer_intrinsic, integer_constant},
-};
+use rils_execution::{Type, Value, numeric::execute_integer_intrinsic};
 
 #[test]
 fn native_i32_wrapping_add_and_existing_other_integer_dispatch() {
@@ -127,10 +124,7 @@ fn native_i32_methods_cover_boundary_shapes() {
         )
     );
     assert_eq!(
-        integer_constant(
-            rils_execution::IntegerType::I32,
-            rils_builtins::IntegerConstantId::Bits
-        ),
+        declared_constant("i32", "BITS"),
         Value::from(rils_execution::value::native_u32(32))
     );
     assert!(
@@ -224,7 +218,7 @@ fn generated_integer_family_runs_for_every_width() {
     }
     for target in rils_execution::IntegerType::ALL {
         assert_eq!(
-            integer_constant(target, rils_builtins::IntegerConstantId::Bits),
+            declared_constant(target.name(), "BITS"),
             Value::from(rils_execution::value::native_u32(target.bits()))
         );
         let result = execute_integer_intrinsic(
@@ -262,4 +256,15 @@ fn generated_integer_family_runs_for_every_width() {
         ),
         Ok(Value::from(rils_execution::value::native_u8(3)))
     );
+}
+
+fn declared_constant(owner: &str, name: &str) -> Value {
+    let member = rils_builtins::builtin_member(owner, name).unwrap();
+    rils_execution::runtime_builtins::call_native_owned_symbol(
+        member.native_symbol.unwrap(),
+        Vec::new(),
+        &Default::default(),
+    )
+    .unwrap()
+    .unwrap()
 }

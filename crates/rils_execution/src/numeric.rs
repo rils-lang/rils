@@ -12,16 +12,6 @@ pub use native::integer::{
     u64_payload, u128_payload, usize_payload,
 };
 
-pub fn integer_constant(target: IntegerType, constant: rils_builtins::IntegerConstantId) -> Value {
-    native::integer::constant(target, constant)
-        .expect("all integer constants have a native definition")
-        .expect("native integer constant has no failure path")
-}
-
-pub fn float_constant(target: crate::FloatType, constant: rils_builtins::FloatConstantId) -> Value {
-    float_methods::constant(target, constant)
-}
-
 pub fn cast_integer(value: Value, target: IntegerType) -> Result<Value, String> {
     let Some(Type::Integer(source_type)) = Type::of_value(&value) else {
         return Err(format!(

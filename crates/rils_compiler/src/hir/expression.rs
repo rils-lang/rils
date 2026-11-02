@@ -109,21 +109,14 @@ impl<'a> FunctionLowerer<'a> {
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
                 let segments = self.resolve_self_path(segments);
-                if let [type_name, member] = segments.as_slice()
-                    && let Some(target) = crate::types::IntegerType::from_name(type_name)
-                    && let Some(constant) = rils_builtins::integer_constant(member)
+                if let Some(member) = self.native_associated_member(&segments, expression)
+                    && member.kind == rils_builtins::BuiltinMemberKind::Constant
+                    && let Some(symbol) = member.native_symbol
                 {
-                    return Ok(HirExpression::Literal {
-                        value: integer_constant_literal(target, constant.id),
-                        span: *span,
-                    });
-                }
-                if let [type_name, member] = segments.as_slice()
-                    && let Some(target) = crate::types::FloatType::from_name(type_name)
-                    && let Some(constant) = rils_builtins::float_constant(member)
-                {
-                    return Ok(HirExpression::Literal {
-                        value: float_constant_literal(target, constant.id),
+                    return Ok(HirExpression::CallNative {
+                        symbol: symbol.into(),
+                        return_type: None,
+                        arguments: Vec::new(),
                         span: *span,
                     });
                 }

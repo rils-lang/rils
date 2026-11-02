@@ -558,7 +558,9 @@ fn resolve_callee(
                         .then(|| rils_builtins::builtin_member("Clone", "clone"))
                         .flatten()
                 });
-            if let Some(member) = member {
+            if let Some(member) =
+                member.filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Method)
+            {
                 if let Some(symbol) = member.native_symbol {
                     return Some(ResolvedCall::Native {
                         symbol,
@@ -603,17 +605,25 @@ fn resolve_callee(
                 .resolved_expression_path(callee)
                 .unwrap_or(segments);
             let path = segments.join("::");
-            if let [type_name, member] = segments
-                && crate::IntegerType::from_name(type_name).is_some()
-                && let Some(intrinsic) = rils_builtins::integer_associated_function(member)
+            if let Some((member, owner)) =
+                segments.split_last().filter(|(_, owner)| !owner.is_empty())
             {
-                return Some(ResolvedCall::NumericIntrinsic {
-                    symbol: intrinsic.symbol,
-                    receiver: None,
-                });
-            }
-            if let Some(import) = builtin_associated_import(&path) {
-                return Some(import);
+                let arguments = match callee {
+                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    _ => Vec::new(),
+                };
+                let owner = callables.declarations.associated_owner(
+                    &Type::Named {
+                        name: owner.join("::"),
+                        arguments,
+                    },
+                    namespace,
+                );
+                if !matches!(&owner, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
+                    && let Some(import) = builtin_associated_import(&owner, member)
+                {
+                    return Some(import);
+                }
             }
             standard_import(&path).or_else(|| {
                 host_functions
@@ -633,10 +643,20 @@ fn resolve_callee(
     }
 }
 
-fn builtin_associated_import(path: &str) -> Option<ResolvedCall> {
-    let (owner_path, member_name) = path.rsplit_once("::")?;
-    let owner = crate::standard_library::builtin_type_name(owner_path).unwrap_or(owner_path);
-    let member = rils_builtins::builtin_member(owner, member_name)?;
+fn builtin_associated_import(owner: &Type, member_name: &str) -> Option<ResolvedCall> {
+    let member =
+        crate::standard_library::builtin_member_for_type(owner, member_name).or_else(|| {
+            let Type::Named { name, .. } = owner else {
+                return None;
+            };
+            rils_builtins::builtin_member(
+                crate::standard_library::builtin_trait_name(name)?,
+                member_name,
+            )
+        })?;
+    if member.kind == rils_builtins::BuiltinMemberKind::Constant {
+        return None;
+    }
     Some(ResolvedCall::Native {
         symbol: member.native_symbol?,
         // A type-qualified method receives its receiver as an explicit argument.

@@ -197,28 +197,6 @@ impl Interpreter {
         match callee {
             callable_value
                 if callable_value
-                    .as_callable::<crate::value::BuiltinFunction>()
-                    .is_some() =>
-            {
-                let function = callable_value
-                    .into_callable::<crate::value::BuiltinFunction>()
-                    .expect("checked call target");
-                match *function {
-                    BuiltinFunction::IntegerIntrinsic { symbol, target } => {
-                        check_arity("integer intrinsic", 1, 1, arguments.len(), span)?;
-                        let (intrinsic, _) = rils_builtins::intrinsic_by_symbol(symbol)
-                            .expect("integer intrinsic symbol remains registered");
-                        crate::numeric::execute_integer_intrinsic(
-                            intrinsic.symbol,
-                            Some(target),
-                            arguments,
-                        )
-                        .map_err(|message| RuntimeError::new(message, span))
-                    }
-                }
-            }
-            callable_value
-                if callable_value
                     .as_callable::<crate::value::NativeFunction>()
                     .is_some() =>
             {

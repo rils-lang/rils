@@ -81,68 +81,6 @@ pub(super) fn lower_expression_literal(
     }
 }
 
-pub(super) fn integer_constant_literal(
-    target: crate::types::IntegerType,
-    constant: rils_builtins::IntegerConstantId,
-) -> HirLiteral {
-    use crate::types::IntegerType::*;
-    use rils_builtins::IntegerConstantId::*;
-    if constant == Bits {
-        return HirLiteral::U32(target.bits());
-    }
-    match (target, constant) {
-        (I8, Min) => HirLiteral::I8(i8::MIN),
-        (I8, Max) => HirLiteral::I8(i8::MAX),
-        (I16, Min) => HirLiteral::I16(i16::MIN),
-        (I16, Max) => HirLiteral::I16(i16::MAX),
-        (I32, Min) => HirLiteral::I32(i32::MIN),
-        (I32, Max) => HirLiteral::I32(i32::MAX),
-        (I64, Min) => HirLiteral::I64(i64::MIN),
-        (I64, Max) => HirLiteral::I64(i64::MAX),
-        (I128, Min) => HirLiteral::I128(i128::MIN),
-        (I128, Max) => HirLiteral::I128(i128::MAX),
-        (Isize, Min) => HirLiteral::Isize(isize::MIN),
-        (Isize, Max) => HirLiteral::Isize(isize::MAX),
-        (U8, Min) => HirLiteral::U8(u8::MIN),
-        (U8, Max) => HirLiteral::U8(u8::MAX),
-        (U16, Min) => HirLiteral::U16(u16::MIN),
-        (U16, Max) => HirLiteral::U16(u16::MAX),
-        (U32, Min) => HirLiteral::U32(u32::MIN),
-        (U32, Max) => HirLiteral::U32(u32::MAX),
-        (U64, Min) => HirLiteral::U64(u64::MIN),
-        (U64, Max) => HirLiteral::U64(u64::MAX),
-        (U128, Min) => HirLiteral::U128(u128::MIN),
-        (U128, Max) => HirLiteral::U128(u128::MAX),
-        (Usize, Min) => HirLiteral::Usize(usize::MIN),
-        (Usize, Max) => HirLiteral::Usize(usize::MAX),
-        (_, Bits) => unreachable!(),
-    }
-}
-
-pub(super) fn float_constant_literal(
-    target: crate::types::FloatType,
-    constant: rils_builtins::FloatConstantId,
-) -> HirLiteral {
-    use crate::types::FloatType::*;
-    use rils_builtins::FloatConstantId::*;
-    match (target, constant) {
-        (F32, Min) => HirLiteral::F32(f32::MIN),
-        (F32, Max) => HirLiteral::F32(f32::MAX),
-        (F32, Epsilon) => HirLiteral::F32(f32::EPSILON),
-        (F32, MinPositive) => HirLiteral::F32(f32::MIN_POSITIVE),
-        (F32, Nan) => HirLiteral::F32(f32::NAN),
-        (F32, Infinity) => HirLiteral::F32(f32::INFINITY),
-        (F32, NegInfinity) => HirLiteral::F32(f32::NEG_INFINITY),
-        (F64, Min) => HirLiteral::F64(f64::MIN),
-        (F64, Max) => HirLiteral::F64(f64::MAX),
-        (F64, Epsilon) => HirLiteral::F64(f64::EPSILON),
-        (F64, MinPositive) => HirLiteral::F64(f64::MIN_POSITIVE),
-        (F64, Nan) => HirLiteral::F64(f64::NAN),
-        (F64, Infinity) => HirLiteral::F64(f64::INFINITY),
-        (F64, NegInfinity) => HirLiteral::F64(f64::NEG_INFINITY),
-    }
-}
-
 pub(super) fn statement_span(statement: &Stmt) -> Span {
     match statement {
         Stmt::Module { span, .. }

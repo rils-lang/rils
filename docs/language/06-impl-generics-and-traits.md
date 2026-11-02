@@ -200,6 +200,22 @@ let answer = Scores::get_cloned(&scores, &key).unwrap();
 也可写 `Scores::<string>::get_cloned(...)`。调用仍须满足目标方法的 trait 约束；例如
 泛型函数执行插入时需要 `K: Eq + Hash`。这一推断不放宽类型标注中的泛型参数数量检查。
 
+数值别名的关联常量与实际类型一致，导入别名和跨模块重导出也适用：
+
+```rust
+type Number = i8;
+type Count = Number;
+let maximum: Number = Count::MAX;
+let bits: u32 = Count::BITS;
+let convert: fn(i32) -> Result<Number, string> = Count::try_from;
+let sum = Count::add(2i8, 3i8);
+assert!(maximum == 127i8 && bits == 8u32 && convert(4).unwrap() == 4i8 && sum == 5i8);
+```
+
+浮点别名同样支持 `MIN/MAX/EPSILON/MIN_POSITIVE/NAN/INFINITY/NEG_INFINITY`。常量是值，
+不带调用括号；`Number::MAX()` 会报错。用户类型不会因名称相同而获得标准库成员。
+这里使用的是标准库声明的常量，用户 `impl` 和 trait 内的关联常量声明仍未开放。
+
 ## Trait
 
 Trait 声明一组必须实现的方法签名：

@@ -319,14 +319,6 @@ fn integer_family_matches_the_existing_integer_api() {
         assert_eq!(method.signature.result, published.signature.result);
         assert_eq!(method.documentation, published.documentation);
     }
-    let constants = native_definitions::integer::CONSTANTS;
-    assert_eq!(constants.len(), rils_builtins::INTEGER_CONSTANTS.len());
-    for constant in constants {
-        let published = rils_builtins::integer_constant(constant.name).unwrap();
-        assert_eq!(constant.id, published.id);
-        assert_eq!(constant.value_type, published.value_type);
-        assert_eq!(constant.documentation, published.documentation);
-    }
     let source = rils_stdlib::integer_definition!(decl_rils_source);
     assert!(source.contains("impl i32"));
     assert!(!source.contains("struct Number"));
@@ -377,11 +369,6 @@ fn float_family_and_string_match_the_public_catalog() {
         assert_eq!(method.signature.parameters, published.signature.parameters);
         assert_eq!(method.signature.result, published.signature.result);
     }
-    assert_eq!(
-        native_definitions::float::CONSTANTS.len(),
-        rils_builtins::FLOAT_CONSTANTS.len()
-    );
-
     let string = builtin("string").expect("string is in the public catalog");
     let native = native("string");
     assert_eq!(string.kind, BuiltinKind::Primitive);

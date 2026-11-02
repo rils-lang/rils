@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 修复数值类型别名的关联成员解析：多层别名、导入与重导出可访问 `MIN/MAX/BITS/EPSILON` 等常量，并调用关联函数和 trait 方法；解释器、VM 与加载后的字节码行为一致。Analyzer 使用规范类型提供常量补全、类型信息和关联函数签名。常量不能加 `()` 调用。
+- **Rust API 迁移：** 删除数值专用的 `IntegerConstantId`、`FloatConstantId`、常量目录与 `numeric::integer_constant/float_constant`；通过 `rils_builtins::builtin_member(owner, name)` 查询 `Constant` 成员及其类型，使用成员的 `native_symbol` 和通用原生调用入口取值。旧 `BuiltinFunction::IntegerIntrinsic` 改用 `NativeFunction`。新编译的数值常量使用已有原生导入指令，磁盘格式号不变，执行时需要包含对应生成注册的运行时。
 - `+ - * / %` 统一使用标准库 `Add/Sub/Mul/Div/Rem<Rhs = Self>` 契约，可自定义右操作数和关联结果 `Output`。原生数值的方法、UFCS 与运算符共享受检方法体；字符串拼接通过消费式 `Add` 实现。整数溢出、除零及浮点特殊值行为保持不变，字节码格式号不变。**迁移：** 泛型减法、乘法、除法和余数函数应声明对应 trait 约束；显式 `string.add` 会消费两侧字符串。
 - 修复泛型 impl 中非 receiver 参数的 `Self` 字段推断，以及关联类型值在替换泛型参数前丢失 trait 约束的问题；例如 `impl<T: Mul> Mul for Wrapper<T>` 可以用 `rhs: Self` 和 `type Output = T::Output`。
 
