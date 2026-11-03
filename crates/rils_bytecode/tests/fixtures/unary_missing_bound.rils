@@ -1,0 +1,2 @@
+fn invert<T>(value: T) { __OP__value; }
+true

@@ -1,0 +1,16 @@
+mod custom {
+    pub trait Not {
+        fn not(self) -> i32;
+    }
+}
+struct Item { value: i32 }
+impl custom::Not for Item {
+    fn not(self) -> i32 { 99 }
+}
+impl core::ops::Not for Item {
+    type Output = i32;
+    fn not(self) -> i32 { !self.value }
+}
+let inverted = !Item { value: 0 };
+let other = <Item as custom::Not>::not(Item { value: 0 });
+inverted == -1 && other == 99

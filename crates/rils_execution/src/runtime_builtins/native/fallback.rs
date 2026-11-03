@@ -37,5 +37,5 @@ pub(super) fn iterator_next_symbol(
             arguments.len()
         )));
     }
-    Some(super::super::range::next(arguments))
+    Some(super::super::indexed_iter::next(arguments))
 }

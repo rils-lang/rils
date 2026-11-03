@@ -59,15 +59,123 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 mod native {
     use super::{Integer, IntegerMagnitude, Option, Result};
 
-    #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash, Add<Output = Self>)]
+    #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     primitive_integer_family!(
         i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize,
     );
 
-    impl<TNum: ::core::ops::Add<Output = TNum>> ::core::ops::Add for Number<TNum> {
+    #[rils_impl]
+    impl<TNum> ::core::ops::Add for Number<TNum> {
         type Output = Self;
+        /// Adds two integers, reporting overflow.
         fn add(self, rhs: Self) -> Self {
-            Self(self.0 + rhs.0)
+            match self.0.checked_add(rhs.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Sub for Number<TNum> {
+        type Output = Self;
+        /// Subtracts two integers, reporting overflow.
+        fn sub(self, rhs: Self) -> Self {
+            match self.0.checked_sub(rhs.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Mul for Number<TNum> {
+        type Output = Self;
+        /// Multiplies two integers, reporting overflow.
+        fn mul(self, rhs: Self) -> Self {
+            match self.0.checked_mul(rhs.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Div for Number<TNum> {
+        type Output = Self;
+        /// Divides two integers, reporting zero divisors and overflow.
+        fn div(self, rhs: Self) -> Self {
+            if rhs.0 == 0 {
+                panic!("division by zero");
+            }
+            match self.0.checked_div(rhs.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Rem for Number<TNum> {
+        type Output = Self;
+        /// Returns the remainder, reporting zero divisors and overflow.
+        fn rem(self, rhs: Self) -> Self {
+            if rhs.0 == 0 {
+                panic!("division by zero");
+            }
+            match self.0.checked_rem(rhs.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    #[rils_instances(i8, i16, i32, i64, i128, isize)]
+    impl<TNum> ::core::ops::Neg for Number<TNum> {
+        type Output = Self;
+        /// Negates a signed integer, reporting overflow.
+        fn neg(self) -> Self {
+            match self.0.checked_neg() {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Not for Number<TNum> {
+        type Output = Self;
+        /// Inverts every bit of this integer.
+        fn not(self) -> Self {
+            Self(!self.0)
+        }
+    }
+
+    impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
+        fn binary(
+            self,
+            operator: rils_syntax::ast::BinaryOp,
+            right: Self,
+        ) -> std::result::Result<rils_stdlib::arithmetic::ArithmeticResult<Self>, std::string::String>
+        {
+            use rils_stdlib::arithmetic::ArithmeticResult;
+            use rils_syntax::ast::BinaryOp::*;
+            Ok(match operator {
+                Add => ArithmeticResult::Number(self.__rils_try_Add_add(right)?),
+                Subtract => ArithmeticResult::Number(self.__rils_try_Sub_sub(right)?),
+                Multiply => ArithmeticResult::Number(self.__rils_try_Mul_mul(right)?),
+                Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
+                Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
+                GreaterEqual => {
+                    ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))
+                }
+                Less => ArithmeticResult::Bool(::core::cmp::PartialOrd::lt(&self.0, &right.0)),
+                LessEqual => ArithmeticResult::Bool(::core::cmp::PartialOrd::le(&self.0, &right.0)),
+                Equal => ArithmeticResult::Bool(::core::cmp::PartialEq::eq(&self.0, &right.0)),
+                NotEqual => ArithmeticResult::Bool(::core::cmp::PartialEq::ne(&self.0, &right.0)),
+            })
         }
     }
 

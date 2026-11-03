@@ -1,5 +1,5 @@
 use super::*;
-use rils_frontend::format::{FormatKind, FormatSpec};
+use rils_frontend::format::FormatSpec;
 
 impl Interpreter {
     pub(super) fn format_arguments(
@@ -26,27 +26,11 @@ impl Interpreter {
         spec: &FormatSpec,
         span: Span,
     ) -> Result<String, RuntimeError> {
-        if matches!(value, Value::HostObject(_))
-            && let Some(formatter) = &self.host_value_formatter
-        {
-            let kind = match spec.kind {
-                FormatKind::Display => Some(crate::HostFormatKind::Display),
-                FormatKind::Debug => Some(crate::HostFormatKind::Debug),
-                _ => None,
-            };
-            if let Some(kind) = kind
-                && let Some(rendered) = formatter(
-                    value,
-                    crate::HostFormatSpec {
-                        kind,
-                        alternate: spec.alternate,
-                        precision: spec.precision,
-                    },
-                )
+        if let Some(formatter) = &self.host_value_formatter
+            && let Some(rendered) = crate::formatting::format_host(value, spec, formatter.as_ref())
                 .map_err(|message| RuntimeError::new(message, span))?
-            {
-                return Ok(crate::formatting::finish_rendered(rendered, spec));
-            }
+        {
+            return Ok(rendered);
         }
         let rendered = crate::formatting::format_script(
             value,

@@ -98,28 +98,7 @@ impl Inferencer<'_> {
         }
         let owner = self.declaration_types.resolve_canonical(&owner);
         let name = segments.last()?;
-        let Type::Function {
-            parameters: Some(mut parameters),
-            return_type,
-        } = crate::standard_library::builtin_member_type(&owner, name)?
-        else {
-            return None;
-        };
-        if let Some(receiver) = crate::standard_library::builtin_receiver_mode(&owner, name) {
-            parameters.insert(
-                0,
-                match receiver {
-                    rils_builtins::ReceiverMode::Owned => owner.clone(),
-                    rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable => {
-                        Type::Reference {
-                            mutable: receiver == rils_builtins::ReceiverMode::Mutable,
-                            inner: Box::new(owner.clone()),
-                        }
-                    }
-                },
-            );
-        }
-        Some(Type::function(parameters, *return_type))
+        crate::standard_library::builtin_associated_member_type(&owner, name)
     }
 
     fn builtin_receiver_call_type(&self, callee: &Expr, arguments: &[Type]) -> Option<Type> {
@@ -157,6 +136,7 @@ impl Inferencer<'_> {
         let id = self.expression_ids.id(expression);
         let ty = self.expression_inner(expression, id, returns);
         let ty = self.declaration_types.resolve_canonical(&ty);
+        self.remember_bound_receiver(id, &ty);
         self.result.expression_types_by_id.insert(id, ty.clone());
         ty
     }
@@ -261,28 +241,6 @@ impl Inferencer<'_> {
                                     })
                                 })
                             })
-                    })
-                    .or_else(|| {
-                        let [type_name, member] = segments else {
-                            return None;
-                        };
-                        if let Some(integer) = crate::types::IntegerType::from_name(type_name) {
-                            if let Some(constant) = rils_builtins::integer_constant(member) {
-                                return Some(match constant.value_type {
-                                    rils_builtins::TypePattern::SelfType => Type::Integer(integer),
-                                    rils_builtins::TypePattern::U32 => {
-                                        Type::Integer(crate::types::IntegerType::U32)
-                                    }
-                                    _ => Type::Unknown,
-                                });
-                            }
-                            let intrinsic = rils_builtins::integer_associated_function(member)?;
-                            return Some(crate::standard_library::integer_intrinsic_type(
-                                intrinsic, integer,
-                            ));
-                        }
-                        let float = crate::types::FloatType::from_name(type_name)?;
-                        rils_builtins::float_constant(member).map(|_| Type::Float(float))
                     })
                     .unwrap_or(Type::Unknown)
             }
@@ -445,11 +403,10 @@ impl Inferencer<'_> {
             Expr::Unary {
                 operator, operand, ..
             } => match operator {
-                UnaryOp::Not => {
-                    self.expression(operand, returns);
-                    Type::Bool
+                UnaryOp::Not | UnaryOp::Negate => {
+                    let operand = self.expression(operand, returns);
+                    self.unary_output(*operator, operand)
                 }
-                UnaryOp::Negate => self.expression(operand, returns),
                 UnaryOp::Dereference => match self.expression(operand, returns) {
                     Type::Reference { inner, .. } => *inner,
                     _ => Type::Unknown,
@@ -463,7 +420,7 @@ impl Inferencer<'_> {
             } => {
                 let left_type = self.expression(left, returns);
                 let right_type = self.expression(right, returns);
-                if let Some(trait_name) = rils_builtins::equality_contract(*operator) {
+                if let Some((trait_name, _)) = rils_builtins::comparison_contract(*operator) {
                     let target = self.resolve_type(&left_type);
                     let rhs = self.resolve_type(&right_type);
                     let required = Type::Named {
@@ -538,10 +495,9 @@ impl Inferencer<'_> {
                 let start = self.expression(start, returns);
                 let end = self.expression(end, returns);
                 self.unify(&start, &end);
-                Type::Named {
-                    name: "Range".into(),
-                    arguments: vec![merge_types(&start, &end).unwrap_or(start)],
-                }
+                let item = merge_types(&start, &end).unwrap_or(start);
+                crate::standard_library::syntax_constructor_type("range", &[item.clone(), item])
+                    .unwrap_or(Type::Unknown)
             }
             Expr::Call {
                 callee, arguments, ..

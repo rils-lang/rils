@@ -172,13 +172,26 @@ fn projection(
 }
 
 pub(super) fn next(arguments: &[Value]) -> Result<Value, String> {
-    let Some(receiver) = arguments.first().and_then(Value::as_reference) else {
-        return Err("indexed iterator method requires a borrowed receiver".into());
-    };
-    if !receiver.mutable {
-        return Err("Iter::next requires `&mut self`".into());
+    if arguments.len() != 1 {
+        return Err(format!(
+            "Iterator::next expects one receiver, found {} arguments",
+            arguments.len()
+        ));
     }
-    super::range::next(arguments)
+    let Some(reference) = arguments[0].as_reference() else {
+        return Err("Iterator::next requires a mutable binding".into());
+    };
+    if !reference.mutable {
+        return Err("Iterator::next requires `&mut self`".into());
+    }
+    match reference.call_native(crate::value::native_ops::NEXT, &[])? {
+        value @ Value::Dynamic(_)
+            if matches!(crate::Type::of_value(&value), Some(crate::Type::Option(_))) =>
+        {
+            Ok(value)
+        }
+        _ => Err("native Iterator::next must return Option".into()),
+    }
 }
 
 #[cfg(test)]

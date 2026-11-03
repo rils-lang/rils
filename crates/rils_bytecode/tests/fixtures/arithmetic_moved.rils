@@ -1,0 +1,4 @@
+let left = "left";
+let right = "right";
+let result = __EXPRESSION__;
+left

@@ -20,6 +20,17 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 ## 声明与注册的唯一来源
 
+数值关联常量、关联函数和具体 trait 方法统一进入 `BuiltinDeclaration.members`。
+类型别名与导入先解析为规范类型，再查找成员；`Constant` 的 `value_type` 描述语言中的值，
+生成的零参数 native 符号复用现有调用注册执行标准库方法体。编译器不再另存 MIN/MAX 等值表，
+也不依赖整数/浮点常量 ID。解释器、HIR 和 Analyzer 共用成员及类型解析，用户同名声明保留自身身份。
+
+Rust 调用方原先使用 `numeric::integer_constant/float_constant` 的位置，改为查询
+`rils_builtins::builtin_member(owner, name)`，检查 `kind == BuiltinMemberKind::Constant`，
+然后用 `native_symbol` 调用 `runtime_builtins::call_native_owned_symbol(symbol, Vec::new(), &Default::default())`。
+`IntegerConstantId`、`FloatConstantId` 与专用常量目录已删除；整数关联函数的 callable 使用 `NativeFunction`，
+不再使用 `BuiltinFunction::IntegerIntrinsic`。
+
 标准库 API 和 Rust 方法体位于 `rils_stdlib/src/stdlib` 的 `#[decl_rils(...)]` 模块。类型、trait、自由函数、固有方法和 trait impl 使用各自的显式导出标记；未导出的 Rust 辅助代码不进入语言目录。同一份定义产生：
 
 - Rils 声明源码与 `rils_builtins` 目录，供名称解析、类型检查、Analyzer 和运行时查询。
@@ -28,7 +39,13 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 `rils_stdlib::stdlib_definitions!` 导出共享声明集合；`native_metadata_registry` 与 `native_call_registry` 分别消费它，生成内建元数据与执行入口，不在消费 crate 中另列标准库类型和方法。`rils_builtins::native_definitions::DECLARATIONS` 是聚合声明入口；数值家族的展开来自原有家族声明。`BUILTINS` 使用统一静态表保存声明身份。
 
-结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器也支持已标记 trait impl，数值族返回 Self 的静态 trait 方法已接通同一 constructor 协议（参数可为 Self 或 Copy 标量）；enum 的无参 Self trait 工厂也复用此入口，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
+结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器支持已标记 trait impl 的关联类型、共享及拥有型 receiver；数值族返回 Self 的静态方法接入 constructor，消费式方法接入拥有型调用（参数可为 Self 或 Copy 标量）。enum 的无参 Self trait 工厂也复用 constructor，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
+
+`Add/Sub/Mul/Div/Rem` 的受检整数运算、浮点运算及字符串 `Add` 均由标准库方法体定义。声明宏只生成签名适配、类型族分派和显式失败分支的可失败调用，不再内置算术算法；数值指令快速路径和显式 trait 调用执行同一方法体，字符串拼接不再由解释器和 VM 各自实现。单目 `Neg/Not` 统一走声明的拥有型 trait 调用，执行层没有单独的取负或按位取反算法。显式 primitive 映射也支持返回 Self 的拥有型 receiver，bool 的 Not 与 Default 共用转换协议；具体类型的关联类型绑定写入同一 trait 元数据。
+
+六种比较由 `comparison_contract` 提供规范 trait 和方法身份，解释器与 VM 只组织借用、调用和结果转换。`PartialOrd<Rhs>: PartialEq<Rhs>` 的声明保留右侧类型；整数及浮点快速路径调用标准库数值实现的 Rust 比较 trait。执行层内部物理相等与脚本比较共用标准库的布局遍历，引用句柄身份等执行层策略通过叶子回调提供；脚本子值仍调用其 `PartialEq` 实现。
+
+数值族导出的 trait impl 可用 `#[rils_instances(i8, i16, i32, i64, i128, isize)]` 显式选择实例，省略时覆盖整个族。Rust impl、可失败方法、语言 trait 与成员声明、类型能力和调用注册按同一范围生成；同一 trait 可有范围互不重叠的多个实现。空列表、未知或重复实例、重复属性及重叠实现均在宏展开时报错。在数值族中，此属性用于带 `#[rils_impl]` 的 trait impl；有限原生映射也可将它用于 struct，见下方存储协议表。具体 Rust 实例的约束仍由 Rust 编译器检查。整数 Neg 的有符号范围完全由标准库声明，前端和运行时不另维护类型名单。
 
 `rils_native` 提供注册协议，`rils_stdlib::native::registry()` 汇集定义旁的注册。数值、字符串及 Option/Result/Vec 的格式化策略已由这条路径提供；独立 Native 负载与 Dynamic 借用视图共享策略和 `FormatSpec`。显式自定义 Native 操作保留其注册身份，不能仅因底层 Rust 类型相同而被标准库策略覆盖。
 
@@ -71,6 +88,7 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 | 普通组合布局 | Option/Result、tuple、数组、用户 struct/enum | 布局记录字段、分支和具体子类型；构造、投影及消费转换按布局进行。 |
 | `rils_storage(sequence(...), Wrapper)` | Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet、BTreeSet | 隐藏 Rust 存储参数；方法体通过 stdlib 存储能力操作受控视图或拥有型游标。 |
 | `rils_native(opaque, RustTypePath)` | Box、Rc、Weak | 以 `DynamicValue` 实例化语言参数，调用原 Rust 包装方法；外层布局不提前解析间接子值。 |
+| `rils_native(instantiated, RustTypePath)` + `rils_instances(...)` | Range | 声明有限的具体 Rust 泛型实例，自动生成布局、构造和借用方法调用；类型检查使用同一实例列表。 |
 | `rils_storage(slot(T), Wrapper)` | Cell、RefCell | 使用 `DynamicSlot` 保存单个拥有型值，借用通过通用 `DynamicProjection` 返回。 |
 
 集合构造、查询、修改与现有迭代方法均执行 stdlib 方法体。Map 的 `sequence((K, V))` 等条目声明生成 `EntrySchema`，布局、输入转换和借用字段投影共同使用它；K/V 即使实例化为同一类型，也保留不同参数身份。`#[rils_param([T; N])]` 保留语言固定数组签名，Rust 后端通过关联输入类型接收拥有型数组游标。
@@ -103,7 +121,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 
 以下为与本主题直接相关的开放项，详细范围和排期仍以 [TODO](../TODO.md) 为准：
 
-- **专用实现继续迁入声明。** Range 的数值实例化仍有专用分支；相等运算符分派及泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
+- **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
 - **原生物理布局重构。** 序列改为按具体元素大小和对齐连续存储；拆分布局、初始化状态和借用凭据，消除逐元素常驻包装。需同时验证投影、消费式迭代、失败析构及性能，不能仅以功能通过宣称已完成紧凑存储。
 - **泛型与回调约束。** 继续扩展声明约束的复合类型谓词与 Fn 系列捕获能力检查；结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围，已支持回调调用不等于所有泛型约束在两种后端都已一致检查。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。

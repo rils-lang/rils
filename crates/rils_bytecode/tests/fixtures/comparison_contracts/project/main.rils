@@ -1,0 +1,8 @@
+mod api;
+use api::Ordered as Compare;
+use api::Left;
+use api::Right;
+fn before<T: Compare<U>, U>(a: &T, b: &U) -> bool { *a < *b && !a.eq(b) }
+let left = Left { value: 1 };
+let right = Right { value: 2 };
+before(&left, &right) && left.value == 1 && right.value == 2

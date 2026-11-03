@@ -7,6 +7,7 @@ use syn::{Error, FnArg, ItemMod, Path, ReturnType, Type};
 use crate::type_patterns;
 
 mod definition;
+mod owned;
 use definition::Definition;
 
 pub(super) fn is_string(path: &Path) -> bool {
@@ -67,7 +68,7 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 fn descriptor_methods(definition: &Definition) -> syn::Result<Vec<proc_macro2::TokenStream>> {
-    definition.methods().filter(|method| method.item.sig.receiver().is_some()).map(|method| {
+    definition.methods().filter(|method| method.item.sig.receiver().is_some() && !method.owned()).map(|method| {
         let name = &method.item.sig.ident;
         let symbol = method.symbol();
         let arity = method.item.sig.inputs.len() - 1;
@@ -142,7 +143,10 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             Some(name) => quote!(Some(#name)),
             None => quote!(None),
         };
-        let (kind, receiver, start) = if method.item.sig.receiver().is_some() {
+        let owned = method.owned();
+        let (kind, receiver, start) = if owned {
+            (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Owned)), 1)
+        } else if method.item.sig.receiver().is_some() {
             (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Shared)), 1)
         } else {
             (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None), 0)
@@ -165,7 +169,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 value_type: None,
                 receiver: #receiver,
                 native_symbol: Some(#id_path),
-                native_bridge: false,
+                native_bridge: #owned,
                 required: true,
                 type_parameters: &[],
                 documentation: #docs,
@@ -179,6 +183,8 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 path: "string",
                 kind: crate::BuiltinKind::Primitive,
                 opaque_native: false,
+            native_instances: &[],
+            syntax_constructors: &[],
                 source: None,
                 supertraits: &[],
                 trait_impls: #implementations,
@@ -203,7 +209,8 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 
 pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_macro2::TokenStream> {
     let definition = Definition::parse(path, module)?;
-    let methods = definition.methods().map(|method| {
+    let owned = owned::tokens(&definition)?;
+    let methods = definition.methods().filter(|method| !method.owned()).map(|method| {
         let name = &method.item.sig.ident;
         let id_path = method.symbol();
         let arity = method.item.sig.inputs.len();
@@ -238,6 +245,7 @@ pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_mac
         })
     }).collect::<syn::Result<Vec<_>>>()?;
     Ok(quote! {
+            #owned
             pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
                 match symbol { #(#methods)* _ => None }
             }

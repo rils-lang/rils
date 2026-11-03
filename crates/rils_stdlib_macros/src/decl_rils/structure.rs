@@ -33,6 +33,7 @@ pub(super) fn registry_tokens(
     native::registry_tokens(&Definition::parse(path, module)?)
 }
 
+pub(crate) mod instances;
 mod layout;
 
 pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
@@ -43,7 +44,9 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 pub(crate) fn supports_layout(item: &ItemStruct) -> bool {
-    has_opaque_mapping(item).unwrap_or(false) || layout::shape(item).is_some()
+    has_opaque_mapping(item).unwrap_or(false)
+        || instances::specification(item).ok().flatten().is_some()
+        || layout::shape(item).is_some()
 }
 
 pub(crate) fn has_opaque_mapping(item: &ItemStruct) -> syn::Result<bool> {
@@ -97,8 +100,9 @@ impl Definition {
         }
         let language_generics = storage::language_generics(&item)?;
         mapped_primitive::mapping(&item)?;
+        let finite = instances::specification(&item)?.is_some();
         opaque::parameter(&item)?;
-        let traits = super::trait_impls::parse(&item.attrs)?;
+        let mut traits = super::trait_impls::parse(&item.attrs)?;
         if !traits.is_empty() && !item.generics.params.is_empty() {
             return Err(Error::new_spanned(
                 &item,
@@ -128,7 +132,7 @@ impl Definition {
             opaque::validate_impl(&item, implementation)?;
             if implementation.trait_.is_some() {
                 let language_impl = storage::language_impl(&item, implementation)?;
-                if let Some(parsed) = super::trait_impls::parse_impl(
+                if let Some(mut parsed) = super::trait_impls::parse_impl(
                     &language_impl,
                     &item.ident,
                     &language_generics,
@@ -154,7 +158,14 @@ impl Definition {
                             "trait impl return types are derived from the Rust signature and associated types; remove #[rils_return]",
                         ));
                     }
-                    trait_impls.push(parsed);
+                    if finite {
+                        parsed.requirements.clear();
+                    }
+                    if language_generics.params.is_empty() {
+                        traits.push(super::trait_impls::implementation_path(&language_impl)?);
+                    } else {
+                        trait_impls.push(parsed);
+                    }
                     exported_impls.push(language_impl);
                 }
             }
@@ -182,7 +193,11 @@ impl Definition {
                     ));
                 }
                 let mut method = method.clone();
-                let owner = requirements::project(&item, implementation, &mut method)?;
+                let owner = if finite {
+                    language_generics.clone()
+                } else {
+                    requirements::project(&item, implementation, &mut method)?
+                };
                 method_owners.insert(method.sig.ident.to_string(), owner);
                 methods.push(storage::language_method(&item, &method)?);
             }

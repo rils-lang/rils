@@ -81,14 +81,6 @@ impl CallTarget for HostBoundMethod {
         visit(&self.receiver);
     }
 }
-impl CallTarget for BuiltinFunction {
-    fn signature(&self) -> Option<Type> {
-        Some(Type::opaque_function())
-    }
-    fn description(&self) -> String {
-        "<builtin function>".into()
-    }
-}
 impl CallTarget for VariantConstructor {
     fn signature(&self) -> Option<Type> {
         let constructor = self;

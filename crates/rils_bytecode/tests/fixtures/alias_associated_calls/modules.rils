@@ -1,0 +1,29 @@
+mod model {
+    pub type Number = i8;
+    pub type Decimal = f64;
+    pub fn limit() -> Number { Number::MAX }
+}
+mod facade {
+    pub use model::Number as Count;
+    pub use model::Decimal as Real;
+}
+use facade::Count as Number;
+use facade::Real;
+mod local {
+    pub struct Number { value: i32 }
+    impl Number {
+        fn MAX() -> i32 { 23 }
+    }
+    pub type Alias = Number;
+    pub fn check() -> bool { Alias::MAX() == 23 }
+}
+mod inner {
+    type Number = u16;
+    pub fn check() -> bool { Number::MAX == 65535u16 }
+}
+let maximum: Number = Number::MAX;
+let convert: fn(i32) -> Result<Number, string> = facade::Count::try_from;
+let add = Number::add;
+maximum == model::limit() && facade::Count::BITS == 8u32
+    && convert(4i32).unwrap() == 4i8 && add(2i8, 3i8) == 5i8
+    && Real::EPSILON == f64::EPSILON && local::check() && inner::check()

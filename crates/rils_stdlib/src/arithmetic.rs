@@ -8,5 +8,4 @@ pub enum ArithmeticResult<T> {
 
 pub trait PrimitiveArithmetic: Sized {
     fn binary(self, operator: BinaryOp, right: Self) -> Result<ArithmeticResult<Self>, String>;
-    fn negate(self) -> Result<Self, String>;
 }

@@ -33,6 +33,17 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::Add for String {
+        type Output = Self;
+
+        /// Appends an owned string, consuming both operands.
+        fn add(mut self, rhs: Self) -> Self {
+            self.0.push_str(&rhs.0);
+            self
+        }
+    }
+
     impl String {
         /// Returns the UTF-8 byte length.
         #[export_rils]

@@ -15,7 +15,6 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
     let bindings = mappings.iter().map(|mapping| {
     let primitive = &mapping.primitive;
     let call_name = format_ident!("call_{}", primitive);
-    let constant_name = format_ident!("constant_{}", primitive);
     let numeric_module = if float { format_ident!("float") } else { format_ident!("integer") };
     let rust_type = quote!(rils_stdlib::stdlib::#numeric_module::Number<#primitive>);
     let rust_path = quote!(rils_stdlib::stdlib::#numeric_module::Number::<#primitive>);
@@ -87,45 +86,11 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 })())
             })
         }).collect::<syn::Result<Vec<_>>>();
-    let constants = definition
-        .methods
-        .iter()
-        .filter(|method| {
-            method
-                .attrs
-                .iter()
-                .any(|attr| attr.path().is_ident("constant"))
-        })
-        .map(|method| {
-            let name = &method.sig.ident;
-            let variant = match name.to_string().as_str() {
-                "MIN" => format_ident!("Min"),
-                "MAX" => format_ident!("Max"),
-                "BITS" if !float => format_ident!("Bits"),
-                "EPSILON" if float => format_ident!("Epsilon"),
-                "MIN_POSITIVE" if float => format_ident!("MinPositive"),
-                "NAN" if float => format_ident!("Nan"),
-                "INFINITY" if float => format_ident!("Infinity"),
-                "NEG_INFINITY" if float => format_ident!("NegInfinity"),
-                _ => return Err(Error::new_spanned(method, "unsupported numeric constant")),
-            };
-            let id_type = if float { quote!(rils_builtins::FloatConstantId) } else { quote!(rils_builtins::IntegerConstantId) };
-            let id = quote!(#id_type::#variant);
-            Ok(quote!(#id => Some(super::NativeOutput::into_value(#rust_path::#name())),))
-        })
-        .collect::<syn::Result<Vec<_>>>();
-    let constant_id_type = if float { quote!(rils_builtins::FloatConstantId) } else { quote!(rils_builtins::IntegerConstantId) };
-    match (methods, constants) {
-        (Ok(methods), Ok(constants)) => Ok(quote! {
-            fn #call_name(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-                match symbol { #(#methods,)* _ => None }
-            }
-            fn #constant_name(id: #constant_id_type) -> Option<Result<crate::Value, String>> {
-                match id { #(#constants)* }
-            }
-        }),
-        (Err(error), _) | (_, Err(error)) => Err(error),
-    }
+    methods.map(|methods| quote! {
+        fn #call_name(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
+            match symbol { #(#methods,)* _ => None }
+        }
+    })
     }).collect::<syn::Result<Vec<_>>>();
     let bindings = match bindings {
         Ok(value) => value,
@@ -143,7 +108,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         } else {
             quote!(crate::Type::Integer(crate::IntegerType::#variant))
         };
-        let copy = if definition.traits.iter().any(|path| path.is_ident("Copy")) {
+        let copy = if definition.traits_for(mapping).iter().any(|path| path.is_ident("Copy")) {
             quote!(.with_copy::<#rust_type>())
         } else {
             quote!()
@@ -250,16 +215,6 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         let call_name = format_ident!("call_{}", mapping.primitive);
         quote!(Some(rils_builtins::IntegerType::#wrapper) => #call_name(symbol, arguments),)
     });
-    let constant_dispatch = mappings.iter().map(|mapping| {
-        let wrapper = mapping.variant();
-        let constant_name = format_ident!("constant_{}", mapping.primitive);
-        let target_type = if float {
-            quote!(crate::FloatType)
-        } else {
-            quote!(rils_builtins::IntegerType)
-        };
-        quote!(#target_type::#wrapper => #constant_name(id),)
-    });
     let arithmetic = arithmetic::dispatch(&definition);
     if float {
         return quote! {
@@ -269,9 +224,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
             pub fn call(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
                 match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#receiver_dispatch)* _ => None }
             }
-            pub fn constant(target: crate::FloatType, id: rils_builtins::FloatConstantId) -> Option<Result<crate::Value, String>> {
-                match target { #(#constant_dispatch)* }
-            }
+
         }.into();
     }
     quote! {
@@ -289,12 +242,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#receiver_dispatch)* _ => None }
             }
         }
-        pub fn constant(
-            target: rils_builtins::IntegerType,
-            id: rils_builtins::IntegerConstantId,
-        ) -> Option<Result<crate::Value, String>> {
-            match target { #(#constant_dispatch)* }
-        }
+
     }
     .into()
 }

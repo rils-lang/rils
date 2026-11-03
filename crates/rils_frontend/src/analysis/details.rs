@@ -186,7 +186,7 @@ pub(super) fn impl_method_detail(method: &ImplMethod) -> String {
 pub(super) fn trait_detail(
     name: &str,
     generic_parameters: &[GenericParameter],
-    bounds: &[String],
+    bounds: &[Type],
     associated_types: &[AssociatedType],
     methods: &[TraitMethod],
 ) -> String {
@@ -194,7 +194,14 @@ pub(super) fn trait_detail(
     let bounds = if bounds.is_empty() {
         String::new()
     } else {
-        format!(": {}", bounds.join(" + "))
+        format!(
+            ": {}",
+            bounds
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" + ")
+        )
     };
     let members = associated_types
         .iter()

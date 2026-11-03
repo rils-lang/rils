@@ -62,7 +62,7 @@ enumVariant = IDENT
             | IDENT "(" (type ("," type)*)? ")"
             | IDENT "{" namedFields "}" ;
 namedFields = IDENT ":" type ("," IDENT ":" type)* ","? ;
-traitDecl   = "trait" IDENT (":" IDENT ("+" IDENT)*)? "{"
+traitDecl   = "trait" IDENT genericParams? (":" type ("+" type)*)? "{"
               (traitMethod | associatedType)* "}" ;
 traitMethod = "fn" IDENT genericParams?
               "(" parameters? ")" ("->" type)? ";" ;

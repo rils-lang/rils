@@ -22,6 +22,16 @@ pub struct NativeOwnedContext {
 }
 
 impl NativeOwnedContext {
+    pub fn syntax_constructor(&self, role: &str, arguments: Vec<Value>) -> Result<Value, String> {
+        let (_, member) = rils_frontend::standard_library::syntax_constructor(role)
+            .ok_or_else(|| format!("no unique declared constructor for syntax {role}"))?;
+        let symbol = member
+            .native_symbol
+            .ok_or("syntax constructor has no native symbol")?;
+        super::call_native_constructor_symbol(symbol, arguments, self, None)
+            .ok_or_else(|| format!("syntax constructor {symbol} has no native bridge"))?
+    }
+
     pub fn from_environment(environment: &Environment) -> Self {
         let (structs, enums) = environment.visible_type_definitions();
         Self {

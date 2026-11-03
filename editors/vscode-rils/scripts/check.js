@@ -66,3 +66,17 @@ for (const source of ["make()", "make::<bool>()", "factory::<Vec<i32>>"]) {
   }
 }
 console.log("VS Code extension files are valid.");
+
+const traitHeader = JSON.parse(grammar).repository.declarations.patterns.find(
+  (pattern) => pattern.name === "meta.declaration.trait.rils",
+);
+for (const source of [
+  "trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {",
+  "trait Nested<T>: Parent<Vec<T>> + Clone {",
+]) {
+  if (!new RegExp(traitHeader.begin, "u").test(source) ||
+      !new RegExp(traitHeader.end, "u").test(source) ||
+      !traitHeader.patterns.some((pattern) => pattern.include === "#qualified-paths")) {
+    throw new Error(`Trait highlighting does not recognize ${source}.`);
+  }
+}

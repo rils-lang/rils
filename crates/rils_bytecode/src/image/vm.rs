@@ -7,6 +7,7 @@ mod records;
 mod returns;
 mod setup;
 mod storage;
+mod unary;
 
 pub(super) struct Frame {
     function: usize,
@@ -358,7 +359,7 @@ impl<'a> VirtualMachine<'a> {
                 } => {
                     let operand = self.take_register(operand, instruction.span)?;
                     self.frame_mut().registers[destination] =
-                        Some(unary(operator, operand, instruction.span)?);
+                        Some(self.unary_value(operator, operand, instruction.span)?);
                 }
                 Instruction::Cast {
                     destination,

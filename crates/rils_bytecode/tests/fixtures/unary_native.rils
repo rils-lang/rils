@@ -1,0 +1,7 @@
+type Number = __TYPE__;
+let input: Number = __INPUT__;
+let expected: Number = __EXPECTED__;
+let method = Number::__METHOD__;
+__OP__input == expected && input.__METHOD__() == expected
+    && <Number as core::ops::__TRAIT__>::__METHOD__(input) == expected
+    && method(input) == expected

@@ -4,6 +4,45 @@ pub use rils_stdlib::stdlib::fmt::{finish_rendered, format_arguments_with};
 
 use crate::Value;
 
+/// Invoke the host formatter through a borrowed host handle, including projections.
+pub fn format_host(
+    value: &Value,
+    spec: &FormatSpec,
+    formatter: &crate::HostValueFormatter,
+) -> Result<Option<String>, String> {
+    use crate::value::{
+        HostObject,
+        borrowed::{Read, with_referent},
+    };
+    use std::rc::Rc;
+    let kind = match spec.kind {
+        FormatKind::Display => crate::HostFormatKind::Display,
+        FormatKind::Debug => crate::HostFormatKind::Debug,
+        _ => return Ok(None),
+    };
+    let format = |object: &Rc<HostObject>| {
+        formatter(
+            &Value::HostObject(object.clone()),
+            crate::HostFormatSpec {
+                kind,
+                alternate: spec.alternate,
+                precision: spec.precision,
+            },
+        )
+    };
+    let rendered = with_referent(value, |target| match target {
+        Read::Host(object) => format(object),
+        Read::View(view) if view.layout()?.is_rust_type::<Rc<HostObject>>() => {
+            view.with_rust::<Rc<HostObject>, _>(format)?
+        }
+        Read::Leaf(leaf) if leaf.is_rust_type::<Rc<HostObject>>() => {
+            leaf.with_rust::<Rc<HostObject>, _>(format)?
+        }
+        _ => Ok(None),
+    })??;
+    Ok(rendered.map(|rendered| finish_rendered(rendered, spec)))
+}
+
 /// Invoke a script formatting trait using the standard library's context policy.
 pub fn format_script<E>(
     value: &Value,

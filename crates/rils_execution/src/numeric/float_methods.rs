@@ -2,15 +2,6 @@
 
 use crate::Value;
 
-pub(super) fn constant(
-    target: crate::FloatType,
-    constant: rils_builtins::FloatConstantId,
-) -> Value {
-    super::native::float::constant(target, constant)
-        .expect("every float constant has a native binding")
-        .expect("float constants cannot fail")
-}
-
 pub(super) fn handles(symbol: &str) -> bool {
     rils_builtins::FLOAT_INTRINSICS
         .iter()

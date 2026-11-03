@@ -86,3 +86,21 @@ impl Inferencer<'_> {
         Some(signature)
     }
 }
+
+impl Inferencer<'_> {
+    pub(super) fn remember_bound_receiver(&mut self, id: ExprId, ty: &Type) {
+        let mut receiver = ty;
+        while let Type::Reference { inner, .. } = receiver {
+            receiver = inner;
+        }
+        let receiver = match receiver {
+            Type::Variable(name) => self.lookup(name).map(|binding| binding.ty.clone()),
+            Type::BoundVariable { .. } => Some(receiver.clone()),
+            _ => None,
+        };
+        if let Some(receiver @ Type::BoundVariable { .. }) = receiver {
+            let receiver = self.resolve_type(&receiver);
+            self.result.bound_receivers.insert(id, receiver);
+        }
+    }
+}

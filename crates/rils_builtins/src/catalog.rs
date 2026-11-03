@@ -1,7 +1,8 @@
 use crate::{BuiltinSignature, TypePattern};
 
-pub use rils_stdlib::stdlib::comparison::equality_contract;
+pub use rils_stdlib::stdlib::comparison::comparison_contract;
 pub use rils_stdlib::stdlib::ops::arithmetic::binary_contract as binary_operator_contract;
+pub use rils_stdlib::stdlib::ops::unary::unary_contract as unary_operator_contract;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinKind {
@@ -67,6 +68,10 @@ pub struct BuiltinDeclaration {
     pub kind: BuiltinKind,
     /// Rust-backed struct storage has fields Rils cannot initialize directly.
     pub opaque_native: bool,
+    /// Finite supported concrete types, empty for unrestricted declarations.
+    pub native_instances: &'static [TypePattern],
+    /// Syntax role and declared constructor symbol.
+    pub syntax_constructors: &'static [(&'static str, &'static str)],
     /// Generated Rils declaration source, including trait default bodies when present.
     pub source: Option<&'static str>,
     /// Rils trait bounds; empty for other declaration kinds.
@@ -153,12 +158,8 @@ rils_builtins_macros::builtin_stdlib! {
     pub const BUILTIN_MODULES, BUILTIN_SOURCES;
 }
 
-pub use crate::native_definitions::float::{
-    CONSTANTS as FLOAT_CONSTANTS, INTRINSICS as FLOAT_INTRINSICS,
-};
-pub use crate::native_definitions::integer::{
-    CONSTANTS as INTEGER_CONSTANTS, INTRINSICS as INTEGER_INTRINSICS,
-};
+pub use crate::native_definitions::float::INTRINSICS as FLOAT_INTRINSICS;
+pub use crate::native_definitions::integer::INTRINSICS as INTEGER_INTRINSICS;
 
 pub fn builtin(path: &str) -> Option<&'static BuiltinDeclaration> {
     BUILTINS.iter().find(|item| item.path == path)

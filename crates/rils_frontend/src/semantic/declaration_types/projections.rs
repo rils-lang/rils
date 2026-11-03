@@ -53,7 +53,7 @@ impl DeclarationTypeResolver {
                     };
                     self.trait_instance(base, &required).unwrap_or(required)
                 });
-                let candidates = self.bound_projection_owners(bounds, owner.as_ref(), name);
+                let candidates = self.bound_projection_owners(base, bounds, owner.as_ref(), name);
                 match candidates.len() {
                     1 => None,
                     0 => Some(format!(
@@ -185,8 +185,20 @@ impl DeclarationTypeResolver {
                         .map(|p| p.name.clone())
                         .zip(arguments.iter().cloned()),
                 );
+                let bounds = declaration
+                    .parameters
+                    .iter()
+                    .chain(&associated.generic_parameters)
+                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                    .collect();
+                let value = self.qualify_projections_inner(
+                    associated.value.as_ref()?,
+                    &bounds,
+                    &declaration.module,
+                    visiting,
+                );
                 let value = crate::trait_defaults::resolve_associated_type(
-                    associated.value.clone()?,
+                    value,
                     target,
                     &declared_trait.to_string(),
                     &[],

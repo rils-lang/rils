@@ -3,6 +3,7 @@ use super::{
     file_uri_to_path, function_declaration, offset, path_to_file_uri, position,
     project_session_name, workspace_projects,
 };
+mod declared_ranges;
 use crate::project_index;
 use lsp_server::Connection;
 use rils_frontend::FunctionSignature;
@@ -14,6 +15,15 @@ use std::{
     fs,
     path::Path,
 };
+
+#[path = "arithmetic_traits.rs"]
+mod arithmetic_traits;
+#[path = "associated_members.rs"]
+mod associated_members;
+#[path = "partial_order.rs"]
+mod partial_order;
+#[path = "unary_traits.rs"]
+mod unary_traits;
 
 #[test]
 fn positions_use_utf16_characters() {

@@ -23,12 +23,15 @@ impl Server {
             signatures
         } else if let Some((name, signature)) = current_analysis
             .and_then(|analysis| {
-                semantic_signature_at_call(
-                    analysis,
-                    document.source_id,
-                    &document.text,
-                    context.open,
-                )
+                bound_signature_at_call(analysis, document.source_id, &document.text, context.open)
+                    .or_else(|| {
+                        semantic_signature_at_call(
+                            analysis,
+                            document.source_id,
+                            &document.text,
+                            context.open,
+                        )
+                    })
             })
             .or_else(|| {
                 current_analysis
@@ -228,6 +231,28 @@ fn semantic_signature_at_call(
             signature.clone(),
         )),
     }
+}
+
+fn bound_signature_at_call(
+    analysis: &DocumentAnalysis,
+    source: rils_frontend::SourceId,
+    text: &str,
+    open: usize,
+) -> Option<(String, FunctionSignature)> {
+    let name = identifier_before(text, open)?;
+    let dot = text[..open].trim_end().len().checked_sub(name.len() + 1)?;
+    if text.as_bytes().get(dot) != Some(&b'.') {
+        return None;
+    }
+    let mut candidates = analysis
+        .bound_trait_members_at(source, dot)
+        .iter()
+        .filter(|(_, member, _)| member == name);
+    let (_, _, signature) = candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    function_signature(name.to_owned(), signature.clone())
 }
 
 fn member_call_receiver<'a>(

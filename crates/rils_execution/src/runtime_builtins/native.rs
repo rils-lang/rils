@@ -8,8 +8,19 @@ mod fallback;
 rils_stdlib::stdlib_definitions!(native_call_registry);
 
 pub fn call_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
-    fallback::iterator_next_symbol(symbol, arguments)
-        .or_else(|| call_declared_symbol(symbol, arguments))
+    if let Some((owner, member)) = rils_builtins::native_member_owner(symbol)
+        && owner.kind == rils_builtins::BuiltinKind::Trait
+        && let Some(receiver) = arguments.first()
+        && let Some(method) = crate::value::native_ops::declared_method(
+            receiver,
+            &format!("{}::{}", owner.path, member.name),
+        )
+        && let Some(result) = call_declared_symbol(method.native_symbol?, arguments)
+    {
+        return Some(result);
+    }
+    call_declared_symbol(symbol, arguments)
+        .or_else(|| fallback::iterator_next_symbol(symbol, arguments))
         .or_else(|| match arguments.first()? {
             Value::Native(object) => object.call(symbol, &arguments[1..]),
             _ => None,

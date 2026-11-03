@@ -2,7 +2,36 @@
 
 [← 返回语言手册目录](README.md)
 
-标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd`、`Ord` 和 `Ordering`，算术契约包括 `Add<Rhs = Self>`。`Eq` 要求 `PartialEq`。`Add` 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和加法需要声明相应约束。原生运算桥接仍在迁移中。
+标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd<Rhs = Self>`、`Ord` 和 `Ordering`；算术契约包括 `Add/Sub/Mul/Div/Rem<Rhs = Self>`。`Eq` 要求 `PartialEq`。算术 trait 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和算术需要声明相应约束。全部整数与浮点的算术 trait、字符串的 `Add` 支持方法调用和 UFCS，执行与运算符相同的标准库实现。
+
+```rils
+fn subtract<T: Sub<U>, U>(left: T, right: U) -> T::Output {
+    left - right
+}
+
+struct Wrapper<T> { value: T }
+impl<T: Mul> Mul for Wrapper<T> {
+    type Output = T::Output;
+    fn mul(self, rhs: Self) -> T::Output { self.value * rhs.value }
+}
+
+let difference = subtract(20i32, 3i32);
+let product = Wrapper { value: 6i32 } * Wrapper { value: 7i32 };
+assert!(difference == 17 && product == 42);
+```
+
+单目运算对应 `core::ops::Neg` 和 `Not`，方法分别为 `neg(self)`、`not(self)`。同样允许 `Output` 不同于 `Self`，可以使用 `<T as Not>::Output` 投影；方法值、类型与 trait 别名保留具体实现身份。固有 `neg` / `not` 方法优先用于点号调用，单目运算符始终选择标准库 trait。
+
+```rils
+struct Flag { enabled: bool }
+impl Not for Flag {
+    type Output = bool;
+    fn not(self) -> bool { !self.enabled }
+}
+fn invert<T: Not>(value: T) -> T::Output { !value }
+let disabled: bool = invert(Flag { enabled: false });
+assert!(disabled);
+```
 
 ## Impl
 
@@ -184,6 +213,22 @@ let answer = Scores::get_cloned(&scores, &key).unwrap();
 也可写 `Scores::<string>::get_cloned(...)`。调用仍须满足目标方法的 trait 约束；例如
 泛型函数执行插入时需要 `K: Eq + Hash`。这一推断不放宽类型标注中的泛型参数数量检查。
 
+数值别名的关联常量与实际类型一致，导入别名和跨模块重导出也适用：
+
+```rust
+type Number = i8;
+type Count = Number;
+let maximum: Number = Count::MAX;
+let bits: u32 = Count::BITS;
+let convert: fn(i32) -> Result<Number, string> = Count::try_from;
+let sum = Count::add(2i8, 3i8);
+assert!(maximum == 127i8 && bits == 8u32 && convert(4).unwrap() == 4i8 && sum == 5i8);
+```
+
+浮点别名同样支持 `MIN/MAX/EPSILON/MIN_POSITIVE/NAN/INFINITY/NEG_INFINITY`。常量是值，
+不带调用括号；`Number::MAX()` 会报错。用户类型不会因名称相同而获得标准库成员。
+这里使用的是标准库声明的常量，用户 `impl` 和 trait 内的关联常量声明仍未开放。
+
 ## Trait
 
 Trait 声明一组必须实现的方法签名：
@@ -237,6 +282,17 @@ Trait 可以声明一个或多个 supertrait。实现该 trait 的类型必须�
 trait Behaviour: Default + Clone {
 }
 ```
+
+父约束保留完整类型参数、模块路径和导入别名。例如：
+
+```rust
+trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {}
+fn precedes<T: Ordered<U>, U>(left: &T, right: &U) -> bool {
+    *left < *right
+}
+```
+
+这里 `T: Ordered<U>` 同时提供 `PartialOrd<U>` 和 `PartialEq<U>` 的约束及方法，不能用另一种右操作数的实现代替。`PartialOrd` 省略参数时仍为 `PartialOrd<Self>`。同一类型实现多个不同右操作数的 trait 后，普通同名成员可能产生歧义，应使用 `<Left as PartialOrd<Right>>::lt(&left, &right)`；比较运算符根据两侧类型确定实例。
 
 Trait 可以声明必需关联类型，也可以使用 `=` 提供默认类型。关联类型及默认值均可带泛型参数：
 

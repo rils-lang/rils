@@ -5,6 +5,19 @@
 
 ## Unreleased
 
+- Range 的有限整数实例、构造及方法注册由标准库声明统一生成，支持 `Range::from_bounds(start, end)` 和 `.current()`；范围语法、Clone、相等、格式化与迭代共用原来的 Rust 方法体，保持词法引用和独立 Clone 状态。**Rust API 迁移：** 删除 `value::native_range`，改用 `NativeOwnedContext::syntax_constructor("range", vec![start, end])`；`BuiltinDeclaration` 新增 `native_instances` 与 `syntax_constructors` 字段。字节码 v8 编码和版本号不变。
+- 修复格式化宏的执行路径：非 Copy 参数按前端规则临时借用，打印后仍可继续使用；解释器、VM 与加载后的字节码行为一致。
+- 解释器的栈增长检查同时覆盖表达式求值，避免深递归在进入原生调用时耗尽当前栈段；显式调用深度限制保持有效。
+
+- `PartialOrd<Rhs = Self>` 支持不同类型之间的借用比较，父约束为 `PartialEq<Rhs>`；比较运算符、方法及 UFCS 保留完整 trait 实例，条件 impl 的右操作数参数进入字节码方法表。源码父 trait 现在可写类型参数和模块路径，例如 `trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {}`，继承方法、关联投影和 Analyzer 使用相同参数替换。**迁移：** 现有 `PartialOrd` 实现必须同时提供对应的 `PartialEq`；异型泛型比较需写 `T: PartialOrd<U>`。Rust AST 的 `Stmt::Trait.bounds` 和执行层 `TraitType.bounds` 改为 `Vec<Type>`，`equality_contract` 替换为覆盖六种比较的 `comparison_contract`。旧字节码请从源码重编译，未冻结的 v8 格式号不变。
+
+- 单目 `-` / `!` 统一调用 `core::ops::Neg` / `Not`，支持自定义 `Output`、泛型约束、方法调用和 UFCS；有符号整数与浮点实现 Neg，bool 与全部整数实现 Not，解释器、VM 和 Analyzer 共用声明。整数最小值取负仍报溢出，浮点符号保持 IEEE-754 行为。**迁移：** 泛型单目运算须添加 `Neg` / `Not` 约束；整数 `!` 现在是同宽度按位取反，不是条件值取反。原有 `.rilbc` 应从源码重新编译以应用新的 trait 检查；未冻结的 v8 格式号不变。
+- 标准库数值类型族支持在导出的 trait impl 上写 `#[rils_instances(...)]`，Rust 实现、语言声明、成员和调用注册仅为选定实例生成；未知实例、重复选择及重叠实现报错。**Rust API 迁移：** 删除 `numeric::negate` 和 `PrimitiveArithmetic::negate`；通过 `native_owned_trait_symbol` 查询 Neg 方法，再使用通用 `call_native_owned_symbol` 调用。
+- 修复数值类型别名的关联成员解析：多层别名、导入与重导出可访问 `MIN/MAX/BITS/EPSILON` 等常量，并调用关联函数和 trait 方法；解释器、VM 与加载后的字节码行为一致。Analyzer 使用规范类型提供常量补全、类型信息和关联函数签名。常量不能加 `()` 调用。
+- **Rust API 迁移：** 删除数值专用的 `IntegerConstantId`、`FloatConstantId`、常量目录与 `numeric::integer_constant/float_constant`；通过 `rils_builtins::builtin_member(owner, name)` 查询 `Constant` 成员及其类型，使用成员的 `native_symbol` 和通用原生调用入口取值。旧 `BuiltinFunction::IntegerIntrinsic` 改用 `NativeFunction`。新编译的数值常量使用已有原生导入指令，磁盘格式号不变，执行时需要包含对应生成注册的运行时。
+- `+ - * / %` 统一使用标准库 `Add/Sub/Mul/Div/Rem<Rhs = Self>` 契约，可自定义右操作数和关联结果 `Output`。原生数值的方法、UFCS 与运算符共享受检方法体；字符串拼接通过消费式 `Add` 实现。整数溢出、除零及浮点特殊值行为保持不变，字节码格式号不变。**迁移：** 泛型减法、乘法、除法和余数函数应声明对应 trait 约束；显式 `string.add` 会消费两侧字符串。
+- 修复泛型 impl 中非 receiver 参数的 `Self` 字段推断，以及关联类型值在替换泛型参数前丢失 trait 约束的问题；例如 `impl<T: Mul> Mul for Wrapper<T>` 可以用 `rhs: Self` 和 `type Output = T::Output`。
+
 - 修复跨模块类型别名使借用型方法值绕过引用捕获检查的问题。`let read = value.read` 在 `read` 使用 `&self` 或 `&mut self` 时会捕获局部引用，应遵守已有的引用捕获限制。**迁移：** 使用关联方法值并在调用时显式传入引用，例如 `let read = Type::read; read(&value)`；需要转移 receiver 所有权时，可使用消费式 `self` 方法。
 - `Option`、`Result`、tuple 和数组的 Clone 会调用嵌套用户类型的实际 Clone 实现；`VecDeque` 首尾克隆及 Hash/BTree 集合的克隆操作，包括 `HashMap::keys_cloned/values_cloned`，也会分派元素实现。解释器、VM 和加载后的字节码使用相同的回调路径，引用作为克隆值时保留层级和身份。**迁移：** `VecDeque::front_cloned/back_cloned` 现在按声明要求 `T: Clone`，泛型调用者需声明该约束，即使队列为空也不能绕过。Rust 中实现 `NativeCallContext` 的调用方需要实现单层读取、单层共享借用和拥有型迭代器发布接口。自由函数 `clone` 与 trait 方法使用独立的原生符号；此前生成的 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 应从源码重新编译。
 - 共享引用权限诊断现覆盖标准 `Clone::clone`、UFCS 和导入别名，并区分同名固有方法及用户 trait；对用户手写 Clone 按实际方法体检查。字节码编译器在模块级泛型自由函数实例化后复查共享投影和已知逐字段 Clone，诊断保留函数体源码位置，跨文件调用也适用。泛型方法、局部泛型函数和未解析类型仍有静态诊断缺口；解释器对可遍历值保留运行时检查，opaque 标准库值及宿主对象的内部子值尚无统一遍历协议。
@@ -16,7 +29,7 @@
 - HashMap/HashSet 的查找、修改、集合关系与集合运算使用键的 `Hash` 和 `PartialEq`；哈希冲突通过相等比较处理，Map 用相等键替换值时保留原键。相等键必须产生相同哈希；当前后端线性扫描，尚无哈希索引。**Rust API 迁移：** 删除 `NativeKey`、`KeyRegistration`、`NativeRegistry::with_keys`、`KeyQuery`、`KeyPolicy::identity/leaf_identity` 及无上下文的动态键操作；使用标准库声明的集合方法与通用 `NativeCallContext`。`NativeServices::implements` 删除，`MutableAccess::new` 不再接收 services。序列声明中借用元素、共享 `Self` 或返回 `Self` 的方法改用 `#[rils_sequence_context(...)]` 提供受检上下文。旧字节码需从源码重新编译以包含集合回调实例。
 - `Eq`、`Hash` 派生支持泛型结构体和枚举，生成带字段 trait 条件的实现；实例化和固定字段继续检查相应约束。
 - `Vec<T>`、数组和切片的 `contains` 按声明要求 `T: PartialEq`，逐项调用元素的相等实现，并保留短路、词法借用和比较错误。引用元素按被引用值比较；用户类型和泛型查询应实现或声明 `PartialEq`。**Rust API 迁移：** 移除不再使用的 `storage::ElementQuery` 及 `IndexedView` / `SharedAccess` 的对应 `SequenceSearch` 实现；标准库声明的方法通过通用 `NativeCallContext` 和受检投影执行。
-- 标准库新增 `Add<Rhs = Self>` 和 `PartialEq<Rhs = Self>`：用户类型可为加法指定右操作数及 `Output`；`==` 和 `!=` 按 `PartialEq` 分派，默认 `ne` 调用 `eq`，组合值比较逐项调用元素的相等实现。支持结构体和枚举派生 `PartialEq`，`Eq` 要求 `PartialEq`。**迁移：** 用相等运算的用户类型需要实现或派生 `PartialEq`；原有 `#[derive(Eq, Hash)]` 通常需改为 `#[derive(PartialEq, Eq, Hash)]`。原生运算仍在迁移中。
+- 标准库新增 `Add<Rhs = Self>` 和 `PartialEq<Rhs = Self>`：用户类型可为加法指定右操作数及 `Output`；`==` 和 `!=` 按 `PartialEq` 分派，默认 `ne` 调用 `eq`，组合值比较逐项调用元素的相等实现。支持结构体和枚举派生 `PartialEq`，`Eq` 要求 `PartialEq`。**迁移：** 用相等运算的用户类型需要实现或派生 `PartialEq`；原有 `#[derive(Eq, Hash)]` 通常需改为 `#[derive(PartialEq, Eq, Hash)]`。相等运算的内部结构比较仍在迁移中。
 - **字节码迁移：** 尚未定型的 `.rilbc` v8 编码增加泛型默认类型和带 trait 参数的关联类型投影；此前生成的 v8 文件及包含它们的 `.bytes` / `.rilslib` 需从源码重新编译。Rust 侧手工构造 `GenericParameter`、`Type::Associated` 或 `BuiltinTraitImpl` 时需要补齐新增字段。
 - **Rust 调用接口迁移：** `NativeCallContext::invoke_trait` 与 `TraitCallback` 的 trait 参数由字符串改为 `&Type`，以保留泛型实参；`NativeCallContext::equal` 已移除，相等逻辑由标准库调用上下文和注册提供。手工构造 `TraitMethodSelector` 时，其 `trait_name` 字段改为 `Type`。
 - 标准库新增 `Ordering`、`PartialOrd` 和 `Ord` 声明；基础类型和用户类型可显式调用比较方法。`BTreeMap`、`BTreeSet` 和 `BinaryHeap` 按声明检查 `Ord` / `Clone` 要求并执行用户实现；比较或克隆出错时，有序集合的结构修改不会部分提交。**Rust API 迁移：** 移除 `HeapElement` 和 `native_heap_key`，自定义 Rust 堆元素直接实现 `Ord`；原生比较通过标准库比较注册和通用调用上下文提供。

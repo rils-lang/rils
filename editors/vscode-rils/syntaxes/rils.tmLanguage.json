@@ -158,7 +158,24 @@
           }
         },
         {
-          "match": "\\b(struct|enum|trait)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "name": "meta.declaration.trait.rils",
+          "begin": "\\b(trait)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "end": "(?=\\{)",
+          "beginCaptures": {
+            "1": {"name": "storage.type.rils"},
+            "2": {"name": "entity.name.type.trait.rils"}
+          },
+          "patterns": [
+            {"include": "#comments"},
+            {"include": "#qualified-paths"},
+            {"include": "#keywords"},
+            {"include": "#types"},
+            {"include": "#operators"},
+            {"include": "#punctuation"}
+          ]
+        },
+        {
+          "match": "\\b(struct|enum)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
           "captures": {
             "1": {"name": "storage.type.rils"},
             "2": {"name": "entity.name.type.rils"}

@@ -12,16 +12,6 @@ pub use native::integer::{
     u64_payload, u128_payload, usize_payload,
 };
 
-pub fn integer_constant(target: IntegerType, constant: rils_builtins::IntegerConstantId) -> Value {
-    native::integer::constant(target, constant)
-        .expect("all integer constants have a native definition")
-        .expect("native integer constant has no failure path")
-}
-
-pub fn float_constant(target: crate::FloatType, constant: rils_builtins::FloatConstantId) -> Value {
-    float_methods::constant(target, constant)
-}
-
 pub fn cast_integer(value: Value, target: IntegerType) -> Result<Value, String> {
     let Some(Type::Integer(source_type)) = Type::of_value(&value) else {
         return Err(format!(
@@ -83,17 +73,6 @@ pub fn execute_intrinsic(
     execute_integer_intrinsic(symbol, target, values)
 }
 
-pub fn negate(value: Value) -> Result<Value, String> {
-    match Type::of_value(&value) {
-        Some(Type::Integer(kind)) => native::integer::negate(kind, &value),
-        Some(Type::Float(kind)) => native::float::negate(kind, &value),
-        _ => Err(format!(
-            "unary `-` expects a signed number, found {}",
-            value.type_name()
-        )),
-    }
-}
-
 pub fn binary(left: Value, operator: BinaryOp, right: Value) -> Result<Value, String> {
     let ty = Type::of_value(&left);
     if ty == Type::of_value(&right) {
@@ -131,16 +110,6 @@ pub fn integer_binary_typed(
             left.type_name(),
             right.type_name()
         ));
-    }
-    if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
-        let equal = left.try_equal(&right)?;
-        return Ok(Value::from(crate::value::native_bool(
-            if operator == BinaryOp::Equal {
-                equal
-            } else {
-                !equal
-            },
-        )));
     }
     native::integer::binary(integer, &left, operator, &right)
 }

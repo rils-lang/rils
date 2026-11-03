@@ -31,9 +31,17 @@ impl Interpreter {
         expression: &Expr,
     ) -> Result<Value, RuntimeError> {
         let callee_value = self.evaluate(callee, environment.clone())?;
+        let borrowed_format = matches!(callee, Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"));
         let arguments = arguments
             .iter()
-            .map(|argument| self.evaluate(argument, environment.clone()))
+            .enumerate()
+            .map(|(index, argument)| {
+                if borrowed_format && index > 0 {
+                    self.borrowed_operand(argument, environment.clone())
+                } else {
+                    self.evaluate(argument, environment.clone())
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?;
         if let Expr::GenericPath {
             segments,

@@ -1,0 +1,11 @@
+type Number = __TYPE__;
+type Alias = Number;
+let minimum: Number = Alias::MIN;
+let maximum: Number = Alias::MAX;
+let bits: u32 = Alias::BITS;
+let convert: fn(i32) -> Result<Number, string> = Alias::try_from;
+let default = Alias::default;
+let add = Alias::add;
+minimum == __TYPE__::MIN && maximum == __TYPE__::MAX && bits == __TYPE__::BITS
+    && convert(42i32).unwrap() == 42__TYPE__ && default() == 0__TYPE__
+    && add(2__TYPE__, 3__TYPE__) == 5__TYPE__

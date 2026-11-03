@@ -1,0 +1,2 @@
+fn invalid<T, U>(a: T, b: U) -> bool { a < b }
+true

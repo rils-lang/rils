@@ -1,67 +1,8 @@
-//! Arithmetic implementations and dispatch derived from a primitive family.
+//! Typed dispatch and conversions derived from a primitive family.
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Ident, Item};
 
 use super::{Definition, Mapping};
-
-pub(super) fn implementation(primitive: &Ident, float: bool) -> Item {
-    let arithmetic = if float {
-        quote! {
-            Add => ArithmeticResult::Number(Self(left + right)),
-            Subtract => ArithmeticResult::Number(Self(left - right)),
-            Multiply => ArithmeticResult::Number(Self(left * right)),
-            Divide if right == 0.0 => return Err("division by zero".into()),
-            Divide => ArithmeticResult::Number(Self(left / right)),
-            Remainder if right == 0.0 => return Err("division by zero".into()),
-            Remainder => ArithmeticResult::Number(Self(left % right)),
-        }
-    } else {
-        quote! {
-            Add => ArithmeticResult::Number(Self(left.checked_add(right).ok_or("integer overflow")?)),
-            Subtract => ArithmeticResult::Number(Self(left.checked_sub(right).ok_or("integer overflow")?)),
-            Multiply => ArithmeticResult::Number(Self(left.checked_mul(right).ok_or("integer overflow")?)),
-            Divide if right == 0 => return Err("division by zero".into()),
-            Divide => ArithmeticResult::Number(Self(left.checked_div(right).ok_or("integer overflow")?)),
-            Remainder if right == 0 => return Err("division by zero".into()),
-            Remainder => ArithmeticResult::Number(Self(left.checked_rem(right).ok_or("integer overflow")?)),
-        }
-    };
-    let negate = if float {
-        quote!(Ok(Self(-self.0)))
-    } else if primitive.to_string().starts_with('i') {
-        quote!(
-            self.0
-                .checked_neg()
-                .map(Self)
-                .ok_or_else(|| "integer overflow".into())
-        )
-    } else {
-        quote!(Err(format!(
-            "unary `-` expects a signed number, found {}",
-            stringify!(#primitive)
-        )))
-    };
-    syn::parse_quote! {
-        impl crate::arithmetic::PrimitiveArithmetic for Number<#primitive> {
-            fn binary(self, operator: rils_syntax::ast::BinaryOp, right: Self) -> std::result::Result<crate::arithmetic::ArithmeticResult<Self>, std::string::String> {
-                use crate::arithmetic::ArithmeticResult;
-                use rils_syntax::ast::BinaryOp::*;
-                let (left, right) = (self.0, right.0);
-                Ok(match operator {
-                    #arithmetic
-                    Greater => ArithmeticResult::Bool(left > right),
-                    GreaterEqual => ArithmeticResult::Bool(left >= right),
-                    Less => ArithmeticResult::Bool(left < right),
-                    LessEqual => ArithmeticResult::Bool(left <= right),
-                    Equal => ArithmeticResult::Bool(left == right),
-                    NotEqual => ArithmeticResult::Bool(left != right),
-                })
-            }
-            fn negate(self) -> std::result::Result<Self, std::string::String> { #negate }
-        }
-    }
-}
 
 fn kind(mapping: &Mapping, float: bool) -> TokenStream {
     let variant = mapping.variant();
@@ -89,11 +30,6 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
         let kind = kind(mapping, float);
         quote!(#kind => crate::numeric::operators::binary::<rils_stdlib::stdlib::#module::Number<#primitive>>(left, operator, right),)
     });
-    let negate = definition.family.iter().map(|mapping| {
-        let primitive = &mapping.primitive;
-        let kind = kind(mapping, float);
-        quote!(#kind => crate::numeric::operators::negate::<rils_stdlib::stdlib::#module::Number<#primitive>>(value),)
-    });
     let conversion = if float {
         quote!()
     } else {
@@ -102,9 +38,6 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
     quote! {
         pub fn binary(kind: #kind_type, left: &crate::Value, operator: crate::ast::BinaryOp, right: &crate::Value) -> Result<crate::Value, String> {
             match kind { #(#binary)* }
-        }
-        pub fn negate(kind: #kind_type, value: &crate::Value) -> Result<crate::Value, String> {
-            match kind { #(#negate)* }
         }
         #conversion
     }

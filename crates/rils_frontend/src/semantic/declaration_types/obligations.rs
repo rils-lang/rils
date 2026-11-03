@@ -205,12 +205,20 @@ impl DeclarationTypeResolver {
         use TraitObligation::*;
         if let Type::BoundVariable { bounds, .. } = target
             && bounds.iter().any(|bound| {
-                self.trait_ancestors(std::slice::from_ref(bound))
+                self.trait_ancestors(target, std::slice::from_ref(bound))
                     .iter()
-                    .any(|bound| self.trait_instance(target, bound).as_ref() == Some(required))
+                    .any(|bound| {
+                        self.trait_instance(target, bound)
+                            .is_some_and(|bound| super::bound_identity::same(&bound, required))
+                    })
             })
         {
             return Satisfied;
+        }
+        // An unconstrained type parameter is not a concrete impl target.
+        // Only its declared bounds can prove an obligation at this stage.
+        if matches!(target, Type::Variable(_) | Type::BoundVariable { .. }) {
+            return Unsatisfied;
         }
         let mut matches = 0;
         let mut failure = Unsatisfied;
@@ -236,28 +244,10 @@ impl DeclarationTypeResolver {
             {
                 return Unsatisfied;
             }
-            if let Type::Named { name, .. } = required
-                && let Some(declaration) = self.traits.get(name)
-            {
-                let module = name.rsplit_once("::").map_or_else(Vec::new, |(module, _)| {
-                    module.split("::").map(str::to_owned).collect()
-                });
-                for bound in &declaration.bounds {
-                    let result =
-                        self.solve(target, &self.resolve(&Type::named(bound), &module), query);
-                    if result != Satisfied {
-                        return result;
-                    }
-                }
-            } else if let Type::Named { name, .. } = required
-                && let Some(declaration) = crate::standard_library::builtin_trait_name(name)
-                    .and_then(rils_builtins::builtin)
-            {
-                for bound in declaration.supertraits {
-                    let result = self.solve(target, &Type::named(*bound), query);
-                    if result != Satisfied {
-                        return result;
-                    }
+            for bound in self.trait_supertraits(target, required) {
+                let result = self.solve(target, &bound, query);
+                if result != Satisfied {
+                    return result;
                 }
             }
             return Satisfied;

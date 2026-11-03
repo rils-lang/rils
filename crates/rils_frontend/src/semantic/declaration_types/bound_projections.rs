@@ -67,7 +67,7 @@ impl DeclarationTypeResolver {
                         .map(|bound| self.expand(bound, module, visiting))
                         .collect::<Vec<_>>();
                     let candidates =
-                        self.bound_projection_owners(&assumptions, owner.as_ref(), name);
+                        self.bound_projection_owners(base, &assumptions, owner.as_ref(), name);
                     let base = if candidates.len() == 1 {
                         child(base, visiting)
                     } else {
@@ -80,7 +80,8 @@ impl DeclarationTypeResolver {
                         .first()
                         .filter(|_| candidates.len() == 1)
                         .cloned()
-                        .or(owner);
+                        .or(owner)
+                        .map(|required| self.trait_instance(&base, &required).unwrap_or(required));
                     let (trait_name, trait_arguments) = match selected {
                         Some(Type::Named { name, arguments }) => (Some(name), arguments),
                         _ => (None, Vec::new()),
@@ -156,12 +157,13 @@ impl DeclarationTypeResolver {
 
     pub(super) fn bound_projection_owners(
         &self,
+        target: &Type,
         bounds: &[Type],
         owner: Option<&Type>,
         item: &str,
     ) -> Vec<Type> {
         let mut candidates = HashSet::new();
-        for bound in self.trait_ancestors(bounds) {
+        for bound in self.trait_ancestors(target, bounds) {
             let Type::Named { name, arguments } = bound else {
                 continue;
             };

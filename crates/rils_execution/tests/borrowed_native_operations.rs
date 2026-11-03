@@ -174,7 +174,9 @@ fn clone_projected_value_preserves_owner_and_reference_identity() {
 #[test]
 fn projected_iterator_advances_original_storage_and_clone_keeps_its_registration() {
     let int = |value| Value::from(rils_execution::value::native_i32(value));
-    let range = rils_execution::value::native_range(int(1), int(4)).unwrap();
+    let range = rils_execution::runtime_builtins::NativeOwnedContext::default()
+        .syntax_constructor("range", vec![int(1), int(4)])
+        .unwrap();
     let ty = Type::of_value(&range).unwrap();
     let context = TypedStorageContext::new(&[], &[]);
     let Value::Dynamic(tuple) = context
@@ -220,17 +222,18 @@ fn projected_iterator_advances_original_storage_and_clone_keeps_its_registration
         );
     }
     let cloned = call("Clone", "clone", &shared).unwrap();
-    let Value::Native(cloned) = cloned else {
-        panic!("registered native clone")
-    };
+    let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+    slot.borrow_mut().initialize(cloned);
+    let cloned = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
     assert_eq!(
-        rils_execution::value::native_ops::next(&cloned)
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .get_cloned::<i32>()
-            .unwrap(),
-        3
+        rils_execution::value::dynamic_option::take_owned(
+            call("Iterator", "next", &cloned).unwrap()
+        )
+        .unwrap()
+        .unwrap()
+        .get_cloned::<i32>()
+        .unwrap(),
+        3,
     );
     let original = call("Iterator", "next", &mutable).unwrap();
     assert_eq!(

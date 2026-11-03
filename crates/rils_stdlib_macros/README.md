@@ -65,13 +65,21 @@ Native iterator advancement still uses an adapter in
 `runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`
 trait's own method and concrete `Iterator` impls, so an inherent method named `next` keeps
 its generated bridge.
-Range retains its existing adapter; its dynamic stepping backend remains deferred.
+Range uses the finite native-instance protocol below. Its dynamic stepping backend remains deferred.
 Numeric families retain their existing intrinsic methods and constants, while marked
-Rust trait templates now export static Self factories through the existing typed
-constructor entry point. Each concrete primitive has its own member symbol and exact
-expected-type witness. The bridge calls the Rust method and uses NativeOutput; it does
-not select behavior by the method name or add a separate runtime registration protocol.
-Arguments may be Self or Copy scalars (integers, floats, bool and char).
+Rust trait templates export static Self factories through the existing typed
+constructor entry point and consuming methods through owned argument frames. Each
+concrete primitive has its own member symbol; factories require an exact expected-type
+witness. Arguments may be Self or Copy scalars (integers, floats, bool and char), and
+associated types may resolve to Self. The bridge calls the Rust method and uses
+NativeOutput. Explicit `panic!` branches reuse the fallible body transformation and
+become bridge errors; checked arithmetic and zero checks live in the stdlib bodies.
+The primitive fast path calls the same fallible methods. The generator does not select
+arithmetic behavior by method name or provide a separate implementation of the operator.
+
+String trait impls retain associated type bindings and support `self`, `mut self` and
+`&self`. Consuming methods move string payloads through the owned call frame; the
+stdlib `Add` body provides concatenation for operators, method calls and UFCS.
 
 Enum declarations export marked zero-argument trait factories returning Self through the
 same typed constructor interface and the existing Option/Result conversion bridge.
@@ -111,6 +119,36 @@ with Self or Copy primitive parameters. Trait calls use Rust UFCS; validation re
 receivers, borrowed parameters and return overrides. Constructors check exact result
 types and arity before invoking the body. bool, char and unit Default are real stdlib
 implementations using this bridge. Unsupported signatures fail during expansion.
+
+## Finite native instances
+
+A Rust generic wrapper can declare an exact set of compiled representations:
+
+```rust,ignore
+#[rils_struct]
+#[rils_native(instantiated, rils_stdlib::stdlib::range::Range)]
+#[rils_instances(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize)]
+#[rils_syntax(range, from_bounds)]
+#[rils_format(display)]
+pub struct Range<T> { current: T, end: T }
+```
+
+The initial protocol accepts one type parameter instantiated with native scalar types.
+Each instance implements `NativeInstance` and owns an exact Rust layout. Generated
+metadata lists the same supported language instances; Rust validates the original impl
+bounds for every emitted call. Duplicate/empty instance sets, unsupported arguments,
+public fields and simultaneous storage mappings produce declaration errors.
+
+Exported static constructors return Self and infer their instance from scalar inputs or
+an expected result. Shared and mutable receivers access original storage; inputs may be
+scalars or `&Self`, and outputs may be scalars, Self or Rust Option of those types.
+Method-level generics and owned receivers are currently rejected. Marked Clone and
+PartialEq impls supply borrowed cloning and equality; `rils_format(display)` selects the
+existing borrowed Display policy for Display and Debug. Algorithms stay in Rust methods.
+
+`rils_syntax(role, method)` selects an exported constructor used by a language syntax
+form. Frontend checks, interpreter and VM resolve the entry through shared declaration
+metadata. Range syntax therefore does not maintain an execution-layer integer list.
 
 ## Explicit opaque storage
 

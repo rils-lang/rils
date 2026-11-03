@@ -10,6 +10,7 @@ use crate::{
 
 mod builtin_requirements;
 mod generics;
+mod operators;
 mod visibility;
 
 pub(crate) fn analyze(
@@ -461,20 +462,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(operand);
                 match operator {
-                    UnaryOp::Not => self.expect_bool(operand, "operand of `!`"),
-                    UnaryOp::Negate => {
-                        let ty = self.ty(operand);
-                        let signed = matches!(
-                            ty,
-                            Type::Integer(integer) if integer.is_signed()
-                        ) || matches!(ty, Type::Float(_));
-                        if !signed && !matches!(ty, Type::Unknown | Type::Variable(_)) {
-                            self.diagnostic(
-                                format!("operand of unary `-` must be numeric, found `{ty}`"),
-                                *span,
-                            );
-                        }
-                    }
+                    UnaryOp::Not | UnaryOp::Negate => self.check_unary(*operator, operand, *span),
                     UnaryOp::Dereference => {
                         let ty = self.ty(operand);
                         if !matches!(
@@ -514,125 +502,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(left);
                 self.expression(right);
-                let left_type = self.ty(left);
-                let right_type = self.ty(right);
-                let target = match &left_type {
-                    Type::Variable(name) => self
-                        .generic_bounds
-                        .get(name)
-                        .map(|bounds| Type::BoundVariable {
-                            name: name.clone(),
-                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
-                        })
-                        .unwrap_or_else(|| left_type.clone()),
-                    _ => self.declaration_types.resolve_canonical(&left_type),
-                };
-                let right_contract_type = match &target {
-                    Type::BoundVariable { name, .. } => {
-                        right_type.substitute(&HashMap::from([(name.clone(), target.clone())]))
-                    }
-                    _ => right_type.clone(),
-                };
-                let contract = rils_builtins::binary_operator_contract(*operator);
-                let overloaded = contract.is_some_and(|(trait_name, _)| {
-                    self.declaration_types.trait_obligation(
-                        &target,
-                        &Type::Named {
-                            name: trait_name.into(),
-                            arguments: vec![
-                                self.declaration_types
-                                    .resolve_canonical(&right_contract_type),
-                            ],
-                        },
-                    ) == crate::semantic::TraitObligation::Satisfied
-                });
-                if let Some((trait_name, _)) = contract
-                    && matches!(target, Type::Variable(_) | Type::BoundVariable { .. })
-                    && !overloaded
-                {
-                    let message = format!(
-                        "type `{target}` does not implement required trait `{trait_name}<{right_type}>` for operator"
-                    );
-                    self.generic_type_diagnostics
-                        .push(AnalysisDiagnostic::error(message.clone(), left.span()));
-                    self.diagnostic(message, left.span());
-                } else if !overloaded && !binary_compatible(*operator, &left_type, &right_type) {
-                    self.diagnostic(
-                        format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
-                        right.span(),
-                    );
-                } else if let Some(trait_name) = rils_builtins::equality_contract(*operator) {
-                    let required = Type::Named {
-                        name: trait_name.into(),
-                        arguments: vec![
-                            self.declaration_types
-                                .resolve_canonical(&right_contract_type),
-                        ],
-                    };
-                    if !matches!(
-                        target,
-                        Type::Unknown
-                            | Type::IntegerVariable(_)
-                            | Type::FloatVariable(_)
-                            | Type::IntegerInference(_)
-                            | Type::FloatInference(_)
-                    ) && !matches!(
-                        right_contract_type,
-                        Type::Unknown
-                            | Type::IntegerVariable(_)
-                            | Type::FloatVariable(_)
-                            | Type::IntegerInference(_)
-                            | Type::FloatInference(_)
-                    ) && self.declaration_types.trait_obligation(&target, &required)
-                        != crate::semantic::TraitObligation::Satisfied
-                    {
-                        let message = format!(
-                            "type `{target}` does not implement required trait `{trait_name}<{right_type}>` for comparison"
-                        );
-                        self.generic_type_diagnostics
-                            .push(AnalysisDiagnostic::error(message.clone(), left.span()));
-                        self.diagnostic(message, left.span());
-                    }
-                } else if matches!(
-                    operator,
-                    BinaryOp::Less
-                        | BinaryOp::LessEqual
-                        | BinaryOp::Greater
-                        | BinaryOp::GreaterEqual
-                ) {
-                    let assumptions = self
-                        .generic_bounds
-                        .iter()
-                        .map(|(name, bounds)| {
-                            (
-                                name.clone(),
-                                Type::BoundVariable {
-                                    name: name.clone(),
-                                    bounds: bounds
-                                        .iter()
-                                        .map(|bound| self.syntax_type(bound))
-                                        .collect(),
-                                },
-                            )
-                        })
-                        .collect();
-                    let actual = self
-                        .declaration_types
-                        .resolve_canonical(&left_type)
-                        .substitute(&assumptions);
-                    let required = Type::named("core::cmp::PartialOrd");
-                    if !matches!(actual, Type::Unknown | Type::IntegerVariable(_))
-                        && self.declaration_types.trait_obligation(&actual, &required)
-                            != crate::semantic::TraitObligation::Satisfied
-                    {
-                        let message = format!(
-                            "type `{actual}` does not implement required trait `PartialOrd` for comparison"
-                        );
-                        self.generic_type_diagnostics
-                            .push(AnalysisDiagnostic::error(message.clone(), left.span()));
-                        self.diagnostic(message, left.span());
-                    }
-                }
+                self.check_binary(left, *operator, right);
             }
             Expr::Logical { left, right, .. } => {
                 self.expression(left);
@@ -645,10 +515,18 @@ impl<'a> Checker<'a> {
                 self.expression(end);
                 let start_type = self.ty(start);
                 let end_type = self.ty(end);
-                if !start_type.is_integer() || start_type != end_type {
+                let supported = crate::standard_library::syntax_constructor_type(
+                    "range",
+                    &[start_type.clone(), end_type.clone()],
+                )
+                .zip(crate::standard_library::syntax_constructor("range"))
+                .is_some_and(|(ty, (owner, _))| {
+                    crate::standard_library::builtin_instance_supported(owner, &ty)
+                });
+                if !supported {
                     self.diagnostic(
                         format!(
-                            "range bounds must have the same integer type, found `{start_type}` and `{end_type}`"
+                            "range bounds do not match a declared native instance, found `{start_type}` and `{end_type}`"
                         ),
                         start.span().merge(end.span()),
                     );
@@ -1026,21 +904,4 @@ impl<'a> Checker<'a> {
         self.diagnostics
             .push(AnalysisDiagnostic::error(message, span));
     }
-}
-
-fn binary_compatible(operator: BinaryOp, left: &Type, right: &Type) -> bool {
-    if matches!(left, Type::Unknown | Type::Variable(_))
-        || matches!(right, Type::Unknown | Type::Variable(_))
-        || matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual)
-    {
-        return true;
-    }
-    if matches!(
-        operator,
-        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual
-    ) {
-        return merge_types(left, right).is_some();
-    }
-    (left == right && left.is_numeric())
-        || (operator == BinaryOp::Add && left == &Type::String && right == &Type::String)
 }

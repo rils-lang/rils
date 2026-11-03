@@ -1,7 +1,7 @@
 use rils_builtins::{
     BUILTIN_MODULES, BUILTIN_SOURCES, BUILTINS, BuiltinBackend, BuiltinKind, BuiltinMemberKind,
-    BuiltinSourceKind, FLOAT_CONSTANTS, FLOAT_INTRINSICS, INTEGER_CONSTANTS, INTEGER_INTRINSICS,
-    IntrinsicKind, TypePattern, builtin, builtin_member, builtin_module_members, native_member,
+    BuiltinSourceKind, FLOAT_INTRINSICS, INTEGER_INTRINSICS, IntrinsicKind, TypePattern, builtin,
+    builtin_member, builtin_module_members, native_member,
 };
 use rils_stdlib_macros::decl_rils_source;
 
@@ -744,12 +744,10 @@ fn rils_numeric_files_supply_intrinsics_constants_and_docs() {
         TypePattern::Tuple(&[TypePattern::SelfType, TypePattern::Bool])
     );
     assert_eq!(
-        INTEGER_CONSTANTS
-            .iter()
-            .find(|constant| constant.name == "BITS")
+        builtin_member("i32", "BITS")
             .expect("integer BITS")
             .value_type,
-        TypePattern::U32
+        Some(TypePattern::U32)
     );
     assert_eq!(
         FLOAT_INTRINSICS
@@ -761,9 +759,7 @@ fn rils_numeric_files_supply_intrinsics_constants_and_docs() {
         &[TypePattern::SelfType, TypePattern::SelfType]
     );
     assert_eq!(
-        FLOAT_CONSTANTS
-            .iter()
-            .find(|constant| constant.name == "NEG_INFINITY")
+        builtin_member("f64", "NEG_INFINITY")
             .expect("float NEG_INFINITY")
             .documentation,
         "Negative infinity."
@@ -918,8 +914,8 @@ fn io_error_shapes_and_module_exports_come_from_stdlib() {
 fn exported_fn_trait_keeps_its_generic_contract() {
     for (name, supertrait) in [
         ("FnOnce", None),
-        ("FnMut", Some("FnOnce")),
-        ("Fn", Some("FnMut")),
+        ("FnMut", Some("FnOnce<Args,Output>")),
+        ("Fn", Some("FnMut<Args,Output>")),
     ] {
         let declaration =
             rils_builtins::builtin(name).expect("callable trait is exported by rils_stdlib");

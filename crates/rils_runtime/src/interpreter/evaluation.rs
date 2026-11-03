@@ -20,6 +20,16 @@ impl Interpreter {
         expression: &Expr,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        // Expressions can enter native bridges before the next script-call guard.
+        // Check before allocating the evaluation frame, not just at user calls.
+        stack::grow(|| self.evaluate_inner(expression, environment))
+    }
+
+    fn evaluate_inner(
+        &mut self,
+        expression: &Expr,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
         self.tick(expression.span())?;
         let constructs_storage = matches!(
             expression,
@@ -238,8 +248,8 @@ impl Interpreter {
                         .resolve_place(expression, &environment, *span)?
                         .read(*span);
                 }
-                let value = self.evaluate(operand, environment)?;
-                self.unary(*operator, value, *span)
+                let value = self.evaluate(operand, environment.clone())?;
+                self.unary(*operator, value, *span, environment)
             }
             Expr::Cast {
                 operand,
@@ -262,15 +272,7 @@ impl Interpreter {
                 right,
                 span,
             } => {
-                if matches!(
-                    operator,
-                    BinaryOp::Equal
-                        | BinaryOp::NotEqual
-                        | BinaryOp::Less
-                        | BinaryOp::LessEqual
-                        | BinaryOp::Greater
-                        | BinaryOp::GreaterEqual
-                ) {
+                if rils_builtins::comparison_contract(*operator).is_some() {
                     let numeric = self
                         .semantic_expression_ids
                         .as_ref()
@@ -282,8 +284,8 @@ impl Interpreter {
                         let right = self.evaluate(right, environment)?;
                         return self.binary(left, *operator, right, *span);
                     }
-                    let left = self.comparison_operand(left, environment.clone())?;
-                    let right = self.comparison_operand(right, environment.clone())?;
+                    let left = self.borrowed_operand(left, environment.clone())?;
+                    let right = self.borrowed_operand(right, environment.clone())?;
                     let declarations =
                         crate::runtime_builtins::NativeOwnedContext::from_environment(
                             &environment.borrow(),
@@ -297,23 +299,13 @@ impl Interpreter {
                                 receiver, trait_name, method, arguments, *span,
                             )
                         };
-                    let result = if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
-                        crate::runtime_builtins::test_partial_equal(
-                            &left,
-                            &right,
-                            *operator == BinaryOp::NotEqual,
-                            &declarations,
-                            &mut callback,
-                        )
-                    } else {
-                        crate::runtime_builtins::test_partial_order(
-                            &left,
-                            *operator,
-                            &right,
-                            &declarations,
-                            &mut callback,
-                        )
-                    }
+                    let result = crate::runtime_builtins::test_comparison(
+                        &left,
+                        *operator,
+                        &right,
+                        &declarations,
+                        &mut callback,
+                    )
                     .map_err(|error| match error {
                         crate::runtime_builtins::NativeCallError::Bridge(message) => {
                             RuntimeError::new(message, *span)
@@ -326,8 +318,7 @@ impl Interpreter {
                 let right = self.evaluate(right, environment.clone())?;
                 if let Some((trait_name, method)) =
                     rils_builtins::binary_operator_contract(*operator)
-                    && !Type::of_value(&left)
-                        .is_some_and(|ty| ty.is_numeric() || ty == Type::String)
+                    && !Type::of_value(&left).is_some_and(|ty| ty.is_numeric())
                     && let Some(rhs) = Type::of_value(&right)
                 {
                     let trait_instance = Type::Named {
@@ -369,7 +360,9 @@ impl Interpreter {
             Expr::Range { start, end, span } => {
                 let start = self.evaluate(start, environment.clone())?;
                 let end = self.evaluate(end, environment)?;
-                native_range(start, end).map_err(|message| RuntimeError::new(message, *span))
+                rils_execution::runtime_builtins::NativeOwnedContext::default()
+                    .syntax_constructor("range", vec![start, end])
+                    .map_err(|message| RuntimeError::new(message, *span))
             }
             Expr::Call { .. } | Expr::If { .. } | Expr::Match { .. } | Expr::Block(_) => {
                 self.evaluate_control(expression, environment)

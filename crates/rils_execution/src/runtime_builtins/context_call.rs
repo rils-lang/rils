@@ -118,6 +118,19 @@ pub fn compare_script<E>(
 }
 
 /// Compare through the declared PartialOrd implementation using the caller's context.
+pub fn test_comparison<E>(
+    left: &Value,
+    operator: crate::ast::BinaryOp,
+    right: &Value,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<bool, NativeCallError<E>> {
+    let mut context =
+        Context::with_declarations(&[left.clone(), right.clone()], callback, declarations)?;
+    rils_stdlib::stdlib::comparison::context::test_comparison(&mut context, left, operator, right)
+}
+
+/// Compare through the declared PartialOrd implementation using the caller's context.
 pub fn test_partial_order<E>(
     left: &Value,
     operator: crate::ast::BinaryOp,
@@ -418,6 +431,16 @@ impl<E> NativeCallContext for Context<'_, E> {
         method: &str,
         arguments: &[Value],
     ) -> Result<Option<Value>, Self::Error> {
+        if let Some(member) = crate::value::native_ops::declared_method(receiver, method) {
+            let mut inputs = Vec::with_capacity(arguments.len() + 1);
+            inputs.push(receiver.clone());
+            inputs.extend_from_slice(arguments);
+            if let Some(result) =
+                super::call_native_symbol(member.native_symbol.expect("declared bridge"), &inputs)
+            {
+                return result.map(Some).map_err(Into::into);
+            }
+        }
         if !crate::value::native_ops::has_method(receiver, method)? {
             return Ok(None);
         }

@@ -1,8 +1,5 @@
 use super::*;
 
-const INTERPRETER_STACK_RED_ZONE: usize = 128 * 1024;
-const INTERPRETER_STACK_SEGMENT: usize = 2 * 1024 * 1024;
-
 impl Interpreter {
     pub(in crate::interpreter) fn specialize_user_function(
         &self,
@@ -118,11 +115,7 @@ impl Interpreter {
                 span,
             ));
         }
-        stacker::maybe_grow(
-            INTERPRETER_STACK_RED_ZONE,
-            INTERPRETER_STACK_SEGMENT,
-            || self.call_user_function_inner(function, arguments, span, expected, explicit),
-        )
+        stack::grow(|| self.call_user_function_inner(function, arguments, span, expected, explicit))
     }
 
     fn call_user_function_inner(

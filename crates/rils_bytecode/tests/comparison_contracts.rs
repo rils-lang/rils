@@ -347,7 +347,8 @@ fn equality_contracts_reject_undeclared_or_invalid_implementations() {
         ),
         (
             include_str!("fixtures/comparison_contracts/derived_missing_partial_eq.rils"),
-            "cannot derive",
+            // The expanded body can report the missing field trait before the derive checker.
+            "PartialEq",
         ),
         (
             include_str!("fixtures/comparison_contracts/missing_eq_supertrait.rils"),

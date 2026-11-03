@@ -1,0 +1,20 @@
+struct Left { value: i32 }
+struct Right { value: i32 }
+impl PartialEq<Right> for Left {
+    fn eq(&self, other: &Right) -> bool { self.value == other.value }
+}
+impl PartialOrd<Right> for Left {
+    fn partial_cmp(&self, other: &Right) -> Option<Ordering> { None }
+}
+trait Comparable<Rhs>: PartialOrd<Rhs> {}
+impl Comparable<Right> for Left {}
+fn generic<T: Comparable<U>, U>(left: &T, right: &U) -> bool {
+    left.lt(right) && left.eq(right)
+}
+fn integers<T: PartialOrd<i32>>(left: &T, right: &i32) -> bool {
+    left.ge(right)
+}
+let left = Left { value: 1 };
+let right = Right { value: 2 };
+left.partial_cmp(&right);
+generic(&left, &right)

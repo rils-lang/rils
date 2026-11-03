@@ -15,11 +15,23 @@ pub(crate) fn builtin_runtime_member(
     if value.host_type_definition().ok()?.is_some() {
         return None;
     }
-    let member = if crate::value::native_ops::is_iterator(value) {
-        rils_builtins::builtin_member("Iterator", name)
-    } else {
-        rils_frontend::standard_library::builtin_member_for_type(&ty, name)
-    }?;
+    let member =
+        rils_frontend::standard_library::builtin_member_for_type(&ty, name).or_else(|| {
+            crate::value::native_ops::is_iterator(value)
+                .then(|| rils_builtins::builtin_member("Iterator", name))
+                .flatten()
+        });
+    if member.is_none()
+        && name == "into_iter"
+        && value.as_reference().is_none()
+        && crate::value::native_ops::is_iterator(value)
+    {
+        return Some((
+            BuiltinMethod::IteratorIdentity,
+            rils_builtins::ReceiverMode::Owned,
+        ));
+    }
+    let member = member?;
     let array = matches!(ty, Type::Array { .. });
     if array && !rils_builtins::sequence_view_member(member, value.as_reference().is_none()) {
         return None;

@@ -112,7 +112,9 @@ fn all_string_members_have_native_bindings() {
         let signature = method.signature.unwrap();
         let mut arguments = Vec::new();
         if method.receiver.is_some() {
-            assert!(receiver.descriptor().has_method(symbol));
+            if method.receiver != Some(rils_builtins::ReceiverMode::Owned) {
+                assert!(receiver.descriptor().has_method(symbol));
+            }
             arguments.push(string(" abc abc "));
         }
         for parameter in signature.parameters {
@@ -121,7 +123,16 @@ fn all_string_members_have_native_bindings() {
                 _ => string("abc"),
             });
         }
-        let result = call(symbol, &arguments);
+        let result = if runtime_builtins::requires_owned_native_call(symbol) {
+            runtime_builtins::call_native_owned_symbol(
+                symbol,
+                arguments,
+                &runtime_builtins::NativeOwnedContext::default(),
+            )
+            .expect("exported owned string method")
+        } else {
+            call(symbol, &arguments)
+        };
         assert!(result.is_ok(), "{}: {result:?}", method.name);
     }
 }

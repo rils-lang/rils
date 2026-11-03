@@ -5,13 +5,19 @@ use rils_stdlib_macros::decl_rils;
 pub mod context;
 mod derive;
 mod equality;
+pub use equality::equal_storage;
 
-/// The declared equality contract used by equality expressions.
-pub fn equality_contract(operator: rils_syntax::ast::BinaryOp) -> Option<&'static str> {
+/// The borrowed trait contract used by comparison expressions.
+pub fn comparison_contract(
+    operator: rils_syntax::ast::BinaryOp,
+) -> Option<(&'static str, &'static str)> {
     match operator {
-        rils_syntax::ast::BinaryOp::Equal | rils_syntax::ast::BinaryOp::NotEqual => {
-            Some("core::cmp::PartialEq")
-        }
+        rils_syntax::ast::BinaryOp::Equal => Some(("core::cmp::PartialEq", "eq")),
+        rils_syntax::ast::BinaryOp::NotEqual => Some(("core::cmp::PartialEq", "ne")),
+        rils_syntax::ast::BinaryOp::Less => Some(("core::cmp::PartialOrd", "lt")),
+        rils_syntax::ast::BinaryOp::LessEqual => Some(("core::cmp::PartialOrd", "le")),
+        rils_syntax::ast::BinaryOp::Greater => Some(("core::cmp::PartialOrd", "gt")),
+        rils_syntax::ast::BinaryOp::GreaterEqual => Some(("core::cmp::PartialOrd", "ge")),
         _ => None,
     }
 }
@@ -57,19 +63,23 @@ mod ordering {
 #[decl_rils(core::cmp)]
 mod partial_ord {
     #[allow(unused_imports)]
-    use super::{super::option::Option, Ordering};
+    use super::{super::option::Option, super::option::Option::Some, Ordering};
 
     /// Values that may be compared, including incomparable pairs.
     #[rils_trait]
-    pub trait PartialOrd: ::core::cmp::PartialOrd {
+    #[allow(
+        clippy::match_like_matches_macro,
+        reason = "these default bodies are also emitted as Rils source, without Rust's matches! macro"
+    )]
+    pub trait PartialOrd<Rhs = Self>: ::core::cmp::PartialOrd<Rhs> + super::PartialEq<Rhs> {
         /// Compares two values, or returns None when they are incomparable.
         #[rils_context(rils_stdlib::stdlib::comparison::context::partial_cmp)]
-        fn partial_cmp(&self, other: &Self) -> Option<Ordering>;
+        fn partial_cmp(&self, other: &Rhs) -> Option<Ordering>;
 
         /// Returns whether this value precedes the other.
         #[rils_context(rils_stdlib::stdlib::comparison::context::lt)]
-        fn lt(&self, other: &Self) -> bool {
-            match <Self as PartialOrd>::partial_cmp(self, other) {
+        fn lt(&self, other: &Rhs) -> bool {
+            match <Self as PartialOrd<Rhs>>::partial_cmp(self, other) {
                 Some(Ordering::Less) => true,
                 _ => false,
             }
@@ -77,8 +87,8 @@ mod partial_ord {
 
         /// Returns whether this value precedes or equals the other.
         #[rils_context(rils_stdlib::stdlib::comparison::context::le)]
-        fn le(&self, other: &Self) -> bool {
-            match <Self as PartialOrd>::partial_cmp(self, other) {
+        fn le(&self, other: &Rhs) -> bool {
+            match <Self as PartialOrd<Rhs>>::partial_cmp(self, other) {
                 Some(Ordering::Less) => true,
                 Some(Ordering::Equal) => true,
                 _ => false,
@@ -87,8 +97,8 @@ mod partial_ord {
 
         /// Returns whether this value follows the other.
         #[rils_context(rils_stdlib::stdlib::comparison::context::gt)]
-        fn gt(&self, other: &Self) -> bool {
-            match <Self as PartialOrd>::partial_cmp(self, other) {
+        fn gt(&self, other: &Rhs) -> bool {
+            match <Self as PartialOrd<Rhs>>::partial_cmp(self, other) {
                 Some(Ordering::Greater) => true,
                 _ => false,
             }
@@ -96,8 +106,8 @@ mod partial_ord {
 
         /// Returns whether this value follows or equals the other.
         #[rils_context(rils_stdlib::stdlib::comparison::context::ge)]
-        fn ge(&self, other: &Self) -> bool {
-            match <Self as PartialOrd>::partial_cmp(self, other) {
+        fn ge(&self, other: &Rhs) -> bool {
+            match <Self as PartialOrd<Rhs>>::partial_cmp(self, other) {
                 Some(Ordering::Greater) => true,
                 Some(Ordering::Equal) => true,
                 _ => false,

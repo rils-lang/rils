@@ -1,7 +1,7 @@
 use super::*;
 
 impl Interpreter {
-    pub(super) fn comparison_operand(
+    pub(super) fn borrowed_operand(
         &mut self,
         expression: &Expr,
         environment: EnvironmentRef,
@@ -25,20 +25,25 @@ impl Interpreter {
         }
     }
     pub(super) fn unary(
-        &self,
+        &mut self,
         operator: UnaryOp,
         value: Value,
         span: Span,
+        environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
-        match (operator, value) {
-            (UnaryOp::Not, value) => Ok(Value::from(rils_execution::value::native_bool(
-                !self.condition_value(&value, span)?,
-            ))),
-            (UnaryOp::Negate, value) => {
-                crate::numeric::negate(value).map_err(|message| RuntimeError::new(message, span))
-            }
-            (UnaryOp::Dereference, _) => unreachable!("dereference is handled during evaluation"),
-        }
+        let (trait_name, method) = rils_builtins::unary_operator_contract(operator)
+            .expect("dereference is handled during evaluation");
+        self.invoke_owned_trait(
+            value,
+            &Type::named(trait_name),
+            method,
+            vec![],
+            span,
+            environment,
+        )?
+        .ok_or_else(|| {
+            RuntimeError::new(format!("no applicable `{trait_name}` implementation"), span)
+        })
     }
 
     pub(super) fn binary(
@@ -48,28 +53,6 @@ impl Interpreter {
         right: Value,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        use BinaryOp::*;
-
-        if matches!(operator, Equal | NotEqual) {
-            let equal = left
-                .try_equal(&right)
-                .map_err(|message| RuntimeError::new(message, span))?;
-            return Ok(Value::from(rils_execution::value::native_bool(
-                if operator == Equal { equal } else { !equal },
-            )));
-        }
-
-        if operator == Add
-            && let (Some(left), Some(right)) = (
-                left.get_cloned::<String>().ok(),
-                right.get_cloned::<String>().ok(),
-            )
-        {
-            return Ok(Value::from(rils_execution::value::native_string(format!(
-                "{left}{right}"
-            ))));
-        }
-
         crate::numeric::binary(left, operator, right)
             .map_err(|message| RuntimeError::new(message, span))
     }

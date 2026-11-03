@@ -255,9 +255,8 @@ pub(super) fn type_implements_trait(
     };
     let trait_name = rils_frontend::standard_library::builtin_type_name(&canonical_trait)
         .unwrap_or(&canonical_trait);
-    // Native iterator backends still carry Rust-only bounds (e.g. RangeStep).
-    // Keep their existing declared iterator protocol until those bounds have a
-    // language representation; source impls always go through the shared solver.
+    // Resolve native iterator capabilities through shared declarations, including
+    // concrete instance restrictions. Source impls use the shared solver below.
     if !matches!(actual, Type::Named { name, .. } if environment.borrow().is_declared_type(name)) {
         if trait_name == "Iterator"
             && rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some()

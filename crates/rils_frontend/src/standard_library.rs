@@ -1,3 +1,7 @@
+mod associated;
+mod instances;
+pub use associated::builtin_associated_member_type;
+pub use instances::{builtin_instance_supported, syntax_constructor, syntax_constructor_type};
 mod declarations;
 mod requirements;
 pub use requirements::builtin_method_requirements;
@@ -138,6 +142,9 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
             None
         };
     };
+    if member.kind == rils_builtins::BuiltinMemberKind::Constant {
+        return None;
+    }
     let signature = member.signature?;
     for parameter in member.type_parameters {
         generics.insert(parameter, Type::Variable((*parameter).into()));
@@ -464,6 +471,12 @@ pub fn builtin_type_arguments(
         _ => return None,
     };
     let declaration = builtin_named_declaration(name)?;
+    if arguments.len() == declaration.type_parameters.len()
+        && !builtin_instance_supported(declaration, object)
+        && object.is_concrete_type()
+    {
+        return None;
+    }
     if declaration.kind == rils_builtins::BuiltinKind::Primitive
         && Type::from_primitive_name(declaration.path).as_ref() != Some(object)
     {
@@ -604,6 +617,11 @@ pub fn resolve_member_pattern(
         {
             generics[path].clone()
         }
+        TypePattern::Named { path, arguments }
+            if arguments.is_empty() && Type::from_primitive_name(path).is_some() =>
+        {
+            Type::from_primitive_name(path).expect("declared primitive")
+        }
         TypePattern::Named { path, arguments } => Type::Named {
             name: path.into(),
             arguments: arguments
@@ -630,6 +648,11 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
         TypePattern::U32 => Type::Integer(crate::types::IntegerType::U32),
         TypePattern::U8 => Type::Integer(crate::types::IntegerType::U8),
         TypePattern::Usize => Type::USIZE,
+        TypePattern::Named { path, arguments }
+            if arguments.is_empty() && Type::from_primitive_name(path).is_some() =>
+        {
+            Type::from_primitive_name(path).expect("declared primitive")
+        }
         TypePattern::Named { path, arguments } => Type::Named {
             name: path.into(),
             arguments: arguments

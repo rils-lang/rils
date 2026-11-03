@@ -34,20 +34,6 @@ pub(super) fn resolve_host_or_builtin_member(
             method,
         }))));
     }
-    if name == "into_iter"
-        && Type::of_value(value).is_some_and(|ty| {
-            let Type::Named { name, .. } = ty else {
-                return false;
-            };
-            rils_builtins::builtin(&name)
-                .is_some_and(|definition| definition.member("next").is_some())
-        })
-    {
-        return Ok(Some(Value::from_callable(Rc::new(BuiltinBoundMethod {
-            receiver: Rc::new(value.clone()),
-            method: BuiltinMethod::IteratorIdentity,
-        }))));
-    }
     let Some(definition) = value
         .host_type_definition()
         .map_err(|message| RuntimeError::new(message, span))?

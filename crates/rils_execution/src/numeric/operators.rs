@@ -13,9 +13,3 @@ pub(super) fn binary<T: PrimitiveArithmetic + NativeInput + NativeOutput>(
         ArithmeticResult::Bool(value) => value.into_value(),
     }
 }
-
-pub(super) fn negate<T: PrimitiveArithmetic + NativeInput + NativeOutput>(
-    value: &Value,
-) -> Result<Value, String> {
-    T::from_value(value)?.negate()?.into_value()
-}

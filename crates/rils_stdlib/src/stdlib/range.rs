@@ -34,7 +34,10 @@ mod native {
 
     /// A half-open integer range.
     #[rils_struct]
-    #[derive(Clone, PartialEq)]
+    #[rils_native(instantiated, rils_stdlib::stdlib::range::Range)]
+    #[rils_instances(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize)]
+    #[rils_syntax(range, from_bounds)]
+    #[rils_format(display)]
     pub struct Range<T> {
         current: T,
         end: T,
@@ -47,10 +50,14 @@ mod native {
     }
 
     impl<T: RangeStep> Range<T> {
+        /// Creates a half-open range from its inclusive start and exclusive end.
+        #[export_rils]
         pub fn from_bounds(current: T, end: T) -> Self {
             Self { current, end }
         }
 
+        /// Returns the current position without advancing the range.
+        #[export_rils]
         pub fn current(&self) -> T {
             self.current
         }
@@ -69,6 +76,25 @@ mod native {
     }
 
     #[rils_impl]
+    impl<T: Clone> Clone for Range<T> {
+        /// Copies the bounds into an independently advancing range.
+        fn clone(&self) -> Self {
+            Self {
+                current: self.current.clone(),
+                end: self.end.clone(),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<T: PartialEq> PartialEq for Range<T> {
+        /// Compares the current positions and exclusive ends.
+        fn eq(&self, other: &Self) -> bool {
+            self.current == other.current && self.end == other.end
+        }
+    }
+
+    #[rils_impl]
     impl<T: RangeStep> std::iter::Iterator for Range<T> {
         type Item = T;
 
@@ -80,16 +106,3 @@ mod native {
 }
 
 pub use native::Range;
-
-pub const NATIVE_FORMAT_RANGE: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::capability(|ty, kind| {
-        use rils_syntax::{Type, format::FormatKind};
-        match ty {
-            Type::Named { name, arguments }
-                if name == "Range" && arguments.len() == 1 && kind == FormatKind::Debug =>
-            {
-                Some(arguments.clone())
-            }
-            _ => None,
-        }
-    });

@@ -1,0 +1,14 @@
+type Number = __TYPE__;
+let a: Number = __TWENTY__;
+let b: Number = __THREE__;
+let add = a + b;
+let sub = a - b;
+let mul = a * b;
+let div = a / b;
+let rem = a % b;
+add == __ADD__ && sub == __SUB__ && mul == __MUL__ && rem == __REM__
+    && a.add(b) == add && <Number as core::ops::Add>::add(a, b) == add
+    && a.sub(b) == sub && <Number as core::ops::Sub>::sub(a, b) == sub
+    && a.mul(b) == mul && <Number as core::ops::Mul>::mul(a, b) == mul
+    && a.div(b) == div && <Number as core::ops::Div>::div(a, b) == div
+    && a.rem(b) == rem && <Number as core::ops::Rem>::rem(a, b) == rem

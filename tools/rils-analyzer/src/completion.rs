@@ -58,6 +58,10 @@ impl Server {
                     })
                     .unwrap_or_default();
                 if let Some(analysis) = current_analysis {
+                    inherent_items.extend(analysis.bound_trait_members_at(document.source_id, dot_offset).iter().filter(|(_, name, _)| name.starts_with(&member_prefix)).map(|(owner, name, signature)| {
+                            let label = function_declaration(name, signature);
+                            json!({"label": label, "filterText": name, "insertText": name, "kind": 2, "detail": format!("{owner}::{name}")})
+                    }));
                     inherent_items.extend(
                         analysis
                             .native_trait_members(receiver_type)
@@ -200,64 +204,47 @@ impl Server {
                 offset,
             )));
         };
-        if rils_builtins::IntegerType::from_name(&qualifier).is_some() {
-            let mut items = rils_builtins::INTEGER_CONSTANTS
-                .iter()
-                .filter(|item| item.name.starts_with(&member_prefix))
-                .map(integer_constant_completion)
-                .collect::<Vec<_>>();
-            items.extend(
-                rils_builtins::INTEGER_INTRINSICS
-                    .iter()
-                    .filter(|item| {
-                        item.kind == rils_builtins::IntrinsicKind::AssociatedFunction
-                            && item.name.starts_with(&member_prefix)
-                    })
-                    .map(integer_intrinsic_completion),
-            );
-            return Ok(json!(items));
-        }
-        if rils_frontend::FloatType::from_name(&qualifier).is_some() {
-            let items = rils_builtins::FLOAT_CONSTANTS
-                .iter()
-                .filter(|item| item.name.starts_with(&member_prefix))
-                .map(float_constant_completion)
-                .collect::<Vec<_>>();
-            return Ok(json!(items));
-        }
-        let builtin_qualifier = qualifier.rsplit_once("::").map_or_else(
-            || Some(qualifier.as_str()),
-            |(module, name)| {
-                rils_builtins::builtin_module_members(module)
-                    .contains(&name)
-                    .then_some(name)
-            },
-        );
-        if let Some((builtin_name, declaration)) = builtin_qualifier
-            .and_then(|name| rils_builtins::builtin(name).map(|declaration| (name, declaration)))
-            && matches!(
-                declaration.kind,
-                rils_builtins::BuiltinKind::Primitive
-                    | rils_builtins::BuiltinKind::Struct
-                    | rils_builtins::BuiltinKind::Enum
+        let owner_end = offset - member_prefix.len() - 2;
+        let resolved = analysis(document).and_then(|analysis| {
+            analysis.builtin_associated_owner_at(document.source_id, owner_end)
+        });
+        let recovered = if resolved.is_none() {
+            let mut source = document.text.clone();
+            source.insert_str(offset, "__rils_completion");
+            if offset == document.text.len() {
+                source.push(';');
+            }
+            analyze_with_host_and_source_id_and_external_exports(
+                &source,
+                document.source_id,
+                &self.host_contract,
+                &HashMap::new(),
             )
+            .ok()
+        } else {
+            None
+        };
+        let resolved = resolved.or_else(|| {
+            recovered.as_ref().and_then(|analysis| {
+                analysis.builtin_associated_owner_at(document.source_id, owner_end)
+            })
+        });
+        if let Some(owner) = resolved
+            && let Some((declaration, _)) =
+                rils_frontend::standard_library::builtin_type_arguments(owner)
         {
-            let ty = Type::Named {
-                name: builtin_name.into(),
-                arguments: declaration
-                    .type_parameters
-                    .iter()
-                    .map(|_| Type::Unknown)
-                    .collect(),
-            };
             let items = declaration
                 .members
                 .iter()
                 .filter(|member| {
-                    member.kind == rils_builtins::BuiltinMemberKind::AssociatedFunction
-                        && member.name.starts_with(&member_prefix)
+                    matches!(
+                        member.kind,
+                        rils_builtins::BuiltinMemberKind::Constant
+                            | rils_builtins::BuiltinMemberKind::AssociatedFunction
+                            | rils_builtins::BuiltinMemberKind::Method
+                    ) && member.name.starts_with(&member_prefix)
                 })
-                .map(|member| builtin_member_completion(&ty, member))
+                .map(|member| builtin_member_completion(owner, member))
                 .collect::<Vec<_>>();
             return Ok(json!(items));
         }

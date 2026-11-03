@@ -22,6 +22,13 @@ pub(super) struct Method<'a> {
 }
 
 impl Method<'_> {
+    pub fn owned(&self) -> bool {
+        self.item
+            .sig
+            .receiver()
+            .is_some_and(|receiver| receiver.reference.is_none())
+    }
+
     pub fn trait_path(&self) -> Option<&Path> {
         self.implementation
             .and_then(|item| item.trait_.as_ref())
@@ -77,7 +84,7 @@ impl Definition {
                 _ => None,
             })
             .ok_or_else(|| Error::new_spanned(&module, "expected String wrapper"))?;
-        let traits = trait_impls::parse(&item.attrs)?;
+        let mut traits = trait_impls::parse(&item.attrs)?;
         let mut methods = Vec::new();
         let mut trait_impls = Vec::new();
         let mut exported_impls = Vec::new();
@@ -104,13 +111,17 @@ impl Definition {
                     &item.generics,
                     item.attrs.iter().any(|attr| attr.path().is_ident("rils_struct")),
                 )? {
-                    if implementation.items.iter().any(|item| !matches!(item, ImplItem::Fn(_))) {
+                    if implementation.items.iter().any(|item| !matches!(item, ImplItem::Fn(_) | ImplItem::Type(_))) {
                         return Err(Error::new_spanned(
                             implementation,
-                            "string trait bridges currently support method items only",
+                            "string trait bridges support methods and associated types",
                         ));
                     }
-                    trait_impls.push(parsed);
+                    if parsed.requirements.is_empty() {
+                        traits.push(trait_impls::implementation_path(implementation)?);
+                    } else {
+                        trait_impls.push(parsed);
+                    }
                     exported_impls.push(implementation.clone());
                 }
             } else {
@@ -174,11 +185,11 @@ impl Definition {
                 ));
             }
             if item.sig.receiver().is_some_and(|receiver| {
-                receiver.reference.is_none() || receiver.mutability.is_some()
+                receiver.reference.is_some() && receiver.mutability.is_some()
             }) {
                 return Err(Error::new_spanned(
                     item,
-                    "string native receiver must be &self",
+                    "string native receiver must be self, mut self or &self",
                 ));
             }
             if item
@@ -249,6 +260,8 @@ impl Definition {
             for member in &implementation.items {
                 if let ImplItem::Fn(method) = member {
                     write_method(&mut source, method);
+                } else if let ImplItem::Type(item) = member {
+                    source.push_str(&format!("    {}\n", item.to_token_stream()));
                 }
             }
             source.push_str("}\n");

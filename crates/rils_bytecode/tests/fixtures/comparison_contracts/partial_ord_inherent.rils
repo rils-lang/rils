@@ -1,0 +1,11 @@
+#[derive(PartialEq)]
+struct Value { value: i32 }
+impl PartialOrd for Value {
+    fn partial_cmp(&self, rhs: &Self) -> Option<Ordering> { Some(Ordering::Less) }
+}
+impl Value {
+    fn lt(&self, rhs: &Self) -> bool { false }
+}
+let a = Value { value: 1 };
+let b = Value { value: 2 };
+a < b && !a.lt(&b) && <Value as core::cmp::PartialOrd>::lt(&a, &b)

@@ -1,0 +1,20 @@
+struct Wrapper<T> { value: T }
+impl<T: PartialEq<U>, U> PartialEq<Wrapper<U>> for Wrapper<T> {
+    fn eq(&self, rhs: &Wrapper<U>) -> bool { self.value == rhs.value }
+}
+impl<T: PartialOrd<U>, U> PartialOrd<Wrapper<U>> for Wrapper<T> {
+    fn partial_cmp(&self, rhs: &Wrapper<U>) -> Option<Ordering> {
+        <T as PartialOrd<U>>::partial_cmp(&self.value, &rhs.value)
+    }
+}
+struct Left { value: i32 }
+struct Right { value: i32 }
+impl PartialEq<Right> for Left {
+    fn eq(&self, rhs: &Right) -> bool { self.value == rhs.value }
+}
+impl PartialOrd<Right> for Left {
+    fn partial_cmp(&self, rhs: &Right) -> Option<Ordering> { self.value.partial_cmp(&rhs.value) }
+}
+let a = Wrapper { value: Left { value: 2 } };
+let b = Wrapper { value: Right { value: 3 } };
+a < b && a.lt(&b) && a.value.value == 2 && b.value.value == 3

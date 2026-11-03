@@ -42,6 +42,10 @@ pub(in crate::decl_rils) fn parameter(item: &ItemStruct) -> syn::Result<Option<P
         ));
     }
     let specification: Specification = marker.parse_args()?;
+    if specification.kind == "instantiated" {
+        super::instances::specification(item)?;
+        return Ok(None);
+    }
     if specification.kind != "opaque" {
         return Err(Error::new_spanned(marker, "expected opaque native mapping"));
     }

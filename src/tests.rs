@@ -1086,7 +1086,10 @@ fn integer_ranges_work_with_for_loops() {
     );
 
     let error = eval_value("for value in 0..2.5 {}").unwrap_err();
-    assert!(error.to_string().contains("range bounds"));
+    assert!(
+        error.to_string().contains("unsupported native instance"),
+        "{error}"
+    );
 }
 
 #[test]

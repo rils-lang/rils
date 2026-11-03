@@ -3,7 +3,7 @@
 use super::Definition;
 use crate::type_patterns;
 use proc_macro::TokenStream;
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, quote};
 use syn::{Error, FnArg, ItemMod, Path, ReturnType, Type};
 
 impl Definition {
@@ -48,7 +48,7 @@ impl Definition {
                 source.push_str(&format!("    {signature} {{}}\n"));
             }
             source.push_str("}\n");
-            for implementation in &self.exported_impls {
+            for implementation in self.implementations(mapping) {
                 let trait_name = &implementation
                     .trait_
                     .as_ref()
@@ -60,6 +60,10 @@ impl Definition {
                     .ident;
                 source.push_str(&format!("impl {trait_name} for {} {{\n", mapping.primitive));
                 for member in &implementation.items {
+                    if let syn::ImplItem::Type(item) = member {
+                        source.push_str(&format!("    {}\n", item.to_token_stream()));
+                        continue;
+                    }
                     let syn::ImplItem::Fn(method) = member else {
                         unreachable!()
                     };
@@ -128,74 +132,13 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             })
         })
         .collect::<syn::Result<Vec<_>>>();
-    let constants = definition
-        .methods
-        .iter()
-        .filter(|method| {
-            method
-                .attrs
-                .iter()
-                .any(|attr| attr.path().is_ident("constant"))
-        })
-        .map(|method| {
-            let name = method.sig.ident.to_string();
-            let variant_name = match name.as_str() {
-                "MIN" => "Min",
-                "MAX" => "Max",
-                "BITS" if !definition.float => "Bits",
-                "EPSILON" if definition.float => "Epsilon",
-                "MIN_POSITIVE" if definition.float => "MinPositive",
-                "NAN" if definition.float => "Nan",
-                "INFINITY" if definition.float => "Infinity",
-                "NEG_INFINITY" if definition.float => "NegInfinity",
-                _ => return Err(Error::new_spanned(method, "unsupported numeric constant")),
-            };
-            let variant = format_ident!("{variant_name}");
-            let documentation = super::super::documentation(&method.attrs);
-            let ReturnType::Type(_, ty) = &method.sig.output else {
-                return Err(Error::new_spanned(
-                    method,
-                    "constant requires a return type",
-                ));
-            };
-            let value_type = type_patterns::tokens(ty)?;
-            let value_field = if definition.float {
-                quote!()
-            } else {
-                quote!(value_type: #value_type,)
-            };
-            let (declaration, id) = if definition.float {
-                (
-                    quote!(crate::FloatConstantDeclaration),
-                    quote!(crate::FloatConstantId),
-                )
-            } else {
-                (
-                    quote!(crate::IntegerConstantDeclaration),
-                    quote!(crate::IntegerConstantId),
-                )
-            };
-            Ok(quote! {
-                #declaration {
-                    id: #id::#variant,
-                    name: #name,
-                    #value_field
-                    documentation: #documentation,
-                }
-            })
-        })
-        .collect::<syn::Result<Vec<_>>>();
-    let constant_type = if definition.float {
-        quote!(crate::FloatConstantDeclaration)
-    } else {
-        quote!(crate::IntegerConstantDeclaration)
-    };
     let declarations = definition
         .family
         .iter()
         .map(|mapping| {
             let name = mapping.primitive.to_string();
-            let implementations = super::super::trait_impls::tokens(&name, &definition.traits, &[]);
+            let implementations =
+                super::super::trait_impls::tokens(&name, &definition.traits_for(mapping), &[]);
             let documentation = format!("The `{name}` numeric primitive.");
             let members = super::trait_calls::members(&definition, mapping)?;
             Ok(quote! {
@@ -203,6 +146,8 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                     path: #name,
                     kind: crate::BuiltinKind::Primitive,
                     opaque_native: false,
+            native_instances: &[],
+            syntax_constructors: &[],
                     source: None,
                     supertraits: &[],
                     trait_impls: #implementations,
@@ -216,17 +161,14 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             })
         })
         .collect::<syn::Result<Vec<_>>>();
-    match (methods, constants, declarations) {
-        (Ok(methods), Ok(constants), Ok(declarations)) => quote! {
+    match (methods, declarations) {
+        (Ok(methods), Ok(declarations)) => quote! {
             use crate::TypePattern;
             pub const INTRINSICS: &[crate::IntrinsicDeclaration] = &[#(#methods),*];
-            pub const CONSTANTS: &[#constant_type] = &[#(#constants),*];
             pub const DECLARATIONS: &[crate::BuiltinDeclaration] = &[#(#declarations),*];
         }
         .into(),
-        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
-            error.into_compile_error().into()
-        }
+        (Err(error), _) | (_, Err(error)) => error.into_compile_error().into(),
     }
 }
 
@@ -246,7 +188,7 @@ pub(super) fn expand_trait_impls(path: Path, module: ItemMod) -> TokenStream {
             let entries = definition.family.iter().flat_map(|mapping| {
                 super::super::trait_impls::entries(
                     &mapping.primitive.to_string(),
-                    &definition.traits,
+                    &definition.traits_for(mapping),
                     &[],
                 )
             });

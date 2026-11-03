@@ -1,12 +1,22 @@
 use rils_execution::{IntegerType, Value, numeric, value::*};
 use rils_frontend::ast::BinaryOp;
 
+fn negate(value: Value) -> Result<Value, String> {
+    use rils_execution::runtime_builtins::{
+        NativeOwnedContext, call_native_owned_symbol, native_owned_trait_symbol,
+    };
+    let ty = rils_execution::Type::of_value(&value).unwrap();
+    let symbol = native_owned_trait_symbol(&ty, &rils_execution::Type::named("Neg"), "neg")
+        .ok_or_else(|| format!("{ty} does not implement Neg"))?;
+    call_native_owned_symbol(symbol, vec![value], &NativeOwnedContext::default()).unwrap()
+}
+
 #[test]
 fn generated_signed_negation_and_division_keep_overflow_checks() {
     macro_rules! check {
         ($($rust:ty, $make:ident;)*) => {$(
-            assert_eq!(numeric::negate($make(<$rust>::MIN).into()).unwrap_err(), "integer overflow");
-            assert_eq!(numeric::negate($make(42).into()).unwrap().get_cloned::<$rust>().unwrap(), -42);
+            assert_eq!(negate($make(<$rust>::MIN).into()).unwrap_err(), "integer overflow");
+            assert_eq!(negate($make(42).into()).unwrap().get_cloned::<$rust>().unwrap(), -42);
             for operator in [BinaryOp::Divide, BinaryOp::Remainder] {
                 assert_eq!(numeric::binary($make(<$rust>::MIN).into(), operator, $make(-1).into()).unwrap_err(), "integer overflow");
                 assert_eq!(numeric::binary($make(1).into(), operator, $make(0).into()).unwrap_err(), "division by zero");
@@ -22,11 +32,7 @@ fn generated_signed_negation_and_division_keep_overflow_checks() {
         native_u128(0).into(),
         native_usize(0).into(),
     ] {
-        assert!(
-            numeric::negate(value)
-                .unwrap_err()
-                .contains("signed number")
-        );
+        assert!(negate(value).unwrap_err().contains("Neg"));
     }
 }
 
@@ -55,7 +61,7 @@ fn generated_float_operators_preserve_nan_infinity_and_signed_zero() {
                 .is_infinite()
             );
             assert!(
-                numeric::negate($make(0.0).into())
+                negate($make(0.0).into())
                     .unwrap()
                     .get_cloned::<$rust>()
                     .unwrap()

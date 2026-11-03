@@ -17,10 +17,6 @@ use crate::{
 #[path = "value/display.rs"]
 pub(crate) mod display;
 
-#[path = "value/range.rs"]
-mod range;
-pub use range::native_range;
-
 pub use crate::declaration::{Binding, Declaration};
 pub use rils_value::NativeChildren;
 pub type NativeObject = rils_value::NativeObject<Value>;
@@ -210,7 +206,7 @@ pub struct EnumType {
 pub struct TraitType {
     pub name: String,
     pub generic_parameters: Vec<crate::ast::GenericParameter>,
-    pub bounds: Vec<String>,
+    pub bounds: Vec<Type>,
     pub associated_types: Vec<AssociatedType>,
     pub methods: Vec<TraitMethod>,
 }
@@ -245,14 +241,6 @@ pub struct BoundMethod {
 pub enum BuiltinMethod {
     Native(&'static str),
     IteratorIdentity,
-}
-
-#[derive(Clone, Copy)]
-pub enum BuiltinFunction {
-    IntegerIntrinsic {
-        symbol: &'static str,
-        target: crate::IntegerType,
-    },
 }
 
 #[derive(Clone)]

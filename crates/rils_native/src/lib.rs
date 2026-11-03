@@ -5,6 +5,7 @@ mod context;
 mod equality;
 mod format;
 mod hash;
+mod instance;
 mod opaque;
 mod registry;
 
@@ -15,5 +16,6 @@ pub use format::{
     FormatCapability, FormatChild, FormatRegistration, LeafFormatPolicy, NativeFormat,
 };
 pub use hash::HashRegistration;
+pub use instance::NativeInstance;
 pub use opaque::OpaqueNative;
 pub use registry::{ElementRegistration, LayoutRegistration, LayoutResolver, NativeRegistry};

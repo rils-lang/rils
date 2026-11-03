@@ -18,6 +18,7 @@ mod expected;
 mod expressions;
 mod generic_members;
 mod numeric;
+mod operators;
 mod statements;
 
 #[derive(Clone, Debug)]
@@ -32,6 +33,7 @@ pub(crate) struct RawTypeHint {
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
+    pub bound_receivers: HashMap<ExprId, Type>,
     pub sum_constructors: HashMap<ExprId, &'static str>,
     pub hints: Vec<RawTypeHint>,
     pub expression_ids: crate::semantic::ExpressionIdentityMap,
@@ -183,6 +185,7 @@ impl<'a> Inferencer<'a> {
             result: InferenceResult {
                 binding_types: HashMap::new(),
                 expression_types_by_id: HashMap::new(),
+                bound_receivers: HashMap::new(),
                 sum_constructors: HashMap::new(),
                 hints: Vec::new(),
                 expression_ids: crate::semantic::ExpressionIdentityMap::default(),
@@ -297,21 +300,19 @@ impl<'a> Inferencer<'a> {
     }
 
     fn impl_parameter_type(&self, parameter: &Parameter, target: &Type) -> Type {
-        if parameter.name != "self" {
-            let ty = self.optional_syntax_type(parameter.type_annotation.as_ref());
-            let bindings = self
-                .scopes
-                .iter()
-                .flat_map(|scope| scope.iter())
-                .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
-                .map(|(name, binding)| (name.clone(), binding.ty.clone()))
-                .collect();
-            return ty.substitute(&bindings);
-        }
-        let Some(ty) = parameter.type_annotation.as_ref() else {
-            return target.clone();
+        let ty = match parameter.type_annotation.as_ref() {
+            Some(ty) => resolve_impl_self(&self.syntax_type(ty), target),
+            None if parameter.name == "self" => target.clone(),
+            None => Type::Unknown,
         };
-        resolve_impl_self(&self.syntax_type(ty), target)
+        let bindings = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
+            .map(|(name, binding)| (name.clone(), binding.ty.clone()))
+            .collect();
+        ty.substitute(&bindings)
     }
 
     fn run(mut self, program: &Program) -> InferenceResult {

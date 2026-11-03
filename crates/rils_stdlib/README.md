@@ -113,7 +113,8 @@ trait impl 的导出方法签名从 Rust 方法签名和 impl 中的关联类型
 `std::option::Option<Self::Item>` 会根据 `type Item = T` 导出为 Rils 的 `Option<T>`。
 trait 方法不使用 `#[rils_return]` 覆盖返回类型。`Range<T>` 已经实现
 Rust `Iterator`，其 `IntoIterator` 来自 blanket impl；Rils 也在标准库声明中登记
-`Iterator` 到 `IntoIterator` 的通用关系。
+`Iterator` 到 `IntoIterator` 的通用关系。Range 的整数实例由 `#[rils_instances(...)]` 声明，
+宏统一生成布局、构造、Clone、相等、格式化与可变方法调用；执行层无需逐整数或逐方法注册。
 集合的消费式迭代器持有对应存储后端的拥有型游标，并实现 Rust 的 `Iterator` trait；
 执行层的 `OwnedElements` 按需移出条目，保留剩余元素遍历和析构。
 `#[rils_trait]` 的方法体会导出为 Rils 默认方法，缺少重写的 impl 自动获得该实现。

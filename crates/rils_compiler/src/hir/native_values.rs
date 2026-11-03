@@ -9,6 +9,17 @@ impl FunctionLowerer<'_> {
         segments: &[String],
         expression: &Expr,
     ) -> Option<&'static str> {
+        let member = self.native_associated_member(segments, expression)?;
+        (member.kind != rils_builtins::BuiltinMemberKind::Constant)
+            .then_some(member.native_symbol)
+            .flatten()
+    }
+
+    pub(super) fn native_associated_member(
+        &self,
+        segments: &[String],
+        expression: &Expr,
+    ) -> Option<&'static rils_builtins::BuiltinMember> {
         let (member, owner) = segments.split_last()?;
         if owner.is_empty() {
             return None;
@@ -28,7 +39,7 @@ impl FunctionLowerer<'_> {
         if rils_builtins::builtin(owner)?.kind == rils_builtins::BuiltinKind::Trait {
             return None;
         }
-        rils_builtins::builtin_member(owner, member)?.native_symbol
+        rils_builtins::builtin_member(owner, member)
     }
 
     pub(super) fn native_function_value(

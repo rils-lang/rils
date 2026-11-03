@@ -257,6 +257,7 @@ impl FunctionLowerer<'_> {
         });
         let mut visited = HashSet::new();
         let mut instantiated = HashSet::new();
+        let mut observed = HashSet::new();
         loop {
             loop {
                 let mut pending = self
@@ -320,9 +321,16 @@ impl FunctionLowerer<'_> {
                             .declaration_types
                             .trait_instance(&target, &required)
                             .unwrap_or(required);
-                        if self.declaration_types.trait_obligation(&target, &required)
-                            != rils_frontend::semantic::TraitObligation::Satisfied
+                        if !required.is_concrete_type()
+                            || self.declaration_types.trait_obligation(&target, &required)
+                                != rils_frontend::semantic::TraitObligation::Satisfied
                         {
+                            continue;
+                        }
+                        if implementations.iter().any(|entry| {
+                            entry.target == target.to_string()
+                                && entry.trait_name == required.to_string()
+                        }) {
                             continue;
                         }
                         let mut implementation = template.clone();
@@ -463,6 +471,7 @@ impl FunctionLowerer<'_> {
                     break;
                 }
             }
+            self.instantiate_observed_traits(implementations, &mut observed)?;
             if self
                 .generated
                 .concrete_types

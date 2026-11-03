@@ -13,17 +13,19 @@ pub use context_call::{
     TraitCallback, call as call_native_context_symbol,
     call_owned_with_declarations as call_native_context_owned_symbol,
     call_with_declarations as call_native_context_symbol_with_declarations, compare_script,
-    publish_native, read_native, receiver_reference, same_trait, test_partial_equal,
-    test_partial_order,
+    publish_native, read_native, receiver_reference, same_trait, test_comparison,
+    test_partial_equal, test_partial_order,
 };
 mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
 mod native;
+mod native_trait;
+pub use native_trait::native_owned_trait_symbol;
+mod instance;
 pub(crate) mod native_output;
 pub mod native_value;
-mod range;
 mod sequence_access;
 mod sum_native;
 
@@ -425,11 +427,15 @@ mod tests {
         );
 
         let range = mutable_receiver(
-            crate::value::native_range(
-                Value::from(crate::value::native_i32(2)),
-                Value::from(crate::value::native_i32(3)),
-            )
-            .unwrap(),
+            NativeOwnedContext::default()
+                .syntax_constructor(
+                    "range",
+                    vec![
+                        Value::from(crate::value::native_i32(2)),
+                        Value::from(crate::value::native_i32(3)),
+                    ],
+                )
+                .unwrap(),
         );
         assert_eq!(
             call_native_symbol(

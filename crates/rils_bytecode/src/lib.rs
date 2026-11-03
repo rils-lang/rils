@@ -1,8 +1,7 @@
 //! Bytecode compiler, verified format, virtual machine, and bytecode host for Rils.
 
 use rils_execution::{
-    ExecutionLimits, FloatType, HostFormatKind, HostFormatSpec, HostValueFormatter, IntegerType,
-    OutputHandler,
+    ExecutionLimits, FloatType, HostFormatSpec, HostValueFormatter, IntegerType, OutputHandler,
 };
 
 #[cfg(test)]

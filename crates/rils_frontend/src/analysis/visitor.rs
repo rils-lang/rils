@@ -364,6 +364,7 @@ impl Analyzer {
                     .and_then(|id| self.host_type_resolutions.expression_path(id))
                     .map(<[String]>::to_vec);
                 let semantic_segments = semantic_segments.as_deref().unwrap_or(segments);
+                self.associated_path(expression, semantic_segments);
                 // Host type resolution canonicalizes imported paths (for
                 // example `Color::new` becomes
                 // `unity_engine::Color::new`). Record the type segment at its
@@ -598,6 +599,7 @@ impl Analyzer {
                     self.member_symbol(name, *span, SymbolKind::Method);
                 } else {
                     self.expression(callee);
+                    self.check_associated_call(callee);
                     if let Expr::Path { segments, span } = callee.as_ref()
                         && segments.len() > 1
                         && let Some(member) = segments.last()

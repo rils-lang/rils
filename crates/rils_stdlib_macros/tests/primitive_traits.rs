@@ -46,23 +46,6 @@ mod host_value {
     }
 }
 
-mod arithmetic {
-    #[allow(dead_code)]
-    pub enum ArithmeticResult<T> {
-        Number(T),
-        Bool(bool),
-    }
-    #[allow(dead_code)]
-    pub trait PrimitiveArithmetic: Sized {
-        fn binary(
-            self,
-            operator: rils_syntax::ast::BinaryOp,
-            right: Self,
-        ) -> Result<ArithmeticResult<Self>, String>;
-        fn negate(self) -> Result<Self, String>;
-    }
-}
-
 mod runtime_builtins {
     pub struct NativeOwnedContext;
     pub type NativeCallError<E> = E;
@@ -126,6 +109,14 @@ fn concrete_trait_calls_run_the_real_rust_body_and_preserve_trait_identity() {
     assert_eq!(stdlib::integer::Number::<i16>::default().0, 7);
     assert_eq!(stdlib::float::Number::<f32>::default().0, 2.5);
     assert_eq!(stdlib::integer::Number::<i16>::make(10).0, 110);
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::i16::make",
+            vec![Value::U16(10)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        Some(Ok(Value::I16(110))),
+    );
     for (symbol, arguments, ty, expected) in [
         (
             "core::integer::i16::Default::default",
@@ -273,7 +264,7 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(implementations.len(), 6);
+    assert_eq!(implementations.len(), 9);
     for (_, methods) in implementations
         .iter()
         .filter(|(name, _)| *name == Some("Default"))
@@ -289,4 +280,68 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             .count(),
         2
     );
+}
+
+#[test]
+fn explicit_instances_limit_rust_source_and_native_registration() {
+    // The fixture also has two disjoint Factory impls of the same trait.
+    assert_eq!((-stdlib::integer::Number(12i16)).0, -12);
+    assert!(SOURCE.contains("impl Neg for i16"));
+    assert!(!SOURCE.contains("impl Neg for u32"));
+    assert!(integer_calls::is_owned_symbol(
+        "core::integer::i16::Neg::neg"
+    ));
+    assert!(!integer_calls::is_owned_symbol(
+        "core::integer::u32::Neg::neg"
+    ));
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::i16::Neg::neg",
+            vec![Value::I16(12)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        Some(Ok(Value::I16(-12)))
+    );
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::u32::Neg::neg",
+            vec![Value::U32(12)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        None
+    );
+}
+
+#[test]
+fn consuming_trait_bridge_uses_the_body_and_returns_explicit_failures() {
+    let symbol = "core::integer::i16::Accumulate::accumulate";
+    assert!(integer_calls::is_owned_symbol(symbol));
+    assert!(!integer_calls::is_constructor_symbol(symbol));
+    for (arguments, expected) in [
+        (vec![Value::I16(20), Value::I16(22)], Ok(Value::I16(42))),
+        (
+            vec![Value::I16(i16::MAX), Value::I16(1)],
+            Err("fixture overflow".into()),
+        ),
+        (
+            vec![Value::U32(20), Value::I16(22)],
+            Err("wrong scalar argument".into()),
+        ),
+    ] {
+        assert_eq!(
+            integer_calls::call_owned_symbol(
+                symbol,
+                arguments,
+                &runtime_builtins::NativeOwnedContext
+            ),
+            Some(expected)
+        );
+    }
+    assert!(
+        integer_calls::call_owned_symbol(symbol, vec![], &runtime_builtins::NativeOwnedContext)
+            .unwrap()
+            .unwrap_err()
+            .contains("expects 2 arguments")
+    );
+    assert!(SOURCE.contains("type Output = Self"));
 }

@@ -109,21 +109,14 @@ impl<'a> FunctionLowerer<'a> {
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
                 let segments = self.resolve_self_path(segments);
-                if let [type_name, member] = segments.as_slice()
-                    && let Some(target) = crate::types::IntegerType::from_name(type_name)
-                    && let Some(constant) = rils_builtins::integer_constant(member)
+                if let Some(member) = self.native_associated_member(&segments, expression)
+                    && member.kind == rils_builtins::BuiltinMemberKind::Constant
+                    && let Some(symbol) = member.native_symbol
                 {
-                    return Ok(HirExpression::Literal {
-                        value: integer_constant_literal(target, constant.id),
-                        span: *span,
-                    });
-                }
-                if let [type_name, member] = segments.as_slice()
-                    && let Some(target) = crate::types::FloatType::from_name(type_name)
-                    && let Some(constant) = rils_builtins::float_constant(member)
-                {
-                    return Ok(HirExpression::Literal {
-                        value: float_constant_literal(target, constant.id),
+                    return Ok(HirExpression::CallNative {
+                        symbol: symbol.into(),
+                        return_type: None,
+                        arguments: Vec::new(),
                         span: *span,
                     });
                 }
@@ -308,6 +301,19 @@ impl<'a> FunctionLowerer<'a> {
                 right,
                 span,
             } => {
+                if let Some((name, _)) = rils_builtins::comparison_contract(*operator)
+                    .or_else(|| rils_builtins::binary_operator_contract(*operator))
+                    && let (Some(target), Some(rhs)) =
+                        (self.expression_type(left), self.expression_type(right))
+                {
+                    self.remember_trait_instance(
+                        &target,
+                        &Type::Named {
+                            name: name.into(),
+                            arguments: vec![rhs],
+                        },
+                    );
+                }
                 let integer = self.expression_type(left).and_then(|value| match value {
                     Type::Integer(integer) => Some(integer),
                     _ => None,
@@ -325,13 +331,13 @@ impl<'a> FunctionLowerer<'a> {
                     );
                 Ok(HirExpression::Binary {
                     left: Box::new(if borrowed {
-                        self.comparison_operand(left)?
+                        self.borrowed_operand(left)?
                     } else {
                         self.expression(left)?
                     }),
                     operator: *operator,
                     right: Box::new(if borrowed {
-                        self.comparison_operand(right)?
+                        self.borrowed_operand(right)?
                     } else {
                         self.expression(right)?
                     }),
@@ -378,18 +384,32 @@ impl<'a> FunctionLowerer<'a> {
                     };
                     return self.expression(receiver);
                 }
-                if let Some((name, signature, capability)) = self.resolved_import(expression_id) {
-                    if let Some(symbol) = rils_builtins::builtin_function(name)
+                if let Some((name, signature, capability)) = self
+                    .resolved_import(expression_id)
+                    .map(|(name, signature, capability)| {
+                        (name.to_owned(), signature.clone(), capability.to_owned())
+                    })
+                {
+                    let borrowed_format = matches!(callee.as_ref(), Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"));
+                    let arguments = arguments
+                        .iter()
+                        .enumerate()
+                        .map(|(index, argument)| {
+                            if borrowed_format && index > 0 {
+                                self.borrowed_operand(argument)
+                            } else {
+                                self.expression(argument)
+                            }
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if let Some(symbol) = rils_builtins::builtin_function(&name)
                         .and_then(|declaration| declaration.native_symbol)
-                        .or_else(|| rils_builtins::native_member(name).map(|_| name))
+                        .or_else(|| rils_builtins::native_member(&name).map(|_| name.as_str()))
                     {
                         return Ok(HirExpression::CallNative {
                             symbol: symbol.to_owned(),
                             return_type: None,
-                            arguments: arguments
-                                .iter()
-                                .map(|argument| self.expression(argument))
-                                .collect::<Result<_, _>>()?,
+                            arguments,
                             span: *span,
                         });
                     }
@@ -397,10 +417,7 @@ impl<'a> FunctionLowerer<'a> {
                         name: name.to_owned(),
                         signature: signature.clone(),
                         capability: capability.to_owned(),
-                        arguments: arguments
-                            .iter()
-                            .map(|argument| self.expression(argument))
-                            .collect::<Result<_, _>>()?,
+                        arguments,
                         span: *span,
                     });
                 }
@@ -454,8 +471,14 @@ impl<'a> FunctionLowerer<'a> {
                     if let Type::Named { name, .. } = &resolved_trait
                         && let Some(trait_name) =
                             rils_frontend::standard_library::builtin_trait_name(name)
-                        && let Some(declaration) = rils_builtins::builtin_member(trait_name, member)
-                        && declaration.native_bridge
+                        && let Some(declaration) =
+                            rils_frontend::standard_library::builtin_trait_member_for_type(
+                                &target, trait_name, member,
+                            )
+                            .or_else(|| {
+                                rils_builtins::builtin_member(trait_name, member)
+                                    .filter(|member| member.native_bridge)
+                            })
                         && (rils_frontend::standard_library::builtin_owner_name(&target).is_some()
                             || !matches!(&target, Type::Named { .. }))
                         && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
