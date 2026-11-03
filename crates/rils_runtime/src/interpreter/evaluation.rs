@@ -284,8 +284,8 @@ impl Interpreter {
                         let right = self.evaluate(right, environment)?;
                         return self.binary(left, *operator, right, *span);
                     }
-                    let left = self.comparison_operand(left, environment.clone())?;
-                    let right = self.comparison_operand(right, environment.clone())?;
+                    let left = self.borrowed_operand(left, environment.clone())?;
+                    let right = self.borrowed_operand(right, environment.clone())?;
                     let declarations =
                         crate::runtime_builtins::NativeOwnedContext::from_environment(
                             &environment.borrow(),

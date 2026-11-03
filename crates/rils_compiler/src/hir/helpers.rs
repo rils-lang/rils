@@ -1,7 +1,7 @@
 use super::*;
 
 impl<'a> FunctionLowerer<'a> {
-    pub(super) fn comparison_operand(
+    pub(super) fn borrowed_operand(
         &mut self,
         expression: &Expr,
     ) -> Result<HirExpression, CompileError> {

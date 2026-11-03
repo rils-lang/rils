@@ -331,13 +331,13 @@ impl<'a> FunctionLowerer<'a> {
                     );
                 Ok(HirExpression::Binary {
                     left: Box::new(if borrowed {
-                        self.comparison_operand(left)?
+                        self.borrowed_operand(left)?
                     } else {
                         self.expression(left)?
                     }),
                     operator: *operator,
                     right: Box::new(if borrowed {
-                        self.comparison_operand(right)?
+                        self.borrowed_operand(right)?
                     } else {
                         self.expression(right)?
                     }),
@@ -384,18 +384,32 @@ impl<'a> FunctionLowerer<'a> {
                     };
                     return self.expression(receiver);
                 }
-                if let Some((name, signature, capability)) = self.resolved_import(expression_id) {
-                    if let Some(symbol) = rils_builtins::builtin_function(name)
+                if let Some((name, signature, capability)) = self
+                    .resolved_import(expression_id)
+                    .map(|(name, signature, capability)| {
+                        (name.to_owned(), signature.clone(), capability.to_owned())
+                    })
+                {
+                    let borrowed_format = matches!(callee.as_ref(), Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"));
+                    let arguments = arguments
+                        .iter()
+                        .enumerate()
+                        .map(|(index, argument)| {
+                            if borrowed_format && index > 0 {
+                                self.borrowed_operand(argument)
+                            } else {
+                                self.expression(argument)
+                            }
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if let Some(symbol) = rils_builtins::builtin_function(&name)
                         .and_then(|declaration| declaration.native_symbol)
-                        .or_else(|| rils_builtins::native_member(name).map(|_| name))
+                        .or_else(|| rils_builtins::native_member(&name).map(|_| name.as_str()))
                     {
                         return Ok(HirExpression::CallNative {
                             symbol: symbol.to_owned(),
                             return_type: None,
-                            arguments: arguments
-                                .iter()
-                                .map(|argument| self.expression(argument))
-                                .collect::<Result<_, _>>()?,
+                            arguments,
                             span: *span,
                         });
                     }
@@ -403,10 +417,7 @@ impl<'a> FunctionLowerer<'a> {
                         name: name.to_owned(),
                         signature: signature.clone(),
                         capability: capability.to_owned(),
-                        arguments: arguments
-                            .iter()
-                            .map(|argument| self.expression(argument))
-                            .collect::<Result<_, _>>()?,
+                        arguments,
                         span: *span,
                     });
                 }
