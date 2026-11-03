@@ -1,0 +1,4 @@
+let mut range = Range::from_bounds(1i16, 3i16);
+let first = range.next();
+let current = range.current();
+current

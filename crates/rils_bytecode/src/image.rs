@@ -13,7 +13,6 @@ use crate::{
     types::{FunctionSignature, IntegerType, Type},
     value::{
         BytecodeFunctionValue, BytecodeIteratorValue, EnumType, ReferenceValue, StructType, Value,
-        native_range,
     },
 };
 

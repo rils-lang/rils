@@ -39,7 +39,7 @@ use crate::{
         BoundMethod, BuiltinBoundMethod, BuiltinMethod, EnumType, HostBoundMethod, HostFunction,
         HostFunctionHandler, HostType, ModuleValue, NativeFunction, NativeFunctionBody,
         ReferenceValue, StructType, TraitMethodSelector, TraitType, TypeAliasType, UserFunction,
-        Value, VariantConstructor, enum_variant_name, native_range,
+        Value, VariantConstructor, enum_variant_name,
     },
 };
 

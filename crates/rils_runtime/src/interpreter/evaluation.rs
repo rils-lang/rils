@@ -360,7 +360,9 @@ impl Interpreter {
             Expr::Range { start, end, span } => {
                 let start = self.evaluate(start, environment.clone())?;
                 let end = self.evaluate(end, environment)?;
-                native_range(start, end).map_err(|message| RuntimeError::new(message, *span))
+                rils_execution::runtime_builtins::NativeOwnedContext::default()
+                    .syntax_constructor("range", vec![start, end])
+                    .map_err(|message| RuntimeError::new(message, *span))
             }
             Expr::Call { .. } | Expr::If { .. } | Expr::Match { .. } | Expr::Block(_) => {
                 self.evaluate_control(expression, environment)

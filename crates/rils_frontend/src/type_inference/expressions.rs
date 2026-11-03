@@ -495,10 +495,9 @@ impl Inferencer<'_> {
                 let start = self.expression(start, returns);
                 let end = self.expression(end, returns);
                 self.unify(&start, &end);
-                Type::Named {
-                    name: "Range".into(),
-                    arguments: vec![merge_types(&start, &end).unwrap_or(start)],
-                }
+                let item = merge_types(&start, &end).unwrap_or(start);
+                crate::standard_library::syntax_constructor_type("range", &[item.clone(), item])
+                    .unwrap_or(Type::Unknown)
             }
             Expr::Call {
                 callee, arguments, ..

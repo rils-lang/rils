@@ -431,6 +431,16 @@ impl<E> NativeCallContext for Context<'_, E> {
         method: &str,
         arguments: &[Value],
     ) -> Result<Option<Value>, Self::Error> {
+        if let Some(member) = crate::value::native_ops::declared_method(receiver, method) {
+            let mut inputs = Vec::with_capacity(arguments.len() + 1);
+            inputs.push(receiver.clone());
+            inputs.extend_from_slice(arguments);
+            if let Some(result) =
+                super::call_native_symbol(member.native_symbol.expect("declared bridge"), &inputs)
+            {
+                return result.map(Some).map_err(Into::into);
+            }
+        }
         if !crate::value::native_ops::has_method(receiver, method)? {
             return Ok(None);
         }

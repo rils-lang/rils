@@ -1041,7 +1041,7 @@ fn reports_basic_static_type_mismatches() {
         "if condition expects `bool`",
         "if branch expects `i32`",
         "array element expects `i32`",
-        "range bounds must have the same integer type",
+        "range bounds do not match a declared native instance",
     ] {
         assert!(
             analysis

@@ -1,0 +1,11 @@
+{
+let mut owner = ((1..4), "tail");
+let a = &mut owner.0;
+let b = &mut owner.0;
+let first = a.next();
+let second = b.next();
+let mut saved = a.clone();
+let third = saved.next();
+first == Some(1) && second == Some(2) && third == Some(3)
+    && owner.0.current() == 3 && owner.1 == "tail"
+}

@@ -46,6 +46,9 @@ pub(super) fn registry_tokens(
         };
         return Ok(Some(quote!(#context #rest)));
     }
+    if let Some(tokens) = super::instances::call_tokens(definition)? {
+        return Ok(Some(tokens));
+    }
     if let Some(tokens) = super::mapped_primitive::native_tokens(definition)? {
         return Ok(Some(tokens));
     }
@@ -59,7 +62,6 @@ pub(super) fn registry_tokens(
         return Ok(Some(tokens));
     }
     let adapter = match definition.item.ident.to_string().as_str() {
-        "Range" => quote!(super::super::range),
         "Iter" => quote!(super::super::indexed_iter),
         _ => return Ok(None),
     };

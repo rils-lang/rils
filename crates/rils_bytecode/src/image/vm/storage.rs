@@ -78,7 +78,9 @@ impl VirtualMachine<'_> {
             } => {
                 let start = self.take_register(start, span)?;
                 let end = self.take_register(end, span)?;
-                let range = native_range(start, end)
+                let range = self
+                    .native_context
+                    .syntax_constructor("range", vec![start, end])
                     .map_err(|message| BytecodeError::new(message, span))?;
                 self.frame_mut().registers[destination] = Some(range);
             }

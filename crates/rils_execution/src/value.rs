@@ -17,10 +17,6 @@ use crate::{
 #[path = "value/display.rs"]
 pub(crate) mod display;
 
-#[path = "value/range.rs"]
-mod range;
-pub use range::native_range;
-
 pub use crate::declaration::{Binding, Declaration};
 pub use rils_value::NativeChildren;
 pub type NativeObject = rils_value::NativeObject<Value>;

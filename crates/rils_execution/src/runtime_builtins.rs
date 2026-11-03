@@ -23,9 +23,9 @@ mod indexed_iter;
 mod native;
 mod native_trait;
 pub use native_trait::native_owned_trait_symbol;
+mod instance;
 pub(crate) mod native_output;
 pub mod native_value;
-mod range;
 mod sequence_access;
 mod sum_native;
 
@@ -427,11 +427,15 @@ mod tests {
         );
 
         let range = mutable_receiver(
-            crate::value::native_range(
-                Value::from(crate::value::native_i32(2)),
-                Value::from(crate::value::native_i32(3)),
-            )
-            .unwrap(),
+            NativeOwnedContext::default()
+                .syntax_constructor(
+                    "range",
+                    vec![
+                        Value::from(crate::value::native_i32(2)),
+                        Value::from(crate::value::native_i32(3)),
+                    ],
+                )
+                .unwrap(),
         );
         assert_eq!(
             call_native_symbol(

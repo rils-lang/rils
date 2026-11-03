@@ -2,6 +2,9 @@
 use super::*;
 
 pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
+    if let Some(tokens) = instances::layout_tokens(definition)? {
+        return Ok(tokens);
+    }
     if let Some(wrapper) = opaque::parameter(&definition.item)? {
         return Ok(opaque::layout_tokens(definition, &wrapper));
     }

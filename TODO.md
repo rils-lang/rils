@@ -29,7 +29,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 标准库实现继续收拢
 
-- Range 的数值实例化仍有专用分支，需基于声明继续迁移。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
+- Range 已使用声明驱动的有限原生实例化；构造、Clone、相等、格式化和迭代统一执行标准库 Rust 方法，执行层的整数名单和 Range 专用适配已删除。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
 - Range 的动态步进后端暂缓，优先沿用 Rust 风格的 trait、泛型和现有标准库方法体收拢；不把动态存储协议作为这一阶段的前置条件。
 - HashMap/HashSet 和有序集合的键与复制约束已由方法声明提供，前端专用键名单已删除。泛型递归布局性质仍需收拢到声明元数据，不能仅以私有字段或运行时注册推断静态能力。格式化能力与普通函数调用已使用声明；用户同名类型不再跳过递归检查。
 - `Add/Sub/Mul/Div/Rem<Rhs>` 和单目 `Neg/Not` 已统一运算符、原生显式调用和泛型 impl 的关联结果；数值受检算法、按位取反与字符串拼接由标准库方法体提供。`PartialEq/PartialOrd<Rhs>` 已统一六种借用比较，父约束保留完整类型参数；组合存储的相等遍历由标准库共享实现。
@@ -79,7 +79,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 基础类型与标准能力
 
-- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
+- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
 
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 

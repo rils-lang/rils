@@ -13,6 +13,9 @@ pub fn is_iterator(value: &Value) -> bool {
 
 /// Inspect method registration without cloning or decoding the receiver payload.
 pub fn has_method(value: &Value, symbol: &str) -> Result<bool, String> {
+    if declared_method(value, symbol).is_some() {
+        return Ok(true);
+    }
     if let Some(reference) = value.as_reference() {
         return reference.has_native_method(symbol);
     }
@@ -31,6 +34,24 @@ pub fn has_method(value: &Value, symbol: &str) -> Result<bool, String> {
         }
         Value::HostObject(_) => Ok(false),
     }
+}
+
+/// Resolve a trait operation through its receiver's shared native declaration.
+pub(crate) fn declared_method(
+    value: &Value,
+    symbol: &str,
+) -> Option<&'static rils_builtins::BuiltinMember> {
+    let (owner, method) = symbol.rsplit_once("::")?;
+    let owner = rils_frontend::standard_library::builtin_trait_name(owner)?;
+    let ty = crate::Type::of_value(value)?;
+    let declaration =
+        rils_builtins::builtin(rils_frontend::standard_library::builtin_owner_name(&ty)?)?;
+    if declaration.native_instances.is_empty() {
+        return None;
+    }
+    let member =
+        rils_frontend::standard_library::builtin_trait_member_for_type(&ty, owner, method)?;
+    member.native_bridge.then_some(member)
 }
 
 pub fn clone_owned(object: &NativeObject) -> Result<NativeObject, String> {

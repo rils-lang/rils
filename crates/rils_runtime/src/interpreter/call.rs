@@ -456,7 +456,9 @@ impl Interpreter {
                     }
                     if builtin_trait == Some("IntoIterator")
                         && selector.method_name == "into_iter"
-                        && type_implements_trait(actual_target, "Iterator", &selector.environment)
+                        && (type_implements_trait(actual_target, "Iterator", &selector.environment)
+                            || (receiver.as_reference().is_none()
+                                && crate::value::native_ops::is_iterator(receiver)))
                     {
                         return self.call(
                             Value::from_callable(Rc::new(BuiltinBoundMethod {
@@ -765,15 +767,6 @@ impl Interpreter {
                 name,
                 span,
             );
-        }
-        if name == "into_iter"
-            && matches!(&object, Value::Native(_))
-            && crate::value::native_ops::is_iterator(&object)
-        {
-            return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
-                receiver: Rc::new(object),
-                method: BuiltinMethod::IteratorIdentity,
-            })));
         }
         match &object {
             __reference_value if __reference_value.as_reference().is_some() => {

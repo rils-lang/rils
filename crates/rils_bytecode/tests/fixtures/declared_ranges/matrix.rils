@@ -1,0 +1,21 @@
+let mut range = 1__TYPE__..4__TYPE__;
+let original = range.clone();
+let first = range.next();
+let mut cloned = range.clone();
+let next = <Range<__TYPE__> as Iterator>::next(&mut cloned);
+let state = range.current();
+println!("{} {:?}", range, range);
+let same = range == range.clone();
+let changed = range != original;
+let mut empty = 4__TYPE__..1__TYPE__;
+let mut edge = (__TYPE__::MAX - 1__TYPE__)..__TYPE__::MAX;
+let edge_item = edge.next();
+let edge_end = edge.next();
+let mut constructed = Range::from_bounds(2__TYPE__, 3__TYPE__);
+let explicit_item = constructed.next();
+let mut count = 0;
+for item in 0__TYPE__..3__TYPE__ { count = count + 1; }
+first == Some(1__TYPE__) && next == Some(2__TYPE__) && state == 2__TYPE__
+    && same && changed && empty.next() == None
+    && edge_item == Some(__TYPE__::MAX - 1__TYPE__) && edge_end == None
+    && explicit_item == Some(2__TYPE__) && count == 3

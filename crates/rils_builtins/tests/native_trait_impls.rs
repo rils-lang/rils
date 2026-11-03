@@ -84,19 +84,28 @@ fn collection_and_range_impls_do_not_require_separate_registration() {
         assert!(native_implements(owner, "Iterator"), "{owner}");
     }
     let range = builtin("Range").unwrap();
-    assert_eq!(range.trait_impls.len(), 1);
-    assert_eq!(range.trait_impls[0].requirements, &[("T", "RangeStep")]);
-    assert!(!native_implements("Range", "Iterator"));
-    assert!(native_implements_with(
-        "Range",
-        "Iterator",
-        |parameter, bound| { parameter == "T" && bound == "RangeStep" }
-    ));
-    assert!(!native_implements_with(
-        "Range",
-        "Iterator",
-        |_, bound| bound == "Clone"
-    ));
+    assert_eq!(range.trait_impls.len(), 3);
+    for trait_name in ["Clone", "PartialEq", "Iterator"] {
+        assert!(native_implements("Range", trait_name));
+    }
+    // Rust bounds are checked for the declared concrete instances, not exposed
+    // as language requirements. Consumers must check the instance list as well.
+    assert!(range.trait_impls.iter().all(|i| i.requirements.is_empty()));
+    assert_eq!(range.native_instances.len(), 12);
+    assert!(
+        range
+            .native_instances
+            .contains(&rils_builtins::type_pattern!(Range<i16>))
+    );
+    assert!(
+        !range
+            .native_instances
+            .contains(&rils_builtins::type_pattern!(Range<f64>))
+    );
+    assert_eq!(
+        range.syntax_constructors,
+        &[("range", "core::iter::range::from_bounds")]
+    );
     assert!(!native_implements("user::Vec", "IntoIterator"));
     assert!(!native_implements_with("Missing", "Iterator", |_, _| true));
 }

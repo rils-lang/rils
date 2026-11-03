@@ -1,5 +1,7 @@
 mod associated;
+mod instances;
 pub use associated::builtin_associated_member_type;
+pub use instances::{builtin_instance_supported, syntax_constructor, syntax_constructor_type};
 mod declarations;
 mod requirements;
 pub use requirements::builtin_method_requirements;
@@ -469,6 +471,12 @@ pub fn builtin_type_arguments(
         _ => return None,
     };
     let declaration = builtin_named_declaration(name)?;
+    if arguments.len() == declaration.type_parameters.len()
+        && !builtin_instance_supported(declaration, object)
+        && object.is_concrete_type()
+    {
+        return None;
+    }
     if declaration.kind == rils_builtins::BuiltinKind::Primitive
         && Type::from_primitive_name(declaration.path).as_ref() != Some(object)
     {

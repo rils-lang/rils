@@ -56,6 +56,9 @@ impl DeclarationTypeResolver {
         let trait_name = crate::standard_library::builtin_trait_name(name)?;
         let (owner, self_type, generics) = crate::standard_library::builtin_owner(target)?;
         let declaration = rils_builtins::builtin(owner)?;
+        if !crate::standard_library::builtin_instance_supported(declaration, target) {
+            return None;
+        }
         declaration.trait_impls.iter().find_map(|implementation| {
             if implementation.trait_name != trait_name {
                 return None;

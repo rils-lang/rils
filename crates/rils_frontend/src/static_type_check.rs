@@ -515,10 +515,18 @@ impl<'a> Checker<'a> {
                 self.expression(end);
                 let start_type = self.ty(start);
                 let end_type = self.ty(end);
-                if !start_type.is_integer() || start_type != end_type {
+                let supported = crate::standard_library::syntax_constructor_type(
+                    "range",
+                    &[start_type.clone(), end_type.clone()],
+                )
+                .zip(crate::standard_library::syntax_constructor("range"))
+                .is_some_and(|(ty, (owner, _))| {
+                    crate::standard_library::builtin_instance_supported(owner, &ty)
+                });
+                if !supported {
                     self.diagnostic(
                         format!(
-                            "range bounds must have the same integer type, found `{start_type}` and `{end_type}`"
+                            "range bounds do not match a declared native instance, found `{start_type}` and `{end_type}`"
                         ),
                         start.span().merge(end.span()),
                     );

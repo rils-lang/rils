@@ -68,6 +68,10 @@ pub struct BuiltinDeclaration {
     pub kind: BuiltinKind,
     /// Rust-backed struct storage has fields Rils cannot initialize directly.
     pub opaque_native: bool,
+    /// Finite supported concrete types, empty for unrestricted declarations.
+    pub native_instances: &'static [TypePattern],
+    /// Syntax role and declared constructor symbol.
+    pub syntax_constructors: &'static [(&'static str, &'static str)],
     /// Generated Rils declaration source, including trait default bodies when present.
     pub source: Option<&'static str>,
     /// Rils trait bounds; empty for other declaration kinds.

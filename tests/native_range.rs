@@ -101,7 +101,11 @@ fn range_into_iter_uses_the_iterator_blanket_impl() {
 #[test]
 fn range_values_use_native_storage_in_both_backends() {
     let interpreted = eval_value("1..3").unwrap();
-    assert!(matches!(interpreted, Value::Native(_)));
+    assert_eq!(
+        interpreted
+            .with_native_view(|view| view.layout().map(|layout| layout.rils_type().to_string())),
+        Ok(Ok("Range<i32>".to_owned())),
+    );
     assert_eq!(interpreted.type_name(), "Range<i32>");
     assert_eq!(interpreted.to_string(), "1..3");
 

@@ -258,6 +258,9 @@ fn expand_with_layouts(
         let Some(attrs) = item_attrs(item) else {
             continue;
         };
+        if let Item::Struct(item) = item {
+            structure::instances::specification(item)?;
+        }
         if has_attr(attrs, "rils_native") {
             let Item::Struct(structure) = item else {
                 return Err(Error::new_spanned(
@@ -361,6 +364,17 @@ fn expand_with_layouts(
             } else {
                 false
             };
+            let finite = if let Item::Struct(item) = item {
+                structure::instances::specification(item)?.is_some()
+            } else {
+                false
+            };
+            if finite {
+                layout_declarations.push(structure::instances::implementations(
+                    id_path.clone(),
+                    filtered.clone(),
+                )?);
+            }
             if opaque {
                 layout_declarations.push(structure::opaque::implementation(
                     id_path.clone(),
@@ -380,7 +394,7 @@ fn expand_with_layouts(
                 let layout_module = format_ident!("{}_layout", snake_case(&name.to_string()));
                 let registration =
                     format_ident!("NATIVE_LAYOUT_{}", name.to_string().to_uppercase());
-                let element_registration = opaque.then(|| {
+                let element_registration = (opaque || finite).then(|| {
                     let registration = format_ident!("NATIVE_ELEMENT_{}", name.to_string().to_uppercase());
                     quote! {
                         pub const #registration: rils_native::ElementRegistration = rils_native::ElementRegistration {
@@ -495,6 +509,9 @@ fn expand_with_layouts(
                     !attr.path().is_ident("rils_struct")
                         && !attr.path().is_ident("rils_impl")
                         && !attr.path().is_ident("rils_native")
+                        && !attr.path().is_ident("rils_instances")
+                        && !attr.path().is_ident("rils_syntax")
+                        && !attr.path().is_ident("rils_format")
                         && !attr.path().is_ident("rils_primitive")
                 });
             }

@@ -54,7 +54,7 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                     let Some((_, declarations)) = item.content else {
                         continue;
                     };
-                    for declaration in declarations {
+                    for declaration in &declarations {
                         if let Item::Macro(family) = &declaration
                             && (family.mac.path.is_ident("primitive_integer_family")
                                 || family.mac.path.is_ident("primitive_float_family"))
@@ -94,6 +94,13 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                         let Item::Struct(structure) = declaration else {
                             continue;
                         };
+                        let (instance_equalities, instance_formats) =
+                            crate::decl_rils::structure::instances::registrations(
+                                structure,
+                                &declarations,
+                            )?;
+                        equalities.extend(instance_equalities);
+                        formats.extend(instance_formats);
                         if structure.generics.params.is_empty()
                             && structure
                                 .attrs
@@ -104,7 +111,7 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                                 .any(|path| path.is_ident("Hash"))
                         {
                             if let Some(mapping) =
-                                crate::decl_rils::structure::mapped_primitive::mapping(&structure)?
+                                crate::decl_rils::structure::mapped_primitive::mapping(structure)?
                             {
                                 let raw = mapping.raw;
                                 let wrapper = mapping.wrapper;
@@ -122,7 +129,7 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             .attrs
                             .iter()
                             .any(|attr| attr.path().is_ident("rils_struct"))
-                            || !crate::decl_rils::structure::supports_layout(&structure)
+                            || !crate::decl_rils::structure::supports_layout(structure)
                         {
                             continue;
                         }
@@ -131,7 +138,10 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                             structure.ident.to_string().to_uppercase()
                         );
                         layouts.push(quote!(#module::#ident));
-                        if crate::decl_rils::structure::has_opaque_mapping(&structure)? {
+                        if crate::decl_rils::structure::has_opaque_mapping(structure)?
+                            || crate::decl_rils::structure::instances::specification(structure)?
+                                .is_some()
+                        {
                             let ident = format_ident!(
                                 "NATIVE_ELEMENT_{}",
                                 structure.ident.to_string().to_uppercase()

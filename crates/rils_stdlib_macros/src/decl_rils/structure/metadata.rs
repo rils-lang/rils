@@ -18,6 +18,9 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
     let (path, backend) = super::super::declaration_identity(&definition.path, &name);
     let implementations =
         super::super::trait_impls::tokens(&path, &definition.traits, &definition.trait_impls);
+    let native_instances = super::instances::metadata(definition)?;
+    let syntax_constructors = super::instances::syntax_metadata(definition)?;
+    let finite = super::instances::specification(&definition.item)?.is_some();
     let docs = super::super::documentation(&definition.item.attrs);
     let module = &definition.path;
     let type_parameters = storage::language_generics(&definition.item)?
@@ -83,7 +86,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                 )
             };
             let native_bridge =
-                mapping.is_some() || super::context_call::handler(method)?.is_some();
+                finite || mapping.is_some() || super::context_call::handler(method)?.is_some();
             let (kind, receiver_mode, parameter_start) =
                 if let Some(receiver) = method.sig.receiver() {
                     let mode = if receiver.reference.is_some() {
@@ -178,6 +181,8 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             path: #path,
             kind: #kind,
             opaque_native: #opaque_native,
+            native_instances: #native_instances,
+            syntax_constructors: #syntax_constructors,
             source: Some(#source),
             supertraits: &[],
             trait_impls: #implementations,

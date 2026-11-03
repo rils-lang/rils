@@ -30,6 +30,9 @@ pub fn builtin_implements_with(
     if declaration.type_parameters.len() != arguments.len() {
         return false;
     }
+    if !super::builtin_instance_supported(declaration, object) {
+        return false;
+    }
     rils_builtins::native_implements_with(declaration.path, trait_name, |parameter, bound| {
         declaration
             .type_parameters

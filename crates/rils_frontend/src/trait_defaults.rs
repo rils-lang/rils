@@ -50,8 +50,8 @@ pub fn append_bytecode_iterator_defaults(
             is_const: false,
             name: "@IteratorSelf".into(),
             // The public call has already selected the declared Iterator impl.
-            // Keep its member contract on the receiver type; Rust-only backend
-            // bounds (such as RangeStep) are not language generic constraints.
+            // Keep its member contract on the receiver type; backend constraints
+            // are validated by the native declaration's instance selection.
             bounds: Vec::new(),
             default: None,
             span: method.span,

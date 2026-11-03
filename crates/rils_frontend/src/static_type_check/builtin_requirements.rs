@@ -46,6 +46,24 @@ impl Checker<'_> {
         {
             return;
         }
+        if let Type::Named { name, .. } = &target
+            && let Some(owner) = rils_builtins::builtin(name)
+            && !owner.native_instances.is_empty()
+        {
+            let instance = call.as_ref().map(|(_, result)| self.declaration_types.resolve_canonical(result))
+                .filter(|result| matches!(result, Type::Named { name: result_name, .. } if result_name == name))
+                .unwrap_or_else(|| target.clone());
+            if instance.is_concrete_type()
+                && matches!(&instance, Type::Named { arguments, .. } if arguments.len() == owner.type_parameters.len())
+                && !crate::standard_library::builtin_instance_supported(owner, &instance)
+            {
+                self.diagnostic(
+                    format!("unsupported declared native instance `{instance}`"),
+                    expression.span(),
+                );
+                return;
+            }
+        }
         let Some(member) = crate::standard_library::builtin_member_for_type(&target, name) else {
             return;
         };

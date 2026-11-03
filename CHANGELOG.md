@@ -5,6 +5,7 @@
 
 ## Unreleased
 
+- Range 的有限整数实例、构造及方法注册由标准库声明统一生成，支持 `Range::from_bounds(start, end)` 和 `.current()`；范围语法、Clone、相等、格式化与迭代共用原来的 Rust 方法体，保持词法引用和独立 Clone 状态。**Rust API 迁移：** 删除 `value::native_range`，改用 `NativeOwnedContext::syntax_constructor("range", vec![start, end])`；`BuiltinDeclaration` 新增 `native_instances` 与 `syntax_constructors` 字段。字节码 v8 编码和版本号不变。
 - 修复格式化宏的执行路径：非 Copy 参数按前端规则临时借用，打印后仍可继续使用；解释器、VM 与加载后的字节码行为一致。
 - 解释器的栈增长检查同时覆盖表达式求值，避免深递归在进入原生调用时耗尽当前栈段；显式调用深度限制保持有效。
 
