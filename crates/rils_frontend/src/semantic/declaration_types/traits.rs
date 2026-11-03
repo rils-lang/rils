@@ -6,7 +6,7 @@ pub(super) struct TraitDeclaration {
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub methods: Vec<crate::ast::TraitMethod>,
     pub associated_types: Vec<crate::ast::AssociatedType>,
-    pub bounds: Vec<String>,
+    pub bounds: Vec<Type>,
 }
 
 impl DeclarationTypeResolver {
@@ -219,9 +219,15 @@ impl DeclarationTypeResolver {
 }
 
 fn builtin_trait_parameters(name: &str) -> Option<&'static [crate::ast::GenericParameter]> {
-    static PARAMETERS: std::sync::OnceLock<HashMap<String, Vec<crate::ast::GenericParameter>>> =
-        std::sync::OnceLock::new();
-    let parameters = PARAMETERS.get_or_init(|| {
+    builtin_trait_contract(name).map(|contract| contract.0.as_slice())
+}
+
+pub(super) fn builtin_trait_contract(
+    name: &str,
+) -> Option<&'static (Vec<crate::ast::GenericParameter>, Vec<Type>)> {
+    type Contract = (Vec<crate::ast::GenericParameter>, Vec<Type>);
+    static CONTRACTS: std::sync::OnceLock<HashMap<String, Contract>> = std::sync::OnceLock::new();
+    let contracts = CONTRACTS.get_or_init(|| {
         rils_builtins::BUILTINS
             .iter()
             .filter_map(|builtin| {
@@ -232,20 +238,21 @@ fn builtin_trait_parameters(name: &str) -> Option<&'static [crate::ast::GenericP
                 let program =
                     rils_syntax::parser::parse_builtin_declarations(rils_syntax::lex(source).ok()?)
                         .ok()?;
-                let parameters =
+                let contract =
                     program
                         .statements
                         .into_iter()
                         .find_map(|statement| match statement {
                             crate::ast::Stmt::Trait {
-                                generic_parameters, ..
-                            } => Some(generic_parameters),
+                                generic_parameters,
+                                bounds,
+                                ..
+                            } => Some((generic_parameters, bounds)),
                             _ => None,
                         })?;
-                Some((builtin.path.to_owned(), parameters))
+                Some((builtin.path.to_owned(), contract))
             })
             .collect()
     });
-    let name = crate::standard_library::builtin_trait_name(name)?;
-    parameters.get(name).map(Vec::as_slice)
+    contracts.get(crate::standard_library::builtin_trait_name(name)?)
 }

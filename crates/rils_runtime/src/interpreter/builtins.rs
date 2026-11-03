@@ -360,13 +360,14 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
                         crate::ast::Stmt::Trait {
                             methods,
                             generic_parameters,
+                            bounds,
                             ..
-                        } => Some((methods, generic_parameters)),
+                        } => Some((methods, generic_parameters, bounds)),
                         _ => None,
                     })
             })
             .unwrap_or_default();
-        let (source_methods, source_generics) = source_trait;
+        let (source_methods, source_generics, source_bounds) = source_trait;
         let associated_types = declaration
             .members
             .iter()
@@ -468,11 +469,7 @@ fn install_builtin_traits(environment: &EnvironmentRef) {
         let definition = TraitType {
             name: declaration.path.into(),
             generic_parameters: source_generics,
-            bounds: declaration
-                .supertraits
-                .iter()
-                .map(|bound| (*bound).into())
-                .collect(),
+            bounds: source_bounds,
             associated_types,
             methods,
         };

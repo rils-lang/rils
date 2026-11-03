@@ -301,6 +301,19 @@ impl<'a> FunctionLowerer<'a> {
                 right,
                 span,
             } => {
+                if let Some((name, _)) = rils_builtins::comparison_contract(*operator)
+                    .or_else(|| rils_builtins::binary_operator_contract(*operator))
+                    && let (Some(target), Some(rhs)) =
+                        (self.expression_type(left), self.expression_type(right))
+                {
+                    self.remember_trait_instance(
+                        &target,
+                        &Type::Named {
+                            name: name.into(),
+                            arguments: vec![rhs],
+                        },
+                    );
+                }
                 let integer = self.expression_type(left).and_then(|value| match value {
                     Type::Integer(integer) => Some(integer),
                     _ => None,

@@ -914,8 +914,8 @@ fn io_error_shapes_and_module_exports_come_from_stdlib() {
 fn exported_fn_trait_keeps_its_generic_contract() {
     for (name, supertrait) in [
         ("FnOnce", None),
-        ("FnMut", Some("FnOnce")),
-        ("Fn", Some("FnMut")),
+        ("FnMut", Some("FnOnce<Args,Output>")),
+        ("Fn", Some("FnMut<Args,Output>")),
     ] {
         let declaration =
             rils_builtins::builtin(name).expect("callable trait is exported by rils_stdlib");

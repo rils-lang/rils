@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- `PartialOrd<Rhs = Self>` 支持不同类型之间的借用比较，父约束为 `PartialEq<Rhs>`；比较运算符、方法及 UFCS 保留完整 trait 实例，条件 impl 的右操作数参数进入字节码方法表。源码父 trait 现在可写类型参数和模块路径，例如 `trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {}`，继承方法、关联投影和 Analyzer 使用相同参数替换。**迁移：** 现有 `PartialOrd` 实现必须同时提供对应的 `PartialEq`；异型泛型比较需写 `T: PartialOrd<U>`。Rust AST 的 `Stmt::Trait.bounds` 和执行层 `TraitType.bounds` 改为 `Vec<Type>`，`equality_contract` 替换为覆盖六种比较的 `comparison_contract`。旧字节码请从源码重编译，未冻结的 v8 格式号不变。
+
 - 单目 `-` / `!` 统一调用 `core::ops::Neg` / `Not`，支持自定义 `Output`、泛型约束、方法调用和 UFCS；有符号整数与浮点实现 Neg，bool 与全部整数实现 Not，解释器、VM 和 Analyzer 共用声明。整数最小值取负仍报溢出，浮点符号保持 IEEE-754 行为。**迁移：** 泛型单目运算须添加 `Neg` / `Not` 约束；整数 `!` 现在是同宽度按位取反，不是条件值取反。原有 `.rilbc` 应从源码重新编译以应用新的 trait 检查；未冻结的 v8 格式号不变。
 - 标准库数值类型族支持在导出的 trait impl 上写 `#[rils_instances(...)]`，Rust 实现、语言声明、成员和调用注册仅为选定实例生成；未知实例、重复选择及重叠实现报错。**Rust API 迁移：** 删除 `numeric::negate` 和 `PrimitiveArithmetic::negate`；通过 `native_owned_trait_symbol` 查询 Neg 方法，再使用通用 `call_native_owned_symbol` 调用。
 - 修复数值类型别名的关联成员解析：多层别名、导入与重导出可访问 `MIN/MAX/BITS/EPSILON` 等常量，并调用关联函数和 trait 方法；解释器、VM 与加载后的字节码行为一致。Analyzer 使用规范类型提供常量补全、类型信息和关联函数签名。常量不能加 `()` 调用。

@@ -211,7 +211,16 @@ impl Input {
                     return None;
                 };
                 (bound.path.to_token_stream().to_string() != rust.to_token_stream().to_string())
-                    .then(|| bound.path.segments.last().unwrap().ident.to_string())
+                    .then(|| {
+                        bound
+                            .path
+                            .segments
+                            .last()
+                            .unwrap()
+                            .to_token_stream()
+                            .to_string()
+                            .replace(' ', "")
+                    })
             })
             .collect::<Vec<_>>();
         if methods.is_empty() && associated.is_empty() {
@@ -284,7 +293,16 @@ impl Input {
                     return None;
                 };
                 (bound.path.to_token_stream().to_string() != rust.to_token_stream().to_string())
-                    .then(|| bound.path.segments.last().unwrap().ident.to_string())
+                    .then(|| {
+                        bound
+                            .path
+                            .segments
+                            .last()
+                            .unwrap()
+                            .to_token_stream()
+                            .to_string()
+                            .replace(' ', "")
+                    })
             })
             .collect::<Vec<_>>();
         let associated = self

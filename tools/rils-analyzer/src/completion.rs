@@ -58,6 +58,10 @@ impl Server {
                     })
                     .unwrap_or_default();
                 if let Some(analysis) = current_analysis {
+                    inherent_items.extend(analysis.bound_trait_members_at(document.source_id, dot_offset).iter().filter(|(_, name, _)| name.starts_with(&member_prefix)).map(|(owner, name, signature)| {
+                            let label = function_declaration(name, signature);
+                            json!({"label": label, "filterText": name, "insertText": name, "kind": 2, "detail": format!("{owner}::{name}")})
+                    }));
                     inherent_items.extend(
                         analysis
                             .native_trait_members(receiver_type)

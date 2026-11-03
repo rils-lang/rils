@@ -65,7 +65,7 @@ pub(super) fn check_contract(
         .collect();
     for bound in &requirement.bounds {
         let bound = resolver
-            .resolve(&Type::named(bound), &requirement.module)
+            .resolve(bound, &requirement.module)
             .substitute(&substitutions);
         if resolver.trait_obligation(&target.substitute(&assumptions), &bound)
             != crate::semantic::TraitObligation::Satisfied

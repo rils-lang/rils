@@ -20,7 +20,7 @@ struct TraitRequirement {
     name: String,
     module: Vec<String>,
     generic_parameters: Vec<GenericParameter>,
-    bounds: Vec<String>,
+    bounds: Vec<Type>,
     associated_types: Vec<AssociatedType>,
     methods: Vec<TraitMethod>,
 }
@@ -241,7 +241,7 @@ fn check_project_impls(
                     check_builtin_supertraits(
                         declarations.resolver,
                         module_path,
-                        &trait_name,
+                        &required,
                         &target,
                         generic_parameters,
                         *span,
@@ -362,7 +362,10 @@ fn check_impls(
                         check_builtin_supertraits(
                             resolver,
                             module,
-                            &trait_name,
+                            &Type::Named {
+                                name: trait_name.clone(),
+                                arguments: trait_arguments.clone(),
+                            },
                             target,
                             generic_parameters,
                             *span,
@@ -401,20 +404,12 @@ fn check_impls(
 fn check_builtin_supertraits(
     resolver: &crate::semantic::DeclarationTypeResolver,
     module: &[String],
-    trait_name: &str,
+    required: &Type,
     target: &Type,
     parameters: &[GenericParameter],
     span: crate::Span,
     diagnostics: &mut Vec<AnalysisDiagnostic>,
 ) {
-    if resolver.is_declared_type(trait_name) {
-        return;
-    }
-    let Some(declaration) =
-        crate::standard_library::builtin_trait_name(trait_name).and_then(rils_builtins::builtin)
-    else {
-        return;
-    };
     let assumptions = parameters
         .iter()
         .map(|parameter| {
@@ -432,12 +427,12 @@ fn check_builtin_supertraits(
         })
         .collect();
     let target = resolver.resolve(target, module).substitute(&assumptions);
-    for bound in declaration.supertraits {
-        if resolver.trait_obligation(&target, &Type::named(*bound))
-            != crate::semantic::TraitObligation::Satisfied
+    let required = resolver.resolve(required, module).substitute(&assumptions);
+    for bound in resolver.trait_supertraits(&target, &required) {
+        if resolver.trait_obligation(&target, &bound) != crate::semantic::TraitObligation::Satisfied
         {
             diagnostics.push(AnalysisDiagnostic::error(
-                format!("type `{target}` must implement supertrait `{bound}` before implementing `{trait_name}`"),
+                format!("type `{target}` must implement supertrait `{bound}` before implementing `{required}`"),
                 span,
             ));
         }

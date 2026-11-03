@@ -266,7 +266,7 @@ pub enum Stmt {
         name: String,
         name_span: Span,
         generic_parameters: Vec<GenericParameter>,
-        bounds: Vec<String>,
+        bounds: Vec<Type>,
         associated_types: Vec<AssociatedType>,
         methods: Vec<TraitMethod>,
         span: Span,

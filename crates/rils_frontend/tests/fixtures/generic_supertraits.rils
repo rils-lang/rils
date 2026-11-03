@@ -1,0 +1,11 @@
+mod api {
+    pub trait Parent<Rhs = Self> {
+        type Output;
+        fn test(&self, rhs: &Rhs) -> Self::Output;
+    }
+    pub trait Child<Rhs>: Parent<Rhs> {}
+    pub trait Nested<Rhs>: Child<Vec<Rhs>> {}
+    pub trait CycleA<T>: CycleB<Vec<T>> { fn a(&self); }
+    pub trait CycleB<T>: CycleA<Vec<T>> { fn b(&self); }
+}
+use api::Child as Imported;

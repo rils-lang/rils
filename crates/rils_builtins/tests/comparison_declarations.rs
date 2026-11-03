@@ -10,6 +10,8 @@ fn comparison_contracts_are_exported_from_standard_library_declarations() {
     let partial = builtin("PartialOrd").expect("PartialOrd declaration");
     assert_eq!(partial.kind, BuiltinKind::Trait);
     assert!(partial.member("partial_cmp").is_some());
+    assert_eq!(partial.type_parameters, &["Rhs"]);
+    assert_eq!(partial.supertraits, &["PartialEq<Rhs>"]);
     let total = builtin("Ord").expect("Ord declaration");
     assert_eq!(total.kind, BuiltinKind::Trait);
     assert!(total.member("cmp").is_some());

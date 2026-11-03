@@ -240,8 +240,20 @@ impl Interpreter {
                             })
                             .collect();
                         let target = target.substitute(&assumptions);
-                        for bound in &definition.bounds {
-                            if !type_implements_trait(&target, bound, &environment) {
+                        let required = Type::Named {
+                            name: definition.name.clone(),
+                            arguments: trait_arguments.clone(),
+                        }
+                        .substitute(&assumptions);
+                        let parents = environment
+                            .borrow()
+                            .declaration_types()
+                            .trait_supertraits(&target, &required);
+                        for bound in parents {
+                            if !environment
+                                .borrow()
+                                .implements_declared_trait(&target, &bound)
+                            {
                                 return Err(RuntimeError::new(
                                     format!(
                                         "type `{target}` must implement supertrait `{bound}` before implementing `{}`",

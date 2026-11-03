@@ -434,33 +434,20 @@ impl Parser<'_> {
         let mut bounds = Vec::new();
         if self.take(&TokenKind::Colon).is_some() {
             loop {
-                let (bound, bound_span) =
-                    self.expect_identifier("expected supertrait name after `:`")?;
+                let bound_span = self.peek().span;
+                let bound = self.type_annotation()?;
+                if !matches!(bound, Type::Named { .. }) {
+                    return Err(ParseError {
+                        message: "expected a named supertrait".into(),
+                        span: bound_span,
+                    });
+                }
                 if bounds.contains(&bound) {
                     return Err(ParseError {
                         message: format!("duplicate supertrait `{bound}`"),
                         span: bound_span,
                     });
                 }
-                self.type_references.push(TypeReference {
-                    name: bound.clone(),
-                    path: vec![bound.clone()],
-                    is_qualifier: false,
-                    span: bound_span,
-                    definition_span: None,
-                    is_builtin: matches!(
-                        bound.as_str(),
-                        "Copy"
-                            | "Clone"
-                            | "Default"
-                            | "Eq"
-                            | "Hash"
-                            | "BitFlags"
-                            | "Iterator"
-                            | "IntoIterator"
-                    ),
-                    arguments: Vec::new(),
-                });
                 bounds.push(bound);
                 if self.take(&TokenKind::Plus).is_none() {
                     break;

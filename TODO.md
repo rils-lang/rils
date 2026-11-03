@@ -32,8 +32,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 - Range 的数值实例化仍有专用分支，需基于声明继续迁移。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
 - Range 的动态步进后端暂缓，优先沿用 Rust 风格的 trait、泛型和现有标准库方法体收拢；不把动态存储协议作为这一阶段的前置条件。
 - HashMap/HashSet 和有序集合的键与复制约束已由方法声明提供，前端专用键名单已删除。泛型递归布局性质仍需收拢到声明元数据，不能仅以私有字段或运行时注册推断静态能力。格式化能力与普通函数调用已使用声明；用户同名类型不再跳过递归检查。
-- `PartialEq<Rhs>` 已接入 `==` / `!=`、Vec、数组及切片的 `contains` 和哈希集合查询；基础类型、组合值和派生实现正在收拢到标准库，继续清理执行层内部结构比较并补齐边界测试。
-- `Add/Sub/Mul/Div/Rem<Rhs>` 和单目 `Neg/Not` 已统一运算符、原生显式调用和泛型 impl 的关联结果；数值受检算法、按位取反与字符串拼接由标准库方法体提供。后续继续完善比较 trait 的泛型右操作数。
+- `Add/Sub/Mul/Div/Rem<Rhs>` 和单目 `Neg/Not` 已统一运算符、原生显式调用和泛型 impl 的关联结果；数值受检算法、按位取反与字符串拼接由标准库方法体提供。`PartialEq/PartialOrd<Rhs>` 已统一六种借用比较，父约束保留完整类型参数；组合存储的相等遍历由标准库共享实现。
 - 泛型默认类型目前用于 trait 实参补全；struct、enum 和类型别名的默认实参尚未统一实例化与校验，需补全支持或在解析阶段明确拒绝。
 - 关联常量已统一为声明生成的原生取值调用；后续可增加声明驱动的常量折叠，减少高频读取的调用开销，不能恢复编译器中的逐类型常量值表。
 - 根作用域的用户声明与预置名称仍共用名称空间，例如顶层 `struct Option` 被共享前端判为重复定义。需统一 prelude 与用户根声明的作用域和规范身份，不能只放宽重复名称检查。模块内的 `Option`/`Result` 遮蔽已修复，类型路径由共享声明解析确定，覆盖泛型 enum、trait impl、原生 sum 嵌套和跨文件的解释器/VM 对照。
@@ -80,7 +79,7 @@ Vec、VecDeque、BinaryHeap、Map、Set 的现有构造、查询、修改和迭�
 
 ### 基础类型与标准能力
 
-- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、相等运算符、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
+- 标准库外部专用逻辑收拢：数值/字符串及 Option/Result/Vec 格式化已使用声明旁注册，Box/Rc/Weak 已通过显式 opaque 映射、Cell/RefCell 已通过单值存储声明执行标准库方法体，原生调用入口由声明自动汇集。剩余 Range、布局元数据及 opaque 子值遍历见上方“标准库实现继续收拢”，不再维护重复迁移清单。
 
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 

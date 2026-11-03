@@ -33,6 +33,7 @@ pub(crate) struct RawTypeHint {
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
+    pub bound_receivers: HashMap<ExprId, Type>,
     pub sum_constructors: HashMap<ExprId, &'static str>,
     pub hints: Vec<RawTypeHint>,
     pub expression_ids: crate::semantic::ExpressionIdentityMap,
@@ -184,6 +185,7 @@ impl<'a> Inferencer<'a> {
             result: InferenceResult {
                 binding_types: HashMap::new(),
                 expression_types_by_id: HashMap::new(),
+                bound_receivers: HashMap::new(),
                 sum_constructors: HashMap::new(),
                 hints: Vec::new(),
                 expression_ids: crate::semantic::ExpressionIdentityMap::default(),

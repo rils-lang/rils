@@ -1,0 +1,6 @@
+struct Left { value: i32 }
+struct Right { value: i32 }
+impl PartialOrd<Right> for Left {
+    fn partial_cmp(&self, rhs: &Right) -> Option<Ordering> { None }
+}
+true

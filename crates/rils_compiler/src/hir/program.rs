@@ -330,6 +330,7 @@ impl ProgramLowerer {
         let generated = GeneratedFunctions {
             concrete_types: Rc::new(RefCell::new(HashSet::new())),
             callbacks: Rc::new(RefCell::new(HashSet::new())),
+            trait_instances: Rc::new(RefCell::new(HashSet::new())),
             templates: Rc::new(
                 declarations
                     .iter()

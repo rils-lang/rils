@@ -1,0 +1,14 @@
+let a: __TYPE__ = __LEFT__;
+let b: __TYPE__ = __RIGHT__;
+let result = (a < b) == __LESS__ && (a == b) == __EQUAL__
+    && (a > b) == __GREATER__
+    && (a < b) == a.lt(&b) && (a <= b) == a.le(&b)
+    && (a > b) == a.gt(&b) && (a >= b) == a.ge(&b)
+    && (a == b) == a.eq(&b) && (a != b) == a.ne(&b)
+    && (a < b) == <__TYPE__ as PartialOrd>::lt(&a, &b)
+    && (a <= b) == <__TYPE__ as PartialOrd>::le(&a, &b)
+    && (a > b) == <__TYPE__ as PartialOrd>::gt(&a, &b)
+    && (a >= b) == <__TYPE__ as PartialOrd>::ge(&a, &b)
+    && (a == b) == <__TYPE__ as PartialEq>::eq(&a, &b)
+    && (a != b) == <__TYPE__ as PartialEq>::ne(&a, &b);
+result

@@ -19,6 +19,8 @@ use std::{
 mod arithmetic_traits;
 #[path = "associated_members.rs"]
 mod associated_members;
+#[path = "partial_order.rs"]
+mod partial_order;
 #[path = "unary_traits.rs"]
 mod unary_traits;
 

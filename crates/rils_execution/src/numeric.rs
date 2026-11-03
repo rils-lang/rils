@@ -111,15 +111,5 @@ pub fn integer_binary_typed(
             right.type_name()
         ));
     }
-    if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
-        let equal = left.try_equal(&right)?;
-        return Ok(Value::from(crate::value::native_bool(
-            if operator == BinaryOp::Equal {
-                equal
-            } else {
-                !equal
-            },
-        )));
-    }
     native::integer::binary(integer, &left, operator, &right)
 }

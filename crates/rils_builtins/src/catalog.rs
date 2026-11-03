@@ -1,6 +1,6 @@
 use crate::{BuiltinSignature, TypePattern};
 
-pub use rils_stdlib::stdlib::comparison::equality_contract;
+pub use rils_stdlib::stdlib::comparison::comparison_contract;
 pub use rils_stdlib::stdlib::ops::arithmetic::binary_contract as binary_operator_contract;
 pub use rils_stdlib::stdlib::ops::unary::unary_contract as unary_operator_contract;
 

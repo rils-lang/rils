@@ -163,7 +163,15 @@ impl<'a> FunctionLowerer<'a> {
                     actual,
                     &mut bindings,
                 )
-                .map_err(|message| CompileError::new(message, span))?;
+                .map_err(|message| {
+                    CompileError::new(
+                        format!(
+                            "{message} for parameter `{}` of `{}`",
+                            parameter.name, declaration.qualified_name
+                        ),
+                        span,
+                    )
+                })?;
             }
         }
         if let (Some(result), Some(expected)) = (declaration.return_type, expected)
@@ -209,6 +217,12 @@ impl<'a> FunctionLowerer<'a> {
                 Ok(ty.clone())
             })
             .collect::<Result<Vec<_>, CompileError>>()?;
+        if let (Some(owner), Some(required)) = (&declaration.self_type, &declaration.trait_type) {
+            self.remember_trait_instance(
+                &child.signature_type(owner).substitute(&bindings),
+                &child.signature_type(required).substitute(&bindings),
+            );
+        }
         let key = (function, types.clone());
         if let Some(instance) = self.generated.instances.borrow().get(&key) {
             return Ok(*instance);

@@ -53,7 +53,7 @@ impl DeclarationTypeResolver {
                     };
                     self.trait_instance(base, &required).unwrap_or(required)
                 });
-                let candidates = self.bound_projection_owners(bounds, owner.as_ref(), name);
+                let candidates = self.bound_projection_owners(base, bounds, owner.as_ref(), name);
                 match candidates.len() {
                     1 => None,
                     0 => Some(format!(

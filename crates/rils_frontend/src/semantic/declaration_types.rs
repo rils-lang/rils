@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod associated_owner;
+mod bound_identity;
 mod bound_projections;
 mod derived_fields;
 mod functions;

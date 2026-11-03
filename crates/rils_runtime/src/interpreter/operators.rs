@@ -53,17 +53,6 @@ impl Interpreter {
         right: Value,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        use BinaryOp::*;
-
-        if matches!(operator, Equal | NotEqual) {
-            let equal = left
-                .try_equal(&right)
-                .map_err(|message| RuntimeError::new(message, span))?;
-            return Ok(Value::from(rils_execution::value::native_bool(
-                if operator == Equal { equal } else { !equal },
-            )));
-        }
-
         crate::numeric::binary(left, operator, right)
             .map_err(|message| RuntimeError::new(message, span))
     }

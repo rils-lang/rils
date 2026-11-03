@@ -136,6 +136,7 @@ impl Inferencer<'_> {
         let id = self.expression_ids.id(expression);
         let ty = self.expression_inner(expression, id, returns);
         let ty = self.declaration_types.resolve_canonical(&ty);
+        self.remember_bound_receiver(id, &ty);
         self.result.expression_types_by_id.insert(id, ty.clone());
         ty
     }
@@ -419,7 +420,7 @@ impl Inferencer<'_> {
             } => {
                 let left_type = self.expression(left, returns);
                 let right_type = self.expression(right, returns);
-                if let Some(trait_name) = rils_builtins::equality_contract(*operator) {
+                if let Some((trait_name, _)) = rils_builtins::comparison_contract(*operator) {
                     let target = self.resolve_type(&left_type);
                     let rhs = self.resolve_type(&right_type);
                     let required = Type::Named {

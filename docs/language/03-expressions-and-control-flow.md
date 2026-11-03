@@ -2,7 +2,7 @@
 
 [← 返回语言手册目录](README.md)
 
-`<`、`<=`、`>`、`>=` 要求操作数实现 `PartialOrd`，分别调用其 `lt`、`le`、`gt`、`ge` 方法并借用操作数，比较后仍可使用非 Copy 值。默认方法基于 `partial_cmp`；返回 `None` 表示不可比较，四种默认运算结果均为 `false`，例如浮点数与 `NaN` 比较。泛型函数应声明 `T: PartialOrd`。`==` 和 `!=` 要求 `PartialEq<Rhs>`，分别调用 `eq` 和 `ne`，默认 `ne` 取反 `eq`。用户结构体和枚举可显式实现或派生 `PartialEq`；组合值比较递归调用元素的实现。
+`<`、`<=`、`>`、`>=` 要求左操作数实现对应右侧类型的 `PartialOrd<Rhs>`，分别调用其 `lt`、`le`、`gt`、`ge` 方法并借用操作数，比较后仍可使用非 Copy 值。默认方法基于 `partial_cmp`；返回 `None` 表示不可比较，四种默认运算结果均为 `false`，例如浮点数与 `NaN` 比较。同型泛型比较声明 `T: PartialOrd`，异型比较声明 `T: PartialOrd<U>`；该约束同时提供 `PartialEq<U>`。`==` 和 `!=` 要求 `PartialEq<Rhs>`，分别调用 `eq` 和 `ne`，默认 `ne` 取反 `eq`。用户结构体和枚举可显式实现或派生 `PartialEq`；组合值比较递归调用元素的实现。
 
 二元算术遵循 `core::ops` 的声明，结果类型来自实际 impl 的 `Output`，泛型函数需要相应约束：
 

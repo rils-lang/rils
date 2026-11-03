@@ -262,15 +262,7 @@ impl Interpreter {
                 right,
                 span,
             } => {
-                if matches!(
-                    operator,
-                    BinaryOp::Equal
-                        | BinaryOp::NotEqual
-                        | BinaryOp::Less
-                        | BinaryOp::LessEqual
-                        | BinaryOp::Greater
-                        | BinaryOp::GreaterEqual
-                ) {
+                if rils_builtins::comparison_contract(*operator).is_some() {
                     let numeric = self
                         .semantic_expression_ids
                         .as_ref()
@@ -297,23 +289,13 @@ impl Interpreter {
                                 receiver, trait_name, method, arguments, *span,
                             )
                         };
-                    let result = if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) {
-                        crate::runtime_builtins::test_partial_equal(
-                            &left,
-                            &right,
-                            *operator == BinaryOp::NotEqual,
-                            &declarations,
-                            &mut callback,
-                        )
-                    } else {
-                        crate::runtime_builtins::test_partial_order(
-                            &left,
-                            *operator,
-                            &right,
-                            &declarations,
-                            &mut callback,
-                        )
-                    }
+                    let result = crate::runtime_builtins::test_comparison(
+                        &left,
+                        *operator,
+                        &right,
+                        &declarations,
+                        &mut callback,
+                    )
                     .map_err(|error| match error {
                         crate::runtime_builtins::NativeCallError::Bridge(message) => {
                             RuntimeError::new(message, *span)

@@ -499,12 +499,7 @@ impl Interpreter {
                 let declaration_name = environment.borrow().qualified_type_name(name);
                 let bounds = bounds
                     .iter()
-                    .map(|bound| {
-                        environment
-                            .borrow()
-                            .resolve_declaration_type(&Type::named(bound))
-                            .to_string()
-                    })
+                    .map(|bound| environment.borrow().resolve_declaration_type(bound))
                     .collect();
                 environment.borrow_mut().define(
                     name.clone(),

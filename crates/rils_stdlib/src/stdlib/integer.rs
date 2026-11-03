@@ -167,12 +167,14 @@ mod native {
                 Multiply => ArithmeticResult::Number(self.__rils_try_Mul_mul(right)?),
                 Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
                 Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
-                Greater => ArithmeticResult::Bool(self.0 > right.0),
-                GreaterEqual => ArithmeticResult::Bool(self.0 >= right.0),
-                Less => ArithmeticResult::Bool(self.0 < right.0),
-                LessEqual => ArithmeticResult::Bool(self.0 <= right.0),
-                Equal => ArithmeticResult::Bool(self.0 == right.0),
-                NotEqual => ArithmeticResult::Bool(self.0 != right.0),
+                Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
+                GreaterEqual => {
+                    ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))
+                }
+                Less => ArithmeticResult::Bool(::core::cmp::PartialOrd::lt(&self.0, &right.0)),
+                LessEqual => ArithmeticResult::Bool(::core::cmp::PartialOrd::le(&self.0, &right.0)),
+                Equal => ArithmeticResult::Bool(::core::cmp::PartialEq::eq(&self.0, &right.0)),
+                NotEqual => ArithmeticResult::Bool(::core::cmp::PartialEq::ne(&self.0, &right.0)),
             })
         }
     }

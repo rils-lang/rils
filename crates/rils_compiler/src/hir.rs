@@ -19,6 +19,7 @@ mod expression;
 mod function;
 mod function_ids;
 mod helpers;
+mod instance_obligations;
 mod instance_traits;
 mod instances;
 mod ir;
@@ -145,6 +146,7 @@ fn collect_host_use_aliases(
 #[derive(Clone)]
 struct GeneratedFunctions<'a> {
     concrete_types: Rc<RefCell<HashSet<Type>>>,
+    trait_instances: Rc<RefCell<HashSet<(Type, Type)>>>,
     callbacks: Rc<RefCell<instance_traits::CallbackRequirements>>,
     templates: Rc<HashMap<FunctionId, FunctionDeclaration<'a>>>,
     shared_projections:

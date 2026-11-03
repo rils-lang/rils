@@ -45,7 +45,7 @@ fn ordering_operators_require_partial_ord_for_concrete_and_generic_types() {
     assert!(
         messages
             .iter()
-            .all(|message| message.contains("required trait `PartialOrd`")),
+            .all(|message| message.contains("required trait `core::cmp::PartialOrd<")),
         "{messages:?}"
     );
 }
