@@ -26,6 +26,14 @@ mod primitive {
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::Not for Flag {
+        type Output = Self;
+        fn not(self) -> Self {
+            Self(!self.0)
+        }
+    }
+
     impl Flag {
         pub fn make(_: Self, _: bool) -> Self {
             panic!("trait dispatch must preserve its identity")

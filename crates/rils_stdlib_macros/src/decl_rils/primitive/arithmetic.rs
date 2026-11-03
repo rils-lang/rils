@@ -30,11 +30,6 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
         let kind = kind(mapping, float);
         quote!(#kind => crate::numeric::operators::binary::<rils_stdlib::stdlib::#module::Number<#primitive>>(left, operator, right),)
     });
-    let negate = definition.family.iter().map(|mapping| {
-        let primitive = &mapping.primitive;
-        let kind = kind(mapping, float);
-        quote!(#kind => crate::numeric::operators::negate::<rils_stdlib::stdlib::#module::Number<#primitive>>(value),)
-    });
     let conversion = if float {
         quote!()
     } else {
@@ -43,9 +38,6 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
     quote! {
         pub fn binary(kind: #kind_type, left: &crate::Value, operator: crate::ast::BinaryOp, right: &crate::Value) -> Result<crate::Value, String> {
             match kind { #(#binary)* }
-        }
-        pub fn negate(kind: #kind_type, value: &crate::Value) -> Result<crate::Value, String> {
-            match kind { #(#negate)* }
         }
         #conversion
     }

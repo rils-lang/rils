@@ -1,9 +1,4 @@
-use crate::{
-    ast::{BinaryOp, UnaryOp},
-    source::Span,
-    types::Type,
-    value::Value,
-};
+use crate::{ast::BinaryOp, source::Span, types::Type, value::Value};
 
 use super::BytecodeError;
 
@@ -18,21 +13,6 @@ pub(super) fn condition_value(value: &Value, span: Span) -> Result<bool, Bytecod
             span,
         )),
         _ => Ok(value.is_truthy()),
-    }
-}
-
-pub(super) fn unary(operator: UnaryOp, value: Value, span: Span) -> Result<Value, BytecodeError> {
-    match (operator, value) {
-        (UnaryOp::Not, value) => Ok(Value::from(rils_execution::value::native_bool(
-            !condition_value(&value, span)?,
-        ))),
-        (UnaryOp::Negate, value) => {
-            crate::numeric::negate(value).map_err(|message| BytecodeError::new(message, span))
-        }
-        (UnaryOp::Dereference, _) => Err(BytecodeError::new(
-            "dereference is not supported by the bytecode MVP",
-            span,
-        )),
     }
 }
 

@@ -18,6 +18,7 @@ mod expected;
 mod expressions;
 mod generic_members;
 mod numeric;
+mod operators;
 mod statements;
 
 #[derive(Clone, Debug)]

@@ -73,17 +73,6 @@ pub fn execute_intrinsic(
     execute_integer_intrinsic(symbol, target, values)
 }
 
-pub fn negate(value: Value) -> Result<Value, String> {
-    match Type::of_value(&value) {
-        Some(Type::Integer(kind)) => native::integer::negate(kind, &value),
-        Some(Type::Float(kind)) => native::float::negate(kind, &value),
-        _ => Err(format!(
-            "unary `-` expects a signed number, found {}",
-            value.type_name()
-        )),
-    }
-}
-
 pub fn binary(left: Value, operator: BinaryOp, right: Value) -> Result<Value, String> {
     let ty = Type::of_value(&left);
     if ty == Type::of_value(&right) {

@@ -9,6 +9,7 @@ mod associated;
 mod conversion;
 mod declarations;
 mod definition;
+mod instances;
 mod layout;
 mod native;
 mod storage;

@@ -10,6 +10,7 @@ use crate::{
 
 mod builtin_requirements;
 mod generics;
+mod operators;
 mod visibility;
 
 pub(crate) fn analyze(
@@ -461,20 +462,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(operand);
                 match operator {
-                    UnaryOp::Not => self.expect_bool(operand, "operand of `!`"),
-                    UnaryOp::Negate => {
-                        let ty = self.ty(operand);
-                        let signed = matches!(
-                            ty,
-                            Type::Integer(integer) if integer.is_signed()
-                        ) || matches!(ty, Type::Float(_));
-                        if !signed && !matches!(ty, Type::Unknown | Type::Variable(_)) {
-                            self.diagnostic(
-                                format!("operand of unary `-` must be numeric, found `{ty}`"),
-                                *span,
-                            );
-                        }
-                    }
+                    UnaryOp::Not | UnaryOp::Negate => self.check_unary(*operator, operand, *span),
                     UnaryOp::Dereference => {
                         let ty = self.ty(operand);
                         if !matches!(

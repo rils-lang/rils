@@ -98,7 +98,7 @@ impl Definition {
         let language_generics = storage::language_generics(&item)?;
         mapped_primitive::mapping(&item)?;
         opaque::parameter(&item)?;
-        let traits = super::trait_impls::parse(&item.attrs)?;
+        let mut traits = super::trait_impls::parse(&item.attrs)?;
         if !traits.is_empty() && !item.generics.params.is_empty() {
             return Err(Error::new_spanned(
                 &item,
@@ -154,7 +154,11 @@ impl Definition {
                             "trait impl return types are derived from the Rust signature and associated types; remove #[rils_return]",
                         ));
                     }
-                    trait_impls.push(parsed);
+                    if language_generics.params.is_empty() {
+                        traits.push(super::trait_impls::implementation_path(&language_impl)?);
+                    } else {
+                        trait_impls.push(parsed);
+                    }
                     exported_impls.push(language_impl);
                 }
             }

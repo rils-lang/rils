@@ -4,6 +4,8 @@ use rils_stdlib_macros::decl_rils;
 
 pub mod arithmetic;
 pub use arithmetic::{RilsAdd, RilsDiv, RilsMul, RilsRem, RilsSub};
+pub mod unary;
+pub use unary::{RilsNeg, RilsNot};
 
 /// Invocation capability exported with the callable traits below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -19,6 +19,15 @@ mod mapped {
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::Not for Bool {
+        type Output = Self;
+        /// Inverts this boolean.
+        fn not(self) -> Self {
+            Self(!self.0)
+        }
+    }
+
     /// A Unicode scalar value.
     #[rils_struct]
     #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]

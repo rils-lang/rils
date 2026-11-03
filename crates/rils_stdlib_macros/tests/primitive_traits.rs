@@ -264,7 +264,7 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(implementations.len(), 8);
+    assert_eq!(implementations.len(), 9);
     for (_, methods) in implementations
         .iter()
         .filter(|(name, _)| *name == Some("Default"))
@@ -279,6 +279,36 @@ fn generated_declarations_keep_concrete_owners_and_trait_members() {
             .filter(|(name, _)| *name == Some("Factory"))
             .count(),
         2
+    );
+}
+
+#[test]
+fn explicit_instances_limit_rust_source_and_native_registration() {
+    // The fixture also has two disjoint Factory impls of the same trait.
+    assert_eq!((-stdlib::integer::Number(12i16)).0, -12);
+    assert!(SOURCE.contains("impl Neg for i16"));
+    assert!(!SOURCE.contains("impl Neg for u32"));
+    assert!(integer_calls::is_owned_symbol(
+        "core::integer::i16::Neg::neg"
+    ));
+    assert!(!integer_calls::is_owned_symbol(
+        "core::integer::u32::Neg::neg"
+    ));
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::i16::Neg::neg",
+            vec![Value::I16(12)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        Some(Ok(Value::I16(-12)))
+    );
+    assert_eq!(
+        integer_calls::call_owned_symbol(
+            "core::integer::u32::Neg::neg",
+            vec![Value::U32(12)],
+            &runtime_builtins::NativeOwnedContext,
+        ),
+        None
     );
 }
 

@@ -108,7 +108,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         } else {
             quote!(crate::Type::Integer(crate::IntegerType::#variant))
         };
-        let copy = if definition.traits.iter().any(|path| path.is_ident("Copy")) {
+        let copy = if definition.traits_for(mapping).iter().any(|path| path.is_ident("Copy")) {
             quote!(.with_copy::<#rust_type>())
         } else {
             quote!()

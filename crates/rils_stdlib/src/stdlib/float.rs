@@ -61,6 +61,15 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl<TNum> ::core::ops::Neg for Number<TNum> {
+        type Output = Self;
+        /// Reverses the sign, including signed zero and NaN.
+        fn neg(self) -> Self {
+            Self(-self.0)
+        }
+    }
+
     impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
         fn binary(
             self,
@@ -83,9 +92,6 @@ mod native {
                 Equal => ArithmeticResult::Bool(self.0 == right.0),
                 NotEqual => ArithmeticResult::Bool(self.0 != right.0),
             })
-        }
-        fn negate(self) -> std::result::Result<Self, std::string::String> {
-            Ok(Self(-self.0))
         }
     }
 

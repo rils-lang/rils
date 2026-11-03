@@ -10,11 +10,8 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
         Ok(definition) => definition,
         Err(error) => return error.into_compile_error().into(),
     };
-    let copy = definition
-        .traits
-        .iter()
-        .any(|trait_path| trait_path.is_ident("Copy"));
     let family = definition.family.iter().map(|mapping| {
+        let copy = definition.traits_for(mapping).iter().any(|path| path.is_ident("Copy"));
         let primitive = &mapping.primitive;
         let variant = mapping.variant();
         let type_token = if definition.float {

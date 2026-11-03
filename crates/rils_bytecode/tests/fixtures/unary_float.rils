@@ -1,0 +1,9 @@
+type Number = __TYPE__;
+let zero: Number = 0.0;
+let nan = Number::NAN;
+let infinity = Number::INFINITY;
+(-zero).is_sign_negative() && zero.neg().is_sign_negative()
+    && <Number as core::ops::Neg>::neg(zero).is_sign_negative()
+    && (-nan).is_nan() && nan.neg().is_nan()
+    && (-infinity).is_sign_negative() && (-infinity).is_infinite()
+    && (-(-zero)).is_sign_positive()

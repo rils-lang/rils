@@ -114,7 +114,10 @@ pub(super) fn validate(definition: &Definition) -> syn::Result<()> {
         ));
     }
     for (method, _) in methods(definition) {
-        if method.sig.receiver().is_some()
+        if method
+            .sig
+            .receiver()
+            .is_some_and(|receiver| receiver.reference.is_some())
             || !method.sig.generics.params.is_empty()
             || method.sig.generics.where_clause.is_some()
             || method.sig.asyncness.is_some()
@@ -131,12 +134,12 @@ pub(super) fn validate(definition: &Definition) -> syn::Result<()> {
         {
             return Err(Error::new_spanned(
                 method,
-                "primitive bridge requires a non-generic associated function with a Rust body returning Self",
+                "primitive bridge requires a non-generic factory or owned receiver with a Rust body returning Self",
             ));
         }
         for argument in &method.sig.inputs {
             let FnArg::Typed(argument) = argument else {
-                unreachable!()
+                continue;
             };
             let name = argument.ty.to_token_stream().to_string().replace(' ', "");
             if name != "Self"
@@ -205,16 +208,18 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
     let name = &mapping.name;
     let mut symbols = Vec::new();
     let mut calls = Vec::new();
+    let mut owned_symbols = Vec::new();
+    let mut owned_calls = Vec::new();
     for (method, implementation) in methods(definition) {
         let symbol = symbol(definition, method, implementation);
         let method_name = &method.sig.ident;
         let arity = method.sig.inputs.len();
         let inputs = method.sig.inputs.iter().enumerate().map(|(index, argument)| {
-            let FnArg::Typed(argument) = argument else { unreachable!() };
-            let ty = &argument.ty;
-            if matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
+            if matches!(argument, FnArg::Receiver(_)) || matches!(argument, FnArg::Typed(argument) if matches!(argument.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
                 quote!(#wrapper::from(<#raw as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?))
             } else {
+                let FnArg::Typed(argument) = argument else { unreachable!() };
+                let ty = &argument.ty;
                 quote!(<#ty as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?)
             }
         });
@@ -222,20 +227,47 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
             Some((_, path, _)) => quote!(<#wrapper as #path>),
             None => quote!(#wrapper),
         };
-        calls.push(quote! {
+        let witness = method.sig.receiver().is_none().then(|| quote! {
+            let ty = <#wrapper as crate::runtime_builtins::native_output::NativeOutput>::output_type();
+            if expected != Some(&ty) {
+                return Err(format!("{} expects result type {}, found {:?}", #symbol, ty, expected));
+            }
+        });
+        let call = quote! {
             #symbol => Some((|| {
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
-                let ty = <#wrapper as crate::runtime_builtins::native_output::NativeOutput>::output_type();
-                if expected != Some(&ty) {
-                    return Err(format!("{} expects result type {}, found {:?}", #symbol, ty, expected));
-                }
+                #witness
                 crate::runtime_builtins::native_output::NativeOutput::into_value(#owner::#method_name(#(#inputs),*))
             })()),
-        });
-        symbols.push(symbol);
+        };
+        if method.sig.receiver().is_some() {
+            owned_symbols.push(symbol);
+            owned_calls.push(call);
+        } else {
+            symbols.push(symbol);
+            calls.push(call);
+        }
     }
+    let constructors = (!symbols.is_empty()).then(|| quote! {
+        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#symbols),*].contains(&symbol) }
+        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>,
+            _context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>)
+            -> Option<Result<crate::Value, String>> {
+            match symbol { #(#calls)* _ => None }
+        }
+    });
+    let owned = (!owned_symbols.is_empty()).then(|| {
+        quote! {
+            pub fn is_owned_symbol(symbol: &str) -> bool { [#(#owned_symbols),*].contains(&symbol) }
+            pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>,
+                _context: &crate::runtime_builtins::NativeOwnedContext)
+                -> Option<Result<crate::Value, String>> {
+                match symbol { #(#owned_calls)* _ => None }
+            }
+        }
+    });
     Ok(Some(quote! {
         impl crate::runtime_builtins::native_output::NativeOutput for #raw {
             fn output_type() -> crate::Type { crate::Type::from_primitive_name(#name).expect("declared primitive") }
@@ -249,11 +281,7 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
                 crate::runtime_builtins::native_output::NativeOutput::into_value(<#raw>::from(self))
             }
         }
-        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#symbols),*].contains(&symbol) }
-        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>,
-            _context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>)
-            -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
-        }
+        #constructors
+        #owned
     }))
 }

@@ -19,6 +19,8 @@ use std::{
 mod arithmetic_traits;
 #[path = "associated_members.rs"]
 mod associated_members;
+#[path = "unary_traits.rs"]
+mod unary_traits;
 
 #[test]
 fn positions_use_utf16_characters() {

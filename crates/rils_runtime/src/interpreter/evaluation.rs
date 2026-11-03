@@ -238,8 +238,8 @@ impl Interpreter {
                         .resolve_place(expression, &environment, *span)?
                         .read(*span);
                 }
-                let value = self.evaluate(operand, environment)?;
-                self.unary(*operator, value, *span)
+                let value = self.evaluate(operand, environment.clone())?;
+                self.unary(*operator, value, *span, environment)
             }
             Expr::Cast {
                 operand,

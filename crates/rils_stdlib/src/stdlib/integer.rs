@@ -24,7 +24,6 @@ where
 }
 
 trait IntegerMagnitude: Copy {
-    const SIGNED: bool;
     fn checked_abs(self) -> std::option::Option<Self>;
     fn saturating_abs(self) -> Self;
     fn overflowing_abs(self) -> (Self, bool);
@@ -34,7 +33,6 @@ trait IntegerMagnitude: Copy {
 macro_rules! signed_magnitude {
     ($($ty:ty),* $(,)?) => {$(
         impl IntegerMagnitude for $ty {
-            const SIGNED: bool = true;
             fn checked_abs(self) -> std::option::Option<Self> { self.checked_abs() }
             fn saturating_abs(self) -> Self { self.saturating_abs() }
             fn overflowing_abs(self) -> (Self, bool) { self.overflowing_abs() }
@@ -46,7 +44,6 @@ macro_rules! signed_magnitude {
 macro_rules! unsigned_magnitude {
     ($($ty:ty),* $(,)?) => {$(
         impl IntegerMagnitude for $ty {
-            const SIGNED: bool = false;
             fn checked_abs(self) -> std::option::Option<Self> { Some(self) }
             fn saturating_abs(self) -> Self { self }
             fn overflowing_abs(self) -> (Self, bool) { (self, false) }
@@ -133,6 +130,28 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    #[rils_instances(i8, i16, i32, i64, i128, isize)]
+    impl<TNum> ::core::ops::Neg for Number<TNum> {
+        type Output = Self;
+        /// Negates a signed integer, reporting overflow.
+        fn neg(self) -> Self {
+            match self.0.checked_neg() {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Not for Number<TNum> {
+        type Output = Self;
+        /// Inverts every bit of this integer.
+        fn not(self) -> Self {
+            Self(!self.0)
+        }
+    }
+
     impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
         fn binary(
             self,
@@ -155,18 +174,6 @@ mod native {
                 Equal => ArithmeticResult::Bool(self.0 == right.0),
                 NotEqual => ArithmeticResult::Bool(self.0 != right.0),
             })
-        }
-        fn negate(self) -> std::result::Result<Self, std::string::String> {
-            if !TNum::SIGNED {
-                return Err(format!(
-                    "unary `-` expects a signed number, found {}",
-                    stringify!(TNum)
-                ));
-            }
-            self.0
-                .checked_neg()
-                .map(Self)
-                .ok_or_else(|| "integer overflow".into())
         }
     }
 

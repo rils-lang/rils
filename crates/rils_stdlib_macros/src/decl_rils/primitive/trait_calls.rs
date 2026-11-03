@@ -113,7 +113,7 @@ fn symbol(
 
 pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result<Vec<Tokens>> {
     let mut members = super::associated::members(definition, mapping)?;
-    for implementation in &definition.exported_impls {
+    for implementation in definition.implementations(mapping) {
         let trait_name = trait_name(implementation).to_string();
         for method in methods(implementation) {
             let name = method.sig.ident.to_string();
@@ -177,7 +177,7 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
             quote!(crate::Type::Integer(crate::IntegerType::#variant))
         };
         let owner = quote!(rils_stdlib::stdlib::#family::Number<#primitive>);
-        for implementation in &definition.exported_impls {
+        for implementation in definition.implementations(mapping) {
             let trait_path = &implementation.trait_.as_ref().unwrap().1;
             for method in methods(implementation) {
                 let name = &method.sig.ident;

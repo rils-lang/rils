@@ -402,11 +402,10 @@ impl Inferencer<'_> {
             Expr::Unary {
                 operator, operand, ..
             } => match operator {
-                UnaryOp::Not => {
-                    self.expression(operand, returns);
-                    Type::Bool
+                UnaryOp::Not | UnaryOp::Negate => {
+                    let operand = self.expression(operand, returns);
+                    self.unary_output(*operator, operand)
                 }
-                UnaryOp::Negate => self.expression(operand, returns),
                 UnaryOp::Dereference => match self.expression(operand, returns) {
                     Type::Reference { inner, .. } => *inner,
                     _ => Type::Unknown,

@@ -1,0 +1,25 @@
+use core::ops::__TRAIT__ as Invert;
+struct Quantity { value: i32 }
+struct Total { value: i32 }
+impl Invert for Quantity {
+    type Output = Total;
+    fn __METHOD__(self) -> Total { Total { value: __OP__self.value } }
+}
+impl Quantity {
+    fn __METHOD__(self) -> i32 { 99 }
+}
+fn invert<T: Invert>(value: T) -> T::Output { __OP__value }
+struct Wrapper<T> { value: T }
+impl<T: Invert> Invert for Wrapper<T> {
+    type Output = T::Output;
+    fn __METHOD__(self) -> T::Output { __OP__self.value }
+}
+let direct = __OP__Quantity { value: 20 };
+let qualified = <Quantity as Invert>::__METHOD__(Quantity { value: 20 });
+let generic = invert(Quantity { value: 20 });
+let wrapped = __OP__Wrapper { value: 20i32 };
+let numeric = invert(20i32);
+let inherent = Quantity { value: 20 }.__METHOD__();
+direct.value == __EXPECTED__ && qualified.value == direct.value
+    && generic.value == direct.value && wrapped == direct.value
+    && numeric == direct.value && inherent == 99

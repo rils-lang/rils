@@ -56,7 +56,7 @@ impl Definition {
             _ => None,
         });
         let item = families.next().expect("numeric family was detected");
-        let mut traits = super::super::trait_impls::parse(&item.attrs)?;
+        let traits = super::super::trait_impls::parse(&item.attrs)?;
         let expected_family = if float {
             "primitive_float_family"
         } else {
@@ -116,13 +116,14 @@ impl Definition {
             }
         }
         let mut methods = Vec::new();
-        let mut exported_impls = Vec::new();
+        let mut exported_impls: Vec<ItemImpl> = Vec::new();
         let implementations = items.iter().filter_map(|item| match item {
             Item::Impl(item) => Some(item),
             _ => None,
         });
         for implementation in implementations {
             check_impl(implementation)?;
+            super::instances::validate(implementation, &family)?;
             let marked = super::super::trait_impls::parse_impl(
                 implementation,
                 &format_ident!("Number"),
@@ -130,21 +131,35 @@ impl Definition {
                 true,
             )?;
             if let Some(parsed) = marked {
+                let overlaps = |candidate: &ItemImpl| {
+                    family.iter().any(|mapping| {
+                        super::instances::applies(candidate, mapping)
+                            && super::instances::applies(implementation, mapping)
+                    })
+                };
                 if traits.iter().any(|path| {
                     path.segments
                         .last()
                         .is_some_and(|part| part.ident == parsed.trait_name)
+                }) || exported_impls.iter().any(|candidate| {
+                    candidate
+                        .trait_
+                        .as_ref()
+                        .unwrap()
+                        .1
+                        .segments
+                        .last()
+                        .unwrap()
+                        .ident
+                        == parsed.trait_name
+                        && overlaps(candidate)
                 }) {
                     return Err(Error::new_spanned(
                         implementation,
-                        "duplicate Rils trait implementation",
+                        "overlapping Rils trait implementation instances",
                     ));
                 }
-                // A family has no language type parameters: Rust checks each
-                // specialized impl's concrete bounds before it can be registered.
-                traits.push(super::super::trait_impls::implementation_path(
-                    implementation,
-                )?);
+                super::super::trait_impls::implementation_path(implementation)?;
                 super::trait_calls::validate(implementation)?;
                 exported_impls.push(implementation.clone());
             }
@@ -249,7 +264,7 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
             let primitive = &mapping.primitive;
             items.push(storage::host_mapping(primitive));
 
-            for implementation in &definition.exported_impls {
+            for implementation in definition.implementations(mapping) {
                 for method in super::trait_calls::fallible_methods(implementation) {
                     let template: ItemImpl =
                         syn::parse_quote! { impl<TNum> Number<TNum> { #method } };
@@ -259,7 +274,10 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
                     }
                 }
             }
-            for template in &templates {
+            for template in templates
+                .iter()
+                .filter(|item| super::instances::applies(item, mapping))
+            {
                 match specialize(template, primitive) {
                     Ok(item) => items.push(Item::Impl(item)),
                     Err(error) => return error.into_compile_error().into(),
@@ -272,23 +290,7 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
     let checks = definition.family.iter().map(|mapping| {
         let primitive = &mapping.primitive;
         let ty: Type = syn::parse_quote!(native::Number<#primitive>);
-        let derived = definition
-            .traits
-            .iter()
-            .filter(|path| {
-                !definition.exported_impls.iter().any(|implementation| {
-                    implementation
-                        .trait_
-                        .as_ref()
-                        .is_some_and(|(_, implemented, _)| {
-                            implemented.segments.last().unwrap().ident
-                                == path.segments.last().unwrap().ident
-                        })
-                })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        super::super::trait_impls::checks(&ty, &derived)
+        super::super::trait_impls::checks(&ty, &definition.traits)
     });
     let name = if definition.float {
         format_ident!("float_definition")
@@ -322,7 +324,9 @@ pub(super) fn specialize(template: &ItemImpl, primitive: &Ident) -> syn::Result<
     if !bounds.is_empty() {
         item.generics.make_where_clause().predicates.extend(bounds);
     }
-    item.attrs.retain(|attr| !attr.path().is_ident("rils_impl"));
+    item.attrs.retain(|attr| {
+        !attr.path().is_ident("rils_impl") && !attr.path().is_ident("rils_instances")
+    });
     for member in &mut item.items {
         if let ImplItem::Fn(method) = member {
             method.attrs.retain(|attr| {

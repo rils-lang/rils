@@ -1,0 +1,16 @@
+let signed = 20i16;
+signed.neg();
+signed.not();
+let unsigned = 20u16;
+unsigned.not();
+let flag = false;
+flag.not();
+let real = 1.0f32;
+real.neg();
+struct Wrapper { value: i32 }
+impl core::ops::Not for Wrapper {
+    type Output = i32;
+    fn not(self) -> i32 { !self.value }
+}
+let result = !Wrapper { value: 20 };
+result

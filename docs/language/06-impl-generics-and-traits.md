@@ -20,6 +20,19 @@ let product = Wrapper { value: 6i32 } * Wrapper { value: 7i32 };
 assert!(difference == 17 && product == 42);
 ```
 
+单目运算对应 `core::ops::Neg` 和 `Not`，方法分别为 `neg(self)`、`not(self)`。同样允许 `Output` 不同于 `Self`，可以使用 `<T as Not>::Output` 投影；方法值、类型与 trait 别名保留具体实现身份。固有 `neg` / `not` 方法优先用于点号调用，单目运算符始终选择标准库 trait。
+
+```rils
+struct Flag { enabled: bool }
+impl Not for Flag {
+    type Output = bool;
+    fn not(self) -> bool { !self.enabled }
+}
+fn invert<T: Not>(value: T) -> T::Output { !value }
+let disabled: bool = invert(Flag { enabled: false });
+assert!(disabled);
+```
+
 ## Impl
 
 Struct 和 enum 都可以拥有 `impl`：

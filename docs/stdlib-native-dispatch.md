@@ -41,7 +41,9 @@ Rust 调用方原先使用 `numeric::integer_constant/float_constant` 的位置�
 
 结构体上 `#[rils_impl]` 标记的真实 Rust trait impl 统一导出其方法与关联类型，调用桥按方法签名生成，不再使用 Iterator / IntoIterator 的 trait 名单筛选方法。七类集合的 Default 和 Rc/Weak 的 Clone 复用现有存储、opaque 和调用协议；声明能力不能替代实际方法体及所需的参数转换。字符串生成器支持已标记 trait impl 的关联类型、共享及拥有型 receiver；数值族返回 Self 的静态方法接入 constructor，消费式方法接入拥有型调用（参数可为 Self 或 Copy 标量）。enum 的无参 Self trait 工厂也复用 constructor，其 receiver trait 方法和其他尚无转换的签名仍需接通各自的生成器。
 
-`Add/Sub/Mul/Div/Rem` 的受检整数运算、浮点运算及字符串 `Add` 均由标准库方法体定义。声明宏只生成签名适配、类型族分派和显式失败分支的可失败调用，不再内置算术算法；数值指令快速路径和显式 trait 调用执行同一方法体，字符串拼接不再由解释器和 VM 各自实现。单目取负的现有算法也位于标准库，但 `Neg` 的语言重载尚未接入。
+`Add/Sub/Mul/Div/Rem` 的受检整数运算、浮点运算及字符串 `Add` 均由标准库方法体定义。声明宏只生成签名适配、类型族分派和显式失败分支的可失败调用，不再内置算术算法；数值指令快速路径和显式 trait 调用执行同一方法体，字符串拼接不再由解释器和 VM 各自实现。单目 `Neg/Not` 统一走声明的拥有型 trait 调用，执行层没有单独的取负或按位取反算法。显式 primitive 映射也支持返回 Self 的拥有型 receiver，bool 的 Not 与 Default 共用转换协议；具体类型的关联类型绑定写入同一 trait 元数据。
+
+数值族导出的 trait impl 可用 `#[rils_instances(i8, i16, i32, i64, i128, isize)]` 显式选择实例，省略时覆盖整个族。Rust impl、可失败方法、语言 trait 与成员声明、类型能力和调用注册按同一范围生成；同一 trait 可有范围互不重叠的多个实现。空列表、未知或重复实例、重复属性及重叠实现均在宏展开时报错。此属性仅用于带 `#[rils_impl]` 的类型族 trait impl；具体 Rust 实例的约束仍由 Rust 编译器检查。整数 Neg 的有符号范围完全由标准库声明，前端和运行时不另维护类型名单。
 
 `rils_native` 提供注册协议，`rils_stdlib::native::registry()` 汇集定义旁的注册。数值、字符串及 Option/Result/Vec 的格式化策略已由这条路径提供；独立 Native 负载与 Dynamic 借用视图共享策略和 `FormatSpec`。显式自定义 Native 操作保留其注册身份，不能仅因底层 Rust 类型相同而被标准库策略覆盖。
 

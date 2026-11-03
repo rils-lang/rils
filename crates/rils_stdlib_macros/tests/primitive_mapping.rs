@@ -156,3 +156,31 @@ fn mapped_factories_execute_rust_bodies_and_preserve_trait_identity() {
     );
     assert_eq!(fixture::CALLS.load(std::sync::atomic::Ordering::SeqCst), 7);
 }
+
+#[test]
+fn mapped_owned_methods_use_declared_conversion_and_validate_arguments() {
+    let symbol = "core::primitive::flag::Not::not";
+    assert!(flag::is_owned_symbol(symbol));
+    assert!(!flag::is_constructor_symbol(symbol));
+    for value in [false, true] {
+        assert_eq!(
+            flag::call_owned_symbol(
+                symbol,
+                vec![Value::Bool(value)],
+                &runtime_builtins::NativeOwnedContext
+            ),
+            Some(Ok(Value::Bool(!value)))
+        );
+    }
+    for arguments in [
+        vec![],
+        vec![Value::Char('x')],
+        vec![Value::Bool(false), Value::Bool(true)],
+    ] {
+        assert!(
+            flag::call_owned_symbol(symbol, arguments, &runtime_builtins::NativeOwnedContext)
+                .unwrap()
+                .is_err()
+        );
+    }
+}

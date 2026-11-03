@@ -48,7 +48,7 @@ impl Definition {
                 source.push_str(&format!("    {signature} {{}}\n"));
             }
             source.push_str("}\n");
-            for implementation in &self.exported_impls {
+            for implementation in self.implementations(mapping) {
                 let trait_name = &implementation
                     .trait_
                     .as_ref()
@@ -137,7 +137,8 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
         .iter()
         .map(|mapping| {
             let name = mapping.primitive.to_string();
-            let implementations = super::super::trait_impls::tokens(&name, &definition.traits, &[]);
+            let implementations =
+                super::super::trait_impls::tokens(&name, &definition.traits_for(mapping), &[]);
             let documentation = format!("The `{name}` numeric primitive.");
             let members = super::trait_calls::members(&definition, mapping)?;
             Ok(quote! {
@@ -185,7 +186,7 @@ pub(super) fn expand_trait_impls(path: Path, module: ItemMod) -> TokenStream {
             let entries = definition.family.iter().flat_map(|mapping| {
                 super::super::trait_impls::entries(
                     &mapping.primitive.to_string(),
-                    &definition.traits,
+                    &definition.traits_for(mapping),
                     &[],
                 )
             });

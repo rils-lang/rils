@@ -14,6 +14,7 @@ pub mod integer {
 
     #[decl_rils(core::integer)]
     mod native {
+        use ::core::ops::Neg;
         #[rils_impl(Clone, Copy)]
         primitive_integer_family!(i16, u32);
 
@@ -25,6 +26,7 @@ pub mod integer {
         }
 
         #[rils_impl]
+        #[rils_instances(i16)]
         impl<TNum> rils_stdlib::fixture::Factory for Number<TNum> {
             fn make(count: u16) -> Self {
                 Self(count as TNum + 1)
@@ -32,6 +34,26 @@ pub mod integer {
 
             fn repack(other: Self) -> Self {
                 Self(other.0 + 2)
+            }
+        }
+
+        #[rils_impl]
+        #[rils_instances(u32)]
+        impl<TNum> rils_stdlib::fixture::Factory for Number<TNum> {
+            fn make(count: u16) -> Self {
+                Self(count as TNum + 1)
+            }
+            fn repack(other: Self) -> Self {
+                Self(other.0 + 2)
+            }
+        }
+
+        #[rils_impl]
+        #[rils_instances(i16)]
+        impl<TNum: Neg> ::core::ops::Neg for Number<TNum> {
+            type Output = Self;
+            fn neg(self) -> Self {
+                Self(-self.0)
             }
         }
 
