@@ -20,6 +20,16 @@ impl Interpreter {
         expression: &Expr,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        // Expressions can enter native bridges before the next script-call guard.
+        // Check before allocating the evaluation frame, not just at user calls.
+        stack::grow(|| self.evaluate_inner(expression, environment))
+    }
+
+    fn evaluate_inner(
+        &mut self,
+        expression: &Expr,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
         self.tick(expression.span())?;
         let constructs_storage = matches!(
             expression,

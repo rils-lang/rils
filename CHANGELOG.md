@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 解释器的栈增长检查同时覆盖表达式求值，避免深递归在进入原生调用时耗尽当前栈段；显式调用深度限制保持有效。
+
 - `PartialOrd<Rhs = Self>` 支持不同类型之间的借用比较，父约束为 `PartialEq<Rhs>`；比较运算符、方法及 UFCS 保留完整 trait 实例，条件 impl 的右操作数参数进入字节码方法表。源码父 trait 现在可写类型参数和模块路径，例如 `trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {}`，继承方法、关联投影和 Analyzer 使用相同参数替换。**迁移：** 现有 `PartialOrd` 实现必须同时提供对应的 `PartialEq`；异型泛型比较需写 `T: PartialOrd<U>`。Rust AST 的 `Stmt::Trait.bounds` 和执行层 `TraitType.bounds` 改为 `Vec<Type>`，`equality_contract` 替换为覆盖六种比较的 `comparison_contract`。旧字节码请从源码重编译，未冻结的 v8 格式号不变。
 
 - 单目 `-` / `!` 统一调用 `core::ops::Neg` / `Not`，支持自定义 `Output`、泛型约束、方法调用和 UFCS；有符号整数与浮点实现 Neg，bool 与全部整数实现 Not，解释器、VM 和 Analyzer 共用声明。整数最小值取负仍报溢出，浮点符号保持 IEEE-754 行为。**迁移：** 泛型单目运算须添加 `Neg` / `Not` 约束；整数 `!` 现在是同宽度按位取反，不是条件值取反。原有 `.rilbc` 应从源码重新编译以应用新的 trait 检查；未冻结的 v8 格式号不变。

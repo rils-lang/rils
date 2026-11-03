@@ -18,6 +18,7 @@ mod operators;
 mod pattern;
 mod place;
 mod project;
+mod stack;
 mod traits;
 mod type_check;
 
