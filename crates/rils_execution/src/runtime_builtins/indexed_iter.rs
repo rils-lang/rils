@@ -86,7 +86,7 @@ pub(super) fn borrow(
             element.as_ref().clone(),
         )
     } else if let Some(object) = native
-        && object.descriptor().layout().sequence_item().is_some()
+        && object.descriptor().layout().is_sequence()
     {
         let element_type = object
             .descriptor()

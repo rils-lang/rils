@@ -20,7 +20,7 @@ pub(crate) fn codec(
 ) -> Result<NativeRecordCodec, String> {
     let mut codec = NativeRecordCodec::with_definitions(structs, enums);
     if let Some(source) = object.descriptor().metadata::<NativeRecordCodec>() {
-        codec.retain_layout_declarations(&source, object.descriptor().layout())?;
+        object.with(|value| codec.retain_view_declarations(&source, value.view()))??;
     }
     Ok(codec)
 }

@@ -6,6 +6,7 @@ use rils_stdlib_macros::decl_rils;
 mod native {
     /// An iterator over owned or borrowed sequence elements.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct Iter<T>(IterStorage<T>);
 
     enum IterStorage<T> {

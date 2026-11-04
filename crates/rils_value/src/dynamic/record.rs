@@ -4,13 +4,23 @@ use std::{alloc::Layout, any::TypeId, collections::HashMap, ptr, rc::Rc};
 
 use rils_syntax::Type;
 
-use super::{DropKind, DynamicLayout, DynamicValue};
+use super::{DropKind, DynamicLayout, DynamicValue, LayoutNode};
 
 /// A field's declaration-order position and aligned offset within a record.
 pub struct DynamicField {
     name: String,
-    layout: Rc<DynamicLayout>,
+    pub(super) layout: Rc<DynamicLayout>,
     offset: usize,
+}
+
+impl Clone for DynamicField {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            layout: self.layout_handle(),
+            offset: self.offset,
+        }
+    }
 }
 
 impl DynamicField {
@@ -23,7 +33,7 @@ impl DynamicField {
     }
 
     pub fn layout_handle(&self) -> Rc<DynamicLayout> {
-        self.layout.clone()
+        self.layout.retained()
     }
 
     pub fn offset(&self) -> usize {
@@ -31,6 +41,7 @@ impl DynamicField {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct RecordLayout {
     pub(super) fields: Vec<DynamicField>,
     indices: HashMap<String, usize>,
@@ -71,8 +82,9 @@ impl DynamicLayout {
         fields: Vec<(String, Rc<Self>)>,
         declared_copy: bool,
     ) -> Result<Rc<Self>, String> {
-        let mut layout = Self::record(rils_type, fields)?;
-        let descriptor = Rc::get_mut(&mut layout).expect("new record layout has a single owner");
+        let layout = Self::record(rils_type, fields)?;
+        let mut node = (*layout.node).clone();
+        let descriptor = &mut node;
         if declared_copy && !descriptor.copy {
             return Err(format!(
                 "`{}` cannot implement Copy because it contains non-Copy fields",
@@ -81,7 +93,7 @@ impl DynamicLayout {
         }
         descriptor.copy &= declared_copy;
         descriptor.bitwise_copy &= declared_copy;
-        Ok(layout)
+        Ok(Self::from_node(node))
     }
 
     /// Compose a fixed array while retaining the element's Copy policy at length zero.
@@ -93,11 +105,12 @@ impl DynamicLayout {
         let fields = (0..length)
             .map(|index| (index.to_string(), item.clone()))
             .collect();
-        let mut layout = Self::aggregate(ty, fields)?;
-        let descriptor = Rc::get_mut(&mut layout).expect("new array layout has one owner");
+        let layout = Self::aggregate(ty, fields)?;
+        let mut node = (*layout.node).clone();
+        let descriptor = &mut node;
         descriptor.copy = item.copy;
         descriptor.bitwise_copy = item.bitwise_copy;
-        Ok(layout)
+        Ok(Self::from_node(node))
     }
 
     /// Compose a tuple or fixed array using the same movable, aligned slots as
@@ -148,15 +161,15 @@ impl DynamicLayout {
                 offset,
             });
         }
-        Ok(Rc::new(Self {
+        Ok(Self::from_node(LayoutNode {
             rils_type,
             layout: layout.pad_to_align(),
             copy,
             bitwise_copy,
-            drop_kind: DropKind::Record(RecordLayout {
+            drop_kind: DropKind::Record(Rc::new(RecordLayout {
                 fields: metadata,
                 indices,
-            }),
+            })),
         }))
     }
 

@@ -94,18 +94,21 @@ fn nominal_layout_copy_requires_an_explicit_valid_declaration() {
 struct VecLayoutProvider;
 
 impl NativeLayoutProvider for VecLayoutProvider {
-    fn layout(
-        &self,
-        ty: &Type,
-        resolve_child: &mut dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String>,
-    ) -> Option<Result<Rc<DynamicLayout>, String>> {
-        let Type::Named { name, arguments } = ty else {
-            return None;
-        };
-        if name != "Vec" || arguments.len() != 1 {
-            return None;
-        }
-        Some(resolve_child(&arguments[0]).map(|item| DynamicLayout::sequence(ty.clone(), item)))
+    fn snapshot(&self) -> rils_execution::value::record_layout::NativeLayoutSnapshot {
+        static FACTORIES: &[rils_native::LayoutRegistration] = &[rils_native::LayoutRegistration {
+            matches: |ty| matches!(ty, Type::Named { name, arguments } if name == "Bag" && arguments.len() == 1),
+            layout: |ty, context| {
+                let Type::Named { arguments, .. } = ty else {
+                    return None;
+                };
+                Some(Ok(DynamicLayout::sequence_deferred(
+                    ty.clone(),
+                    context.defer(&arguments[0]),
+                )))
+            },
+        }];
+        rils_execution::value::record_layout::NativeLayoutSnapshot::default()
+            .with_factories(FACTORIES)
     }
 }
 
@@ -114,7 +117,7 @@ fn declaration_provider_resolves_nested_generic_collection_fields() {
     let definitions = vec![definition(
         "Boxed",
         &["T"],
-        vec![("items", named("Vec", vec![Type::Variable("T".into())]))],
+        vec![("items", named("Bag", vec![Type::Variable("T".into())]))],
     )];
     let provider = VecLayoutProvider;
     let mut resolver = RecordLayoutResolver::with_provider(&definitions, &[], Some(&provider));
@@ -319,7 +322,7 @@ fn rejects_recursive_or_unregistered_field_layouts() {
             .resolve(&Type::named("Loop"))
             .err()
             .unwrap()
-            .contains("recursive inline native layout")
+            .contains("infinite inline size")
     );
     assert!(
         resolver
@@ -342,6 +345,82 @@ fn rejects_recursive_or_unregistered_field_layouts() {
             .unwrap()
             .contains("no user struct or enum declaration")
     );
+}
+
+#[test]
+fn direct_layout_requests_reject_expanding_generic_declarations() {
+    let growing = named(
+        "Growing",
+        vec![Type::Tuple(vec![Type::Variable("T".into())])],
+    );
+    for field in [
+        growing.clone(),
+        Type::Option(Box::new(growing.clone())),
+        named("Option", vec![growing.clone()]),
+        named("Wrap", vec![growing]),
+    ] {
+        let definitions = [
+            definition("Growing", &["T"], vec![("next", field)]),
+            definition("Wrap", &["T"], vec![("value", Type::Variable("T".into()))]),
+        ];
+        let mut resolver = RecordLayoutResolver::new(&definitions);
+        // An unused invalid declaration does not prevent unrelated host requests.
+        assert!(resolver.resolve(&Type::I32).is_ok());
+        for _ in 0..2 {
+            let error = resolver
+                .resolve(&named("Growing", vec![Type::I32]))
+                .err()
+                .expect("recursive declaration");
+            assert!(
+                error.contains("Growing.next") && error.contains("infinite inline size"),
+                "{error}"
+            );
+        }
+        assert!(
+            resolver
+                .resolve(&named("Wrap", vec![named("Wrap", vec![Type::I32])]))
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn direct_layout_declarations_keep_nominal_identity_and_reject_duplicates() {
+    for container in ["Box", "app::Box"] {
+        let declarations = [
+            definition(
+                container,
+                &["T"],
+                vec![("value", Type::Variable("T".into()))],
+            ),
+            definition(
+                "Node",
+                &[],
+                vec![("next", named(container, vec![Type::named("Node")]))],
+            ),
+        ];
+        let error = RecordLayoutResolver::new(&declarations)
+            .resolve(&Type::named("Node"))
+            .err()
+            .unwrap();
+        assert!(error.contains("infinite inline size"), "{error}");
+        assert!(
+            RecordLayoutResolver::new(&declarations)
+                .resolve(&named(container, vec![named(container, vec![Type::I32])]))
+                .is_ok()
+        );
+        for duplicate in [
+            declarations[0].clone(),
+            definition(container, &["T"], vec![]),
+        ] {
+            let definitions = [declarations[0].clone(), duplicate];
+            let error = RecordLayoutResolver::new(&definitions)
+                .resolve(&named(container, vec![Type::I32]))
+                .err()
+                .unwrap();
+            assert!(error.contains("duplicate layout declaration"), "{error}");
+        }
+    }
 }
 
 #[test]
@@ -401,4 +480,124 @@ fn native_record_fields_follow_declaration_order_and_reject_missing_fields() {
             .construct_record(&Type::named("Pair"), None, HashMap::new())
             .is_err()
     );
+}
+
+#[test]
+fn recursive_layout_contracts_compare_fields_without_unfolding_growing_families() {
+    let build = |leaf_type| {
+        let definitions = [
+            definition(
+                "Node",
+                &["T"],
+                vec![
+                    ("data", Type::named("Leaf")),
+                    (
+                        "children",
+                        named(
+                            "Vec",
+                            vec![named(
+                                "Node",
+                                vec![Type::Tuple(vec![Type::Variable("T".into())])],
+                            )],
+                        ),
+                    ),
+                ],
+            ),
+            definition("Leaf", &[], vec![("value", leaf_type)]),
+        ];
+        RecordLayoutResolver::new(&definitions)
+            .resolve(&named("Vec", vec![named("Node", vec![Type::I32])]))
+            .unwrap()
+    };
+    let first = build(Type::I32);
+    let compatible = build(Type::I32);
+    let conflict = build(Type::Char);
+    let nodes = first.domain().node_count();
+    assert!(first.compatible_with(&compatible));
+    assert!(!first.compatible_with(&conflict));
+    assert_eq!(first.domain().node_count(), nodes);
+    assert!(first.sequence_item().is_ok());
+}
+
+#[test]
+fn delayed_layout_sources_freeze_copy_policy_and_do_not_keep_runtime_declarations() {
+    let declaration = definition("Leaf", &[], vec![("value", Type::I32)]);
+    let weak = Rc::downgrade(&declaration);
+    let layout = RecordLayoutResolver::new(std::slice::from_ref(&declaration))
+        .resolve(&named("Vec", vec![Type::named("Leaf")]))
+        .unwrap();
+    declaration
+        .implemented_traits
+        .borrow_mut()
+        .insert("Copy".into());
+    assert!(!layout.sequence_item().unwrap().is_copy());
+    drop(declaration);
+    assert!(weak.upgrade().is_none());
+    assert!(!layout.sequence_item().unwrap().is_copy());
+}
+
+#[test]
+fn delayed_contracts_check_registered_rust_leaves_at_every_concrete_instance() {
+    struct Leaves(Vec<Rc<DynamicLayout>>);
+    impl NativeLayoutProvider for Leaves {
+        fn snapshot(&self) -> rils_execution::value::record_layout::NativeLayoutSnapshot {
+            let mut result = rils_execution::value::record_layout::NativeLayoutSnapshot::default();
+            for layout in &self.0 {
+                result.register(layout.clone());
+            }
+            result
+        }
+    }
+    let build = |alternate| {
+        let leaf = named("Leaf", vec![Type::Tuple(vec![Type::I32])]);
+        let leaves = Leaves(vec![if alternate {
+            DynamicLayout::of::<u32>(leaf)
+        } else {
+            DynamicLayout::of::<i32>(leaf)
+        }]);
+        let definitions = [definition(
+            "Node",
+            &["T"],
+            vec![
+                ("data", named("Leaf", vec![Type::Variable("T".into())])),
+                (
+                    "children",
+                    named(
+                        "Vec",
+                        vec![named(
+                            "Node",
+                            vec![Type::Tuple(vec![Type::Variable("T".into())])],
+                        )],
+                    ),
+                ),
+            ],
+        )];
+        RecordLayoutResolver::with_provider(&definitions, &[], Some(&leaves))
+            .resolve(&named("Vec", vec![named("Node", vec![Type::I32])]))
+            .unwrap()
+    };
+    assert!(build(false).compatible_with(&build(false)));
+    assert!(!build(false).compatible_with(&build(true)));
+}
+
+#[test]
+fn delayed_contracts_preserve_generic_bounds_defaults_and_const_identity() {
+    let build = |change| {
+        let mut declaration = definition("Item", &["T"], vec![]);
+        let parameter = &mut Rc::get_mut(&mut declaration).unwrap().generic_parameters[0];
+        match change {
+            1 => parameter.bounds.push(Type::named("Copy")),
+            2 => parameter.default = Some(Type::I32),
+            3 => parameter.is_const = true,
+            _ => {}
+        }
+        RecordLayoutResolver::new(&[declaration])
+            .resolve(&named("Vec", vec![named("Item", vec![Type::I32])]))
+            .unwrap()
+    };
+    let base = build(0);
+    assert!(base.compatible_with(&build(0)));
+    for change in 1..=3 {
+        assert!(!base.compatible_with(&build(change)));
+    }
 }

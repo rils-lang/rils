@@ -144,30 +144,17 @@ impl<'a> HostLayoutProvider<'a> {
 }
 
 impl NativeLayoutProvider for HostLayoutProvider<'_> {
-    fn layout(
-        &self,
-        ty: &Type,
-        _resolve_child: &mut dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String>,
-    ) -> Option<Result<Rc<DynamicLayout>, String>> {
-        let Type::Named { name, arguments } = ty else {
-            return None;
-        };
-        if !arguments.is_empty() {
-            return None;
+    fn snapshot(&self) -> super::record_layout::NativeLayoutSnapshot {
+        let mut snapshot = super::record_layout::NativeLayoutSnapshot::default();
+        for definition in self.definitions {
+            let ty = Type::named(&definition.name);
+            snapshot.register(if definition.copy {
+                DynamicLayout::copy_handle_of::<Rc<HostObject>>(ty)
+            } else {
+                DynamicLayout::of::<Rc<HostObject>>(ty)
+            });
         }
-        let mut definitions = self
-            .definitions
-            .iter()
-            .filter(|definition| definition.name == *name);
-        let definition = definitions.next()?;
-        if definitions.next().is_some() {
-            return Some(Err(format!("ambiguous host declaration for {ty}")));
-        }
-        Some(Ok(if definition.copy {
-            DynamicLayout::copy_handle_of::<Rc<HostObject>>(ty.clone())
-        } else {
-            DynamicLayout::of::<Rc<HostObject>>(ty.clone())
-        }))
+        snapshot
     }
 }
 

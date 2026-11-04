@@ -72,6 +72,44 @@ let field = &mut point.x;
 多层字段同样适用，例如 `outer.inner.value = 42`。字段类型在赋值时检查；字段或其内部值
 存在活动引用时，不能直接替换该字段。数组和 Vec 元素也使用同一套 place 规则。
 
+### 递归类型与布局
+
+struct 字段和 enum 的所有变体字段都参与内联大小检查，包含泛型包装、tuple、数组、
+Option/Result、透明别名以及跨文件声明。以下声明会在静态阶段报错，即使没有构造实例：
+
+```rust
+struct Wrap<T> { value: T }
+struct Bad { value: Wrap<Bad> }
+enum BadEnum { Next(BadEnum), End }
+struct Growing<T> { next: Growing<Vec<T>> }
+```
+
+检查依据是泛型参数是否实际参与字段的内联布局，有限的 `Wrap<Wrap<i32>>` 合法；
+不使用某个参数保存字段的类型，也不会仅因该参数出现递归名称而报错。
+外部字节码的完整类型表也接受同一依赖检查，不能通过不使用非法类型或修改 opaque 标记跳过验证。
+Rust 宿主直接调用 `RecordLayoutResolver` 时，依赖检查在展开具体字段布局前完成，
+只报告所访问声明的问题；解析后作用域内的用户同名类型仍按其实际字段检查。
+`Box<T>`、`Rc<T>`、`Weak<T>` 和单值存储包装提供间接布局，例如：
+
+```rust
+enum Tree<T> { Leaf(T), Branch(Box<Tree<T>>), Empty }
+```
+
+标准库集合的元素布局按需解析，支持递归 struct/enum、Map 条目和逐层改变泛型参数的类型，
+不会为了构造空集合而展开无限的类型族。例如：
+
+```rust
+struct Node { value: i32, children: Vec<Node> }
+let mut children: Vec<Node> = Vec::<Node>::new();
+children.push(Node { value: 42, children: Vec::<Node>::new() });
+let mut root = Node { value: 0, children: children };
+let child = root.children.pop().unwrap();
+child.value
+```
+
+布局解析不改变当前集合元素的物理存储；紧凑连续元素区仍是后续优化。
+这些大小性质不改变 move、Copy、Clone 或词法引用规则，也不表示运行时能够遍历 opaque 包装内部的子值。
+
 ### Tuple、数组与 Vec
 
 Tuple 使用 Rust 风格的语法和数字字段；单元素 tuple 必须保留尾逗号：

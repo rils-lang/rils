@@ -15,7 +15,7 @@ impl NativeRecordCodec {
             return Err("sum transfer requires native storage".into());
         };
         if let Some(source) = object.descriptor().metadata::<Self>() {
-            self.retain_layout_declarations(&source, object.descriptor().layout())?;
+            object.with(|value| self.retain_view_declarations(&source, value.view()))??;
         }
         let payload = object.into_value().map_err(|failure| failure.1)?;
         match layout.rils_type() {
@@ -34,7 +34,7 @@ impl NativeRecordCodec {
                 let (index, item) = payload.take_variant()?;
                 let item_layout = layout
                     .variant_alternatives()
-                    .and_then(|alternatives| alternatives.get(index))
+                    .and_then(|alternatives| alternatives.get(index).cloned())
                     .ok_or("Result has an invalid variant tag")?
                     .clone();
                 let item = self.encode(self.decode(item)?, item_layout)?;

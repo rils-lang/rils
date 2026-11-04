@@ -4,8 +4,9 @@ use std::{alloc::Layout, any::TypeId, ptr, rc::Rc};
 
 use rils_syntax::Type;
 
-use super::{DropKind, DynamicLayout, DynamicValue};
+use super::{DropKind, DynamicLayout, DynamicValue, LayoutNode};
 
+#[derive(Clone)]
 pub(super) struct VariantLayout {
     pub(super) alternatives: Vec<Rc<DynamicLayout>>,
     pub(super) names: Option<Vec<String>>,
@@ -44,8 +45,9 @@ impl DynamicLayout {
         alternatives: Vec<(String, Rc<Self>)>,
         declared_copy: bool,
     ) -> Result<Rc<Self>, String> {
-        let mut layout = Self::named_variant(ty, alternatives)?;
-        let descriptor = Rc::get_mut(&mut layout).expect("new variant layout has a single owner");
+        let layout = Self::named_variant(ty, alternatives)?;
+        let mut node = (*layout.node).clone();
+        let descriptor = &mut node;
         if declared_copy && !descriptor.copy {
             return Err(format!(
                 "`{}` cannot implement Copy because it contains non-Copy fields",
@@ -54,7 +56,7 @@ impl DynamicLayout {
         }
         descriptor.copy &= declared_copy;
         descriptor.bitwise_copy &= declared_copy;
-        Ok(layout)
+        Ok(Self::from_node(node))
     }
 
     fn variant_with_names(
@@ -95,16 +97,16 @@ impl DynamicLayout {
             .map_err(|_| "variant layout exceeds the address space".to_owned())?;
         let copy = alternatives.iter().all(|child| child.copy);
         let bitwise_copy = alternatives.iter().all(|child| child.bitwise_copy);
-        Ok(Rc::new(Self {
+        Ok(Self::from_node(LayoutNode {
             rils_type: ty,
             layout: layout.pad_to_align(),
             copy,
             bitwise_copy,
-            drop_kind: DropKind::Variant(VariantLayout {
+            drop_kind: DropKind::Variant(Rc::new(VariantLayout {
                 alternatives,
                 names,
                 payload_offset,
-            }),
+            })),
         }))
     }
 
@@ -119,9 +121,20 @@ impl DynamicLayout {
         }
     }
 
-    pub fn variant_alternatives(&self) -> Option<&[Rc<Self>]> {
+    /// Inspect the layout kind without allocating owned child handles.
+    pub fn is_variant(&self) -> bool {
+        matches!(self.drop_kind, DropKind::Variant(_))
+    }
+
+    pub fn variant_alternatives(&self) -> Option<Vec<Rc<Self>>> {
         match &self.drop_kind {
-            DropKind::Variant(variant) => Some(&variant.alternatives),
+            DropKind::Variant(variant) => Some(
+                variant
+                    .alternatives
+                    .iter()
+                    .map(|child| child.retained())
+                    .collect(),
+            ),
             _ => None,
         }
     }

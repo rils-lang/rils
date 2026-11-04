@@ -1,0 +1,15 @@
+struct Forest { branches: Vec<Branch> }
+enum Branch { Leaf(i32), Forest(Forest) }
+let mut leaves: Vec<Branch> = Vec::<Branch>::new();
+leaves.push(Branch::Leaf(42));
+let nested = Branch::Forest(Forest { branches: leaves });
+let mut branches: Vec<Branch> = Vec::<Branch>::new();
+branches.push(nested);
+let mut root = Forest { branches: branches };
+match root.branches.pop().unwrap() {
+    Branch::Forest(forest) => { let mut forest = forest; match forest.branches.pop().unwrap() {
+        Branch::Leaf(value) => value,
+        Branch::Forest(_) => 0,
+    } },
+    Branch::Leaf(_) => 0,
+}

@@ -82,7 +82,7 @@ impl NativeRecordCodec {
             Value::Native(object) => self.register_native_type(object.descriptor_handle()),
             Value::Dynamic(object) => {
                 if let Some(source) = object.descriptor().metadata::<Self>() {
-                    self.retain_layout_declarations(&source, object.descriptor().layout())?;
+                    object.with(|value| self.retain_view_declarations(&source, value.view()))??;
                 }
                 Ok(())
             }
@@ -177,21 +177,15 @@ struct RegisteredLayouts<'a> {
     hosts: crate::value::runtime_layouts::HostLayoutProvider<'a>,
 }
 impl crate::value::record_layout::NativeLayoutProvider for RegisteredLayouts<'_> {
-    fn layout(
-        &self,
-        ty: &Type,
-        resolve: &mut dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String>,
-    ) -> Option<Result<Rc<DynamicLayout>, String>> {
-        let descriptor = self
-            .codec
-            .declarations
-            .borrow()
-            .native_types
-            .get(ty)
-            .cloned();
-        descriptor
-            .map(|descriptor| Ok(descriptor.layout_handle()))
-            .or_else(|| self.hosts.layout(ty, resolve))
+    fn snapshot(&self) -> crate::value::record_layout::NativeLayoutSnapshot {
+        let mut snapshot = self.hosts.snapshot();
+        for descriptor in self.codec.declarations.borrow().native_types.values() {
+            snapshot.layouts.insert(
+                descriptor.rils_type().clone(),
+                Ok(descriptor.layout_handle()),
+            );
+        }
+        snapshot
     }
 }
 

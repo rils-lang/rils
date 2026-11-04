@@ -2,6 +2,40 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
+## Layout dependencies
+
+Type metadata carries `BuiltinLayout::Inline(fields)` or `BuiltinLayout::Independent`.
+Named records include all fields, including private fields; enums include every variant.
+Field patterns retain declared generic parameter identities even inside nested types.
+The frontend solves which parameters affect inline size before checking nominal cycles,
+without expanding an unbounded family of generic instances.
+
+Existing sequence, slot and opaque mappings automatically supply `Independent` for the
+outer representation. Primitive mappings do the same. Finite native instance mappings
+retain their Rust field dependencies. Handwritten native handles such as `Iter<T>` use
+`#[rils_layout(independent)]` on the `#[rils_struct]` declaration. Unmapped tuple storage
+must supply this explicit contract; private fields alone never imply indirection.
+Duplicate markers, unknown modes, exposed fields and competing storage/native mappings
+are rejected. The marker is removed from emitted Rust code.
+
+`Independent` describes size and alignment only. It does not provide child traversal,
+ownership, Copy or lifetime rules, nor does it promise deferred child layout resolution.
+Sequence storage declarations separately generate deferred element layouts, including
+tuple entries for multiple parameters. Layout factories accept `&rils_value::LayoutContext`:
+`resolve(ty)` demands an inline child, while `defer(ty)` records a dependency without
+materializing it. `DynamicLayout::sequence_deferred` only constructs the outer header.
+This supports recursive collections and growing generic arguments without type-name
+branches in execution. It does not change the current `Vec<DynamicValue>` element storage.
+
+Custom execution providers now return an owned `NativeLayoutSnapshot` containing concrete
+layout handles and optional static factory registrations. Snapshots must not capture
+runtime environments or method closures. The layout domain owns immutable node data;
+internal edges do not retain the domain, and exported child handles do. `sequence_item()`
+returns `Result<Rc<DynamicLayout>, String>` and may resolve its deferred child. Use
+`is_sequence()` or `sequence_item_type()` for inspection without resolution. `option_item()`
+and `variant_alternatives()` return owned handles as well. Custom `LayoutSource` implementations
+must prove finite declaration equivalence to accept values from distinct sources.
+
 ## Registered derives
 
 `#[rils_derive(TraitName)]` binds a generator to an exported trait in the same declaration

@@ -35,6 +35,7 @@ pub(super) fn registry_tokens(
 
 pub(crate) mod instances;
 mod layout;
+pub(super) mod layout_contract;
 
 pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
     Definition::parse(path, module)
@@ -510,15 +511,20 @@ fn rils_field_type(ty: &Type) -> syn::Result<String> {
                 Ok(format!("{name}<{}>", arguments.join(", ")))
             }
         }
-        Type::Tuple(tuple) => Ok(format!(
-            "({})",
-            tuple
+        Type::Tuple(tuple) => {
+            let fields = tuple
                 .elems
                 .iter()
                 .map(rils_field_type)
-                .collect::<syn::Result<Vec<_>>>()?
-                .join(", ")
-        )),
+                .collect::<syn::Result<Vec<_>>>()?;
+            let trailing = if fields.len() == 1 { "," } else { "" };
+            Ok(format!("({}{trailing})", fields.join(", ")))
+        }
+        Type::Array(array) => {
+            let element = rils_field_type(&array.elem)?;
+            let length = array.len.to_token_stream().to_string();
+            Ok(format!("[{element}; {length}]"))
+        }
         Type::Paren(value) => rils_field_type(&value.elem),
         Type::Group(value) => rils_field_type(&value.elem),
         Type::Reference(_) => Err(Error::new_spanned(
@@ -615,6 +621,7 @@ mod tests {
         let module: ItemMod = syn::parse_quote! {
             mod native {
                 #[rils_struct]
+                #[rils_layout(independent)]
                 pub struct Iter<T>(std::vec::IntoIter<T>);
                 #[rils_impl]
                 impl<T> std::iter::Iterator for Iter<T> {
@@ -643,6 +650,7 @@ mod tests {
         let module: ItemMod = syn::parse_quote! {
             mod native {
                 #[rils_struct]
+                #[rils_layout(independent)]
                 pub struct Iter<T>(std::vec::IntoIter<T>);
                 #[rils_impl]
                 impl<T> std::iter::Iterator for Iter<T> {
@@ -665,6 +673,7 @@ mod tests {
         let module: ItemMod = syn::parse_quote! {
             mod native {
                 #[rils_struct]
+                #[rils_layout(independent)]
                 pub struct Vec<T>(std::vec::Vec<T>);
                 #[rils_impl]
                 impl<T> std::iter::IntoIterator for Vec<T> {

@@ -1,0 +1,3 @@
+use super::right::Right;
+pub struct Wrap<T> { value: T }
+pub struct Left { next: Wrap<Right> }

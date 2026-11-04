@@ -215,7 +215,7 @@ impl NativeInstancePlace {
         let previous = self
             .object
             .with_mut(|payload| payload.replace_path_owned(&self.path, value))??;
-        self.codec.commit_layout_declarations(&codec, &layout)?;
+        self.with_view(|view| self.codec.commit_view_declarations(&codec, view))??;
         drop(previous);
         Ok(())
     }

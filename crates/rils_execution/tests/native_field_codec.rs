@@ -607,7 +607,7 @@ fn standard_collection_fields_round_trip_without_value_payloads() {
     for (ty, value) in cases {
         let mut resolver = RecordLayoutResolver::new(&[]);
         let layout = resolver.resolve(&ty).unwrap();
-        assert!(layout.sequence_item().is_some());
+        assert!(layout.is_sequence());
         let mut codec = record_codec::NativeRecordCodec::new();
         let native = codec.into_native(value, layout).unwrap();
         assert_eq!(native.sequence_len(), Ok(1));

@@ -1,0 +1,2 @@
+struct Node { next: Option<Node> }
+struct ArrayNode { children: [ArrayNode; 1] }

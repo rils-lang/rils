@@ -8,15 +8,7 @@ fn native_registry_collects_vec_and_string_definitions() {
         name: "Vec".into(),
         arguments: vec![Type::String],
     };
-    let layout = registry
-        .layout(&ty, &mut |child| {
-            assert_eq!(child, &Type::String);
-            Ok(DynamicLayout::of::<rils_stdlib::stdlib::string::String>(
-                Type::String,
-            ))
-        })
-        .unwrap()
-        .unwrap();
+    let layout = registry.layout(&ty, &context()).unwrap().unwrap();
     assert_eq!(layout.rils_type(), &ty);
 
     let item = DynamicValue::from_rust(
@@ -50,13 +42,7 @@ fn collection_layouts_are_registered_from_stdlib_definitions() {
             arguments,
         };
         let layout = registry
-            .layout(&ty, &mut |child| match child {
-                child if child == &Type::I32 => Ok(DynamicLayout::copy_of::<i32>(Type::I32)),
-                child if child == &Type::String => Ok(DynamicLayout::of::<
-                    rils_stdlib::stdlib::string::String,
-                >(Type::String)),
-                _ => Err(format!("unexpected collection child {child}")),
-            })
+            .layout(&ty, &context())
             .unwrap_or_else(|| panic!("{name} has no stdlib layout"))
             .unwrap();
         assert_eq!(layout.rils_type(), &ty);
@@ -77,9 +63,7 @@ fn opaque_layouts_are_registered_without_resolving_recursive_children() {
             arguments: vec![Type::named("RecursiveNode")],
         };
         let layout = native::registry()
-            .layout(&ty, &mut |_| {
-                panic!("{name} layout must not resolve its payload eagerly")
-            })
+            .layout(&ty, &context())
             .unwrap_or_else(|| panic!("{name} layout is registered"))
             .unwrap();
         assert_eq!(layout.rils_type(), &ty);
@@ -94,4 +78,32 @@ fn opaque_layouts_are_registered_without_resolving_recursive_children() {
             _ => unreachable!(),
         }
     }
+}
+
+fn context() -> rils_value::LayoutContext {
+    struct Source;
+    impl rils_value::LayoutSource for Source {
+        fn layout(
+            &self,
+            ty: &Type,
+            context: &rils_value::LayoutContext,
+        ) -> Result<std::rc::Rc<DynamicLayout>, String> {
+            match ty {
+                ty if ty == &Type::I32 => Ok(DynamicLayout::copy_of::<i32>(Type::I32)),
+                Type::String => Ok(DynamicLayout::of::<rils_stdlib::stdlib::string::String>(
+                    Type::String,
+                )),
+                Type::Tuple(fields) => DynamicLayout::aggregate(
+                    ty.clone(),
+                    fields
+                        .iter()
+                        .enumerate()
+                        .map(|(i, ty)| Ok((i.to_string(), context.resolve(ty)?)))
+                        .collect::<Result<_, String>>()?,
+                ),
+                _ => panic!("unexpected eager child {ty}"),
+            }
+        }
+    }
+    rils_value::LayoutContext::new(std::rc::Rc::new(Source))
 }

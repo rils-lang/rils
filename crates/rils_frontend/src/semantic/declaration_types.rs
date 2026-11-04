@@ -14,6 +14,8 @@ mod derived_fields;
 mod functions;
 mod incremental;
 mod inheritance;
+mod layout_contract;
+
 mod members;
 mod obligations;
 mod projections;
@@ -57,6 +59,7 @@ struct Alias {
 #[derive(Clone, Debug, Default)]
 pub struct DeclarationTypeResolver {
     copy_types: crate::copy_types::CopyTypes,
+    inline_layouts: crate::recursive_types::InlineLayouts,
     types: HashSet<String>,
     type_arities: HashMap<String, usize>,
     exposed_types: HashMap<String, String>,
@@ -75,6 +78,10 @@ pub struct DeclarationTypeResolver {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn inline_layouts(&self) -> &crate::recursive_types::InlineLayouts {
+        &self.inline_layouts
+    }
+
     pub fn copy_types(&self) -> &crate::copy_types::CopyTypes {
         &self.copy_types
     }
@@ -170,6 +177,7 @@ impl DeclarationTypeResolver {
         crate::exports::resolve_reexports(&mut exports, programs.iter().copied());
         result.extend_exports(&exports);
         result.copy_types = crate::copy_types::collect(&programs, &result);
+        result.inline_layouts = crate::recursive_types::collect(&programs, &result);
         result
     }
 

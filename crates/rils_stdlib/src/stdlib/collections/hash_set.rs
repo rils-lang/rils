@@ -220,6 +220,7 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct HashSetIntoIter<T>(std::collections::hash_set::IntoIter<T>);
     #[rils_impl]
     impl<T> std::iter::Iterator for HashSetIntoIter<T> {

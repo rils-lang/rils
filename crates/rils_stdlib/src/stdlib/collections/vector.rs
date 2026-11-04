@@ -212,7 +212,7 @@ mod native_format;
 
 pub const NATIVE_FORMAT_VEC: rils_native::FormatRegistration =
     rils_native::FormatRegistration::view(
-        |layout| is_native_vec(layout.rils_type()) && layout.sequence_item().is_some(),
+        |layout| is_native_vec(layout.rils_type()) && layout.is_sequence(),
         native_format::format,
     )
     .with_capability(|ty, kind| {
@@ -233,6 +233,6 @@ mod native_equality;
 
 pub const NATIVE_EQUALITY_VEC: rils_native::EqualityRegistration =
     rils_native::EqualityRegistration::view(
-        |layout| is_native_vec(layout.rils_type()) && layout.sequence_item().is_some(),
+        |layout| is_native_vec(layout.rils_type()) && layout.is_sequence(),
         native_equality::equal,
     );

@@ -119,7 +119,7 @@ impl Call {
         if !layout.compatible_with(&expected) {
             return Err("opaque receiver has a different native layout".into());
         }
-        codec.retain_layout_declarations(&receiver.codec_handle(), layout)?;
+        receiver.with(|view| codec.retain_view_declarations(&receiver.codec_handle(), view))??;
         Ok(receiver)
     }
 

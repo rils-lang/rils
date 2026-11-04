@@ -9,7 +9,7 @@ use std::{
 
 use rils_syntax::Type;
 
-use super::{DropKind, DynamicLayout, DynamicValue};
+use super::{DeferredLayout, DropKind, DynamicLayout, DynamicValue, LayoutNode};
 
 /// Tracks Rils references independently of temporary Rust borrows of the
 /// sequence payload. Clones of a dynamic object share this ledger.
@@ -189,19 +189,42 @@ impl DynamicLayout {
     /// and a reference ledger; each element uses its concrete item layout.
     /// The caller chooses the Rils collection type through its declaration.
     pub fn sequence(ty: Type, item: Rc<Self>) -> Rc<Self> {
-        Rc::new(Self {
+        Self::from_node(LayoutNode {
             rils_type: ty,
             layout: Layout::new::<SequenceStorage>(),
             copy: false,
             bitwise_copy: false,
-            drop_kind: DropKind::Sequence { item },
+            drop_kind: DropKind::Sequence { item: item.link() },
         })
     }
 
-    pub fn sequence_item(&self) -> Option<&Rc<Self>> {
+    pub fn sequence_deferred(ty: Type, item: DeferredLayout) -> Rc<Self> {
+        Self::from_node(LayoutNode {
+            rils_type: ty,
+            layout: Layout::new::<SequenceStorage>(),
+            copy: false,
+            bitwise_copy: false,
+            drop_kind: DropKind::Sequence {
+                item: item.link.clone(),
+            },
+        })
+    }
+
+    pub fn is_sequence(&self) -> bool {
+        matches!(self.drop_kind, DropKind::Sequence { .. })
+    }
+
+    pub fn sequence_item_type(&self) -> Option<&Type> {
         match &self.drop_kind {
-            DropKind::Sequence { item } => Some(item),
+            DropKind::Sequence { item } => Some(item.rils_type()),
             _ => None,
+        }
+    }
+
+    pub fn sequence_item(&self) -> Result<Rc<Self>, String> {
+        match &self.drop_kind {
+            DropKind::Sequence { item } => item.resolve(),
+            _ => Err("value is not a sequence".into()),
         }
     }
 }
@@ -215,11 +238,14 @@ impl DynamicValue {
         let DropKind::Sequence { item } = &descriptor.drop_kind else {
             return Err("sequence constructor requires a sequence layout".into());
         };
-        if items
-            .iter()
-            .any(|value| !item.compatible_with(&value.descriptor))
-        {
-            return Err("sequence item has a different layout".into());
+        if !items.is_empty() {
+            let expected = item.resolve()?;
+            if items
+                .iter()
+                .any(|value| !expected.compatible_with(&value.descriptor))
+            {
+                return Err("sequence item has a different layout".into());
+            }
         }
         let mut result = Self::uninitialized(descriptor);
         let storage = SequenceStorage {

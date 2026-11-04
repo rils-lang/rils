@@ -4,6 +4,7 @@ use super::*;
 impl DeclarationTypeResolver {
     pub fn extend(&mut self, next: Self) {
         self.copy_types.extend(next.copy_types);
+        self.inline_layouts.extend(next.inline_layouts);
         self.types.extend(next.types);
         self.type_arities.extend(next.type_arities);
         self.exposed_types.extend(next.exposed_types);

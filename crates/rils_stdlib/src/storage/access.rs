@@ -35,7 +35,7 @@ impl EntrySchema {
             return Err(format!("wrong {} receiver", self.owner));
         }
         let entry = layout
-            .sequence_item()
+            .sequence_item_type()
             .ok_or("collection requires sequence storage")?;
         let mut seen = vec![false; self.parameters];
         self.entry.validate(entry, arguments, &mut seen)?;
@@ -60,10 +60,7 @@ impl EntrySchema {
         parameter: usize,
     ) -> Result<Rc<DynamicLayout>, String> {
         self.validate(layout)?;
-        let mut current = layout
-            .sequence_item()
-            .ok_or("collection requires sequence storage")?
-            .clone();
+        let mut current = layout.sequence_item()?.clone();
         for step in self.parameter_path(parameter)? {
             let DynamicPathStep::Field(index) = step else {
                 unreachable!()
@@ -116,12 +113,7 @@ impl EntrySchema {
 }
 
 impl EntryShape {
-    fn validate(
-        &self,
-        layout: &DynamicLayout,
-        types: &[Type],
-        seen: &mut [bool],
-    ) -> Result<(), String> {
+    fn validate(&self, ty: &Type, types: &[Type], seen: &mut [bool]) -> Result<(), String> {
         match self {
             Self::Parameter(index) => {
                 let expected = types
@@ -130,20 +122,19 @@ impl EntryShape {
                 if std::mem::replace(&mut seen[*index], true) {
                     return Err("entry schema repeats a language type parameter".into());
                 }
-                if layout.rils_type() != expected {
+                if ty != expected {
                     return Err("entry parameter layout does not match its declaration".into());
                 }
             }
             Self::Tuple(shapes) => {
-                if !matches!(layout.rils_type(), Type::Tuple(_)) {
+                let Type::Tuple(fields) = ty else {
                     return Err("entry schema requires a tuple layout".into());
-                }
-                let fields = layout.record_fields().ok_or("entry tuple has no fields")?;
+                };
                 if fields.len() != shapes.len() {
                     return Err("entry tuple arity does not match its declaration".into());
                 }
                 for (shape, field) in shapes.iter().zip(fields) {
-                    shape.validate(field.layout(), types, seen)?;
+                    shape.validate(field, types, seen)?;
                 }
             }
         }

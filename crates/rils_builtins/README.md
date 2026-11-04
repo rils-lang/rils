@@ -12,6 +12,10 @@
 Option/Result、tuple、函数和引用。`BuiltinBackend` 明确区分 runtime、intrinsic、host-backed 和纯
 metadata 项，因此“编译器认识一个符号”不等同于“runtime 自己实现该符号”。
 
+`BuiltinDeclaration.layout` 由同一标准库声明生成：`Inline(fields)` 保留所有内联字段依赖，
+`Independent` 声明外层大小与对齐不依赖类型参数布局。共享前端据此检查泛型递归，
+不按具体容器名称或字段可见性推断。该契约不提供子值遍历、Copy 或延迟子布局能力。
+
 内建类型和方法的元信息由 `rils_stdlib` 的 Rust 定义生成；`stdlib/` 目前保留模块树与
 prelude 函数声明。类型模式使用 `type_pattern!`，原生方法与数值操作以声明中的规范符号路径定位。
 

@@ -157,6 +157,7 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct HashMapIntoIter<K, V>(std::collections::hash_map::IntoIter<K, V>);
     #[rils_impl]
     impl<K, V> std::iter::Iterator for HashMapIntoIter<K, V> {

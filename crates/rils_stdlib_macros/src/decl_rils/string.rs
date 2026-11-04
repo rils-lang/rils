@@ -134,6 +134,10 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
         Err(error) => return error.into_compile_error().into(),
     };
     let documentation = super::documentation(&definition.item.attrs);
+    let layout = match super::structure::layout_contract::tokens(&definition.item) {
+        Ok(layout) => layout,
+        Err(error) => return error.into_compile_error().into(),
+    };
     let implementations =
         super::trait_impls::tokens("string", &definition.traits, &definition.trait_impls);
     let methods = definition.methods().map(|method| {
@@ -183,6 +187,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 path: "string",
                 kind: crate::BuiltinKind::Primitive,
                 opaque_native: false,
+                layout: Some(#layout),
             native_instances: &[],
             syntax_constructors: &[],
                 source: None,

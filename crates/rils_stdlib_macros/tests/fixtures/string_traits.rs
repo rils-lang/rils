@@ -10,6 +10,7 @@ pub trait Factory {
 mod native {
     #[derive(Clone, Debug, PartialEq, Eq)]
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct String(pub std::string::String);
 
     #[rils_impl]

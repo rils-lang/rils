@@ -100,15 +100,12 @@ fn descriptor(argument: Type) -> Rc<NativeType> {
 
 struct Provider<'a>(&'a [Rc<NativeType>]);
 impl NativeLayoutProvider for Provider<'_> {
-    fn layout(
-        &self,
-        ty: &Type,
-        _: &mut dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String>,
-    ) -> Option<Result<Rc<DynamicLayout>, String>> {
-        self.0
-            .iter()
-            .find(|descriptor| descriptor.rils_type() == ty)
-            .map(|descriptor| Ok(descriptor.layout_handle()))
+    fn snapshot(&self) -> rils_execution::value::record_layout::NativeLayoutSnapshot {
+        let mut snapshot = rils_execution::value::record_layout::NativeLayoutSnapshot::default();
+        for descriptor in self.0 {
+            snapshot.register(descriptor.layout_handle());
+        }
+        snapshot
     }
 }
 
@@ -273,4 +270,74 @@ fn generic_fields_retain_only_their_concrete_native_registrations() {
         matches!(unused, Value::Dynamic(_)),
         "unrelated native registration was retained"
     );
+}
+
+#[test]
+fn recursive_sequence_transfer_retains_actual_deeper_instances_only() {
+    let descriptors = [
+        descriptor(Type::I32),
+        descriptor(Type::Tuple(vec![Type::I32])),
+        descriptor(Type::String),
+    ];
+    let definition = structure(
+        "Node",
+        vec![
+            field("value", named("Payload", vec![Type::Variable("T".into())])),
+            field(
+                "children",
+                named(
+                    "Vec",
+                    vec![named(
+                        "Node",
+                        vec![Type::Tuple(vec![Type::Variable("T".into())])],
+                    )],
+                ),
+            ),
+        ],
+    );
+    let definitions = [definition];
+    let ty = named("Node", vec![Type::I32]);
+    let layout =
+        RecordLayoutResolver::with_provider(&definitions, &[], Some(&Provider(&descriptors)))
+            .resolve(&ty)
+            .unwrap();
+    let sequence = layout.record_fields().unwrap()[1].layout_handle();
+    let child = sequence.sequence_item().unwrap();
+    let empty =
+        DynamicValue::sequence(child.record_fields().unwrap()[1].layout_handle(), vec![]).unwrap();
+    let child = DynamicValue::record(
+        child,
+        vec![
+            DynamicValue::from_rust(descriptors[1].layout_handle(), Payload(42)).unwrap(),
+            empty,
+        ],
+    )
+    .unwrap();
+    let items = DynamicValue::sequence(sequence, vec![child]).unwrap();
+    let root = DynamicValue::record(
+        layout,
+        vec![
+            DynamicValue::from_rust(descriptors[0].layout_handle(), Payload(1)).unwrap(),
+            items,
+        ],
+    )
+    .unwrap();
+    let mut source = NativeRecordCodec::with_definitions(&definitions, &[]);
+    for descriptor in &descriptors {
+        source.register_native_type(descriptor.clone()).unwrap();
+    }
+    let root = native_instance::from_native(root, Rc::new(source)).unwrap();
+    let tuple = TypedStorageContext::new(&[], &[])
+        .construct_tuple(&Type::Tuple(vec![ty]), vec![root])
+        .unwrap();
+    let Value::Dynamic(tuple) = tuple else {
+        panic!("native tuple")
+    };
+    let codec = tuple.descriptor().metadata::<NativeRecordCodec>().unwrap();
+    assert_registration(&codec, &descriptors[0]);
+    assert_registration(&codec, &descriptors[1]);
+    let unused = codec
+        .from_native(DynamicValue::from_rust(descriptors[2].layout_handle(), Payload(0)).unwrap())
+        .unwrap();
+    assert!(matches!(unused, Value::Dynamic(_)));
 }

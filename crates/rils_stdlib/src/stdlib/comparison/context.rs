@@ -29,7 +29,7 @@ fn ordering_value<C: NativeCallContext>(
     let layout = context.layout(&Type::named("Ordering"))?;
     let payload = layout
         .variant_alternatives()
-        .and_then(|variants| variants.get(index))
+        .and_then(|variants| variants.get(index).cloned())
         .ok_or("Ordering has no matching variant".to_owned())?
         .clone();
     let payload = rils_value::DynamicValue::from_rust(payload, ())?;

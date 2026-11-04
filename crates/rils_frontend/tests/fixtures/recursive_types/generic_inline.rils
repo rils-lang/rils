@@ -1,0 +1,7 @@
+struct Wrap<T> { value: T }
+struct Forward<T> { value: Wrap<T> }
+struct Select<A, B> { selected: B }
+struct Bad { wrapped: Forward<Select<i32, Bad>> }
+struct Growing<T> { next: Growing<Vec<T>> }
+struct ArrayCycle { items: [Wrap<ArrayCycle>; 1] }
+struct SumCycle { result: Result<i32, Wrap<SumCycle>> }

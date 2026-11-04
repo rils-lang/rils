@@ -1,0 +1,3 @@
+struct Wrap<T> { value: T }
+struct Bad { value: Wrap<Bad> }
+0

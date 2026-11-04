@@ -1,6 +1,6 @@
 use rils_builtins::{
-    BuiltinBackend, BuiltinDeclaration, BuiltinKind, BuiltinMember, BuiltinMemberKind,
-    BuiltinSignature, BuiltinTraitImpl, ReceiverMode, TypePattern,
+    BuiltinBackend, BuiltinDeclaration, BuiltinKind, BuiltinLayout, BuiltinMember,
+    BuiltinMemberKind, BuiltinSignature, BuiltinTraitImpl, ReceiverMode, TypePattern,
 };
 use rils_stdlib_macros::{
     decl_rils, decl_rils_metadata, decl_rils_trait_impls, decl_rils_trait_metadata,

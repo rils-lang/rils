@@ -4,6 +4,12 @@
 
 `rils_stdlib` owns the registrations for built-in types. `rils_execution` queries the registry while resolving layouts and accessing native collections. The interpreter and bytecode VM share those results.
 
+Layout factories receive `&LayoutContext`, which exposes immediate `resolve` and deferred
+`defer` operations over an owned declaration source. Sequence declarations generate
+`DynamicLayout::sequence_deferred` calls; tuple entry types follow the same protocol.
+Factories remain static function pointers and must not capture runtime environments.
+The previous borrowed `LayoutResolver` callback is removed.
+
 `EqualityRegistration` compares borrowed Rust leaves or composed views without constructing execution values. `of<T>()` uses Rust `PartialEq`; `projected<Wrapper, T>()` accepts the wrapper and its leaf through `AsRef<T>`, after checking both Rust and Rils identities. A composed type supplies its own visitor with `view()`, so collection ordering stays with the collection implementation. Missing leaf registrations return an error.
 
 

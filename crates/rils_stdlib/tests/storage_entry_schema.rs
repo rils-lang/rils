@@ -51,10 +51,12 @@ fn nested_entry_schema_projects_builds_and_moves_by_declared_parameter() {
         vec![DynamicPathStep::Field(0), DynamicPathStep::Field(0)]
     );
     for index in [0, 1] {
-        assert!(Rc::ptr_eq(
-            &NESTED.parameter_layout(&layout, index).unwrap(),
-            &integer
-        ));
+        assert!(
+            NESTED
+                .parameter_layout(&layout, index)
+                .unwrap()
+                .compatible_with(&integer)
+        );
     }
     let values = [11, 29].map(|value| DynamicValue::from_rust(integer.clone(), value).unwrap());
     let entry = NESTED.build_entry(entry, Vec::from(values)).unwrap();

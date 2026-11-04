@@ -112,6 +112,8 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    /// Invalid storage declarations must be rejected even when never constructed.
+    pub layout_diagnostics: Vec<AnalysisDiagnostic>,
     /// Source-owned projections requiring a concrete generic instantiation.
     pub generic_shared_projections: HashMap<crate::BodyId, Vec<crate::SharedProjectionConstraint>>,
     pub symbols: Vec<SymbolOccurrence>,
@@ -151,6 +153,7 @@ impl DocumentAnalysis {
             .extend(other.generic_ownership_diagnostics);
         self.generic_type_diagnostics
             .extend(other.generic_type_diagnostics);
+        self.layout_diagnostics.extend(other.layout_diagnostics);
         for (body, projections) in other.generic_shared_projections {
             self.generic_shared_projections
                 .entry(body)
@@ -717,13 +720,11 @@ impl Analyzer {
         self.collect_enum_variants(&program.statements);
         self.collect_struct_fields(&program.statements);
         self.collect_type_aliases(&program.statements, &mut self.module_path.clone());
+        self.result.layout_diagnostics =
+            crate::recursive_types::analyze(program, &self.declaration_types, &self.module_path);
         self.result
             .diagnostics
-            .extend(crate::recursive_types::analyze(
-                program,
-                &self.declaration_types,
-                &self.module_path,
-            ));
+            .extend(self.result.layout_diagnostics.iter().cloned());
         self.macros(program);
         self.statements(&program.statements);
         let root_sources = program

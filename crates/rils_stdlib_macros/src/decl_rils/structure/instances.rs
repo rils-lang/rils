@@ -310,7 +310,7 @@ pub(super) fn layout_tokens(definition: &Definition) -> syn::Result<Option<Token
         pub fn matches(ty: &crate::Type) -> bool {
             matches!(ty, crate::Type::Named { name, .. } if name == #name)
         }
-        pub fn layout(ty: &crate::Type, _: &mut dyn FnMut(&crate::Type) -> Result<std::rc::Rc<rils_value::DynamicLayout>, String>) -> Option<Result<std::rc::Rc<rils_value::DynamicLayout>, String>> {
+        pub fn layout(ty: &crate::Type, _: &rils_value::LayoutContext) -> Option<Result<std::rc::Rc<rils_value::DynamicLayout>, String>> {
             if !matches(ty) { return None; }
             #(#layouts)*
             Some(Err(format!("unsupported declared native instance {ty}")))

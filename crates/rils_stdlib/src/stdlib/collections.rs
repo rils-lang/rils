@@ -17,6 +17,7 @@ pub use heap::{BinaryHeap, binary_heap_layout};
 mod native {
     /// An owning iterator over queue elements.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct VecDequeIntoIter<T>(std::collections::vec_deque::IntoIter<T>);
 
     #[rils_impl]
@@ -37,6 +38,7 @@ mod native {
 
     /// An owning iterator over heap elements in storage order.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct BinaryHeapIntoIter<T>(std::collections::binary_heap::IntoIter<T>);
 
     #[rils_impl]

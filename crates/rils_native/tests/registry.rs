@@ -10,12 +10,15 @@ fn matches_vec(ty: &Type) -> bool {
 
 fn vec_layout(
     ty: &Type,
-    resolve: &mut dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String>,
+    resolve: &rils_value::LayoutContext,
 ) -> Option<Result<Rc<DynamicLayout>, String>> {
     let Type::Named { arguments, .. } = ty else {
         return None;
     };
-    Some(resolve(&arguments[0]).map(|item| DynamicLayout::sequence(ty.clone(), item)))
+    Some(Ok(DynamicLayout::sequence_deferred(
+        ty.clone(),
+        resolve.defer(&arguments[0]),
+    )))
 }
 
 fn matches_string(ty: &Type) -> bool {
@@ -44,22 +47,27 @@ fn recursive_layout_and_element_policy_are_registered_independently() {
         name: "Vec".into(),
         arguments: vec![Type::String],
     };
-    let layout = REGISTRY
-        .layout(&ty, &mut |child| {
-            assert_eq!(child, &Type::String);
-            Ok(DynamicLayout::of::<String>(Type::String))
-        })
-        .unwrap()
-        .unwrap();
+    let layout = REGISTRY.layout(&ty, &context()).unwrap().unwrap();
     assert_eq!(layout.rils_type(), &ty);
 
     let string_layout = DynamicLayout::of::<String>(Type::String);
     let item = DynamicValue::from_rust(string_layout, "hello".to_owned()).unwrap();
     let cloned = REGISTRY.clone_borrowed_element(&item).unwrap();
     assert!(cloned.with::<String, _>(|text| text == "hello").unwrap());
-    assert!(
-        REGISTRY
-            .layout(&Type::Bool, &mut |_| unreachable!())
-            .is_none()
-    );
+    assert!(REGISTRY.layout(&Type::Bool, &context()).is_none());
+}
+
+fn context() -> rils_value::LayoutContext {
+    struct Source;
+    impl rils_value::LayoutSource for Source {
+        fn layout(
+            &self,
+            ty: &Type,
+            _: &rils_value::LayoutContext,
+        ) -> Result<Rc<DynamicLayout>, String> {
+            assert_eq!(ty, &Type::String);
+            Ok(DynamicLayout::of::<String>(Type::String))
+        }
+    }
+    rils_value::LayoutContext::new(Rc::new(Source))
 }

@@ -32,13 +32,9 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for OrderedAccess<'_, C
         }
         let key_layout = self.schema.parameter_layout(&layout, 0)?;
         let key = self.context.borrow_mut().encode_owned(key, key_layout)?;
-        let entry = self.schema.build_entry(
-            layout
-                .sequence_item()
-                .ok_or_else(|| String::from("collection requires sequence storage"))?
-                .clone(),
-            vec![key, value],
-        )?;
+        let entry = self
+            .schema
+            .build_entry(layout.sequence_item()?.clone(), vec![key, value])?;
         self.context
             .borrow()
             .with_storage_mut(self.owner, |mut storage| {

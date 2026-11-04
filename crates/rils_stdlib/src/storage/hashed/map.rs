@@ -30,13 +30,9 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {
             .context
             .borrow_mut()
             .encode_owned(key, self.schema.parameter_layout(&layout, 0)?)?;
-        let entry = self.schema.build_entry(
-            layout
-                .sequence_item()
-                .ok_or_else(|| "collection requires sequence storage".to_owned())?
-                .clone(),
-            vec![key, value],
-        )?;
+        let entry = self
+            .schema
+            .build_entry(layout.sequence_item()?.clone(), vec![key, value])?;
         self.context
             .borrow()
             .with_storage_mut(self.owner, |mut storage| {

@@ -195,14 +195,14 @@ impl DynamicValue {
                         .items
                         .get(*index)
                         .ok_or_else(|| format!("sequence index {index} is out of bounds"))?;
-                    debug_assert!(item.compatible_with(&child.descriptor));
+                    debug_assert_eq!(item.rils_type(), child.descriptor.rils_type());
                     pointer = child.storage.pointer();
-                    layout = item.clone();
+                    layout = child.descriptor.retained();
                 }
                 _ => return Err(format!("cannot apply {step:?} to {}", layout.rils_type)),
             }
         }
-        Ok((pointer, layout))
+        Ok((pointer, DynamicLayout::retain_handle(layout)))
     }
 
     /// Borrow a typed leaf through records, options, variants and sequences.
@@ -391,7 +391,7 @@ impl DynamicValue {
                 let DropKind::Sequence { item } = &layout.drop_kind else {
                     return Err("native indexed reference requires a sequence".into());
                 };
-                if !item.compatible_with(&value.descriptor) {
+                if !item.resolve()?.compatible_with(&value.descriptor) {
                     return Err("native sequence item has a different layout".into());
                 }
                 // SAFETY: project checked the sequence and &mut self provides

@@ -260,6 +260,21 @@ fn expand_with_layouts(
         };
         if let Item::Struct(item) = item {
             structure::instances::specification(item)?;
+            if has_attr(attrs, "rils_struct") {
+                structure::layout_contract::tokens(item)?;
+            }
+        }
+        if has_attr(attrs, "rils_layout") && !matches!(item, Item::Struct(_)) {
+            return Err(Error::new_spanned(
+                item,
+                "#[rils_layout] is supported only on a #[rils_struct]",
+            ));
+        }
+        if let Item::Struct(item) = item
+            && has_attr(attrs, "rils_layout")
+            && !has_attr(attrs, "rils_struct")
+        {
+            structure::layout_contract::tokens(item)?;
         }
         if has_attr(attrs, "rils_native") {
             let Item::Struct(structure) = item else {
@@ -509,6 +524,7 @@ fn expand_with_layouts(
                     !attr.path().is_ident("rils_struct")
                         && !attr.path().is_ident("rils_impl")
                         && !attr.path().is_ident("rils_native")
+                        && !attr.path().is_ident("rils_layout")
                         && !attr.path().is_ident("rils_instances")
                         && !attr.path().is_ident("rils_syntax")
                         && !attr.path().is_ident("rils_format")
@@ -744,6 +760,7 @@ mod tests {
                 #[rils_struct]
                 pub struct Vec<T, #[rils_storage(sequence, crate::Vec)] S = std::vec::Vec<T>>(S, std::marker::PhantomData<T>);
                 #[rils_struct]
+                #[rils_layout(independent)]
                 pub struct Iter<T>(std::vec::IntoIter<T>);
             }
         };

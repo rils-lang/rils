@@ -1,5 +1,15 @@
 # rils_value
 
+`LayoutContext` 持有不可变 `LayoutSource` 与布局域。`resolve` 解析并缓存当前需要的布局，
+`defer` 只登记类型依赖；`DynamicLayout::sequence_deferred` 因此可以描述递归集合头。
+域内边不会反向强持有域；外部布局、字段副本、投影视图取得的布局和移出的值保持域存活。
+最后一个外部持有者释放后回收缓存，失败和 panic 不发布半初始化节点。
+
+跨域兼容性先检查内联物理布局，再在延迟边比较有限的声明契约，避免无限展开增长的泛型。
+自定义 `LayoutSource::equivalent` 默认拒绝不同源之间的互换；实现者需要证明字段、泛型约束、
+Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_item()` 返回可失败的拥有型句柄；
+`sequence_item_type()` 和 `is_sequence()` 不触发解析。此机制不改变当前集合的逐元素存储表示。
+
 `DynamicType::register_metadata` 为操作表附加按 Rust 类型查询的不可变声明上下文，多个值共享它；类型擦除仅用于元数据，数据负载仍存放在按布局管理的 bytes 中。`DynamicValueRef::is_partially_moved` 递归检查活跃分支和字段初始化标记，涵盖 Option、enum、record 与序列；重新填入字段后状态自动恢复。
 
 `DynamicType::register_owned_operation` 可登记任意消费式操作。`DynamicObject::call_owned` 把唯一拥有的 bytes 和子负载交给该操作，共享的非 Copy 句柄会报错。操作可以保留构造处的类型声明上下文，跨模块转换无需依赖接收方的类型名称查找；存储层不限定操作种类。

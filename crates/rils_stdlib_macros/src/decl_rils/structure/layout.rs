@@ -20,7 +20,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenS
     let name = definition.item.ident.to_string();
     let parameters = storage::language_parameters(&definition.item)?;
     let element = storage::element_type(&definition.item)?;
-    let item_layout = element_layout(&element, &parameters)?;
+    let item_type = element_type(&element, &parameters)?;
     Ok(quote! {
         pub fn matches(ty: &crate::Type) -> bool {
             matches!(ty, crate::Type::Named { name, arguments }
@@ -28,12 +28,11 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenS
         }
         pub fn layout(
             ty: &crate::Type,
-            resolve_child: &mut dyn FnMut(&crate::Type) -> Result<std::rc::Rc<rils_value::DynamicLayout>, String>,
+            context: &rils_value::LayoutContext,
         ) -> Option<Result<std::rc::Rc<rils_value::DynamicLayout>, String>> {
             let crate::Type::Named { arguments, .. } = ty else { return None; };
             if !matches(ty) { return None; }
-            let _ = resolve_child;
-            Some(#item_layout.map(|item| rils_value::DynamicLayout::sequence(ty.clone(), item)))
+            Some(Ok(rils_value::DynamicLayout::sequence_deferred(ty.clone(), context.defer(&#item_type))))
         }
     })
 }
@@ -66,36 +65,6 @@ fn element_type(ty: &Type, parameters: &[syn::Ident]) -> syn::Result<proc_macro2
         _ => Err(Error::new_spanned(
             ty,
             "unsupported declared sequence element type",
-        )),
-    }
-}
-
-fn element_layout(ty: &Type, parameters: &[syn::Ident]) -> syn::Result<proc_macro2::TokenStream> {
-    if let Some(index) = parameter_index(ty, parameters) {
-        return Ok(quote!(resolve_child(&arguments[#index])));
-    }
-    match ty {
-        Type::Tuple(tuple) => {
-            let fields = tuple
-                .elems
-                .iter()
-                .enumerate()
-                .map(|(index, ty)| {
-                    let name = index.to_string();
-                    let layout = element_layout(ty, parameters)?;
-                    Ok(quote!((#name.into(), #layout?)))
-                })
-                .collect::<syn::Result<Vec<_>>>()?;
-            let ty = element_type(ty, parameters)?;
-            Ok(quote!((|| {
-                rils_value::DynamicLayout::aggregate(#ty, vec![#(#fields),*])
-            })()))
-        }
-        Type::Paren(ty) => element_layout(&ty.elem, parameters),
-        Type::Group(ty) => element_layout(&ty.elem, parameters),
-        _ => Err(Error::new_spanned(
-            ty,
-            "unsupported declared sequence element layout",
         )),
     }
 }

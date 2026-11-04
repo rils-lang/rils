@@ -110,7 +110,7 @@ impl DynamicValueMut<'_> {
         let DropKind::Sequence { item: expected } = &layout.drop_kind else {
             return Err("value is not a sequence".into());
         };
-        if !expected.compatible_with(&item.descriptor) {
+        if !expected.resolve()?.compatible_with(&item.descriptor) {
             return Err("sequence item has a different layout".into());
         }
         let storage = self.sequence_storage_mut()?;
@@ -126,7 +126,7 @@ impl DynamicValueMut<'_> {
         let DropKind::Sequence { item: expected } = &layout.drop_kind else {
             return Err("value is not a sequence".into());
         };
-        if !expected.compatible_with(&item.descriptor) {
+        if !expected.resolve()?.compatible_with(&item.descriptor) {
             return Err("sequence item has a different layout".into());
         }
         let storage = self.sequence_storage_mut()?;
@@ -142,7 +142,7 @@ impl DynamicValueMut<'_> {
         let DropKind::Sequence { item: expected } = &layout.drop_kind else {
             return Err("value is not a sequence".into());
         };
-        if !expected.compatible_with(&item.descriptor) {
+        if !expected.resolve()?.compatible_with(&item.descriptor) {
             return Err("sequence item has a different layout".into());
         }
         let storage = self.sequence_storage_mut()?;
@@ -165,12 +165,7 @@ impl DynamicValueMut<'_> {
 
     /// Transfer sequence storage into a cursor after validating every element.
     pub fn drain_sequence(&mut self) -> Result<super::OwnedElements, String> {
-        let item = self
-            .view()
-            .layout()?
-            .sequence_item()
-            .ok_or("value is not a sequence")?
-            .clone();
+        let item = self.view().layout()?.sequence_item()?;
         let storage = self.sequence_storage_mut()?;
         storage.borrows.check_structural_mutation()?;
         super::OwnedElements::validate(&item, &storage.items)?;

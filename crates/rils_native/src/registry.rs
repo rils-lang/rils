@@ -3,9 +3,8 @@ use std::rc::Rc;
 use rils_syntax::Type;
 use rils_value::{DynamicLayout, DynamicValue, DynamicValueRef};
 
-pub type LayoutResolver<'a> = dyn FnMut(&Type) -> Result<Rc<DynamicLayout>, String> + 'a;
-pub type LayoutFactory =
-    for<'a> fn(&Type, &'a mut LayoutResolver<'a>) -> Option<Result<Rc<DynamicLayout>, String>>;
+pub use rils_value::LayoutContext;
+pub type LayoutFactory = fn(&Type, &LayoutContext) -> Option<Result<Rc<DynamicLayout>, String>>;
 
 /// A layout factory emitted beside the standard-library type definition.
 pub struct LayoutRegistration {
@@ -47,12 +46,19 @@ impl NativeRegistry {
     pub fn layout(
         &self,
         ty: &Type,
-        resolve: &mut LayoutResolver<'_>,
+        resolve: &LayoutContext,
     ) -> Option<Result<Rc<DynamicLayout>, String>> {
         self.layouts
             .iter()
             .find(|registration| (registration.matches)(ty))
             .and_then(|registration| (registration.layout)(ty, resolve))
+    }
+
+    /// Whether the declaration table owns the layout factory for this type.
+    pub fn has_layout(&self, ty: &Type) -> bool {
+        self.layouts
+            .iter()
+            .any(|registration| (registration.matches)(ty))
     }
 
     pub const fn with_formats(mut self, formats: &'static [crate::FormatRegistration]) -> Self {
@@ -111,7 +117,7 @@ impl NativeRegistry {
                 DynamicValue::none(layout)
             };
         }
-        if layout.variant_alternatives().is_some() {
+        if layout.is_variant() {
             let index = view.variant_index()?;
             let item = self.clone_borrowed_view_with(view.variant_payload()?, leaf)?;
             return DynamicValue::variant(layout, index, item);
@@ -122,7 +128,7 @@ impl NativeRegistry {
                 .collect::<Result<Vec<_>, _>>()?;
             return DynamicValue::record(layout, values);
         }
-        if layout.sequence_item().is_some() {
+        if layout.is_sequence() {
             let values = (0..view.sequence_len()?)
                 .map(|index| self.clone_borrowed_view_with(view.sequence_item(index)?, leaf))
                 .collect::<Result<Vec<_>, _>>()?;

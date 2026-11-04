@@ -232,6 +232,7 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct BTreeSetIntoIter<T>(std::collections::btree_set::IntoIter<T>);
     #[rils_impl]
     impl<T> std::iter::Iterator for BTreeSetIntoIter<T> {

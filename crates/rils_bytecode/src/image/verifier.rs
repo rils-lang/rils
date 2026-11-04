@@ -33,6 +33,17 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
+        rils_execution::value::record_layout::validate_layout_declarations(
+            self.types.iter().filter_map(|ty| match ty {
+                RuntimeType::Struct(definition) => Some(definition.as_ref()),
+                RuntimeType::Enum(_) => None,
+            }),
+            self.types.iter().filter_map(|ty| match ty {
+                RuntimeType::Enum(definition) => Some(definition.as_ref()),
+                RuntimeType::Struct(_) => None,
+            }),
+        )
+        .map_err(|error| BytecodeError::new(error, Span::default()))?;
         for (index, import) in self.native_imports.iter().enumerate() {
             let expected = rils_builtins::native_member(&import.symbol)
                 .and_then(rils_frontend::standard_library::erased_builtin_member_signature)

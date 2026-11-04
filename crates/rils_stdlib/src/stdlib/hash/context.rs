@@ -88,9 +88,7 @@ fn hash_value<C: NativeCallContext>(
                     },
                 });
             }
-            if matches!(layout.rils_type(), Type::Result(_, _))
-                && layout.variant_alternatives().is_some()
-            {
+            if matches!(layout.rils_type(), Type::Result(_, _)) && layout.is_variant() {
                 let index = view.variant_index()?;
                 return Ok(HashPlan::Children {
                     prefix: Some(index),

@@ -63,11 +63,23 @@ pub struct BuiltinMember {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum BuiltinLayout {
+    /// The outer layout requires these inline fields, including inactive variants.
+    Inline(&'static [TypePattern]),
+    /// The outer size and alignment do not require any type-argument layout.
+    /// This promises neither child traversal nor lazy child layout resolution.
+    Independent,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct BuiltinDeclaration {
     pub path: &'static str,
     pub kind: BuiltinKind,
     /// Rust-backed struct storage has fields Rils cannot initialize directly.
     pub opaque_native: bool,
+    /// Layout dependencies generated from the same declaration as the backend.
+    /// Non-type declarations have no layout contract.
+    pub layout: Option<BuiltinLayout>,
     /// Finite supported concrete types, empty for unrestricted declarations.
     pub native_instances: &'static [TypePattern],
     /// Syntax role and declared constructor symbol.

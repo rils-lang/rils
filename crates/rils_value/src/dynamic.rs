@@ -1,12 +1,22 @@
 //! Runtime-composed layouts for generic native payloads.
 
-use std::{alloc::Layout, any::TypeId, cell::OnceCell, ptr, rc::Rc};
+use std::{
+    alloc::Layout,
+    any::TypeId,
+    cell::OnceCell,
+    ops::Deref,
+    ptr,
+    rc::{Rc, Weak},
+};
 
 use rils_syntax::Type;
 
 use crate::storage::RawStorage;
 
+mod compatibility;
 mod copy;
+mod domain;
+pub use domain::{DeferredLayout, LayoutContext, LayoutDomain, LayoutSource};
 mod mutable;
 mod object;
 pub use mutable::DynamicValueMut;
@@ -34,6 +44,7 @@ pub use slot::{DynamicProjection, DynamicSlot};
 use record::RecordLayout;
 use variant::VariantLayout;
 
+#[derive(Clone)]
 enum DropKind {
     Rust {
         type_id: TypeId,
@@ -44,10 +55,10 @@ enum DropKind {
         item: Rc<DynamicLayout>,
         item_offset: usize,
     },
-    Record(RecordLayout),
-    Variant(VariantLayout),
+    Record(Rc<RecordLayout>),
+    Variant(Rc<VariantLayout>),
     Sequence {
-        item: Rc<DynamicLayout>,
+        item: domain::LayoutLink,
     },
 }
 
@@ -55,6 +66,16 @@ enum DropKind {
 /// Optional values use an explicit byte tag followed by an aligned payload;
 /// this is Rils' layout and does not assume Rust's `Option<T>` ABI.
 pub struct DynamicLayout {
+    node: Rc<LayoutNode>,
+    domain: Weak<LayoutDomain>,
+    owner: Option<Rc<LayoutDomain>>,
+    index: usize,
+}
+
+/// Immutable node data. Owned handles, rather than graph edges, retain the domain.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct LayoutNode {
     rils_type: Type,
     layout: Layout,
     copy: bool,
@@ -62,9 +83,16 @@ pub struct DynamicLayout {
     drop_kind: DropKind,
 }
 
+impl Deref for DynamicLayout {
+    type Target = LayoutNode;
+    fn deref(&self) -> &LayoutNode {
+        &self.node
+    }
+}
+
 impl DynamicLayout {
     pub fn of<T: 'static>(rils_type: Type) -> Rc<Self> {
-        Rc::new(Self {
+        Self::from_node(LayoutNode {
             rils_type,
             layout: Layout::new::<T>(),
             copy: false,
@@ -78,32 +106,32 @@ impl DynamicLayout {
     }
 
     pub fn copy_of<T: Copy + 'static>(rils_type: Type) -> Rc<Self> {
-        let mut layout = Self::of::<T>(rils_type);
-        let descriptor = Rc::get_mut(&mut layout).expect("new layout has one owner");
-        descriptor.copy = true;
-        descriptor.bitwise_copy = true;
-        layout
+        let layout = Self::of::<T>(rils_type);
+        let mut node = (*layout.node).clone();
+        node.copy = true;
+        node.bitwise_copy = true;
+        Self::from_node(node)
     }
 
     /// Register a Rils Copy identity handle whose Rust representation needs
     /// `Clone` to retain its owner. Copying this layout never duplicates the
     /// managed pointer's bytes without retaining its reference count.
     pub fn copy_handle_of<T: Clone + 'static>(rils_type: Type) -> Rc<Self> {
-        let mut layout = Self::of::<T>(rils_type);
-        let descriptor = Rc::get_mut(&mut layout).expect("new layout has one owner");
-        descriptor.copy = true;
-        let DropKind::Rust { copy_handle, .. } = &mut descriptor.drop_kind else {
+        let layout = Self::of::<T>(rils_type);
+        let mut node = (*layout.node).clone();
+        node.copy = true;
+        let DropKind::Rust { copy_handle, .. } = &mut node.drop_kind else {
             unreachable!()
         };
         *copy_handle = Some(copy::copy_handle::<T>);
-        layout
+        Self::from_node(node)
     }
 
     pub fn option(item: Rc<Self>) -> Result<Rc<Self>, String> {
         let (layout, item_offset) = Layout::new::<u8>()
             .extend(item.layout)
             .map_err(|_| "optional native layout exceeds the address space".to_owned())?;
-        Ok(Rc::new(Self {
+        Ok(Self::from_node(LayoutNode {
             rils_type: Type::Option(Box::new(item.rils_type.clone())),
             layout: layout.pad_to_align(),
             copy: item.copy,
@@ -135,69 +163,10 @@ impl DynamicLayout {
         matches!(self.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
     }
 
-    pub fn option_item(&self) -> Option<&Rc<Self>> {
+    pub fn option_item(&self) -> Option<Rc<Self>> {
         match &self.drop_kind {
-            DropKind::Option { item, .. } => Some(item),
+            DropKind::Option { item, .. } => Some(item.retained()),
             _ => None,
-        }
-    }
-
-    /// Whether two independently constructed descriptors describe the same
-    /// initialized bytes and destructor behavior. Runtime layout caches may
-    /// have different owners, so pointer identity alone is insufficient.
-    pub fn compatible_with(&self, other: &Self) -> bool {
-        if self.rils_type != other.rils_type
-            || self.layout != other.layout
-            || self.copy != other.copy
-            || self.bitwise_copy != other.bitwise_copy
-        {
-            return false;
-        }
-        match (&self.drop_kind, &other.drop_kind) {
-            (
-                DropKind::Rust {
-                    type_id: left,
-                    copy_handle: left_copy,
-                    ..
-                },
-                DropKind::Rust {
-                    type_id: right,
-                    copy_handle: right_copy,
-                    ..
-                },
-            ) => left == right && left_copy.is_some() == right_copy.is_some(),
-            (
-                DropKind::Option {
-                    item: left,
-                    item_offset: left_offset,
-                },
-                DropKind::Option {
-                    item: right,
-                    item_offset: right_offset,
-                },
-            ) => left_offset == right_offset && left.compatible_with(right),
-            (DropKind::Record(left), DropKind::Record(right)) => {
-                left.fields.len() == right.fields.len()
-                    && left.fields.iter().zip(&right.fields).all(|(left, right)| {
-                        left.name() == right.name()
-                            && left.offset() == right.offset()
-                            && left.layout().compatible_with(right.layout())
-                    })
-            }
-            (DropKind::Variant(left), DropKind::Variant(right)) => {
-                left.payload_offset == right.payload_offset
-                    && left.names == right.names
-                    && left.alternatives.len() == right.alternatives.len()
-                    && left
-                        .alternatives
-                        .iter()
-                        .zip(&right.alternatives)
-                        .all(|(left, right)| left.compatible_with(right))
-            }
-            (DropKind::Sequence { item: left }, DropKind::Sequence { item: right }) => {
-                left.compatible_with(right)
-            }
-            _ => false,
         }
     }
 
@@ -259,6 +228,7 @@ impl DynamicValue {
     }
 
     pub fn none(descriptor: Rc<DynamicLayout>) -> Result<Self, String> {
+        let descriptor = DynamicLayout::retain_handle(descriptor);
         if !matches!(descriptor.drop_kind, DropKind::Option { .. }) {
             return Err("None requires an optional layout".into());
         }
@@ -431,6 +401,7 @@ impl DynamicValue {
     }
 
     fn uninitialized(descriptor: Rc<DynamicLayout>) -> Self {
+        let descriptor = DynamicLayout::retain_handle(descriptor);
         Self {
             storage: RawStorage::new(descriptor.layout, descriptor.copy),
             descriptor,

@@ -10,6 +10,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
         .map(|mapping| mapping.name.clone())
         .unwrap_or_else(|| definition.item.ident.to_string());
     let opaque_native = mapping.is_none() && opaque_native(&definition.item);
+    let layout = super::layout_contract::tokens(&definition.item)?;
     let kind = if mapping.is_some() {
         quote!(crate::BuiltinKind::Primitive)
     } else {
@@ -181,6 +182,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             path: #path,
             kind: #kind,
             opaque_native: #opaque_native,
+            layout: Some(#layout),
             native_instances: #native_instances,
             syntax_constructors: #syntax_constructors,
             source: Some(#source),

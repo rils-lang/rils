@@ -12,9 +12,7 @@ use rils_value::{DynamicLayout, DynamicValueRef};
 pub(super) fn matches(layout: &DynamicLayout) -> bool {
     match layout.rils_type() {
         Type::Unit => true,
-        Type::Named { .. } => {
-            layout.variant_alternatives().is_some() || layout.record_fields().is_some()
-        }
+        Type::Named { .. } => layout.is_variant() || layout.record_fields().is_some(),
         Type::Tuple(_) | Type::Array { .. } => layout.record_fields().is_some(),
         _ => false,
     }
@@ -49,7 +47,7 @@ fn render(
     let layout = view.layout().map_err(|_| fmt::Error)?;
     match layout.rils_type() {
         Type::Unit => formatter.write_str("()"),
-        Type::Named { name, .. } if layout.variant_alternatives().is_some() => {
+        Type::Named { name, .. } if layout.is_variant() => {
             let index = view.variant_index().map_err(|_| fmt::Error)?;
             let variant = layout.variant_name(index).ok_or(fmt::Error)?;
             let payload = view.variant_payload().map_err(|_| fmt::Error)?;

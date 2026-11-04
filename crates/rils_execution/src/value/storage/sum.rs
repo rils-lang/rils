@@ -41,7 +41,7 @@ impl TypedStorageContext<'_> {
         };
         let child = layout
             .variant_alternatives()
-            .and_then(|alternatives| alternatives.get(index))
+            .and_then(|alternatives| alternatives.get(index).cloned())
             .ok_or("Result has no branch layout")?
             .clone();
         let mut codec =

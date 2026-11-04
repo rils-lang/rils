@@ -125,11 +125,7 @@ impl ReferenceValue {
         guard: Option<Rc<ReferenceValue>>,
         codec: Option<Rc<NativeRecordCodec>>,
     ) -> Result<Self, String> {
-        sequence
-            .descriptor()
-            .layout()
-            .sequence_item()
-            .ok_or("dynamic value is not an indexed sequence")?;
+        sequence.descriptor().layout().sequence_item()?;
         if let Some(field) = field {
             sequence.with(|value| {
                 value.with_sequence_item(index, |item| item.field(field).map(|_| ()))
@@ -396,7 +392,7 @@ impl ReferenceValue {
                     .descriptor()
                     .layout()
                     .sequence_item()
-                    .ok_or(AssignError::Undefined)?;
+                    .map_err(|_| AssignError::BorrowedTarget)?;
                 if !layout.rils_type().accepts(&value) {
                     return Err(AssignError::TypeMismatch(layout.rils_type().clone()));
                 }

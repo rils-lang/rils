@@ -180,7 +180,7 @@ pub(super) fn layout_tokens(definition: &Definition, wrapper: &Path) -> proc_mac
         }
         pub fn layout(
             ty: &crate::Type,
-            _: &mut dyn FnMut(&crate::Type) -> Result<std::rc::Rc<rils_value::DynamicLayout>, String>,
+            _: &rils_value::LayoutContext,
         ) -> Option<Result<std::rc::Rc<rils_value::DynamicLayout>, String>> {
             matches(ty).then(|| <#ty as rils_native::OpaqueNative>::layout(ty))
         }

@@ -8,6 +8,7 @@ mod format_check;
 pub mod format_traits;
 mod host_analysis;
 mod host_type_resolution;
+pub mod layout_dependencies;
 mod numeric_literals;
 mod ownership;
 pub use ownership::{

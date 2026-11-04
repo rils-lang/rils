@@ -11,11 +11,23 @@ pub(crate) fn expand(input: TokenStream) -> TokenStream {
 }
 
 pub(crate) fn tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
+    tokens_for(ty, None)
+}
+
+/// Resolve generic identities from declarations, including nested field types.
+pub(crate) fn with_parameters(
+    ty: &Type,
+    parameters: &[String],
+) -> syn::Result<proc_macro2::TokenStream> {
+    tokens_for(ty, Some(parameters))
+}
+
+fn tokens_for(ty: &Type, parameters: Option<&[String]>) -> syn::Result<proc_macro2::TokenStream> {
     match ty {
-        Type::Path(path) if path.qself.is_none() => path_tokens(&path.path),
-        Type::Path(path) if path.qself.is_some() => associated_tokens(path),
+        Type::Path(path) if path.qself.is_none() => path_tokens(&path.path, parameters),
+        Type::Path(path) if path.qself.is_some() => associated_tokens(path, parameters),
         Type::Reference(reference) => {
-            let inner = tokens(&reference.elem)?;
+            let inner = tokens_for(&reference.elem, parameters)?;
             let mutable = reference.mutability.is_some();
             Ok(quote!(TypePattern::Reference { mutable: #mutable, inner: &#inner }))
         }
@@ -24,15 +36,15 @@ pub(crate) fn tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
             let elements = tuple
                 .elems
                 .iter()
-                .map(tokens)
+                .map(|ty| tokens_for(ty, parameters))
                 .collect::<syn::Result<Vec<_>>>()?;
             Ok(quote!(TypePattern::Tuple(&[#(#elements),*])))
         }
-        Type::BareFn(function) => function_tokens(function),
-        Type::Paren(parenthesized) => tokens(&parenthesized.elem),
-        Type::Group(grouped) => tokens(&grouped.elem),
+        Type::BareFn(function) => function_tokens(function, parameters),
+        Type::Paren(parenthesized) => tokens_for(&parenthesized.elem, parameters),
+        Type::Group(grouped) => tokens_for(&grouped.elem, parameters),
         Type::Array(array) => {
-            let element = tokens(&array.elem)?;
+            let element = tokens_for(&array.elem, parameters)?;
             match &array.len {
                 syn::Expr::Lit(syn::ExprLit {
                     lit: syn::Lit::Int(length),
@@ -52,7 +64,7 @@ pub(crate) fn tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
             }
         }
         Type::Slice(slice) => {
-            let element = tokens(&slice.elem)?;
+            let element = tokens_for(&slice.elem, parameters)?;
             Ok(quote!(TypePattern::Slice(&#element)))
         }
         Type::Infer(_) => Err(Error::new_spanned(
@@ -66,19 +78,22 @@ pub(crate) fn tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
     }
 }
 
-fn associated_tokens(path: &syn::TypePath) -> syn::Result<proc_macro2::TokenStream> {
+fn associated_tokens(
+    path: &syn::TypePath,
+    parameters: Option<&[String]>,
+) -> syn::Result<proc_macro2::TokenStream> {
     let qself = path.qself.as_ref().expect("associated path");
-    let base = tokens(&qself.ty)?;
+    let base = tokens_for(&qself.ty, parameters)?;
     let segments = path.path.segments.iter().collect::<Vec<_>>();
     let member = segments
         .last()
         .ok_or_else(|| Error::new_spanned(path, "missing associated member"))?;
     let name = LitStr::new(&member.ident.to_string(), member.ident.span());
-    let arguments = type_arguments(&member.arguments)?;
+    let arguments = type_arguments(&member.arguments, parameters)?;
     let trait_arguments = if qself.position == 0 {
         Vec::new()
     } else {
-        type_arguments(&segments[qself.position - 1].arguments)?
+        type_arguments(&segments[qself.position - 1].arguments, parameters)?
     };
     let trait_name = if qself.position == 0 {
         quote!(None)
@@ -99,7 +114,10 @@ fn associated_tokens(path: &syn::TypePath) -> syn::Result<proc_macro2::TokenStre
     }))
 }
 
-fn function_tokens(function: &syn::TypeBareFn) -> syn::Result<proc_macro2::TokenStream> {
+fn function_tokens(
+    function: &syn::TypeBareFn,
+    generics: Option<&[String]>,
+) -> syn::Result<proc_macro2::TokenStream> {
     if function.lifetimes.is_some()
         || function.unsafety.is_some()
         || function.abi.is_some()
@@ -113,11 +131,11 @@ fn function_tokens(function: &syn::TypeBareFn) -> syn::Result<proc_macro2::Token
     let parameters = function
         .inputs
         .iter()
-        .map(|parameter| tokens(&parameter.ty))
+        .map(|parameter| tokens_for(&parameter.ty, generics))
         .collect::<syn::Result<Vec<_>>>()?;
     let result = match &function.output {
         ReturnType::Default => quote!(TypePattern::Unit),
-        ReturnType::Type(_, result) => tokens(result)?,
+        ReturnType::Type(_, result) => tokens_for(result, generics)?,
     };
     Ok(quote!(TypePattern::Function {
         parameters: &[#(#parameters),*],
@@ -125,7 +143,10 @@ fn function_tokens(function: &syn::TypeBareFn) -> syn::Result<proc_macro2::Token
     }))
 }
 
-fn path_tokens(path: &syn::Path) -> syn::Result<proc_macro2::TokenStream> {
+fn path_tokens(
+    path: &syn::Path,
+    parameters: Option<&[String]>,
+) -> syn::Result<proc_macro2::TokenStream> {
     let Some(last) = path.segments.last() else {
         return Err(Error::new_spanned(path, "empty type path"));
     };
@@ -142,7 +163,7 @@ fn path_tokens(path: &syn::Path) -> syn::Result<proc_macro2::TokenStream> {
     }
 
     let name = last.ident.to_string();
-    let arguments = type_arguments(&last.arguments)?;
+    let arguments = type_arguments(&last.arguments, parameters)?;
     let is_single_segment = path.segments.len() == 1;
     if is_single_segment {
         match (name.as_str(), arguments.as_slice()) {
@@ -165,7 +186,12 @@ fn path_tokens(path: &syn::Path) -> syn::Result<proc_macro2::TokenStream> {
             }
             _ => {}
         }
-        if name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase() && arguments.is_empty() {
+        if arguments.is_empty()
+            && parameters.map_or_else(
+                || name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase(),
+                |parameters| parameters.contains(&name),
+            )
+        {
             let generic = LitStr::new(&name, last.ident.span());
             return Ok(quote!(TypePattern::Generic(#generic)));
         }
@@ -187,14 +213,17 @@ fn path_tokens(path: &syn::Path) -> syn::Result<proc_macro2::TokenStream> {
     }))
 }
 
-fn type_arguments(arguments: &PathArguments) -> syn::Result<Vec<proc_macro2::TokenStream>> {
+fn type_arguments(
+    arguments: &PathArguments,
+    parameters: Option<&[String]>,
+) -> syn::Result<Vec<proc_macro2::TokenStream>> {
     match arguments {
         PathArguments::None => Ok(Vec::new()),
         PathArguments::AngleBracketed(arguments) => arguments
             .args
             .iter()
             .map(|argument| match argument {
-                GenericArgument::Type(ty) => tokens(ty),
+                GenericArgument::Type(ty) => tokens_for(ty, parameters),
                 _ => Err(Error::new_spanned(
                     argument,
                     "only type arguments are supported in built-in type patterns",
@@ -232,7 +261,7 @@ pub(crate) fn with_generics(
                     {
                         path.segments[0].ident = syn::parse_quote!(core);
                     }
-                    path_tokens(&path)
+                    path_tokens(&path, None)
                 }
                 _ => Err(Error::new_spanned(
                     bound,

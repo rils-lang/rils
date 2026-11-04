@@ -1,0 +1,3 @@
+struct Node { children: Vec<Node> }
+let root: Node = Node { children: Vec::<Node>::new() };
+root.children.len()

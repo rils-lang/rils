@@ -22,7 +22,7 @@ pub fn empty_with_definitions(
 }
 
 pub(crate) fn empty_with_layout(layout: Rc<DynamicLayout>) -> Result<Value, String> {
-    if layout.sequence_item().is_none() {
+    if !layout.is_sequence() {
         return Err(format!(
             "{} has no native collection layout",
             layout.rils_type()
@@ -41,12 +41,7 @@ pub fn copy_item(object: &DynamicObject, index: usize) -> Result<Value, String> 
 }
 
 pub fn replace_item(object: &DynamicObject, index: usize, value: Value) -> Result<(), String> {
-    let layout = object
-        .descriptor()
-        .layout()
-        .sequence_item()
-        .ok_or("native Vec has no item layout")?
-        .clone();
+    let layout = object.descriptor().layout().sequence_item()?.clone();
     if !layout.rils_type().accepts(&value) {
         return Err(format!(
             "value is incompatible with element type {}",

@@ -357,12 +357,20 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
         })
         .collect::<syn::Result<Vec<_>>>()?;
     let factories = sum::factory::members(definition);
+    let layout_fields = definition
+        .item
+        .variants
+        .iter()
+        .flat_map(|variant| variant.fields.iter())
+        .map(|field| type_patterns::with_parameters(&field.ty, &type_generics))
+        .collect::<syn::Result<Vec<_>>>()?;
     Ok(quote! {
         use crate::TypePattern;
         pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
             path: #path,
             kind: crate::BuiltinKind::Enum,
             opaque_native: false,
+            layout: Some(crate::BuiltinLayout::Inline(&[#(#layout_fields),*])),
             native_instances: &[],
             syntax_constructors: &[],
             source: Some(#source),

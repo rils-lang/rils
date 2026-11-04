@@ -80,9 +80,7 @@ impl<'a, E> Context<'a, E> {
         }
         if let Some(source) = borrowed::native_codec(value)? {
             borrowed::with_referent(value, |read| match read {
-                borrowed::Read::View(view) => self
-                    .codec
-                    .retain_layout_declarations(&source, view.layout()?.as_ref()),
+                borrowed::Read::View(view) => self.codec.retain_view_declarations(&source, view),
                 _ => Ok(()),
             })??;
         }
@@ -292,8 +290,9 @@ impl<E> NativeCallContext for Context<'_, E> {
             return Err("storage mutation requires a mutable reference".into());
         }
         let receiver = NativeReceiver::from_value(value)?.ok_or("expected native receiver")?;
+        let result = receiver.with_mut(callback)?;
         receiver.commit_codec(&self.codec)?;
-        receiver.with_mut(callback)?.map_err(Into::into)
+        result.map_err(Into::into)
     }
 
     fn encode_owned(

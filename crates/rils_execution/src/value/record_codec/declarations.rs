@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, rc::Rc};
 
-use rils_value::DynamicLayout;
+use rils_value::{DynamicLayout, DynamicValueRef};
 
 use super::{NativeRecordCodec, Type};
 
@@ -36,26 +36,43 @@ impl NativeRecordCodec {
                 self.retain_layout_declarations(source, field.layout())?;
             }
         }
-        if let Some(item) = layout.option_item().or_else(|| layout.sequence_item()) {
-            self.retain_layout_declarations(source, item)?;
+        if let Some(item) = layout.option_item() {
+            self.retain_layout_declarations(source, &item)?;
         }
         if let Some(variants) = layout.variant_alternatives() {
             for variant in variants {
-                self.retain_layout_declarations(source, variant)?;
+                self.retain_layout_declarations(source, &variant)?;
             }
         }
         Ok(())
     }
 
+    pub(crate) fn retain_view_declarations(
+        &mut self,
+        source: &Self,
+        view: DynamicValueRef<'_>,
+    ) -> Result<(), String> {
+        self.retain_layout_declarations(source, view.layout()?.as_ref())?;
+        let mut seen = std::collections::HashSet::new();
+        view.any_leaf(&mut |leaf| {
+            let layout = leaf.layout()?;
+            if seen.insert(layout.rils_type().clone()) {
+                self.retain_layout_declarations(source, &layout)?;
+            }
+            Ok(false)
+        })?;
+        Ok(())
+    }
+
     /// Publish compatible declaration additions to this owner's shared context.
     /// Clones remain independent snapshots; readers observe a complete validated update.
-    pub(crate) fn commit_layout_declarations(
+    pub(crate) fn commit_view_declarations(
         &self,
         source: &Self,
-        layout: &DynamicLayout,
+        view: DynamicValueRef<'_>,
     ) -> Result<(), String> {
         let mut candidate = self.clone();
-        candidate.retain_layout_declarations(source, layout)?;
+        candidate.retain_view_declarations(source, view)?;
         *self.declarations.borrow_mut() = candidate.declarations.into_inner();
         Ok(())
     }

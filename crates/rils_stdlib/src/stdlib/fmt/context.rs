@@ -37,7 +37,7 @@ pub fn write_derived_debug<C: NativeCallContext>(
         let Type::Named { name, .. } = layout.rils_type() else {
             return Err("derived Debug requires a named type".into());
         };
-        if layout.variant_alternatives().is_some() {
+        if layout.is_variant() {
             let index = view.variant_index()?;
             let variant = layout
                 .variant_name(index)

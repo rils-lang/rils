@@ -22,6 +22,7 @@ pub struct DynamicType<V> {
 
 impl<V> DynamicType<V> {
     pub fn new(layout: Rc<DynamicLayout>) -> Self {
+        let layout = DynamicLayout::retain_handle(layout);
         Self {
             layout,
             methods: HashMap::new(),

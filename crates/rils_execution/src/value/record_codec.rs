@@ -175,7 +175,7 @@ impl NativeRecordCodec {
                     return Err("value has a different native layout".into());
                 }
                 if let Some(source) = object.descriptor().metadata::<NativeRecordCodec>() {
-                    self.retain_layout_declarations(&source, &layout)?;
+                    object.with(|value| self.retain_view_declarations(&source, value.view()))??;
                 }
                 let value = match object.into_value() {
                     Ok(value) => value,
@@ -253,7 +253,7 @@ impl NativeRecordCodec {
             Type::Option(_) | Type::Result(_, _) | Type::Tuple(_) | Type::Array { .. } => {
                 super::native_instance::from_native(value, Rc::new(self.clone()))
             }
-            _ if value.descriptor().sequence_item().is_some() => {
+            _ if value.descriptor().is_sequence() => {
                 super::native_instance::from_native(value, Rc::new(self.clone()))
             }
             Type::Named { name, arguments }

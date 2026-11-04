@@ -81,8 +81,7 @@ impl NativeReceiver {
         &self,
         codec: &super::record_codec::NativeRecordCodec,
     ) -> Result<(), String> {
-        self.codec_handle()
-            .commit_layout_declarations(codec, self.descriptor.layout())
+        self.with(|view| self.codec_handle().commit_view_declarations(codec, view))?
     }
 
     pub(crate) fn with<R>(

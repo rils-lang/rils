@@ -36,13 +36,9 @@ impl<C: NativeCallContext> SequenceHeap<C::Value> for OrderedAccess<'_, C> {
             .context
             .borrow_mut()
             .encode_owned(value, self.schema.parameter_layout(&layout, 0)?)?;
-        let entry = self.schema.build_entry(
-            layout
-                .sequence_item()
-                .ok_or_else(|| String::from("heap requires sequence storage"))?
-                .clone(),
-            vec![element],
-        )?;
+        let entry = self
+            .schema
+            .build_entry(layout.sequence_item()?.clone(), vec![element])?;
         self.context
             .borrow()
             .with_storage_mut(self.owner, |mut storage| {

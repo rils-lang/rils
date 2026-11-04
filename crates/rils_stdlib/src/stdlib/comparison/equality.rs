@@ -122,7 +122,7 @@ fn plan_views(
             _ => Ok(Comparison::Result(false)),
         };
     }
-    if left_layout.variant_alternatives().is_some() {
+    if left_layout.is_variant() {
         let index = left.variant_index()?;
         return if index == right.variant_index()? {
             Ok(Comparison::Children(vec![DynamicPathStep::Variant(index)]))

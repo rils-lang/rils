@@ -18,4 +18,6 @@ pub use format::{
 pub use hash::HashRegistration;
 pub use instance::NativeInstance;
 pub use opaque::OpaqueNative;
-pub use registry::{ElementRegistration, LayoutRegistration, LayoutResolver, NativeRegistry};
+pub use registry::{
+    ElementRegistration, LayoutContext, LayoutFactory, LayoutRegistration, NativeRegistry,
+};

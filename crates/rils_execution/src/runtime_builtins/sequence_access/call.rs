@@ -89,9 +89,7 @@ impl<'a> Call<'a> {
             return Err("sequence argument has a different layout".into());
         }
         let services = Services(source.codec());
-        self.services
-            .0
-            .retain_layout_declarations(&services.0, source.descriptor().layout())?;
+        source.with(|view| self.services.0.retain_view_declarations(&services.0, view))??;
         drop(source);
         let Value::Dynamic(value) = value else {
             return Err("sequence argument requires an owned value".into());
@@ -114,11 +112,11 @@ impl<'a> Call<'a> {
         shape: ResultShape,
         call: impl FnOnce(MutableAccess<'_>) -> Result<R, String>,
     ) -> Result<Value, String> {
-        self.receiver.commit_codec(&self.services.0)?;
         let output = self
             .receiver
-            .with_mut(|view| call(MutableAccess::new(view, self.schema)?))??;
-        output.into_value(shape, &self)
+            .with_mut(|view| call(MutableAccess::new(view, self.schema)?))?;
+        self.receiver.commit_codec(&self.services.0)?;
+        output?.into_value(shape, &self)
     }
 }
 pub(crate) struct OwnedSource {

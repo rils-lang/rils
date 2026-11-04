@@ -1,0 +1,3 @@
+trait Unrelated {}
+struct Other { value: string }
+impl Unrelated for Other {}

@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+- 标准库序列存储支持延迟元素布局：`Vec<Node>`、Map 条目、struct/enum 互递归及泛型参数逐层增长的递归结构可在解释器、VM 和字节码重载后使用。布局域按需缓存节点，独立子布局句柄保留域的寿命，域内依赖不形成强引用环。**Rust API 迁移：** 原生布局工厂改为接收 `&LayoutContext`，内联依赖使用 `resolve`，序列依赖使用 `defer` 与 `DynamicLayout::sequence_deferred`；自定义 `NativeLayoutProvider` 改为返回拥有型 `NativeLayoutSnapshot`。`sequence_item()` 改为返回 `Result<Rc<DynamicLayout>, String>`，仅判断种类时使用 `is_sequence()`；Option/变体子布局查询也返回拥有型句柄。当前元素存储仍是 `Vec<DynamicValue>`，v8 编码、C ABI 和版本号不变。
+- 外部字节码的全部 struct/enum 声明现在执行与源码相同的内联递归检查，未使用的非法类型、重复声明及被篡改的标准库字段/泛型参数/opaque 属性会在加载、导出或执行前拒绝。宿主直接通过 `RecordLayoutResolver` 请求非法泛型布局也会提前报错，避免参数持续嵌套时无限展开；合法有限嵌套和原生间接布局保持可用。v8 编码与版本号不变。
+- 修复泛型包装、enum 全部变体和跨文件别名中的无限内联递归漏检；参数持续变大的内联递归也在静态阶段拒绝，有限嵌套与未参与布局的泛型参数保持合法。标准库生成 `BuiltinDeclaration.layout`；手写原生元组句柄需声明 `#[rils_layout(independent)]` 或使用已有 storage/native 映射。该大小协议本身不提供子值遍历；序列延迟布局由存储声明另行生成。版本号与 v8 编码不变。
+
 - Range 的有限整数实例、构造及方法注册由标准库声明统一生成，支持 `Range::from_bounds(start, end)` 和 `.current()`；范围语法、Clone、相等、格式化与迭代共用原来的 Rust 方法体，保持词法引用和独立 Clone 状态。**Rust API 迁移：** 删除 `value::native_range`，改用 `NativeOwnedContext::syntax_constructor("range", vec![start, end])`；`BuiltinDeclaration` 新增 `native_instances` 与 `syntax_constructors` 字段。字节码 v8 编码和版本号不变。
 - 修复格式化宏的执行路径：非 Copy 参数按前端规则临时借用，打印后仍可继续使用；解释器、VM 与加载后的字节码行为一致。
 - 解释器的栈增长检查同时覆盖表达式求值，避免深递归在进入原生调用时耗尽当前栈段；显式调用深度限制保持有效。

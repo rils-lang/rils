@@ -48,9 +48,10 @@ fn sequence_iteration_matches_declared_trait_calls_without_a_type_list() {
         let Ok(layout) = context.layout(&ty) else {
             continue;
         };
-        let Some(element) = layout.sequence_item() else {
+        if !layout.is_sequence() {
             continue;
-        };
+        }
+        let element = layout.sequence_item().unwrap();
         let Type::Function { return_type, .. } =
             rils_frontend::standard_library::builtin_trait_member_type(
                 "IntoIterator",

@@ -1,0 +1,3 @@
+use super::left::{Left, Wrap};
+type Back<T> = Wrap<T>;
+pub enum Right { Next(Back<Left>), End }

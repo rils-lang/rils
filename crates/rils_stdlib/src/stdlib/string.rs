@@ -23,6 +23,7 @@ mod native {
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_impl(Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[rils_struct]
+    #[rils_layout(independent)]
     pub struct String(std::string::String);
 
     #[rils_impl]

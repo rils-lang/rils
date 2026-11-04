@@ -94,3 +94,95 @@ fn cross_module_cycles_keep_each_field_source_span() {
         &["next: Option<RightNode>", "previous: Option<LeftNode>"],
     );
 }
+
+#[test]
+fn generic_parameters_are_followed_only_when_needed_for_inline_size() {
+    assert_recursive_fields(
+        include_str!("fixtures/recursive_types/generic_inline.rils"),
+        &[
+            "wrapped: Forward",
+            "next: Growing",
+            "items: [Wrap",
+            "result: Result",
+        ],
+    );
+    let source = include_str!("fixtures/recursive_types/finite_generics.rils");
+    let analysis = analyze_program(&parse(lex(source).unwrap()).unwrap());
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn direct_and_array_recursion_still_fail() {
+    assert_recursive_fields(
+        include_str!("fixtures/recursive_types/inline_arrays.rils"),
+        &["next: Option", "children: [ArrayNode"],
+    );
+}
+
+#[test]
+fn enums_include_all_tuple_and_record_variant_fields() {
+    let source = include_str!("fixtures/recursive_types/enum_inline.rils");
+    let analysis = analyze_program(&parse(lex(source).unwrap()).unwrap());
+    for label in ["Next.0", "Next.node", "payload", "next"] {
+        assert!(
+            analysis.diagnostics.iter().any(|diagnostic| diagnostic
+                .message
+                .contains(&format!("recursive field `{label}`"))),
+            "{label}: {:?}",
+            analysis.diagnostics
+        );
+    }
+    assert_eq!(analysis.diagnostics.len(), 6, "{:?}", analysis.diagnostics);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.message.contains("infinite inline size"))
+    );
+}
+
+#[test]
+fn project_cycles_follow_generic_aliases_and_keep_original_source_ids() {
+    use rils_frontend::{ModuleGraph, ProjectSyntax, SourceDatabase, analyze_project_with_host};
+    let mut sources = SourceDatabase::default();
+    let mut modules = ModuleGraph::default();
+    let mut syntax = ProjectSyntax::default();
+    let mut expected = Vec::new();
+    for (name, source, field) in [
+        (
+            "left",
+            include_str!("fixtures/recursive_types/project_left.rils"),
+            "next:",
+        ),
+        (
+            "right",
+            include_str!("fixtures/recursive_types/project_right.rils"),
+            "Next(",
+        ),
+    ] {
+        let id = sources.set_source(format!("{name}.rils"), source);
+        let module = modules.register(name, id);
+        syntax.insert_module(module, sources.parse(id).unwrap());
+        expected.push((id, source.find(field).unwrap()));
+    }
+    let analysis = analyze_project_with_host(&syntax, &modules, &rils_host::HostContract::new());
+    let actual = analysis
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            assert!(
+                diagnostic.message.contains("infinite inline size"),
+                "{diagnostic:?}"
+            );
+            (diagnostic.span.source, diagnostic.span.start)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual.len(), expected.len(), "{:?}", analysis.diagnostics);
+    for location in expected {
+        assert!(actual.contains(&location), "{actual:?}");
+    }
+}

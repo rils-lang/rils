@@ -149,8 +149,8 @@ impl NativePath {
             .with_mut(|payload| payload.replace_path_reference(&self.path, value))
             .map_err(|_| AssignError::BorrowedTarget)?
             .map_err(|_| AssignError::BorrowedTarget)?;
-        self.codec
-            .commit_layout_declarations(&codec, &layout)
+        self.with_view(|view| self.codec.commit_view_declarations(&codec, view))
+            .map_err(|_| AssignError::BorrowedTarget)?
             .map_err(|_| AssignError::TypeMismatch(layout.rils_type().clone()))?;
         drop(previous);
         Ok(())
@@ -364,9 +364,7 @@ impl ReferenceValue {
         }
         let step = match layout.rils_type() {
             crate::Type::Array { .. } | crate::Type::Tuple(_) => DynamicPathStep::Field(index),
-            crate::Type::Named { .. } if layout.sequence_item().is_some() => {
-                DynamicPathStep::Index(index)
-            }
+            crate::Type::Named { .. } if layout.is_sequence() => DynamicPathStep::Index(index),
             _ => return Ok(None),
         };
         let path = path.project(step)?;

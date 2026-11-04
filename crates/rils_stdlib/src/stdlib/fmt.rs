@@ -98,6 +98,7 @@ pub(crate) mod native {
 
     /// A transient formatting destination supplied by format macros.
     #[rils_struct]
+    #[rils_layout(independent)]
     #[derive(Default)]
     pub struct Formatter(std::rc::Rc<super::FormatterBuffer>);
 
@@ -139,7 +140,7 @@ fn formatter_matches(ty: &rils_syntax::Type) -> bool {
 
 fn formatter_layout(
     ty: &rils_syntax::Type,
-    _resolve: &mut rils_native::LayoutResolver<'_>,
+    _resolve: &rils_native::LayoutContext,
 ) -> std::option::Option<Result<Rc<rils_value::DynamicLayout>, std::string::String>> {
     formatter_matches(ty).then(|| Ok(rils_value::DynamicLayout::of::<Formatter>(ty.clone())))
 }

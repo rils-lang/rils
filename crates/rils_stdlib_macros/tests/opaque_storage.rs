@@ -6,10 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 pub use rils_syntax::Type;
 
-type LayoutFn = for<'a> fn(
-    &Type,
-    &'a mut rils_native::LayoutResolver<'a>,
-) -> Option<Result<Rc<DynamicLayout>, String>>;
+type LayoutFn = rils_native::LayoutFactory;
 
 #[path = "fixtures/opaque_storage.rs"]
 #[macro_use]
@@ -70,11 +67,7 @@ fn opaque_layouts_validate_nominal_arity_without_resolving_indirect_children() {
             0,
         ),
     ] {
-        let layout = resolver(&ty, &mut |_| {
-            panic!("opaque storage must not resolve indirect children")
-        })
-        .unwrap()
-        .unwrap();
+        let layout = resolver(&ty, &context()).unwrap().unwrap();
         assert_eq!(layout.rils_type(), &ty);
         assert_eq!(
             match &ty {
@@ -97,15 +90,11 @@ fn opaque_layouts_validate_nominal_arity_without_resolving_indirect_children() {
         named("Envelope", vec![Type::I32, Type::Bool]),
     ] {
         assert!(!envelope_layout::matches(&ty));
-        assert!(envelope_layout::layout(&ty, &mut |_| unreachable!()).is_none());
+        assert!(envelope_layout::layout(&ty, &context()).is_none());
     }
     for argument in [Type::Unknown, Type::Variable("T".into())] {
         let ty = named("Envelope", vec![argument]);
-        assert!(
-            envelope_layout::layout(&ty, &mut |_| unreachable!())
-                .unwrap()
-                .is_err()
-        );
+        assert!(envelope_layout::layout(&ty, &context()).unwrap().is_err());
     }
 }
 
@@ -117,7 +106,7 @@ fn declared_clone_shares_nonclone_payloads_and_drops_them_once() {
         "SharedPair",
         vec![named("Tracked", vec![]), named("Tracked", vec![])],
     );
-    let layout = shared_pair_layout::layout(&ty, &mut |_| unreachable!())
+    let layout = shared_pair_layout::layout(&ty, &context())
         .unwrap()
         .unwrap();
     assert!(layout.is_rust_type::<Erased>());
@@ -142,9 +131,7 @@ fn declared_clone_shares_nonclone_payloads_and_drops_them_once() {
 fn unmarked_clone_is_rejected_and_owned_extraction_preserves_payload() {
     let drops = Rc::new(Cell::new(0));
     let ty = named("Envelope", vec![named("Tracked", vec![])]);
-    let layout = envelope_layout::layout(&ty, &mut |_| unreachable!())
-        .unwrap()
-        .unwrap();
+    let layout = envelope_layout::layout(&ty, &context()).unwrap().unwrap();
     let value = DynamicValue::from_rust(layout, Envelope::wrap(tracked(&drops))).unwrap();
     assert!(envelope_layout::clone_borrowed(value.view()).is_err());
     let envelope = value
@@ -156,7 +143,7 @@ fn unmarked_clone_is_rejected_and_owned_extraction_preserves_payload() {
     drop(payload);
     assert_eq!(drops.get(), 1);
 
-    let layout = ticket_layout::layout(&named("Ticket", vec![]), &mut |_| unreachable!())
+    let layout = ticket_layout::layout(&named("Ticket", vec![]), &context())
         .unwrap()
         .unwrap();
     let value = DynamicValue::from_rust(layout, Ticket).unwrap();
@@ -173,4 +160,18 @@ fn unmarked_clone_is_rejected_and_owned_extraction_preserves_payload() {
     )
     .unwrap();
     assert!(PrivateClone::clone_borrowed(value.view()).is_err());
+}
+
+fn context() -> rils_value::LayoutContext {
+    struct Source;
+    impl rils_value::LayoutSource for Source {
+        fn layout(
+            &self,
+            _: &Type,
+            _: &rils_value::LayoutContext,
+        ) -> Result<Rc<DynamicLayout>, String> {
+            panic!("opaque storage must not resolve indirect children")
+        }
+    }
+    rils_value::LayoutContext::new(Rc::new(Source))
 }

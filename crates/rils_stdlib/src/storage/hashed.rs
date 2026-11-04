@@ -122,13 +122,9 @@ impl<C: NativeCallContext> SetInsert<C::Value> for HashAccess<'_, C> {
             .context
             .borrow_mut()
             .encode_owned(value, self.schema.parameter_layout(&layout, 0)?)?;
-        let entry = self.schema.build_entry(
-            layout
-                .sequence_item()
-                .ok_or_else(|| "collection requires sequence storage".to_owned())?
-                .clone(),
-            vec![value],
-        )?;
+        let entry = self
+            .schema
+            .build_entry(layout.sequence_item()?.clone(), vec![value])?;
         self.context
             .borrow()
             .with_storage_mut(self.owner, |mut storage| {

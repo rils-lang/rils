@@ -1,0 +1,2 @@
+enum Bad { Next(Bad), End }
+0

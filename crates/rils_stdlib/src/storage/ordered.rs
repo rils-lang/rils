@@ -133,13 +133,9 @@ impl<C: NativeCallContext> SetInsert<C::Value> for OrderedAccess<'_, C> {
             .context
             .borrow_mut()
             .encode_owned(value, element_layout)?;
-        let entry = self.schema.build_entry(
-            layout
-                .sequence_item()
-                .ok_or_else(|| String::from("collection requires sequence storage"))?
-                .clone(),
-            vec![value],
-        )?;
+        let entry = self
+            .schema
+            .build_entry(layout.sequence_item()?.clone(), vec![value])?;
         self.context
             .borrow()
             .with_storage_mut(self.owner, |mut storage| {

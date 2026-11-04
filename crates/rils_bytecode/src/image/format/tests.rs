@@ -1,6 +1,9 @@
 use super::*;
 use rils_execution::Value;
 
+#[path = "../../../tests/unit/layout_validation.rs"]
+mod layout_validation;
+
 #[test]
 fn rejects_unresolved_identity_scoped_inference_types() {
     let id = rils_frontend::ExprId {

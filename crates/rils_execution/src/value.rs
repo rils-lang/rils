@@ -37,7 +37,6 @@ pub mod native_ops;
 pub(crate) mod native_receiver;
 #[path = "value/record_codec.rs"]
 pub mod record_codec;
-#[path = "value/record_layout.rs"]
 pub mod record_layout;
 pub mod runtime_layouts;
 #[path = "value/string.rs"]

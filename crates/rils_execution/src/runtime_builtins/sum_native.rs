@@ -91,7 +91,9 @@ impl SumBridge {
                         .native_layout()?
                         .ok_or("mutable sum requires native storage")?;
                     if let Some(source) = reference.native_codec()? {
-                        codec.retain_layout_declarations(&source, &layout)?;
+                        reference.with_native_view(|view| {
+                            codec.retain_view_declarations(&source, view)
+                        })??;
                     }
                     layout
                 }
@@ -129,9 +131,8 @@ impl SumBridge {
             .or_else(|| {
                 self.layout
                     .variant_alternatives()
-                    .and_then(|items| items.get(index))
+                    .and_then(|items| items.get(index).cloned())
             })
-            .cloned()
             .ok_or("sum has no generic item layout".into())
     }
 
