@@ -1,5 +1,6 @@
 //! Hash collection storage through declared Hash and PartialEq callbacks.
 
+use crate::storage::SequenceMutation;
 use std::{cell::RefCell, rc::Rc};
 
 use rils_native::{NativeCallContext, NativeRead};

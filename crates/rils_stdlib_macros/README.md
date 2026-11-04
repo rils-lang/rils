@@ -25,7 +25,7 @@ tuple entries for multiple parameters. Layout factories accept `&rils_value::Lay
 `resolve(ty)` demands an inline child, while `defer(ty)` records a dependency without
 materializing it. `DynamicLayout::sequence_deferred` only constructs the outer header.
 This supports recursive collections and growing generic arguments without type-name
-branches in execution. It does not change the current `Vec<DynamicValue>` element storage.
+branches in execution. The declared native backend now controls the actual element storage.
 
 Custom execution providers now return an owned `NativeLayoutSnapshot` containing concrete
 layout handles and optional static factory registrations. Snapshots must not capture
@@ -292,12 +292,12 @@ An exported collection declares its language type parameters followed by one imp
 #[rils_struct]
 pub struct Vec<
     T,
-    #[rils_storage(sequence, rils_stdlib::stdlib::collections::vector::Vec)]
+    #[rils_storage(sequence, rils_stdlib::stdlib::collections::vector::Vec, backend = rils_stdlib::storage::Contiguous)]
     S = std::vec::Vec<T>,
 >(S, std::marker::PhantomData<T>);
 ```
 
-The marker explicitly selects the sequence layout and supplies the public Rust receiver path for generated calls. The backend needs a Rust default; it is omitted from generated Rils source, catalog type parameters, and trait declaration matching. It must not appear in generated Rils signatures or public fields. Rust-only constructors and storage bounds remain ordinary Rust code.
+The marker supplies the public Rust receiver path and explicitly selects the native backend with `backend = RustPath`. This argument is required for sequence declarations and is rejected for slot declarations. The hidden storage parameter needs a Rust default; it is omitted from generated Rils source, catalog type parameters, and trait declaration matching. It must not appear in generated Rils signatures or public fields. Rust-only constructors and storage bounds remain ordinary Rust code.
 
 Declarations with multiple language type parameters specify their stored entry type explicitly:
 
@@ -306,14 +306,14 @@ Declarations with multiple language type parameters specify their stored entry t
 pub struct Map<
     K,
     V,
-    #[rils_storage(sequence((K, V)), crate::Map)]
+    #[rils_storage(sequence((K, V)), crate::Map, backend = rils_stdlib::storage::Contiguous)]
     S = std::collections::HashMap<K, V>,
 >(S, std::marker::PhantomData<(K, V)>);
 ```
 
 The explicit element may be a language type parameter or a tuple of those parameters, including nested or reordered tuples. Every language parameter must occur exactly once; omitted and repeated parameters are rejected. Source, metadata, associated type projection, and generated layouts preserve every language parameter and omit only the trailing backend. Tuple fields retain numeric names (`0`, `1`, ...), so `(K, V)` has the same entry layout as the existing native maps. Omitting the element expression is supported only with one language type parameter. The generated `EntrySchema` describes these parameter positions for argument conversion, output layouts, and borrowed iterator projections. Parameter identity is retained even when different parameters instantiate to the same concrete type.
 
-The receiver provides `with_storage(S) -> Self`. Generated calls specialize owned language parameters to `DynamicValue` and storage to validated `SharedAccess` or `MutableAccess` views. `SequenceRead` supplies length metadata, including indexed reads of fixed arrays; calls between query methods execute normally. No method body is copied into the execution crate, and no method-name registration is needed.
+The receiver provides `with_storage(S) -> Self`. Generated calls specialize owned language parameters to `DynamicValue` and storage to validated `SharedAccess` or `MutableAccess<DeclaredBackend>` views. `SequenceRead` supplies length metadata, including indexed reads of fixed arrays; calls between query methods execute normally. No method body is copied into the execution crate, and no method-name registration is needed.
 
 The generic call adapter handles shared or mutable receivers, `usize` arguments, owned language parameters and owned `Self` inputs. Results may be `()`, `bool`, `usize`, a language parameter, `Option<parameter>`, or an owning iterator of a parameter. Borrowed element inputs, shared `Self` inputs and `Self` results require a declared sequence-context handler. The native specialization is checked against the required Rust output representation; `#[rils_return(...)]` preserves the language signature when Rust returns an associated backend output. Input mappings use `#[rils_param(...)]` as described below. Backend types cannot leak into public fields or exported language signatures.
 
@@ -365,3 +365,18 @@ pub fn from<const N: usize>(
 `rils_param` is allowed only on exported inherent method parameters of a storage-backed type; duplicate mappings, receiver mappings, and backend leakage are rejected. Generated source and metadata use the mapped type, while Rust keeps the original signature. Native array construction specializes the erased Rust length to zero; the actual length lives in the owning input cursor. Therefore constructor bodies and where clauses cannot mention that const parameter: query the backend input when length is needed. Other const-dependent constructor signatures are rejected.
 
 The execution boundary resolves the result layout, retains declaration metadata, and validates constructor inputs and outputs. It calls the original method with `OwnedSequence` storage; it does not implement `Vec::from` or bypass a migrated `new` method. Constructors have a typed owned entry point. Rust callers using the default backend may need to specify `Vec::<T>::new()` / `Vec::<T>::from(...)`, `HashMap::<K, V>::new()`, or annotate the result type, because storage is now generic. This applies to all seven collection families.
+
+### Native sequence backend registration
+
+The selected backend implements `rils_value::SequenceBackend` and, for mutating methods,
+`rils_stdlib::storage::SequenceStorage`. The macro registers its header layout, typed builder,
+destructor, indexed views and lease ledger. Native calls carry this backend type through
+`Call::mutable::<B, _>`; no runtime table of collection method names is generated.
+`SequenceBackend` is unsafe to implement: shared/mutable views must identify the same owned
+slot and initialization state, and mutations must honor leases before invalidating paths.
+
+The standard `Contiguous` backend stores payload bytes using one element layout and checked
+stride, with sparse ownership state and lease entries outside those bytes. Empty headers
+keep the deferred element dependency; they do not resolve recursive children prematurely.
+Backend identity participates in cross-domain compatibility even if two headers have equal
+size. Backend pointers and Rust `TypeId` are process-local and are not serialized in v8.

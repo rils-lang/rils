@@ -17,7 +17,7 @@ impl DynamicValue {
         let (index, child, offset) = match &self.descriptor.drop_kind {
             DropKind::Option { item, item_offset } => {
                 if !self.is_some()? {
-                    self.initialized = false;
+                    self.state = super::InitState::Empty;
                     return Ok(None);
                 }
                 (0, item.clone(), *item_offset)
@@ -44,8 +44,13 @@ impl DynamicValue {
                 child.layout.size(),
             );
         }
-        self.initialized = false;
-        payload.initialized = true;
+        let step = if matches!(self.descriptor.drop_kind, DropKind::Option { .. }) {
+            super::DynamicPathStep::Some
+        } else {
+            super::DynamicPathStep::Variant(index)
+        };
+        payload.state = self.state.take_child(step);
+        self.state = super::InitState::Empty;
         Ok(Some((index, payload)))
     }
 }

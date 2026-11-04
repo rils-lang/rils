@@ -9,6 +9,7 @@ struct Spec {
     kind: Ident,
     element: Option<Type>,
     receiver: Path,
+    native_backend: Option<Path>,
 }
 impl Parse for Spec {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
@@ -26,10 +27,22 @@ impl Parse for Spec {
         };
         input.parse::<Token![,]>()?;
         let receiver = input.parse()?;
+        let native_backend = if input.is_empty() {
+            None
+        } else {
+            input.parse::<Token![,]>()?;
+            let key: Ident = input.parse()?;
+            if key != "backend" {
+                return Err(Error::new_spanned(key, "expected backend = path"));
+            }
+            input.parse::<Token![=]>()?;
+            Some(input.parse()?)
+        };
         Ok(Self {
             kind,
             element,
             receiver,
+            native_backend,
         })
     }
 }
@@ -38,6 +51,7 @@ struct StorageParameter {
     kind: Kind,
     backend: Ident,
     receiver: Path,
+    native_backend: Option<Path>,
     element: Type,
 }
 
@@ -71,6 +85,18 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                     ));
                 }
             };
+            if kind == Kind::Sequence && spec.native_backend.is_none() {
+                return Err(Error::new_spanned(
+                    attr,
+                    "sequence storage requires an explicit backend = path",
+                ));
+            }
+            if kind == Kind::Slot && spec.native_backend.is_some() {
+                return Err(Error::new_spanned(
+                    attr,
+                    "backend selection is only supported for sequence storage",
+                ));
+            }
             if parameter.default.is_none() {
                 return Err(Error::new_spanned(
                     parameter,
@@ -152,6 +178,7 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                 kind,
                 backend: parameter.ident.clone(),
                 receiver: spec.receiver,
+                native_backend: spec.native_backend,
                 element,
             });
         }
@@ -179,6 +206,14 @@ fn validate_element(element: &Type, parameters: &[Ident]) -> syn::Result<()> {
             "sequence element must be a declared Rils type parameter or a tuple of those parameters",
         )),
     }
+}
+
+pub(in crate::decl_rils) fn native_backend(item: &ItemStruct) -> syn::Result<Path> {
+    specification(item)?
+        .and_then(|spec| spec.native_backend)
+        .ok_or_else(|| {
+            Error::new_spanned(item, "sequence storage requires an explicit backend = path")
+        })
 }
 
 pub(in crate::decl_rils) fn parameter(item: &ItemStruct) -> syn::Result<Option<(Ident, Path)>> {
@@ -270,40 +305,61 @@ mod tests {
     fn malformed_storage_declarations_are_rejected() {
         for item in [
             syn::parse_quote!(
+                struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S);
+            ),
+            syn::parse_quote!(
+                struct Buffer<T, #[rils_storage(slot(T), crate::Buffer, backend = crate::Backend)] S = T>(
+                    S,
+                );
+            ),
+            syn::parse_quote!(
                 struct Buffer<T, #[rils_storage(unknown, crate::Buffer)] S = Vec<T>>(S);
-            ),
-            syn::parse_quote!(
-                struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S>(S);
-            ),
-            syn::parse_quote!(
-                struct Buffer<#[rils_storage(sequence, crate::Buffer)] S = Vec<()>, T = ()>(S, T);
-            ),
-            syn::parse_quote!(
-                struct Buffer<T, U, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S, U);
-            ),
-            syn::parse_quote!(
-                struct Buffer<T, U, #[rils_storage(sequence((T, S)), crate::Buffer)] S = Vec<T>>(
-                    S,
-                    U,
-                );
-            ),
-            syn::parse_quote!(
-                struct Buffer<T, U, #[rils_storage(sequence((T, Unknown)), crate::Buffer)] S = Vec<T>>(
-                    S,
-                    U,
-                );
-            ),
-            syn::parse_quote!(
-                struct Buffer<T, U, #[rils_storage(sequence((&T, U)), crate::Buffer)] S = Vec<T>>(
-                    S,
-                    U,
-                );
             ),
             syn::parse_quote!(
                 struct Buffer<
                     T,
-                    #[rils_storage(sequence, crate::Buffer)]
-                    #[rils_storage(sequence, crate::Buffer)] S = Vec<T>,
+                    #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S,
+                >(S);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<()>,
+                    T = (),
+                >(S, T);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    T,
+                    U,
+                    #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+                >(S, U);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    T,
+                    U,
+                    #[rils_storage(sequence((T, S)), crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+                >(S, U);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    T,
+                    U,
+                    #[rils_storage(sequence((T, Unknown)), crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+                >(S, U);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    T,
+                    U,
+                    #[rils_storage(sequence((&T, U)), crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+                >(S, U);
+            ),
+            syn::parse_quote!(
+                struct Buffer<
+                    T,
+                    #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)]
+                    #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
                 >(S);
             ),
         ] {
@@ -314,7 +370,10 @@ mod tests {
     #[test]
     fn backend_is_omitted_from_language_generics_and_rejected_in_public_types() {
         let item = syn::parse_quote!(
-            struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S);
+            struct Buffer<
+                T,
+                #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+            >(S);
         );
         assert_eq!(
             language_generics(&item)
@@ -330,7 +389,10 @@ mod tests {
         );
         assert!(validate_surface(&item, &[method]).is_err());
         let item = syn::parse_quote!(
-            struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>> {
+            struct Buffer<
+                T,
+                #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+            > {
                 pub storage: S,
             }
         );
@@ -341,9 +403,12 @@ mod tests {
     fn declared_element_types_accept_reordering_nesting_and_single_parameter_projection() {
         for (element, expected) in [(quote!((C, (A, B))), "(C , (A , B))"), (quote!(B), "B")] {
             let item = syn::parse_quote!(
-                struct Buffer<A, B, C, #[rils_storage(sequence(#element), crate::Buffer)] S = Vec<C>>(
-                    S,
-                );
+                struct Buffer<
+                    A,
+                    B,
+                    C,
+                    #[rils_storage(sequence(#element), crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<C>,
+                >(S);
             );
             assert_eq!(
                 element_type(&item).unwrap().to_token_stream().to_string(),

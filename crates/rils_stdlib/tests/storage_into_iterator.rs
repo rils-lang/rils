@@ -45,7 +45,7 @@ fn owning_method_retains_lazy_cursor_layout_and_exactly_once_destruction() {
                 OwnedElements::from_values(layout.clone(), values).unwrap()
             };
             let mut cursor = RilsVec::<Payload, _>::with_storage(cursor).into_iter();
-            assert!(Rc::ptr_eq(cursor.item_layout(), &layout));
+            assert!(cursor.item_layout().compatible_with(&layout));
             assert_eq!(cursor.len(), length);
             assert_eq!(drops.get(), 0);
             let first = cursor.next().transpose().unwrap();

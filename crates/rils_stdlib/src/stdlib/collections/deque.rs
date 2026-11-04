@@ -6,7 +6,7 @@ mod native {
     #[rils_struct]
     pub struct VecDeque<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::VecDeque)] S = std::collections::VecDeque<T>,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::VecDeque, backend = rils_stdlib::storage::Contiguous)] S = std::collections::VecDeque<T>,
     >(S, std::marker::PhantomData<T>);
     impl<T, S> VecDeque<T, S> {
         pub fn into_storage(self) -> S {

@@ -40,7 +40,6 @@ impl<'a> IndexedView<'a> {
         } else {
             self.view.sequence_item(index)?
         };
-        item.layout()?;
         Ok(item)
     }
 }

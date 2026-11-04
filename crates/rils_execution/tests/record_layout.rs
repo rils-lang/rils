@@ -101,9 +101,10 @@ impl NativeLayoutProvider for VecLayoutProvider {
                 let Type::Named { arguments, .. } = ty else {
                     return None;
                 };
-                Some(Ok(DynamicLayout::sequence_deferred(
-                    ty.clone(),
-                    context.defer(&arguments[0]),
+                Some(Ok(DynamicLayout::sequence_deferred::<
+                    rils_stdlib::storage::Contiguous,
+                >(
+                    ty.clone(), context.defer(&arguments[0])
                 )))
             },
         }];

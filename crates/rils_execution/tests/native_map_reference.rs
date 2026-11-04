@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::rc::Rc;
 
 use rils_execution::{Type, Value, value::ReferenceValue};
@@ -16,7 +17,8 @@ fn projected_native_map_fields_keep_entry_stable() {
         name: "HashMap".into(),
         arguments: vec![Type::I32, Type::Bool],
     };
-    let layout = DynamicLayout::sequence(map_type, pair.clone());
+    let layout =
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(map_type, pair.clone());
     let entry = DynamicValue::record(
         pair.clone(),
         vec![

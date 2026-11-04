@@ -215,14 +215,24 @@ impl<'a> SharedAccess<'a> {
     }
 }
 
-pub struct MutableAccess<'a> {
+pub struct MutableAccess<'a, B: super::SequenceStorage = super::Contiguous> {
+    backend: std::marker::PhantomData<B>,
     pub(crate) view: DynamicValueMut<'a>,
 }
-impl<'a> MutableAccess<'a> {
+impl<'a, B: super::SequenceStorage> MutableAccess<'a, B> {
     pub fn new(view: DynamicValueMut<'a>, schema: &EntrySchema) -> Result<Self, String> {
         schema.validate(view.view().layout()?.as_ref())?;
         view.sequence_len()?;
-        Ok(Self { view })
+        Ok(Self {
+            view,
+            backend: std::marker::PhantomData,
+        })
+    }
+    pub(crate) fn with_backend<R>(
+        &mut self,
+        callback: impl FnOnce(&mut B) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.view.with_sequence_backend(callback)
     }
 }
 
@@ -234,16 +244,16 @@ impl super::SequenceRead for SharedAccess<'_> {
             .len()
     }
 }
-impl super::SequenceRead for MutableAccess<'_> {
+impl<B: super::SequenceStorage> super::SequenceRead for MutableAccess<'_, B> {
     fn len(&self) -> usize {
         self.view
             .sequence_len()
             .expect("validated sequence storage")
     }
 }
-impl super::SequenceClear for MutableAccess<'_> {
+impl<B: super::SequenceStorage> super::SequenceClear for MutableAccess<'_, B> {
     type ClearOutput = Result<(), String>;
     fn clear(&mut self) -> Self::ClearOutput {
-        self.view.clear_sequence()
+        self.with_backend(|storage| storage.truncate(0))
     }
 }

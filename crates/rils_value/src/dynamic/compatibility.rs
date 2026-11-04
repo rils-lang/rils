@@ -18,23 +18,28 @@ fn compare(left: &DynamicLayout, right: &DynamicLayout, visited: &mut HashSet<Pa
     {
         return false;
     }
+    // Leaves have no recursive edges. Compare their exact representation before
+    // allocating a visited set for composed cross-domain layouts.
+    if let (
+        DropKind::Rust {
+            type_id: left,
+            copy_handle: lc,
+            ..
+        },
+        DropKind::Rust {
+            type_id: right,
+            copy_handle: rc,
+            ..
+        },
+    ) = (&left.drop_kind, &right.drop_kind)
+    {
+        return left == right && lc.is_some() == rc.is_some();
+    }
     let pair = (left.identity(), right.identity());
     if pair.0 == pair.1 || !visited.insert(pair) {
         return true;
     }
     match (&left.drop_kind, &right.drop_kind) {
-        (
-            DropKind::Rust {
-                type_id: left,
-                copy_handle: lc,
-                ..
-            },
-            DropKind::Rust {
-                type_id: right,
-                copy_handle: rc,
-                ..
-            },
-        ) => left == right && lc.is_some() == rc.is_some(),
         (
             DropKind::Option {
                 item: left,
@@ -45,6 +50,18 @@ fn compare(left: &DynamicLayout, right: &DynamicLayout, visited: &mut HashSet<Pa
                 item_offset: ro,
             },
         ) => lo == ro && compare(left, right, visited),
+        (
+            DropKind::Array {
+                item: left,
+                length: ll,
+                stride: ls,
+            },
+            DropKind::Array {
+                item: right,
+                length: rl,
+                stride: rs,
+            },
+        ) => ll == rl && ls == rs && compare(left, right, visited),
         (DropKind::Record(left), DropKind::Record(right)) => {
             left.fields.len() == right.fields.len()
                 && left.fields.iter().zip(&right.fields).all(|(left, right)| {
@@ -63,9 +80,16 @@ fn compare(left: &DynamicLayout, right: &DynamicLayout, visited: &mut HashSet<Pa
                     .zip(&right.alternatives)
                     .all(|(left, right)| compare(left, right, visited))
         }
-        (DropKind::Sequence { item: left }, DropKind::Sequence { item: right }) => {
-            compare_link(left, right, visited)
-        }
+        (
+            DropKind::Sequence {
+                item: left,
+                backend: lb,
+            },
+            DropKind::Sequence {
+                item: right,
+                backend: rb,
+            },
+        ) => lb.identity == rb.identity && compare_link(left, right, visited),
         _ => false,
     }
 }

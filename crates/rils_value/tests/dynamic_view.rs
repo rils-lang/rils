@@ -19,7 +19,10 @@ fn native_sequence_storage_is_borrowed_in_place_through_nested_paths() {
     for length in [0, 1, 3] {
         let drops = Rc::new(Cell::new(0));
         let item = DynamicLayout::of::<Probe>(Type::named("Probe"));
-        let layout = DynamicLayout::sequence(Type::named("Items"), item.clone());
+        let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Items"),
+            item.clone(),
+        );
         let fields = (0..length)
             .map(|index| {
                 DynamicValue::from_rust(
@@ -69,7 +72,7 @@ fn native_view_projects_noncopy_generic_compositions_without_moving_them() {
         vec![DynamicLayout::copy_of::<()>(Type::Unit), option.clone()],
     )
     .unwrap();
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![result_type],

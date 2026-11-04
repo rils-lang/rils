@@ -2,10 +2,10 @@
 
 use std::{any::TypeId, ptr, rc::Rc};
 
-use super::{DropKind, DynamicLayout, DynamicValue, sequence::SequenceStorage};
+use super::{DropKind, DynamicLayout, DynamicValue, InitState};
 
 /// One checked projection into a runtime-composed native value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DynamicPathStep {
     Field(usize),
     Some,
@@ -38,13 +38,10 @@ impl<'a> DynamicValueRef<'a> {
     }
     pub fn sequence_borrows(&self) -> Result<Rc<super::SequenceBorrowLedger>, String> {
         let (pointer, layout) = self.root.project(&self.path)?;
-        if !matches!(layout.drop_kind, DropKind::Sequence { .. }) {
-            return Err(format!("{} is not a sequence", layout.rils_type()));
-        }
-        // SAFETY: project checked every parent and this exact sequence layout.
-        Ok(unsafe { &*pointer.cast::<SequenceStorage>() }
-            .borrows
-            .clone())
+        let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
+            return Err("value is not a sequence".into());
+        };
+        Ok(unsafe { backend.shared(pointer) }.borrows())
     }
     pub fn layout(&self) -> Result<Rc<DynamicLayout>, String> {
         self.root.project(&self.path).map(|(_, layout)| layout)
@@ -81,7 +78,15 @@ impl<'a> DynamicValueRef<'a> {
     }
 
     pub fn sequence_item(&self, index: usize) -> Result<Self, String> {
-        self.project(DynamicPathStep::Index(index))
+        let (pointer, layout) = self.root.project(&self.path)?;
+        let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
+            return Err("value is not a sequence".into());
+        };
+        // SAFETY: the shared root borrow retains this header and all its slots
+        // for 'a. Rebase the short-lived view onto the allocation owner rather
+        // than resolving the outer sequence again on each leaf access. Lexical
+        // references keep their original owner/path separately from these views.
+        unsafe { backend.shared(pointer) }.item(index)
     }
 
     pub fn option_is_some(&self) -> Result<bool, String> {
@@ -112,7 +117,6 @@ impl<'a> DynamicValueRef<'a> {
         callback: impl FnOnce(DynamicValueRef<'_>) -> R,
     ) -> Result<R, String> {
         let item = self.sequence_item(index)?;
-        item.layout()?;
         Ok(callback(item))
     }
 
@@ -123,11 +127,10 @@ impl<'a> DynamicValueRef<'a> {
 
     pub fn sequence_len(&self) -> Result<usize, String> {
         let (pointer, layout) = self.root.project(&self.path)?;
-        if !matches!(layout.drop_kind, DropKind::Sequence { .. }) {
-            return Err(format!("{} is not a sequence", layout.rils_type()));
-        }
-        // SAFETY: a constructed sequence initializes exactly one SequenceStorage.
-        Ok(unsafe { &*pointer.cast::<SequenceStorage>() }.items.len())
+        let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
+            return Err("value is not a sequence".into());
+        };
+        Ok(unsafe { backend.shared(pointer) }.len())
     }
 }
 
@@ -150,20 +153,28 @@ impl DynamicValue {
         &self,
         path: &[DynamicPathStep],
     ) -> Result<(*const u8, Rc<DynamicLayout>), String> {
+        self.project_slot(path)
+            .map(|(pointer, layout, _)| (pointer, layout))
+    }
+
+    pub(super) fn project_slot(
+        &self,
+        path: &[DynamicPathStep],
+    ) -> Result<(*const u8, Rc<DynamicLayout>, &InitState), String> {
         self.ensure_initialized()?;
+        let mut state = &self.state;
         let mut pointer = self.storage.pointer();
         let mut layout = self.descriptor.clone();
         for step in path {
             match (step, &layout.drop_kind) {
-                (DynamicPathStep::Field(index), DropKind::Record(record)) => {
-                    let field = record.field(*index)?;
-                    // SAFETY: the field index is in the initialized tag prefix.
-                    if unsafe { ptr::read(pointer.add(*index)) } != 1 {
-                        return Err(format!("record field `{}` has been moved", field.name()));
+                (DynamicPathStep::Field(index), DropKind::Record(_) | DropKind::Array { .. }) => {
+                    let (offset, child) = layout.field_slot(*index)?;
+                    if !state.child(*step).is_live() {
+                        return Err(format!("record field {index} has been moved"));
                     }
-                    // SAFETY: the checked field offset is aligned for its child.
-                    pointer = unsafe { pointer.add(field.offset()) };
-                    layout = field.layout_handle();
+                    pointer = unsafe { pointer.add(offset) };
+                    layout = child;
+                    state = state.child(*step);
                 }
                 (DynamicPathStep::Some, DropKind::Option { item, item_offset }) => {
                     // SAFETY: every initialized option has a tag at byte zero.
@@ -173,6 +184,7 @@ impl DynamicValue {
                     // SAFETY: Layout::extend aligned the child offset.
                     pointer = unsafe { pointer.add(*item_offset) };
                     layout = item.clone();
+                    state = state.child(*step);
                 }
                 (DynamicPathStep::Variant(index), DropKind::Variant(variant)) => {
                     let child = variant
@@ -186,23 +198,26 @@ impl DynamicValue {
                     // SAFETY: the payload offset was aligned for every variant.
                     pointer = unsafe { pointer.add(variant.payload_offset) };
                     layout = child.clone();
+                    state = state.child(*step);
                 }
-                (DynamicPathStep::Index(index), DropKind::Sequence { item }) => {
-                    // SAFETY: this descriptor initializes a SequenceStorage
-                    // and the owner is borrowed for the entire callback.
-                    let storage = unsafe { &*pointer.cast::<SequenceStorage>() };
-                    let child = storage
-                        .items
-                        .get(*index)
-                        .ok_or_else(|| format!("sequence index {index} is out of bounds"))?;
-                    debug_assert_eq!(item.rils_type(), child.descriptor.rils_type());
-                    pointer = child.storage.pointer();
-                    layout = child.descriptor.retained();
+                (DynamicPathStep::Index(index), DropKind::Sequence { backend, .. }) => {
+                    // SAFETY: the descriptor binds this initialized header to
+                    // its backend; the root borrow retains it for this traversal.
+                    let storage = unsafe { backend.shared(pointer) };
+                    let view = storage.item(*index)?;
+                    let (child_pointer, child_layout, child_state) =
+                        view.root.project_slot(&view.path)?;
+                    pointer = child_pointer;
+                    layout = child_layout;
+                    state = child_state;
                 }
                 _ => return Err(format!("cannot apply {step:?} to {}", layout.rils_type)),
             }
         }
-        Ok((pointer, DynamicLayout::retain_handle(layout)))
+        if !state.is_live() {
+            return Err("native projection has been moved".into());
+        }
+        Ok((pointer, DynamicLayout::retain_handle(layout), state))
     }
 
     /// Borrow a typed leaf through records, options, variants and sequences.
@@ -242,10 +257,10 @@ impl DynamicValue {
     /// This also works for composed records and optional values, without
     /// decoding them into an interpreter-level representation.
     pub fn copy_path(&self, path: &[DynamicPathStep]) -> Result<Self, String> {
-        let (pointer, layout) = self.project(path)?;
-        // SAFETY: project checked the tags and exact layout, and &self keeps
+        let (pointer, layout, state) = self.project_slot(path)?;
+        // SAFETY: project checked the state and exact layout, and &self keeps
         // the source alive while each registered handle retains its owner.
-        unsafe { Self::copy_at(layout, pointer) }
+        unsafe { Self::copy_at(layout, pointer, state) }
     }
 
     fn field_parent(
@@ -259,11 +274,8 @@ impl DynamicValue {
             return Err("a movable nested field path must end in Field".into());
         };
         let (pointer, layout) = self.project(parents)?;
-        let DropKind::Record(record) = &layout.drop_kind else {
-            return Err(format!("{} is not a record or aggregate", layout.rils_type));
-        };
-        let field = record.field(index)?;
-        Ok((pointer, index, field.offset(), field.layout_handle()))
+        let (offset, child) = layout.field_slot(index)?;
+        Ok((pointer, index, offset, child))
     }
 
     /// Resolve a record field's concrete layout, including when that field
@@ -272,84 +284,52 @@ impl DynamicValue {
         self.field_parent(path).map(|(_, _, _, layout)| layout)
     }
 
-    /// Inspect the final field's initialization tag without reading its payload.
-    /// All parent steps and the final field index must still be valid.
+    /// Inspect ownership without reading a moved field's payload.
     pub fn path_field_is_live(&self, path: &[DynamicPathStep]) -> Result<bool, String> {
-        let (parent, index, _, _) = self.field_parent(path)?;
-        // SAFETY: field_parent resolved initialized parents and checked index
-        // against the final record's field-tag prefix.
-        Ok(unsafe { ptr::read(parent.add(index)) == 1 })
+        self.field_parent(path)?;
+        let (&step, parents) = path.split_last().expect("validated field path");
+        let (_, _, state) = self.project_slot(parents)?;
+        Ok(state.child(step).is_live())
     }
 
-    /// Move a record field through any live option, variant or sequence parent.
-    /// Only the final field becomes empty; all ancestors stay initialized.
     pub fn take_path_field(&mut self, path: &[DynamicPathStep]) -> Result<Self, String> {
         self.check_path_move(path)?;
-        let (parent, index, offset, layout) = self.field_parent(path)?;
-        // SAFETY: field_parent checked the index against an initialized record.
-        if unsafe { ptr::read(parent.add(index)) } != 1 {
-            return Err(format!("record field at path {path:?} has been moved"));
+        let (pointer, layout) = self.project(path)?;
+        if layout.has_sequence_children() && self.view_path(path)?.has_storage_references()? {
+            return Err("cannot move referenced native storage".into());
         }
-        let mut child = Self::uninitialized(layout.clone());
-        // SAFETY: the live field has the exact child layout and aligned offset.
+        self.field_parent(path)?;
+        let mut value = Self::uninitialized(layout.clone());
+        let state = self.replace_state(path, InitState::Empty)?;
+        // SAFETY: both ranges have the same layout; the state transfer revokes
+        // source ownership before any destructor can observe either range.
         unsafe {
-            ptr::copy_nonoverlapping(
-                parent.add(offset),
-                child.storage.pointer_mut(),
-                layout.layout.size(),
-            );
-            ptr::write(parent.cast_mut().add(index), 0);
-        }
-        child.initialized = true;
-        Ok(child)
+            ptr::copy_nonoverlapping(pointer, value.storage.pointer_mut(), layout.layout.size())
+        };
+        value.state = state;
+        Ok(value)
     }
 
-    /// Restore an empty record field through a checked composite parent path.
-    pub fn put_path_field(
-        &mut self,
-        path: &[DynamicPathStep],
-        mut value: Self,
-    ) -> Result<(), String> {
-        value.ensure_initialized()?;
-        let (parent, index, offset, layout) = self.field_parent(path)?;
-        if !layout.compatible_with(&value.descriptor) {
-            return Err(format!(
-                "record field at path {path:?} has a different layout"
-            ));
-        }
-        // SAFETY: field_parent checked the index against an initialized record.
-        if unsafe { ptr::read(parent.add(index)) } == 1 {
+    pub fn put_path_field(&mut self, path: &[DynamicPathStep], value: Self) -> Result<(), String> {
+        if self.path_field_is_live(path)? {
             return Err(format!(
                 "record field at path {path:?} is already initialized"
             ));
         }
-        // SAFETY: the source has the exact child layout. Clearing its live bit
-        // transfers its destructor to this field's live tag.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                value.storage.pointer(),
-                parent.cast_mut().add(offset),
-                value.storage.size(),
-            );
-            value.initialized = false;
-            ptr::write(parent.cast_mut().add(index), 1);
-        }
+        self.replace_path_field(path, value)?;
         Ok(())
     }
 
-    /// Assign a record field through a checked composite path. The previous
-    /// value, if present, remains owned by the caller and is dropped exactly
-    /// once. A layout mismatch leaves the record untouched.
     pub fn replace_path_field(
         &mut self,
         path: &[DynamicPathStep],
         value: Self,
     ) -> Result<Option<Self>, String> {
         self.check_path_write(path, false)?;
-        self.replace_path_field_unchecked_borrows(path, value)
+        self.field_parent(path)?;
+        self.replace_at(path, value)
     }
 
-    /// Assign an owned place while rejecting references to that place or its descendants.
     pub fn replace_path_owned(
         &mut self,
         path: &[DynamicPathStep],
@@ -359,10 +339,8 @@ impl DynamicValue {
         self.replace_path_reference(path, value)
     }
 
-    /// Replace a root, field, active sum payload, or sequence item through a
-    /// lexical reference. Equal mutable references may coexist; live descendant
-    /// references prevent replacing their parent. The old value is returned
-    /// with sole ownership, while the place retains its original borrow ledger.
+    /// Equal mutable references can coexist. Replacing an ancestor of a live
+    /// descendant reference remains forbidden; the place keeps its ledger.
     pub fn replace_path_reference(
         &mut self,
         path: &[DynamicPathStep],
@@ -373,108 +351,93 @@ impl DynamicValue {
             return Err("cannot transfer a referenced native replacement".into());
         }
         self.check_path_write(path, true)?;
-        match path.split_last() {
-            None => {
-                if !self.descriptor.compatible_with(&value.descriptor) {
-                    return Err("native replacement has a different layout".into());
-                }
-                let ledger = self.path_borrows.take();
-                let previous = std::mem::replace(self, value);
-                self.path_borrows = ledger.map(std::cell::OnceCell::from).unwrap_or_default();
-                Ok(Some(previous))
+        if path.is_empty() {
+            if !self.descriptor.compatible_with(&value.descriptor) {
+                return Err("native replacement has a different layout".into());
             }
-            Some((DynamicPathStep::Field(_), _)) => {
-                self.replace_path_field_unchecked_borrows(path, value)
-            }
-            Some((DynamicPathStep::Index(index), parents)) => {
-                let (pointer, layout) = self.project(parents)?;
-                let DropKind::Sequence { item } = &layout.drop_kind else {
-                    return Err("native indexed reference requires a sequence".into());
-                };
-                if !item.resolve()?.compatible_with(&value.descriptor) {
-                    return Err("native sequence item has a different layout".into());
-                }
-                // SAFETY: project checked the sequence and &mut self provides
-                // exclusive access for the entire replacement operation.
-                let storage = unsafe { &mut *pointer.cast_mut().cast::<SequenceStorage>() };
-                storage.borrows.check_element_write(*index)?;
-                let slot = storage
-                    .items
-                    .get_mut(*index)
-                    .ok_or("native index is out of bounds")?;
-                slot.replace_path_reference(&[], value)
-            }
-            Some((DynamicPathStep::Some | DynamicPathStep::Variant(_), _)) => {
-                let (pointer, layout) = self.project(path)?;
-                if !layout.compatible_with(&value.descriptor) {
-                    return Err("native sum payload has a different layout".into());
-                }
-                let mut previous = Self::uninitialized(layout.clone());
-                let mut value = value;
-                // SAFETY: project verified the active tag and aligned payload.
-                // Compatible layouts and &mut self allow ownership transfer into
-                // a fresh old-value buffer before installing the new payload.
-                // The parent tag stays active; no callback can observe the move.
-                unsafe {
-                    ptr::copy_nonoverlapping(
-                        pointer,
-                        previous.storage.pointer_mut(),
-                        layout.layout().size(),
-                    );
-                    ptr::copy_nonoverlapping(
-                        value.storage.pointer(),
-                        pointer.cast_mut(),
-                        layout.layout().size(),
-                    );
-                }
-                previous.initialized = true;
-                value.initialized = false;
-                Ok(Some(previous))
-            }
+            let ledger = self.path_borrows.take();
+            let previous = std::mem::replace(self, value);
+            self.path_borrows = ledger.map(std::cell::OnceCell::from).unwrap_or_default();
+            return Ok(Some(previous));
         }
+        if let Some((DynamicPathStep::Index(index), parents)) = path.split_last() {
+            self.view_path(parents)?
+                .sequence_borrows()?
+                .check_element_write(*index)?;
+        }
+        self.replace_at(path, value)
     }
 
-    pub(super) fn replace_path_field_unchecked_borrows(
+    fn replace_at(
         &mut self,
         path: &[DynamicPathStep],
         mut value: Self,
     ) -> Result<Option<Self>, String> {
         value.ensure_initialized()?;
-        let (parent, index, offset, layout) = self.field_parent(path)?;
-        if !layout.compatible_with(&value.descriptor) {
-            return Err(format!(
-                "record field at path {path:?} has a different layout"
-            ));
+        if value.has_active_references()? {
+            return Err("cannot transfer a referenced native replacement".into());
         }
-        // SAFETY: field_parent checked the record and index. Its tag owns the
-        // old value if live; copying to a fresh owner and clearing the tag
-        // transfers that ownership before installing the new value.
-        let previous = if unsafe { ptr::read(parent.add(index)) } == 1 {
-            let mut old = Self::uninitialized(layout.clone());
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    parent.add(offset),
-                    old.storage.pointer_mut(),
-                    layout.layout().size(),
-                );
-                ptr::write(parent.cast_mut().add(index), 0);
-            }
-            old.initialized = true;
-            Some(old)
+        let (pointer, layout, live) = if matches!(path.last(), Some(DynamicPathStep::Field(_))) {
+            let (parent, _, offset, layout) = self.field_parent(path)?;
+            (
+                unsafe { parent.add(offset) },
+                layout,
+                self.path_field_is_live(path)?,
+            )
         } else {
-            None
+            let (pointer, layout) = self.project(path)?;
+            (pointer, layout, true)
         };
-        // SAFETY: the child descriptor was checked above, and the field is
-        // now empty. Clearing the source's live bit transfers its destructor.
+        if !layout.compatible_with(&value.descriptor) {
+            return Err("native replacement has a different layout".into());
+        }
+        let mut previous = live.then(|| Self::uninitialized(layout.clone()));
+        // Resolve mutable backend projections before transferring any bytes.
+        // An access error leaves the input and destination ownership unchanged.
+        let old = self.replace_state(path, value.state.clone())?;
+        // SAFETY: all validation is complete, and &mut self covers both moves.
+        // No callbacks or fallible operations occur between the byte transfers.
         unsafe {
+            if let Some(previous) = &mut previous {
+                ptr::copy_nonoverlapping(
+                    pointer,
+                    previous.storage.pointer_mut(),
+                    layout.layout.size(),
+                );
+            }
             ptr::copy_nonoverlapping(
                 value.storage.pointer(),
-                parent.cast_mut().add(offset),
-                value.storage.size(),
+                pointer.cast_mut(),
+                layout.layout.size(),
             );
-            value.initialized = false;
-            ptr::write(parent.cast_mut().add(index), 1);
+        }
+        value.state = InitState::Empty;
+        if let Some(previous) = &mut previous {
+            previous.state = old;
         }
         Ok(previous)
+    }
+
+    pub(super) fn replace_state(
+        &mut self,
+        path: &[DynamicPathStep],
+        value: InitState,
+    ) -> Result<InitState, String> {
+        if let Some((position, DynamicPathStep::Index(index))) = path
+            .iter()
+            .enumerate()
+            .find(|(_, step)| matches!(step, DynamicPathStep::Index(_)))
+        {
+            let (pointer, layout) = self.project(&path[..position])?;
+            let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
+                return Err("native index requires sequence storage".into());
+            };
+            let storage = unsafe { backend.mutable(pointer.cast_mut()) };
+            let view = storage.item_mut(*index)?;
+            let mut child_path = view.path;
+            child_path.extend_from_slice(&path[position + 1..]);
+            return view.root.replace_state(&child_path, value);
+        }
+        Ok(self.state.replace(path, value))
     }
 }

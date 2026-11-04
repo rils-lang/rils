@@ -122,8 +122,8 @@ impl NativeRegistry {
             let item = self.clone_borrowed_view_with(view.variant_payload()?, leaf)?;
             return DynamicValue::variant(layout, index, item);
         }
-        if let Some(fields) = layout.record_fields() {
-            let values = (0..fields.len())
+        if let Some(count) = layout.field_count() {
+            let values = (0..count)
                 .map(|index| self.clone_borrowed_view_with(view.field(index)?, leaf))
                 .collect::<Result<Vec<_>, _>>()?;
             return DynamicValue::record(layout, values);

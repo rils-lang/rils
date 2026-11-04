@@ -162,7 +162,7 @@ fn nested_sum_and_sequence_policies_keep_their_registered_spelling() {
     .unwrap();
     let result = DynamicValue::variant(result_layout, 0, some).unwrap();
     let vector = DynamicValue::sequence(
-        DynamicLayout::sequence(
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
             Type::Named {
                 name: "Vec".into(),
                 arguments: vec![result.descriptor().rils_type().clone()],

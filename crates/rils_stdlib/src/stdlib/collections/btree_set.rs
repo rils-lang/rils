@@ -7,7 +7,7 @@ mod native {
     #[rils_struct]
     pub struct BTreeSet<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BTreeSet)] S = std::collections::BTreeSet<T>,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BTreeSet, backend = rils_stdlib::storage::Contiguous)] S = std::collections::BTreeSet<T>,
     >(S, std::marker::PhantomData<T>);
 
     impl<T, S> BTreeSet<T, S> {

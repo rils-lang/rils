@@ -1,5 +1,6 @@
 //! Context-backed ordered storage; comparisons happen outside storage borrows.
 
+use crate::storage::SequenceMutation;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;

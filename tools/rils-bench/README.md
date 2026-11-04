@@ -44,3 +44,51 @@ accumulator overflow constraints.
 `vm-empty-call` uses the same public bytecode call path but returns its integer argument directly.
 Compare it with `vm-counter-loop` to separate verifier, exported-function lookup, Host linking,
 and frame setup from per-iteration execution cost.
+
+Native continuous storage can be measured independently of script dispatch:
+
+```console
+python tools/benchmark.py sequence-build --work 10000
+python tools/benchmark.py sequence-index --work 10000
+python tools/benchmark.py sequence-mutate --work 10000
+python tools/benchmark.py sequence-into-iter --work 10000
+```
+
+These scenarios use `i32`; `--work` is the number of elements. Build includes construction
+and destruction. Index reads a prepared sequence outside the timed setup. Mutate includes
+construction and 64 insert/remove pairs at the middle. Into-iter includes construction,
+draining and consuming the cursor. Every read workload verifies the expected result.
+
+The additional `storage` object reports adjacent element stride, occupied element span,
+retained heap bytes (including spare capacity and metadata), and header size. It measures
+public leaf addresses without dereferencing unchecked pointers. For the contiguous backend
+the occupied span is `length * 4`, while capacity allocation is separately verified by the
+storage tests. Total operation allocations also include temporary conversions, projections
+and descriptor checks; they are not the count of allocations retained by the sequence.
+The Python wrapper records whether the working tree is dirty alongside the base revision.
+
+For a historical comparison, run the same workload, release profile, work, warmups and
+sample count against an isolated checkout/archive of the baseline. Adapt only benchmark
+imports and constructor syntax if its public API differs, and record that adaptation with
+the baseline revision. Keep JSON results under `target/benchmarks/`; they are local artifacts,
+not a performance release threshold. Avoid running tests/builds during timed samples.
+
+The fixed cost of empty containers has a separate workload:
+
+```console
+python tools/benchmark.py sequence-empty-headers --work 10000
+python tools/benchmark.py sequence-build --work 1
+python tools/benchmark.py sequence-build --work 4
+python tools/benchmark.py sequence-build --work 17
+```
+
+`sequence-empty-headers` builds an inline array of empty sequence headers. Its work count is
+the number of containers, and its occupied span comes from the array's physical layout.
+The retained-byte metric includes each header's lease metadata; it does not include the
+temporary boundary values used during construction. Timings and total allocations do include
+those temporaries. This workload exposes header costs that a single large vector hides.
+Header size is a process-local implementation detail, not an ABI guarantee.
+
+For an uncommitted baseline, retain its complete source snapshot and a hash alongside the
+compiled benchmark executable before changing runtime code. Merely recording the shared
+base commit does not identify the two different working-tree implementations.

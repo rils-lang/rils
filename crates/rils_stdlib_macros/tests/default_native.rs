@@ -2,6 +2,7 @@ extern crate self as rils_stdlib;
 extern crate self as rils_value;
 extern crate self as storage_fixture;
 pub type DynamicValue = ();
+pub struct FixtureBackend;
 #[path = "support/storage_schema.rs"]
 pub mod storage;
 
@@ -65,11 +66,15 @@ mod sequence_access {
             };
             call(fixture::Length(*length)).map(Output::into_value)
         }
-        pub fn mutable(
+        pub fn mutable<B: 'static, R>(
             self,
             _: ResultShape,
-            call: impl FnOnce(fixture::Mutable<'_>) -> Result<(), String>,
+            call: impl FnOnce(fixture::Mutable<'_>) -> Result<R, String>,
         ) -> Result<Value, String> {
+            assert_eq!(
+                std::any::TypeId::of::<B>(),
+                std::any::TypeId::of::<super::FixtureBackend>()
+            );
             let Value::Items(items) = self.0 else {
                 return Err("invalid mutable receiver".into());
             };

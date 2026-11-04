@@ -1,5 +1,6 @@
 //! Ordered map methods use the declaration's entry schema and comparison policy.
 use super::*;
+use crate::storage::SequenceMutation;
 use crate::storage::{MapBoundary, MapClone, MapInsert, MapRemove, MapSearch};
 
 impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for OrderedAccess<'_, C> {

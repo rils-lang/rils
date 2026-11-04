@@ -13,7 +13,7 @@ use rils_value::{DynamicLayout, DynamicValue, SequenceBorrowLedger};
 
 fn set(values: &[i32]) -> (Value, Rc<SequenceBorrowLedger>) {
     let item = DynamicLayout::copy_of::<i32>(Type::I32);
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "BTreeSet".into(),
             arguments: vec![Type::I32],

@@ -758,7 +758,7 @@ mod tests {
         let module: ItemMod = syn::parse_quote! {
             mod native {
                 #[rils_struct]
-                pub struct Vec<T, #[rils_storage(sequence, crate::Vec)] S = std::vec::Vec<T>>(S, std::marker::PhantomData<T>);
+                pub struct Vec<T, #[rils_storage(sequence, crate::Vec, backend = rils_stdlib::storage::Contiguous)] S = std::vec::Vec<T>>(S, std::marker::PhantomData<T>);
                 #[rils_struct]
                 #[rils_layout(independent)]
                 pub struct Iter<T>(std::vec::IntoIter<T>);

@@ -47,7 +47,7 @@ fn set(layout: Rc<DynamicLayout>, codec: Rc<NativeRecordCodec>) -> Value {
     };
     native_instance::from_native(
         DynamicValue::sequence(
-            DynamicLayout::sequence(ty, layout.clone()),
+            DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(ty, layout.clone()),
             vec![DynamicValue::record(layout, Vec::new()).unwrap()],
         )
         .unwrap(),

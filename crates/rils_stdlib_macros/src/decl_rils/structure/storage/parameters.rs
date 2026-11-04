@@ -168,7 +168,10 @@ mod tests {
 
     fn declaration() -> ItemStruct {
         syn::parse_quote!(
-            struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S);
+            struct Buffer<
+                T,
+                #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+            >(S);
         )
     }
 
@@ -295,7 +298,10 @@ mod tests {
     fn module_validation_rejects_parameter_mapping_outside_exported_storage_methods() {
         let storage: Item = syn::parse_quote!(
             #[rils_struct]
-            pub struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S);
+            pub struct Buffer<
+                T,
+                #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+            >(S);
         );
         for item in [
             syn::parse_quote!(

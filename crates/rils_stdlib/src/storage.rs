@@ -1,6 +1,10 @@
 //! Implementation-only storage capabilities used by standard-library method bodies.
 mod construction;
+mod contiguous;
+mod mutation;
 pub use construction::{ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew};
+pub use contiguous::{Contiguous, SequenceStorage};
+pub use mutation::SequenceMutation;
 
 mod slot;
 pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};

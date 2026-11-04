@@ -193,7 +193,7 @@ fn formatting_non_clone_records_and_vectors_reads_original_bytes() {
         ],
     )
     .unwrap();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Record")],

@@ -45,7 +45,10 @@ fn owned_transfers_preserve_order_and_destroy_noncopy_payloads_once() {
         let drops = Rc::new(Cell::new(0));
         let layout = DynamicLayout::of::<Probe>(Type::named("Probe"));
         let mut value = DynamicValue::sequence(
-            DynamicLayout::sequence(Type::named("Items"), layout.clone()),
+            DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                Type::named("Items"),
+                layout.clone(),
+            ),
             (0..length).map(|id| item(&layout, &drops, id)).collect(),
         )
         .unwrap();
@@ -108,7 +111,10 @@ fn rejected_transfers_preserve_storage_and_drop_consumed_inputs_once() {
         let drops = Rc::new(Cell::new(0));
         let layout = DynamicLayout::of::<Probe>(Type::named("Probe"));
         let mut value = DynamicValue::sequence(
-            DynamicLayout::sequence(Type::named("Items"), layout.clone()),
+            DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                Type::named("Items"),
+                layout.clone(),
+            ),
             vec![item(&layout, &drops, 0)],
         )
         .unwrap();
@@ -144,7 +150,10 @@ fn rejected_transfers_preserve_storage_and_drop_consumed_inputs_once() {
 fn zero_sized_elements_transfer_without_losing_count() {
     let layout = DynamicLayout::copy_of::<()>(Type::Unit);
     let mut value = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Items"), layout.clone()),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Items"),
+            layout.clone(),
+        ),
         vec![],
     )
     .unwrap();

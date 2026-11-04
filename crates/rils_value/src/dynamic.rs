@@ -13,6 +13,9 @@ use rils_syntax::Type;
 
 use crate::storage::RawStorage;
 
+mod array;
+mod buffer;
+pub use buffer::ValueBuffer;
 mod compatibility;
 mod copy;
 mod domain;
@@ -26,11 +29,17 @@ mod path;
 mod path_borrows;
 mod record;
 mod sequence;
+mod sequence_backend;
+mod sequence_borrows;
+pub use sequence_backend::SequenceBackend;
 mod slot;
 pub use owned_elements::OwnedElements;
 mod indexed;
 pub use indexed::IndexedView;
+mod drop;
+mod state;
 mod sum;
+use state::InitState;
 mod variant;
 mod visit;
 pub use object::{CompactDynamicObject, DynamicObject};
@@ -38,7 +47,7 @@ pub use operations::{DynamicCallContext, DynamicType};
 pub use path::{DynamicPathStep, DynamicValueRef};
 pub use path_borrows::DynamicPathLease;
 pub use record::DynamicField;
-pub use sequence::{SequenceBorrowLedger, SequenceItemLease, SequenceIteratorLease};
+pub use sequence_borrows::{SequenceBorrowLedger, SequenceItemLease, SequenceIteratorLease};
 pub use slot::{DynamicProjection, DynamicSlot};
 
 use record::RecordLayout;
@@ -56,9 +65,15 @@ enum DropKind {
         item_offset: usize,
     },
     Record(Rc<RecordLayout>),
+    Array {
+        item: Rc<DynamicLayout>,
+        length: usize,
+        stride: usize,
+    },
     Variant(Rc<VariantLayout>),
     Sequence {
         item: domain::LayoutLink,
+        backend: sequence_backend::SequenceOps,
     },
 }
 
@@ -148,6 +163,24 @@ impl DynamicLayout {
         self.layout
     }
 
+    pub(super) fn has_sequence_children(&self) -> bool {
+        match &self.drop_kind {
+            DropKind::Sequence { .. } => true,
+            DropKind::Array { item, .. } | DropKind::Option { item, .. } => {
+                item.has_sequence_children()
+            }
+            DropKind::Record(record) => record
+                .fields
+                .iter()
+                .any(|field| field.layout.has_sequence_children()),
+            DropKind::Variant(variant) => variant
+                .alternatives
+                .iter()
+                .any(|child| child.has_sequence_children()),
+            DropKind::Rust { .. } => false,
+        }
+    }
+
     pub fn is_copy(&self) -> bool {
         self.copy
     }
@@ -169,35 +202,6 @@ impl DynamicLayout {
             _ => None,
         }
     }
-
-    unsafe fn drop_value(&self, pointer: *mut u8) {
-        match &self.drop_kind {
-            DropKind::Rust { drop_value, .. } => {
-                // SAFETY: the owning DynamicValue initialized this exact layout.
-                unsafe { drop_value(pointer) };
-            }
-            DropKind::Option { item, item_offset } => {
-                // SAFETY: the option constructor writes a valid tag before the
-                // value becomes initialized. Tag 1 means the child is live.
-                if unsafe { ptr::read(pointer) } == 1 {
-                    // SAFETY: extend calculated this aligned child offset.
-                    unsafe { item.drop_value(pointer.add(*item_offset)) };
-                }
-            }
-            DropKind::Record(record) => {
-                // SAFETY: an initialized record has one live tag per field.
-                unsafe { record.drop_value(pointer) };
-            }
-            DropKind::Variant(variant) => {
-                // SAFETY: the constructor wrote a valid tag and payload.
-                unsafe { variant.drop_value(pointer) };
-            }
-            DropKind::Sequence { .. } => {
-                // SAFETY: a sequence always initializes one SequenceStorage.
-                unsafe { ptr::drop_in_place(pointer.cast::<sequence::SequenceStorage>()) };
-            }
-        }
-    }
 }
 
 /// One owned value in a runtime-composed layout. Moving a child into an option
@@ -205,7 +209,7 @@ impl DynamicLayout {
 pub struct DynamicValue {
     descriptor: Rc<DynamicLayout>,
     storage: RawStorage,
-    initialized: bool,
+    state: InitState,
     path_borrows: OnceCell<Rc<path_borrows::PathBorrowLedger>>,
 }
 
@@ -223,7 +227,7 @@ impl DynamicValue {
         let mut result = Self::uninitialized(descriptor);
         // SAFETY: the descriptor was checked against T and storage has T's layout.
         unsafe { ptr::write(result.storage.pointer_mut().cast::<T>(), value) };
-        result.initialized = true;
+        result.state = InitState::Full;
         Ok(result)
     }
 
@@ -232,21 +236,18 @@ impl DynamicValue {
         if !matches!(descriptor.drop_kind, DropKind::Option { .. }) {
             return Err("None requires an optional layout".into());
         }
-        // An absent value has no live child and needs only the tag byte.
-        let mut result = Self {
-            descriptor,
-            storage: RawStorage::new(Layout::new::<u8>(), true),
-            initialized: false,
-            path_borrows: OnceCell::new(),
-        };
+        let mut result = Self::uninitialized(descriptor);
         // SAFETY: the first byte of every optional layout is its tag.
         unsafe { ptr::write(result.storage.pointer_mut(), 0) };
-        result.initialized = true;
+        result.state = InitState::Full;
         Ok(result)
     }
 
     pub fn some(descriptor: Rc<DynamicLayout>, mut item: Self) -> Result<Self, String> {
         item.ensure_initialized()?;
+        if item.has_active_references()? {
+            return Err("cannot transfer a referenced optional payload".into());
+        }
         let DropKind::Option {
             item: expected,
             item_offset,
@@ -269,8 +270,9 @@ impl DynamicValue {
             );
             ptr::write(result.storage.pointer_mut(), 1);
         }
-        item.initialized = false;
-        result.initialized = true;
+        let state = std::mem::take(&mut item.state);
+        result.state = InitState::Full;
+        result.state.replace(&[DynamicPathStep::Some], state);
         Ok(result)
     }
 
@@ -323,7 +325,7 @@ impl DynamicValue {
             );
             ptr::write(self.storage.pointer_mut(), 0);
         }
-        child.initialized = true;
+        child.state = self.state.take_child(DynamicPathStep::Some);
         Ok(Some(child))
     }
 
@@ -337,6 +339,7 @@ impl DynamicValue {
                 std::any::type_name::<T>()
             ));
         }
+        self.ensure_initialized()?;
         // SAFETY: descriptor identity was checked and the value is initialized.
         Ok(unsafe { f(&*self.storage.pointer().cast::<T>()) })
     }
@@ -351,6 +354,7 @@ impl DynamicValue {
                 std::any::type_name::<T>()
             ));
         }
+        self.ensure_initialized()?;
         // SAFETY: descriptor identity was checked and &mut self gives
         // exclusive access to the initialized Rust value.
         Ok(unsafe { f(&mut *self.storage.pointer_mut().cast::<T>()) })
@@ -371,17 +375,20 @@ impl DynamicValue {
                 format!("native value is not {}", std::any::type_name::<T>()),
             ));
         }
+        if let Err(error) = self.ensure_initialized() {
+            return Err((self, error));
+        }
         // SAFETY: the descriptor checked T and this value owns the initialized
         // payload. Clearing the live bit transfers its sole destructor to T.
         let value = unsafe { ptr::read(self.storage.pointer().cast::<T>()) };
-        self.initialized = false;
+        self.state = InitState::Empty;
         Ok(value)
     }
 
     pub fn copy_owned(&self) -> Result<Self, String> {
         self.ensure_initialized()?;
         // SAFETY: this owner retains the initialized source for the whole copy.
-        unsafe { Self::copy_at(self.descriptor.clone(), self.storage.pointer()) }
+        unsafe { Self::copy_at(self.descriptor.clone(), self.storage.pointer(), &self.state) }
     }
 
     pub fn descriptor(&self) -> &DynamicLayout {
@@ -405,13 +412,13 @@ impl DynamicValue {
         Self {
             storage: RawStorage::new(descriptor.layout, descriptor.copy),
             descriptor,
-            initialized: false,
+            state: InitState::Empty,
             path_borrows: OnceCell::new(),
         }
     }
 
     fn ensure_initialized(&self) -> Result<(), String> {
-        if self.initialized {
+        if self.state.is_live() {
             Ok(())
         } else {
             Err("native value has been moved".into())
@@ -421,9 +428,12 @@ impl DynamicValue {
 
 impl Drop for DynamicValue {
     fn drop(&mut self) {
-        if self.initialized {
+        if self.state.is_live() {
             // SAFETY: initialized is set only after writing this exact layout.
-            unsafe { self.descriptor.drop_value(self.storage.pointer_mut()) };
+            unsafe {
+                self.descriptor
+                    .drop_value(self.storage.pointer_mut(), std::mem::take(&mut self.state))
+            };
         }
     }
 }

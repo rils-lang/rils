@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::{cell::Cell, rc::Rc};
 
 use rils_syntax::Type;
@@ -15,7 +16,7 @@ impl Drop for Probe {
 fn sequence_field_owns_dynamic_children_and_moves_one_without_cloning() {
     let drops = Rc::new(Cell::new(0));
     let probe = DynamicLayout::of::<Probe>(Type::named("Probe"));
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Probe")],
@@ -51,7 +52,7 @@ fn sequence_field_owns_dynamic_children_and_moves_one_without_cloning() {
 fn sequence_mutations_preserve_order_and_drop_each_owned_item_once() {
     let drops = Rc::new(Cell::new(0));
     let probe = DynamicLayout::of::<Probe>(Type::named("Probe"));
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "VecDeque".into(),
             arguments: vec![Type::named("Probe")],
@@ -80,7 +81,7 @@ fn sequence_mutations_preserve_order_and_drop_each_owned_item_once() {
 #[test]
 fn sequence_leases_block_structural_changes_without_holding_rust_borrows() {
     let number = DynamicLayout::copy_of::<i32>(Type::I32);
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::I32],
@@ -130,6 +131,7 @@ fn sequence_leases_block_structural_changes_without_holding_rust_borrows() {
     assert!(ledger.check_structural_mutation().is_err());
     drop(other_item);
     let iterator = ledger.begin_iteration().unwrap();
+    let another_iterator = ledger.begin_iteration().unwrap();
     assert!(
         other_handle
             .with_mut(|value| value.clear_sequence())
@@ -138,6 +140,8 @@ fn sequence_leases_block_structural_changes_without_holding_rust_borrows() {
     );
     assert!(ledger.check_element_write(0).is_err());
     drop(iterator);
+    assert!(ledger.check_element_write(0).is_err());
+    drop(another_iterator);
     assert!(ledger.check_element_write(0).is_ok());
     other_handle
         .with_mut(|value| value.push_sequence_item(DynamicValue::from_rust(number, 5).unwrap()))
@@ -156,7 +160,7 @@ fn checked_path_reaches_leaf_across_all_composite_kinds() {
         Box::new(Type::Unit),
     );
     let result = DynamicLayout::variant(result_type.clone(), vec![optional.clone(), unit]).unwrap();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![result_type],
@@ -211,7 +215,7 @@ fn nested_field_moves_through_sequence_variant_and_option() {
     );
     let unit = DynamicLayout::copy_of::<()>(Type::Unit);
     let result = DynamicLayout::variant(result_type.clone(), vec![optional.clone(), unit]).unwrap();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![result_type],
@@ -265,7 +269,7 @@ fn independently_resolved_nested_layouts_accept_the_same_value() {
             vec![("value".into(), optional.clone())],
         )
         .unwrap();
-        let sequence = DynamicLayout::sequence(
+        let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
             Type::Named {
                 name: "Vec".into(),
                 arguments: vec![Type::named("Inner")],
@@ -364,7 +368,7 @@ fn replace_path_field_moves_old_owner_once_and_preserves_failed_assignment() {
     let inner =
         DynamicLayout::record(Type::named("Inner"), vec![("item".into(), probe.clone())]).unwrap();
     let optional = DynamicLayout::option(inner.clone()).unwrap();
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::Option(Box::new(Type::named("Inner")))],

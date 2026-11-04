@@ -12,3 +12,6 @@ include = ["/Cargo.toml", "/README.md", "/src/**"]
 [dependencies]
 rils_syntax.workspace = true
 rils_value.workspace = true
+
+[dev-dependencies]
+rils_stdlib.workspace = true

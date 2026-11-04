@@ -1,5 +1,6 @@
 //! Hash map methods preserve stored keys when equal keys replace values.
 use super::*;
+use crate::storage::SequenceMutation;
 use crate::storage::{MapClone, MapInsert, MapKeys, MapRemove, MapSearch, MapValues};
 
 impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {

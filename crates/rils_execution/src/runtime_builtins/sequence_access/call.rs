@@ -107,10 +107,10 @@ impl<'a> Call<'a> {
             .with(|view| call(SharedAccess::new(view, self.schema, &self.services)?))??;
         output.into_value(shape, &self)
     }
-    pub(crate) fn mutable<R: StorageOutput>(
+    pub(crate) fn mutable<B: rils_stdlib::storage::SequenceStorage, R: StorageOutput>(
         self,
         shape: ResultShape,
-        call: impl FnOnce(MutableAccess<'_>) -> Result<R, String>,
+        call: impl FnOnce(MutableAccess<'_, B>) -> Result<R, String>,
     ) -> Result<Value, String> {
         let output = self
             .receiver
@@ -123,10 +123,10 @@ pub(crate) struct OwnedSource {
     payload: DynamicValue,
 }
 impl OwnedSource {
-    pub(crate) fn access<'a>(
+    pub(crate) fn access<'a, B: rils_stdlib::storage::SequenceStorage>(
         &'a mut self,
         schema: &'a EntrySchema,
-    ) -> Result<MutableAccess<'a>, String> {
+    ) -> Result<MutableAccess<'a, B>, String> {
         MutableAccess::new(self.payload.view_mut(), schema)
     }
 }

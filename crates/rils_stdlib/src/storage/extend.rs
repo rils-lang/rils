@@ -1,4 +1,5 @@
 //! Consuming transfers between sequence storage views.
+use crate::storage::SequenceMutation;
 use rils_value::DynamicValueMut;
 
 pub trait SequenceExtend: Sized {

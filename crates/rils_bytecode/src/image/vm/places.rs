@@ -186,7 +186,7 @@ impl VirtualMachine<'_> {
                     span,
                 ));
             }
-            if layout.record_fields().is_some() {
+            if layout.field_count().is_some() {
                 return owner
                     .field(&index.to_string())
                     .map_err(|message| BytecodeError::new(message, span));

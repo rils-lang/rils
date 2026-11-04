@@ -1,4 +1,5 @@
 use rils_stdlib::stdlib::collections::VecDeque;
+use rils_stdlib::storage::SequenceMutation;
 use rils_syntax::Type;
 use rils_value::{DynamicLayout, DynamicValue};
 
@@ -7,7 +8,7 @@ fn item(number: i32) -> DynamicValue {
 }
 fn empty() -> DynamicValue {
     DynamicValue::sequence(
-        DynamicLayout::sequence(
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
             Type::named("Queue"),
             DynamicLayout::copy_of::<i32>(Type::I32),
         ),

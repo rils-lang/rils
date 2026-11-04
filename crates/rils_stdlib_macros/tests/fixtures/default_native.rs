@@ -3,10 +3,10 @@ use rils_stdlib_macros::decl_rils;
 #[decl_rils(core::fixture)]
 mod native {
     #[rils_struct]
-    pub struct Vec<T, #[rils_storage(sequence, storage_fixture::fixture::Vec)] S = std::vec::Vec<T>>(
-        S,
-        std::marker::PhantomData<T>,
-    );
+    pub struct Vec<
+        T,
+        #[rils_storage(sequence, storage_fixture::fixture::Vec, backend = storage_fixture::FixtureBackend)] S = std::vec::Vec<T>,
+    >(S, std::marker::PhantomData<T>);
 
     impl<T, S> Vec<T, S> {
         pub fn with_storage(storage: S) -> Self {

@@ -218,7 +218,7 @@ mod tests {
             "#[rils_struct] #[rils_native(opaque, crate::Handle)] pub struct Handle<const N: usize>([i32; N]);",
             "#[rils_struct] #[rils_native(opaque, crate::Handle)] pub struct Handle<T> { pub value: T }",
             "#[rils_struct] #[rils_native(opaque, crate::Handle)] pub struct Handle<T>(pub T);",
-            "#[rils_struct] #[rils_native(opaque, crate::Handle)] pub struct Handle<T, #[rils_storage(sequence, crate::Handle)] S = Vec<T>>(S);",
+            "#[rils_struct] #[rils_native(opaque, crate::Handle)] pub struct Handle<T, #[rils_storage(sequence, crate::Handle, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>>(S);",
         ] {
             let item = syn::parse_str::<ItemStruct>(source).unwrap();
             assert!(

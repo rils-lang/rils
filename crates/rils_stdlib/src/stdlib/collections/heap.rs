@@ -7,7 +7,7 @@ mod native {
     #[rils_struct]
     pub struct BinaryHeap<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BinaryHeap)] S = std::collections::BinaryHeap<T>,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BinaryHeap, backend = rils_stdlib::storage::Contiguous)] S = std::collections::BinaryHeap<T>,
     >(S, std::marker::PhantomData<T>);
 
     impl<T, S> BinaryHeap<T, S> {

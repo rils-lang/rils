@@ -103,7 +103,10 @@ mod tests {
     use super::*;
     fn declaration() -> ItemStruct {
         syn::parse_quote!(
-            struct Buffer<T, #[rils_storage(sequence, crate::Buffer)] S = Vec<T>>(S);
+            struct Buffer<
+                T,
+                #[rils_storage(sequence, crate::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+            >(S);
         )
     }
     #[test]

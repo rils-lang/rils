@@ -358,7 +358,7 @@ fn nested(text: &str, count: i32, length: usize) -> Value {
         vec![DynamicLayout::copy_of::<()>(Type::Unit), record.clone()],
     )
     .unwrap();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Enum")],
@@ -467,7 +467,7 @@ fn vec_contains_reads_borrowed_string_and_record_needles() {
     let string = RecordLayoutResolver::new(&[])
         .resolve(&Type::String)
         .unwrap();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::String],
@@ -501,7 +501,7 @@ fn vec_contains_reads_borrowed_string_and_record_needles() {
         unreachable!()
     };
     let item_layout = object.descriptor().layout_handle();
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![item_layout.rils_type().clone()],
@@ -597,7 +597,7 @@ fn vec_contains_compares_reference_elements_by_referent_value() {
     let (item, _) = reference(Value::from(rils_execution::value::native_i32(42)), false);
     let ty = Type::of_value(&item).unwrap();
     let item_layout = RecordLayoutResolver::new(&[]).resolve(&ty).unwrap();
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![ty],

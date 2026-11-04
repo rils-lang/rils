@@ -76,6 +76,7 @@ fn benchmark_case(
         name,
         case: case_name,
         integer_type,
+        storage: None,
         run: Box::new(move || {
             verify_result(
                 &module,

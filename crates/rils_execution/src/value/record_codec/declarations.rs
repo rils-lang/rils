@@ -36,6 +36,9 @@ impl NativeRecordCodec {
                 self.retain_layout_declarations(source, field.layout())?;
             }
         }
+        if let Some(item) = layout.array_item() {
+            self.retain_layout_declarations(source, &item)?;
+        }
         if let Some(item) = layout.option_item() {
             self.retain_layout_declarations(source, &item)?;
         }

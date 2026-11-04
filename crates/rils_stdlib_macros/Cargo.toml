@@ -19,5 +19,6 @@ rils_syntax.workspace = true
 syn = { version = "2.0", features = ["full", "fold"] }
 
 [dev-dependencies]
+rils_stdlib.workspace = true
 rils_native.workspace = true
 rils_value.workspace = true

@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::{cell::RefCell, rc::Rc};
 
 use rils_execution::{
@@ -141,7 +142,7 @@ fn native_vec_receiver_preserves_referenced_slots_and_rejects_reordering() {
 #[test]
 fn two_mutable_handles_to_one_native_element_use_short_borrows() {
     let item = DynamicLayout::copy_of::<i32>(Type::I32);
-    let vector = DynamicLayout::sequence(
+    let vector = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::I32],

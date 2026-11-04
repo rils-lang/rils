@@ -5,7 +5,11 @@
 
 ## Unreleased
 
-- 标准库序列存储支持延迟元素布局：`Vec<Node>`、Map 条目、struct/enum 互递归及泛型参数逐层增长的递归结构可在解释器、VM 和字节码重载后使用。布局域按需缓存节点，独立子布局句柄保留域的寿命，域内依赖不形成强引用环。**Rust API 迁移：** 原生布局工厂改为接收 `&LayoutContext`，内联依赖使用 `resolve`，序列依赖使用 `defer` 与 `DynamicLayout::sequence_deferred`；自定义 `NativeLayoutProvider` 改为返回拥有型 `NativeLayoutSnapshot`。`sequence_item()` 改为返回 `Result<Rc<DynamicLayout>, String>`，仅判断种类时使用 `is_sequence()`；Option/变体子布局查询也返回拥有型句柄。当前元素存储仍是 `Vec<DynamicValue>`，v8 编码、C ABI 和版本号不变。
+- 降低连续集合构造、插入/移除和消费迭代的临时分配，缩小新建空集合的固定开销；完整元素区仍检查部分 move 与嵌套容器。新增 `sequence-empty-headers` 基准，与已有短序列和批量元素场景共同测量内存及耗时。
+
+- 数组和标准库 sequence 集合改为按元素布局连续存储；`Vec<i32>` 的元素步长为 4 字节，消费式迭代接管原缓冲区。部分 move 状态与租约放在拥有者侧，保留多个词法可变引用及递归集合支持。**Rust API 迁移：** `#[rils_storage(sequence(...), Wrapper)]` 必须增加 `backend = rils_stdlib::storage::Contiguous`（或自定义后端）；直接布局构造改用 `DynamicLayout::sequence::<B>` / `sequence_deferred::<B>`。数组描述查询使用 `array_item` / `field_count` / `field_layout`，`record_fields` 不再展开数组。标准连续序列的修改便捷方法从 `rils_stdlib::storage::SequenceMutation` 导入；`OwnedElements::from_values` 输入需为精确长度迭代器。`None` 预留完整进程内布局，不读写非活动负载。Rils 语法、C ABI 与 v8 编码不变。
+
+- 标准库序列存储支持延迟元素布局：`Vec<Node>`、Map 条目、struct/enum 互递归及泛型参数逐层增长的递归结构可在解释器、VM 和字节码重载后使用。布局域按需缓存节点，独立子布局句柄保留域的寿命，域内依赖不形成强引用环。**Rust API 迁移：** 原生布局工厂改为接收 `&LayoutContext`，内联依赖使用 `resolve`，序列依赖使用 `defer` 与 `DynamicLayout::sequence_deferred`；自定义 `NativeLayoutProvider` 改为返回拥有型 `NativeLayoutSnapshot`。`sequence_item()` 改为返回 `Result<Rc<DynamicLayout>, String>`，仅判断种类时使用 `is_sequence()`；Option/变体子布局查询也返回拥有型句柄。v8 编码、C ABI 和版本号不变。
 - 外部字节码的全部 struct/enum 声明现在执行与源码相同的内联递归检查，未使用的非法类型、重复声明及被篡改的标准库字段/泛型参数/opaque 属性会在加载、导出或执行前拒绝。宿主直接通过 `RecordLayoutResolver` 请求非法泛型布局也会提前报错，避免参数持续嵌套时无限展开；合法有限嵌套和原生间接布局保持可用。v8 编码与版本号不变。
 - 修复泛型包装、enum 全部变体和跨文件别名中的无限内联递归漏检；参数持续变大的内联递归也在静态阶段拒绝，有限嵌套与未参与布局的泛型参数保持合法。标准库生成 `BuiltinDeclaration.layout`；手写原生元组句柄需声明 `#[rils_layout(independent)]` 或使用已有 storage/native 映射。该大小协议本身不提供子值遍历；序列延迟布局由存储声明另行生成。版本号与 v8 编码不变。
 

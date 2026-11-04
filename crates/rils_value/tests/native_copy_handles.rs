@@ -126,7 +126,10 @@ fn panic_during_copy_releases_completed_children_and_preserves_source() {
 fn leaf_traversal_skips_inactive_and_moved_children_and_stops_early() {
     let number = DynamicLayout::copy_of::<i32>(Type::I32);
     let optional = DynamicLayout::option(number.clone()).unwrap();
-    let sequence = DynamicLayout::sequence(Type::named("Numbers"), number.clone());
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::named("Numbers"),
+        number.clone(),
+    );
     let record = DynamicLayout::record(
         Type::named("Record"),
         vec![

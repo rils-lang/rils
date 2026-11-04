@@ -130,9 +130,9 @@ fn plan_views(
             Ok(Comparison::Result(false))
         };
     }
-    if let Some(fields) = left_layout.record_fields() {
+    if let Some(count) = left_layout.field_count() {
         return Ok(Comparison::Children(
-            (0..fields.len()).map(DynamicPathStep::Field).collect(),
+            (0..count).map(DynamicPathStep::Field).collect(),
         ));
     }
     Err(format!(

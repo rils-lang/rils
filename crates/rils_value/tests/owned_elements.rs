@@ -24,7 +24,10 @@ fn cursors_keep_payloads_in_place_until_yield_and_drop_only_remaining_items() {
                     .unwrap()
             } else {
                 DynamicValue::sequence(
-                    DynamicLayout::sequence(Type::named("Items"), item.clone()),
+                    DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                        Type::named("Items"),
+                        item.clone(),
+                    ),
                     values,
                 )
                 .unwrap()
@@ -87,7 +90,10 @@ fn cursors_keep_payloads_in_place_until_yield_and_drop_only_remaining_items() {
 fn rejected_drain_preserves_sequence_and_element_leases() {
     let item = DynamicLayout::copy_of::<i32>(Type::I32);
     let mut value = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Items"), item.clone()),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Items"),
+            item.clone(),
+        ),
         vec![DynamicValue::from_rust(item, 42).unwrap()],
     )
     .unwrap();
@@ -126,7 +132,7 @@ fn drain_rejects_partially_moved_items_before_transferring_storage() {
     )
     .unwrap();
     let mut sequence = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Items"), item),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(Type::named("Items"), item),
         vec![payload],
     )
     .unwrap();
@@ -152,4 +158,40 @@ fn zero_sized_elements_preserve_count_and_item_layout() {
     );
     assert_eq!(cursor.len(), 0);
     assert!(cursor.next().is_none());
+}
+
+#[test]
+fn complete_outer_headers_do_not_hide_partial_moves_in_nested_buffers() {
+    use rils_stdlib::storage::Contiguous;
+    let number = DynamicLayout::copy_of::<i32>(Type::I32);
+    let record = DynamicLayout::record(
+        Type::named("Record"),
+        vec![("value".into(), number.clone())],
+    )
+    .unwrap();
+    let payload = DynamicValue::record(
+        record.clone(),
+        vec![DynamicValue::from_rust(number.clone(), 42).unwrap()],
+    )
+    .unwrap();
+    let inner_layout = DynamicLayout::sequence::<Contiguous>(Type::named("Inner"), record);
+    let inner = DynamicValue::sequence(inner_layout.clone(), vec![payload]).unwrap();
+    let mut outer = DynamicValue::sequence(
+        DynamicLayout::sequence::<Contiguous>(Type::named("Outer"), inner_layout),
+        vec![inner],
+    )
+    .unwrap();
+    let path = [
+        DynamicPathStep::Index(0),
+        DynamicPathStep::Index(0),
+        DynamicPathStep::Field(0),
+    ];
+    let field = outer.take_path_field(&path).unwrap();
+    assert!(outer.drain_sequence().is_err());
+    assert_eq!(outer.sequence_len(), Ok(1));
+    outer.put_path_field(&path, field).unwrap();
+    let mut cursor = outer.drain_sequence().unwrap();
+    let mut inner = cursor.next().unwrap().unwrap();
+    let record = inner.drain_sequence().unwrap().next().unwrap().unwrap();
+    assert_eq!(record.with_field::<i32, _>(0, |value| *value), Ok(42));
 }

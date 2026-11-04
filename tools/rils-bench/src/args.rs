@@ -8,6 +8,16 @@ pub(crate) enum Scenario {
     CounterLoop,
     #[value(name = "vm-integer-loop")]
     IntegerLoop,
+    #[value(name = "sequence-build")]
+    SequenceBuild,
+    #[value(name = "sequence-index")]
+    SequenceIndex,
+    #[value(name = "sequence-mutate")]
+    SequenceMutate,
+    #[value(name = "sequence-into-iter")]
+    SequenceIntoIter,
+    #[value(name = "sequence-empty-headers")]
+    SequenceEmptyHeaders,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -49,7 +59,7 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = 20)]
     pub(crate) iterations: usize,
 
-    /// Loop iterations performed by the VM in each sample.
+    /// VM loop iterations or native sequence elements in each sample.
     #[arg(long, default_value_t = 100_000)]
     pub(crate) work: usize,
 

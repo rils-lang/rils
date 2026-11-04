@@ -364,7 +364,7 @@ fn composed_debug_keeps_custom_descriptors_through_child_visitors() {
     }
     fn vector(item: DynamicValue) -> DynamicValue {
         DynamicValue::sequence(
-            DynamicLayout::sequence(
+            DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
                 Type::Named {
                     name: "Vec".into(),
                     arguments: vec![item.descriptor().rils_type().clone()],

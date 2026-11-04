@@ -89,12 +89,11 @@ pub fn clone_value<C: NativeCallContext>(
                     Ok(ClonePlan::Variant(layout, index, item))
                 }
                 Type::Tuple(_) | Type::Array { .. } => {
-                    let fields = layout
-                        .record_fields()
-                        .ok_or("composition has no field layouts")?
-                        .iter()
-                        .map(|field| field.layout_handle())
-                        .collect();
+                    let fields = (0..layout
+                        .field_count()
+                        .ok_or("composition has no field layouts")?)
+                        .map(|index| layout.field_layout(index))
+                        .collect::<Result<Vec<_>, _>>()?;
                     Ok(ClonePlan::Record(layout, fields))
                 }
                 Type::Named { .. } if layout.record_fields().is_some() || layout.is_variant() => {

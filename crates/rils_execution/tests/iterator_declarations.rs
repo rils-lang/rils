@@ -115,7 +115,7 @@ fn sequence_iteration_matches_declared_trait_calls_without_a_type_list() {
 
 #[test]
 fn undeclared_native_sequences_remain_available_for_user_trait_dispatch() {
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::named("UserSequence"),
         DynamicLayout::copy_of::<i32>(Type::I32),
     );

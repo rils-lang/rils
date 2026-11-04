@@ -593,6 +593,8 @@ dependencies = [
  "clap",
  "rils_bytecode",
  "rils_runtime",
+ "rils_stdlib",
+ "rils_value",
 ]
 
 [[package]]
@@ -702,6 +704,7 @@ dependencies = [
 name = "rils_native"
 version = "0.4.0"
 dependencies = [
+ "rils_stdlib",
  "rils_syntax",
  "rils_value",
 ]
@@ -746,6 +749,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rils_native",
+ "rils_stdlib",
  "rils_syntax",
  "rils_value",
  "syn 2.0.117",

@@ -7,6 +7,7 @@ use super::{
 pub(super) fn tokens(
     method: &ImplItemFn,
     receiver: &Path,
+    backend: &Path,
     signature: &Signature,
     parameters: &[syn::Ident],
 ) -> proc_macro2::TokenStream {
@@ -43,7 +44,7 @@ pub(super) fn tokens(
             Input::Owned => {
                 conversions.push(quote!(let mut #argument = call.consume(#raw)?;));
                 arguments.push(
-                    quote!(#receiver::<#(#generics,)* _>::with_storage(#argument.access(&SCHEMA)?)),
+                    quote!(#receiver::<#(#generics,)* _>::with_storage(#argument.access::<#backend>(&SCHEMA)?)),
                 );
             }
         }
@@ -56,7 +57,7 @@ pub(super) fn tokens(
         quote!(Ok(#invoke))
     };
     let invoke = if mutable {
-        quote!(call.mutable(#output, |storage| { #invoke }))
+        quote!(call.mutable::<#backend, _>(#output, |storage| { #invoke }))
     } else {
         quote!(call.shared(#output, |storage| { #invoke }))
     };

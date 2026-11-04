@@ -157,7 +157,10 @@ fn descendant_projections_block_parent_writes_but_allow_sibling_and_same_place_w
 }
 
 fn nested_sequence(shape: usize) -> (DynamicValue, Rc<SequenceBorrowLedger>) {
-    let layout = DynamicLayout::sequence(Type::named("Items"), number(0).layout_handle());
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::named("Items"),
+        number(0).layout_handle(),
+    );
     let sequence = DynamicValue::sequence(layout, vec![number(1)]).unwrap();
     let ledger = sequence.sequence_borrows().unwrap();
     let value = match shape {
@@ -183,7 +186,10 @@ fn nested_sequence(shape: usize) -> (DynamicValue, Rc<SequenceBorrowLedger>) {
             DynamicValue::record(layout, vec![sequence]).unwrap()
         }
         4 => {
-            let layout = DynamicLayout::sequence(Type::named("Nested"), sequence.layout_handle());
+            let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                Type::named("Nested"),
+                sequence.layout_handle(),
+            );
             DynamicValue::sequence(layout, vec![sequence]).unwrap()
         }
         _ => unreachable!(),

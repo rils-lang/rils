@@ -8,7 +8,7 @@
 跨域兼容性先检查内联物理布局，再在延迟边比较有限的声明契约，避免无限展开增长的泛型。
 自定义 `LayoutSource::equivalent` 默认拒绝不同源之间的互换；实现者需要证明字段、泛型约束、
 Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_item()` 返回可失败的拥有型句柄；
-`sequence_item_type()` 和 `is_sequence()` 不触发解析。此机制不改变当前集合的逐元素存储表示。
+`sequence_item_type()` 和 `is_sequence()` 不触发解析。序列兼容性还比较声明所选后端的 Rust 类型身份；相同头大小不表示可以互换。
 
 `DynamicType::register_metadata` 为操作表附加按 Rust 类型查询的不可变声明上下文，多个值共享它；类型擦除仅用于元数据，数据负载仍存放在按布局管理的 bytes 中。`DynamicValueRef::is_partially_moved` 递归检查活跃分支和字段初始化标记，涵盖 Option、enum、record 与序列；重新填入字段后状态自动恢复。
 
@@ -28,7 +28,7 @@ Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_it
 
 `Range<T>`、全部标准库整数宽度、`f32`、`f64` 和 `string` 已在解释器与 VM 的实际值路径中使用 `Value::Native`。类型描述和数值、字符串方法注册由标准库声明生成；手工构造 `NativeType` 仅用于验证独立存储 API。
 
-`DynamicLayout` 另提供运行时组合的泛型布局。`Option<T>` 使用显式标记和按 `T` 对齐的负载，可嵌套、移动、复制 Copy 负载并正确析构非 Copy 负载；`None` 只需标记字节。用户结构体可由字段布局递归计算对齐与偏移，字段初始化标记与负载放在同一块存储中；按索引访问、移出、重新填入和析构支持嵌套结构及 `Option<T>`。字段名到索引的映射保存在布局描述中，操作注册的上下文可通过类型检查后的字段入口访问负载。`DynamicObject<V>` 按类型 Copy 性质选择内联句柄或共享存储；`DynamicType<V>` 为它提供任意操作的注册表和带布局检查的调用上下文。`NativeObject::into_rust` 和 `DynamicValue::into_rust` 可以消耗已验证类型的原生负载，避免隐式 Clone 或重复析构。执行层已有从标准库声明过程宏生成的整数、浮点数、`string` 与 `Option<T>` 布局工厂，也能从已有的 `StructType` 声明为具体泛型实例解析嵌套布局。独立用户 struct/enum 已使用原生布局，旧 `Value::Struct` / `Value::Enum` 已删除；原生用户记录支持沿布局路径进行嵌套引用与写回，所有标准库整数、`f32`、`f64` 和 `string` 的 `Option<T>` 已接入实际 `Value::Dynamic` 路径。
+`DynamicLayout` 另提供运行时组合的泛型布局。`Option<T>` 使用显式标记和按 `T` 对齐的负载，可嵌套、移动、复制 Copy 负载并正确析构非 Copy 负载；`None` 预留完整布局但仅初始化标记，不读取或析构非活动负载。用户结构体可由字段布局递归计算对齐与偏移，字段初始化状态放在拥有者侧，与负载分离；按索引访问、移出、重新填入和析构支持嵌套结构及 `Option<T>`。字段名到索引的映射保存在布局描述中，操作注册的上下文可通过类型检查后的字段入口访问负载。`DynamicObject<V>` 按类型 Copy 性质选择内联句柄或共享存储；`DynamicType<V>` 为它提供任意操作的注册表和带布局检查的调用上下文。`NativeObject::into_rust` 和 `DynamicValue::into_rust` 可以消耗已验证类型的原生负载，避免隐式 Clone 或重复析构。执行层已有从标准库声明过程宏生成的整数、浮点数、`string` 与 `Option<T>` 布局工厂，也能从已有的 `StructType` 声明为具体泛型实例解析嵌套布局。独立用户 struct/enum 已使用原生布局，旧 `Value::Struct` / `Value::Enum` 已删除；原生用户记录支持沿布局路径进行嵌套引用与写回，所有标准库整数、`f32`、`f64` 和 `string` 的 `Option<T>` 已接入实际 `Value::Dynamic` 路径。
 
 `DynamicValue::view_path` 以经过校验的路径借用布局与 Rust 叶子，不暴露裸指针。`reference_path` 返回词法租约，并为路径经过的序列元素保留结构稳定性；多个可变租约可指向同一位置。`replace_path_reference` 直接替换字段或序列元素并返回旧负载，若父字段仍有后代引用则拒绝；字段 move 也拒绝与活动租约重叠。路径账本在首次引用时才分配，Copy 产生新账本，租约不保留任何 Rust 借用。
 
@@ -37,3 +37,35 @@ Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_it
 执行层的 `runtime_layouts` 为引用和调用目标登记叶子布局及消费式转换，bytes 中保存租约或调用目标句柄；`HostLayoutProvider` 从传入的宿主声明登记其布局与 Copy 策略，不把未知名称当作宿主类型。宿主声明现由执行层的 `NativeOwnedContext` 自动传入组合存储与原生构造，弱声明表按完整路径收集宿主类型，VM 与 C API 从共享 Host Contract 建立上下文。Host enum 的变体由同一声明投影生成，包含 raw flags 分支；组合字段保留不透明对象身份，借用读取不改变 Copy 策略。独立用户实例的构造、字段和模式投影复用同一原生布局。
 
 用户 struct/enum 的 Copy 必须显式实现或 derive，且满足 Clone；字段全部为 Copy 不会自动赋予 Copy。enum 按整个具体类型验证，所有变体的字段均须为 Copy，空变体被选中时也不放宽这一规则。
+
+## 连续元素与后端契约
+
+`DynamicLayout::array(item, length)` 使用一个共享元素描述和受检步长，不为每个索引生成
+`DynamicField`。数组用 `array_item()`、`field_count()` / `field_layout(index)` 查询；
+`record_fields()` 仅用于 record/tuple。普通 record/tuple 负载只有字段和对齐填充。
+初始化状态由拥有者保存：完整值、连续活区间和按需建立的部分 move 异常；未借用的完整元素
+不各自持有布局、状态对象或租约计数。Option/enum 判别标记仍属于物理负载。
+
+`ValueBuffer` 提供按布局分配、容量调整、槽位写入/取出/析构、区间搬移与交换。
+它不选择增长策略，搬移时同时转移部分 move 状态，拒绝越界、覆盖活值和使活动引用失效。
+`check_complete_prefix` 在消费前检查有效元素区：完整状态且不含嵌套序列时直接完成验证，
+存在空洞、部分 move 或嵌套序列时仍检查实际子值。普通 Rust 叶子布局比较直接核对
+类型身份与 Copy 策略；单字段移动使用栈上的路径，避免为每次操作建立临时集合。
+底层缓冲区只有一个拥有者，投影视图直接访问其槽位，不要求每个槽位是 `DynamicValue`。
+析构在调用 Rust destructor 前撤销对应状态；单个析构展开时继续释放其他活槽位。
+
+`unsafe trait SequenceBackend` 由注册库实现，提供头构造、长度、共享/可变元素视图、租约
+和拥有型 drain。实现者必须保证读写投影解析同一布局与状态，借用期间地址稳定，共享访问
+不改变负载，并在使元素路径失效的操作前检查租约。`DynamicLayout::sequence::<B>` /
+`sequence_deferred::<B>` 注册该后端的真实 Rust 头布局、构造、析构和访问函数。
+`rils_value` 不依赖具体标准库后端；增长、插入、移除等算法由标准库实现。
+
+`OwnedElements` 接管原数组/缓冲区，仅在 `next` 时形成一个边界拥有值，析构只处理剩余
+元素。`from_values` 的输入迭代器须实现 `ExactSizeIterator`，长度仍经过检查；
+`sequence_from_elements` 支持可失败的流式构造。布局来自缓存域，调用方应比较
+`compatible_with`，不能假定转换前后的 `Rc` 地址相等。
+
+Rust 调用迁移：序列布局构造需显式填写后端类型；标准连续后端为
+`rils_stdlib::storage::Contiguous`。原有 push/insert/remove/truncate 等便捷方法改由
+标准库的 `SequenceMutation` 扩展 trait 提供；声明生成的调用使用所选后端的
+`SequenceStorage` 能力。Rils 类型、显式 move 和词法引用语义保持不变。

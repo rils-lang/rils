@@ -24,7 +24,7 @@ fn assert_native_sum(value: &Value) {
                         let layout = view.layout().unwrap();
                         match layout.rils_type() {
                             rils::Type::Tuple(_) | rils::Type::Array { .. } => {
-                                for index in 0..layout.record_fields().unwrap().len() {
+                                for index in 0..layout.field_count().unwrap() {
                                     pending.push(view.field(index).unwrap());
                                 }
                             }
@@ -200,7 +200,7 @@ fn native_leaf_types(value: &Value) -> Vec<String> {
                         layout.rils_type(),
                         rils::Type::Tuple(_) | rils::Type::Array { .. }
                     ) {
-                        for index in (0..layout.record_fields().unwrap().len()).rev() {
+                        for index in (0..layout.field_count().unwrap()).rev() {
                             pending.push(view.field(index).unwrap());
                         }
                     } else {

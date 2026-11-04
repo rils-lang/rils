@@ -10,7 +10,7 @@ mod native {
     #[repr(transparent)]
     pub struct Vec<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::vector::Vec)] S = std::vec::Vec<T>,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::vector::Vec, backend = rils_stdlib::storage::Contiguous)] S = std::vec::Vec<T>,
     >(S, std::marker::PhantomData<T>);
 
     impl<T, S> Vec<T, S> {

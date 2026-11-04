@@ -22,7 +22,7 @@ fn map(tree: bool, value: Value) -> Value {
         .descriptor()
         .metadata::<rils_execution::value::record_codec::NativeRecordCodec>()
         .unwrap();
-    let layout = rils_value::DynamicLayout::sequence(
+    let layout = rils_value::DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: if tree { "BTreeMap" } else { "HashMap" }.into(),
             arguments: vec![Type::I32, ty],
@@ -353,7 +353,7 @@ fn first_map_insert_retains_registration_in_the_original_owner_context() {
                 ],
             )
             .unwrap();
-            let layout = DynamicLayout::sequence(
+            let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
                 Type::Named {
                     name: owner.into(),
                     arguments: vec![Type::I32, Type::named("LateRegistration")],

@@ -8,7 +8,7 @@ mod native {
     pub struct HashMap<
         K,
         V,
-        #[rils_storage(sequence((K, V)), rils_stdlib::stdlib::collections::HashMap)] S = std::collections::HashMap<K, V>,
+        #[rils_storage(sequence((K, V)), rils_stdlib::stdlib::collections::HashMap, backend = rils_stdlib::storage::Contiguous)] S = std::collections::HashMap<K, V>,
     >(S, std::marker::PhantomData<(K, V)>);
 
     impl<K, V, S> HashMap<K, V, S> {

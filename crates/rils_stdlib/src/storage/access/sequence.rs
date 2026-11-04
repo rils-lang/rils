@@ -1,7 +1,8 @@
 //! Existing sequence capabilities share the same checked call access as collections.
 use super::{MutableAccess, SharedAccess};
 use crate::storage::{
-    SequenceClone, SequenceDeque, SequenceExtend, SequenceTransfer, SequenceTruncate,
+    SequenceClone, SequenceDeque, SequenceExtend, SequenceStorage, SequenceTransfer,
+    SequenceTruncate,
 };
 use rils_value::DynamicValue;
 
@@ -26,54 +27,79 @@ impl SharedAccess<'_> {
     }
 }
 
-impl SequenceTruncate for MutableAccess<'_> {
+impl<B: SequenceStorage> SequenceTruncate for MutableAccess<'_, B> {
     type TruncateOutput = Result<(), String>;
     fn truncate(&mut self, length: usize) -> Self::TruncateOutput {
-        self.view.truncate(length)
+        self.with_backend(|storage| storage.truncate(length))
     }
 }
 
-impl SequenceTransfer<DynamicValue> for MutableAccess<'_> {
+impl<B: SequenceStorage> SequenceTransfer<DynamicValue> for MutableAccess<'_, B> {
     type WriteOutput = Result<(), String>;
     type TakeOutput = Result<DynamicValue, String>;
     type PopOutput = Result<Option<DynamicValue>, String>;
     fn push(&mut self, value: DynamicValue) -> Self::WriteOutput {
-        SequenceTransfer::push(&mut self.view, value)
+        self.with_backend(|storage| storage.insert(storage.len(), value))
     }
     fn insert(&mut self, index: usize, value: DynamicValue) -> Self::WriteOutput {
-        SequenceTransfer::insert(&mut self.view, index, value)
+        self.with_backend(|storage| storage.insert(index, value))
     }
     fn pop(&mut self) -> Self::PopOutput {
-        SequenceTransfer::pop(&mut self.view)
+        self.with_backend(|storage| {
+            if storage.is_empty() {
+                Ok(None)
+            } else {
+                storage.remove(storage.len() - 1).map(Some)
+            }
+        })
     }
     fn remove(&mut self, index: usize) -> Self::TakeOutput {
-        SequenceTransfer::remove(&mut self.view, index)
+        self.with_backend(|storage| storage.remove(index))
     }
     fn swap_remove(&mut self, index: usize) -> Self::TakeOutput {
-        SequenceTransfer::swap_remove(&mut self.view, index)
+        self.with_backend(|storage| storage.swap_remove(index))
     }
 }
 
-impl SequenceDeque<DynamicValue> for MutableAccess<'_> {
+impl<B: SequenceStorage> SequenceDeque<DynamicValue> for MutableAccess<'_, B> {
     type WriteOutput = Result<(), String>;
     type PopOutput = Result<Option<DynamicValue>, String>;
     fn push_front(&mut self, value: DynamicValue) -> Self::WriteOutput {
-        self.view.push_front(value)
+        SequenceTransfer::insert(self, 0, value)
     }
     fn push_back(&mut self, value: DynamicValue) -> Self::WriteOutput {
-        self.view.push_back(value)
+        SequenceTransfer::push(self, value)
     }
     fn pop_front(&mut self) -> Self::PopOutput {
-        self.view.pop_front()
+        self.with_backend(|storage| {
+            if storage.is_empty() {
+                Ok(None)
+            } else {
+                storage.remove(0).map(Some)
+            }
+        })
     }
     fn pop_back(&mut self) -> Self::PopOutput {
-        self.view.pop_back()
+        SequenceTransfer::pop(self)
     }
 }
 
-impl SequenceExtend for MutableAccess<'_> {
+impl<B: SequenceStorage> SequenceExtend for MutableAccess<'_, B> {
     type ExtendOutput = Result<(), String>;
-    fn extend(&mut self, source: Self) -> Self::ExtendOutput {
-        self.view.extend(source.view)
+    fn extend(&mut self, mut source: Self) -> Self::ExtendOutput {
+        if !self
+            .view
+            .view()
+            .layout()?
+            .compatible_with(source.view.view().layout()?.as_ref())
+        {
+            return Err("sequence element types do not match".into());
+        }
+        self.view.sequence_borrows()?.check_structural_mutation()?;
+        let items = source.view.drain_sequence()?;
+        for item in items {
+            SequenceTransfer::push(self, item?)?;
+        }
+        Ok(())
     }
 }

@@ -2,14 +2,10 @@
 
 use std::{
     cell::{Cell, RefCell},
-    ptr,
     rc::Rc,
 };
 
-use super::{
-    DropKind, DynamicPathStep, DynamicValue, DynamicValueRef, SequenceItemLease,
-    sequence::SequenceStorage,
-};
+use super::{DropKind, DynamicPathStep, DynamicValue, DynamicValueRef, SequenceItemLease};
 
 #[derive(Default)]
 pub(super) struct PathBorrowLedger {
@@ -138,29 +134,27 @@ impl DynamicValue {
         }) {
             return Err("cannot replace a native field while it is referenced".into());
         }
-        // A sequence owns complete DynamicValues, which may have their own
-        // path ledgers. Interpret the remaining path relative to that owner.
+        // A backend projects slots of its allocation owner. Interpret the
+        // remaining path relative to that owner's shared path ledger.
         if let Some((position, DynamicPathStep::Index(index))) = path
             .iter()
             .enumerate()
             .find(|(_, step)| matches!(step, DynamicPathStep::Index(_)))
         {
             let (pointer, layout) = self.project(&path[..position])?;
-            if !matches!(layout.drop_kind, DropKind::Sequence { .. }) {
+            let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
                 return Err("native indexed reference requires a sequence".into());
-            }
-            // SAFETY: project checked the sequence layout and retained its
-            // shared owner for this entire check.
-            let storage = unsafe { &*pointer.cast::<SequenceStorage>() };
-            return storage
-                .items
-                .get(*index)
-                .ok_or_else(|| "native index is out of bounds".to_owned())?
-                .check_path_write(&path[position + 1..], through_reference);
+            };
+            let storage = unsafe { backend.shared(pointer) };
+            let view = storage.item(*index)?;
+            let mut child_path = view.path;
+            child_path.extend_from_slice(&path[position + 1..]);
+            return view.root.check_path_write(&child_path, through_reference);
         }
         // A moved field can be initialized again. Its parent and layout will
         // be validated by the assignment; only live subtrees carry leases.
-        if let Ok(view) = self.view_path(path)
+        if self.descriptor.has_sequence_children()
+            && let Ok(view) = self.view_path(path)
             && view.has_storage_references()?
         {
             return Err("cannot replace native storage while a child is referenced".into());
@@ -170,19 +164,21 @@ impl DynamicValue {
 }
 
 impl DynamicValueRef<'_> {
-    fn has_storage_references(&self) -> Result<bool, String> {
-        let (pointer, layout) = self.root.project(&self.path)?;
+    pub(super) fn has_storage_references(&self) -> Result<bool, String> {
+        let (pointer, layout, state) = self.root.project_slot(&self.path)?;
+        if !layout.has_sequence_children() {
+            return Ok(false);
+        }
         match &layout.drop_kind {
             DropKind::Rust { .. } => Ok(false),
             DropKind::Option { .. } => {
                 Ok(self.option_is_some()? && self.option_item()?.has_storage_references()?)
             }
             DropKind::Variant(_) => self.variant_payload()?.has_storage_references(),
-            DropKind::Record(record) => {
-                for index in 0..record.fields.len() {
-                    // SAFETY: the projected record has one live tag per field.
-                    // Moved fields own no bytes and must not be traversed.
-                    if unsafe { ptr::read(pointer.add(index)) } == 1
+            DropKind::Record(_) | DropKind::Array { .. } => {
+                for index in 0..state.field_limit(layout.field_count().expect("inline aggregate")) {
+                    // Moved fields own no payload and must not be traversed.
+                    if state.child(super::DynamicPathStep::Field(index)).is_live()
                         && self.field(index)?.has_storage_references()?
                     {
                         return Ok(true);
@@ -190,15 +186,14 @@ impl DynamicValueRef<'_> {
                 }
                 Ok(false)
             }
-            DropKind::Sequence { .. } => {
-                // SAFETY: project checked the exact sequence layout. Each
-                // element remains owned by this shared view throughout traversal.
-                let storage = unsafe { &*pointer.cast::<SequenceStorage>() };
-                if storage.borrows.has_active() {
+            DropKind::Sequence { backend, .. } => {
+                let storage = unsafe { backend.shared(pointer) };
+                if storage.borrows().has_active() {
                     return Ok(true);
                 }
-                for item in &storage.items {
-                    if item.has_active_references()? {
+                for index in 0..storage.len() {
+                    let view = storage.item(index)?;
+                    if view.root.has_path_references() || view.has_storage_references()? {
                         return Ok(true);
                     }
                 }

@@ -1,5 +1,6 @@
 //! Double-ended element movement for owned sequence backends.
 use crate::stdlib::{collections::VecDequeIntoIter, option::Option as RilsOption};
+use crate::storage::SequenceMutation;
 use rils_value::{DynamicValue, DynamicValueMut};
 use std::collections::VecDeque;
 

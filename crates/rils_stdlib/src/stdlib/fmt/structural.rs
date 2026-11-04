@@ -13,7 +13,7 @@ pub(super) fn matches(layout: &DynamicLayout) -> bool {
     match layout.rils_type() {
         Type::Unit => true,
         Type::Named { .. } => layout.is_variant() || layout.record_fields().is_some(),
-        Type::Tuple(_) | Type::Array { .. } => layout.record_fields().is_some(),
+        Type::Tuple(_) | Type::Array { .. } => layout.field_count().is_some(),
         _ => false,
     }
 }
@@ -77,7 +77,7 @@ fn render_fields(
     tuple_trailing_comma: bool,
 ) -> fmt::Result {
     let layout = view.layout().map_err(|_| fmt::Error)?;
-    let fields = layout.record_fields().ok_or(fmt::Error)?;
+    let count = layout.field_count().ok_or(fmt::Error)?;
     let (prefix, open, close, named) = match layout.rils_type() {
         Type::Named { name, .. } => (name.as_str(), " { ", " }", true),
         Type::Tuple(_) => ("", "(", ")", false),
@@ -86,19 +86,23 @@ fn render_fields(
     };
     formatter.write_str(prefix)?;
     formatter.write_str(open)?;
-    for (index, field) in fields.iter().enumerate() {
+    for index in 0..count {
         if index > 0 {
             formatter.write_str(", ")?;
         }
         if named {
-            write!(formatter, "{}: ", field.name())?;
+            write!(
+                formatter,
+                "{}: ",
+                layout.record_fields().ok_or(fmt::Error)?[index].name()
+            )?;
         }
         match view.field(index) {
             Ok(value) => child(value, formatter, spec)?,
             Err(_) => formatter.write_str("<moved>")?,
         }
     }
-    if tuple_trailing_comma && matches!(layout.rils_type(), Type::Tuple(_)) && fields.len() == 1 {
+    if tuple_trailing_comma && matches!(layout.rils_type(), Type::Tuple(_)) && count == 1 {
         formatter.write_str(",")?;
     }
     formatter.write_str(close)

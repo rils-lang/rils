@@ -37,19 +37,19 @@ impl<T, const N: usize> ArrayInput for [T; N] {
 }
 
 /// A newly constructed sequence before attaching its nominal layout and codec.
-pub struct OwnedSequence(Vec<DynamicValue>);
+pub struct OwnedSequence(Box<dyn Iterator<Item = Result<DynamicValue, String>>>);
 impl OwnedSequence {
     pub fn from_elements(elements: Vec<DynamicValue>) -> Self {
-        Self(elements)
+        Self(Box::new(elements.into_iter().map(Ok)))
     }
 
-    pub fn into_elements(self) -> Vec<DynamicValue> {
+    pub fn into_elements(self) -> Box<dyn Iterator<Item = Result<DynamicValue, String>>> {
         self.0
     }
 }
 impl SequenceNew for OwnedSequence {
     fn new() -> Self {
-        Self(Vec::new())
+        Self(Box::new(std::iter::empty()))
     }
 }
 impl SequenceFromArray<DynamicValue> for OwnedSequence {
@@ -60,7 +60,6 @@ impl ArrayInput for OwnedElements {
     type Storage = OwnedSequence;
     type Output<R> = Result<R, String>;
     fn build<R>(self, wrap: impl FnOnce(Self::Storage) -> R) -> Result<R, String> {
-        self.collect::<Result<Vec<_>, _>>()
-            .map(|items| wrap(OwnedSequence(items)))
+        Ok(wrap(OwnedSequence(Box::new(self))))
     }
 }

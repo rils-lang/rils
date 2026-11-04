@@ -22,6 +22,7 @@ pub(super) fn tokens(definition: &Definition) -> Option<proc_macro2::TokenStream
 }
 
 fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2::TokenStream> {
+    let native_backend = storage::native_backend(&definition.item)?;
     let parameters = storage::language_parameters(&definition.item)?;
     let element = storage::element_type(&definition.item)?;
     let schema = schema::tokens(&element, &parameters)?;
@@ -104,7 +105,7 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
         } else {
             let signature = signature::Signature::parse(method, &parameters)?;
             (
-                call::tokens(method, receiver, &signature, &parameters),
+                call::tokens(method, receiver, &native_backend, &signature, &parameters),
                 signature.owns_arguments(),
             )
         };

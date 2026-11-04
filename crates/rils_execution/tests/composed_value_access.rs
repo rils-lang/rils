@@ -46,7 +46,10 @@ fn inspecting_non_clone_children_preserves_identity_and_ownership() {
             )
             .unwrap(),
             _ => DynamicValue::sequence(
-                DynamicLayout::sequence(Type::named("Sequence"), leaf),
+                DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                    Type::named("Sequence"),
+                    leaf,
+                ),
                 vec![item],
             )
             .unwrap(),
@@ -138,7 +141,7 @@ fn empty_layouts_expose_tags_and_bounds_without_reading_payloads() {
         })
         .unwrap();
     let payload = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Sequence"), leaf),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(Type::named("Sequence"), leaf),
         vec![],
     )
     .unwrap();

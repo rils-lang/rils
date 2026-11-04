@@ -4,6 +4,7 @@ use crate::{
     value::{ReferenceValue, native_instance, record_codec::NativeRecordCodec},
 };
 use rils_stdlib::storage::EntryShape;
+use rils_stdlib::storage::SequenceMutation;
 use rils_value::DynamicValue;
 use std::cell::RefCell;
 

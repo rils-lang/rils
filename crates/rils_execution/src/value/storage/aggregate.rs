@@ -97,8 +97,8 @@ impl TypedStorageContext<'_> {
             NativeRecordCodec::with_definitions(self.structs, self.enums).with_owned_conversion();
         let fields = fields
             .into_iter()
-            .zip(layout.record_fields().ok_or("aggregate has no fields")?)
-            .map(|(value, field)| codec.into_native(value, field.layout_handle()))
+            .enumerate()
+            .map(|(index, value)| codec.into_native(value, layout.field_layout(index)?))
             .collect::<Result<Vec<_>, _>>()?;
         let payload = DynamicValue::record(layout, fields)?;
         super::super::native_instance::from_native(payload, Rc::new(codec))

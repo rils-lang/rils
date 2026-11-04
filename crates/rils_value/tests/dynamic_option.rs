@@ -87,16 +87,16 @@ fn optional_layout_accepts_equivalent_children_and_rejects_other_types() {
 }
 
 #[test]
-fn none_for_a_noncopy_child_uses_only_an_inline_tag() {
+fn none_reserves_its_complete_declared_layout() {
     let string = DynamicLayout::of::<String>(Type::String);
     let optional = DynamicLayout::option(string).unwrap();
     let none = DynamicValue::none(optional).unwrap();
-    assert!(none.is_inline());
+    assert!(!none.is_inline());
     assert_eq!(none.is_some(), Ok(false));
 }
 
 #[test]
-fn nested_none_uses_the_childs_compact_representation() {
+fn nested_none_preserves_its_inactive_child() {
     let string = DynamicLayout::of::<String>(Type::String);
     let inner_layout = DynamicLayout::option(string).unwrap();
     let outer_layout = DynamicLayout::option(inner_layout.clone()).unwrap();

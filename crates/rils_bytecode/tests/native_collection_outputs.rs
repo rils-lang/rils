@@ -38,7 +38,7 @@ fn cloned_map_iterator_releases_partial_output_and_iteration_lease_on_failure() 
         vec![("0".into(), key.clone()), ("1".into(), item.clone())],
     )
     .unwrap();
-    let map = rils_value::DynamicLayout::sequence(
+    let map = rils_value::DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "HashMap".into(),
             arguments: vec![Type::I32, Type::named("Probe")],

@@ -80,8 +80,13 @@ Option/Result 的回调方法已直接在带 `FnOnce` 约束、返回普通 Rust
 即使 K 与 V 实例化为同一类型，也保留各自参数身份。
 键的 Hash/Ordered 策略、集合算法和名义 Eq + Hash 规则由标准库定义；执行层提供通用声明查询、
 克隆、布局转换和受控存储访问。集合运算的两侧各自保留来源声明，结果合并所需元数据。
-词法引用和结构修改保护由通用存储适配器维持。当前序列仍逐元素保存 `DynamicValue`，
-连续元素区等物理布局优化见根目录 [TODO](../../TODO.md)。
+词法引用和结构修改保护由通用存储适配器维持。七类集合的 sequence 声明显式选择
+`backend = rils_stdlib::storage::Contiguous`，共享按元素布局分配的连续缓冲区。
+`Contiguous` 在标准库内实现容量增长、插入、移除、截断、交换与 drain；值层只提供
+通用 `ValueBuffer` 槽位操作。`OwnedSequence` 流式传递拥有值，`OwnedElements` 接管原
+缓冲区，不预先拆成逐元素包装。连续后端的固定头只保留布局、缓冲区指针、长度和租约；
+首次写入时才创建缓冲区管理对象，后续插入复用其元素描述。迭代计数在首次借用迭代时建立。
+Hash/Ordered 查询算法和 Deque 的连续表示保持现状。
 完整协议及 Rust 调用迁移说明见 [声明宏文档](../rils_stdlib_macros/README.md)。
 
 Option/Result 的普通消费式方法从 receiver、参数和返回签名生成拥有型桥接，运行时只负责
@@ -154,7 +159,7 @@ mod native {
     #[rils_struct]
     pub struct BinaryHeap<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BinaryHeap)]
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::BinaryHeap, backend = rils_stdlib::storage::Contiguous)]
         S = std::collections::BinaryHeap<T>,
     >(S, std::marker::PhantomData<T>);
 

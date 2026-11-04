@@ -45,8 +45,14 @@ fn queries_use_native_views_for_both_arrays_and_sequences() {
             let value = if array {
                 DynamicValue::record(DynamicLayout::array(item, length).unwrap(), items).unwrap()
             } else {
-                DynamicValue::sequence(DynamicLayout::sequence(Type::named("Items"), item), items)
-                    .unwrap()
+                DynamicValue::sequence(
+                    DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                        Type::named("Items"),
+                        item,
+                    ),
+                    items,
+                )
+                .unwrap()
             };
             let view = value.view();
             let receiver = RilsVec::<(), _>::with_storage(view.indexed().unwrap());

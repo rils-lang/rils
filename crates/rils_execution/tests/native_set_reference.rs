@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::rc::Rc;
 
 use rils_execution::{Type, Value, value::ReferenceValue};
@@ -10,7 +11,8 @@ fn borrowed_native_set_item_keeps_sequence_stable() {
         name: "HashSet".into(),
         arguments: vec![Type::I32],
     };
-    let layout = DynamicLayout::sequence(set_type, item.clone());
+    let layout =
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(set_type, item.clone());
     let payload = DynamicValue::sequence(
         layout.clone(),
         vec![DynamicValue::from_rust(item.clone(), 7_i32).unwrap()],

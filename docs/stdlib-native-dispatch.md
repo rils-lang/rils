@@ -16,7 +16,7 @@
 
 Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declaration::BuiltinType` 直接持有共享 `Type`。例如 `Declaration::BuiltinType(BuiltinType::Integer(kind))` 改为 `Declaration::BuiltinType(Type::Integer(kind))`，浮点和字符串对应 `Type::Float(kind)` 与 `Type::String`；构造和模式匹配均按此迁移。类型声明仍与运行时值分离，此调整不改变 C ABI 或字节码格式。
 
-这完成了旧表示的迁移，不代表标准库外部已没有专用实现，也不代表序列已采用紧凑的连续元素布局。当前序列的 `SequenceStorage.items` 仍是 `Vec<DynamicValue>`；后续布局重构沿用已有访问协议。
+数组和标准库序列也已采用按元素布局分配的连续负载。标准库声明选择 `Contiguous` 后端，值层提供通用 `ValueBuffer`；元素不各自持有 `DynamicValue`，初始化状态与租约放在拥有者侧。剩余标准库收拢与性能优化仍以 TODO 为准。
 
 ## 声明与注册的唯一来源
 
@@ -86,7 +86,7 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 | 声明机制 | 当前使用者 | 方法体与执行边界 |
 | --- | --- | --- |
 | 普通组合布局 | Option/Result、tuple、数组、用户 struct/enum | 布局记录字段、分支和具体子类型；构造、投影及消费转换按布局进行。 |
-| `rils_storage(sequence(...), Wrapper)` | Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet、BTreeSet | 隐藏 Rust 存储参数；方法体通过 stdlib 存储能力操作受控视图或拥有型游标。 |
+| `rils_storage(sequence(...), Wrapper, backend = Backend)` | Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet、BTreeSet | 隐藏 Rust 存储参数，显式选择原生后端；宏注册头布局、构造、析构、投影与租约。方法体通过 stdlib 存储能力操作受控视图或拥有型游标。 |
 | `rils_native(opaque, RustTypePath)` | Box、Rc、Weak | 以 `DynamicValue` 实例化语言参数，调用原 Rust 包装方法；外层布局不提前解析间接子值。 |
 | `rils_native(instantiated, RustTypePath)` + `rils_instances(...)` | Range | 声明有限的具体 Rust 泛型实例，自动生成布局、构造和借用方法调用；类型检查使用同一实例列表。 |
 | `rils_storage(slot(T), Wrapper)` | Cell、RefCell | 使用 `DynamicSlot` 保存单个拥有型值，借用通过通用 `DynamicProjection` 返回。 |
@@ -122,7 +122,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 以下为与本主题直接相关的开放项，详细范围和排期仍以 [TODO](../TODO.md) 为准：
 
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
-- **原生物理布局重构。** 序列改为按具体元素大小和对齐连续存储；拆分布局、初始化状态和借用凭据，消除逐元素常驻包装。需同时验证投影、消费式迭代、失败析构及性能，不能仅以功能通过宣称已完成紧凑存储。
+- **连续存储性能。** 使用 `python tools/benchmark.py sequence-*` 分别测量常驻内存、临时分配和操作耗时；继续优化投影与边界转换。Map/Set 查询结构和 Deque 环形缓冲区仍需单独讨论。
 - **泛型与回调约束。** 继续扩展声明约束的复合类型谓词与 Fn 系列捕获能力检查；结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围，已支持回调调用不等于所有泛型约束在两种后端都已一致检查。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。
 - **执行边界与调用优化。** 继续检查 `ReferenceValue::read`、局部槽位、VM 寄存器和宿主边界中不必要的拥有型转换；补齐 TODO 中已记录的集合/引用编译边界，并将已验证的原生导入链接到进程内调用槽位。

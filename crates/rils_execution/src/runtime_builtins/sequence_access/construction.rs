@@ -22,7 +22,7 @@ pub(crate) fn construct_empty(
     ))?;
     let layout = context.layout(ty)?;
     schema.validate(&layout)?;
-    let payload = DynamicValue::sequence(layout, call().into_elements())?;
+    let payload = DynamicValue::sequence_from_elements(layout, call().into_elements())?;
     crate::value::native_instance::from_native(
         payload,
         Rc::new(NativeRecordCodec::with_definitions(
@@ -61,6 +61,6 @@ pub(crate) fn construct_array(
     }
     let (items, codec) = crate::value::native_array::into_cursor(object, context)?;
     let layout = codec.resolve_layout(&ty, &context.hosts)?;
-    let payload = DynamicValue::sequence(layout, call(items)?.into_elements())?;
+    let payload = DynamicValue::sequence_from_elements(layout, call(items)?.into_elements())?;
     crate::value::native_instance::from_native(payload, Rc::new(codec))
 }

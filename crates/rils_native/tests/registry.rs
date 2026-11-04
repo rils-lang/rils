@@ -15,10 +15,9 @@ fn vec_layout(
     let Type::Named { arguments, .. } = ty else {
         return None;
     };
-    Some(Ok(DynamicLayout::sequence_deferred(
-        ty.clone(),
-        resolve.defer(&arguments[0]),
-    )))
+    Some(Ok(DynamicLayout::sequence_deferred::<
+        rils_stdlib::storage::Contiguous,
+    >(ty.clone(), resolve.defer(&arguments[0]))))
 }
 
 fn matches_string(ty: &Type) -> bool {

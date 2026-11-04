@@ -25,7 +25,10 @@ fn partial_move_checks_only_active_fields_and_restoration_clears_the_state() {
         vec![optional.clone(), DynamicLayout::copy_of::<()>(Type::Unit)],
     )
     .unwrap();
-    let sequence = DynamicLayout::sequence(Type::named("Sequence"), sum.clone());
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::named("Sequence"),
+        sum.clone(),
+    );
     let mut value = DynamicValue::sequence(
         sequence,
         vec![

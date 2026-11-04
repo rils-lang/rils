@@ -8,7 +8,7 @@ mod native {
     pub struct BTreeMap<
         K,
         V,
-        #[rils_storage(sequence((K, V)), rils_stdlib::stdlib::collections::BTreeMap)] S = std::collections::BTreeMap<K, V>,
+        #[rils_storage(sequence((K, V)), rils_stdlib::stdlib::collections::BTreeMap, backend = rils_stdlib::storage::Contiguous)] S = std::collections::BTreeMap<K, V>,
     >(S, std::marker::PhantomData<(K, V)>);
 
     impl<K, V, S> BTreeMap<K, V, S> {

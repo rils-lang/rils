@@ -24,7 +24,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "scenario",
-        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop"],
+        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers"],
     )
     parser.add_argument("--warmups", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=20)
@@ -61,6 +61,7 @@ def main() -> int:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     result["metadata"] = {
         "commit": command_output(["git", "rev-parse", "HEAD"]),
+        "dirty": bool(command_output(["git", "status", "--porcelain"])),
         "rustc": command_output(["rustc", "--version"]),
         "platform": platform.platform(),
         "python": platform.python_version(),

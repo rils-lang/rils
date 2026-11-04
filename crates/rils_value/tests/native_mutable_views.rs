@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use rils_syntax::Type;
 use rils_value::{DynamicLayout, DynamicPathStep as Step, DynamicValue};
 use std::{
@@ -15,7 +16,7 @@ impl Drop for Probe {
 
 fn nested(drops: &Rc<Cell<usize>>) -> (DynamicValue, Rc<DynamicLayout>, Vec<Step>) {
     let item = DynamicLayout::of::<Probe>(Type::named("Probe"));
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Probe")],
@@ -28,7 +29,7 @@ fn nested(drops: &Rc<Cell<usize>>) -> (DynamicValue, Rc<DynamicLayout>, Vec<Step
         vec![optional.clone(), DynamicLayout::copy_of::<()>(Type::Unit)],
     )
     .unwrap();
-    let outer = DynamicLayout::sequence(
+    let outer = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![sum.rils_type().clone()],

@@ -2,7 +2,7 @@
 
 use std::{ptr, rc::Rc};
 
-use super::{DropKind, DynamicLayout, DynamicValue};
+use super::{DropKind, DynamicLayout, DynamicPathStep, DynamicValue, InitState};
 
 pub(super) unsafe fn copy_handle<T: Clone>(source: *const u8, destination: *mut u8) {
     // SAFETY: registration binds both aligned addresses to exactly T. Clone
@@ -16,12 +16,15 @@ impl DynamicValue {
     pub(super) unsafe fn copy_at(
         descriptor: Rc<DynamicLayout>,
         source: *const u8,
+        state: &InitState,
     ) -> Result<Self, String> {
+        if !state.is_live() {
+            return Err("native value has been moved".into());
+        }
         if !descriptor.is_copy() {
             return Err(format!("{} is not Copy", descriptor.rils_type()));
         }
-        // None may allocate only its tag even when the descriptor reserves
-        // room for an inactive child. Check this before the byte-copy fast path.
+        // None owns no active child; copying it only needs to initialize its tag.
         if matches!(descriptor.drop_kind, DropKind::Option { .. })
             && unsafe { ptr::read(source) } == 0
         {
@@ -38,7 +41,7 @@ impl DynamicValue {
                     descriptor.layout.size(),
                 );
             }
-            result.initialized = true;
+            result.state = state.clone();
             return Ok(result);
         }
         match &descriptor.drop_kind {
@@ -58,17 +61,23 @@ impl DynamicValue {
                         )
                     };
                 }
-                result.initialized = true;
+                result.state = state.clone();
                 Ok(result)
             }
             DropKind::Option { item, item_offset } => {
-                // SAFETY: an initialized option always has its tag byte, even
-                // when None has no allocation for the inactive child.
+                // SAFETY: an initialized option always has its tag byte;
+                // inactive payload bytes are not interpreted as a child.
                 if unsafe { ptr::read(source) } == 0 {
                     return Self::none(descriptor.clone());
                 }
                 // SAFETY: Some owns a live aligned child at the layout's offset.
-                let child = unsafe { Self::copy_at(item.clone(), source.add(*item_offset)) }?;
+                let child = unsafe {
+                    Self::copy_at(
+                        item.clone(),
+                        source.add(*item_offset),
+                        state.child(DynamicPathStep::Some),
+                    )
+                }?;
                 Self::some(descriptor.clone(), child)
             }
             DropKind::Variant(variant) => {
@@ -78,35 +87,37 @@ impl DynamicValue {
                     Self::copy_at(
                         variant.alternatives[index].clone(),
                         source.add(variant.payload_offset),
+                        state.child(DynamicPathStep::Variant(index)),
                     )
                 }?;
                 Self::variant(descriptor.clone(), index, child)
             }
-            DropKind::Record(record) => {
+            DropKind::Record(_) | DropKind::Array { .. } => {
                 let mut result = Self::uninitialized(descriptor.clone());
-                // SAFETY: the tag prefix is allocated even for an empty record.
-                unsafe { ptr::write_bytes(result.storage.pointer_mut(), 0, record.fields.len()) };
-                result.initialized = true;
-                for (index, field) in record.fields.iter().enumerate() {
-                    // SAFETY: only a live field may be copied. Moved fields keep
-                    // their tag unset; a panic drops already copied children.
-                    if unsafe { ptr::read(source.add(index)) } != 1 {
+                result.state = InitState::Full;
+                for index in 0..descriptor.field_count().expect("inline aggregate") {
+                    result
+                        .state
+                        .replace(&[DynamicPathStep::Field(index)], InitState::Empty);
+                }
+                for index in 0..descriptor.field_count().expect("inline aggregate") {
+                    let (offset, layout) = descriptor.field_slot(index)?;
+                    let step = DynamicPathStep::Field(index);
+                    if !state.child(step).is_live() {
                         continue;
                     }
-                    let mut child = unsafe {
-                        Self::copy_at(field.layout_handle(), source.add(field.offset()))
-                    }?;
-                    // SAFETY: transfer the completed child's sole ownership
-                    // into its aligned slot before setting that slot's live tag.
+                    let mut child =
+                        unsafe { Self::copy_at(layout, source.add(offset), state.child(step)) }?;
                     unsafe {
                         ptr::copy_nonoverlapping(
                             child.storage.pointer(),
-                            result.storage.pointer_mut().add(field.offset()),
+                            result.storage.pointer_mut().add(offset),
                             child.storage.size(),
                         );
-                        child.initialized = false;
-                        ptr::write(result.storage.pointer_mut().add(index), 1);
                     }
+                    result
+                        .state
+                        .replace(&[step], std::mem::take(&mut child.state));
                 }
                 Ok(result)
             }

@@ -4,6 +4,7 @@ use rils_execution::{
     runtime_builtins::call_native_symbol,
     value::{ReferenceValue, record_codec::NativeRecordCodec, record_layout::RecordLayoutResolver},
 };
+use rils_stdlib::storage::SequenceMutation;
 use rils_value::{DynamicLayout, DynamicObject, DynamicType, DynamicValue};
 use std::{cell::RefCell, rc::Rc};
 
@@ -56,7 +57,7 @@ fn collection(kind: &str, ty: &Type, keys: Vec<Value>) -> Value {
             }
         })
         .collect();
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: kind.into(),
             arguments: if map {
@@ -361,7 +362,7 @@ fn nominal_keys_without_a_trait_callback_never_fall_back_to_structural_hashing()
     };
     let (receiver, _) = reference(collection("HashSet", &Type::I32, vec![]));
     assert!(contains("HashSet", &receiver, reference(make()).0).is_err());
-    let set = DynamicLayout::sequence(
+    let set = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "HashSet".into(),
             arguments: vec![Type::named("Key")],

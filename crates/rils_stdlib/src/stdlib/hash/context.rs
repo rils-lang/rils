@@ -96,13 +96,12 @@ fn hash_value<C: NativeCallContext>(
                 });
             }
             if matches!(layout.rils_type(), Type::Array { .. } | Type::Tuple(_))
-                && let Some(fields) = layout.record_fields()
+                && let Some(count) = layout.field_count()
             {
-                let prefix =
-                    matches!(layout.rils_type(), Type::Array { .. }).then_some(fields.len());
+                let prefix = matches!(layout.rils_type(), Type::Array { .. }).then_some(count);
                 return Ok(HashPlan::Children {
                     prefix,
-                    children: (0..fields.len()).map(DynamicPathStep::Field).collect(),
+                    children: (0..count).map(DynamicPathStep::Field).collect(),
                 });
             }
             Err(format!(

@@ -10,7 +10,7 @@ fn native_sum_types(value: &Value) -> Vec<String> {
                     let layout = view.layout().unwrap();
                     match layout.rils_type() {
                         Type::Tuple(_) | Type::Array { .. } => {
-                            for index in (0..layout.record_fields().unwrap().len()).rev() {
+                            for index in (0..layout.field_count().unwrap()).rev() {
                                 pending.push(view.field(index).unwrap());
                             }
                         }

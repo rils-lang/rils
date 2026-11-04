@@ -7,7 +7,7 @@ fn nested() -> (DynamicValue, Rc<DynamicLayout>) {
     let number = DynamicLayout::copy_of::<i32>(Type::I32);
     let inner = DynamicLayout::record(Type::named("Inner"), vec![("count".into(), number.clone())])
         .unwrap();
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Inner")],
@@ -132,13 +132,16 @@ fn referenced_non_copy_field_replacement_drops_each_owner_once() {
 }
 
 #[test]
-fn sequence_item_root_replacement_preserves_its_own_place_ledger() {
+fn sequence_item_replacement_preserves_its_shared_owner_ledger() {
     let number = DynamicLayout::copy_of::<i32>(Type::I32);
     let child = DynamicValue::from_rust(number.clone(), 1i32).unwrap();
-    let first = child.reference_path(&[]).unwrap();
-    let second = child.reference_path(&[]).unwrap();
-    let layout = DynamicLayout::sequence(Type::named("Items"), number.clone());
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::named("Items"),
+        number.clone(),
+    );
     let mut value = DynamicValue::sequence(layout, vec![child]).unwrap();
+    let first = value.reference_path(&[Step::Index(0)]).unwrap();
+    let second = value.reference_path(&[Step::Index(0)]).unwrap();
     assert_eq!(value.has_active_references(), Ok(true));
     assert!(
         value
@@ -172,7 +175,10 @@ fn sequence_item_root_replacement_preserves_its_own_place_ledger() {
 #[test]
 fn recursive_reference_checks_skip_moved_fields_and_inactive_sum_payloads() {
     let item = DynamicLayout::copy_of::<i32>(Type::I32);
-    let sequence = DynamicLayout::sequence(Type::named("Items"), item.clone());
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::named("Items"),
+        item.clone(),
+    );
     let optional = DynamicLayout::option(sequence.clone()).unwrap();
     let record = DynamicLayout::record(
         Type::named("Holder"),

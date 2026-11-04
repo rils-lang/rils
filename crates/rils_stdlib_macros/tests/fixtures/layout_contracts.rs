@@ -30,7 +30,7 @@ mod unknown {
 mod conflicting {
     #[rils_struct]
     #[rils_layout(independent)]
-    pub struct Cursor<Element, #[rils_storage(sequence, crate::Cursor)] S = Vec<Element>>(S);
+    pub struct Cursor<Element, #[rils_storage(sequence, crate::Cursor, backend = rils_stdlib::storage::Contiguous)] S = Vec<Element>>(S);
 }
 mod unmarked {
     #[rils_layout(independent)]

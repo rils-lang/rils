@@ -16,7 +16,7 @@ mod native {
     pub struct Seeded<
         A,
         B,
-        #[rils_storage(sequence((A, B)), constructor_fixture::Seeded)] S = Vec<(A, B)>,
+        #[rils_storage(sequence((A, B)), constructor_fixture::Seeded, backend = rils_stdlib::storage::Contiguous)] S = Vec<(A, B)>,
     >(S, std::marker::PhantomData<(A, B)>);
 
     impl<A, B, S> Seeded<A, B, S> {

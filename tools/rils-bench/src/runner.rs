@@ -57,6 +57,7 @@ pub(crate) fn run() -> ExitCode {
         benchmark.name,
         benchmark.case,
         benchmark.integer_type,
+        benchmark.storage.as_ref(),
         args.work,
         args.warmups,
         &samples,
@@ -73,6 +74,7 @@ fn print_result(
     name: &str,
     case: &str,
     integer_type: Option<&str>,
+    storage: Option<&scenarios::StorageMetrics>,
     work: usize,
     warmups: usize,
     samples: &[Sample],
@@ -91,8 +93,9 @@ fn print_result(
     let integer_type = integer_type
         .map(|integer_type| format!("\"{integer_type}\""))
         .unwrap_or_else(|| "null".to_owned());
+    let storage = storage.map_or_else(|| "null".into(), |storage| storage.json());
     println!(
-        "{{\"schema_version\":1,\"scenario\":\"{name}\",\"case\":\"{case}\",\"integer_type\":{integer_type},\"work\":{work},\"warmups\":{warmups},\"samples\":{},\"median_ns\":{median},\"p95_ns\":{p95},\"median_allocations\":{allocation_count},\"median_allocated_bytes\":{allocated_bytes},\"median_deallocated_bytes\":{deallocated_bytes},\"median_peak_live_bytes\":{peak_live_bytes}}}",
+        "{{\"schema_version\":1,\"scenario\":\"{name}\",\"case\":\"{case}\",\"integer_type\":{integer_type},\"storage\":{storage},\"work\":{work},\"warmups\":{warmups},\"samples\":{},\"median_ns\":{median},\"p95_ns\":{p95},\"median_allocations\":{allocation_count},\"median_allocated_bytes\":{allocated_bytes},\"median_deallocated_bytes\":{deallocated_bytes},\"median_peak_live_bytes\":{peak_live_bytes}}}",
         samples.len()
     );
 }

@@ -11,6 +11,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenS
     if let Some(wrapper) = slot::wrapper(&definition.item)? {
         return Ok(opaque::layout_tokens(definition, &wrapper));
     }
+    let backend = storage::native_backend(&definition.item)?;
     let arity = shape(&definition.item).ok_or_else(|| {
         Error::new_spanned(
             &definition.item,
@@ -32,7 +33,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenS
         ) -> Option<Result<std::rc::Rc<rils_value::DynamicLayout>, String>> {
             let crate::Type::Named { arguments, .. } = ty else { return None; };
             if !matches(ty) { return None; }
-            Some(Ok(rils_value::DynamicLayout::sequence_deferred(ty.clone(), context.defer(&#item_type))))
+            Some(Ok(rils_value::DynamicLayout::sequence_deferred::<#backend>(ty.clone(), context.defer(&#item_type))))
         }
     })
 }
@@ -125,7 +126,7 @@ mod tests {
         let definition = Definition::parse(syn::parse_quote!(core::fixture::pairs), syn::parse_quote! {
             mod native {
                 #[rils_struct]
-                pub struct Pairs<T, #[rils_storage(sequence((T, T)), crate::Pairs)] S = Vec<(T, T)>>(S);
+                pub struct Pairs<T, #[rils_storage(sequence((T, T)), crate::Pairs, backend = rils_stdlib::storage::Contiguous)] S = Vec<(T, T)>>(S);
                 impl<T, S> Pairs<T, S> {
                     #[export_rils]
                     pub fn len(&self) -> usize { todo!() }

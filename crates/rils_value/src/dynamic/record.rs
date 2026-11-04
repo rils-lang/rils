@@ -1,6 +1,6 @@
 //! Composed layouts for user-defined records with individually movable fields.
 
-use std::{alloc::Layout, any::TypeId, collections::HashMap, ptr, rc::Rc};
+use std::{alloc::Layout, collections::HashMap, ptr, rc::Rc};
 
 use rils_syntax::Type;
 
@@ -53,22 +53,11 @@ impl RecordLayout {
             .get(index)
             .ok_or_else(|| format!("record field index {index} is out of bounds"))
     }
-
-    pub(super) unsafe fn drop_value(&self, pointer: *mut u8) {
-        for (index, field) in self.fields.iter().enumerate().rev() {
-            // SAFETY: record constructors initialize the tag prefix before
-            // exposing the value, and a live tag owns an initialized field.
-            if unsafe { ptr::read(pointer.add(index)) } == 1 {
-                // SAFETY: Layout::extend established the field's alignment.
-                unsafe { field.layout.drop_value(pointer.add(field.offset)) };
-            }
-        }
-    }
 }
 
 impl DynamicLayout {
     /// Compose a concrete record layout after all generic arguments are known.
-    /// Field tags live in the allocation so nested moves preserve their state.
+    /// Initialization state belongs to the owner, outside the field payload.
     pub fn record(rils_type: Type, fields: Vec<(String, Rc<Self>)>) -> Result<Rc<Self>, String> {
         if !matches!(rils_type, Type::Named { .. }) {
             return Err("record layout requires a named Rils type".into());
@@ -93,23 +82,6 @@ impl DynamicLayout {
         }
         descriptor.copy &= declared_copy;
         descriptor.bitwise_copy &= declared_copy;
-        Ok(Self::from_node(node))
-    }
-
-    /// Compose a fixed array while retaining the element's Copy policy at length zero.
-    pub fn array(item: Rc<Self>, length: usize) -> Result<Rc<Self>, String> {
-        let ty = Type::Array {
-            element: Box::new(item.rils_type().clone()),
-            length,
-        };
-        let fields = (0..length)
-            .map(|index| (index.to_string(), item.clone()))
-            .collect();
-        let layout = Self::aggregate(ty, fields)?;
-        let mut node = (*layout.node).clone();
-        let descriptor = &mut node;
-        descriptor.copy = item.copy;
-        descriptor.bitwise_copy = item.bitwise_copy;
         Ok(Self::from_node(node))
     }
 
@@ -139,8 +111,15 @@ impl DynamicLayout {
                 );
             }
         }
-        let mut layout = Layout::array::<u8>(fields.len())
-            .map_err(|_| "record field tags exceed the address space".to_owned())?;
+        if let Type::Array { length, .. } = rils_type {
+            let item = fields
+                .first()
+                .ok_or("empty array layout requires an explicit element descriptor")?
+                .1
+                .clone();
+            return Self::array(item, length);
+        }
+        let mut layout = Layout::new::<()>();
         let mut copy = true;
         let mut bitwise_copy = true;
         let mut metadata = Vec::with_capacity(fields.len());
@@ -181,6 +160,10 @@ impl DynamicLayout {
     }
 
     pub fn record_field_index(&self, name: &str) -> Option<usize> {
+        if let DropKind::Array { length, .. } = &self.drop_kind {
+            let index = name.parse::<usize>().ok()?;
+            return (index < *length && index.to_string() == name).then_some(index);
+        }
         let DropKind::Record(record) = &self.drop_kind else {
             return None;
         };
@@ -191,297 +174,102 @@ impl DynamicLayout {
 impl DynamicValue {
     /// Move fields into declaration-order slots of a composed record.
     pub fn record(descriptor: Rc<DynamicLayout>, mut values: Vec<Self>) -> Result<Self, String> {
-        let DropKind::Record(record) = &descriptor.drop_kind else {
-            return Err("record constructor requires a record layout".into());
-        };
-        if values.len() != record.fields.len() {
+        let count = descriptor
+            .field_count()
+            .ok_or("record constructor requires an inline aggregate layout")?;
+        if values.len() != count {
             return Err(format!(
-                "record requires {} fields, found {}",
-                record.fields.len(),
+                "record requires {count} fields, found {}",
                 values.len()
             ));
         }
-        for (index, (field, value)) in record.fields.iter().zip(&values).enumerate() {
+        for (index, value) in values.iter().enumerate() {
             value.ensure_initialized()?;
-            if !field.layout.compatible_with(&value.descriptor) {
+            if value.has_active_references()? {
+                return Err("cannot transfer referenced record fields".into());
+            }
+            if !descriptor
+                .field_layout(index)?
+                .compatible_with(&value.descriptor)
+            {
                 return Err(format!(
-                    "record field `{}` at index {index} has a different layout",
-                    field.name
+                    "record field at index {index} has a different layout"
                 ));
             }
         }
         let mut result = Self::uninitialized(descriptor.clone());
-        // SAFETY: every field tag is inside the prefix allocated by record().
-        unsafe { ptr::write_bytes(result.storage.pointer_mut(), 0, values.len()) };
-        result.initialized = true;
-        for (index, (field, value)) in record.fields.iter().zip(&mut values).enumerate() {
-            // SAFETY: the destination has the exact checked child layout.
-            // Copying transfers ownership; clearing the old live bit prevents
-            // its destructor from running when the source storage is released.
+        let mut state = super::InitState::Full;
+        for (index, value) in values.iter_mut().enumerate() {
+            let (offset, _) = descriptor.field_slot(index).expect("validated field");
+            // SAFETY: exact layouts were validated before any ownership moved.
             unsafe {
                 ptr::copy_nonoverlapping(
                     value.storage.pointer(),
-                    result.storage.pointer_mut().add(field.offset),
+                    result.storage.pointer_mut().add(offset),
                     value.storage.size(),
                 );
-                value.initialized = false;
-                ptr::write(result.storage.pointer_mut().add(index), 1);
             }
+            state.replace(
+                &[super::DynamicPathStep::Field(index)],
+                std::mem::take(&mut value.state),
+            );
         }
+        result.state = state;
         Ok(result)
     }
 
-    fn record_field(&self, index: usize) -> Result<&DynamicField, String> {
-        let DropKind::Record(record) = &self.descriptor.drop_kind else {
-            return Err("value is not a record".into());
-        };
-        record.field(index)
-    }
-
     pub fn field_is_live(&self, index: usize) -> Result<bool, String> {
-        self.record_field(index)?;
-        // SAFETY: record_field checked the index against the tag prefix.
-        Ok(unsafe { ptr::read(self.storage.pointer().add(index)) == 1 })
+        self.path_field_is_live(&[super::DynamicPathStep::Field(index)])
     }
-
-    fn field_path(&self, path: &[usize]) -> Result<(*const u8, Rc<DynamicLayout>), String> {
-        if path.is_empty() {
-            return Err("record field path is empty".into());
-        }
-        let mut pointer = self.storage.pointer();
-        let mut layout = self.descriptor.clone();
-        for &index in path {
-            let DropKind::Record(record) = &layout.drop_kind else {
-                return Err(format!("{} is not a record or aggregate", layout.rils_type));
-            };
-            let field = record.field(index)?;
-            // SAFETY: every traversed pointer belongs to an initialized
-            // aggregate. A live tag proves its child bytes are initialized.
-            if unsafe { ptr::read(pointer.add(index)) } != 1 {
-                return Err(format!("record field `{}` has been moved", field.name));
-            }
-            // SAFETY: Layout::extend established this aligned child offset.
-            pointer = unsafe { pointer.add(field.offset) };
-            layout = field.layout.clone();
-        }
-        Ok((pointer, layout))
-    }
-
-    fn field_path_parent(
-        &self,
-        path: &[usize],
-    ) -> Result<(*const u8, usize, usize, Rc<DynamicLayout>), String> {
-        let (&index, parents) = path
-            .split_last()
-            .ok_or_else(|| "record field path is empty".to_owned())?;
-        let (pointer, layout) = if parents.is_empty() {
-            (self.storage.pointer(), self.descriptor.clone())
-        } else {
-            self.field_path(parents)?
-        };
-        let DropKind::Record(record) = &layout.drop_kind else {
-            return Err(format!("{} is not a record or aggregate", layout.rils_type));
-        };
-        let field = record.field(index)?;
-        Ok((pointer, index, field.offset, field.layout.clone()))
-    }
-
-    /// Borrow a native leaf through any number of nested records, tuples or
-    /// fixed arrays. The reference cannot outlive the callback.
     pub fn with_field_path<T: 'static, R>(
         &self,
         path: &[usize],
         f: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
-        let (pointer, layout) = self.field_path(path)?;
-        if !matches!(layout.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
-        {
-            return Err(format!(
-                "record field is not {}",
-                std::any::type_name::<T>()
-            ));
-        }
-        // SAFETY: all path tags are live and the final descriptor checked T.
-        Ok(f(unsafe { &*pointer.cast::<T>() }))
+        self.with_path(&field_path(path)?, f)
     }
-
-    /// Mutably borrow a nested native leaf while holding the root exclusively.
     pub fn with_field_path_mut<T: 'static, R>(
         &mut self,
         path: &[usize],
         f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, String> {
-        let (pointer, layout) = self.field_path(path)?;
-        if !matches!(layout.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
-        {
-            return Err(format!(
-                "record field is not {}",
-                std::any::type_name::<T>()
-            ));
-        }
-        // SAFETY: all path tags are live, the descriptor checked T, and the
-        // exclusive root borrow covers the entire callback.
-        Ok(f(unsafe { &mut *pointer.cast_mut().cast::<T>() }))
+        self.with_path_mut(&field_path(path)?, f)
     }
-
-    /// Move one nested field while leaving every ancestor and sibling live.
     pub fn take_field_path(&mut self, path: &[usize]) -> Result<Self, String> {
-        self.check_path_move(
-            &path
-                .iter()
-                .copied()
-                .map(super::DynamicPathStep::Field)
-                .collect::<Vec<_>>(),
-        )?;
-        let (parent, index, offset, layout) = self.field_path_parent(path)?;
-        // SAFETY: field_path_parent checked the index against the parent tags.
-        if unsafe { ptr::read(parent.add(index)) } != 1 {
-            return Err(format!("record field at path {path:?} has been moved"));
-        }
-        let mut child = Self::uninitialized(layout.clone());
-        // SAFETY: the live child has the exact layout and aligned offset.
-        // Clearing only its tag transfers its destructor to the new owner.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                parent.add(offset),
-                child.storage.pointer_mut(),
-                layout.layout.size(),
-            );
-            ptr::write(parent.cast_mut().add(index), 0);
-        }
-        child.initialized = true;
-        Ok(child)
+        self.take_path_field(&field_path(path)?)
     }
-
-    /// Restore one empty nested field using its registered concrete layout.
-    pub fn put_field_path(&mut self, path: &[usize], mut value: Self) -> Result<(), String> {
-        value.ensure_initialized()?;
-        let (parent, index, offset, layout) = self.field_path_parent(path)?;
-        if !layout.compatible_with(&value.descriptor) {
-            return Err(format!(
-                "record field at path {path:?} has a different layout"
-            ));
-        }
-        // SAFETY: field_path_parent checked the index against the parent tags.
-        if unsafe { ptr::read(parent.add(index)) } == 1 {
-            return Err(format!(
-                "record field at path {path:?} is already initialized"
-            ));
-        }
-        // SAFETY: the empty slot has the exact child layout. Clearing the
-        // source's live bit transfers ownership to the parent record.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                value.storage.pointer(),
-                parent.cast_mut().add(offset),
-                value.storage.size(),
-            );
-            value.initialized = false;
-            ptr::write(parent.cast_mut().add(index), 1);
-        }
-        Ok(())
+    pub fn put_field_path(&mut self, path: &[usize], value: Self) -> Result<(), String> {
+        self.put_path_field(&field_path(path)?, value)
     }
-
-    /// Borrow a native leaf field after checking its registered Rust type.
     pub fn with_field<T: 'static, R>(
         &self,
         index: usize,
         f: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
-        let field = self.record_field(index)?;
-        if !self.field_is_live(index)? {
-            return Err(format!("record field `{}` has been moved", field.name));
-        }
-        if !matches!(field.layout.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
-        {
-            return Err(format!(
-                "record field `{}` is not {}",
-                field.name,
-                std::any::type_name::<T>()
-            ));
-        }
-        // SAFETY: the live field has the checked Rust layout and an aligned offset.
-        Ok(f(unsafe {
-            &*self.storage.pointer().add(field.offset).cast::<T>()
-        }))
+        self.with_path(&[super::DynamicPathStep::Field(index)], f)
     }
-
-    /// Mutably access one native leaf field through an exclusive record borrow.
     pub fn with_field_mut<T: 'static, R>(
         &mut self,
         index: usize,
         f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, String> {
-        let field = self.record_field(index)?;
-        if !self.field_is_live(index)? {
-            return Err(format!("record field `{}` has been moved", field.name));
-        }
-        if !matches!(field.layout.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
-        {
-            return Err(format!(
-                "record field `{}` is not {}",
-                field.name,
-                std::any::type_name::<T>()
-            ));
-        }
-        let offset = field.offset;
-        // SAFETY: the live field has the checked Rust layout and &mut self
-        // prevents another access for the duration of this callback.
-        Ok(f(unsafe {
-            &mut *self.storage.pointer_mut().add(offset).cast::<T>()
-        }))
+        self.with_path_mut(&[super::DynamicPathStep::Field(index)], f)
     }
-
-    /// Move a field out, leaving its tag empty for a later write.
     pub fn take_field(&mut self, index: usize) -> Result<Self, String> {
-        self.check_path_move(&[super::DynamicPathStep::Field(index)])?;
-        let field = self.record_field(index)?;
-        if !self.field_is_live(index)? {
-            return Err(format!("record field `{}` has been moved", field.name));
-        }
-        let mut child = Self::uninitialized(field.layout.clone());
-        // SAFETY: the live tag owns a value with this field layout. Clearing
-        // it transfers the destructor to the returned child.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                self.storage.pointer().add(field.offset),
-                child.storage.pointer_mut(),
-                field.layout.layout.size(),
-            );
-            ptr::write(self.storage.pointer_mut().add(index), 0);
-        }
-        child.initialized = true;
-        Ok(child)
+        self.take_path_field(&[super::DynamicPathStep::Field(index)])
     }
+    pub fn put_field(&mut self, index: usize, value: Self) -> Result<(), String> {
+        self.put_path_field(&[super::DynamicPathStep::Field(index)], value)
+    }
+}
 
-    /// Fill an empty field with a value of its exact registered layout.
-    pub fn put_field(&mut self, index: usize, mut value: Self) -> Result<(), String> {
-        value.ensure_initialized()?;
-        let field = self.record_field(index)?;
-        if !field.layout.compatible_with(&value.descriptor) {
-            return Err(format!(
-                "record field `{}` has a different layout",
-                field.name
-            ));
-        }
-        if self.field_is_live(index)? {
-            return Err(format!(
-                "record field `{}` is already initialized",
-                field.name
-            ));
-        }
-        let offset = field.offset;
-        // SAFETY: the empty slot has the exact checked child layout. The
-        // source's ownership transfers when its initialized bit is cleared.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                value.storage.pointer(),
-                self.storage.pointer_mut().add(offset),
-                value.storage.size(),
-            );
-            value.initialized = false;
-            ptr::write(self.storage.pointer_mut().add(index), 1);
-        }
-        Ok(())
+fn field_path(path: &[usize]) -> Result<Vec<super::DynamicPathStep>, String> {
+    if path.is_empty() {
+        return Err("record field path is empty".into());
     }
+    Ok(path
+        .iter()
+        .copied()
+        .map(super::DynamicPathStep::Field)
+        .collect())
 }

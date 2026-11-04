@@ -45,7 +45,7 @@ fn nested(
     length: usize,
 ) -> Value {
     let leaf = descriptor.layout_handle();
-    let sequence = DynamicLayout::sequence(
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Vec".into(),
             arguments: vec![Type::named("Probe")],

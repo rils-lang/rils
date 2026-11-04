@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::{any::Any, cell::Cell, rc::Rc};
 
 use rils_syntax::Type;
@@ -25,7 +26,7 @@ impl LayoutSource for Declarations {
                 } else {
                     ty.clone()
                 };
-                let children = DynamicLayout::sequence_deferred(
+                let children = DynamicLayout::sequence_deferred::<rils_stdlib::storage::Contiguous>(
                     Type::Named {
                         name: "Children".into(),
                         arguments: vec![child.clone()],

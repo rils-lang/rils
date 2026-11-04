@@ -1,5 +1,6 @@
 //! Heap paths are computed through callbacks before any structural mutation.
 use super::*;
+use crate::storage::SequenceMutation;
 use crate::storage::{SequenceClone, SequenceHeap};
 
 impl<C: NativeCallContext> OrderedAccess<'_, C> {

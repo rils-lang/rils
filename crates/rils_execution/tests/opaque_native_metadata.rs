@@ -56,7 +56,7 @@ fn round_trip(value: Value, route: &str) -> Value {
                 panic!("opaque receiver uses native storage");
             };
             let codec = object.descriptor().metadata::<NativeRecordCodec>().unwrap();
-            let layout = DynamicLayout::sequence(
+            let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
                 Type::Named {
                     name: "Vec".into(),
                     arguments: vec![ty],

@@ -6,7 +6,7 @@ mod native {
     pub struct Reordered<
         A,
         B,
-        #[rils_storage(sequence((B, A)), sequence_fixture::Reordered)] S = Vec<(B, A)>,
+        #[rils_storage(sequence((B, A)), sequence_fixture::Reordered, backend = rils_stdlib::storage::Contiguous)] S = Vec<(B, A)>,
     >(S, std::marker::PhantomData<(A, B)>);
 
     impl<A, B> From<Vec<(B, A)>> for Reordered<A, B> {

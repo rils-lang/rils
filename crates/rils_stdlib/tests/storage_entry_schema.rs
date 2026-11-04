@@ -34,7 +34,7 @@ fn nested_entry_schema_projects_builds_and_moves_by_declared_parameter() {
     // Identical language and physical types must still follow the declaration's indices.
     let integer = DynamicLayout::copy_of::<i32>(Type::I32);
     let entry = tuple(vec![tuple(vec![integer.clone()]), integer.clone()]);
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Flipped".into(),
             arguments: vec![Type::I32, Type::I32],
@@ -89,7 +89,7 @@ fn nested_entry_schema_projects_builds_and_moves_by_declared_parameter() {
 #[test]
 fn entry_schema_rejects_missing_repeated_or_wrong_parameter_layouts() {
     let integer = DynamicLayout::copy_of::<i32>(Type::I32);
-    let layout = DynamicLayout::sequence(
+    let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
         Type::Named {
             name: "Flipped".into(),
             arguments: vec![Type::I32, Type::Bool],

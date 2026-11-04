@@ -1,3 +1,4 @@
+use rils_stdlib::storage::SequenceMutation;
 use std::{cell::Cell, rc::Rc};
 
 use rils_syntax::Type;
@@ -82,12 +83,18 @@ fn moved_sum_cannot_be_reintroduced_as_an_initialized_child() {
                 vec![value],
             ),
             3 => DynamicValue::sequence(
-                DynamicLayout::sequence(Type::named("Items"), layout),
+                DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                    Type::named("Items"),
+                    layout,
+                ),
                 vec![value],
             ),
             _ => {
                 let mut outer = DynamicValue::sequence(
-                    DynamicLayout::sequence(Type::named("Items"), layout),
+                    DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                        Type::named("Items"),
+                        layout,
+                    ),
                     vec![],
                 )
                 .unwrap();

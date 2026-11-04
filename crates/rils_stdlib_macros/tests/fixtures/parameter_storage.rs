@@ -3,10 +3,10 @@ use rils_stdlib_macros::decl_rils;
 #[decl_rils(core::fixture)]
 mod native {
     #[rils_struct]
-    pub struct Buffer<T, #[rils_storage(sequence, parameter_fixture::fixture::Buffer)] S = Vec<T>>(
-        S,
-        std::marker::PhantomData<T>,
-    );
+    pub struct Buffer<
+        T,
+        #[rils_storage(sequence, parameter_fixture::fixture::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+    >(S, std::marker::PhantomData<T>);
 
     impl<T, S: super::ArrayStorage<T>> Buffer<T, S> {
         #[export_rils]

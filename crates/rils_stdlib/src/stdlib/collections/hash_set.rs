@@ -7,7 +7,7 @@ mod native {
     #[rils_struct]
     pub struct HashSet<
         T,
-        #[rils_storage(sequence, rils_stdlib::stdlib::collections::HashSet)] S = std::collections::HashSet<T>,
+        #[rils_storage(sequence, rils_stdlib::stdlib::collections::HashSet, backend = rils_stdlib::storage::Contiguous)] S = std::collections::HashSet<T>,
     >(S, std::marker::PhantomData<T>);
 
     impl<T, S> HashSet<T, S> {

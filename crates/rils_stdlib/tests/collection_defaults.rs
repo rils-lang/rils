@@ -63,6 +63,6 @@ fn the_same_default_bodies_construct_owned_dynamic_storage() {
             BTreeSet::<DynamicValue, OwnedSequence>::default().into_storage(),
         ),
     ] {
-        assert!(storage.into_elements().is_empty(), "{name}");
+        assert!(storage.into_elements().next().is_none(), "{name}");
     }
 }

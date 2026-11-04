@@ -17,8 +17,14 @@ fn endpoint_clones_preserve_sources_and_propagate_failure() {
             let value = if array {
                 DynamicValue::record(DynamicLayout::array(item, length).unwrap(), values).unwrap()
             } else {
-                DynamicValue::sequence(DynamicLayout::sequence(Type::named("Items"), item), values)
-                    .unwrap()
+                DynamicValue::sequence(
+                    DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                        Type::named("Items"),
+                        item,
+                    ),
+                    values,
+                )
+                .unwrap()
             };
             let view = value.view();
             let receiver = VecDeque::<DynamicValue, _>::with_storage(CloningView::new(

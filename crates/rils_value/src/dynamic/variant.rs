@@ -13,16 +13,6 @@ pub(super) struct VariantLayout {
     pub(super) payload_offset: usize,
 }
 
-impl VariantLayout {
-    pub(super) unsafe fn drop_value(&self, pointer: *mut u8) {
-        // SAFETY: a constructed variant always has a valid u32 discriminant.
-        let index = unsafe { ptr::read(pointer.cast::<u32>()) } as usize;
-        let child = &self.alternatives[index];
-        // SAFETY: the payload was initialized with exactly this descriptor.
-        unsafe { child.drop_value(pointer.add(self.payload_offset)) };
-    }
-}
-
 impl DynamicLayout {
     /// Build a tagged union of concrete child layouts. The tag is a u32 and
     /// the payload starts at the maximum required alignment of all children.
@@ -148,6 +138,9 @@ impl DynamicValue {
         mut payload: Self,
     ) -> Result<Self, String> {
         payload.ensure_initialized()?;
+        if payload.has_active_references()? {
+            return Err("cannot transfer a referenced variant payload".into());
+        }
         let DropKind::Variant(variant) = &descriptor.drop_kind else {
             return Err("variant constructor requires a variant layout".into());
         };
@@ -169,8 +162,11 @@ impl DynamicValue {
             );
             ptr::write(result.storage.pointer_mut().cast::<u32>(), index as u32);
         }
-        payload.initialized = false;
-        result.initialized = true;
+        result.state = super::InitState::Full;
+        result.state.replace(
+            &[super::DynamicPathStep::Variant(index)],
+            std::mem::take(&mut payload.state),
+        );
         Ok(result)
     }
 
@@ -193,18 +189,7 @@ impl DynamicValue {
         if !child.copy {
             return Err(format!("variant payload {} is not Copy", child.rils_type));
         }
-        let mut payload = Self::uninitialized(child.clone());
-        // SAFETY: the active tag selects an initialized Copy child at the
-        // aligned offset; duplicating its bytes creates an independent value.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                self.storage.pointer().add(variant.payload_offset),
-                payload.storage.pointer_mut(),
-                child.layout.size(),
-            );
-        }
-        payload.initialized = true;
-        Ok(payload)
+        self.copy_path(&[super::DynamicPathStep::Variant(index)])
     }
 
     /// Borrow the active variant when its payload is a registered Rust leaf.
@@ -283,8 +268,10 @@ impl DynamicValue {
                 child.layout.size(),
             );
         }
-        self.initialized = false;
-        payload.initialized = true;
+        payload.state = self
+            .state
+            .take_child(super::DynamicPathStep::Variant(index));
+        self.state = super::InitState::Empty;
         Ok((index, payload))
     }
 }

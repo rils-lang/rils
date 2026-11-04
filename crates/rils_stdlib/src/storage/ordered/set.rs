@@ -207,7 +207,10 @@ macro_rules! algebra_handler {
                 NativeRead::View(view) => view.layout(),
                 _ => Err("ordered collection requires native sequence storage".into()),
             })?;
-            context.publish(DynamicValue::sequence(layout, result.into_elements())?)
+            context.publish(DynamicValue::sequence_from_elements(
+                layout,
+                result.into_elements(),
+            )?)
         }
     };
 }

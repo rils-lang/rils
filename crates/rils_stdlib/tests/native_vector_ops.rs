@@ -21,7 +21,7 @@ fn extend_moves_non_clone_items_and_checks_destination_before_mutation() {
     }) {
         let drops = Rc::new(Cell::new(0));
         let item = DynamicLayout::of::<Probe>(Type::named("Probe"));
-        let layout = DynamicLayout::sequence(
+        let layout = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
             Type::Named {
                 name: "Vec".into(),
                 arguments: vec![Type::named("Probe")],
@@ -81,12 +81,18 @@ fn different_layouts_are_rejected_before_either_sequence_changes() {
     let left = DynamicLayout::copy_of::<i32>(Type::I32);
     let right = DynamicLayout::copy_of::<u32>(Type::named("u32"));
     let mut destination = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Left"), left.clone()),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Left"),
+            left.clone(),
+        ),
         vec![DynamicValue::from_rust(left, 1i32).unwrap()],
     )
     .unwrap();
     let mut source = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Right"), right.clone()),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Right"),
+            right.clone(),
+        ),
         vec![DynamicValue::from_rust(right, 2u32).unwrap()],
     )
     .unwrap();

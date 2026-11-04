@@ -31,9 +31,14 @@ fn truncation_and_clear_drop_exactly_the_removed_noncopy_elements() {
             let items = (0..length)
                 .map(|_| DynamicValue::from_rust(item.clone(), Probe(drops.clone())).unwrap())
                 .collect();
-            let mut value =
-                DynamicValue::sequence(DynamicLayout::sequence(Type::named("Items"), item), items)
-                    .unwrap();
+            let mut value = DynamicValue::sequence(
+                DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+                    Type::named("Items"),
+                    item,
+                ),
+                items,
+            )
+            .unwrap();
             RilsVec::<(), _>::with_storage(value.view_mut())
                 .truncate(keep)
                 .unwrap();
@@ -53,7 +58,10 @@ fn truncation_and_clear_drop_exactly_the_removed_noncopy_elements() {
 fn rejected_mutations_preserve_values_and_borrow_leases() {
     let item = DynamicLayout::copy_of::<i32>(Type::I32);
     let mut value = DynamicValue::sequence(
-        DynamicLayout::sequence(Type::named("Items"), item.clone()),
+        DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+            Type::named("Items"),
+            item.clone(),
+        ),
         vec![DynamicValue::from_rust(item, 42).unwrap()],
     )
     .unwrap();

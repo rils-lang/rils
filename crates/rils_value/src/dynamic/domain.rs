@@ -303,6 +303,15 @@ impl LayoutDomain {
                 item: self.import(item)?,
                 item_offset: *item_offset,
             },
+            DropKind::Array {
+                item,
+                length,
+                stride,
+            } => DropKind::Array {
+                item: self.import(item)?,
+                length: *length,
+                stride: *stride,
+            },
             DropKind::Record(record) => {
                 let mut record = (**record).clone();
                 for field in &mut record.fields {
@@ -319,8 +328,9 @@ impl LayoutDomain {
                     .collect::<Result<_, _>>()?;
                 DropKind::Variant(Rc::new(variant))
             }
-            DropKind::Sequence { item } => DropKind::Sequence {
+            DropKind::Sequence { item, backend } => DropKind::Sequence {
                 item: self.import_link(item)?,
+                backend: *backend,
             },
         };
         Ok(node)
@@ -357,7 +367,8 @@ impl DynamicLayout {
         domain.handle(index, node, true)
     }
 
-    pub(super) fn retained(&self) -> Rc<Self> {
+    /// Retain this node's immutable layout domain independently of its current owner.
+    pub fn retained(&self) -> Rc<Self> {
         let domain = self
             .owner
             .clone()

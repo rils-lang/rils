@@ -1,5 +1,6 @@
 //! Owned element transfers for sequence storage backends.
 use crate::stdlib::option::Option as RilsOption;
+use crate::storage::SequenceMutation;
 use rils_value::{DynamicValue, DynamicValueMut};
 
 pub trait SequenceTransfer<T> {

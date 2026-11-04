@@ -2,10 +2,10 @@ use rils_stdlib_macros::decl_rils;
 #[decl_rils(core::fixture)]
 mod native {
     #[rils_struct]
-    pub struct Buffer<T, #[rils_storage(sequence, owning_fixture::Buffer)] S = Vec<T>>(
-        S,
-        std::marker::PhantomData<T>,
-    );
+    pub struct Buffer<
+        T,
+        #[rils_storage(sequence, owning_fixture::Buffer, backend = rils_stdlib::storage::Contiguous)] S = Vec<T>,
+    >(S, std::marker::PhantomData<T>);
     impl<T, S> Buffer<T, S> {
         pub fn with_storage(storage: S) -> Self {
             Self(storage, std::marker::PhantomData)
