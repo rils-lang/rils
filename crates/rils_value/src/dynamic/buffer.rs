@@ -115,13 +115,19 @@ impl ValueBuffer {
         if self.value.has_active_references()? {
             return Err("cannot relocate referenced buffer slots".into());
         }
-        for index in source.clone() {
-            if !self.is_live(index)? {
-                return Err("cannot relocate an empty buffer slot".into());
+        if !self.value.state.has_live_fields(source.clone()) {
+            for index in source.clone() {
+                if !self.is_live(index)? {
+                    return Err("cannot relocate an empty buffer slot".into());
+                }
             }
         }
-        for index in destination..end {
-            if !source.contains(&index) && self.is_live(index)? {
+        // The overlap already belongs to the source. Check only newly occupied
+        // slots, avoiding a second scan over the entire region being shifted.
+        let before = destination..end.min(source.start);
+        let after = destination.max(source.end)..end;
+        for index in before.chain(after) {
+            if self.is_live(index)? {
                 return Err("cannot overwrite a live buffer slot".into());
             }
         }

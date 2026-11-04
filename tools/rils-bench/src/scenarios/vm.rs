@@ -74,7 +74,7 @@ fn benchmark_case(
 
     Ok(Benchmark {
         name,
-        case: case_name,
+        case: case_name.into(),
         integer_type,
         storage: None,
         run: Box::new(move || {

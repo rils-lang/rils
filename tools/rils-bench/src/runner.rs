@@ -25,7 +25,13 @@ pub(crate) fn run() -> ExitCode {
         eprintln!("--work must be greater than zero");
         return ExitCode::FAILURE;
     }
-    let benchmark = match scenarios::build(args.scenario, args.work, args.integer_type) {
+    let benchmark = match scenarios::build(
+        args.scenario,
+        args.work,
+        args.integer_type,
+        args.projection_storage,
+        args.projection_depth,
+    ) {
         Ok(benchmark) => benchmark,
         Err(error) => {
             eprintln!("failed to prepare benchmark: {error}");
@@ -55,7 +61,7 @@ pub(crate) fn run() -> ExitCode {
     black_box(&samples);
     print_result(
         benchmark.name,
-        benchmark.case,
+        &benchmark.case,
         benchmark.integer_type,
         benchmark.storage.as_ref(),
         args.work,

@@ -60,7 +60,7 @@ pub(super) fn benchmark(work: usize, operation: Operation) -> Result<Benchmark, 
     };
     Ok(Benchmark {
         name,
-        case: "native-sequence-i32",
+        case: "native-sequence-i32".into(),
         integer_type: Some("i32"),
         storage: Some(storage),
         run: Box::new(move || {

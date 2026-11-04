@@ -1,18 +1,19 @@
 //! Mutable access to a checked native projection. The owner remains in place.
 
+use super::projection_path::ProjectionPath;
 use super::{DropKind, DynamicPathStep, DynamicValue, DynamicValueRef};
 
 /// A scoped mutable projection that cannot replace its layout or detach its owner.
 pub struct DynamicValueMut<'a> {
     pub(super) root: &'a mut DynamicValue,
-    pub(super) path: Vec<DynamicPathStep>,
+    pub(super) path: ProjectionPath,
 }
 
 impl DynamicValue {
     pub fn view_mut(&mut self) -> DynamicValueMut<'_> {
         DynamicValueMut {
             root: self,
-            path: Vec::new(),
+            path: ProjectionPath::new(),
         }
     }
 
@@ -23,7 +24,7 @@ impl DynamicValue {
         self.project(path)?;
         Ok(DynamicValueMut {
             root: self,
-            path: path.to_vec(),
+            path: ProjectionPath::from(path),
         })
     }
 }
@@ -38,8 +39,7 @@ impl DynamicValueMut<'_> {
 
     /// Borrow a checked child projection for the duration of a storage operation.
     pub fn project(&mut self, step: DynamicPathStep) -> Result<DynamicValueMut<'_>, String> {
-        let mut path = self.path.clone();
-        path.push(step);
+        let path = self.path.appended(step);
         self.root.project(&path)?;
         Ok(DynamicValueMut {
             root: self.root,
@@ -86,8 +86,7 @@ impl DynamicValueMut<'_> {
         index: usize,
         item: DynamicValue,
     ) -> Result<DynamicValue, String> {
-        let mut path = self.path.clone();
-        path.push(super::DynamicPathStep::Index(index));
+        let path = self.path.appended(super::DynamicPathStep::Index(index));
         self.root
             .replace_path_reference(&path, item)?
             .ok_or("native sequence item was moved".into())

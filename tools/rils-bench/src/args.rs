@@ -18,6 +18,25 @@ pub(crate) enum Scenario {
     SequenceIntoIter,
     #[value(name = "sequence-empty-headers")]
     SequenceEmptyHeaders,
+    #[value(name = "storage-projection-read")]
+    StorageProjectionRead,
+    #[value(name = "storage-projection-write")]
+    StorageProjectionWrite,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum ProjectionStorage {
+    Array,
+    Sequence,
+}
+
+impl ProjectionStorage {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Array => "array",
+            Self::Sequence => "sequence",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -66,4 +85,12 @@ pub(crate) struct Args {
     /// Integer type used by the vm-counter-loop scenario.
     #[arg(long, value_enum, default_value_t = IntegerType::I64)]
     pub(crate) integer_type: IntegerType,
+
+    /// Aggregate used by storage-projection-read/write.
+    #[arg(long, value_enum, default_value_t = ProjectionStorage::Sequence)]
+    pub(crate) projection_storage: ProjectionStorage,
+
+    /// Number of record fields below each aggregate element (0..=32).
+    #[arg(long, default_value_t = 0)]
+    pub(crate) projection_depth: usize,
 }

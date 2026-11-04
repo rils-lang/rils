@@ -1,13 +1,14 @@
 mod headers;
+mod projection;
 mod sequence;
 mod vm;
 pub(crate) use sequence::StorageMetrics;
 
-use crate::args::{IntegerType, Scenario};
+use crate::args::{IntegerType, ProjectionStorage, Scenario};
 
 pub(crate) struct Benchmark {
     pub(crate) name: &'static str,
-    pub(crate) case: &'static str,
+    pub(crate) case: String,
     pub(crate) integer_type: Option<&'static str>,
     pub(crate) storage: Option<StorageMetrics>,
     run: Box<dyn Fn() -> Result<(), String>>,
@@ -23,6 +24,8 @@ pub(crate) fn build(
     scenario: Scenario,
     work: usize,
     integer_type: IntegerType,
+    projection_storage: ProjectionStorage,
+    projection_depth: usize,
 ) -> Result<Benchmark, String> {
     match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
@@ -33,5 +36,11 @@ pub(crate) fn build(
         Scenario::SequenceMutate => sequence::benchmark(work, sequence::Operation::Mutate),
         Scenario::SequenceIntoIter => sequence::benchmark(work, sequence::Operation::IntoIter),
         Scenario::SequenceEmptyHeaders => headers::benchmark(work),
+        Scenario::StorageProjectionRead => {
+            projection::benchmark(work, projection_depth, projection_storage, false)
+        }
+        Scenario::StorageProjectionWrite => {
+            projection::benchmark(work, projection_depth, projection_storage, true)
+        }
     }
 }

@@ -27,6 +27,7 @@ mod operations;
 mod owned_elements;
 mod path;
 mod path_borrows;
+mod projection_path;
 mod record;
 mod sequence;
 mod sequence_backend;

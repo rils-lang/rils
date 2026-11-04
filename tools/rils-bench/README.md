@@ -92,3 +92,24 @@ Header size is a process-local implementation detail, not an ABI guarantee.
 For an uncommitted baseline, retain its complete source snapshot and a hash alongside the
 compiled benchmark executable before changing runtime code. Merely recording the shared
 base commit does not identify the two different working-tree implementations.
+
+Borrowed reads and writes can be compared across arrays, sequences and nested record fields:
+
+```console
+python tools/benchmark.py storage-projection-read --work 10000 --projection-storage sequence --projection-depth 0
+python tools/benchmark.py storage-projection-write --work 10000 --projection-storage sequence --projection-depth 3
+python tools/benchmark.py storage-projection-read --work 10000 --projection-storage array --projection-depth 8
+```
+
+Both projection scenarios prepare storage outside the timed samples. `--projection-depth`
+selects 0..=32 single-field record layers beneath each element; the index adds one more path
+step. Test depths 0, 3 and 8 to cover a single index, an inline nested path and a spilled path.
+`--projection-storage` accepts `array` or `sequence`, and the JSON case records both settings.
+Reads sum the actual stored integers. Writes negate each integer in place, alternating the
+expected sign each execution and checking the sum. Setup and destruction are excluded;
+these are native storage operations, not complete script/VM workloads.
+
+Compare allocation counts and bytes as well as elapsed time. Array and nested field accesses
+can still allocate temporary layout handles even when their paths fit inline. Keep the existing
+build, mutate and into-iter scenarios as controls, and alternate baseline/candidate execution
+order over several rounds before judging small timing changes. There is no timing CI threshold.

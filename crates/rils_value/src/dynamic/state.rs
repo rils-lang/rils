@@ -59,6 +59,31 @@ impl InitState {
         }
     }
 
+    /// Prove that every top-level field in a range is live. A partially moved
+    /// child still owns a slot; only an Empty exception invalidates this proof.
+    /// Ranges outside the default live interval may need a per-slot fallback.
+    pub(super) fn has_live_fields(&self, range: std::ops::Range<usize>) -> bool {
+        if range.is_empty() {
+            return true;
+        }
+        match self {
+            Self::Full => true,
+            Self::Empty => false,
+            Self::Partial {
+                prefix,
+                start,
+                children,
+            } => {
+                prefix.is_none_or(|end| *start <= range.start && range.end <= end)
+                    && children
+                        .range(
+                            DynamicPathStep::Field(range.start)..DynamicPathStep::Field(range.end),
+                        )
+                        .all(|(_, child)| child.is_live())
+            }
+        }
+    }
+
     /// A missing exception denotes a fully initialized child. Callers validate
     /// the physical path before changing its ownership state.
     pub(super) fn replace(&mut self, path: &[DynamicPathStep], value: Self) -> Self {

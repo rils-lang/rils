@@ -35,7 +35,7 @@ pub(super) fn benchmark(work: usize) -> Result<Benchmark, String> {
     };
     Ok(Benchmark {
         name: "sequence-empty-headers",
-        case: "native-empty-sequence-array",
+        case: "native-empty-sequence-array".into(),
         integer_type: None,
         storage: Some(storage),
         run: Box::new(move || {

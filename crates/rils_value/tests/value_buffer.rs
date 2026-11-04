@@ -158,18 +158,17 @@ fn relocation_preserves_every_live_slot_for_sparse_and_overlapping_ranges() {
     const CAPACITY: usize = 5;
     let layout = integer();
     for mask in 0..(1usize << CAPACITY) {
-        for start in 0..CAPACITY {
-            for end in start + 1..=CAPACITY {
+        for start in 0..=CAPACITY {
+            for end in start..=CAPACITY {
                 for destination in 0..=CAPACITY - (end - start) {
                     let source = start..end;
                     let target = destination..destination + source.len();
-                    if !source.clone().all(|i| mask & (1 << i) != 0)
-                        || target
-                            .clone()
-                            .any(|i| !source.contains(&i) && mask & (1 << i) != 0)
-                    {
-                        continue;
-                    }
+                    let allowed = source.is_empty()
+                        || source.start == destination
+                        || (source.clone().all(|i| mask & (1 << i) != 0)
+                            && !target
+                                .clone()
+                                .any(|i| !source.contains(&i) && mask & (1 << i) != 0));
                     let mut buffer = ValueBuffer::new(layout.clone(), CAPACITY).unwrap();
                     let mut expected = [None; CAPACITY];
                     for (index, slot) in expected.iter_mut().enumerate() {
@@ -178,13 +177,21 @@ fn relocation_preserves_every_live_slot_for_sparse_and_overlapping_ranges() {
                             buffer.write(index, number(&layout, index as i32)).unwrap();
                         }
                     }
-                    for index in source.clone() {
-                        expected[index] = None;
+                    let result = buffer.move_within(source.clone(), destination);
+                    assert_eq!(
+                        result.is_ok(),
+                        allowed,
+                        "mask={mask}, source={source:?}, destination={destination}"
+                    );
+                    if allowed && source.start != destination {
+                        let original = expected;
+                        for index in source.clone() {
+                            expected[index] = None;
+                        }
+                        for (offset, index) in target.enumerate() {
+                            expected[index] = original[start + offset];
+                        }
                     }
-                    for (offset, index) in target.enumerate() {
-                        expected[index] = Some((start + offset) as i32);
-                    }
-                    buffer.move_within(source.clone(), destination).unwrap();
                     for (index, expected) in expected.iter().enumerate() {
                         let actual = buffer
                             .view(index)

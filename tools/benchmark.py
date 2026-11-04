@@ -24,11 +24,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "scenario",
-        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers"],
+        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers", "storage-projection-read", "storage-projection-write"],
     )
     parser.add_argument("--warmups", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=20)
     parser.add_argument("--work", type=int, default=100_000)
+    parser.add_argument("--projection-storage", choices=["array", "sequence"], default="sequence")
+    parser.add_argument("--projection-depth", type=int, default=0)
     parser.add_argument(
         "--integer-type",
         choices=["i32", "u32", "i64", "u64", "usize"],
@@ -52,6 +54,10 @@ def main() -> int:
         str(arguments.work),
         "--integer-type",
         arguments.integer_type,
+        "--projection-storage",
+        arguments.projection_storage,
+        "--projection-depth",
+        str(arguments.projection_depth),
     ]
     completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
     if completed.returncode:
@@ -68,7 +74,10 @@ def main() -> int:
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     integer_type = result.get("integer_type") or "none"
-    output = RESULTS / f"{arguments.scenario}-{integer_type}-{timestamp}.json"
+    case_suffix = ""
+    if arguments.scenario.startswith("storage-projection-"):
+        case_suffix = f"-{arguments.projection_storage}-depth-{arguments.projection_depth}"
+    output = RESULTS / f"{arguments.scenario}-{integer_type}{case_suffix}-{timestamp}.json"
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(output.relative_to(ROOT))
     return 0

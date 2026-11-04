@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 降低原生数组与集合的索引、嵌套字段读写开销：短期视图的常见路径以内联形式保存，深路径按需分配；缓冲区搬移复用连续活区间检查，避免逐项扫描整个重叠区间。保留部分 move、多个词法可变引用和跨容器投影检查。新增可配置数组/序列与嵌套深度的读写基准；路径分配与布局描述符分配分别评估。Rust 公共接口、Rils 语义、C ABI 与 v8 编码不变。
+
 - 降低连续集合构造、插入/移除和消费迭代的临时分配，缩小新建空集合的固定开销；完整元素区仍检查部分 move 与嵌套容器。新增 `sequence-empty-headers` 基准，与已有短序列和批量元素场景共同测量内存及耗时。
 
 - 数组和标准库 sequence 集合改为按元素布局连续存储；`Vec<i32>` 的元素步长为 4 字节，消费式迭代接管原缓冲区。部分 move 状态与租约放在拥有者侧，保留多个词法可变引用及递归集合支持。**Rust API 迁移：** `#[rils_storage(sequence(...), Wrapper)]` 必须增加 `backend = rils_stdlib::storage::Contiguous`（或自定义后端）；直接布局构造改用 `DynamicLayout::sequence::<B>` / `sequence_deferred::<B>`。数组描述查询使用 `array_item` / `field_count` / `field_layout`，`record_fields` 不再展开数组。标准连续序列的修改便捷方法从 `rils_stdlib::storage::SequenceMutation` 导入；`OwnedElements::from_values` 输入需为精确长度迭代器。`None` 预留完整进程内布局，不读写非活动负载。Rils 语法、C ABI 与 v8 编码不变。

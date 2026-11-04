@@ -2,6 +2,7 @@
 
 use std::{any::TypeId, ptr, rc::Rc};
 
+use super::projection_path::ProjectionPath;
 use super::{DropKind, DynamicLayout, DynamicValue, InitState};
 
 /// One checked projection into a runtime-composed native value.
@@ -18,7 +19,7 @@ pub enum DynamicPathStep {
 #[derive(Clone)]
 pub struct DynamicValueRef<'a> {
     pub(super) root: &'a DynamicValue,
-    pub(super) path: Vec<DynamicPathStep>,
+    pub(super) path: ProjectionPath,
 }
 
 impl<'a> DynamicValueRef<'a> {
@@ -56,8 +57,7 @@ impl<'a> DynamicValueRef<'a> {
     }
 
     pub fn project(&self, step: DynamicPathStep) -> Result<Self, String> {
-        let mut path = self.path.clone();
-        path.push(step);
+        let path = self.path.appended(step);
         self.root.project(&path)?;
         Ok(Self {
             root: self.root,
@@ -138,7 +138,7 @@ impl DynamicValue {
     pub fn view(&self) -> DynamicValueRef<'_> {
         DynamicValueRef {
             root: self,
-            path: Vec::new(),
+            path: ProjectionPath::new(),
         }
     }
     /// Resolve a complete native path without copying any of its payloads.
@@ -146,7 +146,7 @@ impl DynamicValue {
         self.project(path)?;
         Ok(DynamicValueRef {
             root: self,
-            path: path.to_vec(),
+            path: ProjectionPath::from(path),
         })
     }
     pub(super) fn project(
