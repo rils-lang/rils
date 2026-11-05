@@ -718,6 +718,11 @@ mod tests {
         assert!(source.contains("value: i32,"));
         assert!(source.contains("text: string,"));
         assert!(source.contains("optional: Option<T>,"));
+        let metadata = metadata_tokens(&definition).unwrap().to_string();
+        assert!(
+            metadata.contains("TypePattern :: Generic (\"T\")"),
+            "{metadata}"
+        );
         assert!(!source.contains("hidden:"));
         assert!(source.contains("#[compiler_internal]\npub struct Record<T>"));
         assert!(source.contains("/// An integer value."));

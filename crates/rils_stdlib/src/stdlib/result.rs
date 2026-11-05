@@ -14,6 +14,28 @@ mod native {
         Err(E),
     }
 
+    impl<T: rils_stdlib::native::bridge::NativeOutput, E: rils_stdlib::native::bridge::NativeOutput>
+        rils_stdlib::native::bridge::NativeOutput for Result<T, E>
+    {
+        fn output_type() -> rils_stdlib::Type {
+            rils_stdlib::Type::Result(Box::new(T::output_type()), Box::new(E::output_type()))
+        }
+        fn into_native(
+            self,
+            layout: std::rc::Rc<rils_value::DynamicLayout>,
+        ) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
+            rils_stdlib::native::bridge::check_type::<Self>(&layout)?;
+            let alternatives = layout
+                .variant_alternatives()
+                .ok_or("native Result has no variant layouts")?;
+            let (index, value) = match self {
+                Self::Ok(value) => (0, value.into_native(alternatives[0].clone())?),
+                Self::Err(value) => (1, value.into_native(alternatives[1].clone())?),
+            };
+            rils_value::DynamicValue::variant(layout, index, value)
+        }
+    }
+
     #[rils_impl]
     impl<T: PartialEq, E: PartialEq> PartialEq for Result<T, E> {
         /// Compares the active variant and its value.

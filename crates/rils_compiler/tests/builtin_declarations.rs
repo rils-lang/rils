@@ -1,18 +1,52 @@
 use rils_compiler::{compile, hir::HirTypeDefinition};
+use rils_frontend::ast::EnumVariant;
 
 #[test]
-fn compiler_preserves_runtime_catalog_structs_without_redeclaring_host_types() {
+fn compiler_preserves_all_declared_enum_variants_in_order() {
     let program = compile("").unwrap();
     for declaration in rils_builtins::BUILTINS
         .iter()
-        .filter(|item| matches!(item.backend, rils_builtins::BuiltinBackend::Host(_)))
+        .filter(|item| item.kind == rils_builtins::BuiltinKind::Enum)
     {
-        assert!(!program.types.iter().any(|item| matches!(item, HirTypeDefinition::Struct { name, .. } if name == declaration.path)));
+        let definitions = program
+            .types
+            .iter()
+            .filter_map(|item| match item {
+                HirTypeDefinition::Enum { name, variants, .. } if name == declaration.path => {
+                    Some(variants)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(definitions.len(), 1, "{}", declaration.path);
+        assert_eq!(
+            definitions[0]
+                .iter()
+                .map(|variant| match variant {
+                    EnumVariant::Unit { name, .. }
+                    | EnumVariant::Tuple { name, .. }
+                    | EnumVariant::Record { name, .. } => name.as_str(),
+                })
+                .collect::<Vec<_>>(),
+            declaration
+                .members
+                .iter()
+                .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Variant)
+                .map(|member| member.name)
+                .collect::<Vec<_>>(),
+            "{}",
+            declaration.path
+        );
     }
-    for declaration in rils_builtins::BUILTINS.iter().filter(|item| {
-        item.kind == rils_builtins::BuiltinKind::Struct
-            && item.backend == rils_builtins::BuiltinBackend::Runtime
-    }) {
+}
+
+#[test]
+fn compiler_preserves_all_declared_structs_once_including_host_capability_records() {
+    let program = compile("").unwrap();
+    for declaration in rils_builtins::BUILTINS
+        .iter()
+        .filter(|item| item.kind == rils_builtins::BuiltinKind::Struct)
+    {
         let definitions = program
             .types
             .iter()
@@ -44,5 +78,17 @@ fn compiler_preserves_runtime_catalog_structs_without_redeclaring_host_types() {
                 .filter(|m| m.kind == rils_builtins::BuiltinMemberKind::Field)
                 .count()
         );
+        for (field, member) in fields.iter().zip(
+            declaration
+                .members
+                .iter()
+                .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Field),
+        ) {
+            assert_eq!(field.name, member.name);
+            assert_eq!(
+                field.type_annotation,
+                rils_frontend::standard_library::resolve_type_pattern(member.value_type.unwrap())
+            );
+        }
     }
 }

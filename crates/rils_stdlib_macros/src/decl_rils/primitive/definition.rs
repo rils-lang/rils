@@ -263,6 +263,9 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
         for mapping in &definition.family {
             let primitive = &mapping.primitive;
             items.push(storage::host_mapping(primitive));
+            if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("rils_stdlib") {
+                items.push(storage::output_mapping(primitive));
+            }
 
             for implementation in definition.implementations(mapping) {
                 for method in super::trait_calls::fallible_methods(implementation) {

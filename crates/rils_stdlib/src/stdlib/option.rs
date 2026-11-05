@@ -12,6 +12,30 @@ mod native {
         Some(T),
     }
 
+    impl<T: rils_stdlib::native::bridge::NativeOutput> rils_stdlib::native::bridge::NativeOutput
+        for Option<T>
+    {
+        fn output_type() -> rils_stdlib::Type {
+            rils_stdlib::Type::Option(Box::new(T::output_type()))
+        }
+        fn into_native(
+            self,
+            layout: std::rc::Rc<rils_value::DynamicLayout>,
+        ) -> Result<rils_value::DynamicValue, String> {
+            rils_stdlib::native::bridge::check_type::<Self>(&layout)?;
+            match self {
+                Self::None => rils_value::DynamicValue::none(layout),
+                Self::Some(value) => {
+                    let child = layout
+                        .option_item()
+                        .ok_or("native Option has no item layout")?;
+                    let value = value.into_native(child)?;
+                    rils_value::DynamicValue::some(layout, value)
+                }
+            }
+        }
+    }
+
     #[rils_impl]
     impl<T: PartialEq> PartialEq for Option<T> {
         /// Compares the active variant and its value.
@@ -184,6 +208,26 @@ mod native {
 }
 
 pub use native::Option;
+
+impl<T: rils_stdlib::native::bridge::NativeOutput> rils_stdlib::native::bridge::NativeOutput
+    for std::option::Option<T>
+{
+    fn output_type() -> rils_stdlib::Type {
+        <Option<T> as rils_stdlib::native::bridge::NativeOutput>::output_type()
+    }
+    fn into_native(
+        self,
+        layout: std::rc::Rc<rils_value::DynamicLayout>,
+    ) -> Result<rils_value::DynamicValue, String> {
+        rils_stdlib::native::bridge::NativeOutput::into_native(
+            match self {
+                Some(value) => Option::Some(value),
+                None => Option::None,
+            },
+            layout,
+        )
+    }
+}
 
 mod format;
 

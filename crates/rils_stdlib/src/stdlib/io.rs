@@ -122,3 +122,27 @@ mod native {
 }
 
 pub use native::{Error, ErrorKind, flush, print, println, read_line, write, write_line};
+
+impl crate::native::bridge::NativeOutput for std::io::ErrorKind {
+    fn output_type() -> crate::Type {
+        <ErrorKind as crate::native::bridge::NativeOutput>::output_type()
+    }
+    fn into_native(
+        self,
+        layout: std::rc::Rc<rils_value::DynamicLayout>,
+    ) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
+        let kind = match self {
+            Self::NotFound => ErrorKind::NotFound,
+            Self::PermissionDenied => ErrorKind::PermissionDenied,
+            Self::AlreadyExists => ErrorKind::AlreadyExists,
+            Self::InvalidInput => ErrorKind::InvalidInput,
+            Self::InvalidData => ErrorKind::InvalidData,
+            Self::TimedOut => ErrorKind::TimedOut,
+            Self::Interrupted => ErrorKind::Interrupted,
+            Self::UnexpectedEof => ErrorKind::UnexpectedEof,
+            Self::WriteZero => ErrorKind::WriteZero,
+            _ => ErrorKind::Other,
+        };
+        crate::native::bridge::NativeOutput::into_native(kind, layout)
+    }
+}

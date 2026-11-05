@@ -1,4 +1,7 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+
+pub use actual_stdlib::native;
 
 pub use rils_syntax::Type;
 

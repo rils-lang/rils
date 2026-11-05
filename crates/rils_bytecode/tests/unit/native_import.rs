@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn host_capability_symbols_cannot_be_loaded_as_native_imports() {
+    let module = compile("let value = 42; clone(&value)").unwrap();
+    for symbol in ["std::fs::read_to_string", "std::io::read_line"] {
+        let mut invalid = module.clone();
+        invalid.native_imports[0].symbol = symbol.into();
+        invalid.native_imports[0].signature =
+            rils_frontend::standard_library::standard_function_signature(symbol).unwrap();
+        assert!(
+            invalid
+                .verify()
+                .unwrap_err()
+                .message
+                .contains("invalid native import")
+        );
+        assert!(invalid.to_bytes().is_err());
+    }
+}
+
+#[test]
 fn structural_clone_import_checks_symbol_and_signature_on_load() {
     let module = compile("let value = 42; clone(&value)").unwrap();
     let symbol = rils_builtins::builtin_function("clone")

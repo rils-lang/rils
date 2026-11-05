@@ -206,6 +206,7 @@ pub(super) fn install_builtins(environment: &EnvironmentRef) {
             None,
         );
     }
+    crate::standard_library::install(environment);
     install_builtin_modules(environment);
 }
 
@@ -220,11 +221,6 @@ fn runtime_clone(arguments: &[Value]) -> Result<Value, String> {
 fn install_builtin_modules(environment: &EnvironmentRef) {
     let core = builtin_module(environment, "core");
     let std_definition = builtin_module(environment, "std");
-    let io_definition = match std_definition.members.borrow().get_declaration("io") {
-        Some(crate::value::Declaration::Module(module)) => module,
-        _ => unreachable!("generated std module contains io"),
-    };
-    crate::standard_library::install(environment, &std_definition, &io_definition);
     let prelude = builtin_module(environment, "prelude");
     environment
         .borrow_mut()
@@ -251,6 +247,7 @@ fn builtin_module(environment: &EnvironmentRef, path: &str) -> Rc<ModuleValue> {
         let value = if rils_builtins::BUILTIN_MODULES
             .iter()
             .any(|module| module.path == child_path)
+            || !rils_builtins::builtin_module_members(&child_path).is_empty()
         {
             Some(crate::value::Binding::Declaration(
                 crate::value::Declaration::Module(builtin_module(environment, &child_path)),

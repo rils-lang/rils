@@ -229,6 +229,41 @@ mod native {
 
 pub use native::String;
 
+impl crate::host_value::RilsHostType for String {
+    type Native = Self;
+    fn from_native(value: Self) -> Self {
+        value
+    }
+    fn as_native_ref(value: &Self) -> &Self {
+        value
+    }
+}
+
+impl crate::native::bridge::NativeOutput for String {
+    fn output_type() -> crate::Type {
+        crate::Type::String
+    }
+    fn into_native(
+        self,
+        layout: std::rc::Rc<rils_value::DynamicLayout>,
+    ) -> Result<rils_value::DynamicValue, std::string::String> {
+        crate::native::bridge::check_type::<Self>(&layout)?;
+        rils_value::DynamicValue::from_rust(layout, self)
+    }
+}
+
+impl crate::native::bridge::NativeOutput for std::string::String {
+    fn output_type() -> crate::Type {
+        crate::Type::String
+    }
+    fn into_native(
+        self,
+        layout: std::rc::Rc<rils_value::DynamicLayout>,
+    ) -> Result<rils_value::DynamicValue, Self> {
+        crate::native::bridge::NativeOutput::into_native(String::from(self), layout)
+    }
+}
+
 impl std::fmt::Debug for String {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(self.as_ref(), formatter)

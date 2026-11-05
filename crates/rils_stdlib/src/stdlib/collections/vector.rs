@@ -203,6 +203,29 @@ mod native {
 
 pub use native::Vec;
 
+impl<T: crate::native::bridge::NativeOutput> crate::native::bridge::NativeOutput
+    for std::vec::Vec<T>
+{
+    fn output_type() -> crate::Type {
+        crate::Type::Named {
+            name: "Vec".into(),
+            arguments: vec![T::output_type()],
+        }
+    }
+    fn into_native(
+        self,
+        layout: std::rc::Rc<rils_value::DynamicLayout>,
+    ) -> Result<rils_value::DynamicValue, String> {
+        crate::native::bridge::check_type::<Self>(&layout)?;
+        let item = layout.sequence_item()?;
+        let values = self
+            .into_iter()
+            .map(|value| value.into_native(item.clone()))
+            .collect::<Result<_, _>>()?;
+        rils_value::DynamicValue::sequence(layout, values)
+    }
+}
+
 pub fn is_native_vec(ty: &rils_syntax::Type) -> bool {
     vec_layout::matches(ty)
 }

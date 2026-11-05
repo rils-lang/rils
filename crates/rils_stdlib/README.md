@@ -52,6 +52,23 @@ errors; an absent registration returns `None`.
 
 ## Free functions
 
+Ordinary `#[rils_fn]` functions receive an automatically generated Rust call bridge
+from `#[decl_rils]`. `native::bridge::NativeBridge` supplies mapped leaf inputs and
+a result sink; `NativeOutput` moves the Rust result into the supplied Rils layout.
+Public-field structs and unit, tuple and record enum variants derive this conversion
+from the same declaration, including generic fields. The default bridge reads inputs
+through `RilsHostType + Clone` at the Rust boundary; it does not add an implicit script
+Clone operation. Shared mapped inputs, owned Display parameters and
+`#[rils_variadic]` shared slices are supported. Mutable references need a place bridge
+and are rejected by this free-function generator.
+
+IO and filesystem functions use this path, including `Result`, optional error paths
+and `Vec<string>` results. Error classification stays beside `std::io`. Execution
+installs host functions and nominal types from the shared declarations; it does not
+maintain an IO function table or rebuild errors. Host functions retain capability-checked
+bytecode imports and output-handler overrides. The older numeric/string method output
+adapter remains separate for now.
+
 Mark public Rust functions inside `#[decl_rils(std::fs)]` with `#[rils_fn]` to export their
 signatures and documentation to Rils. Unmarked functions remain Rust helpers. The Rust body is
 kept as the implementation; the execution adapter converts Rils values at the boundary. For

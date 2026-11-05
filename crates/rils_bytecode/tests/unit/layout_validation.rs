@@ -58,6 +58,32 @@ fn external_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
 }
 
 #[test]
+fn host_capability_record_and_enum_schemas_are_verified_against_the_declarations() {
+    let original = crate::image::compile("42").unwrap().to_bytes().unwrap();
+    for case in 0..4 {
+        let mut module = BytecodeModule::from_bytes(&original).unwrap();
+        match case {
+            0 => record(&mut module, "std::io::Error").fields[1].type_annotation = Type::Bool,
+            1 => record(&mut module, "std::io::Error").fields.swap(0, 1),
+            2 => enumeration(&mut module, "std::io::ErrorKind")
+                .variants
+                .swap(0, 1),
+            _ => {
+                enumeration(&mut module, "std::io::ErrorKind")
+                    .variants
+                    .pop();
+            }
+        }
+        assert!(module.verify().is_err(), "case {case}");
+        assert!(module.to_bytes().is_err(), "case {case}");
+        assert!(
+            BytecodeModule::from_bytes(&external_image(&original, &module)).is_err(),
+            "case {case}"
+        );
+    }
+}
+
+#[test]
 fn external_layout_tables_are_verified_before_loading_exporting_or_execution() {
     let source = include_str!("../fixtures/recursive_layouts/external_table.rils");
     let original = crate::image::compile(source).unwrap().to_bytes().unwrap();

@@ -83,7 +83,7 @@ impl ProgramLowerer {
         let mut functions = HashMap::new();
         let mut types = HashMap::new();
         let mut type_definitions = Vec::new();
-        for declaration in rils_frontend::standard_library::builtin_runtime_struct_declarations() {
+        for declaration in rils_frontend::standard_library::builtin_struct_declarations() {
             types.insert(declaration.name.into(), type_definitions.len());
             type_definitions.push(HirTypeDefinition::Struct {
                 name: declaration.name.into(),
@@ -92,7 +92,7 @@ impl ProgramLowerer {
                 fields: declaration.fields.clone(),
             });
         }
-        for declaration in rils_frontend::standard_library::builtin_runtime_enum_declarations() {
+        for declaration in rils_frontend::standard_library::builtin_enum_declarations() {
             types.insert(declaration.name.into(), type_definitions.len());
             type_definitions.push(HirTypeDefinition::Enum {
                 name: declaration.name.into(),

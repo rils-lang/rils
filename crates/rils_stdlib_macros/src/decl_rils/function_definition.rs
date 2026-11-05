@@ -13,6 +13,26 @@ use crate::type_patterns;
 
 pub(crate) mod callback_signature;
 mod native;
+mod ordinary;
+
+pub(super) fn ordinary_helper(
+    path: Path,
+    function: ItemFn,
+) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    let (function, native_callback, shadow_callback) = callback_signature::expose(function)?;
+    let input = Input {
+        path,
+        function,
+        native_callback,
+        shadow_callback,
+    };
+    input.validate()?;
+    if native_callback {
+        Ok(None)
+    } else {
+        ordinary::helper(&input).map(Some)
+    }
+}
 
 struct Input {
     path: Path,
@@ -36,7 +56,7 @@ pub(crate) fn registry_tokens(
     if native_callback {
         native::tokens(&input).map(Some)
     } else {
-        Ok(None)
+        Ok(Some(ordinary::registry(&input)))
     }
 }
 
@@ -318,10 +338,13 @@ impl Input {
             .type_params()
             .map(|parameter| parameter.ident.to_string())
             .collect::<Vec<_>>();
-        let native_symbol = if self.native_callback {
-            quote!(Some(#path))
-        } else {
+        // Host functions are linked through capability imports, even when their
+        // Rust call bridge is generated. They must not become unchecked native
+        // bytecode imports. Their bridge uses the canonical declaration path.
+        let native_symbol = if capability.starts_with("std::") {
             quote!(None)
+        } else {
+            quote!(Some(#path))
         };
         Ok(quote! {
             use crate::TypePattern;

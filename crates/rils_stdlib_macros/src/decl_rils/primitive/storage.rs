@@ -17,6 +17,20 @@ pub(super) fn host_mapping(primitive: &Ident) -> syn::Item {
     }
 }
 
+pub(super) fn output_mapping(primitive: &Ident) -> syn::Item {
+    let name = primitive.to_string();
+    syn::parse_quote! {
+        impl crate::native::bridge::NativeOutput for #primitive {
+            fn output_type() -> crate::Type { crate::Type::from_primitive_name(#name).expect("declared primitive") }
+            fn into_native(self, layout: std::rc::Rc<rils_value::DynamicLayout>) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
+                crate::native::bridge::check_type::<Self>(&layout)?;
+                if layout.is_rust_type::<Self>() { rils_value::DynamicValue::from_rust(layout, self) }
+                else { rils_value::DynamicValue::from_rust(layout, Number(self)) }
+            }
+        }
+    }
+}
+
 pub(super) fn execution_bridge(primitive: &Ident, module: &Ident) -> TokenStream {
     let conversions = super::conversion::execution(primitive, module);
     let constructor = format_ident!("native_{primitive}");

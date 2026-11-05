@@ -2,6 +2,30 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
+## Ordinary function bridges
+
+`#[decl_rils(...)]` generates ordinary `#[rils_fn]` call helpers in the original Rust
+module, so imported Rust types and function bodies keep their normal meaning. The
+aggregate native registry collects those helpers without an IO-specific list. Helpers
+validate arity, obtain mapped inputs through `NativeBridge`, invoke the original
+function, then transfer its result through `NativeOutput`.
+
+For ordinary `#[rils_struct]` declarations with public named fields and `#[rils_enum]`
+declarations, the macro generates `NativeOutput` from declaration order and generic
+parameters. Unit, tuple and named enum variants are supported. Private/opaque storage
+needs its declared storage protocol or an explicit `NativeOutput` implementation
+beside the declaration. An explicit implementation on the exported type takes
+precedence over automatic generation. Composed outputs move their fields and require
+neither Rust Clone nor intermediate execution Values.
+
+The default input bridge supports mapped `RilsHostType + Clone` leaves, shared
+references to those mapped values, owned Display parameters, and variadic shared
+slices. Arbitrary aggregate inputs and mutable-reference writeback are not supplied
+by this bridge. Existing callback signatures retain their fallible callback path.
+Unsupported Rust bounds or output types fail at compilation rather than falling back
+to hand-written execution adapters. `std` functions remain capability imports; their
+canonical declaration path selects the generated bridge.
+
 ## Layout dependencies
 
 Type metadata carries `BuiltinLayout::Inline(fields)` or `BuiltinLayout::Independent`.

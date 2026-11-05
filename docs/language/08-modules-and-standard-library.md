@@ -209,6 +209,9 @@ Manifest 声明的 inline host value 与 handle 可以由嵌入宿主安装 form
 
 可失败的标准库 IO 使用 `std::io::Error`：
 
+解释器与字节码均支持读取错误字段和匹配 `std::io::ErrorKind`，从 `.rilbc` 加载后行为相同。
+字节码执行仍需启用对应的 `std::io` / `std::fs` 宿主能力。
+
 ```rust
 use std::io::Error;
 
