@@ -29,6 +29,7 @@
 
 ```console
 cargo fmt --check
+python tools/generate-test-suites.py --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```

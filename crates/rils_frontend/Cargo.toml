@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "rils_frontend"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +14,7 @@ include = ["/Cargo.toml", "/src/**"]
 rils_builtins.workspace = true
 rils_host.workspace = true
 rils_syntax.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
