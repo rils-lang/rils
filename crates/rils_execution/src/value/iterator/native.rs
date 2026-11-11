@@ -16,13 +16,8 @@ impl Value {
                 name: "Iter".into(),
                 arguments: vec![iterator.element_type.clone()],
             });
-        let descriptor = NativeType::new::<OwnedIteratorValue>(ty)
-            .with_children::<OwnedIteratorValue>()
-            .register_method(native_ops::NEXT, |call| {
-                call.receiver::<OwnedIteratorValue, _>(OwnedIteratorValue::next_option)?
-            });
         Self::Native(
-            NativeObject::new(Rc::new(descriptor), iterator)
+            NativeObject::new(owned_descriptor(ty), iterator)
                 .expect("matching native iterator registration"),
         )
     }
@@ -57,6 +52,16 @@ impl Value {
                 .expect("matching native iterator registration"),
         )
     }
+}
+
+pub(crate) fn owned_descriptor(ty: Type) -> Rc<NativeType> {
+    Rc::new(
+        NativeType::new::<OwnedIteratorValue>(ty)
+            .with_children::<OwnedIteratorValue>()
+            .register_method(native_ops::NEXT, |call| {
+                call.receiver::<OwnedIteratorValue, _>(OwnedIteratorValue::next_option)?
+            }),
+    )
 }
 
 impl NativeChildren<Value> for BorrowedIndexedIteratorValue {

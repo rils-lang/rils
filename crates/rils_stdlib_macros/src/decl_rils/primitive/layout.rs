@@ -2,7 +2,7 @@
 
 use super::Definition;
 use proc_macro::TokenStream;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::{ItemMod, Path};
 
 pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
@@ -13,6 +13,7 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
     let family = definition.family.iter().map(|mapping| {
         let copy = definition.traits_for(mapping).iter().any(|path| path.is_ident("Copy"));
         let primitive = &mapping.primitive;
+        let native_constructor = format_ident!("native_{primitive}");
         let variant = mapping.variant();
         let type_token = if definition.float {
             quote!(crate::Type::Float(crate::FloatType::#variant))
@@ -41,11 +42,7 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
                 #type_token => Some(
                     value.into_rust::<#primitive>()
                         .map_err(|(_, message)| message)
-                        .and_then(|number| {
-                            <#wrapper<#primitive> as crate::numeric::native::NativeOutput>::into_value(
-                                #wrapper(number)
-                            )
-                        }),
+                        .map(|number| crate::value::#native_constructor(number).into()),
                 ),
             },
         )

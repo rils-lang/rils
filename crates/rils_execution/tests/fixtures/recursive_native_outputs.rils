@@ -1,0 +1,5 @@
+struct Node<T> { value: T, children: Vec<Node<T>> }
+enum Tree { Empty, Leaf(i32), Branch { children: Vec<Tree> } }
+struct Left { children: Vec<Right> }
+struct Right { children: Vec<Left> }
+struct LazyNode { branches: Vec<LazyNode>, children: Iter<LazyNode>, labels: Iter<i32> }

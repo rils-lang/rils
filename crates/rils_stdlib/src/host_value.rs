@@ -43,9 +43,8 @@ macro_rules! native_output {
     ($($ty:ty => $kind:expr),* $(,)?) => {$(
         impl crate::native::bridge::NativeOutput for $ty {
             fn output_type() -> crate::Type { $kind }
-            fn into_native(self, layout: std::rc::Rc<rils_value::DynamicLayout>) -> Result<rils_value::DynamicValue, String> {
-                crate::native::bridge::check_type::<Self>(&layout)?;
-                rils_value::DynamicValue::from_rust(layout, self)
+            fn prepare(context: &impl crate::native::bridge::OutputContext) -> Result<crate::native::bridge::OutputPlan<Self>, String> {
+                Ok(crate::native::bridge::OutputPlan::new(context.layout(&Self::output_type())?, |value, layout| rils_value::DynamicValue::from_rust(layout, value)))
             }
         }
     )*};

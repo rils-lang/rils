@@ -6,7 +6,7 @@ pub(crate) trait NativeInput: Sized {
     fn from_value(value: &Value) -> Result<Self, String>;
 }
 
-pub(crate) use crate::runtime_builtins::native_output::NativeOutput;
+use rils_stdlib::native::bridge::NativeOutput;
 
 /// Reads a Copy payload through the declaration's Rust mapping and reports
 /// mismatched language types without exposing the erased Rust storage type.

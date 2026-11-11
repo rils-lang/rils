@@ -38,7 +38,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<TokenStream> {
                 }
                 let mut arguments = arguments.into_iter();
                 let result = #call;
-                crate::runtime_builtins::native_output::NativeOutput::into_value(result)
+                crate::runtime_builtins::output::value(result)
             })()),
         });
         symbols.push(symbol);

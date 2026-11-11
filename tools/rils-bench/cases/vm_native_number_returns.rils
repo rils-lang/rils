@@ -1,0 +1,10 @@
+pub fn run(limit: i32) -> i32 {
+    let mut index: i32 = 0;
+    while index < limit {
+        let pair = index.overflowing_add(1);
+        assert!(!pair.1);
+        let next: i32 = pair.0;
+        index = next.checked_add(0i32).unwrap();
+    }
+    index
+}

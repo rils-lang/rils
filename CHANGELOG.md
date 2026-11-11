@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 标准库方法与 IO 共用可缓存的原生输出转换计划，支持嵌套迭代器及经 Vec/Iter 间接递归的 Rust 返回类型，保留惰性转换、完整类型与析构。Rust 自定义 `NativeOutput` 实现从 `into_native(self, layout)` 迁移为 `prepare(&impl OutputContext) -> Result<OutputPlan<Self>, String>`；组合类型通过 `register` 遍历依赖，再通过上下文获取子计划，惰性结果转换时用 `OutputRef::retain` 持有依赖。Rils 语法、C ABI 与 v8 编码不变。
+
 - Rust 标准库声明宏支持普通自由函数的自动原生桥接，以及公开字段结构体、枚举的拥有型返回值转换。IO/文件系统接入同一生成链，保留结构化错误、路径、能力授权与输出回调；补齐编译后 `std::io::Error` 字段读取和 `ErrorKind` 模式匹配。
 
 - 降低原生数组与集合的索引、嵌套字段读写开销：短期视图的常见路径以内联形式保存，深路径按需分配；缓冲区搬移复用连续活区间检查，避免逐项扫描整个重叠区间。保留部分 move、多个词法可变引用和跨容器投影检查。新增可配置数组/序列与嵌套深度的读写基准；路径分配与布局描述符分配分别评估。Rust 公共接口、Rils 语义、C ABI 与 v8 编码不变。

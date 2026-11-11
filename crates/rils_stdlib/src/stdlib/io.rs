@@ -127,22 +127,27 @@ impl crate::native::bridge::NativeOutput for std::io::ErrorKind {
     fn output_type() -> crate::Type {
         <ErrorKind as crate::native::bridge::NativeOutput>::output_type()
     }
-    fn into_native(
-        self,
-        layout: std::rc::Rc<rils_value::DynamicLayout>,
-    ) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
-        let kind = match self {
-            Self::NotFound => ErrorKind::NotFound,
-            Self::PermissionDenied => ErrorKind::PermissionDenied,
-            Self::AlreadyExists => ErrorKind::AlreadyExists,
-            Self::InvalidInput => ErrorKind::InvalidInput,
-            Self::InvalidData => ErrorKind::InvalidData,
-            Self::TimedOut => ErrorKind::TimedOut,
-            Self::Interrupted => ErrorKind::Interrupted,
-            Self::UnexpectedEof => ErrorKind::UnexpectedEof,
-            Self::WriteZero => ErrorKind::WriteZero,
-            _ => ErrorKind::Other,
-        };
-        crate::native::bridge::NativeOutput::into_native(kind, layout)
+    fn prepare(
+        context: &impl crate::native::bridge::OutputContext,
+    ) -> std::result::Result<crate::native::bridge::OutputPlan<Self>, std::string::String> {
+        let native = context.plan::<ErrorKind>()?;
+        Ok(crate::native::bridge::OutputPlan::new(
+            native.layout()?,
+            move |value, _| {
+                let kind = match value {
+                    Self::NotFound => ErrorKind::NotFound,
+                    Self::PermissionDenied => ErrorKind::PermissionDenied,
+                    Self::AlreadyExists => ErrorKind::AlreadyExists,
+                    Self::InvalidInput => ErrorKind::InvalidInput,
+                    Self::InvalidData => ErrorKind::InvalidData,
+                    Self::TimedOut => ErrorKind::TimedOut,
+                    Self::Interrupted => ErrorKind::Interrupted,
+                    Self::UnexpectedEof => ErrorKind::UnexpectedEof,
+                    Self::WriteZero => ErrorKind::WriteZero,
+                    _ => ErrorKind::Other,
+                };
+                native.encode(kind)
+            },
+        ))
     }
 }

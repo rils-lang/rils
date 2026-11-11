@@ -41,14 +41,27 @@ pub(super) fn outputs(module: &ItemMod, path: &Path) -> syn::Result<Vec<Item>> {
         let (implementation, _, constraints) = bounded.split_for_impl();
         let (_, arguments, _) = generics.split_for_impl();
         let parameters = generics.type_params().map(|p| &p.ident);
+        let mut prepares = Vec::new();
+        let mut registrations = Vec::new();
+        let mut layouts = Vec::new();
         let body = if let Some(fields) = fields {
             let names = fields
                 .iter()
                 .map(|f| f.ident.as_ref().expect("named field"))
                 .collect::<Vec<_>>();
-            let indices = 0..names.len();
+            let plans = fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    let plan = format_ident!("plan_{index}");
+                    let ty = &field.ty;
+                    prepares.push(quote!(let #plan = context.plan::<#ty>()?;));
+                    registrations.push(quote!(context.register::<#ty>()?;));
+                    plan
+                })
+                .collect::<Vec<_>>();
             quote! {
-                let values = vec![#(::rils_stdlib::native::bridge::NativeOutput::into_native(self.#names, layout.field_layout(#indices)?)?),*];
+                let values = vec![#(#plans.encode(value.#names)?),*];
                 ::rils_stdlib::native::bridge::DynamicValue::record(layout, values)
             }
         } else {
@@ -66,32 +79,45 @@ pub(super) fn outputs(module: &ItemMod, path: &Path) -> syn::Result<Vec<Item>> {
                         quote!(Self::#variant_name { #(#names: #bindings),* })
                     }
                 };
-                let indices = 0..bindings.len();
+                let plans = variant.fields.iter().enumerate().map(|(field_index, field)| {
+                    let plan = format_ident!("plan_{index}_{field_index}");
+                    let ty = &field.ty;
+                    prepares.push(quote!(let #plan = context.plan::<#ty>()?;));
+                    registrations.push(quote!(context.register::<#ty>()?;));
+                    plan
+                }).collect::<Vec<_>>();
+                let child = format_ident!("variant_{index}");
+                layouts.push(quote!(let #child = layout.variant_alternatives().and_then(|items| items.get(#index).cloned()).ok_or("native enum variant layout is unavailable")?;));
                 let payload = if matches!(variant.fields, Fields::Unit) {
-                    quote!(::rils_stdlib::native::bridge::DynamicValue::from_rust(child, ())?)
+                    quote!(::rils_stdlib::native::bridge::DynamicValue::from_rust(#child.clone(), ())?)
                 } else {
                     quote! {
-                        ::rils_stdlib::native::bridge::DynamicValue::record(child.clone(), vec![
-                            #(::rils_stdlib::native::bridge::NativeOutput::into_native(#bindings, child.field_layout(#indices)?)?),*
+                        ::rils_stdlib::native::bridge::DynamicValue::record(#child.clone(), vec![
+                            #(#plans.encode(#bindings)?),*
                         ])?
                     }
                 };
                 quote! { #pattern => {
-                    let child = layout.variant_alternatives().and_then(|items| items.get(#index).cloned()).ok_or("native enum variant layout is unavailable")?;
                     let payload = #payload;
                     ::rils_stdlib::native::bridge::DynamicValue::variant(layout, #index, payload)
                 } }
-            });
-            quote!(match self { #(#arms),* })
+            }).collect::<Vec<_>>();
+            quote!(match value { #(#arms),* })
         };
         let tokens = quote! {
             impl #implementation ::rils_stdlib::native::bridge::NativeOutput for #name #arguments #constraints {
+                fn register(context: &impl ::rils_stdlib::native::bridge::OutputContext) -> std::result::Result<(), std::string::String> {
+                    #(#registrations)*
+                    Ok(())
+                }
                 fn output_type() -> ::rils_stdlib::Type {
                     ::rils_stdlib::Type::Named { name: #type_name.into(), arguments: vec![#(<#parameters as ::rils_stdlib::native::bridge::NativeOutput>::output_type()),*] }
                 }
-                fn into_native(self, layout: std::rc::Rc<::rils_stdlib::native::bridge::DynamicLayout>) -> std::result::Result<::rils_stdlib::native::bridge::DynamicValue, std::string::String> {
-                    ::rils_stdlib::native::bridge::check_type::<Self>(&layout)?;
-                    #body
+                fn prepare(context: &impl ::rils_stdlib::native::bridge::OutputContext) -> std::result::Result<::rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String> {
+                    #(#prepares)*
+                    let layout = context.layout(&Self::output_type())?;
+                    #(#layouts)*
+                    Ok(::rils_stdlib::native::bridge::OutputPlan::new(layout, move |value: Self, layout| { #body }))
                 }
             }
         };

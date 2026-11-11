@@ -212,17 +212,27 @@ impl<T: crate::native::bridge::NativeOutput> crate::native::bridge::NativeOutput
             arguments: vec![T::output_type()],
         }
     }
-    fn into_native(
-        self,
-        layout: std::rc::Rc<rils_value::DynamicLayout>,
-    ) -> Result<rils_value::DynamicValue, String> {
-        crate::native::bridge::check_type::<Self>(&layout)?;
-        let item = layout.sequence_item()?;
-        let values = self
-            .into_iter()
-            .map(|value| value.into_native(item.clone()))
-            .collect::<Result<_, _>>()?;
-        rils_value::DynamicValue::sequence(layout, values)
+    fn register(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> std::result::Result<(), std::string::String> {
+        context.register::<T>()?;
+        Ok(())
+    }
+    fn prepare(
+        context: &impl crate::native::bridge::OutputContext,
+    ) -> Result<crate::native::bridge::OutputPlan<Self>, String> {
+        let item = context.plan::<T>()?;
+        let layout = context.layout(&Self::output_type())?;
+        Ok(crate::native::bridge::OutputPlan::new(
+            layout,
+            move |values: Self, layout| {
+                let values = values
+                    .into_iter()
+                    .map(|value| item.encode(value))
+                    .collect::<Result<_, _>>()?;
+                rils_value::DynamicValue::sequence(layout, values)
+            },
+        ))
     }
 }
 

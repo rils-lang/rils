@@ -3,7 +3,9 @@ use std::{fmt, rc::Rc};
 use rils_stdlib::{
     Type,
     host_value::RilsHostType,
-    native::bridge::{NativeBridge, NativeOutput},
+    native::bridge::{
+        NativeBridge, NativeGenerator, NativeOutput, OutputContext, OutputPlan, OutputRef,
+    },
 };
 use rils_value::{DynamicLayout, DynamicValue};
 
@@ -29,9 +31,37 @@ impl NativeBridge for Bridge {
         T::with_composed_ref(value.0.view(), Clone::clone)
     }
     fn output<T: NativeOutput>(&self, value: T) -> Result<Self::Value, String> {
-        value
-            .into_native(layout(&T::output_type()))
-            .map(BoundaryValue)
+        self.plan::<T>()?.encode(value).map(BoundaryValue)
+    }
+}
+
+impl OutputContext for Bridge {
+    fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, String> {
+        Ok(layout(ty))
+    }
+    fn plan<T: NativeOutput>(&self) -> Result<OutputRef<T>, String> {
+        Ok(T::prepare(self)?.into())
+    }
+    fn generator_plan(&self, _: Type, _: Type) -> Result<OutputPlan<NativeGenerator>, String> {
+        Err("fixture generator unavailable".into())
+    }
+}
+
+struct CustomLayouts(Vec<Rc<DynamicLayout>>);
+impl OutputContext for CustomLayouts {
+    fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, String> {
+        Ok(self
+            .0
+            .iter()
+            .find(|layout| layout.rils_type() == ty)
+            .cloned()
+            .unwrap_or_else(|| layout(ty)))
+    }
+    fn plan<T: NativeOutput>(&self) -> Result<OutputRef<T>, String> {
+        Ok(T::prepare(self)?.into())
+    }
+    fn generator_plan(&self, _: Type, _: Type) -> Result<OutputPlan<NativeGenerator>, String> {
+        Err("fixture generator unavailable".into())
     }
 }
 
@@ -157,8 +187,7 @@ fn variadic_and_generic_display_inputs_use_the_common_bridge() {
             .is_err()
     );
     assert!(
-        fixture::Reply::<i32>::Empty
-            .into_native(layout(&Type::String))
+        rils_stdlib::native::bridge::check_type::<fixture::Reply<i32>>(&layout(&Type::String))
             .is_err()
     );
 }
@@ -176,8 +205,11 @@ fn structural_output_moves_non_clone_payloads_and_drops_partial_conversions() {
         fn output_type() -> Type {
             Type::named("Tracked")
         }
-        fn into_native(self, layout: Rc<DynamicLayout>) -> Result<DynamicValue, String> {
-            DynamicValue::from_rust(layout, self)
+        fn prepare(context: &impl OutputContext) -> Result<OutputPlan<Self>, String> {
+            Ok(OutputPlan::new(
+                context.layout(&Self::output_type())?,
+                |value, layout| DynamicValue::from_rust(layout, value),
+            ))
         }
     }
     for invalid in [false, true] {
@@ -204,10 +236,114 @@ fn structural_output_moves_non_clone_payloads_and_drops_partial_conversions() {
             ],
         )
         .unwrap();
-        let result = output.into_native(layout);
+        let context = CustomLayouts(vec![layout.field_layout(0).unwrap(), layout]);
+        let result = context
+            .plan::<fixture::Parcel<Tracked>>()
+            .unwrap()
+            .encode(output);
         assert_eq!(result.is_err(), invalid);
         assert_eq!(drops.get(), usize::from(invalid));
         drop(result);
         assert_eq!(drops.get(), 1);
     }
+}
+
+#[test]
+fn derived_record_and_enum_prepare_nested_generators_before_their_layouts() {
+    use rils_stdlib::stdlib::iterator::Iter;
+    use std::{cell::RefCell, collections::HashMap};
+    type Record = fixture::Parcel<Iter<i32>>;
+    type Output = fixture::Reply<Record>;
+
+    #[derive(Default)]
+    struct Context(RefCell<HashMap<Type, Rc<DynamicLayout>>>);
+    impl OutputContext for Context {
+        fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, String> {
+            if ty == &Record::output_type() || ty == &Output::output_type() {
+                return self
+                    .0
+                    .borrow()
+                    .get(ty)
+                    .cloned()
+                    .ok_or_else(|| "generator must be prepared before its containers".into());
+            }
+            Bridge.layout(ty)
+        }
+        fn plan<T: NativeOutput>(&self) -> Result<OutputRef<T>, String> {
+            Ok(T::prepare(self)?.into())
+        }
+        fn generator_plan(
+            &self,
+            ty: Type,
+            item: Type,
+        ) -> Result<OutputPlan<NativeGenerator>, String> {
+            assert_eq!(item, Type::I32);
+            let generator = DynamicLayout::of::<NativeGenerator>(ty);
+            let record = DynamicLayout::record(
+                Record::output_type(),
+                vec![
+                    ("number".into(), generator.clone()),
+                    ("label".into(), layout(&Type::String)),
+                ],
+            )?;
+            let output = DynamicLayout::named_variant(
+                Output::output_type(),
+                vec![
+                    ("Empty".into(), DynamicLayout::of::<()>(Type::Unit)),
+                    (
+                        "One".into(),
+                        DynamicLayout::aggregate(
+                            Type::Tuple(vec![Record::output_type()]),
+                            vec![("0".into(), record.clone())],
+                        )?,
+                    ),
+                    (
+                        "Named".into(),
+                        DynamicLayout::aggregate(
+                            Type::Tuple(vec![Record::output_type(), Type::String]),
+                            vec![
+                                ("value".into(), record.clone()),
+                                ("label".into(), layout(&Type::String)),
+                            ],
+                        )?,
+                    ),
+                ],
+            )?;
+            self.0.borrow_mut().insert(Record::output_type(), record);
+            self.0.borrow_mut().insert(Output::output_type(), output);
+            Ok(OutputPlan::new(generator, |values, layout| {
+                DynamicValue::from_rust(layout, values)
+            }))
+        }
+    }
+
+    let polls = Rc::new(std::cell::Cell::new(0));
+    let counter = polls.clone();
+    let input = Output::One(fixture::Parcel {
+        number: Iter::from_generator(std::iter::once(42_i32).inspect(move |_| {
+            counter.set(counter.get() + 1);
+        })),
+        label: "nested".to_owned().into(),
+    });
+    let output = Context::default()
+        .plan::<Output>()
+        .unwrap()
+        .encode(input)
+        .unwrap();
+    assert_eq!(polls.get(), 0);
+    assert_eq!(output.descriptor().rils_type(), &Output::output_type());
+    let (_, mut payload) = output.take_variant().unwrap();
+    let mut record = payload.take_field(0).unwrap();
+    let mut generator = record
+        .take_field(0)
+        .unwrap()
+        .into_rust::<NativeGenerator>()
+        .ok()
+        .unwrap();
+    assert_eq!(
+        generator.next().unwrap().unwrap().into_rust::<i32>().ok(),
+        Some(42)
+    );
+    assert_eq!(polls.get(), 1);
+    assert!(generator.next().is_none());
 }

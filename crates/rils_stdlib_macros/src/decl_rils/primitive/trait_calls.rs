@@ -215,7 +215,7 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                         }
                         #witness
                         let result = #call;
-                        crate::runtime_builtins::native_output::NativeOutput::into_value(result)
+                        crate::runtime_builtins::output::value(result)
                     })()),
                 };
                 if method.sig.receiver().is_some() {

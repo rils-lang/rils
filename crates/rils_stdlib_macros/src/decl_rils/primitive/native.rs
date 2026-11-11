@@ -82,7 +82,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     #receiver_input
                     #(#argument_inputs)*
                     #preflight
-                    super::NativeOutput::into_value(#call)
+                    crate::runtime_builtins::output::value(#call)
                 })())
             })
         }).collect::<syn::Result<Vec<_>>>();
@@ -169,7 +169,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                         let receiver = context.receiver::<#rust_type, _>(|value| *value)?;
                         #(#inputs)*
                         #preflight
-                        super::NativeOutput::into_value(receiver.#method_name(#(#names),*))
+                        crate::runtime_builtins::output::value(receiver.#method_name(#(#names),*))
                     })
                 })
             })

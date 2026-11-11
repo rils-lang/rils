@@ -50,7 +50,7 @@ pub(super) fn integer_loop(work: usize) -> Result<Benchmark, String> {
     )
 }
 
-fn benchmark_case(
+pub(super) fn benchmark_case(
     case_name: &'static str,
     function: &'static str,
     work: usize,
@@ -118,7 +118,7 @@ fn read_case(name: &str) -> Result<String, String> {
 
 fn execution_limits(work: usize) -> ExecutionLimits {
     ExecutionLimits::new(
-        work.saturating_mul(32),
+        work.max(1).saturating_mul(256),
         ExecutionLimits::default().max_call_depth,
     )
 }

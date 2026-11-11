@@ -243,12 +243,13 @@ impl crate::native::bridge::NativeOutput for String {
     fn output_type() -> crate::Type {
         crate::Type::String
     }
-    fn into_native(
-        self,
-        layout: std::rc::Rc<rils_value::DynamicLayout>,
-    ) -> Result<rils_value::DynamicValue, std::string::String> {
-        crate::native::bridge::check_type::<Self>(&layout)?;
-        rils_value::DynamicValue::from_rust(layout, self)
+    fn prepare(
+        context: &impl crate::native::bridge::OutputContext,
+    ) -> Result<crate::native::bridge::OutputPlan<Self>, std::string::String> {
+        Ok(crate::native::bridge::OutputPlan::new(
+            context.layout(&Self::output_type())?,
+            |value, layout| rils_value::DynamicValue::from_rust(layout, value),
+        ))
     }
 }
 
@@ -256,11 +257,14 @@ impl crate::native::bridge::NativeOutput for std::string::String {
     fn output_type() -> crate::Type {
         crate::Type::String
     }
-    fn into_native(
-        self,
-        layout: std::rc::Rc<rils_value::DynamicLayout>,
-    ) -> Result<rils_value::DynamicValue, Self> {
-        crate::native::bridge::NativeOutput::into_native(String::from(self), layout)
+    fn prepare(
+        context: &impl crate::native::bridge::OutputContext,
+    ) -> Result<crate::native::bridge::OutputPlan<Self>, Self> {
+        let native = context.plan::<String>()?;
+        Ok(crate::native::bridge::OutputPlan::new(
+            native.layout()?,
+            move |value, _| native.encode(String::from(value)),
+        ))
     }
 }
 

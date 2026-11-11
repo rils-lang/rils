@@ -1,5 +1,6 @@
 //! Trait requirements for language types without a named standard-library owner.
 use rils_syntax::Type;
+mod output;
 
 pub fn structural_trait_requirements(target: &Type, required: &Type) -> Option<Vec<Type>> {
     let Type::Named { name, arguments } = required else {

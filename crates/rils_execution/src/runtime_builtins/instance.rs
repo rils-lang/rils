@@ -1,15 +1,7 @@
 //! Borrowed access and result conversion for declaration-selected Rust instances.
 use rils_native::NativeInstance;
-use rils_value::DynamicValue;
 
-use crate::{
-    Type, Value,
-    value::{native_receiver::NativeReceiver, record_codec::NativeRecordCodec},
-};
-
-pub(super) fn value<T: NativeInstance>(value: T) -> Result<Value, String> {
-    NativeRecordCodec::default().from_native(DynamicValue::from_rust(T::native_layout(), value)?)
-}
+use crate::{Type, Value, value::native_receiver::NativeReceiver};
 
 pub(super) fn shared<T: NativeInstance, R>(
     value: &Value,

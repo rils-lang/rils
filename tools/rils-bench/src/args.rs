@@ -8,6 +8,12 @@ pub(crate) enum Scenario {
     CounterLoop,
     #[value(name = "vm-integer-loop")]
     IntegerLoop,
+    #[value(name = "vm-native-number-returns")]
+    NativeNumberReturns,
+    #[value(name = "vm-native-string-returns")]
+    NativeStringReturns,
+    #[value(name = "vm-native-iterator-returns")]
+    NativeIteratorReturns,
     #[value(name = "sequence-build")]
     SequenceBuild,
     #[value(name = "sequence-index")]

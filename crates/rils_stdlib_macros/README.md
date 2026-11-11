@@ -16,7 +16,14 @@ parameters. Unit, tuple and named enum variants are supported. Private/opaque st
 needs its declared storage protocol or an explicit `NativeOutput` implementation
 beside the declaration. An explicit implementation on the exported type takes
 precedence over automatic generation. Composed outputs move their fields and require
-neither Rust Clone nor intermediate execution Values.
+neither Rust Clone nor intermediate execution Values. Generated `register` methods
+traverse field types before layout snapshots are created, including recursive
+fields. Generated `prepare` methods obtain child output references before resolving
+the outer layout. The shared cache reserves forward references for recursive and
+mutually recursive types. Variant payload layouts are prepared
+once. Numeric/string methods, mapped primitives and finite instances use the same
+standard-library protocol as ordinary free functions; execution emits no separate
+per-type output trait implementations.
 
 The default input bridge supports mapped `RilsHostType + Clone` leaves, shared
 references to those mapped values, owned Display parameters, and variadic shared

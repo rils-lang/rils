@@ -54,7 +54,9 @@ errors; an absent registration returns `None`.
 
 Ordinary `#[rils_fn]` functions receive an automatically generated Rust call bridge
 from `#[decl_rils]`. `native::bridge::NativeBridge` supplies mapped leaf inputs and
-a result sink; `NativeOutput` moves the Rust result into the supplied Rils layout.
+a result sink; `NativeOutput::prepare` builds an `OutputPlan<T>` that moves Rust
+results into the declared Rils layout. The same protocol serves numeric, string,
+mapped primitive and finite-instance method results.
 Public-field structs and unit, tuple and record enum variants derive this conversion
 from the same declaration, including generic fields. The default bridge reads inputs
 through `RilsHostType + Clone` at the Rust boundary; it does not add an implicit script
@@ -66,8 +68,40 @@ IO and filesystem functions use this path, including `Result`, optional error pa
 and `Vec<string>` results. Error classification stays beside `std::io`. Execution
 installs host functions and nominal types from the shared declarations; it does not
 maintain an IO function table or rebuild errors. Host functions retain capability-checked
-bytecode imports and output-handler overrides. The older numeric/string method output
-adapter remains separate for now.
+bytecode imports and output-handler overrides. The execution-owned `NativeOutput`
+trait and its per-type implementations have been removed.
+
+Plans compose child plans for Option, Result, pairs, vectors, public records and
+enum variants. `Iter<T>` prepares its item conversion once and supplies a lazy
+native generator; nested iterators and optional iterators preserve their complete
+types after exhaustion. The backend supplies layouts, caches plans by Rust TypeId
+within its declaration context, registers generator handles and publishes values.
+Each iterator also prepares its `Option<Item>` result layout once. Conversion errors
+occur when the affected item is requested; dropping a partial iterator drops its remaining inputs.
+
+Custom Rust output mappings now implement `prepare(&impl OutputContext)` instead
+of `into_native(self, layout)`. Request children with `context.plan::<T>()`, then
+return `OutputPlan::new(layout, move |value, layout| ...)`. A child is an `OutputRef<T>`;
+its fallible `layout()` is available after preparation. `OutputPlans` reserves entries
+before preparing their converters, supporting recursive records/enums through Vec
+and Iter, including mutual recursion and empty containers. External references own
+the plan group; internal recursive edges are weak. Preparation failures and panics
+roll back newly created entries so a later request can retry.
+
+Before preparation, `NativeOutput::register` visits child types through
+`context.register::<T>()`; generators register their independent layouts through
+`register_generator`. Declaration macros and standard-library composites generate
+this traversal automatically. Custom composite mappings must forward registration
+to their children, and backends using `OutputPlans` must delegate both `register`
+and `plan` to it. This ensures recursive layout snapshots include all generator
+registrations regardless of field order.
+
+Plans may capture child references and declaration/layout metadata, but must not
+capture their execution context or runtime values. When a child reference escapes
+in a lazy result, promote it with `child.retain()?` during conversion; `Iter<T>` does
+this automatically. Retaining during preparation is rejected to prevent ownership
+cycles. A pending plan cannot be executed or queried for its layout before it is
+ready; recursive structural mappings only capture its reference at that stage.
 
 Mark public Rust functions inside `#[decl_rils(std::fs)]` with `#[rils_fn]` to export their
 signatures and documentation to Rils. Unmarked functions remain Rust helpers. The Rust body is

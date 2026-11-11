@@ -1,4 +1,8 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+pub use actual_stdlib::native;
+#[path = "support/output.rs"]
+mod output_context;
 
 #[path = "fixtures/string_traits.rs"]
 #[macro_use]
@@ -42,22 +46,34 @@ mod host_value {
 }
 
 mod runtime_builtins {
-    pub mod native_output {
-        pub trait NativeOutput {
-            fn into_value(self) -> Result<crate::Value, String>;
-        }
-
-        impl NativeOutput for crate::fixture::String {
-            fn into_value(self) -> Result<crate::Value, String> {
-                Ok(crate::Value::Text(self))
+    pub mod output {
+        pub fn value<T: crate::native::bridge::NativeOutput>(
+            value: T,
+        ) -> Result<crate::Value, String> {
+            let value = crate::output_context::encode(value)?;
+            if value.descriptor().rils_type() == &rils_syntax::Type::String {
+                value
+                    .into_rust::<crate::fixture::String>()
+                    .map(crate::Value::Text)
+            } else {
+                value.into_rust::<usize>().map(crate::Value::Usize)
             }
+            .map_err(|failure| failure.1)
         }
+    }
+}
 
-        impl NativeOutput for usize {
-            fn into_value(self) -> Result<crate::Value, String> {
-                Ok(crate::Value::Usize(self))
-            }
-        }
+impl native::bridge::NativeOutput for fixture::String {
+    fn output_type() -> rils_syntax::Type {
+        rils_syntax::Type::String
+    }
+    fn prepare(
+        _: &impl native::bridge::OutputContext,
+    ) -> Result<native::bridge::OutputPlan<Self>, String> {
+        Ok(native::bridge::OutputPlan::new(
+            rils_value::DynamicLayout::of::<Self>(Self::output_type()),
+            |value, layout| rils_value::DynamicValue::from_rust(layout, value),
+        ))
     }
 }
 

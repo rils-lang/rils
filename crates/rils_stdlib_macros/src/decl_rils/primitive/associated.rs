@@ -101,7 +101,7 @@ pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<Strin
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
-                crate::runtime_builtins::native_output::NativeOutput::into_value(<#owner>::#name(#(#inputs),*))
+                crate::runtime_builtins::output::value(<#owner>::#name(#(#inputs),*))
             })()),
         });
         symbols.push(symbol);

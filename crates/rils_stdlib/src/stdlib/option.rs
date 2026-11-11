@@ -18,21 +18,27 @@ mod native {
         fn output_type() -> rils_stdlib::Type {
             rils_stdlib::Type::Option(Box::new(T::output_type()))
         }
-        fn into_native(
-            self,
-            layout: std::rc::Rc<rils_value::DynamicLayout>,
-        ) -> Result<rils_value::DynamicValue, String> {
-            rils_stdlib::native::bridge::check_type::<Self>(&layout)?;
-            match self {
-                Self::None => rils_value::DynamicValue::none(layout),
-                Self::Some(value) => {
-                    let child = layout
-                        .option_item()
-                        .ok_or("native Option has no item layout")?;
-                    let value = value.into_native(child)?;
-                    rils_value::DynamicValue::some(layout, value)
-                }
-            }
+        fn register(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<(), std::string::String> {
+            context.register::<T>()?;
+            Ok(())
+        }
+        fn prepare(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String>
+        {
+            let item = context.plan::<T>()?;
+            let layout = context.layout(&Self::output_type())?;
+            Ok(rils_stdlib::native::bridge::OutputPlan::new(
+                layout,
+                move |value, layout| match value {
+                    Self::Some(value) => {
+                        rils_value::DynamicValue::some(layout, item.encode(value)?)
+                    }
+                    Self::None => rils_value::DynamicValue::none(layout),
+                },
+            ))
         }
     }
 
@@ -215,17 +221,25 @@ impl<T: rils_stdlib::native::bridge::NativeOutput> rils_stdlib::native::bridge::
     fn output_type() -> rils_stdlib::Type {
         <Option<T> as rils_stdlib::native::bridge::NativeOutput>::output_type()
     }
-    fn into_native(
-        self,
-        layout: std::rc::Rc<rils_value::DynamicLayout>,
-    ) -> Result<rils_value::DynamicValue, String> {
-        rils_stdlib::native::bridge::NativeOutput::into_native(
-            match self {
-                Some(value) => Option::Some(value),
-                None => Option::None,
+    fn register(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> std::result::Result<(), std::string::String> {
+        context.register::<T>()?;
+        Ok(())
+    }
+    fn prepare(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> Result<rils_stdlib::native::bridge::OutputPlan<Self>, String> {
+        let native = context.plan::<Option<T>>()?;
+        Ok(rils_stdlib::native::bridge::OutputPlan::new(
+            native.layout()?,
+            move |value, _| {
+                native.encode(match value {
+                    Some(value) => Option::Some(value),
+                    None => Option::None,
+                })
             },
-            layout,
-        )
+        ))
     }
 }
 

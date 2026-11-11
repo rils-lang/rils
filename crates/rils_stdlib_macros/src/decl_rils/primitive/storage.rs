@@ -22,10 +22,11 @@ pub(super) fn output_mapping(primitive: &Ident) -> syn::Item {
     syn::parse_quote! {
         impl crate::native::bridge::NativeOutput for #primitive {
             fn output_type() -> crate::Type { crate::Type::from_primitive_name(#name).expect("declared primitive") }
-            fn into_native(self, layout: std::rc::Rc<rils_value::DynamicLayout>) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
-                crate::native::bridge::check_type::<Self>(&layout)?;
-                if layout.is_rust_type::<Self>() { rils_value::DynamicValue::from_rust(layout, self) }
-                else { rils_value::DynamicValue::from_rust(layout, Number(self)) }
+            fn prepare(context: &impl crate::native::bridge::OutputContext) -> std::result::Result<crate::native::bridge::OutputPlan<Self>, std::string::String> {
+                Ok(crate::native::bridge::OutputPlan::new(context.layout(&Self::output_type())?, |value, layout| {
+                    if layout.is_rust_type::<Self>() { rils_value::DynamicValue::from_rust(layout, value) }
+                    else { rils_value::DynamicValue::from_rust(layout, Number(value)) }
+                }))
             }
         }
     }
@@ -51,6 +52,18 @@ pub(super) fn execution_bridge(primitive: &Ident, module: &Ident) -> TokenStream
             }
             fn into_value(self) -> crate::Value {
                 #constructor(self).into()
+            }
+        }
+    }
+}
+
+pub(super) fn wrapper_output_mapping(primitive: &Ident) -> syn::Item {
+    syn::parse_quote! {
+        impl crate::native::bridge::NativeOutput for Number<#primitive> {
+            fn output_type() -> crate::Type { <#primitive as crate::native::bridge::NativeOutput>::output_type() }
+            fn prepare(context: &impl crate::native::bridge::OutputContext) -> std::result::Result<crate::native::bridge::OutputPlan<Self>, std::string::String> {
+                let raw = context.plan::<#primitive>()?;
+                Ok(crate::native::bridge::OutputPlan::new(raw.layout()?, move |value: Self, _| raw.encode(value.0)))
             }
         }
     }

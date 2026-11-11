@@ -7,7 +7,7 @@ use crate::{
     value::{EnumType, StructType},
 };
 
-pub(super) fn context() -> crate::runtime_builtins::NativeOwnedContext {
+pub(crate) fn context() -> crate::runtime_builtins::NativeOwnedContext {
     let mut context = crate::runtime_builtins::NativeOwnedContext::default();
     for declaration in rils_builtins::BUILTINS {
         if !matches!(declaration.backend, rils_builtins::BuiltinBackend::Host(_)) {

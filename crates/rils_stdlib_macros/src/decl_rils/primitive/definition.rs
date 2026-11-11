@@ -265,6 +265,7 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
             items.push(storage::host_mapping(primitive));
             if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("rils_stdlib") {
                 items.push(storage::output_mapping(primitive));
+                items.push(storage::wrapper_output_mapping(primitive));
             }
 
             for implementation in definition.implementations(mapping) {

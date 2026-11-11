@@ -2,43 +2,13 @@
 use std::rc::Rc;
 
 use crate::{Value, environment::EnvironmentRef, value::HostFunction};
-use rils_stdlib::native::bridge::{NativeBridge, NativeOutput};
-
-mod declarations;
-
-pub(crate) struct StandardBridge {
-    context: crate::runtime_builtins::NativeOwnedContext,
-}
-
-impl NativeBridge for StandardBridge {
-    type Value = Value;
-
-    fn input<T: crate::RilsHostType + Clone>(&self, value: &Value) -> Result<T, String> {
-        value.get_cloned::<T>()
-    }
-
-    fn output<T: NativeOutput>(&self, value: T) -> Result<Value, String> {
-        let layout = self.context.layout(&T::output_type())?;
-        let value = value.into_native(layout)?;
-        crate::value::record_codec::NativeRecordCodec::with_definitions(
-            &self.context.structs,
-            &self.context.enums,
-        )
-        .from_native(value)
-    }
-}
-
-pub(crate) fn with_native_bridge<R>(call: impl FnOnce(&StandardBridge) -> R) -> R {
-    thread_local! {
-        static BRIDGE: StandardBridge = StandardBridge { context: declarations::context() };
-    }
-    BRIDGE.with(call)
-}
+pub(crate) mod declarations;
+pub(crate) use crate::runtime_builtins::output::with_native_bridge;
 
 pub fn install(environment: &EnvironmentRef) {
     with_native_bridge(|bridge| {
         let mut environment = environment.borrow_mut();
-        for definition in &bridge.context.structs {
+        for definition in &bridge.declarations.structs {
             environment.define(
                 &definition.name,
                 crate::value::Declaration::StructType(definition.clone()),
@@ -46,7 +16,7 @@ pub fn install(environment: &EnvironmentRef) {
                 None,
             );
         }
-        for definition in &bridge.context.enums {
+        for definition in &bridge.declarations.enums {
             environment.define(
                 &definition.name,
                 crate::value::Declaration::EnumType(definition.clone()),

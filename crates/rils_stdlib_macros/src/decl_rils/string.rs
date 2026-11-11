@@ -18,18 +18,6 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
     match Definition::parse(path, module) {
         Ok(definition) => match descriptor_methods(&definition) {
             Ok(methods) => quote! {
-            impl crate::runtime_builtins::native_output::NativeOutput for rils_stdlib::stdlib::string::String {
-                fn output_type() -> crate::Type { crate::Type::String }
-                fn into_value(self) -> Result<crate::Value, String> {
-                    Ok(crate::Value::Native(crate::value::NativeObject::new(descriptor(), self)?))
-                }
-            }
-            impl crate::runtime_builtins::native_output::NativeOutput for std::string::String {
-                fn output_type() -> crate::Type { crate::Type::String }
-                fn into_value(self) -> Result<crate::Value, String> {
-                    crate::runtime_builtins::native_output::NativeOutput::into_value(rils_stdlib::stdlib::string::String::from(self))
-                }
-            }
             pub fn layout() -> std::rc::Rc<rils_value::DynamicLayout> {
                 rils_value::DynamicLayout::of::<rils_stdlib::stdlib::string::String>(
                     crate::Type::String,
@@ -101,7 +89,7 @@ fn descriptor_methods(definition: &Definition) -> syn::Result<Vec<proc_macro2::T
                 let result = context.receiver::<NativeString, _>(|receiver| {
                     #call
                 })?;
-                crate::runtime_builtins::native_output::NativeOutput::into_value(result)
+                crate::runtime_builtins::output::value(result)
             })
         })
     }).collect()
@@ -230,7 +218,7 @@ pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_mac
             Ok(value)
         }).collect::<syn::Result<Vec<_>>>()?;
         let call = method.invoke(shared.then(|| quote!(receiver)), arguments);
-        let output = quote!(crate::runtime_builtins::native_output::NativeOutput::into_value(#call));
+        let output = quote!(crate::runtime_builtins::output::value(#call));
         let call = if shared {
             quote! {
                 crate::host_value::with_rust_value::<rils_stdlib::stdlib::string::String, _>(

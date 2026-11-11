@@ -1,4 +1,8 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+pub use actual_stdlib::native;
+#[path = "support/output.rs"]
+mod output_context;
 
 pub use rils_syntax::{FloatType, IntegerType, Type};
 
@@ -54,9 +58,19 @@ mod runtime_builtins {
         false
     }
 
-    pub mod native_output {
-        pub trait NativeOutput {
-            fn into_value(self) -> Result<crate::Value, String>;
+    pub mod output {
+        pub fn value<T: crate::native::bridge::NativeOutput>(
+            value: T,
+        ) -> Result<crate::Value, String> {
+            use rils_syntax::{FloatType, IntegerType, Type};
+            let value = crate::output_context::encode(value)?;
+            match value.descriptor().rils_type() {
+                Type::Integer(IntegerType::I16) => value.into_rust::<i16>().map(crate::Value::I16),
+                Type::Integer(IntegerType::U32) => value.into_rust::<u32>().map(crate::Value::U32),
+                Type::Float(FloatType::F32) => value.into_rust::<f32>().map(crate::Value::F32),
+                _ => return Err("unexpected native output".into()),
+            }
+            .map_err(|failure| failure.1)
         }
     }
 }
@@ -71,9 +85,18 @@ mod numeric {
 
 macro_rules! conversion {
     ($module:ident, $primitive:ident, $variant:ident) => {
-        impl runtime_builtins::native_output::NativeOutput for stdlib::$module::Number<$primitive> {
-            fn into_value(self) -> Result<Value, String> {
-                Ok(Value::$variant(self.0))
+        impl native::bridge::NativeOutput for stdlib::$module::Number<$primitive> {
+            fn output_type() -> Type {
+                <$primitive as native::bridge::NativeOutput>::output_type()
+            }
+            fn prepare(
+                context: &impl native::bridge::OutputContext,
+            ) -> Result<native::bridge::OutputPlan<Self>, String> {
+                let raw = context.plan::<$primitive>()?;
+                Ok(native::bridge::OutputPlan::new(
+                    raw.layout()?,
+                    move |value: Self, _| raw.encode(value.0),
+                ))
             }
         }
         impl numeric::native::NativeInput for stdlib::$module::Number<$primitive> {

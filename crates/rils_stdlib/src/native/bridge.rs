@@ -1,15 +1,20 @@
 //! Rust call boundaries. Layouts come from the execution backend; conversions
 //! and the functions they call belong to the standard-library declarations.
-use std::rc::Rc;
-
 use rils_syntax::Type;
 pub use rils_value::{DynamicLayout, DynamicValue};
 
 use crate::host_value::RilsHostType;
 
-pub trait NativeOutput: Sized {
+mod output;
+pub use output::{NativeGenerator, OutputContext, OutputPlan, OutputPlans, OutputRef};
+
+pub trait NativeOutput: Sized + 'static {
     fn output_type() -> Type;
-    fn into_native(self, layout: Rc<DynamicLayout>) -> Result<DynamicValue, String>;
+    /// Register indirect native layouts before any recursive layout snapshot is made.
+    fn register(_context: &impl OutputContext) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(context: &impl OutputContext) -> Result<OutputPlan<Self>, String>;
 }
 
 /// The borrowed host ABI converts inputs at the Rust boundary. This does not

@@ -274,6 +274,12 @@ pub(in crate::decl_rils) fn implementations(path: Path, module: ItemMod) -> syn:
             impl rils_native::NativeInstance for #wrapper<#argument> {
                 fn native_type() -> rils_syntax::Type { #ty }
             }
+            impl rils_stdlib::native::bridge::NativeOutput for #wrapper<#argument> {
+                fn output_type() -> rils_syntax::Type { #ty }
+                fn prepare(context: &impl rils_stdlib::native::bridge::OutputContext) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String> {
+                    Ok(rils_stdlib::native::bridge::OutputPlan::new(context.layout(&Self::output_type())?, |value, layout| rils_value::DynamicValue::from_rust(layout, value)))
+                }
+            }
         }
     });
     Ok(quote!(#(#implementations)*))

@@ -20,19 +20,30 @@ mod native {
         fn output_type() -> rils_stdlib::Type {
             rils_stdlib::Type::Result(Box::new(T::output_type()), Box::new(E::output_type()))
         }
-        fn into_native(
-            self,
-            layout: std::rc::Rc<rils_value::DynamicLayout>,
-        ) -> std::result::Result<rils_value::DynamicValue, std::string::String> {
-            rils_stdlib::native::bridge::check_type::<Self>(&layout)?;
-            let alternatives = layout
-                .variant_alternatives()
-                .ok_or("native Result has no variant layouts")?;
-            let (index, value) = match self {
-                Self::Ok(value) => (0, value.into_native(alternatives[0].clone())?),
-                Self::Err(value) => (1, value.into_native(alternatives[1].clone())?),
-            };
-            rils_value::DynamicValue::variant(layout, index, value)
+        fn register(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<(), std::string::String> {
+            context.register::<T>()?;
+            context.register::<E>()?;
+            Ok(())
+        }
+        fn prepare(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String>
+        {
+            let ok = context.plan::<T>()?;
+            let error = context.plan::<E>()?;
+            let layout = context.layout(&Self::output_type())?;
+            Ok(rils_stdlib::native::bridge::OutputPlan::new(
+                layout,
+                move |value, layout| {
+                    let (index, value) = match value {
+                        Self::Ok(value) => (0, ok.encode(value)?),
+                        Self::Err(value) => (1, error.encode(value)?),
+                    };
+                    rils_value::DynamicValue::variant(layout, index, value)
+                },
+            ))
         }
     }
 
