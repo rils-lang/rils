@@ -260,3 +260,34 @@ pub const NATIVE_FORMAT_OPTION: rils_native::FormatRegistration =
             _ => None,
         }
     });
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput for Option<T> {
+    fn input_type() -> crate::Type {
+        crate::Type::Option(Box::new(T::input_type()))
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        match value.take_active_payload()? {
+            Some((_, item)) => Ok(Self::Some(T::decode(item)?)),
+            None => Ok(Self::None),
+        }
+    }
+}
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput
+    for std::option::Option<T>
+{
+    fn input_type() -> crate::Type {
+        <Option<T> as crate::native::bridge::NativeInput>::input_type()
+    }
+    fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+        Ok(
+            match <Option<T> as crate::native::bridge::NativeInput>::decode(value)? {
+                Option::Some(value) => Some(value),
+                Option::None => None,
+            },
+        )
+    }
+}

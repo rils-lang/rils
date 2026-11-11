@@ -25,10 +25,19 @@ once. Numeric/string methods, mapped primitives and finite instances use the sam
 standard-library protocol as ordinary free functions; execution emits no separate
 per-type output trait implementations.
 
-The default input bridge supports mapped `RilsHostType + Clone` leaves, shared
-references to those mapped values, owned Display parameters, and variadic shared
-slices. Arbitrary aggregate inputs and mutable-reference writeback are not supplied
-by this bridge. Existing callback signatures retain their fallible callback path.
+Owned parameters use `NativeInput` and consume `Vec<Value>` call frames. Scalars,
+strings, Option/Result, pairs and Vec compose their declaration-owned decoders.
+`#[rils_input]` on a public named-field `#[rils_struct]` or `#[rils_enum]` derives
+the same conversion for generic and recursive records/variants. Field order, names,
+types and active variants are checked; failed conversions drop moved and remaining
+fields exactly once. The attribute takes no arguments and is removed from emitted Rust.
+Special storage can supply an explicit decoder next to its declaration. Input derives
+are opt-in so output-only types, including lazy generators, remain valid declarations.
+Shared mapped parameters retain checked borrows through `NativeBridge::with_ref`;
+their payloads need not implement Clone. Variadic slice elements move into a temporary
+owned Rust vector. Actual Rust references require compatible mapped leaves; composed
+records use existing storage/context views. Mutable-reference writeback is rejected.
+Scalar callbacks share these conversions; generic callback values move directly.
 Unsupported Rust bounds or output types fail at compilation rather than falling back
 to hand-written execution adapters. `std` functions remain capability imports; their
 canonical declaration path selects the generated bridge.

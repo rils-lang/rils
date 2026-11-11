@@ -248,3 +248,40 @@ pub const NATIVE_FORMAT_RESULT: rils_native::FormatRegistration =
             _ => None,
         }
     });
+
+impl<T: crate::native::bridge::NativeInput, E: crate::native::bridge::NativeInput>
+    crate::native::bridge::NativeInput for Result<T, E>
+{
+    fn input_type() -> crate::Type {
+        crate::Type::Result(Box::new(T::input_type()), Box::new(E::input_type()))
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        match value
+            .take_active_payload()?
+            .ok_or("result has no payload")?
+        {
+            (0, item) => Ok(Self::Ok(T::decode(item)?)),
+            (1, item) => Ok(Self::Err(E::decode(item)?)),
+            _ => Err("invalid result tag".into()),
+        }
+    }
+}
+
+impl<T: crate::native::bridge::NativeInput, E: crate::native::bridge::NativeInput>
+    crate::native::bridge::NativeInput for std::result::Result<T, E>
+{
+    fn input_type() -> crate::Type {
+        <Result<T, E> as crate::native::bridge::NativeInput>::input_type()
+    }
+    fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+        Ok(
+            match <Result<T, E> as crate::native::bridge::NativeInput>::decode(value)? {
+                Result::Ok(value) => Ok(value),
+                Result::Err(value) => Err(value),
+            },
+        )
+    }
+}

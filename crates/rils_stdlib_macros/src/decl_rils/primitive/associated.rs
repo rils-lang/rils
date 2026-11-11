@@ -88,12 +88,12 @@ pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<Strin
         let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
             let FnArg::Typed(parameter) = input else { unreachable!() };
             if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
-                quote!(<#owner as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
+                quote!(crate::runtime_builtins::input::copy::<#owner>(&arguments[#index])?)
             } else if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Integer")) {
-                quote!(<rils_stdlib::stdlib::integer::Integer as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
+                quote!(crate::runtime_builtins::input::copy::<rils_stdlib::stdlib::integer::Integer>(&arguments[#index])?)
             } else {
                 let ty = &parameter.ty;
-                quote!(arguments[#index].get_cloned::<#ty>()?)
+                quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
             }
         });
         calls.push(quote! {

@@ -4,7 +4,8 @@ use rils_stdlib::{
     Type,
     host_value::RilsHostType,
     native::bridge::{
-        NativeBridge, NativeGenerator, NativeOutput, OutputContext, OutputPlan, OutputRef,
+        NativeBridge, NativeGenerator, NativeInput, NativeOutput, OutputContext, OutputPlan,
+        OutputRef,
     },
 };
 use rils_value::{DynamicLayout, DynamicValue};
@@ -27,8 +28,15 @@ struct Bridge;
 
 impl NativeBridge for Bridge {
     type Value = BoundaryValue;
-    fn input<T: RilsHostType + Clone>(&self, value: &Self::Value) -> Result<T, String> {
-        T::with_composed_ref(value.0.view(), Clone::clone)
+    fn input<T: NativeInput>(&self, value: Self::Value) -> Result<T, String> {
+        T::decode(value.0)
+    }
+    fn with_ref<T: RilsHostType, R>(
+        &self,
+        value: &Self::Value,
+        call: impl FnOnce(&T) -> R,
+    ) -> Result<R, String> {
+        T::with_composed_ref(value.0.view(), call)
     }
     fn output<T: NativeOutput>(&self, value: T) -> Result<Self::Value, String> {
         self.plan::<T>()?.encode(value).map(BoundaryValue)
@@ -66,6 +74,9 @@ impl OutputContext for CustomLayouts {
 }
 
 fn layout(ty: &Type) -> Rc<DynamicLayout> {
+    if ty == &usize::output_type() {
+        return DynamicLayout::of::<usize>(ty.clone());
+    }
     if ty == &Type::String {
         return DynamicLayout::of::<rils_stdlib::stdlib::string::String>(ty.clone());
     }
@@ -114,10 +125,112 @@ fn layout(ty: &Type) -> Rc<DynamicLayout> {
 }
 
 #[test]
+fn owned_aggregate_and_shared_arguments_execute_without_payload_clones() {
+    let owned = Bridge
+        .output(fixture::Parcel {
+            number: 42,
+            label: "body".to_owned().into(),
+        })
+        .unwrap();
+    let result = fixture::__rils_bridge_consume(
+        &Bridge,
+        vec![
+            owned,
+            Bridge.output("shared".to_owned()).unwrap(),
+            Bridge.output("tail".to_owned()).unwrap(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        Bridge.input::<String>(result).unwrap(),
+        "42:body:shared:tail"
+    );
+
+    let text = "a string whose allocation must remain unchanged".to_owned();
+    let expected = text.as_ptr() as usize;
+    let result =
+        fixture::__rils_bridge_shared_address(&Bridge, vec![Bridge.output(text).unwrap()]).unwrap();
+    assert_eq!(Bridge.input::<usize>(result).unwrap(), expected);
+    for index in 0..3 {
+        let value =
+            fixture::__rils_bridge_reply(&Bridge, vec![Bridge.output(index).unwrap()]).unwrap();
+        let decoded = Bridge.input::<fixture::Reply<i32>>(value).unwrap();
+        match (index, decoded) {
+            (0, fixture::Reply::Empty) | (1, fixture::Reply::One(42)) => {}
+            (2, fixture::Reply::Named { value: 42, label }) => assert_eq!(label.as_ref(), "record"),
+            _ => panic!("wrong decoded variant"),
+        }
+    }
+}
+
+#[test]
+fn input_failure_drops_moved_and_remaining_non_clone_fields_exactly_once() {
+    use std::cell::Cell;
+    struct Tracked(Rc<Cell<usize>>);
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    impl NativeInput for Tracked {
+        fn input_type() -> Type {
+            Type::named("Tracked")
+        }
+        fn decode(value: DynamicValue) -> Result<Self, String> {
+            value.into_rust().map_err(|failure| failure.1)
+        }
+    }
+    for (bad_representation, bad_order) in [(false, false), (true, false), (false, true)] {
+        let drops = Rc::new(Cell::new(0));
+        let tracked = DynamicLayout::of::<Tracked>(Tracked::input_type());
+        let label = if bad_representation {
+            DynamicLayout::of::<Tracked>(Type::String)
+        } else {
+            layout(&Type::String)
+        };
+        let root = DynamicLayout::record(
+            fixture::Parcel::<Tracked>::input_type(),
+            vec![
+                (
+                    if bad_order { "label" } else { "number" }.into(),
+                    tracked.clone(),
+                ),
+                (
+                    if bad_order { "number" } else { "label" }.into(),
+                    label.clone(),
+                ),
+            ],
+        )
+        .unwrap();
+        let label_value = if bad_representation {
+            DynamicValue::from_rust(label, Tracked(drops.clone())).unwrap()
+        } else {
+            DynamicValue::from_rust(
+                label,
+                rils_stdlib::stdlib::string::String::from("owned".to_owned()),
+            )
+            .unwrap()
+        };
+        let value = DynamicValue::record(
+            root,
+            vec![
+                DynamicValue::from_rust(tracked, Tracked(drops.clone())).unwrap(),
+                label_value,
+            ],
+        )
+        .unwrap();
+        let result = fixture::Parcel::<Tracked>::decode(value);
+        assert_eq!(result.is_err(), bad_representation || bad_order);
+        drop(result);
+        assert_eq!(drops.get(), 1 + usize::from(bad_representation));
+    }
+}
+
+#[test]
 fn generic_record_and_all_enum_shapes_execute_the_same_rust_function_body() {
     let result = fixture::__rils_bridge_parcel(
         &Bridge,
-        &[
+        vec![
             Bridge.output(41_i32).unwrap(),
             Bridge.output("owned".to_owned()).unwrap(),
         ],
@@ -137,7 +250,7 @@ fn generic_record_and_all_enum_shapes_execute_the_same_rust_function_body() {
     assert_eq!(label.as_ref(), "owned");
     for index in 0..3 {
         let result =
-            fixture::__rils_bridge_reply(&Bridge, &[Bridge.output(index).unwrap()]).unwrap();
+            fixture::__rils_bridge_reply(&Bridge, vec![Bridge.output(index).unwrap()]).unwrap();
         let (tag, mut payload) = result.0.take_variant().unwrap();
         assert_eq!(tag, index as usize);
         if index > 0 {
@@ -152,10 +265,10 @@ fn generic_record_and_all_enum_shapes_execute_the_same_rust_function_body() {
 #[test]
 fn variadic_and_generic_display_inputs_use_the_common_bridge() {
     let output =
-        fixture::__rils_bridge_arguments(&Bridge, &[Bridge.output(41_i32).unwrap()]).unwrap();
+        fixture::__rils_bridge_arguments(&Bridge, vec![Bridge.output(41_i32).unwrap()]).unwrap();
     assert_eq!(output.0.into_rust::<i32>().ok(), Some(42));
     let result =
-        fixture::__rils_bridge_display(&Bridge, &[Bridge.output(42_i32).unwrap()]).unwrap();
+        fixture::__rils_bridge_display(&Bridge, vec![Bridge.output(42_i32).unwrap()]).unwrap();
     assert_eq!(
         result
             .0
@@ -170,7 +283,7 @@ fn variadic_and_generic_display_inputs_use_the_common_bridge() {
             .into_iter()
             .map(|text| Bridge.output(text.to_owned()).unwrap())
             .collect::<Vec<_>>();
-        let result = fixture::__rils_bridge_concatenate(&Bridge, &inputs).unwrap();
+        let result = fixture::__rils_bridge_concatenate(&Bridge, inputs).unwrap();
         assert_eq!(
             result
                 .0
@@ -181,10 +294,13 @@ fn variadic_and_generic_display_inputs_use_the_common_bridge() {
             expected
         );
     }
-    assert!(fixture::__rils_bridge_reply(&Bridge, &[]).is_err());
+    assert!(fixture::__rils_bridge_reply(&Bridge, vec![]).is_err());
     assert!(
-        fixture::__rils_bridge_reply(&Bridge, &[Bridge.output("wrong type".to_owned()).unwrap()])
-            .is_err()
+        fixture::__rils_bridge_reply(
+            &Bridge,
+            vec![Bridge.output("wrong type".to_owned()).unwrap()]
+        )
+        .is_err()
     );
     assert!(
         rils_stdlib::native::bridge::check_type::<fixture::Reply<i32>>(&layout(&Type::String))

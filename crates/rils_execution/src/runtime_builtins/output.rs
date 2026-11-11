@@ -100,8 +100,18 @@ impl OutputContext for StandardBridge {
 
 impl NativeBridge for StandardBridge {
     type Value = Value;
-    fn input<T: crate::RilsHostType + Clone>(&self, value: &Value) -> Result<T, String> {
-        value.get_cloned::<T>()
+    fn input<T: rils_stdlib::native::bridge::NativeInput>(
+        &self,
+        value: Value,
+    ) -> Result<T, String> {
+        super::input::owned(value)
+    }
+    fn with_ref<T: crate::RilsHostType, R>(
+        &self,
+        value: &Value,
+        call: impl FnOnce(&T) -> R,
+    ) -> Result<R, String> {
+        crate::host_value::with_host_value(value, call)
     }
     fn output<T: NativeOutput>(&self, value: T) -> Result<Value, String> {
         let prepared = self.prepared::<T>()?;

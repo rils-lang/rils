@@ -130,14 +130,8 @@ impl Shape {
             Self::Value(_) => quote!(Ok(value)),
             Self::Option(_) => quote!(bridge.for_type(&ty, context)?.import_option(value)),
             Self::Result(_, _) => quote!(bridge.for_type(&ty, context)?.import_result(value)),
-            Self::Bool => quote!(
-                <bool as crate::runtime_builtins::native_value::NativeValue>::from_owned_value(
-                    value
-                )
-            ),
-            Self::Unit => quote!(
-                <() as crate::runtime_builtins::native_value::NativeValue>::from_owned_value(value)
-            ),
+            Self::Bool => quote!(crate::runtime_builtins::input::owned::<bool>(value)),
+            Self::Unit => quote!(crate::runtime_builtins::input::owned::<()>(value)),
             Self::Shared(_) => unreachable!("callbacks cannot return a temporary borrow"),
         };
         quote! {{
@@ -161,8 +155,7 @@ impl Shape {
             Self::Result(_, _) => {
                 quote!(bridge.for_type(&types.resolve(&#pattern)?, context)?.export_result(#value)?)
             }
-            Self::Bool => quote!(crate::Value::from(crate::value::native_bool(#value))),
-            Self::Unit => quote!({ #value; crate::Value::from(crate::value::native_unit()) }),
+            Self::Bool | Self::Unit => quote!(crate::runtime_builtins::output::value(#value)?),
         }
     }
 }

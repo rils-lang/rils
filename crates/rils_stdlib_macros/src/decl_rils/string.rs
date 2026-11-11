@@ -2,7 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::{ToTokens, quote};
-use syn::{Error, FnArg, ItemMod, Path, ReturnType, Type};
+use syn::{Error, FnArg, ItemMod, Path, ReturnType};
 
 use crate::type_patterns;
 
@@ -56,36 +56,20 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 fn descriptor_methods(definition: &Definition) -> syn::Result<Vec<proc_macro2::TokenStream>> {
-    definition.methods().filter(|method| method.item.sig.receiver().is_some() && !method.owned()).map(|method| {
+    definition.methods().filter(|method| method.item.sig.receiver().is_some() && !method.requires_owned_frame()).map(|method| {
         let name = &method.item.sig.ident;
         let symbol = method.symbol();
         let arity = method.item.sig.inputs.len() - 1;
-        let converted = method.item.sig.inputs.iter().enumerate().skip(1).map(|(index, input)| {
-            let FnArg::Typed(parameter) = input else {
-                return Err(Error::new_spanned(input, "unexpected receiver"));
-            };
-            let index = index - 1;
-            let binding = quote::format_ident!("argument_{index}");
-            match parameter.ty.as_ref() {
-                Type::Path(path) if path.path.is_ident("String") || path.path.is_ident("Self") => {
-                    Ok((binding, quote!(crate::host_value::with_rust_value::<rils_stdlib::stdlib::string::String, _>(&arguments[#index], Clone::clone)?)))
-                }
-                Type::Path(path) if path.path.is_ident("usize") => {
-                    Ok((binding, quote!(arguments[#index].get_cloned::<usize>()?)))
-                }
-                _ => Err(Error::new_spanned(&parameter.ty, "unsupported string argument")),
-            }
-        }).collect::<syn::Result<Vec<_>>>()?;
-        let bindings = converted.iter().map(|(binding, _)| binding);
-        let expressions = converted.iter().map(|(_, expression)| expression);
-        let call = method.invoke(Some(quote!(receiver)), converted.iter().map(|(binding, _)| quote!(#binding)));
+        if let Some(input) = method.item.sig.inputs.iter().nth(1) {
+            return Err(Error::new_spanned(input, "unsupported borrowed string argument"));
+        }
+        let call = method.invoke(Some(quote!(receiver)), []);
         Ok(quote! {
             .register_method(#symbol, |context| {
                 let arguments = context.arguments();
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", stringify!(#name), #arity, arguments.len()));
                 }
-                #(let #bindings = #expressions;)*
                 let result = context.receiver::<NativeString, _>(|receiver| {
                     #call
                 })?;
@@ -135,8 +119,8 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             Some(name) => quote!(Some(#name)),
             None => quote!(None),
         };
-        let owned = method.owned();
-        let (kind, receiver, start) = if owned {
+        let owned = method.requires_owned_frame();
+        let (kind, receiver, start) = if method.item.sig.receiver().is_some_and(|receiver| receiver.reference.is_none()) {
             (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Owned)), 1)
         } else if method.item.sig.receiver().is_some() {
             (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Shared)), 1)
@@ -203,21 +187,15 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_macro2::TokenStream> {
     let definition = Definition::parse(path, module)?;
     let owned = owned::tokens(&definition)?;
-    let methods = definition.methods().filter(|method| !method.owned()).map(|method| {
+    let methods = definition.methods().filter(|method| !method.requires_owned_frame()).map(|method| {
         let name = &method.item.sig.ident;
         let id_path = method.symbol();
         let arity = method.item.sig.inputs.len();
         let shared = method.item.sig.receiver().is_some();
-        let arguments = method.item.sig.inputs.iter().enumerate().skip(usize::from(shared)).map(|(index, input)| {
-            let FnArg::Typed(parameter) = input else { return Err(Error::new_spanned(input, "unexpected receiver")); };
-            let value = match parameter.ty.as_ref() {
-                Type::Path(path) if path.path.is_ident("String") || path.path.is_ident("Self") => quote!(crate::host_value::with_rust_value::<rils_stdlib::stdlib::string::String, _>(&arguments[#index], Clone::clone)?),
-                Type::Path(path) if path.path.is_ident("usize") => quote!(arguments[#index].get_cloned::<usize>()?),
-                _ => return Err(Error::new_spanned(&parameter.ty, "unsupported string argument")),
-            };
-            Ok(value)
-        }).collect::<syn::Result<Vec<_>>>()?;
-        let call = method.invoke(shared.then(|| quote!(receiver)), arguments);
+        if let Some(input) = method.item.sig.inputs.iter().nth(usize::from(shared)) {
+            return Err(Error::new_spanned(input, "unsupported borrowed string argument"));
+        }
+        let call = method.invoke(shared.then(|| quote!(receiver)), []);
         let output = quote!(crate::runtime_builtins::output::value(#call));
         let call = if shared {
             quote! {

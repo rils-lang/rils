@@ -86,6 +86,14 @@ pub(in crate::decl_rils) fn conversions(item: &ItemStruct, mapping: &Mapping) ->
     let raw = &mapping.raw;
     vec![
         syn::parse_quote! {
+            impl rils_stdlib::native::bridge::NativeInput for #wrapper {
+                fn input_type() -> rils_stdlib::Type { <#raw as rils_stdlib::native::bridge::NativeInput>::input_type() }
+                fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+                    <#raw as rils_stdlib::native::bridge::NativeInput>::decode(value).map(Self::from)
+                }
+            }
+        },
+        syn::parse_quote! {
             impl From<#raw> for #wrapper {
                 fn from(value: #raw) -> Self { Self(value) }
             }
@@ -224,11 +232,11 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
         let arity = method.sig.inputs.len();
         let inputs = method.sig.inputs.iter().enumerate().map(|(index, argument)| {
             if matches!(argument, FnArg::Receiver(_)) || matches!(argument, FnArg::Typed(argument) if matches!(argument.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
-                quote!(#wrapper::from(<#raw as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?))
+                quote!(#wrapper::from(crate::runtime_builtins::input::copy::<#raw>(&arguments[#index])?))
             } else {
                 let FnArg::Typed(argument) = argument else { unreachable!() };
                 let ty = &argument.ty;
-                quote!(<#ty as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?)
+                quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
             }
         });
         let owner = match implementation.and_then(|item| item.trait_.as_ref()) {

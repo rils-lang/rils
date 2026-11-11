@@ -299,3 +299,23 @@ pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration =
     ).with_type(native_element_matches).with_capability(|ty, kind| (ty == &rils_syntax::Type::String && matches!(kind, rils_syntax::format::FormatKind::Display | rils_syntax::format::FormatKind::Debug)).then(std::vec::Vec::new));
 pub const NATIVE_COMPARISON_STRING: rils_native::ComparisonRegistration =
     rils_native::ComparisonRegistration::of::<String>();
+
+impl crate::native::bridge::NativeInput for String {
+    fn input_type() -> crate::Type {
+        crate::Type::String
+    }
+    fn decode(value: rils_value::DynamicValue) -> Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        value.into_rust::<Self>().map_err(|failure| failure.1)
+    }
+}
+
+impl crate::native::bridge::NativeInput for std::string::String {
+    fn input_type() -> crate::Type {
+        crate::Type::String
+    }
+    fn decode(value: rils_value::DynamicValue) -> Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        <String as crate::native::bridge::NativeInput>::decode(value).map(Into::into)
+    }
+}

@@ -100,27 +100,31 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>();
             let types = callback_inputs.iter().map(|(_, ty)| ty).collect::<Vec<_>>();
+            let values = callback_inputs
+                .iter()
+                .map(|(name, ty)| encode(ty, quote!(#name)));
             let result_type = match &function.output {
                 ReturnType::Default => quote!(()),
                 ReturnType::Type(_, result) => runtime_type(input, result)?,
             };
+            let result = decode(&result_type, quote!(result));
             call_arguments.push(quote! {{
                 let callback_cell = &callback_cell;
                 move |#(#names: #types),*| -> Result<#result_type, crate::runtime_builtins::NativeCallError<E>> {
-                    use crate::runtime_builtins::native_value::NativeValue;
-                    let values = vec![#(NativeValue::into_value(#names)),*];
+                    let values = vec![#(#values?),*];
                     let mut invoke = callback_cell.try_borrow_mut()
                         .map_err(|_| crate::runtime_builtins::NativeCallError::Bridge("reentrant native callback".into()))?;
                     let result = (*invoke)(&#function_value, values)
                         .map_err(crate::runtime_builtins::NativeCallError::Callback)?;
-                    <#result_type as NativeValue>::from_owned_value(result)
+                    #result
                         .map_err(crate::runtime_builtins::NativeCallError::Bridge)
                 }
             }});
         } else {
             let ty = runtime_type(input, &parameter.ty)?;
+            let value = decode(&ty, quote!(arguments.next().expect("arity checked")));
             imports.push(quote! {
-                let #binding = <#ty as crate::runtime_builtins::native_value::NativeValue>::from_owned_value(arguments.next().expect("arity checked"))
+                let #binding = #value
                     .map_err(crate::runtime_builtins::NativeCallError::Bridge)?;
             });
             call_arguments.push(quote!(#binding));
@@ -133,6 +137,7 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
         ));
     }
     let result_type = runtime_type(input, &input.result()?)?;
+    let result = encode(&result_type, quote!(result));
     let arity = parameters.len();
     Ok(quote! {
         pub fn is_callback_symbol(symbol: &str) -> bool { symbol == #path }
@@ -143,7 +148,6 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
         ) -> Option<Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>> {
             if symbol != #path { return None; }
             Some((|| {
-                use crate::runtime_builtins::native_value::NativeValue;
                 if arguments.len() != #arity {
                     return Err(crate::runtime_builtins::NativeCallError::Bridge(format!(
                         "native function expects {} arguments, found {}", #arity, arguments.len()
@@ -153,8 +157,24 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
                 #(#imports)*
                 let callback_cell = std::cell::RefCell::new(callback);
                 let result: #result_type = #rust_adapter(#(#call_arguments),*)?;
-                Ok(NativeValue::into_value(result))
+                #result.map_err(crate::runtime_builtins::NativeCallError::Bridge)
             })())
         }
     })
+}
+
+fn decode(ty: &Tokens, value: Tokens) -> Tokens {
+    if ty.to_string() == quote!(crate::Value).to_string() {
+        quote!(std::result::Result::<crate::Value, String>::Ok(#value))
+    } else {
+        quote!(crate::runtime_builtins::input::owned::<#ty>(#value))
+    }
+}
+
+fn encode(ty: &Tokens, value: Tokens) -> Tokens {
+    if ty.to_string() == quote!(crate::Value).to_string() {
+        quote!(std::result::Result::<crate::Value, String>::Ok(#value))
+    } else {
+        quote!(crate::runtime_builtins::output::value(#value))
+    }
 }

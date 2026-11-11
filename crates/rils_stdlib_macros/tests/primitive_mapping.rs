@@ -32,34 +32,16 @@ mod runtime_builtins {
             .map_err(|failure| failure.1)
         }
     }
-    pub mod native_value {
-        use crate::Value;
-        pub trait NativeValue: Sized {
-            fn from_value(value: &Value) -> Result<Self, String>;
-        }
-        impl NativeValue for bool {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Bool(value) => Ok(*value),
-                    _ => Err("expected bool".into()),
-                }
-            }
-        }
-        impl NativeValue for char {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Char(value) => Ok(*value),
-                    _ => Err("expected char".into()),
-                }
-            }
-        }
-        impl NativeValue for () {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Unit => Ok(()),
-                    _ => Err("expected unit".into()),
-                }
-            }
+    pub mod input {
+        pub fn copy<T: actual_stdlib::host_value::RilsHostType + Copy>(
+            value: &crate::Value,
+        ) -> Result<T, String> {
+            let native = match value {
+                crate::Value::Bool(v) => crate::output_context::encode(*v),
+                crate::Value::Char(v) => crate::output_context::encode(*v),
+                crate::Value::Unit => crate::output_context::encode(()),
+            }?;
+            T::with_composed_ref(native.view(), |value| *value)
         }
     }
 }

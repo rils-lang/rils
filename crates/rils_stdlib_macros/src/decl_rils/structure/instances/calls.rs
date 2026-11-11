@@ -102,7 +102,7 @@ pub(in crate::decl_rils::structure) fn tokens(
                     }
                     borrows.push((index, local.clone()));
                 } else if is_scalar(&ty) {
-                    conversions.push(quote!(let #local = <#ty as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?;));
+                    conversions.push(quote!(let #local = crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?;));
                     if matches!(original.as_ref(), Type::Path(p) if p.path.is_ident(&specification.parameter))
                     {
                         witness = Some(

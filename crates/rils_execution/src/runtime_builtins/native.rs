@@ -19,10 +19,19 @@ pub fn call_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, St
     {
         return Some(result);
     }
+    // Successful borrowed adapters need no scan of the owned registry.
+    // Keep the ownership check before invoking any dynamic descriptor fallback.
     call_declared_symbol(symbol, arguments)
         .or_else(|| fallback::iterator_next_symbol(symbol, arguments))
-        .or_else(|| match arguments.first()? {
-            Value::Native(object) => object.call(symbol, &arguments[1..]),
-            _ => None,
+        .or_else(|| {
+            if is_owned_symbol(symbol) {
+                return Some(Err(
+                    "owned native call requires an owned argument frame".into()
+                ));
+            }
+            match arguments.first()? {
+                Value::Native(object) => object.call(symbol, &arguments[1..]),
+                _ => None,
+            }
         })
 }

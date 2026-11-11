@@ -117,7 +117,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
             } else if matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
                 quote!(call.take::<#rust>(value)?)
             } else if is_scalar(ty) {
-                quote!(<#ty as crate::runtime_builtins::native_value::NativeValue>::from_owned_value(value)?)
+                quote!(crate::runtime_builtins::input::owned::<#ty>(value)?)
             } else {
                 return Err(Error::new_spanned(
                     ty,

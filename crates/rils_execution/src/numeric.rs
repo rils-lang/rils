@@ -19,7 +19,8 @@ pub fn cast_integer(value: Value, target: IntegerType) -> Result<Value, String> 
             value.type_name()
         ));
     };
-    let source = native::integer::integer_value(&value)?;
+    let source =
+        crate::runtime_builtins::input::copy::<rils_stdlib::stdlib::integer::Integer>(&value)?;
     if !source_type.can_cast_losslessly_to(target) {
         return Err(format!(
             "cannot cast `{}` to `{target}` because the target type cannot represent the source type's full range",

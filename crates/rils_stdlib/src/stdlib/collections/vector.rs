@@ -269,3 +269,23 @@ pub const NATIVE_EQUALITY_VEC: rils_native::EqualityRegistration =
         |layout| is_native_vec(layout.rils_type()) && layout.is_sequence(),
         native_equality::equal,
     );
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput
+    for std::vec::Vec<T>
+{
+    fn input_type() -> crate::Type {
+        crate::Type::Named {
+            name: "Vec".into(),
+            arguments: vec![T::input_type()],
+        }
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        value
+            .drain_sequence()?
+            .map(|value| T::decode(value?))
+            .collect()
+    }
+}

@@ -25,7 +25,7 @@ Iterator::next 对独立原生 receiver 和聚合字段中的原生投影直接�
 
 克隆引用时保留引用的层级和身份，共享路径不能取出内部的可变引用。
 
-字符串、数值、基础类型、有限原生实例方法和 IO 函数共用标准库 `NativeOutput` 输出转换计划，执行层旧输出协议已删除。计划按 Rust 类型缓存，Option、Result、二元 tuple、Vec、公开字段 struct/enum 和 Iter 组合原生负载，支持经 Vec/Iter 间接递归的 Rust 返回类型。嵌套迭代器保留完整类型，在推进时转换元素并传播错误，提前丢弃会释放剩余输入；计划预留与弱引用回边避免递归准备失败和计划强引用环。性能对照可运行 `python tools/benchmark.py vm-native-number-returns`、`vm-native-string-returns` 和 `vm-native-iterator-returns`。
+字符串、数值、基础类型、有限原生实例方法和 IO 函数共用标准库 `NativeOutput` 输出转换计划，执行层旧输出协议已删除。计划按 Rust 类型缓存，Option、Result、二元 tuple、Vec、公开字段 struct/enum 和 Iter 组合原生负载，支持经 Vec/Iter 间接递归的 Rust 返回类型。嵌套迭代器保留完整类型，在推进时转换元素并传播错误，提前丢弃会释放剩余输入；计划预留与弱引用回边避免递归准备失败和计划强引用环。拥有型输入通过标准库 `NativeInput` 消费真实参数帧，支持 Option/Result、二元 tuple、Vec 及显式 `#[rils_input]` 的公开字段 struct/enum（含经 Vec 递归的类型）；共享叶子保留受检借用。数值与标量回调的旧执行层转换协议已删除，可变引用写回另行设计。性能对照可运行 `python tools/benchmark.py vm-native-number-returns`、`vm-native-string-returns` 和 `vm-native-iterator-returns`。
 
 `Option`、`Result`、tuple 和数组的显式 Clone 按活动分支和元素调用对应的 Clone，包括嵌套用户类型的手写实现；`VecDeque` 的首尾克隆及 Hash/BTree 集合中使用上下文的克隆操作也遵循这一规则，包括 `HashMap::keys_cloned/values_cloned`。返回值须符合原有布局；克隆失败会释放已生成的负载，源值保持原有存储。
 

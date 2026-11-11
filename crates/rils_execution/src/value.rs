@@ -70,7 +70,7 @@ pub(crate) use iterator::BorrowedIteratorProjection;
 pub(crate) use iterator::owned_descriptor;
 pub use iterator::{BorrowedIndexedIteratorValue, IndexedIteratorStorage, OwnedIteratorValue};
 
-pub type HostFunctionHandler = dyn Fn(&[Value]) -> Result<Value, String>;
+pub type HostFunctionHandler = dyn Fn(Vec<Value>) -> Result<Value, String>;
 
 #[derive(Clone)]
 pub struct UserFunction {

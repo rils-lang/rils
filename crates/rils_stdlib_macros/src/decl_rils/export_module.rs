@@ -530,7 +530,8 @@ fn expand_with_layouts(
                 structure::storage::parameter(value)?;
                 structure::storage::strip_markers(&mut value.generics);
                 value.attrs.retain(|attr| {
-                    !attr.path().is_ident("rils_struct")
+                    !attr.path().is_ident("rils_input")
+                        && !attr.path().is_ident("rils_struct")
                         && !attr.path().is_ident("rils_impl")
                         && !attr.path().is_ident("rils_native")
                         && !attr.path().is_ident("rils_layout")
@@ -541,7 +542,9 @@ fn expand_with_layouts(
                 });
             }
             Item::Enum(value) => value.attrs.retain(|attr| {
-                !attr.path().is_ident("rils_enum") && !attr.path().is_ident("rils_impl")
+                !attr.path().is_ident("rils_input")
+                    && !attr.path().is_ident("rils_enum")
+                    && !attr.path().is_ident("rils_impl")
             }),
             Item::Trait(value) if has_attr(&value.attrs, "rils_trait") => {
                 if !value.generics.params.is_empty() {

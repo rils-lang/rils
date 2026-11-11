@@ -5,16 +5,35 @@ mod native {
     use rils_stdlib::stdlib::string::String;
 
     #[rils_struct]
+    #[rils_input]
     pub struct Parcel<T> {
         pub number: T,
         pub label: String,
     }
 
     #[rils_enum]
+    #[rils_input]
     pub enum Reply<T> {
         Empty,
         One(T),
         Named { value: T, label: String },
+    }
+
+    #[rils_fn]
+    pub fn consume(parcel: Parcel<i32>, suffix: &String, other: &String) -> String {
+        format!(
+            "{}:{}:{}:{}",
+            parcel.number,
+            parcel.label.as_ref(),
+            suffix.as_ref(),
+            other.as_ref()
+        )
+        .into()
+    }
+
+    #[rils_fn]
+    pub fn shared_address(value: &String) -> usize {
+        value.as_ref().as_ptr() as usize
     }
 
     #[rils_fn]

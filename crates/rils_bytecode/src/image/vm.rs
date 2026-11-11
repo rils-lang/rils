@@ -542,13 +542,13 @@ impl<'a> VirtualMachine<'a> {
                     }
                     let arguments = rils_execution::native_arguments::prepare(
                         Some(&declaration.signature),
-                        &arguments,
+                        arguments,
                         |value, spec| self.format_value(value, spec, instruction.span),
                     )?;
                     let value = match declaration.name.as_str() {
                         "std::io::print" | "std::io::println" => {
                             if arguments.is_empty() && declaration.name == "std::io::println" {
-                                (self.imports[import])(&arguments).map_err(|message| {
+                                (self.imports[import])(arguments).map_err(|message| {
                                     BytecodeError::new(message, instruction.span)
                                 })?
                             } else {
@@ -566,14 +566,14 @@ impl<'a> VirtualMachine<'a> {
                                     &arguments[1..],
                                     instruction.span,
                                 )?;
-                                (self.imports[import])(&[
+                                (self.imports[import])(vec![
                                     Value::from(rils_execution::value::native_string("{}")),
                                     Value::from(rils_execution::value::native_string(output)),
                                 ])
                                 .map_err(|message| BytecodeError::new(message, instruction.span))?
                             }
                         }
-                        _ => (self.imports[import])(&arguments)
+                        _ => (self.imports[import])(arguments)
                             .map_err(|message| BytecodeError::new(message, instruction.span))?,
                     };
                     if !declaration.signature.return_type.accepts(&value) {

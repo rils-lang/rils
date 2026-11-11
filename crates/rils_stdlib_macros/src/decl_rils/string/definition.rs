@@ -22,11 +22,12 @@ pub(super) struct Method<'a> {
 }
 
 impl Method<'_> {
-    pub fn owned(&self) -> bool {
-        self.item
-            .sig
-            .receiver()
-            .is_some_and(|receiver| receiver.reference.is_none())
+    /// Moving parameters requires an owned call frame independently of receiver mode.
+    pub fn requires_owned_frame(&self) -> bool {
+        self.item.sig.inputs.iter().any(|input| match input {
+            syn::FnArg::Receiver(receiver) => receiver.reference.is_none(),
+            syn::FnArg::Typed(parameter) => !matches!(parameter.ty.as_ref(), Type::Reference(_)),
+        })
     }
 
     pub fn trait_path(&self) -> Option<&Path> {

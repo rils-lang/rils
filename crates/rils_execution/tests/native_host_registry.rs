@@ -33,7 +33,7 @@ fn every_declared_host_function_is_registered_with_its_declared_signature() {
         if let Some(parameters) = &function.signature.as_ref().unwrap().parameters {
             let wrong_arity =
                 vec![rils_execution::value::native_unit().into(); parameters.len() + 1];
-            let error = (function.function)(&wrong_arity).unwrap_err();
+            let error = (function.function)(wrong_arity).unwrap_err();
             assert!(error.contains("expects"), "{}: {error}", declaration.path);
         }
     }

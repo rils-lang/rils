@@ -41,6 +41,13 @@ direct_host_type!((), bool, char);
 
 macro_rules! native_output {
     ($($ty:ty => $kind:expr),* $(,)?) => {$(
+        impl crate::native::bridge::NativeInput for $ty {
+            fn input_type() -> crate::Type { $kind }
+            fn decode(value: rils_value::DynamicValue) -> Result<Self, String> {
+                crate::native::bridge::check_input::<Self>(&value)?;
+                value.into_rust::<Self>().map_err(|failure| failure.1)
+            }
+        }
         impl crate::native::bridge::NativeOutput for $ty {
             fn output_type() -> crate::Type { $kind }
             fn prepare(context: &impl crate::native::bridge::OutputContext) -> Result<crate::native::bridge::OutputPlan<Self>, String> {

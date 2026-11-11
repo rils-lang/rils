@@ -898,7 +898,7 @@ fn generic_instance_fields_keep_reference_and_callback_identities() {
     };
     assert!(Rc::ptr_eq(&extracted, &callback));
     assert_eq!(
-        (extracted.function)(&[Value::from(rils_execution::value::native_i32(41))])
+        (extracted.function)(vec![Value::from(rils_execution::value::native_i32(41))])
             .unwrap()
             .get_cloned::<i32>()
             .ok(),

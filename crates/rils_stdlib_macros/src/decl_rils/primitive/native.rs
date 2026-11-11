@@ -29,7 +29,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
             }
             let arity = method.sig.inputs.len();
             let receiver_input = receiver.map(|_| quote! {
-                let native_self: #rust_type = super::NativeInput::from_value(&arguments[0])?;
+                let native_self: #rust_type = crate::runtime_builtins::input::copy(&arguments[0])?;
             });
             let mut argument_inputs = Vec::new();
             let mut argument_names = Vec::new();
@@ -43,7 +43,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 };
                 let argument = format_ident!("arg_{index}");
                 argument_inputs.push(quote! {
-                    let #argument: #ty = super::NativeInput::from_value(&arguments[#index])?;
+                    let #argument: #ty = crate::runtime_builtins::input::copy(&arguments[#index])?;
                 });
                 argument_names.push(argument);
             }
@@ -134,7 +134,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     let name = format_ident!("arg_{}", index - 1);
                     let argument_index = index - 1;
                     inputs.push(quote! {
-                        let #name: #ty = super::NativeInput::from_value(&context.arguments()[#argument_index])?;
+                        let #name: #ty = crate::runtime_builtins::input::copy(&context.arguments()[#argument_index])?;
                     });
                     names.push(name);
                 }

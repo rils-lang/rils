@@ -2,9 +2,11 @@
 use quote::{format_ident, quote};
 use syn::{Fields, Item, ItemMod, Path};
 
+mod input;
+
 pub(super) fn outputs(module: &ItemMod, path: &Path) -> syn::Result<Vec<Item>> {
     let items = &module.content.as_ref().expect("inline module").1;
-    let mut output = Vec::new();
+    let mut output = input::inputs(module, path)?;
     for item in items {
         let (name, generics, fields) = match item {
             Item::Struct(item) if item.attrs.iter().any(|a| a.path().is_ident("rils_struct")) => {

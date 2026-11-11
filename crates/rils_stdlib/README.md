@@ -58,11 +58,27 @@ a result sink; `NativeOutput::prepare` builds an `OutputPlan<T>` that moves Rust
 results into the declared Rils layout. The same protocol serves numeric, string,
 mapped primitive and finite-instance method results.
 Public-field structs and unit, tuple and record enum variants derive this conversion
-from the same declaration, including generic fields. The default bridge reads inputs
-through `RilsHostType + Clone` at the Rust boundary; it does not add an implicit script
-Clone operation. Shared mapped inputs, owned Display parameters and
-`#[rils_variadic]` shared slices are supported. Mutable references need a place bridge
-and are rejected by this free-function generator.
+from the same declaration, including generic fields. Owned inputs use `NativeInput`
+and consume the argument frame without Clone. Scalars, strings, Option/Result (including
+Rust counterparts), pairs, Vec and finite native instances have standard decoders.
+Add `#[rils_input]` to a public-field struct or enum to derive its ownership decoder;
+recursive fields through Vec are supported. Input capability is explicit: an output-only
+lazy iterator does not implicitly gain an input decoder. Private/opaque storage supplies
+its own decoder beside the declaration.
+Shared mapped inputs use `NativeBridge::with_ref` and `RilsHostType` for the duration of
+the Rust call without copying the payload. Composed aggregates require checked views
+through the storage/context protocols, not a Rust `&T` cast. Owned Display parameters
+and variadic shared slices are supported; slice elements move into temporary Rust
+storage owned by the call. Mutable-reference writeback remains unsupported here.
+
+Migration: implement `NativeBridge::input<T: NativeInput>(Value)` and `with_ref` instead
+of `input<T: RilsHostType + Clone>(&Value)`. Generated helpers now take `Vec<Value>`.
+Low-level `HostFunctionHandler` and `BytecodeHostHandler` also consume `Vec<Value>`;
+existing Engine/BytecodeHost borrowed registration methods keep their public signatures.
+Direct calls to ordinary standard functions and string methods with owned parameters use
+`call_native_owned_symbol`. Scalar callbacks share these input/output protocols; erased
+generic callback values move directly with their existing type witnesses. The old
+execution-only `NativeValue` and numeric input traits are removed.
 
 IO and filesystem functions use this path, including `Result`, optional error paths
 and `Vec<string>` results. Error classification stays beside `std::io`. Execution

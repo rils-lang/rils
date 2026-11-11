@@ -52,9 +52,14 @@ pub fn bytecode_host_functions() -> Vec<(String, Rc<HostFunction>)> {
                 max_arity: arity.unwrap_or(usize::MAX),
                 signature: Some(signature),
                 function: Rc::new(move |arguments| {
-                    crate::runtime_builtins::call_native_symbol(symbol, arguments).ok_or_else(
-                        || format!("declared host function `{symbol}` has no native bridge"),
-                    )?
+                    crate::runtime_builtins::call_native_owned_symbol(
+                        symbol,
+                        arguments,
+                        &Default::default(),
+                    )
+                    .ok_or_else(|| {
+                        format!("declared host function `{symbol}` has no native bridge")
+                    })?
                 }),
             });
             Some((declaration.path.into(), function))

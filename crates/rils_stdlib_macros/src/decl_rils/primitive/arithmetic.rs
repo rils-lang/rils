@@ -44,14 +44,6 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
 }
 
 fn integer_conversion(definition: &Definition) -> TokenStream {
-    let sources = definition.family.iter().map(|mapping| {
-        let primitive = &mapping.primitive;
-        let kind = kind(mapping, false);
-        let (variant, widened) = if primitive.to_string().starts_with('i') {
-            (format_ident!("Signed"), quote!(i128))
-        } else { (format_ident!("Unsigned"), quote!(u128)) };
-        quote!(Some(crate::Type::Integer(#kind)) => Ok(rils_stdlib::stdlib::integer::Integer::#variant(value.get_cloned::<#primitive>()? as #widened, stringify!(#primitive))),)
-    });
     let targets = definition.family.iter().map(|mapping| {
         let primitive = &mapping.primitive;
         let kind = kind(mapping, false);
@@ -64,12 +56,6 @@ fn integer_conversion(definition: &Definition) -> TokenStream {
         }
     });
     quote! {
-        pub fn integer_value(value: &crate::Value) -> Result<rils_stdlib::stdlib::integer::Integer, String> {
-            match crate::Type::of_value(value) {
-                #(#sources)*
-                _ => Err(format!("expected an integer, found {}", value.type_name())),
-            }
-        }
         pub fn convert_integer(source: &rils_stdlib::stdlib::integer::Integer, target: crate::IntegerType) -> Result<crate::Value, ()> {
             use rils_stdlib::stdlib::integer::Integer;
             match target { #(#targets)* }

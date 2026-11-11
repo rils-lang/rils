@@ -34,7 +34,7 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
             quote!(#type_token => Some(#constructor(#type_token)),),
             quote! {
                 #type_token => Some(
-                    <#wrapper<#primitive> as crate::numeric::native::NativeInput>::from_value(value)
+                    crate::runtime_builtins::input::copy::<#wrapper<#primitive>>(value)
                         .and_then(|number| rils_value::DynamicValue::from_rust(layout, number.0))
                 ),
             },

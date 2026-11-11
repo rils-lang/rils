@@ -115,6 +115,61 @@ fn node(depth: usize) -> Node<i32> {
     }
 }
 
+#[test]
+fn owned_inputs_decode_recursive_records_sums_and_nested_standard_containers() {
+    let bridge = bridge();
+    for depth in [0, 1, 8, 32] {
+        let value = bridge.output(node(depth)).unwrap();
+        let mut decoded: Node<i32> = bridge.input(value).unwrap();
+        for expected in (0..=depth).rev() {
+            assert_eq!(decoded.value, expected as i32);
+            if expected > 0 {
+                decoded = decoded.children.pop().unwrap();
+            }
+        }
+    }
+    let value = bridge
+        .output(Left {
+            children: vec![Right {
+                children: vec![Left { children: vec![] }],
+            }],
+        })
+        .unwrap();
+    let decoded: Left = bridge.input(value).unwrap();
+    assert_eq!(decoded.children[0].children.len(), 1);
+    let value = bridge
+        .output(Tree::Branch {
+            children: vec![Tree::Empty, Tree::Leaf(42)],
+        })
+        .unwrap();
+    let Tree::Branch { children } = bridge.input::<Tree>(value).unwrap() else {
+        panic!("expected branch")
+    };
+    assert!(matches!(children.as_slice(), [Tree::Empty, Tree::Leaf(42)]));
+    use rils_stdlib::stdlib::{option::Option as NativeOption, result::Result as NativeResult};
+    for present in [false, true] {
+        let value = if present {
+            NativeOption::Some(vec![(42_i32, "owned".to_owned())])
+        } else {
+            NativeOption::None
+        };
+        let value = bridge.output(NativeResult::<_, String>::Ok(value)).unwrap();
+        let decoded: Result<Option<Vec<(i32, String)>>, String> = bridge.input(value).unwrap();
+        assert_eq!(
+            decoded.unwrap(),
+            present.then(|| vec![(42, "owned".to_owned())])
+        );
+    }
+    type Nested = NativeOption<Vec<(i32, String)>>;
+    let error = bridge
+        .output(NativeResult::<Nested, String>::Err(
+            "owned error".to_owned(),
+        ))
+        .unwrap();
+    let decoded: Result<Option<Vec<(i32, String)>>, String> = bridge.input(error).unwrap();
+    assert_eq!(decoded.unwrap_err(), "owned error");
+}
+
 fn check_node(mut output: DynamicValue, depth: usize) {
     assert_eq!(
         output.take_field(0).unwrap().into_rust::<i32>().ok(),

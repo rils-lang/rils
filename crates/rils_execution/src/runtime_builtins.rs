@@ -23,8 +23,8 @@ mod indexed_iter;
 mod native;
 mod native_trait;
 pub use native_trait::native_owned_trait_symbol;
+pub(crate) mod input;
 mod instance;
-pub mod native_value;
 pub(crate) mod output;
 mod sequence_access;
 mod sum_native;
@@ -141,9 +141,9 @@ pub fn call_native_owned_symbol(
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
         || native::is_context_owned_symbol(symbol)
+        || native::is_owned_symbol(symbol)
         || requires_native_callback(symbol)
         || owned_sum_member(symbol).is_some()
-        || native::is_owned_symbol(symbol)
 }
 
 pub fn is_native_context_owned_symbol(symbol: &str) -> bool {
