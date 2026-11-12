@@ -7,8 +7,9 @@ mod requirements;
 pub use requirements::builtin_method_requirements;
 mod traits;
 pub use declarations::{
-    BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_runtime_enum_declarations,
-    builtin_runtime_struct_declarations,
+    BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_enum_declarations,
+    builtin_runtime_enum_declarations, builtin_runtime_struct_declarations,
+    builtin_struct_declarations,
 };
 pub(crate) use traits::builtin_declares_trait;
 pub use traits::builtin_implements_with;
@@ -145,6 +146,13 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
     if member.kind == rils_builtins::BuiltinMemberKind::Constant {
         return None;
     }
+    if member.kind == rils_builtins::BuiltinMemberKind::Field {
+        return Some(resolve_member_pattern(
+            member.value_type?,
+            &self_type,
+            &generics,
+        ));
+    }
     let signature = member.signature?;
     for parameter in member.type_parameters {
         generics.insert(parameter, Type::Variable((*parameter).into()));
@@ -163,7 +171,7 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
 /// Resolves an exported associated type using its declaration's generic arguments.
 pub fn builtin_associated_type(object: &Type, trait_name: &str, name: &str) -> Option<Type> {
     let (owner, self_type, generics) = builtin_owner(object)?;
-    let declaration = builtin_runtime_struct_declarations()
+    let declaration = builtin_struct_declarations()
         .iter()
         .find(|item| item.name == owner)?;
     let target = declaration

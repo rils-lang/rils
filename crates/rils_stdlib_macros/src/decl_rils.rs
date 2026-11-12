@@ -13,6 +13,7 @@ use enum_definition::{Definition, metadata_tokens, rils_source};
 pub(crate) mod export_module;
 pub(crate) mod function_definition;
 pub(crate) mod metadata_registry;
+mod native_bridge;
 mod primitive;
 mod string;
 mod sum;

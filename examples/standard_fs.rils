@@ -1,4 +1,5 @@
 use std::io::Error;
+use std::io::ErrorKind;
 
 fn roundtrip(path: string) -> Result<string, Error> {
     std::fs::write(clone(&path), "hello from Rils")?;
@@ -9,5 +10,12 @@ fn roundtrip(path: string) -> Result<string, Error> {
 
 match roundtrip("rils-standard-library-example.txt") {
     Ok(text) => println!("{}", text),
-    Err(error) => println!("filesystem error: {} {}", error.kind, error.message),
+    Err(error) => {
+        let category = match error.kind {
+            ErrorKind::NotFound => "not found",
+            ErrorKind::PermissionDenied => "permission denied",
+            _ => "I/O failure",
+        };
+        println!("filesystem error ({}): {}", category, error.message);
+    },
 }

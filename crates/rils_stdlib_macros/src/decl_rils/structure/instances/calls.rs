@@ -102,11 +102,11 @@ pub(in crate::decl_rils::structure) fn tokens(
                     }
                     borrows.push((index, local.clone()));
                 } else if is_scalar(&ty) {
-                    conversions.push(quote!(let #local = <#ty as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?;));
+                    conversions.push(quote!(let #local = crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?;));
                     if matches!(original.as_ref(), Type::Path(p) if p.path.is_ident(&specification.parameter))
                     {
                         witness = Some(
-                            quote!(crate::Type::of_value(&arguments[#index]) == Some(<#ty as crate::runtime_builtins::native_output::NativeOutput>::output_type())),
+                            quote!(crate::Type::of_value(&arguments[#index]) == Some(<#ty as rils_stdlib::native::bridge::NativeOutput>::output_type())),
                         );
                     }
                 } else {
@@ -175,7 +175,7 @@ pub(in crate::decl_rils::structure) fn tokens(
 
 fn output_tokens(ty: &Type, rust: &Tokens, value: Tokens) -> syn::Result<Tokens> {
     if matches!(ty, Type::Path(path) if path.path.is_ident("Self")) {
-        return Ok(quote!(crate::runtime_builtins::instance::value::<#rust>(#value)));
+        return Ok(quote!(crate::runtime_builtins::output::value::<#rust>(#value)));
     }
     if let Type::Path(path) = ty
         && let Some(segment) = path.path.segments.last()
@@ -191,23 +191,10 @@ fn output_tokens(ty: &Type, rust: &Tokens, value: Tokens) -> syn::Result<Tokens>
                 "native instance Option output requires Self or a scalar",
             ));
         }
-        let child = output_tokens(inner, rust, quote!(value))?;
-        let child_type = if matches!(inner, Type::Path(p) if p.path.is_ident("Self")) {
-            quote!(<#rust as rils_native::NativeInstance>::native_type())
-        } else {
-            quote!(<#inner as crate::runtime_builtins::native_output::NativeOutput>::output_type())
-        };
-        return Ok(quote! {
-            crate::runtime_builtins::NativeOwnedContext::default().storage().construct_option(
-                &crate::Type::Option(Box::new(#child_type)),
-                match #value { Some(value) => Some(#child?), None => None },
-            )
-        });
+        return Ok(quote!(crate::runtime_builtins::output::value(#value)));
     }
     if is_scalar(ty) {
-        return Ok(
-            quote!(<#ty as crate::runtime_builtins::native_output::NativeOutput>::into_value(#value)),
-        );
+        return Ok(quote!(crate::runtime_builtins::output::value(#value)));
     }
     Err(Error::new_spanned(ty, "unsupported native instance output"))
 }

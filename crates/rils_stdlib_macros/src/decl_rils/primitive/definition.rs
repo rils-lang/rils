@@ -263,6 +263,11 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
         for mapping in &definition.family {
             let primitive = &mapping.primitive;
             items.push(storage::host_mapping(primitive));
+            if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("rils_stdlib") {
+                items.extend(super::input::mappings(primitive));
+                items.push(storage::output_mapping(primitive));
+                items.push(storage::wrapper_output_mapping(primitive));
+            }
 
             for implementation in definition.implementations(mapping) {
                 for method in super::trait_calls::fallible_methods(implementation) {
@@ -284,6 +289,14 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
                 }
             }
         }
+    }
+    if !definition.float && std::env::var("CARGO_PKG_NAME").as_deref() == Ok("rils_stdlib") {
+        emitted
+            .content
+            .as_mut()
+            .expect("inline module")
+            .1
+            .push(super::input::integer_host(&definition));
     }
     let original = &definition.module;
     let path = &definition.path;

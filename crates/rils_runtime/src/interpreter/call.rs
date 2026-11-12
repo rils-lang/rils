@@ -3,6 +3,7 @@ use super::*;
 
 mod defaults;
 mod helpers;
+mod host;
 mod member;
 mod native_trait;
 pub(super) mod path;
@@ -41,6 +42,9 @@ impl Interpreter {
         environment: EnvironmentRef,
         expected: Option<&Type>,
     ) -> Result<Value, RuntimeError> {
+        if let Some(function) = callee.as_callable::<crate::value::HostFunction>() {
+            return self.call_host(&function, arguments, span);
+        }
         if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
             return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }
@@ -269,24 +273,7 @@ impl Interpreter {
                 let function = callable_value
                     .into_callable::<crate::value::HostFunction>()
                     .expect("checked call target");
-                {
-                    check_arity(
-                        &function.name,
-                        function.min_arity,
-                        function.max_arity,
-                        arguments.len(),
-                        span,
-                    )?;
-                    validate_native_arguments(function.signature.as_ref(), arguments, span)?;
-                    let arguments = rils_execution::native_arguments::prepare(
-                        function.signature.as_ref(),
-                        arguments,
-                        |value, spec| self.format_value(value, spec, span),
-                    )?;
-                    let value = (function.function)(&arguments)
-                        .map_err(|message| RuntimeError::new(message, span))?;
-                    validate_native_return(function.signature.as_ref(), value, span, &function.name)
-                }
+                self.call_host(&function, arguments.to_vec(), span)
             }
             callable_value
                 if callable_value
@@ -308,7 +295,7 @@ impl Interpreter {
                     method_arguments.push((*method.receiver).clone());
                     method_arguments.extend_from_slice(arguments);
                     validate_native_arguments(method.function.signature.as_ref(), arguments, span)?;
-                    let value = (method.function.function)(&method_arguments)
+                    let value = (method.function.function)(method_arguments)
                         .map_err(|message| RuntimeError::new(message, span))?;
                     validate_native_return(
                         method.function.signature.as_ref(),

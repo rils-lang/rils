@@ -105,14 +105,11 @@ pub(super) fn call(item: &ItemEnum, method: &ImplItemFn) -> syn::Result<Tokens> 
                 quote!(bridge.item_argument(value, #index, #argument_name)?)
             }
             Some(Conversion::Receiver) => quote!(bridge.#import(value)?),
-            Some(Conversion::String) => quote!(super::super::sum_native::string_argument(value)?),
+            Some(Conversion::String) => {
+                quote!(crate::runtime_builtins::input::owned::<String>(value)?)
+            }
             Some(Conversion::Bool) => {
-                quote!(
-                    value
-                        .get_cloned::<bool>()
-                        .ok()
-                        .ok_or("native argument expects bool")?
-                )
+                quote!(crate::runtime_builtins::input::owned::<bool>(value)?)
             }
             _ => return Err(Error::new_spanned(&input.ty, "unsupported sum argument")),
         };

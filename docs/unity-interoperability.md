@@ -1,5 +1,10 @@
 # Unity 互操作边界（第一版）
 
+Unity 项目通过独立的 [RilsForUnity](https://github.com/rils-lang/RilsForUnity) 包接入。
+Editor 将 `.rils` 编译为经过验证的字节码资产，Player 加载字节码，不要求携带 Rils 源码或
+Rust 工具链。安装与脚本模板见 [RilsForUnity 使用说明](https://github.com/rils-lang/RilsForUnity/blob/main/Packages/com.rils-lang.rils-for-unity/README.md)；
+本文描述核心仓库与该集成之间的所有权、契约和运行边界。
+
 Rils 与 Unity 的主要调用方向是 **Rils → C# facade → Unity API**。C# → Rils 只提供启动、生命周期和少量显式入口，不作为主要执行模型。
 
 ## 值传递

@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "rils_execution"
 version.workspace = true
 edition.workspace = true
@@ -16,3 +17,7 @@ rils_stdlib_macros.workspace = true
 rils_stdlib.workspace = true
 rils_native.workspace = true
 rils_value.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

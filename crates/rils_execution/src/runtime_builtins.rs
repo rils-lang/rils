@@ -23,9 +23,9 @@ mod indexed_iter;
 mod native;
 mod native_trait;
 pub use native_trait::native_owned_trait_symbol;
+pub(crate) mod input;
 mod instance;
-pub(crate) mod native_output;
-pub mod native_value;
+pub(crate) mod output;
 mod sequence_access;
 mod sum_native;
 
@@ -141,9 +141,9 @@ pub fn call_native_owned_symbol(
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
         || native::is_context_owned_symbol(symbol)
+        || native::is_owned_symbol(symbol)
         || requires_native_callback(symbol)
         || owned_sum_member(symbol).is_some()
-        || native::is_owned_symbol(symbol)
 }
 
 pub fn is_native_context_owned_symbol(symbol: &str) -> bool {
@@ -220,9 +220,13 @@ pub fn call_native_symbol_with_callback<E>(
 
 #[cfg(test)]
 fn owned_iterator_value(items: VecDeque<Value>, element_type: Type) -> Value {
-    Value::from_owned_iterator(
-        OwnedIteratorValue::from_generator(items.into_iter().map(Ok), element_type).unwrap(),
-    )
+    let mut codec = crate::value::record_codec::NativeRecordCodec::default();
+    let layout = codec.resolve_layout(&element_type, &[]).unwrap();
+    let items = items
+        .into_iter()
+        .map(|value| codec.into_native(value, layout.clone()).unwrap())
+        .collect();
+    Value::from_owned_iterator(OwnedIteratorValue::from_native(items, layout, codec).unwrap())
 }
 
 #[cfg(test)]

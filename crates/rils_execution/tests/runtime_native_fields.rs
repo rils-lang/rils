@@ -106,7 +106,7 @@ fn callable_fields_preserve_signature_handler_identity_and_owned_conversion() {
     };
     assert!(Rc::ptr_eq(&restored, &callback));
     assert_eq!(
-        (restored.function)(&[Value::from(rils_execution::value::native_i32(41))]).unwrap(),
+        (restored.function)(vec![Value::from(rils_execution::value::native_i32(41))]).unwrap(),
         Value::from(rils_execution::value::native_i32(42))
     );
     let wrong = RecordLayoutResolver::new(&[])

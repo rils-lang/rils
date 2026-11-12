@@ -15,13 +15,13 @@ use crate::{
 enum Source {
     Native(RefCell<OwnedElements>),
     // Only execution-owned, reference-free standard-library generators use this path.
-    Generated(RefCell<Box<dyn Iterator<Item = Result<Value, String>>>>),
+    Generated(RefCell<Box<dyn Iterator<Item = Result<DynamicValue, String>>>>),
 }
 
 pub struct OwnedIteratorValue {
     source: Source,
     codec: NativeRecordCodec,
-    item_layout: Rc<DynamicLayout>,
+    next_output: PreparedOption,
     pub element_type: Type,
     pub iterator_type: Option<Type>,
 }
@@ -42,7 +42,7 @@ impl OwnedIteratorValue {
         }
         Ok(Self {
             element_type: item_layout.rils_type().clone(),
-            item_layout,
+            next_output: PreparedOption::from_layout(item_layout, codec.clone())?,
             codec,
             source: Source::Native(RefCell::new(items)),
             iterator_type: None,
@@ -50,15 +50,18 @@ impl OwnedIteratorValue {
     }
 
     pub(crate) fn from_generator(
-        items: impl Iterator<Item = Result<Value, String>> + 'static,
-        element_type: Type,
+        items: impl Iterator<Item = Result<DynamicValue, String>> + 'static,
+        item_layout: Rc<DynamicLayout>,
+        codec: NativeRecordCodec,
     ) -> Result<Self, String> {
-        let codec = NativeRecordCodec::default();
-        let item_layout = codec.resolve_layout(&element_type, &[])?;
+        let element_type = item_layout.rils_type().clone();
+        if !element_type.is_concrete_type() {
+            return Err("native iterator requires a complete element layout".into());
+        }
         Ok(Self {
             source: Source::Generated(RefCell::new(Box::new(items))),
+            next_output: PreparedOption::from_layout(item_layout, codec.clone())?,
             codec,
-            item_layout,
             element_type,
             iterator_type: None,
         })
@@ -70,7 +73,7 @@ impl OwnedIteratorValue {
     }
 
     pub fn next_option(&self) -> Result<Value, String> {
-        let output = PreparedOption::from_layout(self.item_layout.clone(), self.codec.clone())?;
+        let output = self.next_output.clone();
         match &self.source {
             Source::Native(items) => output.construct_native(
                 items
@@ -79,7 +82,7 @@ impl OwnedIteratorValue {
                     .next()
                     .transpose()?,
             ),
-            Source::Generated(items) => output.construct(
+            Source::Generated(items) => output.construct_native(
                 items
                     .try_borrow_mut()
                     .map_err(|_| "iterator is already advancing")?
@@ -102,6 +105,8 @@ impl OwnedIteratorValue {
                 .try_borrow_mut()
                 .map_err(|_| "iterator is already advancing")?
                 .next()
+                .transpose()?
+                .map(|item| self.codec.from_native(item))
                 .transpose(),
         }
     }

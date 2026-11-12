@@ -1,4 +1,8 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+pub use actual_stdlib::native;
+#[path = "support/output.rs"]
+mod output_context;
 
 #[path = "fixtures/string_traits.rs"]
 #[macro_use]
@@ -16,16 +20,8 @@ pub enum Value {
     Usize(usize),
 }
 
-impl Value {
-    fn get_cloned<T: TryFrom<usize>>(&self) -> Result<T, String> {
-        match self {
-            Self::Usize(value) => T::try_from(*value).map_err(|_| "invalid argument".into()),
-            _ => Err("expected usize".into()),
-        }
-    }
-}
-
 mod host_value {
+    pub use with_rust_value as with_host_value;
     pub fn with_rust_value<T: 'static, R>(
         value: &crate::Value,
         call: impl FnOnce(&T) -> R,
@@ -42,22 +38,58 @@ mod host_value {
 }
 
 mod runtime_builtins {
-    pub mod native_output {
-        pub trait NativeOutput {
-            fn into_value(self) -> Result<crate::Value, String>;
+    pub struct NativeOwnedContext;
+    pub mod input {
+        pub fn copy<T: Copy + 'static>(value: &crate::Value) -> Result<T, String> {
+            crate::host_value::with_rust_value(value, |value| *value)
         }
-
-        impl NativeOutput for crate::fixture::String {
-            fn into_value(self) -> Result<crate::Value, String> {
-                Ok(crate::Value::Text(self))
+        pub fn owned<T: crate::native::bridge::NativeInput>(
+            value: crate::Value,
+        ) -> Result<T, String> {
+            let value = match value {
+                crate::Value::Text(value) => crate::output_context::encode(value),
+                crate::Value::Usize(value) => crate::output_context::encode(value),
+            }?;
+            T::decode(value)
+        }
+    }
+    pub mod output {
+        pub fn value<T: crate::native::bridge::NativeOutput>(
+            value: T,
+        ) -> Result<crate::Value, String> {
+            let value = crate::output_context::encode(value)?;
+            if value.descriptor().rils_type() == &rils_syntax::Type::String {
+                value
+                    .into_rust::<crate::fixture::String>()
+                    .map(crate::Value::Text)
+            } else {
+                value.into_rust::<usize>().map(crate::Value::Usize)
             }
+            .map_err(|failure| failure.1)
         }
+    }
+}
 
-        impl NativeOutput for usize {
-            fn into_value(self) -> Result<crate::Value, String> {
-                Ok(crate::Value::Usize(self))
-            }
-        }
+impl native::bridge::NativeOutput for fixture::String {
+    fn output_type() -> rils_syntax::Type {
+        rils_syntax::Type::String
+    }
+    fn prepare(
+        _: &impl native::bridge::OutputContext,
+    ) -> Result<native::bridge::OutputPlan<Self>, String> {
+        Ok(native::bridge::OutputPlan::new(
+            rils_value::DynamicLayout::of::<Self>(Self::output_type()),
+            |value, layout| rils_value::DynamicValue::from_rust(layout, value),
+        ))
+    }
+}
+
+impl native::bridge::NativeInput for fixture::String {
+    fn input_type() -> rils_syntax::Type {
+        rils_syntax::Type::String
+    }
+    fn decode(value: rils_value::DynamicValue) -> Result<Self, String> {
+        value.into_rust().map_err(|failure| failure.1)
     }
 }
 
@@ -101,15 +133,9 @@ fn static_trait_calls_execute_the_rust_body_without_a_method_name_rule() {
             text("inherent-factory"),
         ),
     ] {
-        assert_eq!(
-            generated::call_symbol(symbol, &arguments),
-            Some(Ok(expected))
-        );
+        assert_eq!(call(symbol, &arguments), Some(Ok(expected)));
     }
-    assert_eq!(
-        generated::call_symbol("core::string::string::missing", &[]),
-        None
-    );
+    assert_eq!(call("core::string::string::missing", &[]), None);
 }
 
 #[test]
@@ -120,13 +146,13 @@ fn shared_trait_and_inherent_methods_keep_their_own_identity_and_argument_conver
         ("core::string::string::Factory::measure", 103),
     ] {
         assert_eq!(
-            generated::call_symbol(symbol, std::slice::from_ref(&receiver)),
+            call(symbol, std::slice::from_ref(&receiver)),
             Some(Ok(Value::Usize(expected))),
         );
     }
     let arguments = [receiver, text("de")];
     assert_eq!(
-        generated::call_symbol("core::string::string::append", &arguments),
+        call("core::string::string::append", &arguments),
         Some(Ok(text("abcde"))),
     );
     assert_eq!(arguments, [text("abc"), text("de")]);
@@ -153,7 +179,7 @@ fn associated_and_shared_calls_validate_their_own_arity_and_types() {
         (
             "core::string::string::Factory::from_count",
             vec![text("wrong")],
-            "expected usize",
+            "wrong native type",
         ),
         (
             "core::string::string::measure",
@@ -162,7 +188,7 @@ fn associated_and_shared_calls_validate_their_own_arity_and_types() {
         ),
     ] {
         assert!(
-            generated::call_symbol(symbol, &arguments)
+            call(symbol, &arguments)
                 .unwrap()
                 .unwrap_err()
                 .contains(error)
@@ -204,5 +230,17 @@ fn generated_source_keeps_multiple_methods_in_their_declared_trait_impl() {
                 .collect::<Vec<_>>(),
             expected
         );
+    }
+}
+
+fn call(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
+    if generated::is_owned_symbol(symbol) {
+        generated::call_owned_symbol(
+            symbol,
+            arguments.to_vec(),
+            &runtime_builtins::NativeOwnedContext,
+        )
+    } else {
+        generated::call_symbol(symbol, arguments)
     }
 }

@@ -24,7 +24,8 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
     let finite = super::instances::specification(&definition.item)?.is_some();
     let docs = super::super::documentation(&definition.item.attrs);
     let module = &definition.path;
-    let type_parameters = storage::language_generics(&definition.item)?
+    let language_generics = storage::language_generics(&definition.item)?;
+    let type_parameters = language_generics
         .type_params()
         .map(|parameter| parameter.ident.to_string())
         .collect::<Vec<_>>();
@@ -39,7 +40,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             let docs = super::super::documentation(&field.attrs);
             let rils_ty = rils_field_type(&field.ty)?;
             let parsed_ty: Type = syn::parse_str(&rils_ty)?;
-            let value_type = type_patterns::tokens(&parsed_ty)?;
+            let value_type = type_patterns::with_generics(&parsed_ty, &language_generics)?;
             Ok(quote! {
                 crate::BuiltinMember {
                     name: #name,

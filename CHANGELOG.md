@@ -5,6 +5,12 @@
 
 ## Unreleased
 
+- 原生 Rust 调用的拥有型输入统一使用标准库 `NativeInput`，支持非 Clone 负载、嵌套 Option/Result/tuple/Vec 和通过 `#[rils_input]` 声明的公开字段 struct/enum（含经 Vec 递归的类型）。共享叶子保留原始借用，字符串按值参数不再隐式复制。**Rust API 迁移**：`NativeBridge::input` 改收拥有值，共享参数使用 `with_ref`；生成 helper、底层 `HostFunctionHandler` 和 `BytecodeHostHandler` 改收 `Vec<Value>`。Engine/BytecodeHost 借用式注册方法保持签名。原生普通函数及带按值参数的字符串方法使用 `call_native_owned_symbol`；执行层旧 `NativeValue` 和数值输入 trait 已删除。C ABI、语言所有权语义和 v8 编码不变。
+
+- 标准库方法与 IO 共用可缓存的原生输出转换计划，支持嵌套迭代器及经 Vec/Iter 间接递归的 Rust 返回类型，保留惰性转换、完整类型与析构。Rust 自定义 `NativeOutput` 实现从 `into_native(self, layout)` 迁移为 `prepare(&impl OutputContext) -> Result<OutputPlan<Self>, String>`；组合类型通过 `register` 遍历依赖，再通过上下文获取子计划，惰性结果转换时用 `OutputRef::retain` 持有依赖。Rils 语法、C ABI 与 v8 编码不变。
+
+- Rust 标准库声明宏支持普通自由函数的自动原生桥接，以及公开字段结构体、枚举的拥有型返回值转换。IO/文件系统接入同一生成链，保留结构化错误、路径、能力授权与输出回调；补齐编译后 `std::io::Error` 字段读取和 `ErrorKind` 模式匹配。
+
 - 降低原生数组与集合的索引、嵌套字段读写开销：短期视图的常见路径以内联形式保存，深路径按需分配；缓冲区搬移复用连续活区间检查，避免逐项扫描整个重叠区间。保留部分 move、多个词法可变引用和跨容器投影检查。新增可配置数组/序列与嵌套深度的读写基准；路径分配与布局描述符分配分别评估。Rust 公共接口、Rils 语义、C ABI 与 v8 编码不变。
 
 - 降低连续集合构造、插入/移除和消费迭代的临时分配，缩小新建空集合的固定开销；完整元素区仍检查部分 move 与嵌套容器。新增 `sequence-empty-headers` 基准，与已有短序列和批量元素场景共同测量内存及耗时。

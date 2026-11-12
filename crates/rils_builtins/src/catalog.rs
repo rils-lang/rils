@@ -235,7 +235,8 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
                 members.entry(module).or_default().push(name);
             }
             for declaration in BUILTINS {
-                if declaration.kind == BuiltinKind::Function
+                if (declaration.kind == BuiltinKind::Function
+                    || matches!(declaration.backend, BuiltinBackend::Host(_)))
                     && let Some((module, name)) = declaration.path.rsplit_once("::")
                 {
                     members.entry(module).or_default().push(name);
@@ -259,6 +260,15 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
                             .next()
                             .unwrap_or(declaration.path),
                     );
+                }
+            }
+            // A declared module can be introduced entirely by Rust exports.
+            // Retain the source module tree, and connect those generated leaves
+            // to their parents without requiring a second module catalogue.
+            for mut path in members.keys().copied().collect::<Vec<_>>() {
+                while let Some((parent, child)) = path.rsplit_once("::") {
+                    members.entry(parent).or_default().push(child);
+                    path = parent;
                 }
             }
             for names in members.values_mut() {

@@ -12,6 +12,36 @@ mod native {
         Some(T),
     }
 
+    impl<T: rils_stdlib::native::bridge::NativeOutput> rils_stdlib::native::bridge::NativeOutput
+        for Option<T>
+    {
+        fn output_type() -> rils_stdlib::Type {
+            rils_stdlib::Type::Option(Box::new(T::output_type()))
+        }
+        fn register(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<(), std::string::String> {
+            context.register::<T>()?;
+            Ok(())
+        }
+        fn prepare(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String>
+        {
+            let item = context.plan::<T>()?;
+            let layout = context.layout(&Self::output_type())?;
+            Ok(rils_stdlib::native::bridge::OutputPlan::new(
+                layout,
+                move |value, layout| match value {
+                    Self::Some(value) => {
+                        rils_value::DynamicValue::some(layout, item.encode(value)?)
+                    }
+                    Self::None => rils_value::DynamicValue::none(layout),
+                },
+            ))
+        }
+    }
+
     #[rils_impl]
     impl<T: PartialEq> PartialEq for Option<T> {
         /// Compares the active variant and its value.
@@ -185,6 +215,34 @@ mod native {
 
 pub use native::Option;
 
+impl<T: rils_stdlib::native::bridge::NativeOutput> rils_stdlib::native::bridge::NativeOutput
+    for std::option::Option<T>
+{
+    fn output_type() -> rils_stdlib::Type {
+        <Option<T> as rils_stdlib::native::bridge::NativeOutput>::output_type()
+    }
+    fn register(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> std::result::Result<(), std::string::String> {
+        context.register::<T>()?;
+        Ok(())
+    }
+    fn prepare(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> Result<rils_stdlib::native::bridge::OutputPlan<Self>, String> {
+        let native = context.plan::<Option<T>>()?;
+        Ok(rils_stdlib::native::bridge::OutputPlan::new(
+            native.layout()?,
+            move |value, _| {
+                native.encode(match value {
+                    Some(value) => Option::Some(value),
+                    None => Option::None,
+                })
+            },
+        ))
+    }
+}
+
 mod format;
 
 pub const NATIVE_FORMAT_OPTION: rils_native::FormatRegistration =
@@ -202,3 +260,34 @@ pub const NATIVE_FORMAT_OPTION: rils_native::FormatRegistration =
             _ => None,
         }
     });
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput for Option<T> {
+    fn input_type() -> crate::Type {
+        crate::Type::Option(Box::new(T::input_type()))
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        match value.take_active_payload()? {
+            Some((_, item)) => Ok(Self::Some(T::decode(item)?)),
+            None => Ok(Self::None),
+        }
+    }
+}
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput
+    for std::option::Option<T>
+{
+    fn input_type() -> crate::Type {
+        <Option<T> as crate::native::bridge::NativeInput>::input_type()
+    }
+    fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+        Ok(
+            match <Option<T> as crate::native::bridge::NativeInput>::decode(value)? {
+                Option::Some(value) => Some(value),
+                Option::None => None,
+            },
+        )
+    }
+}

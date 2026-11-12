@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use rils_stdlib::stdlib::{
-    option::Option as NativeOption, result::Result as NativeResult, string::String as NativeString,
-};
+use rils_stdlib::stdlib::{option::Option as NativeOption, result::Result as NativeResult};
 use rils_value::{DynamicLayout, DynamicValue};
 
 use super::NativeOwnedContext;
@@ -16,16 +14,6 @@ use crate::{
 pub(super) fn branch(value: &Value) -> Result<Branch, String> {
     crate::value::sum::branch(value)?
         .ok_or_else(|| format!("native query expects a sum, found {}", value.type_name()))
-}
-
-pub(super) fn string_argument(value: Value) -> Result<String, String> {
-    let Value::Native(object) = value else {
-        return Err("native argument expects string".into());
-    };
-    object
-        .into_rust::<NativeString>()
-        .map(String::from)
-        .map_err(|failure| failure.1)
 }
 
 #[derive(Clone)]

@@ -6,9 +6,9 @@ use syn::{Ident, ImplItemFn, Item, ItemImpl, ItemMod, Path};
 
 mod arithmetic;
 mod associated;
-mod conversion;
 mod declarations;
 mod definition;
+mod input;
 mod instances;
 mod layout;
 mod native;

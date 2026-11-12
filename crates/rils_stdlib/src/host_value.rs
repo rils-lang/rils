@@ -39,6 +39,25 @@ macro_rules! direct_host_type {
 
 direct_host_type!((), bool, char);
 
+macro_rules! native_output {
+    ($($ty:ty => $kind:expr),* $(,)?) => {$(
+        impl crate::native::bridge::NativeInput for $ty {
+            fn input_type() -> crate::Type { $kind }
+            fn decode(value: rils_value::DynamicValue) -> Result<Self, String> {
+                crate::native::bridge::check_input::<Self>(&value)?;
+                value.into_rust::<Self>().map_err(|failure| failure.1)
+            }
+        }
+        impl crate::native::bridge::NativeOutput for $ty {
+            fn output_type() -> crate::Type { $kind }
+            fn prepare(context: &impl crate::native::bridge::OutputContext) -> Result<crate::native::bridge::OutputPlan<Self>, String> {
+                Ok(crate::native::bridge::OutputPlan::new(context.layout(&Self::output_type())?, |value, layout| rils_value::DynamicValue::from_rust(layout, value)))
+            }
+        }
+    )*};
+}
+native_output! { () => crate::Type::Unit, bool => crate::Type::Bool, char => crate::Type::Char }
+
 impl RilsHostType for String {
     type Native = crate::stdlib::string::String;
 

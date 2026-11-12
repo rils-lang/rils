@@ -1,5 +1,7 @@
 use crate::{FunctionSignature, Type, Value, is_identifier, value};
 
+pub(crate) type BorrowedHostFunctionHandler = dyn Fn(&[Value]) -> Result<Value, String>;
+
 pub type NativeFunctionHandler = fn(&[Value]) -> Result<Value, String>;
 
 #[derive(Clone)]
@@ -47,7 +49,7 @@ impl NativeTypeHandle {
                 min_arity,
                 max_arity,
                 signature: None,
-                function: std::rc::Rc::new(function),
+                function: std::rc::Rc::new(move |arguments| function(&arguments)),
             }),
         );
         Ok(())
@@ -77,7 +79,7 @@ impl NativeTypeHandle {
                 min_arity: arity,
                 max_arity: arity,
                 signature: Some(FunctionSignature::fixed(parameters, return_type)),
-                function: std::rc::Rc::new(function),
+                function: std::rc::Rc::new(move |arguments| function(&arguments)),
             }),
         );
         Ok(())

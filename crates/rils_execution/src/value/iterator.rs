@@ -9,6 +9,7 @@ use super::{ReferenceValue, Value};
 
 #[path = "iterator/native.rs"]
 mod native;
+pub(crate) use native::owned_descriptor;
 
 #[path = "iterator/owned.rs"]
 mod owned;

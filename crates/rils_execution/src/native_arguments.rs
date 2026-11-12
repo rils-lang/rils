@@ -6,16 +6,16 @@ use rils_frontend::format::FormatSpec;
 /// The backend supplies trait dispatch, so user implementations participate too.
 pub fn prepare<E>(
     signature: Option<&FunctionSignature>,
-    arguments: &[Value],
+    arguments: Vec<Value>,
     mut render: impl FnMut(&Value, &FormatSpec) -> Result<String, E>,
 ) -> Result<Vec<Value>, E> {
     let Some(parameters) = signature.and_then(|signature| signature.parameters.as_ref()) else {
-        return Ok(arguments.to_vec());
+        return Ok(arguments);
     };
-    arguments.iter().enumerate().map(|(index, value)| {
-        let Some(Type::BoundVariable { bounds, .. }) = parameters.get(index) else { return Ok(value.clone()); };
+    arguments.into_iter().enumerate().map(|(index, value)| {
+        let Some(Type::BoundVariable { bounds, .. }) = parameters.get(index) else { return Ok(value); };
         if bounds.iter().any(|bound| matches!(bound, Type::Named { name, .. } if name == "core::fmt::Display" || name == "Display")) {
-            render(value, &FormatSpec::default()).map(|text| crate::value::native_string(text).into())
-        } else { Ok(value.clone()) }
+            render(&value, &FormatSpec::default()).map(|text| crate::value::native_string(text).into())
+        } else { Ok(value) }
     }).collect()
 }

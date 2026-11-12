@@ -185,11 +185,11 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                 let arity = method.sig.inputs.len();
                 let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
                     if matches!(input, FnArg::Receiver(_)) || matches!(input, FnArg::Typed(parameter) if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
-                        quote!(<#owner as crate::numeric::native::NativeInput>::from_value(&arguments[#index])?)
+                        quote!(crate::runtime_builtins::input::copy::<#owner>(&arguments[#index])?)
                     } else {
                         let FnArg::Typed(parameter) = input else { unreachable!() };
                         let ty = &parameter.ty;
-                        quote!(arguments[#index].get_cloned::<#ty>()?)
+                        quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
                     }
                 });
                 let call = if let Some(shadow) = fallible_method(implementation, method) {
@@ -215,7 +215,7 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                         }
                         #witness
                         let result = #call;
-                        crate::runtime_builtins::native_output::NativeOutput::into_value(result)
+                        crate::runtime_builtins::output::value(result)
                     })()),
                 };
                 if method.sig.receiver().is_some() {

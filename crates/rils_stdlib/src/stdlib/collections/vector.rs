@@ -203,6 +203,39 @@ mod native {
 
 pub use native::Vec;
 
+impl<T: crate::native::bridge::NativeOutput> crate::native::bridge::NativeOutput
+    for std::vec::Vec<T>
+{
+    fn output_type() -> crate::Type {
+        crate::Type::Named {
+            name: "Vec".into(),
+            arguments: vec![T::output_type()],
+        }
+    }
+    fn register(
+        context: &impl rils_stdlib::native::bridge::OutputContext,
+    ) -> std::result::Result<(), std::string::String> {
+        context.register::<T>()?;
+        Ok(())
+    }
+    fn prepare(
+        context: &impl crate::native::bridge::OutputContext,
+    ) -> Result<crate::native::bridge::OutputPlan<Self>, String> {
+        let item = context.plan::<T>()?;
+        let layout = context.layout(&Self::output_type())?;
+        Ok(crate::native::bridge::OutputPlan::new(
+            layout,
+            move |values: Self, layout| {
+                let values = values
+                    .into_iter()
+                    .map(|value| item.encode(value))
+                    .collect::<Result<_, _>>()?;
+                rils_value::DynamicValue::sequence(layout, values)
+            },
+        ))
+    }
+}
+
 pub fn is_native_vec(ty: &rils_syntax::Type) -> bool {
     vec_layout::matches(ty)
 }
@@ -236,3 +269,23 @@ pub const NATIVE_EQUALITY_VEC: rils_native::EqualityRegistration =
         |layout| is_native_vec(layout.rils_type()) && layout.is_sequence(),
         native_equality::equal,
     );
+
+impl<T: crate::native::bridge::NativeInput> crate::native::bridge::NativeInput
+    for std::vec::Vec<T>
+{
+    fn input_type() -> crate::Type {
+        crate::Type::Named {
+            name: "Vec".into(),
+            arguments: vec![T::input_type()],
+        }
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        value
+            .drain_sequence()?
+            .map(|value| T::decode(value?))
+            .collect()
+    }
+}

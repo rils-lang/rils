@@ -110,10 +110,39 @@ impl NativeRecordCodec {
                     {
                         return Err(format!("conflicting native declaration for `{name}`"));
                     }
-                    retain(&mut target.structs, &source.structs, &name, Rc::ptr_eq)?;
+                    retain(
+                        &mut target.structs,
+                        &source.structs,
+                        &name,
+                        |left, right| {
+                            Rc::ptr_eq(left, right)
+                                || (declared_host_type(&left.name, &right.name)
+                                    && super::super::record_layout::validate_layout_declarations(
+                                        [left.as_ref()],
+                                        [],
+                                    )
+                                    .is_ok()
+                                    && super::super::record_layout::validate_layout_declarations(
+                                        [right.as_ref()],
+                                        [],
+                                    )
+                                    .is_ok())
+                        },
+                    )?;
                     retain(&mut target.enums, &source.enums, &name, |left, right| {
                         Rc::ptr_eq(left, right)
                             || matches!((&left.host_definition, &right.host_definition), (Some(left), Some(right)) if left == right)
+                            || (declared_host_type(&left.name, &right.name)
+                                && super::super::record_layout::validate_layout_declarations(
+                                    [],
+                                    [left.as_ref()],
+                                )
+                                .is_ok()
+                                && super::super::record_layout::validate_layout_declarations(
+                                    [],
+                                    [right.as_ref()],
+                                )
+                                .is_ok())
                     })?;
                     if let Some(definition) = source.structs.get(&name) {
                         let substitutions = definition
@@ -174,6 +203,20 @@ impl NativeRecordCodec {
         }
         Ok(())
     }
+}
+
+/// Host-capability records have a declaration-owned identity across bytecode
+/// loads. Both schemas must match that declaration; user types still require
+/// their original identity, even when their names and fields happen to agree.
+fn declared_host_type(left: &str, right: &str) -> bool {
+    left == right
+        && rils_builtins::builtin(left).is_some_and(|declaration| {
+            matches!(declaration.backend, rils_builtins::BuiltinBackend::Host(_))
+                && matches!(
+                    declaration.kind,
+                    rils_builtins::BuiltinKind::Struct | rils_builtins::BuiltinKind::Enum
+                )
+        })
 }
 
 fn retain<T>(

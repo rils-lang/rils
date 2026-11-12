@@ -5,13 +5,14 @@ use std::rc::Rc;
 use rils_native::OpaqueNative;
 use rils_value::{DynamicLayout, DynamicProjection, DynamicValue};
 
-use super::{NativeOwnedContext, native_value::NativeValue};
+use super::NativeOwnedContext;
 use crate::{
     Type, Value,
     value::{
         HostType, ReferenceValue, native_receiver::NativeReceiver, record_codec::NativeRecordCodec,
     },
 };
+use rils_stdlib::native::bridge::NativeOutput;
 
 mod signature;
 
@@ -218,12 +219,12 @@ impl Call {
         DynamicValue::from_rust(R::layout(ty)?, result)
     }
 
-    pub(super) fn scalar<R: NativeValue>(
+    pub(super) fn scalar<R: NativeOutput>(
         &mut self,
         result: R,
         ty: &Type,
     ) -> Result<DynamicValue, String> {
-        let value = result.into_value();
+        let value = super::output::value(result)?;
         let layout = self.codec.layout_for_value(&value, ty, &self.hosts)?;
         self.codec.into_native(value, layout)
     }

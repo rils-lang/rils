@@ -1,4 +1,8 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+pub use actual_stdlib::native;
+#[path = "support/output.rs"]
+mod output_context;
 
 pub use rils_syntax::{FloatType, IntegerType, Type};
 
@@ -18,21 +22,6 @@ pub enum Value {
     F32(f32),
 }
 
-impl Value {
-    fn get_cloned<T: Copy + 'static>(&self) -> Result<T, String> {
-        let payload: &dyn std::any::Any = match self {
-            Self::I16(value) => value,
-            Self::U16(value) => value,
-            Self::U32(value) => value,
-            Self::F32(value) => value,
-        };
-        payload
-            .downcast_ref::<T>()
-            .copied()
-            .ok_or("wrong scalar argument".into())
-    }
-}
-
 #[allow(dead_code)]
 mod host_value {
     pub trait RilsHostType: Sized {
@@ -48,37 +37,87 @@ mod host_value {
 
 mod runtime_builtins {
     pub struct NativeOwnedContext;
+    pub mod input {
+        pub fn copy<T: crate::host_value::RilsHostType + Copy>(
+            value: &crate::Value,
+        ) -> Result<T, String> {
+            let native = match value {
+                crate::Value::I16(v) => crate::output_context::encode(*v),
+                crate::Value::U16(v) => crate::output_context::encode(*v),
+                crate::Value::U32(v) => crate::output_context::encode(*v),
+                crate::Value::F32(v) => crate::output_context::encode(*v),
+            }?;
+            T::with_leaf_ref(&native.view().leaf()?, |value| *value)
+        }
+    }
     pub type NativeCallError<E> = E;
     pub type NativeCallback<'a, E> = dyn FnMut() -> Result<(), E> + 'a;
     pub fn requires_native_callback(_: &str) -> bool {
         false
     }
 
-    pub mod native_output {
-        pub trait NativeOutput {
-            fn into_value(self) -> Result<crate::Value, String>;
+    pub mod output {
+        pub fn value<T: crate::native::bridge::NativeOutput>(
+            value: T,
+        ) -> Result<crate::Value, String> {
+            use rils_syntax::{FloatType, IntegerType, Type};
+            let value = crate::output_context::encode(value)?;
+            match value.descriptor().rils_type() {
+                Type::Integer(IntegerType::I16) => value.into_rust::<i16>().map(crate::Value::I16),
+                Type::Integer(IntegerType::U32) => value.into_rust::<u32>().map(crate::Value::U32),
+                Type::Float(FloatType::F32) => value.into_rust::<f32>().map(crate::Value::F32),
+                _ => return Err("unexpected native output".into()),
+            }
+            .map_err(|failure| failure.1)
         }
     }
 }
 
-mod numeric {
-    pub mod native {
-        pub trait NativeInput: Sized {
-            fn from_value(value: &crate::Value) -> Result<Self, String>;
-        }
+impl host_value::RilsHostType for u16 {
+    type Native = Self;
+    fn from_native(value: Self) -> Self {
+        value
+    }
+    fn as_native_ref(value: &Self) -> &Self {
+        value
+    }
+    fn with_leaf_ref<R>(
+        leaf: &rils_value::NativeLeafRef<'_>,
+        call: impl FnOnce(&Self) -> R,
+    ) -> Result<R, String> {
+        leaf.with_rust(call)
     }
 }
 
 macro_rules! conversion {
     ($module:ident, $primitive:ident, $variant:ident) => {
-        impl runtime_builtins::native_output::NativeOutput for stdlib::$module::Number<$primitive> {
-            fn into_value(self) -> Result<Value, String> {
-                Ok(Value::$variant(self.0))
+        impl native::bridge::NativeOutput for stdlib::$module::Number<$primitive> {
+            fn output_type() -> Type {
+                <$primitive as native::bridge::NativeOutput>::output_type()
+            }
+            fn prepare(
+                context: &impl native::bridge::OutputContext,
+            ) -> Result<native::bridge::OutputPlan<Self>, String> {
+                let raw = context.plan::<$primitive>()?;
+                Ok(native::bridge::OutputPlan::new(
+                    raw.layout()?,
+                    move |value: Self, _| raw.encode(value.0),
+                ))
             }
         }
-        impl numeric::native::NativeInput for stdlib::$module::Number<$primitive> {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                value.get_cloned().map(Self)
+        impl host_value::RilsHostType for stdlib::$module::Number<$primitive> {
+            type Native = Self;
+            fn from_native(value: Self) -> Self {
+                value
+            }
+            fn as_native_ref(value: &Self) -> &Self {
+                value
+            }
+            fn with_leaf_ref<R>(
+                leaf: &rils_value::NativeLeafRef<'_>,
+                call: impl FnOnce(&Self) -> R,
+            ) -> Result<R, String> {
+                leaf.with_rust::<$primitive, _>(|value| call(&Self(*value)))
             }
         }
     };
@@ -223,12 +262,12 @@ fn constructor_identity_arity_and_payload_types_are_checked_before_execution() {
         (
             "core::integer::i16::Factory::make",
             vec![Value::I16(1)],
-            "wrong scalar argument",
+            "native leaf is not u16",
         ),
         (
             "core::integer::i16::Factory::repack",
             vec![Value::U32(1)],
-            "wrong scalar argument",
+            "native leaf is not i16",
         ),
     ] {
         assert!(
@@ -325,7 +364,7 @@ fn consuming_trait_bridge_uses_the_body_and_returns_explicit_failures() {
         ),
         (
             vec![Value::U32(20), Value::I16(22)],
-            Err("wrong scalar argument".into()),
+            Err("native leaf is not i16".into()),
         ),
     ] {
         assert_eq!(

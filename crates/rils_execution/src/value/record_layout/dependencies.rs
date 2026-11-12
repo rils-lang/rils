@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use rils_frontend::{
     ast::{EnumVariant, GenericParameter, NamedField},
     layout_dependencies::LayoutDeclarations,
-    standard_library::{builtin_runtime_enum_declarations, builtin_runtime_struct_declarations},
+    standard_library::{builtin_enum_declarations, builtin_struct_declarations},
 };
 
 use super::{EnumType, StructType};
@@ -26,7 +26,7 @@ impl DeclarationErrors {
             if !names.insert(name) {
                 errors.duplicate(name);
             }
-            if let Some(native) = builtin_runtime_struct_declarations()
+            if let Some(native) = builtin_struct_declarations()
                 .iter()
                 .find(|d| d.name == name)
             {
@@ -46,11 +46,7 @@ impl DeclarationErrors {
                 // user record, such as `struct Box<T> { value: T }`. Its fields
                 // determine size; a shared spelling never grants indirection.
             }
-            if verify_native_schema
-                && builtin_runtime_enum_declarations()
-                    .iter()
-                    .any(|d| d.name == name)
-            {
+            if verify_native_schema && builtin_enum_declarations().iter().any(|d| d.name == name) {
                 errors.native_mismatch(name);
                 continue;
             }
@@ -71,10 +67,7 @@ impl DeclarationErrors {
             if !names.insert(name) {
                 errors.duplicate(name);
             }
-            if let Some(native) = builtin_runtime_enum_declarations()
-                .iter()
-                .find(|d| d.name == name)
-            {
+            if let Some(native) = builtin_enum_declarations().iter().find(|d| d.name == name) {
                 let matches =
                     same_parameters(&definition.generic_parameters, &native.generic_parameters)
                         && same_variants(&definition.variants, &native.variants);
@@ -86,10 +79,7 @@ impl DeclarationErrors {
                     continue;
                 }
             }
-            if verify_native_schema
-                && builtin_runtime_struct_declarations()
-                    .iter()
-                    .any(|d| d.name == name)
+            if verify_native_schema && builtin_struct_declarations().iter().any(|d| d.name == name)
             {
                 errors.native_mismatch(name);
                 continue;

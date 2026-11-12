@@ -2,6 +2,46 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
+## Ordinary function bridges
+
+`#[decl_rils(...)]` generates ordinary `#[rils_fn]` call helpers in the original Rust
+module, so imported Rust types and function bodies keep their normal meaning. The
+aggregate native registry collects those helpers without an IO-specific list. Helpers
+validate arity, obtain mapped inputs through `NativeBridge`, invoke the original
+function, then transfer its result through `NativeOutput`.
+
+For ordinary `#[rils_struct]` declarations with public named fields and `#[rils_enum]`
+declarations, the macro generates `NativeOutput` from declaration order and generic
+parameters. Unit, tuple and named enum variants are supported. Private/opaque storage
+needs its declared storage protocol or an explicit `NativeOutput` implementation
+beside the declaration. An explicit implementation on the exported type takes
+precedence over automatic generation. Composed outputs move their fields and require
+neither Rust Clone nor intermediate execution Values. Generated `register` methods
+traverse field types before layout snapshots are created, including recursive
+fields. Generated `prepare` methods obtain child output references before resolving
+the outer layout. The shared cache reserves forward references for recursive and
+mutually recursive types. Variant payload layouts are prepared
+once. Numeric/string methods, mapped primitives and finite instances use the same
+standard-library protocol as ordinary free functions; execution emits no separate
+per-type output trait implementations.
+
+Owned parameters use `NativeInput` and consume `Vec<Value>` call frames. Scalars,
+strings, Option/Result, pairs and Vec compose their declaration-owned decoders.
+`#[rils_input]` on a public named-field `#[rils_struct]` or `#[rils_enum]` derives
+the same conversion for generic and recursive records/variants. Field order, names,
+types and active variants are checked; failed conversions drop moved and remaining
+fields exactly once. The attribute takes no arguments and is removed from emitted Rust.
+Special storage can supply an explicit decoder next to its declaration. Input derives
+are opt-in so output-only types, including lazy generators, remain valid declarations.
+Shared mapped parameters retain checked borrows through `NativeBridge::with_ref`;
+their payloads need not implement Clone. Variadic slice elements move into a temporary
+owned Rust vector. Actual Rust references require compatible mapped leaves; composed
+records use existing storage/context views. Mutable-reference writeback is rejected.
+Scalar callbacks share these conversions; generic callback values move directly.
+Unsupported Rust bounds or output types fail at compilation rather than falling back
+to hand-written execution adapters. `std` functions remain capability imports; their
+canonical declaration path selects the generated bridge.
+
 ## Layout dependencies
 
 Type metadata carries `BuiltinLayout::Inline(fields)` or `BuiltinLayout::Independent`.

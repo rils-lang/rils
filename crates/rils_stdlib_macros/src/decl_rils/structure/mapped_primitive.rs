@@ -86,6 +86,14 @@ pub(in crate::decl_rils) fn conversions(item: &ItemStruct, mapping: &Mapping) ->
     let raw = &mapping.raw;
     vec![
         syn::parse_quote! {
+            impl rils_stdlib::native::bridge::NativeInput for #wrapper {
+                fn input_type() -> rils_stdlib::Type { <#raw as rils_stdlib::native::bridge::NativeInput>::input_type() }
+                fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+                    <#raw as rils_stdlib::native::bridge::NativeInput>::decode(value).map(Self::from)
+                }
+            }
+        },
+        syn::parse_quote! {
             impl From<#raw> for #wrapper {
                 fn from(value: #raw) -> Self { Self(value) }
             }
@@ -93,6 +101,15 @@ pub(in crate::decl_rils) fn conversions(item: &ItemStruct, mapping: &Mapping) ->
         syn::parse_quote! {
             impl From<#wrapper> for #raw {
                 fn from(value: #wrapper) -> Self { value.0 }
+            }
+        },
+        syn::parse_quote! {
+            impl rils_stdlib::native::bridge::NativeOutput for #wrapper {
+                fn output_type() -> rils_stdlib::Type { <#raw as rils_stdlib::native::bridge::NativeOutput>::output_type() }
+                fn prepare(context: &impl rils_stdlib::native::bridge::OutputContext) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String> {
+                    let raw = context.plan::<#raw>()?;
+                    Ok(rils_stdlib::native::bridge::OutputPlan::new(raw.layout()?, move |value: Self, _| raw.encode(value.0)))
+                }
             }
         },
     ]
@@ -205,7 +222,6 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
     };
     let raw = &mapping.raw;
     let wrapper = &mapping.wrapper;
-    let name = &mapping.name;
     let mut symbols = Vec::new();
     let mut calls = Vec::new();
     let mut owned_symbols = Vec::new();
@@ -216,11 +232,11 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
         let arity = method.sig.inputs.len();
         let inputs = method.sig.inputs.iter().enumerate().map(|(index, argument)| {
             if matches!(argument, FnArg::Receiver(_)) || matches!(argument, FnArg::Typed(argument) if matches!(argument.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
-                quote!(#wrapper::from(<#raw as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?))
+                quote!(#wrapper::from(crate::runtime_builtins::input::copy::<#raw>(&arguments[#index])?))
             } else {
                 let FnArg::Typed(argument) = argument else { unreachable!() };
                 let ty = &argument.ty;
-                quote!(<#ty as crate::runtime_builtins::native_value::NativeValue>::from_value(&arguments[#index])?)
+                quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
             }
         });
         let owner = match implementation.and_then(|item| item.trait_.as_ref()) {
@@ -228,7 +244,7 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
             None => quote!(#wrapper),
         };
         let witness = method.sig.receiver().is_none().then(|| quote! {
-            let ty = <#wrapper as crate::runtime_builtins::native_output::NativeOutput>::output_type();
+            let ty = <#wrapper as rils_stdlib::native::bridge::NativeOutput>::output_type();
             if expected != Some(&ty) {
                 return Err(format!("{} expects result type {}, found {:?}", #symbol, ty, expected));
             }
@@ -239,7 +255,7 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
                 #witness
-                crate::runtime_builtins::native_output::NativeOutput::into_value(#owner::#method_name(#(#inputs),*))
+                crate::runtime_builtins::output::value(#owner::#method_name(#(#inputs),*))
             })()),
         };
         if method.sig.receiver().is_some() {
@@ -269,18 +285,6 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
         }
     });
     Ok(Some(quote! {
-        impl crate::runtime_builtins::native_output::NativeOutput for #raw {
-            fn output_type() -> crate::Type { crate::Type::from_primitive_name(#name).expect("declared primitive") }
-            fn into_value(self) -> Result<crate::Value, String> {
-                Ok(crate::runtime_builtins::native_value::NativeValue::into_value(self))
-            }
-        }
-        impl crate::runtime_builtins::native_output::NativeOutput for #wrapper {
-            fn output_type() -> crate::Type { <#raw as crate::runtime_builtins::native_output::NativeOutput>::output_type() }
-            fn into_value(self) -> Result<crate::Value, String> {
-                crate::runtime_builtins::native_output::NativeOutput::into_value(<#raw>::from(self))
-            }
-        }
         #constructors
         #owned
     }))

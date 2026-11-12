@@ -14,6 +14,39 @@ mod native {
         Err(E),
     }
 
+    impl<T: rils_stdlib::native::bridge::NativeOutput, E: rils_stdlib::native::bridge::NativeOutput>
+        rils_stdlib::native::bridge::NativeOutput for Result<T, E>
+    {
+        fn output_type() -> rils_stdlib::Type {
+            rils_stdlib::Type::Result(Box::new(T::output_type()), Box::new(E::output_type()))
+        }
+        fn register(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<(), std::string::String> {
+            context.register::<T>()?;
+            context.register::<E>()?;
+            Ok(())
+        }
+        fn prepare(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String>
+        {
+            let ok = context.plan::<T>()?;
+            let error = context.plan::<E>()?;
+            let layout = context.layout(&Self::output_type())?;
+            Ok(rils_stdlib::native::bridge::OutputPlan::new(
+                layout,
+                move |value, layout| {
+                    let (index, value) = match value {
+                        Self::Ok(value) => (0, ok.encode(value)?),
+                        Self::Err(value) => (1, error.encode(value)?),
+                    };
+                    rils_value::DynamicValue::variant(layout, index, value)
+                },
+            ))
+        }
+    }
+
     #[rils_impl]
     impl<T: PartialEq, E: PartialEq> PartialEq for Result<T, E> {
         /// Compares the active variant and its value.
@@ -215,3 +248,40 @@ pub const NATIVE_FORMAT_RESULT: rils_native::FormatRegistration =
             _ => None,
         }
     });
+
+impl<T: crate::native::bridge::NativeInput, E: crate::native::bridge::NativeInput>
+    crate::native::bridge::NativeInput for Result<T, E>
+{
+    fn input_type() -> crate::Type {
+        crate::Type::Result(Box::new(T::input_type()), Box::new(E::input_type()))
+    }
+    fn decode(
+        mut value: rils_value::DynamicValue,
+    ) -> std::result::Result<Self, std::string::String> {
+        crate::native::bridge::check_input::<Self>(&value)?;
+        match value
+            .take_active_payload()?
+            .ok_or("result has no payload")?
+        {
+            (0, item) => Ok(Self::Ok(T::decode(item)?)),
+            (1, item) => Ok(Self::Err(E::decode(item)?)),
+            _ => Err("invalid result tag".into()),
+        }
+    }
+}
+
+impl<T: crate::native::bridge::NativeInput, E: crate::native::bridge::NativeInput>
+    crate::native::bridge::NativeInput for std::result::Result<T, E>
+{
+    fn input_type() -> crate::Type {
+        <Result<T, E> as crate::native::bridge::NativeInput>::input_type()
+    }
+    fn decode(value: rils_value::DynamicValue) -> std::result::Result<Self, std::string::String> {
+        Ok(
+            match <Result<T, E> as crate::native::bridge::NativeInput>::decode(value)? {
+                Result::Ok(value) => Ok(value),
+                Result::Err(value) => Err(value),
+            },
+        )
+    }
+}

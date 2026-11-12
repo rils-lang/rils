@@ -4,6 +4,39 @@
 
 ## 当前迁移状态
 
+IO/文件系统的普通函数已由 `#[decl_rils]` / `#[rils_fn]` 自动生成调用桥接。
+标准库 `native::bridge::NativeOutput` 把 Rust 返回值直接写入声明布局；普通公开字段
+struct 和三种 enum 变体由声明宏生成转换，组合输出按拥有权移动，不要求 Clone。
+错误分类与路径保留由标准库负责，execution 只提供布局、输入读取和结果发布。
+宿主能力函数仍使用带 capability 的字节码导入，不能通过原生导入绕过授权。
+共享类型表同时包含这些标准库宿主记录；跨字节码加载时，以匹配完整标准库声明的
+schema 确认其身份，普通用户类型仍要求原始声明身份。
+
+数值、字符串、基础类型和有限实例方法的返回值现已共用这条标准库输出协议。
+`NativeOutput::prepare` 组合可缓存的 `OutputPlan<T>`，字段与活动分支直接产生
+`DynamicValue`；execution 只解析布局、按 Rust 类型缓存计划、注册通用生成器句柄并发布值。
+迭代器每次推进才转换当前元素，嵌套迭代器也保留其注册与类型见证，失败和提前释放均按
+拥有权析构。执行层 `runtime_builtins/native_output.rs` 已删除。
+
+输入端采用标准库 `NativeInput`，普通函数和字符串按值参数消费真实参数帧。参数准备、
+解释器 host 调用与 VM capability import 不再先浅拷贝整个参数数组。数值族读取映射
+由标准库声明生成，执行层旧 `native_value::NativeValue` 与数值 `NativeInput` 已删除。
+标量回调共用输入/输出协议；泛型回调直接移动执行值，保留现有完整类型见证。
+Option/Result、二元 tuple、Vec 和显式 `#[rils_input]` 的公开字段 struct/enum 可组合解码，
+支持经 Vec 递归的 Rust 类型。输入声明独立于输出能力，惰性迭代器不自动获得输入转换。
+共享叶子保留受检借用，不为调用复制负载；聚合数据通过现有受控 view 访问，不转换成
+布局不同的 Rust `&T`。可变引用写回留待单独的别名与失败处理协议。
+Rust 集成迁移：`NativeBridge::input` 改收拥有值，借用使用 `with_ref`；生成 helper 与
+底层 `HostFunctionHandler` / `BytecodeHostHandler` 改收 `Vec<Value>`。Engine/BytecodeHost
+借用式注册 API 保持签名。直接调用拥有型标准库函数和带按值参数的字符串方法应使用
+`call_native_owned_symbol`。C ABI 与 v8 编码不变。
+
+Rust 自定义输出映射由 `into_native` 迁移到 `prepare`。`register` 先遍历依赖并注册生成器
+布局，再由 `OutputPlans` 预留计划条目，支持经 Vec/Iter 间接递归的 struct/enum 及相互
+递归。外部 `OutputRef` 持有计划组，内部递归边使用弱引用；惰性结果在转换时调用
+`retain` 保持依赖有效。准备失败或 panic 会回滚本次新增条目，可重试且不留下强引用环。
+未完成计划仍禁止提前执行或读取布局。C ABI 与 v8 编码不变。
+
 旧的逐类型 `Value` 大枚举已经删除。当前 `Value` 保留为三类物理存储的统一载体：
 
 | 分支 | 职责 |

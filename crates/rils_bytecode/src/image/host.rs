@@ -12,7 +12,7 @@ use super::{call_core_import, core_imports, resolve_core_import};
 
 pub const BYTECODE_HOST_ABI_VERSION: u32 = rils_host::HOST_CONTRACT_ABI_VERSION;
 
-pub type BytecodeHostHandler = dyn Fn(&[Value]) -> Result<Value, String>;
+pub type BytecodeHostHandler = rils_execution::value::HostFunctionHandler;
 
 #[derive(Clone)]
 pub(super) struct HostBinding {
@@ -287,7 +287,7 @@ impl BytecodeHost {
         self.functions.entry(name).or_default().push(HostBinding {
             signature,
             capability: capability.into(),
-            function: Rc::new(function),
+            function: Rc::new(move |arguments| function(&arguments)),
         });
         Ok(())
     }

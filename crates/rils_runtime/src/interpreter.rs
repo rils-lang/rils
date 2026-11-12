@@ -37,9 +37,9 @@ use crate::{
     types::{FunctionSignature, Type, merge_types},
     value::{
         BoundMethod, BuiltinBoundMethod, BuiltinMethod, EnumType, HostBoundMethod, HostFunction,
-        HostFunctionHandler, HostType, ModuleValue, NativeFunction, NativeFunctionBody,
-        ReferenceValue, StructType, TraitMethodSelector, TraitType, TypeAliasType, UserFunction,
-        Value, VariantConstructor, enum_variant_name,
+        HostType, ModuleValue, NativeFunction, NativeFunctionBody, ReferenceValue, StructType,
+        TraitMethodSelector, TraitType, TypeAliasType, UserFunction, Value, VariantConstructor,
+        enum_variant_name,
     },
 };
 
@@ -180,7 +180,7 @@ impl Interpreter {
         min_arity: usize,
         max_arity: usize,
         signature: Option<FunctionSignature>,
-        function: Rc<HostFunctionHandler>,
+        function: Rc<crate::native_type::BorrowedHostFunctionHandler>,
     ) -> Result<(), String> {
         if min_arity > max_arity {
             return Err("host function minimum arity cannot exceed maximum arity".into());
@@ -196,7 +196,7 @@ impl Interpreter {
                 min_arity,
                 max_arity,
                 signature,
-                function,
+                function: Rc::new(move |arguments| function(&arguments)),
             })),
             false,
             None,

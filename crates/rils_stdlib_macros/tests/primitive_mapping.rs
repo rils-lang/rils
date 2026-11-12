@@ -1,4 +1,8 @@
+extern crate rils_stdlib as actual_stdlib;
 extern crate self as rils_stdlib;
+pub use actual_stdlib::native;
+#[path = "support/output.rs"]
+mod output_context;
 pub use rils_syntax::Type;
 
 #[path = "fixtures/primitive_mapping.rs"]
@@ -14,50 +18,30 @@ pub enum Value {
 
 mod runtime_builtins {
     pub struct NativeOwnedContext;
-    pub mod native_output {
-        pub trait NativeOutput {
-            fn output_type() -> crate::Type;
-            fn into_value(self) -> Result<crate::Value, String>;
+    pub mod output {
+        pub fn value<T: crate::native::bridge::NativeOutput>(
+            value: T,
+        ) -> Result<crate::Value, String> {
+            let value = crate::output_context::encode(value)?;
+            match value.descriptor().rils_type() {
+                rils_syntax::Type::Bool => value.into_rust::<bool>().map(crate::Value::Bool),
+                rils_syntax::Type::Char => value.into_rust::<char>().map(crate::Value::Char),
+                rils_syntax::Type::Unit => value.into_rust::<()>().map(|_| crate::Value::Unit),
+                _ => return Err("unexpected native output".into()),
+            }
+            .map_err(|failure| failure.1)
         }
     }
-    pub mod native_value {
-        use crate::Value;
-        pub trait NativeValue: Sized {
-            fn from_value(value: &Value) -> Result<Self, String>;
-            fn into_value(self) -> Value;
-        }
-        impl NativeValue for bool {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Bool(value) => Ok(*value),
-                    _ => Err("expected bool".into()),
-                }
-            }
-            fn into_value(self) -> Value {
-                Value::Bool(self)
-            }
-        }
-        impl NativeValue for char {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Char(value) => Ok(*value),
-                    _ => Err("expected char".into()),
-                }
-            }
-            fn into_value(self) -> Value {
-                Value::Char(self)
-            }
-        }
-        impl NativeValue for () {
-            fn from_value(value: &Value) -> Result<Self, String> {
-                match value {
-                    Value::Unit => Ok(()),
-                    _ => Err("expected unit".into()),
-                }
-            }
-            fn into_value(self) -> Value {
-                Value::Unit
-            }
+    pub mod input {
+        pub fn copy<T: actual_stdlib::host_value::RilsHostType + Copy>(
+            value: &crate::Value,
+        ) -> Result<T, String> {
+            let native = match value {
+                crate::Value::Bool(v) => crate::output_context::encode(*v),
+                crate::Value::Char(v) => crate::output_context::encode(*v),
+                crate::Value::Unit => crate::output_context::encode(()),
+            }?;
+            T::with_composed_ref(native.view(), |value| *value)
         }
     }
 }

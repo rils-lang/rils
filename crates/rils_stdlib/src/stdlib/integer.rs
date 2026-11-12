@@ -8,6 +8,7 @@ mod format;
 pub use format::{NativeFormat, requirements as format_requirements};
 
 /// A value from any Rils integer primitive, used by `try_from`.
+#[derive(Clone, Copy)]
 pub enum Integer {
     Signed(i128, &'static str),
     Unsigned(u128, &'static str),

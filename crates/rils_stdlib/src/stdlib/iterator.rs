@@ -2,6 +2,8 @@
 
 use rils_stdlib_macros::decl_rils;
 
+mod output;
+
 #[decl_rils(core::iter)]
 mod native {
     /// An iterator over owned or borrowed sequence elements.

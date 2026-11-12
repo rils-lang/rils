@@ -229,7 +229,7 @@ impl DeclarationTypeResolver {
             ));
         }
         let (builtin, actual) = crate::standard_library::builtin_type_arguments(target)?;
-        let declaration = crate::standard_library::builtin_runtime_struct_declarations()
+        let declaration = crate::standard_library::builtin_struct_declarations()
             .iter()
             .find(|d| d.name == builtin.path)?;
         let bindings = declaration

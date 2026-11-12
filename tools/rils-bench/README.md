@@ -45,6 +45,22 @@ accumulator overflow constraints.
 Compare it with `vm-counter-loop` to separate verifier, exported-function lookup, Host linking,
 and frame setup from per-iteration execution cost.
 
+Native method return conversion has three VM workloads:
+
+```console
+python tools/benchmark.py vm-native-number-returns --work 1000
+python tools/benchmark.py vm-native-string-returns --work 1000
+python tools/benchmark.py vm-native-iterator-returns --work 1000
+```
+
+The number case calls `overflowing_add` and `checked_add`, exercising a tuple,
+an Option and scalar results. The string case trims text, strips a prefix and
+checks the returned length. The iterator case splits a string into three pieces
+per loop and validates every item. Compilation and first execution are outside
+the measurements. Compare time and allocation counts using the same cases and
+sample settings on both revisions; these are complete VM call measurements,
+including loop/control overhead, rather than isolated converter timings.
+
 Native continuous storage can be measured independently of script dispatch:
 
 ```console

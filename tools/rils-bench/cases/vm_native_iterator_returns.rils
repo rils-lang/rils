@@ -1,0 +1,13 @@
+pub fn run(limit: i32) -> i32 {
+    let text = "a,b,c";
+    let mut index = 0;
+    let mut count = 0;
+    while index < limit {
+        for part in text.split(",") {
+            assert!(part.len() == 1usize);
+            count = count + 1;
+        }
+        index = index + 1;
+    }
+    count
+}

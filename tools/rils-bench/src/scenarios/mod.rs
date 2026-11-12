@@ -1,4 +1,5 @@
 mod headers;
+mod native_returns;
 mod projection;
 mod sequence;
 mod vm;
@@ -31,6 +32,15 @@ pub(crate) fn build(
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::IntegerLoop => vm::integer_loop(work),
+        Scenario::NativeNumberReturns => {
+            native_returns::benchmark(work, native_returns::Case::Number)
+        }
+        Scenario::NativeStringReturns => {
+            native_returns::benchmark(work, native_returns::Case::String)
+        }
+        Scenario::NativeIteratorReturns => {
+            native_returns::benchmark(work, native_returns::Case::Iterator)
+        }
         Scenario::SequenceBuild => sequence::benchmark(work, sequence::Operation::Build),
         Scenario::SequenceIndex => sequence::benchmark(work, sequence::Operation::Index),
         Scenario::SequenceMutate => sequence::benchmark(work, sequence::Operation::Mutate),

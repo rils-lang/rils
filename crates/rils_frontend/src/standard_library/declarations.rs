@@ -6,6 +6,7 @@ use crate::{
     source::Span,
 };
 
+#[derive(Clone)]
 pub struct BuiltinStructDeclaration {
     pub name: &'static str,
     pub opaque_native: bool,
@@ -14,21 +15,19 @@ pub struct BuiltinStructDeclaration {
     pub associated_types: HashMap<(String, String), crate::types::Type>,
 }
 
+#[derive(Clone)]
 pub struct BuiltinEnumDeclaration {
     pub name: &'static str,
     pub generic_parameters: Vec<GenericParameter>,
     pub variants: Vec<EnumVariant>,
 }
 
-pub fn builtin_runtime_enum_declarations() -> &'static [BuiltinEnumDeclaration] {
+pub fn builtin_enum_declarations() -> &'static [BuiltinEnumDeclaration] {
     static DECLARATIONS: OnceLock<Vec<BuiltinEnumDeclaration>> = OnceLock::new();
     DECLARATIONS.get_or_init(|| {
         rils_builtins::BUILTINS
             .iter()
-            .filter(|declaration| {
-                declaration.kind == rils_builtins::BuiltinKind::Enum
-                    && declaration.backend == rils_builtins::BuiltinBackend::Runtime
-            })
+            .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Enum)
             .map(|declaration| {
                 let source = declaration
                     .source
@@ -45,11 +44,15 @@ pub fn builtin_runtime_enum_declarations() -> &'static [BuiltinEnumDeclaration] 
                             generic_parameters,
                             variants,
                             ..
-                        } if name == declaration.path => Some(BuiltinEnumDeclaration {
-                            name: declaration.path,
-                            generic_parameters,
-                            variants,
-                        }),
+                        } if name == declaration.path
+                            || Some(name.as_str()) == declaration.path.rsplit("::").next() =>
+                        {
+                            Some(BuiltinEnumDeclaration {
+                                name: declaration.path,
+                                generic_parameters,
+                                variants,
+                            })
+                        }
                         _ => None,
                     })
                     .expect("generated source contains its enum declaration")
@@ -58,17 +61,12 @@ pub fn builtin_runtime_enum_declarations() -> &'static [BuiltinEnumDeclaration] 
     })
 }
 
-pub fn builtin_runtime_struct_declarations() -> &'static [BuiltinStructDeclaration] {
+pub fn builtin_struct_declarations() -> &'static [BuiltinStructDeclaration] {
     static DECLARATIONS: OnceLock<Vec<BuiltinStructDeclaration>> = OnceLock::new();
     DECLARATIONS.get_or_init(|| {
         rils_builtins::BUILTINS
             .iter()
-            // Host declarations are supplied by the host registry. Recreating them
-            // here would give host results and bytecode separate nominal identities.
-            .filter(|declaration| {
-                declaration.kind == rils_builtins::BuiltinKind::Struct
-                    && declaration.backend == rils_builtins::BuiltinBackend::Runtime
-            })
+            .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Struct)
             .map(|declaration| BuiltinStructDeclaration {
                 associated_types: associated_types(declaration),
                 name: declaration.path,
@@ -99,6 +97,35 @@ pub fn builtin_runtime_struct_declarations() -> &'static [BuiltinStructDeclarati
             })
             .collect()
     })
+}
+
+/// Interpreter installation keeps host declarations in the capability registry;
+/// layout checks and compilation consume the complete declaration set above.
+pub fn builtin_runtime_struct_declarations() -> &'static [BuiltinStructDeclaration] {
+    static DECLARATIONS: OnceLock<Vec<BuiltinStructDeclaration>> = OnceLock::new();
+    DECLARATIONS.get_or_init(|| {
+        builtin_struct_declarations()
+            .iter()
+            .filter(|item| is_runtime(item.name))
+            .cloned()
+            .collect()
+    })
+}
+
+pub fn builtin_runtime_enum_declarations() -> &'static [BuiltinEnumDeclaration] {
+    static DECLARATIONS: OnceLock<Vec<BuiltinEnumDeclaration>> = OnceLock::new();
+    DECLARATIONS.get_or_init(|| {
+        builtin_enum_declarations()
+            .iter()
+            .filter(|item| is_runtime(item.name))
+            .cloned()
+            .collect()
+    })
+}
+
+fn is_runtime(name: &str) -> bool {
+    rils_builtins::builtin(name)
+        .is_some_and(|item| item.backend == rils_builtins::BuiltinBackend::Runtime)
 }
 
 fn associated_types(
