@@ -1,0 +1,33 @@
+use core::iter::Iterator as Sequence;
+
+fn count_items<I: Iterator>(items: I) -> usize { items.count() }
+
+mod nested {
+    use core::iter::Iterator as Sequence;
+    pub fn count(items: Iter<i32>) -> usize { Sequence::count(items) }
+    pub fn second(mut items: Iter<i32>) -> Option<i32> { items.nth(1usize) }
+}
+
+let mut words = Vec::from(["first", "second", "third"]).into_iter();
+assert!(<Iter<string> as Sequence>::nth(&mut words, 1usize).unwrap() == "second");
+assert!(Sequence::count(words) == 1usize);
+
+let mut range = 4i16..8i16;
+assert!(Iterator::nth(&mut range, 1usize) == Some(5i16));
+assert!(<Range<i16> as Iterator>::count(range) == 2usize);
+assert!(count_items(Vec::from(["one", "two"]).into_iter()) == 2usize);
+assert!(count_items(1i8..4i8) == 3usize);
+assert!(nested::count(Vec::from([1, 2]).into_iter()) == 2usize);
+assert!(nested::second(Vec::from([3, 4]).into_iter()) == Some(4));
+
+let four = 4;
+let five = 5;
+assert!(<i32 as core::cmp::PartialEq<i32>>::ne(&four, &five));
+assert!(<i32 as core::cmp::PartialOrd<i32>>::lt(&four, &five));
+assert!(!<i32 as core::cmp::PartialOrd<i32>>::ge(&four, &five));
+let nan = f64::NAN;
+let zero = 0.0f64;
+assert!(<f64 as core::cmp::PartialEq<f64>>::ne(&nan, &nan));
+assert!(!<f64 as core::cmp::PartialOrd<f64>>::lt(&nan, &zero));
+assert!(!<f64 as core::cmp::PartialOrd<f64>>::ge(&nan, &zero));
+true

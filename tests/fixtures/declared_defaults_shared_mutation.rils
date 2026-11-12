@@ -1,0 +1,6 @@
+fn check() -> Option<i32> {
+    let iterator = Vec::from([1, 2]).into_iter();
+    let shared = &iterator;
+    shared.nth(0usize)
+}
+check()

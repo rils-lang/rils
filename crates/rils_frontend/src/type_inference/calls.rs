@@ -135,16 +135,10 @@ impl Inferencer<'_> {
             Type::Reference { inner, .. } => inner.as_ref(),
             ty => ty,
         };
-        let item = self.iterable_item_type(target);
         let Type::Function {
             parameters: Some(mut parameters),
             return_type,
-        } = crate::standard_library::builtin_trait_member_type_with_iterator_item(
-            declaration.path,
-            target,
-            method,
-            (item != Type::Unknown).then_some(item),
-        )?
+        } = crate::standard_library::builtin_trait_member_type(declaration.path, target, method)?
         else {
             return None;
         };

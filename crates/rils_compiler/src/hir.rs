@@ -28,6 +28,7 @@ mod native_values;
 mod program;
 mod signatures;
 mod symbols;
+mod trait_defaults;
 
 pub use ir::*;
 use literals::*;

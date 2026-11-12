@@ -13,7 +13,7 @@ mod variant;
 
 pub(super) use helpers::{builtin_runtime_member, select_method};
 use helpers::{validate_native_arguments, validate_native_return};
-pub(super) use trait_defaults::builtin_iterator_default_receiver;
+pub(super) use trait_defaults::{BuiltinDefaultKey, builtin_default_receiver};
 
 fn clone_method() -> BuiltinMethod {
     BuiltinMethod::Native(
@@ -486,6 +486,14 @@ impl Interpreter {
                             span,
                         );
                     }
+                    if let Some(method) = self.bind_qualified_builtin_default(
+                        receiver,
+                        &selector.trait_name,
+                        &selector.method_name,
+                        &selector.environment,
+                    ) {
+                        return self.call(method, &arguments[1..], span);
+                    }
                     let Type::Named { name, .. } = actual_target else {
                         return Err(RuntimeError::new(
                             format!("type `{actual_target}` cannot implement traits"),
@@ -676,10 +684,10 @@ impl Interpreter {
         if let Some(member) = member::resolve_numeric_member(&object, name) {
             return Ok(member);
         }
-        if let Some(member) = self.bind_builtin_iterator_default(&object, name) {
+        if let Some(member) = member::resolve_host_or_builtin_member(&object, name, span)? {
             return Ok(member);
         }
-        if let Some(member) = member::resolve_host_or_builtin_member(&object, name, span)? {
+        if let Some(member) = self.bind_builtin_default(&object, name) {
             return Ok(member);
         }
         if let Some(member) = member::take_struct_field(&object, name, span)? {

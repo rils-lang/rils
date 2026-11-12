@@ -24,12 +24,15 @@ impl Checker<'_> {
                     else {
                         continue;
                     };
-                    if trait_name.as_deref() == Some("Iterator") {
-                        for member in rils_builtins::builtin("Iterator")
+                    if let Some(trait_name) = trait_name
+                        .as_deref()
+                        .and_then(crate::standard_library::builtin_trait_name)
+                    {
+                        for member in rils_builtins::builtin(trait_name)
                             .into_iter()
                             .flat_map(|declaration| declaration.members)
                         {
-                            if !rils_builtins::is_iterator_default_method(member.name) {
+                            if crate::builtin_trait_default(trait_name, member.name).is_none() {
                                 continue;
                             }
                             let Some(receiver) = member.receiver else {

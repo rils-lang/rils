@@ -1,0 +1,10 @@
+trait Left {
+    fn count(self) -> usize { 1usize }
+}
+trait Right {
+    fn count(self) -> usize { 2usize }
+}
+struct Item { marker: i32 }
+impl Left for Item {}
+impl Right for Item {}
+Item { marker: 0 }.count()

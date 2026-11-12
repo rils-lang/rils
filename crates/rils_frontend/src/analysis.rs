@@ -106,6 +106,7 @@ pub struct DocumentAnalysis {
     lexical_scopes: Vec<scope::LexicalScope>,
     associated_owners: HashMap<Span, Type>,
     native_trait_members: HashMap<Type, Vec<(String, String)>>,
+    builtin_default_members: HashMap<Type, Vec<(Type, String, Type)>>,
     bound_trait_members: HashMap<crate::ExprId, Vec<(Type, String, Type)>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     /// Generic bodies must be valid for their declared bounds, independently of
@@ -146,6 +147,8 @@ impl DocumentAnalysis {
     pub(crate) fn extend(&mut self, other: Self) {
         self.associated_owners.extend(other.associated_owners);
         self.native_trait_members.extend(other.native_trait_members);
+        self.builtin_default_members
+            .extend(other.builtin_default_members);
         self.bound_trait_members.extend(other.bound_trait_members);
         self.lexical_scopes.extend(other.lexical_scopes);
         self.diagnostics.extend(other.diagnostics);

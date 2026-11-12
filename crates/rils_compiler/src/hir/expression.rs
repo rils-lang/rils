@@ -563,6 +563,9 @@ impl<'a> FunctionLowerer<'a> {
                             span: *span,
                         });
                     }
+                    if let Some(call) = self.resolved_trait_default_call(expression)? {
+                        return Ok(call);
+                    }
                     return Err(CompileError::unsupported(
                         format!(
                             "semantic analysis did not resolve UFCS call `<{target} as {trait_name}>::{member}`"
@@ -586,6 +589,9 @@ impl<'a> FunctionLowerer<'a> {
                         && let Some(call) =
                             self.concrete_trait_associated_call(expression, &segments, arguments)?
                     {
+                        return Ok(call);
+                    }
+                    if let Some(call) = self.resolved_trait_default_call(expression)? {
                         return Ok(call);
                     }
                     if let [type_name, _] = segments.as_slice()
@@ -763,63 +769,7 @@ impl<'a> FunctionLowerer<'a> {
                         receiver,
                     }) = resolved_call
                     {
-                        let name = format!("@{}_{}", trait_name.to_ascii_lowercase(), method);
-                        let symbol = if self.namespace.is_empty() {
-                            name
-                        } else {
-                            format!("{}::{name}", self.namespace)
-                        };
-                        let function = *self.functions.get(&symbol).ok_or_else(|| {
-                            CompileError::unsupported(
-                                format!(
-                                    "exported {trait_name} default `{method}` has no compiled body"
-                                ),
-                                *span,
-                            )
-                        })?;
-                        let mut actual =
-                            vec![self.expression_type(object).unwrap_or(Type::Unknown)];
-                        if *receiver != rils_builtins::ReceiverMode::Owned {
-                            actual[0] = Type::Reference {
-                                mutable: *receiver == rils_builtins::ReceiverMode::Mutable,
-                                inner: Box::new(actual[0].clone()),
-                            };
-                        }
-                        actual.extend(arguments.iter().map(|argument| {
-                            self.expression_type(argument).unwrap_or(Type::Unknown)
-                        }));
-                        let function = self.instantiate_function(
-                            function,
-                            &actual,
-                            self.expression_type(expression).as_ref(),
-                            &[],
-                            *span,
-                        )?;
-                        let receiver = self.method_receiver(
-                            object,
-                            match receiver {
-                                rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
-                                rils_builtins::ReceiverMode::Shared => {
-                                    ReceiverMode::Reference { mutable: false }
-                                }
-                                rils_builtins::ReceiverMode::Mutable => {
-                                    ReceiverMode::Reference { mutable: true }
-                                }
-                            },
-                        )?;
-                        let mut lowered = Vec::with_capacity(arguments.len() + 1);
-                        lowered.push(receiver);
-                        lowered.extend(
-                            arguments
-                                .iter()
-                                .map(|argument| self.expression(argument))
-                                .collect::<Result<Vec<_>, _>>()?,
-                        );
-                        return Ok(HirExpression::Call {
-                            function,
-                            arguments: lowered,
-                            span: *span,
-                        });
+                        return self.trait_default_call(expression, trait_name, method, *receiver);
                     }
                     if let Some(rils_frontend::semantic::ResolvedCall::NumericIntrinsic {
                         symbol,

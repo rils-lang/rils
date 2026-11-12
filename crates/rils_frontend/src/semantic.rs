@@ -482,6 +482,12 @@ fn resolve_callee(
         {
             return Some(ResolvedCall::Definition(definition));
         }
+        if let Type::Named { name, .. } = &resolved_trait
+            && let Some(default) =
+                builtin_source_default_call(name, receiver_type, member, &callables.declarations)
+        {
+            return Some(default);
+        }
         if trait_name.rsplit("::").next() == Some("IntoIterator")
             && member == "into_iter"
             && matches!(receiver_type, Type::Named { name, .. } if iterator_types.contains(name))
@@ -510,6 +516,32 @@ fn resolve_callee(
             return Some(import);
         }
         return Some(ResolvedCall::Definition(definition));
+    }
+    if let Expr::QualifiedPath {
+        target,
+        trait_name,
+        trait_arguments,
+        member,
+        ..
+    } = callee
+    {
+        let required = callables.declarations.resolve(
+            &Type::Named {
+                name: trait_name.clone(),
+                arguments: trait_arguments.clone(),
+            },
+            namespace,
+        );
+        if let Type::Named { name, .. } = required
+            && let Some(default) = builtin_source_default_call(
+                &name,
+                &callables.declarations.resolve(target, namespace),
+                member,
+                &callables.declarations,
+            )
+        {
+            return Some(default);
+        }
     }
     match callee {
         Expr::QualifiedPath {
@@ -547,7 +579,7 @@ fn resolve_callee(
             }
             let iterator_member = match receiver {
                 Type::Named { name: owner, .. } if iterator_types.contains(owner) => {
-                    rils_builtins::builtin_member("Iterator", name)
+                    rils_builtins::builtin_member("Iterator", name).filter(|member| member.required)
                 }
                 _ => None,
             };
@@ -567,15 +599,6 @@ fn resolve_callee(
                         receiver: member.receiver,
                     });
                 }
-                if rils_builtins::builtin_member("Iterator", name)
-                    .is_some_and(|default| std::ptr::eq(default, member) && !default.required)
-                {
-                    return Some(ResolvedCall::TraitDefault {
-                        trait_name: "Iterator",
-                        method: member.name,
-                        receiver: member.receiver?,
-                    });
-                }
                 return None;
             }
             let candidates = crate::standard_library::native_trait_method_candidates(
@@ -586,10 +609,21 @@ fn resolve_callee(
                         && callables.declarations.implements_trait(receiver, owner)
                 },
             );
-            if let [(_, member)] = candidates.as_slice() {
+            let defaults =
+                crate::standard_library::builtin_trait_default_candidates(name, |owner| {
+                    callables.declarations.implements_trait(receiver, owner)
+                });
+            if let ([(_, member)], []) = (candidates.as_slice(), defaults.as_slice()) {
                 return Some(ResolvedCall::Native {
                     symbol: member.native_symbol?,
                     receiver: member.receiver,
+                });
+            }
+            if let ([], [(trait_name, member)]) = (candidates.as_slice(), defaults.as_slice()) {
+                return Some(ResolvedCall::TraitDefault {
+                    trait_name,
+                    method: member.name,
+                    receiver: member.receiver?,
                 });
             }
             let Type::Named { name: owner, .. } = receiver else {
@@ -641,6 +675,29 @@ fn resolve_callee(
             }),
         _ => None,
     }
+}
+
+fn builtin_source_default_call(
+    trait_name: &str,
+    receiver: &Type,
+    method: &str,
+    declarations: &DeclarationTypeResolver,
+) -> Option<ResolvedCall> {
+    let trait_name = crate::standard_library::builtin_trait_name(trait_name)?;
+    let member = rils_builtins::builtin_member(trait_name, method)?;
+    if member.native_symbol.is_some()
+        || !declarations.implements_trait(receiver, trait_name)
+        || crate::builtin_trait_default(trait_name, method).is_none()
+        || crate::standard_library::builtin_trait_member_for_type(receiver, trait_name, method)
+            .is_some()
+    {
+        return None;
+    }
+    Some(ResolvedCall::TraitDefault {
+        trait_name,
+        method: member.name,
+        receiver: member.receiver?,
+    })
 }
 
 fn builtin_associated_import(owner: &Type, member_name: &str) -> Option<ResolvedCall> {

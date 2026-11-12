@@ -1,60 +1,132 @@
-//! Binds macro-exported trait bodies to native iterator values.
-
-use std::{collections::HashMap, sync::OnceLock};
+//! Binds declaration-exported trait bodies to native receivers.
 
 use super::*;
 
-fn iterator_defaults() -> &'static HashMap<String, crate::ast::TraitMethod> {
-    static DEFAULTS: OnceLock<HashMap<String, crate::ast::TraitMethod>> = OnceLock::new();
-    DEFAULTS.get_or_init(|| {
-        let declaration = rils_builtins::builtin("Iterator")
-            .expect("Iterator is declared by the standard library");
-        let source = declaration
-            .source
-            .expect("Iterator exports its trait source");
-        let tokens = rils_frontend::lexer::lex_with_source_id(
-            source,
-            rils_frontend::SourceId::new(rils_frontend::SourceId::GENERATED_BIT),
-        )
-        .expect("generated Iterator source must lex");
-        let program = rils_frontend::parser::parse_builtin_declarations(tokens)
-            .expect("generated Iterator source must parse");
-        program
-            .statements
-            .into_iter()
-            .find_map(|statement| match statement {
-                crate::ast::Stmt::Trait { methods, .. } => Some(methods),
-                _ => None,
-            })
-            .expect("generated Iterator source contains a trait")
-            .into_iter()
-            .filter(|method| method.body.is_some())
-            .map(|method| (method.name.clone(), method))
-            .collect()
-    })
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(in crate::interpreter) struct BuiltinDefaultKey {
+    target: Type,
+    trait_instance: Type,
+    method: &'static str,
 }
 
-pub(in crate::interpreter) fn builtin_iterator_default_receiver(
+fn native_default_target(value: &Value) -> Option<Type> {
+    if value.host_type_definition().ok()?.is_some() {
+        return None;
+    }
+    let target = rils_execution::runtime_type::receiver_type(value)?;
+    // Script implementations already contain expanded default bodies and must
+    // retain their own declaration identity, including explicit overrides.
+    match rils_execution::value::native_instance::value_definition(value).ok()? {
+        Some(crate::value::Declaration::StructType(definition)) if !definition.opaque_native => {
+            return None;
+        }
+        Some(crate::value::Declaration::EnumType(_))
+            if rils_frontend::standard_library::builtin_type_arguments(&target).is_none_or(
+                |(declaration, _)| declaration.kind != rils_builtins::BuiltinKind::Enum,
+            ) =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    Some(target)
+}
+
+pub(in crate::interpreter) fn builtin_default_receiver(
     value: &Value,
     name: &str,
 ) -> Option<rils_builtins::ReceiverMode> {
-    if !crate::value::native_ops::is_iterator(value) {
-        return None;
-    }
-    let member = rils_builtins::builtin_member("Iterator", name)?;
-    (!member.required).then_some(member.receiver?)
+    let target = native_default_target(value)?;
+    rils_frontend::standard_library::builtin_default_method_for_type(&target, name)?
+        .1
+        .receiver
 }
 
 impl Interpreter {
-    pub(in crate::interpreter) fn bind_builtin_iterator_default(
+    pub(in crate::interpreter) fn bind_builtin_default(
         &self,
         object: &Value,
         name: &str,
     ) -> Option<Value> {
-        if !rils_builtins::is_iterator_default_method(name) {
+        let target = native_default_target(object)?;
+        let (trait_name, member) =
+            rils_frontend::standard_library::builtin_default_method_for_type(&target, name)?;
+        let required = Type::named(trait_name);
+        let trait_instance = self
+            .globals
+            .borrow()
+            .declaration_types()
+            .trait_instance(&target, &required)
+            .unwrap_or(required);
+        self.bind_exported_trait_default(object, &trait_instance, member)
+    }
+
+    pub(in crate::interpreter) fn bind_qualified_builtin_default(
+        &self,
+        object: &Value,
+        required: &Type,
+        name: &str,
+        environment: &EnvironmentRef,
+    ) -> Option<Value> {
+        let target = native_default_target(object)?;
+        let Type::Named {
+            name: owner,
+            arguments,
+        } = required
+        else {
+            return None;
+        };
+        let trait_name = rils_frontend::standard_library::builtin_trait_name(owner)?;
+        let member = rils_builtins::builtin_member(trait_name, name)?;
+        if member.required
+            || member.native_symbol.is_some()
+            || (member.receiver != Some(rils_builtins::ReceiverMode::Owned)
+                && object.as_reference().is_none())
+            || rils_frontend::standard_library::builtin_trait_member_for_type(
+                &target, trait_name, name,
+            )
+            .is_some()
+        {
             return None;
         }
-        let receiver_mode = builtin_iterator_default_receiver(object, name)?;
+        let implemented = if arguments.is_empty() {
+            type_implements_trait(&target, owner, environment)
+        } else {
+            environment
+                .borrow()
+                .implements_declared_trait(&target, required)
+        };
+        if !implemented {
+            return None;
+        }
+        let trait_instance = environment
+            .borrow()
+            .declaration_types()
+            .trait_instance(&target, required)
+            .unwrap_or_else(|| required.clone());
+        self.bind_exported_trait_default(object, &trait_instance, member)
+    }
+
+    fn bind_exported_trait_default(
+        &self,
+        object: &Value,
+        required: &Type,
+        member: &'static rils_builtins::BuiltinMember,
+    ) -> Option<Value> {
+        let Type::Named {
+            name: trait_name,
+            arguments: trait_arguments,
+        } = required
+        else {
+            return None;
+        };
+        let trait_name = rils_frontend::standard_library::builtin_trait_name(trait_name)?;
+        let trait_instance = Type::Named {
+            name: trait_name.into(),
+            arguments: trait_arguments.clone(),
+        };
+        let name = member.name;
+        let receiver_mode = member.receiver?;
         if matches!(receiver_mode, rils_builtins::ReceiverMode::Mutable)
             && object
                 .as_reference()
@@ -76,41 +148,47 @@ impl Interpreter {
             }
             _ => object.clone(),
         };
-        self.bind_exported_iterator_default(&receiver, name)
-    }
-
-    pub(in crate::interpreter) fn bind_exported_iterator_default(
-        &self,
-        object: &Value,
-        name: &str,
-    ) -> Option<Value> {
-        let method = iterator_defaults().get(name)?;
-        let object_type = Type::of_value(object)?;
-        let object_type = match object_type {
-            Type::Reference { inner, .. } => *inner,
-            ty => ty,
+        let object = &receiver;
+        let object_type = rils_execution::runtime_type::receiver_type(object)?;
+        let key = BuiltinDefaultKey {
+            target: object_type.clone(),
+            trait_instance,
+            method: name,
         };
-        let key = (object_type.to_string(), name.to_owned());
         if let Some(function) = self.builtin_default_functions.borrow().get(&key).cloned() {
             return Some(Value::from_callable(Rc::new(BoundMethod {
                 receiver: Rc::new(object.clone()),
                 function,
             })));
         }
+        let method = rils_frontend::specialize_builtin_trait_default(
+            &key.trait_instance,
+            &object_type,
+            name,
+        )?;
         let Type::Function {
             parameters: Some(argument_types),
             return_type,
         } = rils_frontend::standard_library::builtin_trait_member_type(
-            "Iterator",
+            trait_name,
             &object_type,
             name,
         )?
         else {
             return None;
         };
-        let receiver_mode = rils_builtins::builtin_member("Iterator", name)?.receiver?;
+        let bindings = rils_builtins::builtin(trait_name)?
+            .type_parameters
+            .iter()
+            .map(|name| (*name).to_owned())
+            .zip(trait_arguments.iter().cloned())
+            .collect::<HashMap<_, _>>();
+        let argument_types = argument_types
+            .into_iter()
+            .map(|ty| ty.substitute(&bindings));
+        let return_type = return_type.substitute(&bindings);
         let mut parameters = method.parameters.clone();
-        let mut argument_types = argument_types.into_iter();
+        let mut argument_types = argument_types;
         for parameter in &mut parameters {
             if parameter.name == "self" {
                 parameter.type_annotation = Some(match receiver_mode {
@@ -135,7 +213,7 @@ impl Interpreter {
                 name_span: method.name_span,
                 generic_parameters: method.generic_parameters.clone(),
                 parameters: parameters.clone(),
-                return_type: Some(*return_type.clone()),
+                return_type: Some(return_type.clone()),
                 span: body.span,
                 body,
             }],
@@ -155,10 +233,10 @@ impl Interpreter {
         let function = Rc::new(UserFunction {
             owner_type: None,
             owner_parameter_count: 0,
-            name: format!("Iterator::{name}"),
+            name: format!("{}::{name}", key.trait_instance),
             generic_parameters: method.generic_parameters.clone(),
             parameters,
-            return_type: Some(*return_type),
+            return_type: Some(return_type),
             body: function_body,
             closure: self.globals.clone(),
             semantic_expression_ids: Some(ids),

@@ -192,7 +192,7 @@ impl 方法会登记为带 receiver 元数据的模块函数。关联函数、st
 `<Type as Trait>::method(...)` UFCS 均进入普通调用帧；`self`/`mut self` 执行 move，`&self`/
 `&mut self` 自动创建相应引用。泛型 impl 方法与自由函数共用编译期实例缓存，分别推导 owner 与方法的类型参数；实例签名和函数体解析关联类型投影。泛型 trait 与迭代入口按实际用到的具体类型登记，字节码中的目标名称包含完整类型实参。方法自身仍有未绑定参数时，只能通过具体调用生成实例，不能作为单一动态 trait 入口。
 
-编译器生成的 Iterator 默认方法以实际 receiver 类型实例化，并从声明解析 `Iterator::Item`；Range、原生 Iter 和用户迭代器不再共用未实例化的 `Iter<T>` 函数体。适配器仍按标准库当前算法预先收集结果，存储布局和磁盘字段格式未改变。
+标准库默认方法通过共享 trait 声明查询安装，以实际 receiver 类型实例化，并从声明解析关联类型；调用保留 trait 身份，显式原生入口和覆盖方法优先。方法语法、trait 路径及 UFCS 共用普通函数实例化与调用指令，不增加磁盘格式字段。Range、原生 Iter 和用户迭代器分别解析 `Iterator::Item`；适配器仍按标准库当前算法预先收集结果。
 
 内联模块中的函数和用户类型会扁平化为稳定的 `module::symbol` 链接名，多段路径调用、嵌套模块、
 模块限定的 struct/enum 构造和 `use path [as alias]` 已进入字节码后端。模块函数解析未限定名称时
@@ -224,8 +224,8 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 `compile_file_with_host` 会让这些声明参与静态分析并生成普通 import，运行前由
 `BytecodeModule::validate_host` 或正常执行路径链接到 `BytecodeHost`。自定义
 `Iterator`/`IntoIterator` 的脚本方法登记在模块迭代表中，`for` 会通过普通 VM 调用帧驱动它们。
-标准库 `Iterator` 默认方法从 trait 声明的方法体编译为普通函数，不为新字节码写入这些方法的旧数字 ID；
-`next` 仍由运行时原语推进。Iterator 默认方法的旧 ID 只用于读取历史字节码。
+标准库 trait 默认方法从声明的方法体编译为普通函数，不写入专用数字 ID；
+`Iter::next` 仍由运行时适配推进。旧 Iterator 数字调用操作码已移除，相关字节码需从源码重新编译。
 旧 Sequence 的六个数字 ID（`0x0100` 至 `0x0105`）已移除。包含这些调用的旧
 `.rilbc` v8 文件不能继续使用；应从源码重新编译，Unity `.bytes` 和嵌入 `.rilslib` 的字节码模块也应重新生成。
 跨工具交换使用严格、确定性排序的 [Host Manifest v5](capi/host-manifest.md)，不直接序列化 Rust 结构。

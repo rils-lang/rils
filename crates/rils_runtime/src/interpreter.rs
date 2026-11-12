@@ -81,7 +81,7 @@ pub struct Interpreter {
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
-    builtin_default_functions: RefCell<HashMap<(String, String), Rc<UserFunction>>>,
+    builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
     frontend_semantics_verified: bool,
     frontend_verified_trait_impls: HashSet<rils_frontend::ImplId>,
     frontend_impl_ids: HashMap<Span, rils_frontend::ImplId>,

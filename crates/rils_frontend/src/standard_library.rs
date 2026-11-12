@@ -7,12 +7,14 @@ pub use instances::{builtin_instance_supported, syntax_constructor, syntax_const
 mod declarations;
 mod requirements;
 pub use requirements::builtin_method_requirements;
+mod defaults;
 mod traits;
 pub use declarations::{
     BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_enum_declarations,
     builtin_runtime_enum_declarations, builtin_runtime_struct_declarations,
     builtin_struct_declarations,
 };
+pub use defaults::{builtin_default_method_for_type, builtin_trait_default_candidates};
 pub(crate) use traits::builtin_declares_trait;
 pub use traits::builtin_implements_with;
 
@@ -134,16 +136,8 @@ fn erase_type_variables(ty: Type) -> Type {
 pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
     let (_, self_type, mut generics) = builtin_owner(object)?;
     let Some(member) = builtin_member_for_type(object, name) else {
-        return if rils_builtins::is_iterator_default_method(name) {
-            builtin_trait_member_type_with_iterator_item(
-                "Iterator",
-                object,
-                name,
-                Some(builtin_iterator_item_type(object)?),
-            )
-        } else {
-            None
-        };
+        let trait_name = defaults::builtin_default_signature_owner(object, name)?;
+        return builtin_trait_member_type(trait_name, object, name);
     };
     if member.kind == rils_builtins::BuiltinMemberKind::Constant {
         return None;
@@ -231,15 +225,6 @@ pub fn builtin_associated_function_signature(owner: &str, name: &str) -> Option<
 }
 
 pub fn builtin_trait_member_type(trait_name: &str, object: &Type, name: &str) -> Option<Type> {
-    builtin_trait_member_type_with_iterator_item(trait_name, object, name, None)
-}
-
-pub(crate) fn builtin_trait_member_type_with_iterator_item(
-    trait_name: &str,
-    object: &Type,
-    name: &str,
-    iterator_item: Option<Type>,
-) -> Option<Type> {
     let trait_name = builtin_trait_name(trait_name).unwrap_or(trait_name);
     let (member, self_type, mut generics) =
         if let Some(member) = builtin_trait_member_for_type(object, trait_name, name) {
@@ -253,9 +238,6 @@ pub(crate) fn builtin_trait_member_type_with_iterator_item(
             )
         };
     let signature = member.signature?;
-    if let Some(item) = iterator_item {
-        generics.insert("Iterator::Item", item);
-    }
     if let Some(declaration) = rils_builtins::builtin(trait_name) {
         for parameter in declaration.type_parameters {
             generics
@@ -278,7 +260,14 @@ pub(crate) fn builtin_trait_member_type_with_iterator_item(
 }
 
 pub fn builtin_receiver_mode(object: &Type, name: &str) -> Option<rils_builtins::ReceiverMode> {
-    builtin_member_for_type(object, name)?.receiver
+    builtin_member_for_type(object, name)
+        .or_else(|| {
+            rils_builtins::builtin_member(
+                defaults::builtin_default_signature_owner(object, name)?,
+                name,
+            )
+        })?
+        .receiver
 }
 
 /// Resolve native trait methods through their declared trait and an obligation
@@ -592,14 +581,6 @@ pub fn resolve_member_pattern(
             arguments,
         } => {
             let base = resolve_member_pattern(*base, self_type, generics);
-            if trait_name == Some("Iterator")
-                && name == "Item"
-                && arguments.is_empty()
-                && base == *self_type
-                && let Some(item) = generics.get("Iterator::Item")
-            {
-                return item.clone();
-            }
             if arguments.is_empty()
                 && let Some(trait_name) = trait_name
                 && let Some(target) = builtin_associated_type(&base, trait_name, name)
