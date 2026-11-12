@@ -10,6 +10,49 @@ aggregate native registry collects those helpers without an IO-specific list. He
 validate arity, obtain mapped inputs through `NativeBridge`, invoke the original
 function, then transfer its result through `NativeOutput`.
 
+## Bound enum methods
+
+Enums with exported methods or trait factories generate `BoundNative` mappings from
+their declared variants and fields. The argument-free `#[rils_bound]` opts an otherwise passive
+`#[rils_enum]` into the same conversion. Ordinary output/input declarations do not
+implicitly require this capability. Plans bind the complete language type before
+moving arguments; empty variants and inactive generic parameters keep their type
+witnesses. The cache distinguishes both Rust representation and compatible concrete
+layout within the current call context; plans are not shared across calls or
+declaration environments.
+
+Generated aliases stay in the declaration's Rust scope. The execution backend supplies
+the owned generic carrier and its conversion; no list of enum names or special
+Option/Result method paths is needed. Native method bodies, including generic callbacks,
+run unchanged through those mapped representations. Conversion is temporary at the
+call boundary and does not change the language value's native storage layout.
+
+Shared receiver exports require `BoundBorrow` for their fields and invoke the original
+method with real borrowed payloads. Generic fields map to their borrowed representations;
+fixed fields need an identity borrowing mapping. A fixed non-Copy field without that
+mapping is rejected rather than copied. Borrowed generic payloads cannot escape as owned
+method results. Mutable receiver exports additionally generate `BoundRoundTrip` and
+require reversible field mappings; owned-only exports do not impose that requirement.
+Preflight validation errors leave the receiver unchanged. Method errors and unwinding
+restore its current valid state, and result conversion happens after restoration.
+This does not roll back method effects or introduce mutable-receiver script callbacks;
+same-place mutable references remain permitted for sequential operations. Arbitrary
+fallible `NativeInput`/`NativeOutput` implementations do not qualify as reversible
+mappings merely by implementing both traits.
+
+Generic Rust trait bounds such as `Clone` or `PartialEq` require an explicit dynamic
+trait bridge; the carrier's own Rust implementations do not establish language trait
+behavior. Unsupported bounds are rejected. `Fn` family bounds use the existing
+callback protocol; the supported `Display` use is limited to diagnostic formatting
+in the generated fallible method body.
+
+Recursive Rust Bound derivation still needs an indirect mapping protocol; recursive
+binding currently reports that an indirect carrier is required. Ordinary `OutputPlans`
+support for recursive Vec/Iter outputs is unchanged.
+Language storage layouts, C ABI and v8 bytecode encoding are unchanged.
+
+## Structural outputs
+
 For ordinary `#[rils_struct]` declarations with public named fields and `#[rils_enum]`
 declarations, the macro generates `NativeOutput` from declaration order and generic
 parameters. Unit, tuple and named enum variants are supported. Private/opaque storage
@@ -156,7 +199,7 @@ String trait impls retain associated type bindings and support `self`, `mut self
 stdlib `Add` body provides concatenation for operators, method calls and UFCS.
 
 Enum declarations export marked zero-argument trait factories returning Self through the
-same typed constructor interface and the existing Option/Result conversion bridge.
+same typed constructor interface and the declaration-generated bound enum conversion.
 Source, metadata and calls retain trait identity, and calls use Rust UFCS. Generic item
 types come from the complete expected sum type; no item Default bound is introduced.
 Factories with language trait requirements or unsupported signatures are rejected.

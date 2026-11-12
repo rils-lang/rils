@@ -1,113 +1,164 @@
-//! Generate owned callback calls from signatures, independently of method names.
-
+//! Generic callback signatures use the same declaration-bound conversion plans.
 use quote::{format_ident, quote};
-use syn::{Error, FnArg, ImplItemFn, ItemEnum, ReturnType, Type};
+use syn::{FnArg, ImplItemFn, ItemEnum, ReturnType, Type};
 
-use super::Tokens;
-use types::Shape;
-
-mod types;
+use super::super::{Definition, Tokens};
 
 pub(super) fn supports(item: &ItemEnum, method: &ImplItemFn) -> bool {
-    method.sig.receiver().is_some_and(|receiver| receiver.reference.is_none())
-        && method.sig.inputs.iter().skip(1).any(|argument| {
-            matches!(argument, FnArg::Typed(argument) if matches!(argument.ty.as_ref(), Type::BareFn(_)))
-        })
-        && call(item, method).is_ok()
+    if !method
+        .sig
+        .receiver()
+        .is_some_and(|receiver| receiver.reference.is_none())
+    {
+        return false;
+    }
+    let generics = item
+        .generics
+        .type_params()
+        .chain(method.sig.generics.type_params())
+        .map(|parameter| parameter.ident.to_string())
+        .collect::<Vec<_>>();
+    let mut found = false;
+    for argument in method.sig.inputs.iter().skip(1) {
+        let FnArg::Typed(argument) = argument else {
+            return false;
+        };
+        if let Type::BareFn(callback) = argument.ty.as_ref() {
+            found = true;
+            if matches!(&callback.output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::Reference(_)))
+            {
+                return false;
+            }
+            for input in &callback.inputs {
+                if let Type::Reference(reference) = &input.ty
+                    && (reference.mutability.is_some()
+                        || !matches!(reference.elem.as_ref(), Type::Path(path) if generics.iter().any(|name| path.path.is_ident(name))))
+                {
+                    return false;
+                }
+            }
+        } else if matches!(argument.ty.as_ref(), Type::Reference(_)) {
+            return false;
+        }
+    }
+    found
+        && !matches!(&method.sig.output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::Reference(_)))
 }
 
-pub(super) fn call(item: &ItemEnum, method: &ImplItemFn) -> syn::Result<Tokens> {
-    let ReturnType::Type(_, output) = &method.sig.output else {
-        return Err(Error::new_spanned(
-            &method.sig.output,
-            "callback method needs a return type",
-        ));
+pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<Tokens> {
+    let owned = super::types::alias_use(
+        definition,
+        None,
+        &format_ident!("Owned"),
+        &syn::parse_quote!(Self),
+    );
+    let output_ty = match &method.sig.output {
+        ReturnType::Default => syn::parse_quote!(()),
+        ReturnType::Type(_, ty) => *ty.clone(),
     };
-    let output = Shape::parse(item, method, output)?;
-    if matches!(output, Shape::Shared(_)) {
-        return Err(Error::new_spanned(
-            &method.sig.output,
-            "callback method cannot return a temporary borrow",
-        ));
-    }
-    let owner = item.ident.to_string();
-    let input_pattern = Shape::receiver(item).pattern();
-    let output_pattern = output.pattern();
-    let import = format_ident!("import_{}", owner.to_lowercase());
-    let arity = method.sig.inputs.len();
+    let output = super::types::alias_use(
+        definition,
+        Some(method),
+        &format_ident!("Output"),
+        &output_ty,
+    );
+    let mut plans = Vec::new();
     let mut imports = Vec::new();
-    let mut call_arguments = Vec::new();
-    for (index, argument) in method.sig.inputs.iter().enumerate().skip(1) {
-        let FnArg::Typed(argument) = argument else {
-            return Err(Error::new_spanned(argument, "unexpected callback receiver"));
+    let mut inputs = Vec::new();
+    for (index, input) in method.sig.inputs.iter().skip(1).enumerate() {
+        let FnArg::Typed(input) = input else {
+            unreachable!()
         };
-        let Type::BareFn(function) = argument.ty.as_ref() else {
-            return Err(Error::new_spanned(
-                &argument.ty,
-                "callback method parameters must be callable",
-            ));
-        };
-        let binding = format_ident!("function_{index}");
+        let binding = format_ident!("argument_{index}");
         imports.push(quote!(let #binding = arguments.next().expect("arity checked");));
-        let mut inputs = Vec::new();
-        let mut patterns = Vec::new();
-        let mut values = Vec::new();
-        for (position, argument) in function.inputs.iter().enumerate() {
-            let shape = Shape::parse(item, method, &argument.ty)?;
-            let name = format_ident!("callback_{index}_{position}");
-            let ty = shape.rust_type();
-            patterns.push(shape.pattern());
-            inputs.push(quote!(#name: #ty));
-            values.push(shape.encode(quote!(#name)));
-        }
-        let result = match &function.output {
-            ReturnType::Default => Shape::Unit,
-            ReturnType::Type(_, ty) => Shape::parse(item, method, ty)?,
+        let Type::BareFn(function) = input.ty.as_ref() else {
+            let alias = super::types::alias_use(
+                definition,
+                Some(method),
+                &format_ident!("Argument{index}"),
+                &input.ty,
+            );
+            let plan = format_ident!("argument_plan_{index}");
+            plans.push(quote!(let #plan = call.plan::<#alias>(call.argument_type(#index))?;));
+            imports.push(quote!(let #binding = call.decode_with(#binding, &#plan)?;));
+            inputs.push(quote!(#binding));
+            continue;
         };
-        if matches!(result, Shape::Shared(_)) {
-            return Err(Error::new_spanned(
-                &function.output,
-                "callback cannot return a temporary borrow",
-            ));
-        }
-        let result_type = result.rust_type();
-        let result_pattern = result.pattern();
-        imports.push(quote! {
-            super::super::callback::check_signature(
-                &crate::Type::function(vec![#(#patterns),*], #result_pattern), &#binding,
-            )?;
+        let parameter_types = format_ident!("callback_{index}_parameters");
+        let result_type = format_ident!("callback_{index}_result");
+        plans.push(quote! {
+            let crate::Type::Function { parameters: Some(#parameter_types), return_type: #result_type } = call.argument_type(#index) else {
+                return Err("native callback requires a complete function signature".into());
+            };
         });
-        let decoded = result.decode(quote!(value));
-        call_arguments.push(quote! {{
-            let bridge = &bridge;
-            let types = &types;
+        let mut closure_inputs = Vec::new();
+        let mut encoded = Vec::new();
+        let mut captures = Vec::new();
+        for (position, input) in function.inputs.iter().enumerate() {
+            let shared = matches!(&input.ty, Type::Reference(_));
+            let ty = match &input.ty {
+                Type::Reference(reference) => reference.elem.as_ref(),
+                ty => ty,
+            };
+            let alias = super::types::alias_use(
+                definition,
+                Some(method),
+                &format_ident!("Callback{index}Input{position}"),
+                ty,
+            );
+            let argument = format_ident!("callback_{index}_argument_{position}");
+            let plan = format_ident!("callback_{index}_plan_{position}");
+            if shared {
+                plans.push(quote! {
+                    let crate::Type::Reference { inner, .. } = &#parameter_types[#position] else { return Err("callback shared input requires a reference type".into()); };
+                    let #plan = call.plan::<#alias>(inner)?;
+                });
+                closure_inputs.push(quote!(#argument: &#alias));
+                encoded.push(quote!({ #plan.validate_output(#argument)?; super::super::callback::shared_argument(#argument) }));
+            } else {
+                plans.push(quote!(let #plan = call.plan::<#alias>(&#parameter_types[#position])?;));
+                closure_inputs.push(quote!(#argument: #alias));
+                encoded.push(quote!(call.encode_with(#argument, #plan)?));
+            }
+            captures.push(quote!(let #plan = &#plan;));
+        }
+        let output_type = match &function.output {
+            ReturnType::Default => syn::parse_quote!(()),
+            ReturnType::Type(_, ty) => *ty.clone(),
+        };
+        let output_alias = super::types::alias_use(
+            definition,
+            Some(method),
+            &format_ident!("Callback{index}Output"),
+            &output_type,
+        );
+        let output_plan = format_ident!("callback_{index}_output");
+        plans.push(quote!(let #output_plan = call.plan::<#output_alias>(#result_type)?;));
+        inputs.push(quote! {{
+            let call = &call;
             let callback = &callback;
-            move |#(#inputs),*| -> Result<#result_type, crate::runtime_builtins::NativeCallError<E>> {
-                let arguments = vec![#(#values),*];
-                let value = callback.try_borrow_mut()
-                    .map_err(|_| "reentrant native callback")?(&#binding, arguments)
+            let #output_plan = &#output_plan;
+            #(#captures)*
+            move |#(#closure_inputs),*| -> Result<#output_alias, crate::runtime_builtins::NativeCallError<E>> {
+                let arguments = vec![#(#encoded),*];
+                let value = callback.try_borrow_mut().map_err(|_| "reentrant native callback")?(&#binding, arguments)
                     .map_err(crate::runtime_builtins::NativeCallError::Callback)?;
-                #decoded.map_err(crate::runtime_builtins::NativeCallError::Bridge)
+                call.decode_with(value, #output_plan).map_err(crate::runtime_builtins::NativeCallError::Bridge)
             }
         }});
     }
     let name = format_ident!("__rils_try_{}", method.sig.ident);
-    let exported = output.encode(quote!(result));
     Ok(quote! {
-        if arguments.len() != #arity {
-            return Err(format!("native callback method expects {} arguments, found {}", #arity, arguments.len()).into());
-        }
+        let call = super::super::enum_call::Call::prepare(symbol, &arguments, context, expected)?;
+        let receiver_plan = call.plan::<#owned>(call.receiver_type())?;
+        let output_plan = call.plan::<#output>(call.result_type())?;
+        #(#plans)*
         let mut arguments = arguments.into_iter();
         let receiver = arguments.next().expect("arity checked");
-        let mut bridge = super::super::sum_native::SumBridge::new(&receiver, #owner, context)?;
         #(#imports)*
-        let types = super::super::callback::Types::new(
-            &#input_pattern, bridge.rils_type(), &#output_pattern, expected,
-        )?;
-        bridge.for_type(types.output(), context)?;
-        let native_self = bridge.#import(receiver)?;
+        let native_self = call.decode_with(receiver, &receiver_plan)?;
         let callback = std::cell::RefCell::new(callback);
-        let result = native_self.#name(#(#call_arguments),*)?;
-        Ok(#exported)
+        let result = native_self.#name(#(#inputs),*)?;
+        Ok(call.encode_with(result, &output_plan)?)
     })
 }

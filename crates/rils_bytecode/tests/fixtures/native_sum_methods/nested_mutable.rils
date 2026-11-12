@@ -1,0 +1,26 @@
+struct Item { text: string, number: i32 }
+struct Row { item: Option<Item> }
+struct Table { rows: Vec<Row> }
+
+fn run() -> i32 {
+    let mut rows: Vec<Row> = Vec::new();
+    rows.push(Row { item: Some(Item { text: "first", number: 10 }) });
+    rows.push(Row { item: Some(Item { text: "untouched", number: 12 }) });
+    let mut table = Table { rows: rows };
+    {
+        let first = &mut table.rows[0usize].item;
+        let second = &mut table.rows[0usize].item;
+        let previous = first.replace(Item { text: "second", number: 20 }).unwrap();
+        assert!(previous.text == "first");
+        let current = second.take().unwrap();
+        assert!(current.text == "second");
+        assert!(first.is_none());
+        assert!(second.replace(Item { text: "restored", number: 30 }).is_none());
+    }
+    let restored = table.rows[0usize].item.take().unwrap();
+    let untouched = table.rows[1usize].item.take().unwrap();
+    assert!(restored.text == "restored");
+    assert!(untouched.text == "untouched");
+    restored.number + untouched.number
+}
+run()

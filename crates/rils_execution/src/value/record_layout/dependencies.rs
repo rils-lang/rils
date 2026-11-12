@@ -9,6 +9,7 @@ use rils_frontend::{
 
 use super::{EnumType, StructType};
 
+#[derive(Clone)]
 pub(super) struct DeclarationErrors(Vec<(String, String)>);
 
 impl DeclarationErrors {

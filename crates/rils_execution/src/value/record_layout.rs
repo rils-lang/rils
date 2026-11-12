@@ -1,6 +1,6 @@
 //! Concrete native layouts derived from the existing user struct declarations.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use rils_value::DynamicLayout;
 
@@ -44,7 +44,19 @@ impl RecordLayoutResolver {
         enums: &[Rc<EnumType>],
         provider: Option<&dyn NativeLayoutProvider>,
     ) -> Self {
+        Self::with_bound_layouts(definitions, enums, provider, HashMap::new())
+    }
+
+    /// Preserve already validated inline storage when composing another type.
+    /// Callers must exclude layouts with deferred sequence descendants.
+    pub(crate) fn with_bound_layouts(
+        definitions: &[Rc<StructType>],
+        enums: &[Rc<EnumType>],
+        provider: Option<&dyn NativeLayoutProvider>,
+        bound: HashMap<Type, Rc<DynamicLayout>>,
+    ) -> Self {
         let source = Declarations {
+            bound,
             errors: DeclarationErrors::collect(
                 definitions.iter().map(Rc::as_ref),
                 enums.iter().map(Rc::as_ref),

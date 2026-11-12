@@ -114,21 +114,13 @@ pub(in crate::decl_rils) fn members(definition: &Definition) -> Vec<Tokens> {
 }
 
 pub(super) fn native_tokens(definition: &Definition) -> Tokens {
-    let owner = &definition.item.ident;
-    let module = format_ident!("{}", owner.to_string().to_lowercase());
-    let export = format_ident!("export_{}", module);
-    let arguments = definition
-        .item
-        .generics
-        .type_params()
-        .map(|_| quote!(crate::Value))
-        .collect::<Vec<_>>();
-    let native_type = quote!(rils_stdlib::stdlib::#module::#owner<#(#arguments),*>);
-    let output = if owner == "Option" {
-        quote!(bridge.#export(result, None))
-    } else {
-        quote!(bridge.#export(result))
-    };
+    let native_type = super::types::alias_use(
+        definition,
+        None,
+        &format_ident!("Owned"),
+        &syn::parse_quote!(Self),
+    );
+    let module = super::types::module_path(definition);
     let symbols = definition
         .factories
         .iter()
@@ -141,19 +133,18 @@ pub(super) fn native_tokens(definition: &Definition) -> Tokens {
         .collect::<Vec<_>>();
     let calls = definition.factories.iter().flat_map(|factory| factory.methods.iter().map(|method| {
         let symbol = factory.symbol(definition, method);
-        let trait_path = &factory.trait_path;
-        let name = &method.sig.ident;
-        let owner_name = owner.to_string();
-        let output = &output;
+        let helper = helper_name(factory, method);
+        let module = &module;
         let native_type = &native_type;
         quote! {
             #symbol => Some((|| {
                 if !arguments.is_empty() {
                     return Err(format!("{} expects no arguments, found {}", #symbol, arguments.len()));
                 }
-                let mut bridge = super::super::sum_native::SumBridge::from_expected(expected, #owner_name, context)?;
-                let result = <#native_type as #trait_path>::#name();
-                #output
+                let call = super::super::enum_call::Call::prepare(symbol, &arguments, context, expected)?;
+                let plan = call.plan::<#native_type>(call.result_type())?;
+                let result: #native_type = #module::#helper();
+                call.encode_with(result, &plan)
             })()),
         }
     }));
@@ -170,4 +161,12 @@ pub(super) fn native_tokens(definition: &Definition) -> Tokens {
             match symbol { #(#calls)* _ => None }
         }
     }
+}
+
+pub(super) fn helper_name(factory: &Factory, method: &ImplItemFn) -> syn::Ident {
+    format_ident!(
+        "factory_{}_{}",
+        factory.name().to_lowercase(),
+        method.sig.ident
+    )
 }

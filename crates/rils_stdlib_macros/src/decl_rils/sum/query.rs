@@ -1,38 +1,46 @@
-//! Shared queries inspect a discriminant and call the declared method body.
+//! Shared receivers expose real borrowed fields to the original method body.
+use quote::{format_ident, quote};
+use syn::{ImplItemFn, ReturnType};
 
-use quote::quote;
-use syn::{ImplItemFn, ItemEnum};
+use super::super::{Definition, Tokens};
 
-use super::Tokens;
-
-pub(super) fn call(item: &ItemEnum, method: &ImplItemFn) -> Tokens {
-    let name = &method.sig.ident;
-    let owner = item.ident.to_string();
-    let conversion = if item.ident == "Option" {
-        quote! {
-            let native_self = match branch {
-                crate::value::borrowed_sum::Branch::Some => rils_stdlib::stdlib::option::Option::Some(()),
-                crate::value::borrowed_sum::Branch::None => rils_stdlib::stdlib::option::Option::None,
-                _ => return Err("native query expects Option".into()),
-            };
-        }
-    } else {
-        quote! {
-            let native_self = match branch {
-                crate::value::borrowed_sum::Branch::Ok => rils_stdlib::stdlib::result::Result::<(), ()>::Ok(()),
-                crate::value::borrowed_sum::Branch::Err => rils_stdlib::stdlib::result::Result::<(), ()>::Err(()),
-                _ => return Err("native query expects Result".into()),
-            };
-        }
+pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<Tokens> {
+    let owned = super::types::alias_use(
+        definition,
+        None,
+        &format_ident!("Owned"),
+        &syn::parse_quote!(Self),
+    );
+    let output_ty = match &method.sig.output {
+        ReturnType::Default => syn::parse_quote!(()),
+        ReturnType::Type(_, ty) => *ty.clone(),
     };
-    quote! {
-        let [receiver] = arguments else {
-            return Err(format!("native method expects one receiver, found {} arguments", arguments.len()));
-        };
-        let branch = super::super::sum_native::branch(receiver).map_err(|message| {
-            format!("native query expects {}: {}", #owner, message)
+    let output = super::types::alias_use(
+        definition,
+        Some(method),
+        &format_ident!("Output"),
+        &output_ty,
+    );
+    let fallible = super::fallible::method(method).is_some();
+    let name = if fallible {
+        format_ident!("__rils_try_{}", method.sig.ident)
+    } else {
+        method.sig.ident.clone()
+    };
+    let invocation = if fallible {
+        quote!(native_self.#name())
+    } else {
+        quote!(Ok::<_, String>(native_self.#name()))
+    };
+    Ok(quote! {
+        let context = crate::runtime_builtins::NativeOwnedContext::default();
+        let call = super::super::enum_call::Call::prepare(symbol, arguments, &context, None)?;
+        let receiver_plan = call.plan::<#owned>(call.receiver_type())?;
+        let output_plan = call.plan::<#output>(call.result_type())?;
+        let result = call.with_shared(&arguments[0], |view| {
+            let native_self = <#owned as ::rils_stdlib::native::bridge::BoundBorrow>::borrow(&receiver_plan, view)?;
+            #invocation
         })?;
-        #conversion
-        Ok(crate::Value::from(crate::value::native_bool(native_self.#name())))
-    }
+        call.encode_with(result, &output_plan)
+    })
 }

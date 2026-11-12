@@ -12,7 +12,7 @@ pub trait NativeLayoutProvider {
     fn snapshot(&self) -> NativeLayoutSnapshot;
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NativeLayoutSnapshot {
     pub(crate) layouts: HashMap<Type, Result<Rc<DynamicLayout>, String>>,
     factories: &'static [rils_native::LayoutRegistration],

@@ -11,43 +11,67 @@ pub mod fixture;
 
 pub mod stdlib {
     pub mod option {
-        pub use crate::fixture::Option;
+        pub use crate::fixture::{__rils_bound_option, Option};
     }
 }
 
-#[derive(Debug, PartialEq)]
-pub struct Value(Type);
+pub type Value = rils_value::DynamicValue;
 
 mod runtime_builtins {
     pub struct NativeOwnedContext;
     pub type NativeCallError<E> = E;
     pub type NativeCallback<'a, E> = dyn FnMut() -> Result<(), E> + 'a;
 
-    pub mod sum_native {
-        pub struct SumBridge(crate::Type);
+    pub mod enum_call {
+        use crate::native::bridge::{BoundContext, BoundNative, BoundPlan, BoundPlans};
+        use rils_value::DynamicLayout;
+        use std::rc::Rc;
 
-        impl SumBridge {
-            pub fn from_expected(
-                expected: Option<&crate::Type>,
-                owner: &str,
+        pub struct Call {
+            layout: Rc<DynamicLayout>,
+            plans: BoundPlans,
+        }
+        impl Call {
+            pub fn prepare(
+                _: &str,
+                _: &[crate::Value],
                 _: &super::NativeOwnedContext,
+                expected: Option<&crate::Type>,
             ) -> Result<Self, String> {
-                match (owner, expected) {
-                    ("Option", Some(ty @ crate::Type::Option(_))) if ty.is_concrete_type() => {
-                        Ok(Self(ty.clone()))
-                    }
-                    _ => Err("invalid sum witness".into()),
+                let expected = expected.ok_or("missing enum witness")?;
+                let layout =
+                    DynamicLayout::option(DynamicLayout::of::<String>(crate::Type::String))?;
+                if expected != layout.rils_type() {
+                    return Err("invalid enum witness".into());
                 }
+                Ok(Self {
+                    layout,
+                    plans: BoundPlans::default(),
+                })
             }
-
-            pub fn export_option(
-                &mut self,
-                value: crate::fixture::Option<crate::Value>,
-                item: Option<usize>,
+            pub fn result_type(&self) -> &crate::Type {
+                self.layout.rils_type()
+            }
+            pub fn plan<T: BoundNative>(
+                &self,
+                _: &crate::Type,
+            ) -> Result<Rc<BoundPlan<T>>, String> {
+                BoundContext::plan(self, self.layout.clone())
+            }
+            pub fn encode_with<T: BoundNative>(
+                &self,
+                value: T,
+                plan: &BoundPlan<T>,
             ) -> Result<crate::Value, String> {
-                assert!(item.is_none());
-                assert!(matches!(value, crate::fixture::Option::None));
-                Ok(crate::Value(self.0.clone()))
+                plan.encode(value)
+            }
+        }
+        impl BoundContext for Call {
+            fn plan<T: BoundNative>(
+                &self,
+                layout: Rc<DynamicLayout>,
+            ) -> Result<Rc<BoundPlan<T>>, String> {
+                self.plans.plan(layout, self)
             }
         }
     }
@@ -81,7 +105,8 @@ fn enum_factories_execute_trait_bodies_without_a_default_name_rule() {
             generated::call_constructor_symbol(symbol, vec![], &NativeOwnedContext, Some(&ty))
                 .unwrap()
                 .unwrap();
-        assert_eq!(value, Value(ty.clone()));
+        assert_eq!(value.descriptor().rils_type(), &ty);
+        assert!(!value.view().option_is_some().unwrap());
     }
     assert_eq!(fixture::CALLS.load(std::sync::atomic::Ordering::SeqCst), 4);
     assert!(!generated::is_constructor_symbol(
@@ -103,7 +128,13 @@ fn enum_factories_execute_trait_bodies_without_a_default_name_rule() {
     assert!(
         generated::call_constructor_symbol(
             "core::option::option::Default::default",
-            vec![Value(ty.clone())],
+            vec![
+                rils_value::DynamicValue::from_rust(
+                    rils_value::DynamicLayout::copy_of::<i32>(Type::I32),
+                    1_i32
+                )
+                .unwrap()
+            ],
             &NativeOwnedContext,
             Some(&ty)
         )

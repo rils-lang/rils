@@ -25,7 +25,8 @@ schema 确认其身份，普通用户类型仍要求原始声明身份。
 Option/Result、二元 tuple、Vec 和显式 `#[rils_input]` 的公开字段 struct/enum 可组合解码，
 支持经 Vec 递归的 Rust 类型。输入声明独立于输出能力，惰性迭代器不自动获得输入转换。
 共享叶子保留受检借用，不为调用复制负载；聚合数据通过现有受控 view 访问，不转换成
-布局不同的 Rust `&T`。可变引用写回留待单独的别名与失败处理协议。
+布局不同的 Rust `&T`。普通自由函数的可变参数写回尚未接入；枚举方法的可变 receiver
+使用下述独立的已验证往返协议。
 Rust 集成迁移：`NativeBridge::input` 改收拥有值，借用使用 `with_ref`；生成 helper 与
 底层 `HostFunctionHandler` / `BytecodeHostHandler` 改收 `Vec<Value>`。Engine/BytecodeHost
 借用式注册 API 保持签名。直接调用拥有型标准库函数和带按值参数的字符串方法应使用
@@ -130,7 +131,48 @@ HashMap/HashSet 的键方法通过 `#[rils_where(...)]` 声明 `Eq + Hash`，有
 
 解释器和 VM 共用 `rils_execution::runtime_builtins` 的符号入口。Rust 调用方按生成声明选择借用、拥有型、构造或回调入口；`requires_owned_native_call` 提供这一分类。拥有型调用接收 `NativeOwnedContext`，携带可见 struct/enum/host 声明。需要具体泛型结果的构造和回调还接收完整的预期返回类型，包括不执行回调的空分支。
 
-`TypedStorageContext` 与 `NativeRecordCodec` 按具体类型解析布局并移动负载。缺少类型见证、布局不兼容或声明身份冲突应明确报错，不回退到旧容器、Unknown 子值或隐式深拷贝。Option/Result 方法及回调从签名生成桥接；边界可以临时使用 Rust `Option<Value>` / `Result<Value, Value>` 调用原方法，语言值的存储仍使用原生组合布局。
+`TypedStorageContext` 与 `NativeRecordCodec` 按具体类型解析布局并移动负载。缺少类型见证、布局不兼容或声明身份冲突应明确报错，不回退到旧容器、Unknown 子值或隐式深拷贝。
+
+### 枚举方法的具体类型转换计划
+
+Option/Result 已有的查询、拥有型方法、可变 receiver、回调及工厂共用
+`native::bridge::BoundNative` 和 `BoundPlan<T>`。声明宏从单元、元组及命名变体的字段
+生成双向转换，调用仍执行原来的标准库 Rust 方法体；执行层不再维护 `SumBridge` 的
+Option/Result 名单或分支拆装。宏对有导出方法或受支持 trait 工厂的枚举自动生成能力；
+仅作为其他声明字段的枚举可用无参数的 `#[rils_bound]` 显式启用。
+
+调用准备时绑定 receiver、参数、回调和结果的完整语言类型，再取得对应计划。
+`BoundPlans` 在当前调用上下文内按 Rust 转换器身份和兼容的具体布局复用计划，
+不同语言实例或声明环境不会混用；这不是跨调用缓存。空变体、未活动的类型参数和
+不执行回调的分支仍保留完整类型。执行层通过 `BoundContext` 提供通用 carrier 的
+转换及声明保留，标准库不依赖执行层 `Value`。Rust 边界可以临时持有
+`Option<Value>` / `Result<Value, Value>`，持久语言存储仍为原生组合布局。
+
+调用内优先复用现有聚合值及其内联字段的布局，只为缺失的具体类型创建布局解析器；
+不会为了缓存而提前展开递归序列。生成的转换计划通过 `BoundPlan::from_state` 共用
+一份字段计划状态和无捕获函数，避免每个转换阶段分别复制状态。
+
+`BoundBorrow` 将泛型字段映射为实际借用视图，并保留字段内容及来源；共享查询不再以
+单位值代替负载。固定字段须提供保持其 Rust 字段类型的借用能力，当前 Copy 标量符合
+这一条件；没有映射的固定非 Copy 字段或逃逸的借用结果会明确拒绝，不隐式 Clone。
+
+可变 receiver 另要求 `BoundRoundTrip`，不能把任意可失败的 `NativeInput/NativeOutput`
+实现直接当作可恢复映射。`DynamicValueMut::with_edit` 保留原 place 和租约，临时空位
+标记为 moved；已验证的转换守卫负责在正常返回、方法错误及 unwind 时写回当前有效状态。
+调用前校验失败不修改 receiver，方法已经执行后的错误保留其有效修改，返回值转换失败
+发生在 receiver 恢复之后。多个同 place 的 `&mut` 仍可顺序调用，活跃子投影仍阻止整体替换。
+本协议不新增可变 receiver 内的脚本回调，也不承诺撤销方法已经发生的副作用。
+
+当前回调方法要求拥有型 receiver，借用回调输入限于泛型叶子的 `&T`，不支持
+`&mut T` 或引用返回。回调和工厂可以使用调用处的预期返回类型；普通方法的新增
+泛型参数仍须能从 receiver 或实参推导，不能只在返回类型中出现。
+
+Rust 侧递归的 Bound 派生转换尚未支持，递归绑定给出需要间接 carrier 的诊断；
+脚本递归值可由通用 carrier 携带。普通 IO `OutputPlans` 已支持的 Vec/Iter 间接递归
+输出不受影响。`?` 等语言语义继续使用相应的类型规则与存储转换入口。
+原生存储布局、C ABI 和 v8 编码保持不变。
+
+### 其他声明调用
 
 `Iterator` 默认方法执行 trait 定义生成的源码；返回的具体迭代器类型及关联类型来自声明。用户函数保留定义时的语义表达式身份、类型检查结果与泛型绑定，跨调用不能借用另一函数的类型表。
 
@@ -140,7 +182,7 @@ Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 Defa
 
 12 种整数与 f32/f64 的 Default 来自标准库的真实 Rust trait 模板。每个具体 owner 生成独立的原生符号；现有 constructor 入口读取预期类型、校验声明身份并调用对应实例，通过 NativeOutput 返回原生零值，浮点保留正零。调用桥按返回 Self 的静态方法签名选择，不按 `default` 方法名分派；参数支持 Self 及整数、浮点、bool、char，其他签名显式报错。缺失、Unknown、错误宽度和同名 nominal 类型均不能作为结果见证。原有数值 intrinsic 方法和常量入口继续保留。
 
-Option 的真实 Rust Default 也从标记的 enum trait impl 导出，复用 typed constructor 和 sum 转换，返回保留完整元素类型的 None，不要求元素实现 Default。工厂按无参、返回 Self 的签名选择，并通过 Rust UFCS 调用；带语言 trait 约束的工厂暂时拒绝。enum 的 receiver trait 方法仍保留能力元数据，语言 Clone 不会因此被替换为内部 Value 句柄复制。
+Option 的真实 Rust Default 也从标记的 enum trait impl 导出，复用 typed constructor 和绑定后的枚举转换计划，返回保留完整元素类型的 None，不要求元素实现 Default。工厂按无参、返回 Self 的签名选择，并通过 Rust UFCS 调用；带语言 trait 约束的工厂暂时拒绝。enum 的 receiver trait 方法仍保留能力元数据，语言 Clone 不会因此被替换为内部 Value 句柄复制。
 
 bool、char 和 unit 通过 `#[rils_primitive(语言类型, Rust包装路径)]` 声明映射。宏生成规范 Primitive 身份、trait 成员、拥有值转换和结果类型校验，调用真实 Rust 方法体后解包为现有原生负载；不改变值的存储布局。桥接支持返回 Self 的非泛型关联函数，参数支持 Self 或 Copy primitive，暂不支持 receiver 和借用参数。错误签名在宏展开时拒绝；原生调用和字节码验证拒绝错误或同名 nominal 类型见证。
 
@@ -193,6 +235,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 以下为与本主题直接相关的开放项，详细范围和排期仍以 [TODO](../TODO.md) 为准：
 
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
+- **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；后续分别收拢 `Iter` 适配、Iterator 默认方法和数组/切片成员映射。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
 - **连续存储性能。** 使用 `python tools/benchmark.py sequence-*` 分别测量常驻内存、临时分配和操作耗时；继续优化投影与边界转换。Map/Set 查询结构和 Deque 环形缓冲区仍需单独讨论。
 - **泛型与回调约束。** 继续扩展声明约束的复合类型谓词与 Fn 系列捕获能力检查；结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围，已支持回调调用不等于所有泛型约束在两种后端都已一致检查。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。

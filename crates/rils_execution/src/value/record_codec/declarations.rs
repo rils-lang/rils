@@ -81,7 +81,10 @@ impl NativeRecordCodec {
     }
 
     fn retain_type_declarations(&mut self, source: &Self, ty: &Type) -> Result<(), String> {
-        let source = source.declarations.borrow().clone();
+        // Retaining metadata only reads the source. Cloning its complete
+        // declaration table for every visited type makes a scalar field as
+        // expensive as the whole source environment.
+        let source = source.declarations.borrow();
         let mut pending = vec![(ty.clone(), Vec::<String>::new())];
         while let Some((ty, mut ancestors)) = pending.pop() {
             if let Some(descriptor) = source.native_types.get(&ty) {
