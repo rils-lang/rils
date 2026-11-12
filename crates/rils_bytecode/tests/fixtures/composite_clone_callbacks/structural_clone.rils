@@ -1,21 +1,17 @@
+#[derive(Clone)]
 struct Plain { value: i32 }
 struct Custom { value: i32 }
-
 impl Clone for Custom {
-    fn clone(&self) -> Self {
-        let copy = clone(self);
-        Custom { value: copy.value + 40 }
-    }
+    fn clone(&self) -> Self { Custom { value: self.value + 40 } }
 }
-
 fn run() -> i32 {
     let plain = Plain { value: 42 };
-    let copy = clone(&plain);
+    let copy = plain.clone();
     assert!(plain.value == 42 && copy.value == 42);
     let original = Custom { value: 2 };
-    let raw = clone(&original);
-    let custom = Clone::clone(&original);
-    assert!(raw.value == 2 && custom.value == 42 && original.value == 2);
+    let first = original.clone();
+    let second = Clone::clone(&original);
+    assert!(first.value == 42 && second.value == 42 && original.value == 2);
     42
 }
 run()

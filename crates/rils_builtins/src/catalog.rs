@@ -73,6 +73,8 @@ pub enum BuiltinLayout {
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinDeclaration {
+    /// Declaration-owned policy for a context entry point.
+    pub entry: Option<crate::BuiltinEntry>,
     pub path: &'static str,
     pub kind: BuiltinKind,
     /// Rust-backed struct storage has fields Rils cannot initialize directly.
@@ -103,6 +105,8 @@ pub struct BuiltinDeclaration {
 pub struct BuiltinModule {
     pub path: &'static str,
     pub members: &'static [&'static str],
+    /// Explicit re-exports retain their target identity, including enum variants.
+    pub imports: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

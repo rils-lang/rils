@@ -1,20 +1,20 @@
-use core::clone::clone as copy_value;
+use core::clone::Clone as CopyValue;
 use std::io::println as output;
 
-fn duplicate<T: Clone>(value: &T) -> T { clone(value) }
+fn duplicate<T: Clone>(value: &T) -> T { Clone::clone(value) }
 
 let source: Option<Result<(i32, string), bool>> = Some(Ok((7i32, "text")));
-let direct = clone(&source);
-let aliased = copy_value(&source);
+let direct = Clone::clone(&source);
+let aliased = CopyValue::clone(&source);
 let generic = duplicate(&source);
-let array = clone(&[Some((1i32, true)), None]);
-let type_name = type_of(1i32);
-let present = is_some(Some(1i32));
-let absent = is_none(Some(2i32));
+let array = Clone::clone(&[Some((1i32, true)), None]);
+
+let present = (Some(1i32)).is_some();
+let absent = (Some(2i32)).is_none();
 let success: Result<i32, bool> = Ok(3i32);
-let ok = is_ok(success);
+let ok = (success).is_ok();
 let failure: Result<i32, bool> = Err(false);
-let error = is_err(failure);
+let error = (failure).is_err();
 let empty_output = std::io::print();
 let multiple_output = output("one", "two", "three");
 println!("{} {}", 1i32, true);

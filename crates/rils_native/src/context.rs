@@ -29,6 +29,17 @@ pub trait NativeCallContext {
     type Value;
     type Error: From<String>;
 
+    /// Type information without extracting or cloning the language payload.
+    fn type_name(&self, value: &Self::Value) -> String;
+    /// Render with the caller's script and host formatting implementations.
+    fn format_value(
+        &mut self,
+        value: &Self::Value,
+        spec: &rils_syntax::format::FormatSpec,
+    ) -> Result<String, Self::Error>;
+    /// Write to the embedding application's output channel.
+    fn write_output(&self, text: &str, newline: bool) -> Result<(), Self::Error>;
+
     fn read<R>(
         &self,
         value: &Self::Value,

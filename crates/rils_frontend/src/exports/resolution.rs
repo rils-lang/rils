@@ -169,6 +169,20 @@ fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a Extern
             .map(|exports| exports.iter().collect())
             .unwrap_or_default();
     }
+    if edge.trusted
+        && let Some((owner, variant)) = rils_builtins::builtin_variant(&edge.import.path.join("::"))
+    {
+        return exports
+            .values()
+            .flatten()
+            .filter(|export| {
+                export.kind == crate::analysis::SymbolKind::Variant
+                    && export.name == variant.name
+                    && export.module_path.rsplit("::").next()
+                        == Some(owner.path.rsplit("::").next().unwrap_or(owner.path))
+            })
+            .collect();
+    }
     // Builtin source files use catalog names independently of their physical
     // package layout. Only a trusted declaration may use this lookup.
     if edge.trusted && edge.import.path.len() == 1 {
@@ -236,11 +250,12 @@ pub fn resolve_reexports<'a>(
             let known_empty_module = edge.import.kind == UseImportKind::Glob
                 && resolve_module_path(exports, &edge.module, &edge.import.path).is_some();
             let builtin = edge.trusted
-                && edge.import.path.len() == 1
-                && (rils_builtins::builtin(&edge.import.path[0]).is_some()
-                    || rils_builtins::BUILTIN_MODULES
-                        .iter()
-                        .any(|module| module.members.contains(&edge.import.path[0].as_str())));
+                && (rils_builtins::builtin_variant(&edge.import.path.join("::")).is_some()
+                    || (edge.import.path.len() == 1
+                        && (rils_builtins::builtin(&edge.import.path[0]).is_some()
+                            || rils_builtins::BUILTIN_MODULES.iter().any(|module| {
+                                module.members.contains(&edge.import.path[0].as_str())
+                            }))));
             if !known_empty_module && !builtin {
                 diagnostics.push(AnalysisDiagnostic::error(
                     format!(

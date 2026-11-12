@@ -682,29 +682,7 @@ fn standard_import(path: &str) -> Option<ResolvedCall> {
 }
 
 fn native_macro_import(name: &str) -> Option<ResolvedCall> {
-    let (path, capability, signature) = match name {
-        "#rils_native_print" => (
-            "std::io::print",
-            "std::io",
-            crate::standard_library::standard_function_signature("std::io::print")?,
-        ),
-        "#rils_native_println" => (
-            "std::io::println",
-            "std::io",
-            crate::standard_library::standard_function_signature("std::io::println")?,
-        ),
-        "#rils_native_assert" => (
-            "core::assert",
-            "core",
-            FunctionSignature::variadic(Type::Unit),
-        ),
-        _ => return None,
-    };
-    Some(ResolvedCall::Import {
-        name: path.into(),
-        signature,
-        capability: capability.into(),
-    })
+    standard_import(rils_builtins::macro_function(name)?.path)
 }
 
 fn collect_callable_definitions(

@@ -34,7 +34,7 @@ enum ReturnAction {
 
 pub(super) struct VirtualMachine<'a> {
     pub(super) module: &'a BytecodeModule,
-    pub(super) imports: Vec<Rc<BytecodeHostHandler>>,
+    pub(super) imports: Vec<host::HostBinding>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) native_context: crate::runtime_builtins::NativeOwnedContext,
     pub(super) frames: Vec<Frame>,
@@ -545,37 +545,7 @@ impl<'a> VirtualMachine<'a> {
                         arguments,
                         |value, spec| self.format_value(value, spec, instruction.span),
                     )?;
-                    let value = match declaration.name.as_str() {
-                        "std::io::print" | "std::io::println" => {
-                            if arguments.is_empty() && declaration.name == "std::io::println" {
-                                (self.imports[import])(arguments).map_err(|message| {
-                                    BytecodeError::new(message, instruction.span)
-                                })?
-                            } else {
-                                let Some(format) = arguments
-                                    .first()
-                                    .and_then(|value| value.get_cloned::<String>().ok())
-                                else {
-                                    return Err(BytecodeError::new(
-                                        "output function requires a format string",
-                                        instruction.span,
-                                    ));
-                                };
-                                let output = self.format_import_arguments(
-                                    &format,
-                                    &arguments[1..],
-                                    instruction.span,
-                                )?;
-                                (self.imports[import])(vec![
-                                    Value::from(rils_execution::value::native_string("{}")),
-                                    Value::from(rils_execution::value::native_string(output)),
-                                ])
-                                .map_err(|message| BytecodeError::new(message, instruction.span))?
-                            }
-                        }
-                        _ => (self.imports[import])(arguments)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?,
-                    };
+                    let value = self.invoke_import(import, arguments, instruction.span)?;
                     if !declaration.signature.return_type.accepts(&value) {
                         return Err(BytecodeError::new(
                             format!(

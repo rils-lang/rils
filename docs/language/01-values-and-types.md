@@ -135,12 +135,12 @@ let inferred = Some(42); // Option<i32>
 
 当前内置操作如下：
 
-| 函数 | 结果 |
+| 构造与方法 | 结果 |
 | --- | --- |
 | `Some(value)` | 构造包含值的 Option |
 | `None` | 不包含值的 Option |
-| `is_some(option)` | 是否包含值 |
-| `is_none(option)` | 是否为空 |
+| `option.is_some()` | 是否包含值 |
+| `option.is_none()` | 是否为空 |
 | `option.unwrap()` | 取出值，None 时产生错误 |
 | `option.unwrap_or(fallback)` | 取出值或返回同类型默认值 |
 | `option.expect(message)` | 取出值，None 时使用给定消息报错 |
@@ -188,8 +188,8 @@ fn load(success: bool) -> Result<i32, string> {
 }
 ```
 
-可以用 `Ok(pattern)` / `Err(pattern)` 解构，也可以使用函数或方法形式的
-`is_ok`、`is_err`，以及方法形式的 `value.unwrap()`、`value.unwrap_or(default)`。`is_ok()` 与 `is_err()` 共享借用变量，
+可以用 `Ok(pattern)` / `Err(pattern)` 解构，也可以使用方法
+`value.is_ok()`、`value.is_err()`、`value.unwrap()`、`value.unwrap_or(default)`。`is_ok()` 与 `is_err()` 共享借用变量，
 不会移动 Result；`unwrap()` 与 `unwrap_or()` 消费接收者。
 
 旧全局函数 `unwrap(value)`、`unwrap_or(value, default)` 及其 `core::option` / `core::result`

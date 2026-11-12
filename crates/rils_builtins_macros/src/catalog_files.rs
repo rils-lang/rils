@@ -90,14 +90,9 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
     let declarations = program
         .statements
         .iter()
+        .filter(|statement| !matches!(statement, Stmt::Use { .. }))
         .map(|statement| declaration_tokens(statement, &prefix, &backend, &source))
         .collect::<syn::Result<Vec<_>>>()?;
-    if declarations.is_empty() {
-        return Err(Error::new(
-            input.source_path.span(),
-            "a built-in catalog file must contain at least one declaration",
-        ));
-    }
     let source_literal = LitStr::new(&source_path.to_string_lossy(), input.source_path.span());
     let visibility = input.visibility;
     let name = input.name;
@@ -139,6 +134,7 @@ fn declaration_tokens(
                     opaque_native: false,
                     layout: None,
             native_instances: &[],
+            entry: None,
             syntax_constructors: &[],
                     source: None,
                     supertraits: &[],
@@ -164,7 +160,11 @@ fn declaration_tokens(
             let mut variadic = false;
             let mut metadata = false;
             let mut native_symbol = None;
+            let mut entry = crate::entry::Entry::default();
             for attribute in attributes {
+                if entry.attribute(attribute)? {
+                    continue;
+                }
                 if attribute.path.as_slice() == ["compiler_internal"]
                     && attribute.arguments.is_empty()
                 {
@@ -234,9 +234,12 @@ fn declaration_tokens(
             let documentation = documentation_literal(source, documentation_start);
             let backend = if metadata {
                 quote!(BuiltinBackend::Metadata)
+            } else if native_symbol.is_some() || (entry.enabled() && !prefix.starts_with("std::")) {
+                quote!(BuiltinBackend::Runtime)
             } else {
                 backend.clone()
             };
+            let entry = entry.tokens(parameters.len(), variadic)?;
             let native_symbol =
                 native_symbol.map_or_else(|| quote!(None), |symbol| quote!(Some(#symbol)));
             Ok(quote! {
@@ -246,6 +249,7 @@ fn declaration_tokens(
                     opaque_native: false,
                     layout: None,
             native_instances: &[],
+            entry: #entry,
             syntax_constructors: &[],
                     source: None,
                     supertraits: &[],

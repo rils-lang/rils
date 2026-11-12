@@ -1,195 +1,6 @@
 use super::*;
 
-mod sums;
-
 pub(super) fn install_builtins(environment: &EnvironmentRef) {
-    let builtins = [
-        NativeFunction {
-            binding_name: "#rils_native_print",
-            name: "print",
-            min_arity: 1,
-            max_arity: usize::MAX,
-            signature: Some(FunctionSignature::variadic(Type::Unit)),
-            body: NativeFunctionBody::Rust(|arguments| {
-                let Some(format) = arguments
-                    .first()
-                    .and_then(|value| value.get_cloned::<String>().ok())
-                else {
-                    return Err("print! requires a format string".into());
-                };
-                print!(
-                    "{}",
-                    crate::formatting::format_arguments(&format, &arguments[1..])?
-                );
-                Ok(Value::from(rils_execution::value::native_unit()))
-            }),
-        },
-        NativeFunction {
-            binding_name: "#rils_native_println",
-            name: "println",
-            min_arity: 0,
-            max_arity: usize::MAX,
-            signature: Some(FunctionSignature::variadic(Type::Unit)),
-            body: NativeFunctionBody::Rust(|arguments| {
-                if arguments.is_empty() {
-                    println!();
-                    return Ok(Value::from(rils_execution::value::native_unit()));
-                }
-                let Some(format) = arguments
-                    .first()
-                    .and_then(|value| value.get_cloned::<String>().ok())
-                else {
-                    return Err("println! requires a format string".into());
-                };
-                println!(
-                    "{}",
-                    crate::formatting::format_arguments(&format, &arguments[1..])?
-                );
-                Ok(Value::from(rils_execution::value::native_unit()))
-            }),
-        },
-        NativeFunction {
-            binding_name: "type_of",
-            name: "type_of",
-            min_arity: 1,
-            max_arity: 1,
-            signature: Some(FunctionSignature::fixed(vec![Type::Unknown], Type::String)),
-            body: NativeFunctionBody::Rust(|arguments| {
-                Ok(Value::from(rils_execution::value::native_string(
-                    arguments[0].type_name(),
-                )))
-            }),
-        },
-        NativeFunction {
-            binding_name: "clone",
-            name: "clone",
-            min_arity: 1,
-            max_arity: 1,
-            signature: Some(FunctionSignature::fixed(
-                vec![Type::Reference {
-                    mutable: false,
-                    inner: Box::new(Type::Unknown),
-                }],
-                Type::Unknown,
-            )),
-            body: NativeFunctionBody::Rust(runtime_clone),
-        },
-        NativeFunction {
-            binding_name: "#rils_native_assert",
-            name: "assert",
-            min_arity: 1,
-            max_arity: 2,
-            signature: Some(FunctionSignature::variadic(Type::Unit)),
-            body: NativeFunctionBody::Rust(|arguments| match arguments[0] {
-                ref value if value.get_cloned::<bool>().ok() == Some(true) => {
-                    Ok(Value::from(rils_execution::value::native_unit()))
-                }
-                ref value if value.get_cloned::<bool>().ok() == Some(false) => {
-                    let message = arguments
-                        .get(1)
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| "assertion failed".into());
-                    Err(message)
-                }
-                ref value => Err(format!(
-                    "`assert` expects bool, found {}",
-                    value.type_name()
-                )),
-            }),
-        },
-        NativeFunction {
-            binding_name: "Some",
-            name: "Some",
-            min_arity: 1,
-            max_arity: 1,
-            signature: Some(FunctionSignature::fixed(
-                vec![Type::Unknown],
-                Type::Option(Box::new(Type::Unknown)),
-            )),
-            body: NativeFunctionBody::RustOwned(sums::some),
-        },
-        NativeFunction {
-            binding_name: "Ok",
-            name: "Ok",
-            min_arity: 1,
-            max_arity: 1,
-            signature: Some(FunctionSignature::fixed(
-                vec![Type::Unknown],
-                Type::Result(Box::new(Type::Unknown), Box::new(Type::Unknown)),
-            )),
-            body: NativeFunctionBody::RustOwned(sums::ok),
-        },
-        NativeFunction {
-            binding_name: "Err",
-            name: "Err",
-            min_arity: 1,
-            max_arity: 1,
-            signature: Some(FunctionSignature::fixed(
-                vec![Type::Unknown],
-                Type::Result(Box::new(Type::Unknown), Box::new(Type::Unknown)),
-            )),
-            body: NativeFunctionBody::RustOwned(sums::err),
-        },
-    ];
-
-    for mut function in builtins {
-        let declaration_path = match function.binding_name {
-            "#rils_native_print" => Some("std::io::print"),
-            "#rils_native_println" => Some("std::io::println"),
-            "#rils_native_assert" => None,
-            _ => Some(function.name),
-        };
-        if let Some(signature) = declaration_path
-            .and_then(rils_frontend::standard_library::erased_standard_function_signature)
-        {
-            match &signature.parameters {
-                Some(parameters) => {
-                    function.min_arity = parameters.len();
-                    function.max_arity = parameters.len();
-                }
-                None => {
-                    function.min_arity = 0;
-                    function.max_arity = usize::MAX;
-                }
-            }
-            function.signature = Some(signature);
-        }
-        environment.borrow_mut().define(
-            function.binding_name,
-            Value::from_callable(Rc::new(function)),
-            false,
-            None,
-        );
-    }
-
-    for declaration in rils_builtins::BUILTINS.iter().filter(|declaration| {
-        declaration.kind == rils_builtins::BuiltinKind::Function
-            && declaration.native_symbol.is_some()
-    }) {
-        let signature =
-            rils_frontend::standard_library::erased_standard_function_signature(declaration.path)
-                .expect("native standard function has a signature");
-        let arity = signature
-            .parameters
-            .as_ref()
-            .expect("native method aliases have fixed parameters")
-            .len();
-        let symbol = declaration.native_symbol.expect("filtered native symbol");
-        environment.borrow_mut().define(
-            declaration.path,
-            Value::from_callable(Rc::new(NativeFunction {
-                binding_name: declaration.path,
-                name: declaration.path,
-                min_arity: arity,
-                max_arity: arity,
-                signature: Some(signature),
-                body: NativeFunctionBody::Symbol(symbol),
-            })),
-            false,
-            None,
-        );
-    }
-
     install_builtin_traits(environment);
     install_builtin_structs(environment);
     install_builtin_enums(environment);
@@ -207,15 +18,57 @@ pub(super) fn install_builtins(environment: &EnvironmentRef) {
         );
     }
     crate::standard_library::install(environment);
+    install_functions(environment);
     install_builtin_modules(environment);
+    for name in rils_builtins::builtin_module_members("prelude") {
+        if let Some(value) = builtin_variant(environment, name) {
+            environment.borrow_mut().define(*name, value, false, None);
+        }
+    }
 }
 
-fn runtime_clone(arguments: &[Value]) -> Result<Value, String> {
-    let symbol = rils_builtins::builtin_function("clone")
-        .and_then(|function| function.native_symbol)
-        .expect("clone exports a native symbol");
-    crate::runtime_builtins::call_native_symbol(symbol, arguments)
-        .expect("clone native adapter is registered")
+fn builtin_variant(environment: &EnvironmentRef, path: &str) -> Option<Value> {
+    let (owner, variant) = rils_builtins::builtin_variant(path)?;
+    let crate::value::Declaration::EnumType(definition) =
+        environment.borrow().get_declaration(owner.path)?
+    else {
+        return None;
+    };
+    Some(Value::from_callable(Rc::new(VariantConstructor {
+        type_definition: definition,
+        variant: variant.name.into(),
+        environment: environment.clone(),
+    })))
+}
+
+fn install_functions(environment: &EnvironmentRef) {
+    for declaration in rils_builtins::BUILTINS.iter().filter(|item| {
+        item.kind == rils_builtins::BuiltinKind::Function
+            && (item.native_symbol.is_some() || item.entry.is_some())
+    }) {
+        let signature =
+            rils_frontend::standard_library::erased_standard_function_signature(declaration.path)
+                .expect("native standard function has a signature");
+        let arity = signature.parameters.as_ref().map(Vec::len);
+        let (min_arity, max_arity) = declaration
+            .entry
+            .map_or((arity.unwrap_or(0), arity.unwrap_or(usize::MAX)), |entry| {
+                (entry.min_arity, entry.max_arity)
+            });
+        let function = Value::from_callable(Rc::new(NativeFunction {
+            binding_name: declaration.path,
+            name: declaration.path,
+            min_arity,
+            max_arity,
+            signature: Some(signature),
+            body: NativeFunctionBody::Symbol(declaration.native_symbol.unwrap_or(declaration.path)),
+        }));
+        let mut environment = environment.borrow_mut();
+        environment.define(declaration.path, function.clone(), false, None);
+        if let Some(definition) = declaration.entry.and_then(|entry| entry.macro_definition) {
+            environment.define(definition.target, function, false, None);
+        }
+    }
 }
 
 fn install_builtin_modules(environment: &EnvironmentRef) {
@@ -253,15 +106,19 @@ fn builtin_module(environment: &EnvironmentRef, path: &str) -> Rc<ModuleValue> {
                 crate::value::Declaration::Module(builtin_module(environment, &child_path)),
             ))
         } else {
-            let binding = match (path, member) {
-                ("std::io", "print") => "#rils_native_print",
-                ("std::io", "println") => "#rils_native_println",
-                _ => member,
-            };
-            environment
-                .borrow()
-                .binding(binding)
-                .or_else(|| environment.borrow().binding(&child_path))
+            builtin_variant(environment, &child_path)
+                .map(crate::value::Binding::Value)
+                .or_else(|| {
+                    environment
+                        .borrow()
+                        .binding(&child_path)
+                        .or_else(|| {
+                            environment
+                                .borrow()
+                                .binding(rils_builtins::resolve_builtin_import(&child_path))
+                        })
+                        .or_else(|| environment.borrow().binding(member))
+                })
         };
         if let Some(value) = value {
             public.insert(member.to_owned());

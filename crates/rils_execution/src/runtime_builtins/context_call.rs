@@ -16,6 +16,12 @@ use crate::{
 pub type TraitCallback<'a, E> =
     dyn FnMut(&Value, &Type, &str, Vec<Value>) -> Result<Option<Value>, E> + 'a;
 
+#[derive(Clone, Default)]
+pub struct NativeServices {
+    pub output: Option<Rc<crate::OutputHandler>>,
+    pub formatter: Option<Rc<crate::HostValueFormatter>>,
+}
+
 pub fn same_trait(left: &str, right: &str) -> bool {
     if left == right {
         return true;
@@ -36,6 +42,7 @@ pub(crate) struct Context<'a, E> {
     callback: &'a mut TraitCallback<'a, E>,
     codec: NativeRecordCodec,
     hosts: Vec<Rc<crate::value::HostType>>,
+    services: NativeServices,
 }
 
 impl<'a, E> Context<'a, E> {
@@ -55,6 +62,7 @@ impl<'a, E> Context<'a, E> {
             callback,
             codec: NativeRecordCodec::with_definitions(&declarations.structs, &declarations.enums),
             hosts: declarations.hosts.clone(),
+            services: NativeServices::default(),
         };
         for argument in arguments {
             context.retain(argument)?;
@@ -179,6 +187,22 @@ pub fn call_with_declarations<E>(
     declarations: &super::NativeOwnedContext,
     callback: &mut TraitCallback<'_, E>,
 ) -> Option<Result<Value, NativeCallError<E>>> {
+    call_with_services(
+        symbol,
+        arguments,
+        declarations,
+        NativeServices::default(),
+        callback,
+    )
+}
+
+pub fn call_with_services<E>(
+    symbol: &str,
+    arguments: &[Value],
+    declarations: &super::NativeOwnedContext,
+    services: NativeServices,
+    callback: &mut TraitCallback<'_, E>,
+) -> Option<Result<Value, NativeCallError<E>>> {
     if !super::native::is_context_symbol(symbol) {
         return None;
     }
@@ -186,6 +210,7 @@ pub fn call_with_declarations<E>(
         Ok(context) => context,
         Err(error) => return Some(Err(error.into())),
     };
+    context.services = services;
     super::native::call_context_symbol(symbol, arguments, &mut context)
 }
 
@@ -220,6 +245,36 @@ pub fn call_owned_with_declarations<E>(
 impl<E> NativeCallContext for Context<'_, E> {
     type Value = Value;
     type Error = NativeCallError<E>;
+
+    fn type_name(&self, value: &Value) -> String {
+        value.type_name()
+    }
+
+    fn format_value(
+        &mut self,
+        value: &Value,
+        spec: &rils_frontend::format::FormatSpec,
+    ) -> Result<String, Self::Error> {
+        if let Some(formatter) = &self.services.formatter
+            && let Some(rendered) = crate::formatting::format_host(value, spec, formatter.as_ref())?
+        {
+            return Ok(rendered);
+        }
+        if let Some(rendered) = rils_stdlib::stdlib::fmt::context::format_script(self, value, spec)?
+        {
+            return Ok(rendered);
+        }
+        crate::formatting::format_value(value, spec).map_err(Into::into)
+    }
+
+    fn write_output(&self, text: &str, newline: bool) -> Result<(), Self::Error> {
+        let handler = self
+            .services
+            .output
+            .clone()
+            .unwrap_or_else(crate::output::default_output_handler);
+        handler(text, newline).map_err(Into::into)
+    }
 
     fn read<R>(
         &self,

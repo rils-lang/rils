@@ -50,7 +50,7 @@ fn signature_placeholders_require_trusted_parser_capabilities() {
 
     let program = crate::parser::parse_with_capabilities(
         tokens,
-        crate::macros::STANDARD_NATIVE_MACROS,
+        &[],
         crate::parser::ParseCapabilities::STANDARD_LIBRARY,
     )
     .unwrap();
@@ -149,7 +149,7 @@ fn only_functions_can_be_declared_inside_blocks() {
 
 #[test]
 fn recognizes_function_call_comparisons_as_macro_expression_fragments() {
-    let tokens = crate::lexer::lex("type_of(getter) == \"fn() -> i32\"").unwrap();
+    let tokens = crate::lexer::lex("describe(getter) == \"fn() -> i32\"").unwrap();
     let stream = crate::cursor::TokenStream::new(tokens).unwrap();
     assert!(super::is_expression_fragment_stream(&stream));
 }

@@ -372,6 +372,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
             opaque_native: false,
             layout: Some(crate::BuiltinLayout::Inline(&[#(#layout_fields),*])),
             native_instances: &[],
+            entry: None,
             syntax_constructors: &[],
             source: Some(#source),
             supertraits: &[],

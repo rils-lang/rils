@@ -120,21 +120,21 @@ fn every_integer_range_uses_the_same_native_iterator_bridge() {
     for suffix in [
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
     ] {
-        let type_name = format!("type_of(1{suffix}..3{suffix})");
+        let type_name = format!("1{suffix}..3{suffix}");
         let expected_type_name = format!("Range<{suffix}>");
         assert_eq!(
-            eval_value(&type_name).unwrap().to_string(),
+            eval_value(&type_name).unwrap().type_name(),
             expected_type_name,
-            "{suffix} type_of"
+            "{suffix} type"
         );
         assert_eq!(
             compile(&type_name)
                 .unwrap()
                 .execute_value()
                 .unwrap()
-                .to_string(),
+                .type_name(),
             expected_type_name,
-            "{suffix} VM type_of"
+            "{suffix} VM type"
         );
         let source = format!(
             "let mut range = 1{suffix}..3{suffix};

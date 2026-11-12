@@ -115,33 +115,26 @@ impl<'a> Inferencer<'a> {
         declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
     ) -> Self {
         let mut globals = HashMap::new();
-        for (name, return_type) in [
-            ("#rils_native_print", Type::Unit),
-            ("#rils_native_println", Type::Unit),
-            ("#rils_native_assert", Type::Unit),
-        ] {
+        for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+            let declaration =
+                rils_builtins::macro_function(definition.target).expect("macro declaration");
+            let signature = crate::standard_library::standard_function_signature(declaration.path)
+                .expect("macro signature");
             globals.insert(
-                name.into(),
+                definition.target.into(),
                 Binding {
                     constructor: None,
-                    ty: Type::Function {
-                        parameters: None,
-                        return_type: Box::new(return_type),
-                    },
+                    ty: signature.as_type(),
                 },
             );
         }
-        for builtin in rils_builtins::BUILTINS.iter().filter(|builtin| {
-            builtin.kind == rils_builtins::BuiltinKind::Function && !builtin.path.contains("::")
-        }) {
-            if let Some(signature) =
-                crate::standard_library::standard_function_signature(builtin.path)
-            {
+        for name in rils_builtins::builtin_module_members("prelude") {
+            if let Some(ty) = crate::standard_library::standard_variant_type(name) {
                 globals.insert(
-                    builtin.path.into(),
+                    (*name).into(),
                     Binding {
-                        constructor: constructors::standard_constructor(builtin.path),
-                        ty: signature.as_type(),
+                        constructor: constructors::standard_constructor(name),
+                        ty,
                     },
                 );
             }

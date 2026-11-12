@@ -1,34 +1,5 @@
-/// Constructs a present Option value.
-#[metadata]
-pub fn Some<T>(value: T) -> Option<T> {}
-
-/// Constructs a successful Result value.
-#[metadata]
-pub fn Ok<T, E>(value: T) -> Result<T, E> {}
-
-/// Constructs an error Result value.
-#[metadata]
-pub fn Err<T, E>(error: E) -> Result<T, E> {}
-
-/// Returns the runtime type name of a value.
-pub fn type_of(value: _) -> string {}
-
-/// Tests whether an Option contains a value.
-#[native_method(core::option::option::is_some)]
-pub fn is_some<T>(value: Option<T>) -> bool {}
-
-/// Tests whether an Option is empty.
-#[native_method(core::option::option::is_none)]
-pub fn is_none<T>(value: Option<T>) -> bool {}
-
-/// Tests whether a Result is Ok.
-#[native_method(core::result::result::is_ok)]
-pub fn is_ok<T, E>(value: Result<T, E>) -> bool {}
-
-/// Tests whether a Result is Err.
-#[native_method(core::result::result::is_err)]
-pub fn is_err<T, E>(value: Result<T, E>) -> bool {}
-
-/// Explicitly duplicates an owned value.
-#[native_method(core::clone::structural_clone)]
-pub fn clone<T>(value: &T) -> T {}
+// Prelude values are enum variants, not free functions.
+pub use Option::Some;
+pub use Option::None;
+pub use Result::Ok;
+pub use Result::Err;

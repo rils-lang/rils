@@ -150,7 +150,7 @@ fn collect(directory: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                     0u8,
                 )]
             } else {
-                if marked.is_empty() {
+                if marked.is_empty() && !module.attrs.iter().any(|attr| attr.path().is_ident("rils_context_entry")) {
                     return Err(Error::new_spanned(
                         module,
                         "expected a #[rils_struct], #[rils_enum], #[rils_trait], or #[rils_fn] declaration",

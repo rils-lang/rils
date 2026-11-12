@@ -59,7 +59,9 @@ fn loads_remaining_source_modules_and_native_catalog_exports() {
     )
     .unwrap();
     assert!(package.module("core::array").is_none());
-    assert!(package.module("std::io").is_none());
+    assert!(package.module("std::io").is_some());
+    assert!(package.module("core").is_some());
+    assert!(rils_builtins::builtin_module_members("std::io").contains(&"println"));
     assert!(rils_builtins::builtin_module_members("std::io").contains(&"read_line"));
     assert!(rils_builtins::builtin_module_members("std::io").contains(&"write_line"));
 }
@@ -97,10 +99,13 @@ fn standard_library_signature_bodies_do_not_publish_user_diagnostics() {
         .filter(|(uri, _)| uri.contains("rils_builtins"))
         .flat_map(|(_, document)| document.analysis.as_ref().unwrap().diagnostics.iter())
         .collect::<Vec<_>>();
-    assert!(internal_diagnostics.iter().all(|diagnostic| {
-        !diagnostic.message.contains("not all paths return")
-            && !diagnostic.message.contains("already defined in this scope")
-    }));
+    assert!(
+        internal_diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("not all paths return")
+                && !diagnostic.message.contains("already defined in this scope")
+        }),
+        "{internal_diagnostics:?}"
+    );
     server.publish_all_diagnostics().unwrap();
     let published = client
         .receiver
@@ -222,6 +227,6 @@ fn workspace_projects_receive_the_standard_library_prelude_dependency() {
         !main_analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("undefined name `type_of`"))
+            .any(|diagnostic| diagnostic.message.contains("undefined name `Some`"))
     );
 }

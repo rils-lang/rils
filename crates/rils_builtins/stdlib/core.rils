@@ -1,0 +1,6 @@
+/// Fails when the condition is false, with an optional message.
+#[entry]
+#[native_macro(assert)]
+#[arity(1, 2)]
+#[variadic]
+pub fn assert() {}

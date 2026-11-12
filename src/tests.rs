@@ -68,30 +68,30 @@ fn derives_default_for_unit_structs() {
         #[derive(Default)]
         struct Empty {}
         let empty = <Empty as Default>::default();
-        assert!(type_of(empty) == "Empty");
+        assert!({ let _checked: Empty = empty; true });
         let marker = <Marker as Default>::default();
-        type_of(marker)
+        marker
     "#;
     assert_eq!(
-        eval_value(source).unwrap(),
-        Value::from(crate::value::native_string("Marker"))
+        Type::of_value(&eval_value(source).unwrap()),
+        Some(Type::named("Marker"))
     );
     assert_eq!(
-        compile(source).unwrap().execute_value().unwrap(),
-        Value::from(crate::value::native_string("Marker"))
+        Type::of_value(&compile(source).unwrap().execute_value().unwrap()),
+        Some(Type::named("Marker"))
     );
 }
 
 #[test]
 fn empty_record_constructors_work_in_interpreter_and_bytecode() {
-    let source = "struct Marker; let marker = (Marker {}); type_of(marker)";
+    let source = "struct Marker; let marker = (Marker {}); marker";
     assert_eq!(
-        eval_value(source).unwrap(),
-        Value::from(crate::value::native_string("Marker"))
+        Type::of_value(&eval_value(source).unwrap()),
+        Some(Type::named("Marker"))
     );
     assert_eq!(
-        compile(source).unwrap().execute_value().unwrap(),
-        Value::from(crate::value::native_string("Marker"))
+        Type::of_value(&compile(source).unwrap().execute_value().unwrap()),
+        Some(Type::named("Marker"))
     );
 }
 
@@ -148,19 +148,10 @@ fn bytecode_formatting_calls_custom_traits_and_nested_debug() {
     let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let output = captured.clone();
     let mut host = BytecodeHost::standard();
-    host.allow_capability("std::io");
-    host.register_function(
-        "std::io::println",
-        FunctionSignature::variadic(Type::Unit),
-        "std::io",
-        move |arguments| {
-            let Ok(value) = arguments[1].get_cloned::<String>() else {
-                return Err("expected formatted output".into());
-            };
-            output.borrow_mut().push(value);
-            Ok(Value::from(crate::value::native_unit()))
-        },
-    )
+    host.set_output_handler(move |text, _newline| {
+        output.borrow_mut().push(text.to_owned());
+        Ok(())
+    })
     .unwrap();
     module.execute_value_with_host(&host).unwrap();
     assert_eq!(
@@ -263,25 +254,25 @@ fn trait_supertraits_are_required_by_interpreter_and_compiler() {
 #[test]
 fn supports_concrete_numeric_types_char_and_contextual_usize_inference() {
     let source = r#"
-        assert!(type_of(1i8) == "i8");
-        assert!(type_of(1i16) == "i16");
-        assert!(type_of(1i32) == "i32");
-        assert!(type_of(1i64) == "i64");
-        assert!(type_of(1i128) == "i128");
-        assert!(type_of(1isize) == "isize");
-        assert!(type_of(1u8) == "u8");
-        assert!(type_of(1u16) == "u16");
-        assert!(type_of(1u32) == "u32");
-        assert!(type_of(1u64) == "u64");
-        assert!(type_of(1u128) == "u128");
-        assert!(type_of(1usize) == "usize");
-        assert!(type_of(1.5f32) == "f32");
-        assert!(type_of(1.5f64) == "f64");
-        assert!(type_of('你') == "char");
+        assert!({ let _checked: i8 = 1i8; true });
+        assert!({ let _checked: i16 = 1i16; true });
+        assert!({ let _checked: i32 = 1i32; true });
+        assert!({ let _checked: i64 = 1i64; true });
+        assert!({ let _checked: i128 = 1i128; true });
+        assert!({ let _checked: isize = 1isize; true });
+        assert!({ let _checked: u8 = 1u8; true });
+        assert!({ let _checked: u16 = 1u16; true });
+        assert!({ let _checked: u32 = 1u32; true });
+        assert!({ let _checked: u64 = 1u64; true });
+        assert!({ let _checked: u128 = 1u128; true });
+        assert!({ let _checked: usize = 1usize; true });
+        assert!({ let _checked: f32 = 1.5f32; true });
+        assert!({ let _checked: f64 = 1.5f64; true });
+        assert!({ let _checked: char = '你'; true });
 
         let values = [20, 22];
         let index = 1;
-        assert!(type_of(index) == "usize");
+        assert!({ let _checked: usize = index; true });
         values[index]
     "#;
     assert_eq!(
@@ -334,15 +325,15 @@ fn casts_integers_without_silent_information_loss() {
 fn integer_intrinsics_cover_fallible_conversion_and_overflow_modes() {
     let source = r#"
         let narrowed = i16::try_from(123usize);
-        assert!(is_ok(narrowed));
-        assert!(is_err(i16::try_from(100000usize)));
+        assert!((narrowed).is_ok());
+        assert!((i16::try_from(100000usize)).is_err());
         assert!(255u8.checked_add(1u8) == None);
         assert!(255u8.wrapping_add(1u8) == 0u8);
         assert!(255u8.saturating_add(1u8) == 255u8);
         let overflowed = 255u8.overflowing_add(1u8);
         assert!(overflowed.0 == 0u8);
         assert!(overflowed.1);
-        assert!(type_of(42i32.to_f32()) == "f32");
+        assert!({ let _checked: f32 = 42i32.to_f32(); true });
         42i32.to_f64()
     "#;
     assert_eq!(
@@ -452,7 +443,7 @@ fn float_intrinsics_cover_classification_rounding_and_bounds() {
         let infinity = 0f64.recip();
         assert!(infinity.is_infinite());
         assert!(!infinity.is_normal());
-        assert!(type_of(2f32.sqrt()) == "f32");
+        assert!({ let _checked: f32 = 2f32.sqrt(); true });
         assert!(f32::NAN.is_nan());
         assert!(f64::INFINITY.is_infinite());
         assert!(f64::NEG_INFINITY.is_sign_negative());
@@ -504,9 +495,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
                 }
 
                 let success = answer(true);
-                assert!(is_ok(success));
+                assert!((success).is_ok());
                 let failure = answer(false);
-                assert!(is_err(failure));
+                assert!((failure).is_err());
 
                 match answer(true) {
                     Ok(value) => value,
@@ -1072,13 +1063,13 @@ fn integer_ranges_work_with_for_loops() {
                 for value in 0..5 {
                     total = total + value;
                 }
-                assert!(type_of(2..4) == "Range<i32>");
+                assert!({ let _checked: Range<i32> = 2..4; true });
                 let mut range = 2..4;
                 assert!(range.next() == Some(2));
                 assert!(range.next() == Some(3));
                 assert!(range.next() == None);
                 let iterator = (0..1).into_iter();
-                assert!(type_of(iterator) == "Range<i32>");
+                assert!({ let _checked: Range<i32> = iterator; true });
                 total
             "#
         ),
@@ -1414,7 +1405,7 @@ fn function_types_preserve_higher_order_signatures() {
             }
 
             let getter: fn() -> i32 = make_value();
-            assert!(type_of(getter) == "fn() -> i32");
+            assert!({ let _checked: fn() -> i32 = getter; true });
             assert!(getter() == 42);
             apply(double, 21)
         "#;
@@ -1497,9 +1488,10 @@ fn owned_values_move_while_copy_values_remain_available() {
 fn clone_explicitly_duplicates_owned_values() {
     let value = eval_value(
         r#"
+            #[derive(Clone)]
             struct Message { text: string }
             let original = Message { text: "hello" };
-            let copied = clone(&original);
+            let copied = Clone::clone(&original);
             original.text + copied.text
         "#,
     )
@@ -2514,11 +2506,9 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
                     value + value
                 }
 
-                fn type_name<T: Clone>(value: T) -> string {
-                    type_of(value)
-                }
+                fn duplicate<T: Clone>(value: T) -> T { value.clone() }
 
-                assert!(type_name("hello") == "string");
+                assert!(duplicate("hello") == "hello");
                 add_twice(21)
             "#
         ),
@@ -2547,7 +2537,7 @@ fn nominal_types_can_implement_builtin_clone_and_copy() {
 
             impl Clone for Label {
                 fn clone(&self) -> Self {
-                    clone(self)
+                    Label { text: self.text.clone() }
                 }
             }
 

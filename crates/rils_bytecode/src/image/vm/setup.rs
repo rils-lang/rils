@@ -15,7 +15,7 @@ impl<'a> VirtualMachine<'a> {
 
     pub(in crate::image) fn new(
         module: &'a BytecodeModule,
-        imports: Vec<Rc<BytecodeHostHandler>>,
+        imports: Vec<host::HostBinding>,
         host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
         mut native_context: crate::runtime_builtins::NativeOwnedContext,
         limits: crate::ExecutionLimits,
@@ -47,7 +47,7 @@ impl<'a> VirtualMachine<'a> {
 
     pub(in crate::image) fn new_call(
         module: &'a BytecodeModule,
-        imports: Vec<Rc<BytecodeHostHandler>>,
+        imports: Vec<host::HostBinding>,
         host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
         mut native_context: crate::runtime_builtins::NativeOwnedContext,
         limits: crate::ExecutionLimits,

@@ -5,5 +5,5 @@ impl<T> Holder<T> {
     fn borrowed(&self) -> Choice<T> { Choice::Empty }
 }
 let holder = Holder { item: "owned" };
-assert!(type_of(holder.borrowed()) == "Choice<string>");
+assert!({ let _checked: Choice<string> = holder.borrowed(); true });
 holder.missing()

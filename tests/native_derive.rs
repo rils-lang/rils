@@ -224,7 +224,7 @@ fn native_default_derive_handles_fields_and_unit_structs() {
         struct Marker;
         let wrapped = <Wrapper as Default>::default();
         let marker = <Marker as Default>::default();
-        if type_of(marker) == "Marker" { wrapped.value + 42 } else { 0 }
+        if { let _checked: Marker = marker; true } { wrapped.value + 42 } else { 0 }
     "#;
     assert_eq!(
         eval_value(source).unwrap(),

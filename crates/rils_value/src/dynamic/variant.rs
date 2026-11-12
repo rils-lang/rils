@@ -128,6 +128,22 @@ impl DynamicLayout {
             _ => None,
         }
     }
+
+    /// Constructor payload for a tagged layout, including the compact optional layout.
+    pub fn variant_payload_layout(&self, index: usize) -> Option<Rc<Self>> {
+        match &self.drop_kind {
+            DropKind::Variant(variant) => variant
+                .alternatives
+                .get(index)
+                .map(|child| child.retained()),
+            DropKind::Option { item, .. } => match index {
+                0 => Some(Self::copy_of::<()>(Type::Unit)),
+                1 => Some(item.retained()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 impl DynamicValue {
@@ -140,6 +156,17 @@ impl DynamicValue {
         payload.ensure_initialized()?;
         if payload.has_active_references()? {
             return Err("cannot transfer a referenced variant payload".into());
+        }
+        if matches!(descriptor.drop_kind, DropKind::Option { .. }) {
+            return match index {
+                0 if payload.descriptor.is_rust_type::<()>()
+                    && payload.descriptor.rils_type() == &Type::Unit =>
+                {
+                    Self::none(descriptor)
+                }
+                1 => Self::some(descriptor, payload),
+                _ => Err("invalid optional variant index or payload".into()),
+            };
         }
         let DropKind::Variant(variant) = &descriptor.drop_kind else {
             return Err("variant constructor requires a variant layout".into());

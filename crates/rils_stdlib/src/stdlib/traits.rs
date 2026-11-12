@@ -206,7 +206,6 @@ fn derive_key_marker(
 }
 
 #[decl_rils(core::clone)]
-#[rils_context_entry(clone, rils_stdlib::stdlib::clone::context::structural_clone)]
 pub(crate) mod clone_native {
     use rils_syntax::{
         ast::{EnumVariant, Stmt},

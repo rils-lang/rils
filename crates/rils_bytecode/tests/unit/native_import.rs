@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn host_capability_symbols_cannot_be_loaded_as_native_imports() {
-    let module = compile("let value = 42; clone(&value)").unwrap();
+    let module = compile("(-42i32).abs()").unwrap();
     for symbol in ["std::fs::read_to_string", "std::io::read_line"] {
         let mut invalid = module.clone();
         invalid.native_imports[0].symbol = symbol.into();
@@ -20,17 +20,14 @@ fn host_capability_symbols_cannot_be_loaded_as_native_imports() {
 }
 
 #[test]
-fn structural_clone_import_checks_symbol_and_signature_on_load() {
-    let module = compile("let value = 42; clone(&value)").unwrap();
-    let symbol = rils_builtins::builtin_function("clone")
-        .unwrap()
-        .native_symbol
-        .unwrap();
+fn declared_method_import_checks_symbol_and_signature_on_load() {
+    let module = compile("(-42i32).abs()").unwrap();
+    let symbol = module.native_imports[0].symbol.clone();
     let index = module
         .native_imports
         .iter()
         .position(|import| import.symbol == symbol)
-        .expect("the prelude clone uses its declared native symbol");
+        .expect("the method uses its declared native symbol");
     module.verify().unwrap();
     assert_eq!(module.execute_value().unwrap().get_cloned::<i32>(), Ok(42));
     let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();

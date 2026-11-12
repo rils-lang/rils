@@ -14,18 +14,6 @@ enum ClonePlan {
     Record(Rc<DynamicLayout>, Vec<Rc<DynamicLayout>>),
 }
 
-/// Implements the explicit structure-copying function, independent of trait dispatch.
-pub fn structural_clone<C: NativeCallContext>(
-    context: &mut C,
-    arguments: &[C::Value],
-) -> Result<C::Value, C::Error> {
-    let [value] = arguments else {
-        return Err("clone expects one argument".to_owned().into());
-    };
-    let receiver = context.shared_reference_once(value)?;
-    context.clone_referent(&receiver)
-}
-
 /// Context implementation of the standard `Clone::clone` declaration.
 pub fn clone<C: NativeCallContext>(
     context: &mut C,

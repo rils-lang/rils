@@ -1,6 +1,23 @@
 use crate::{lexer, token::TokenKind};
 
-use super::{STANDARD_NATIVE_MACROS, expand};
+use super::{NativeMacroDefinition, expand};
+
+const TEST_NATIVE_MACROS: &[NativeMacroDefinition] = &[
+    NativeMacroDefinition {
+        name: "check",
+        target: "#test_check",
+        min_arity: 1,
+        max_arity: 2,
+        format: None,
+    },
+    NativeMacroDefinition {
+        name: "emit",
+        target: "#test_emit",
+        min_arity: 0,
+        max_arity: usize::MAX,
+        format: Some(0),
+    },
+];
 
 #[test]
 fn keeps_legacy_function_like_macros_compatible() {
@@ -12,12 +29,12 @@ fn keeps_legacy_function_like_macros_compatible() {
 }
 
 #[test]
-fn forwards_standard_native_macros_to_hidden_functions() {
-    let tokens = lexer::lex("assert!(type_of(getter) == \"fn() -> i32\")").unwrap();
-    let expanded = expand(tokens, STANDARD_NATIVE_MACROS).unwrap();
+fn forwards_declared_native_macros_to_hidden_functions() {
+    let tokens = lexer::lex("check!(describe(getter) == \"fn() -> i32\")").unwrap();
+    let expanded = expand(tokens, TEST_NATIVE_MACROS).unwrap();
     assert!(matches!(
         &expanded.tokens[0].kind,
-        TokenKind::Identifier(name) if name == "#rils_native_assert"
+        TokenKind::Identifier(name) if name == "#test_check"
     ));
     assert_eq!(
         expanded
@@ -30,28 +47,28 @@ fn forwards_standard_native_macros_to_hidden_functions() {
 }
 
 #[test]
-fn validates_standard_format_macros() {
-    let tokens = lexer::lex("println!(\"value = {} {:#?}\", value, state)").unwrap();
-    expand(tokens, STANDARD_NATIVE_MACROS).expect("valid Rust-style format invocation");
+fn validates_declared_format_macros() {
+    let tokens = lexer::lex("emit!(\"value = {} {:#?}\", value, state)").unwrap();
+    expand(tokens, TEST_NATIVE_MACROS).expect("valid Rust-style format invocation");
 
     for source in [
-        "println!(value)",
-        "println!(\"{}\")",
-        "println!(\"plain\", value)",
-        "println!(\"{\")",
+        "emit!(value)",
+        "emit!(\"{}\")",
+        "emit!(\"plain\", value)",
+        "emit!(\"{\")",
     ] {
-        let error = expand(lexer::lex(source).unwrap(), STANDARD_NATIVE_MACROS).unwrap_err();
+        let error = expand(lexer::lex(source).unwrap(), TEST_NATIVE_MACROS).unwrap_err();
         assert!(!error.message.is_empty(), "{source}");
     }
 }
 
 #[test]
 fn forwards_index_comparisons_without_recursive_matching() {
-    let tokens = lexer::lex("assert!(values[0usize] == \"expected\")").unwrap();
-    let expanded = expand(tokens, STANDARD_NATIVE_MACROS).unwrap();
+    let tokens = lexer::lex("check!(values[0usize] == \"expected\")").unwrap();
+    let expanded = expand(tokens, TEST_NATIVE_MACROS).unwrap();
     assert!(matches!(
         &expanded.tokens[0].kind,
-        TokenKind::Identifier(name) if name == "#rils_native_assert"
+        TokenKind::Identifier(name) if name == "#test_check"
     ));
 }
 

@@ -1,5 +1,5 @@
 let value: u16 = u16::default();
 let qualified = <u16 as Default>::default();
 assert!(value == 0u16 && qualified == 0u16);
-assert!(type_of(value) == "u16" && type_of(qualified) == "u16");
+assert!({ let _checked: u16 = value; true } && { let _checked: u16 = qualified; true });
 value

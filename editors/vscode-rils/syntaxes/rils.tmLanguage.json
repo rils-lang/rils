@@ -329,10 +329,6 @@
     "functions": {
       "patterns": [
         {
-          "name": "support.function.builtin.rils",
-          "match": "\\b(?:clone|is_some|is_none|is_ok|is_err|unwrap|unwrap_or|type_of|read_line|write_line|flush|read_to_string|append|try_exists|read_dir|create_dir_all|remove_file|remove_dir)(?=\\s*\\()"
-        },
-        {
           "name": "entity.name.function.preprocessor.rils",
           "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*!\\s*\\()"
         },

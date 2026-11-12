@@ -44,6 +44,9 @@ impl TypedStorageContext<'_> {
         variant: &str,
         fields: Vec<Value>,
     ) -> Result<Value, String> {
+        if rils_frontend::standard_library::builtin_type_arguments(ty).is_some() {
+            return self.construct_declared_variant(ty, variant, fields, false);
+        }
         let mut codec = self.constructor_codec(ty)?;
         let layout = self.layout(ty)?;
         let (index, declaration, child) = Self::variant_layout(&codec, ty, &layout, variant)?;
@@ -71,6 +74,9 @@ impl TypedStorageContext<'_> {
     }
 
     pub fn construct_unit_variant(&self, ty: &Type, variant: &str) -> Result<Value, String> {
+        if rils_frontend::standard_library::builtin_type_arguments(ty).is_some() {
+            return self.construct_declared_variant(ty, variant, Vec::new(), true);
+        }
         let codec = self.constructor_codec(ty)?;
         let layout = self.layout(ty)?;
         let (index, declaration, child) = Self::variant_layout(&codec, ty, &layout, variant)?;

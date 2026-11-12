@@ -6,7 +6,7 @@ use rils_syntax::{
 fn parse(source: &str) -> Result<Program, ParseError> {
     rils_syntax::parser::parse_with_native_macros_and_derives(
         rils_syntax::lex(source).unwrap(),
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         rils_stdlib::NATIVE_DERIVES,
         rils_syntax::ParseCapabilities::USER,
     )

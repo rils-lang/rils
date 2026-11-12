@@ -6,7 +6,7 @@ use rils_syntax::{ast::Program, macros::NativeMacroDefinition, token::Token};
 pub fn parse(tokens: Vec<Token>) -> Result<Program, ParseError> {
     parse_with_capabilities(
         tokens,
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        rils_builtins::STANDARD_NATIVE_MACROS,
         ParseCapabilities::USER,
     )
 }

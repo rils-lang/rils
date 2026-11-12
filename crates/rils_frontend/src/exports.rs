@@ -86,6 +86,57 @@ pub fn collect_statements(
         }
     }
     for statement in statements {
+        if let Stmt::Enum {
+            name,
+            generic_parameters,
+            variants,
+            visibility,
+            ..
+        } = statement
+            && (visibility.is_public() || include_private)
+        {
+            let owner = join_path(&path, name);
+            let arguments = generic_parameters
+                .iter()
+                .map(|parameter| Type::Variable(parameter.name.clone()))
+                .collect::<Vec<_>>();
+            let result = Type::Named {
+                name: owner.clone(),
+                arguments,
+            };
+            let members = output.entry(owner.clone()).or_default();
+            for variant in variants {
+                let (name, span, ty) = match variant {
+                    crate::ast::EnumVariant::Unit { name, span, .. } => {
+                        (name, *span, Some(result.clone()))
+                    }
+                    crate::ast::EnumVariant::Tuple {
+                        name, span, fields, ..
+                    } => (
+                        name,
+                        *span,
+                        Some(Type::function(fields.clone(), result.clone())),
+                    ),
+                    crate::ast::EnumVariant::Record { name, span, .. } => (name, *span, None),
+                };
+                let span = if span.start == span.end {
+                    span
+                } else {
+                    crate::Span::in_source(span.source, span.start, span.start + name.len())
+                };
+                members.push(ExternalModuleExport {
+                    name: name.clone(),
+                    target_module: None,
+                    span,
+                    definition_id: analysis.and_then(|analysis| analysis.def_map.resolution(span)),
+                    kind: SymbolKind::Variant,
+                    inferred_type: ty,
+                    detail: Some(format!("variant {owner}::{name}")),
+                    module_path: owner.clone(),
+                    fields: Vec::new(),
+                });
+            }
+        }
         if let Stmt::Module {
             name,
             statements: Some(children),

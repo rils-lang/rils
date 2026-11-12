@@ -1,3 +1,4 @@
+#[derive(Clone)]
 struct Counter {
     value: i32,
 }
@@ -21,7 +22,7 @@ let mut counter = Counter { value: 0 };
     add(second, 22);
 }
 
-let copied = clone(&counter);
+let copied = Clone::clone(&counter);
 assert!(copied.value == 42);
 
 counter.set(7);

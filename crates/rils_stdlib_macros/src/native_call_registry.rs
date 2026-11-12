@@ -92,11 +92,16 @@ impl Registry {
             let tokens = quote! {
                 pub fn is_context_symbol(symbol: &str) -> bool {
                     rils_builtins::builtin_function(#function)
-                        .and_then(|declaration| declaration.native_symbol)
+                        .map(|declaration| declaration.native_symbol.unwrap_or(declaration.path))
                         .is_some_and(|declared| declared == symbol)
                 }
                 pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
-                    if is_context_symbol(symbol) { Some(#handler(context, arguments)) } else { None }
+                    if !is_context_symbol(symbol) { return None; }
+                    if let Some(entry) = rils_builtins::call_entry(#function)
+                        && !(entry.min_arity..=entry.max_arity).contains(&arguments.len()) {
+                        return Some(Err(format!("`{}` expects {}..={} arguments, found {}", #function, entry.min_arity, entry.max_arity, arguments.len()).into()));
+                    }
+                    Some(#handler(context, arguments))
                 }
             };
             self.bridges.push(Bridge {

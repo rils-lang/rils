@@ -56,7 +56,7 @@ fn derive_expansion_supplies_the_source_span_without_template_syntax() {
     let tokens = rils_syntax::lex("#[derive(Probe)] struct Sample;").unwrap();
     let error = rils_syntax::parser::parse_with_native_macros_and_derives(
         tokens,
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         &[rils_syntax::derive::NativeDeriveDefinition {
             name: "Probe",
             field_traits: &[],
@@ -75,7 +75,7 @@ fn debug_has_no_syntax_owned_expansion_or_field_policy() {
     assert_eq!(error.message, "unsupported derive `Debug`");
     let program = rils_syntax::parser::parse_with_native_macros_and_derives(
         rils_syntax::lex(source).unwrap(),
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         &[rils_syntax::derive::NativeDeriveDefinition {
             name: "Debug",
             field_traits: &[],

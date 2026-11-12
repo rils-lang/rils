@@ -9,12 +9,22 @@
 | `print!(format, values...)` | 宏 | 按 Rust 风格格式串输出，不换行，返回 `()` |
 | `println!(format, values...)` | 宏 | 按 Rust 风格格式串输出并换行，返回 `()`；也支持空的 `println!()` |
 | `assert!(condition, message?)` | 宏 | 要求布尔条件为真 |
-| `type_of(value)` | 函数 | 返回运行时类型名称 |
-| `clone(&value)` | 函数 | 显式创建拥有型值的独立副本 |
-| Option/Result 相关函数 | 函数 | 见[值与类型](01-values-and-types.md) |
+
+标准库不自动向全局环境提供普通函数；函数必须通过模块路径访问，或由用户显式 `use` 导入。
+Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
+`Some` / `None`、`Ok` / `Err` 是 `Option` / `Result` 的变体导入，也可写成
+`Option::Some`、`Result::Ok`，并支持 `use core::result::Result::Ok as Success`。
+`type_of` 已移除，语言没有可供反射的类型值；复制使用 `value.clone()` 或
+`Clone::clone(&value)`，状态查询使用 `.is_some()`、`.is_none()`、`.is_ok()`、`.is_err()`。
+对应的独立函数及旧模块导出均不再提供。
 
 `print`、`println` 和 `assert` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
 调用写法会被视为普通的未定义名称。
+
+也可通过 `std::io::print`、`std::io::println` 和 `core::assert` 调用对应函数，
+其行为与宏共用标准库实现。格式宏会提前检查字面格式串，并临时借用待格式化参数；
+普通函数调用仍遵循参数的所有权规则。`assert!` 接受一到两个参数，条件为假时，
+可选消息通过 `Display` 格式化，未提供消息则报告 `assertion failed`。
 
 时间、随机数和 JSON 等能力以后应作为显式模块提供。
 
@@ -42,8 +52,8 @@ use math::add as sum;
 let answer = sum(20, 22);
 ```
 
-模块中的名义类型保留完整声明路径。例如 `model::Item` 的实例在解释器和 VM 中
-都以 `model::Item` 作为 `type_of` 结果；`use model::Item as LocalItem` 不改变类型身份。
+模块中的名义类型保留完整声明路径。例如 `model::Item` 在解释器和 VM 中拥有相同的类型身份；
+`use model::Item as LocalItem` 不改变这个身份。
 原生容器布局可以读取未导入的声明和内部私有字段类型，无需把这些名称公开给源码。
 
 嵌套模块可以声明与外层同名的类型别名、struct、enum、trait 和子模块；同一作用域内的

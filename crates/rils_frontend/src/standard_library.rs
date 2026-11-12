@@ -1,4 +1,6 @@
 mod associated;
+mod variants;
+pub use variants::standard_variant_type;
 mod instances;
 pub use associated::builtin_associated_member_type;
 pub use instances::{builtin_instance_supported, syntax_constructor, syntax_constructor_type};

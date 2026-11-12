@@ -1,0 +1,15 @@
+fn run() -> bool {
+    let text = "owned";
+    let borrowed: &string = &text;
+    assert!(*borrowed == "owned");
+    assert!(text == "owned");
+    let number: i16 = 7i16;
+    let pair: (bool, char) = (true, 'a');
+    assert!(number == 7i16 && pair.0);
+    let original = "cloned";
+    let copy = original.clone();
+    assert!(copy == "cloned" && original == "cloned");
+    core::assert(true);
+    true
+}
+run()

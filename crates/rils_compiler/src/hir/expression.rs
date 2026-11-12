@@ -80,6 +80,15 @@ impl<'a> FunctionLowerer<'a> {
 
     fn expression_value(&mut self, expression: &Expr) -> Result<HirExpression, CompileError> {
         let expression_id = self.expression_id(expression)?;
+        if matches!(
+            self.typeck_results.resolved_call(expression_id),
+            Some(rils_frontend::ResolvedCall::SumConstructor { name: "None" })
+        ) {
+            return Ok(HirExpression::OptionNone {
+                item_type: self.option_item_type(expression)?,
+                span: expression.span(),
+            });
+        }
         match expression {
             Expr::Literal { value, span } => Ok(HirExpression::Literal {
                 value: lower_expression_literal(
@@ -89,10 +98,6 @@ impl<'a> FunctionLowerer<'a> {
                         .unwrap_or(&Type::Unknown),
                     *span,
                 )?,
-                span: *span,
-            }),
-            Expr::Variable { name, span } if name == "None" => Ok(HirExpression::OptionNone {
-                item_type: self.option_item_type(expression)?,
                 span: *span,
             }),
             Expr::Variable { name, span } => {
@@ -390,12 +395,17 @@ impl<'a> FunctionLowerer<'a> {
                         (name.to_owned(), signature.clone(), capability.to_owned())
                     })
                 {
-                    let borrowed_format = matches!(callee.as_ref(), Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"));
+                    let borrowed_format = match callee.as_ref() {
+                        Expr::Variable { name, .. } => rils_builtins::macro_function(name)
+                            .and_then(|item| item.entry)
+                            .and_then(|entry| entry.format),
+                        _ => None,
+                    };
                     let arguments = arguments
                         .iter()
                         .enumerate()
                         .map(|(index, argument)| {
-                            if borrowed_format && index > 0 {
+                            if borrowed_format.is_some_and(|format| index > format) {
                                 self.borrowed_operand(argument)
                             } else {
                                 self.expression(argument)

@@ -6,5 +6,5 @@ let qualified_character = <char as Default>::default();
 assert!(!flag && !qualified_flag);
 assert!(character == '\0' && qualified_character == '\0');
 assert!(empty == ());
-assert!(type_of(flag) == "bool" && type_of(character) == "char" && type_of(empty) == "()");
+assert!({ let _checked: bool = flag; true } && { let _checked: char = character; true } && { let _checked: () = empty; true });
 true

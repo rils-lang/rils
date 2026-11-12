@@ -1,9 +1,13 @@
 #[macro_use]
 mod catalog;
+mod entries;
+mod imports;
 pub mod native_definitions;
 mod numeric;
 
 pub use catalog::*;
+pub use entries::*;
+pub use imports::*;
 pub use numeric::*;
 pub use rils_stdlib::NATIVE_DERIVES;
 pub use rils_stdlib::stdlib::fmt::capabilities as format_capabilities;

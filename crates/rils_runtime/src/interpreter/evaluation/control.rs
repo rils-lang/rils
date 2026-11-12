@@ -31,12 +31,17 @@ impl Interpreter {
         expression: &Expr,
     ) -> Result<Value, RuntimeError> {
         let callee_value = self.evaluate(callee, environment.clone())?;
-        let borrowed_format = matches!(callee, Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"));
+        let borrowed_format = match callee {
+            Expr::Variable { name, .. } => rils_builtins::macro_function(name)
+                .and_then(|item| item.entry)
+                .and_then(|entry| entry.format),
+            _ => None,
+        };
         let arguments = arguments
             .iter()
             .enumerate()
             .map(|(index, argument)| {
-                if borrowed_format && index > 0 {
+                if borrowed_format.is_some_and(|format| index > format) {
                     self.borrowed_operand(argument, environment.clone())
                 } else {
                     self.evaluate(argument, environment.clone())

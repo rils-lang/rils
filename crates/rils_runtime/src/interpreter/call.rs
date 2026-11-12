@@ -216,32 +216,6 @@ impl Interpreter {
                         span,
                     )?;
                     validate_native_arguments(function.signature.as_ref(), arguments, span)?;
-                    if matches!(
-                        function.binding_name,
-                        "#rils_native_print" | "#rils_native_println"
-                    ) {
-                        if arguments.is_empty() && function.binding_name == "#rils_native_println" {
-                            (self.output_handler)("", true)
-                                .map_err(|message| RuntimeError::new(message, span))?;
-                            return Ok(Value::from(rils_execution::value::native_unit()));
-                        }
-                        let Some(format) = arguments
-                            .first()
-                            .and_then(|value| value.get_cloned::<String>().ok())
-                        else {
-                            return Err(RuntimeError::new(
-                                format!("{}! requires a format string", function.name),
-                                span,
-                            ));
-                        };
-                        let output = self.format_arguments(&format, &arguments[1..], span)?;
-                        (self.output_handler)(
-                            &output,
-                            function.binding_name == "#rils_native_println",
-                        )
-                        .map_err(|message| RuntimeError::new(message, span))?;
-                        return Ok(Value::from(rils_execution::value::native_unit()));
-                    }
                     let value = match function.body {
                         NativeFunctionBody::Rust(callback) => callback(arguments)
                             .map_err(|message| RuntimeError::new(message, span))?,

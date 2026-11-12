@@ -161,6 +161,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 opaque_native: false,
                 layout: Some(#layout),
             native_instances: &[],
+            entry: None,
             syntax_constructors: &[],
                 source: None,
                 supertraits: &[],

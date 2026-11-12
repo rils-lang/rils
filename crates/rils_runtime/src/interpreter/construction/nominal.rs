@@ -6,12 +6,17 @@ pub(in crate::interpreter) fn seed_arguments(
     parameters: &[crate::ast::GenericParameter],
     bindings: &mut HashMap<String, Type>,
 ) {
-    if let Some(Type::Named {
-        name: owner,
-        arguments,
-    }) = expected
-        && owner == name
-    {
+    let arguments = match expected {
+        Some(Type::Named {
+            name: owner,
+            arguments,
+        }) if owner == name => Some(arguments.iter().collect::<Vec<_>>()),
+        Some(ty) => rils_frontend::standard_library::builtin_type_arguments(ty)
+            .filter(|(owner, _)| owner.path == name)
+            .map(|(_, arguments)| arguments),
+        None => None,
+    };
+    if let Some(arguments) = arguments {
         bindings.extend(
             parameters
                 .iter()
@@ -63,13 +68,11 @@ impl Interpreter {
             &constructor.type_definition.generic_parameters,
             &mut substitutions,
         );
-        let ty = Type::Named {
-            name: constructor.type_definition.name.clone(),
-            arguments: generic_arguments(
-                &constructor.type_definition.generic_parameters,
-                &substitutions,
-            ),
-        };
+        let arguments = generic_arguments(
+            &constructor.type_definition.generic_parameters,
+            &substitutions,
+        );
+        let ty = variant_type(&constructor.type_definition.name, arguments);
         let context =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&environment.borrow());
         context
@@ -77,4 +80,11 @@ impl Interpreter {
             .construct_unit_variant(&ty, &constructor.variant)
             .map_err(|message| RuntimeError::new(message, span))
     }
+}
+
+pub(in crate::interpreter) fn variant_type(name: &str, arguments: Vec<Type>) -> Type {
+    Type::from_builtin_name(name, &arguments).unwrap_or_else(|| Type::Named {
+        name: name.into(),
+        arguments,
+    })
 }

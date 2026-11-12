@@ -10,11 +10,12 @@ mod callback;
 mod context;
 pub(crate) mod context_call;
 pub use context_call::{
-    TraitCallback, call as call_native_context_symbol,
+    NativeServices, TraitCallback, call as call_native_context_symbol,
     call_owned_with_declarations as call_native_context_owned_symbol,
-    call_with_declarations as call_native_context_symbol_with_declarations, compare_script,
-    publish_native, read_native, receiver_reference, same_trait, test_comparison,
-    test_partial_equal, test_partial_order,
+    call_with_declarations as call_native_context_symbol_with_declarations,
+    call_with_services as call_native_context_symbol_with_services, compare_script, publish_native,
+    read_native, receiver_reference, same_trait, test_comparison, test_partial_equal,
+    test_partial_order,
 };
 mod opaque;
 pub use context::NativeOwnedContext;
@@ -80,7 +81,10 @@ pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Va
                             && *callback_method == method
                             && same_trait(trait_name, &trait_type.to_string())
                     });
-            if declared_receiver_callback {
+            if declared_receiver_callback
+                || rils_builtins::native_function(symbol).is_some_and(|item| item.entry.is_some())
+                || rils_builtins::call_entry(symbol).is_some()
+            {
                 Ok(None)
             } else {
                 Err::<Option<Value>, String>("native trait callback context is unavailable".into())

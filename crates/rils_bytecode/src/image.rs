@@ -554,7 +554,7 @@ impl BytecodeModule {
         self.functions.len().saturating_sub(1)
     }
 
-    fn link(&self, host: &BytecodeHost) -> Result<Vec<Rc<BytecodeHostHandler>>, BytecodeError> {
+    fn link(&self, host: &BytecodeHost) -> Result<Vec<host::HostBinding>, BytecodeError> {
         self.imports
             .iter()
             .map(|import| {
@@ -597,7 +597,7 @@ impl BytecodeModule {
                         Span::default(),
                     ));
                 }
-                Ok(binding.function.clone())
+                Ok(binding.clone())
             })
             .collect()
     }
