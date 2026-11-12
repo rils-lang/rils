@@ -3,10 +3,12 @@
 use super::*;
 
 pub(super) fn standard_constructor(path: &str) -> Option<&'static str> {
-    let declaration = rils_builtins::builtin_function(path)?;
-    (declaration.backend == rils_builtins::BuiltinBackend::Metadata
-        && matches!(declaration.path, "Some" | "Ok" | "Err"))
-    .then_some(declaration.path)
+    let (owner, member) = rils_builtins::builtin_variant(path)?;
+    matches!(
+        (owner.path, member.name),
+        ("Option", "Some" | "None") | ("Result", "Ok" | "Err")
+    )
+    .then_some(member.name)
 }
 
 impl Inferencer<'_> {

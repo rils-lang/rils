@@ -4,6 +4,7 @@ mod alias_associated_calls;
 mod arithmetic_contracts;
 mod borrowed_sums;
 mod bound_projections;
+mod builtin_entries;
 mod callable_owner_identity;
 mod collection_defaults;
 mod compact_storage;

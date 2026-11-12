@@ -554,12 +554,10 @@ impl Analyzer {
                     );
             }
         }
-        for name in [
-            "#rils_native_print",
-            "#rils_native_println",
-            "#rils_native_assert",
-            "None",
-        ] {
+        for name in rils_builtins::STANDARD_NATIVE_MACROS
+            .iter()
+            .map(|definition| definition.target)
+        {
             globals.insert(
                 name.into(),
                 Definition {
@@ -569,6 +567,19 @@ impl Analyzer {
                     container: None,
                 },
             );
+        }
+        for name in rils_builtins::builtin_module_members("prelude") {
+            if let Some((owner, _)) = rils_builtins::builtin_variant(name) {
+                globals.insert(
+                    (*name).into(),
+                    Definition {
+                        span: None,
+                        id: None,
+                        kind: SymbolKind::Variant,
+                        container: Some(SymbolContainer::Type(owner.path.into())),
+                    },
+                );
+            }
         }
         if !module_path.is_empty()
             && let Some(exports) = external_exports.get("")

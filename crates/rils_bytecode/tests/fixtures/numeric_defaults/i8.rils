@@ -1,5 +1,5 @@
 let value: i8 = i8::default();
 let qualified = <i8 as Default>::default();
 assert!(value == 0i8 && qualified == 0i8);
-assert!(type_of(value) == "i8" && type_of(qualified) == "i8");
+assert!({ let _checked: i8 = value; true } && { let _checked: i8 = qualified; true });
 value

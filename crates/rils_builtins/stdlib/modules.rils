@@ -30,18 +30,14 @@ pub mod core {
     }
     pub mod option {
         pub use Option;
-        pub use Some;
-        pub use None;
-        pub use is_some;
-        pub use is_none;
+        pub use Option::Some;
+        pub use Option::None;
     }
 
     pub mod result {
         pub use Result;
-        pub use Ok;
-        pub use Err;
-        pub use is_ok;
-        pub use is_err;
+        pub use Result::Ok;
+        pub use Result::Err;
     }
 
     pub mod iter {
@@ -64,7 +60,6 @@ pub mod core {
     pub mod clone {
         pub use Copy;
         pub use Clone;
-        pub use clone;
     }
 
     pub mod default {

@@ -331,7 +331,7 @@ Copy 还要求实现其父 trait `Clone`，通常一起写 `#[derive(Clone, Copy
 检查以整个类型为准：struct 的全部字段、enum 所有变体的全部字段都必须为 Copy，
 嵌套用户类型也必须各自显式实现 Copy。解释器、VM、加载后的字节码及原生布局遵循同一规则。
 命名类型的 `Clone` bound 和 `.clone()` 方法也要求显式实现 `Clone`；
-通用的 `clone(&value)` 函数仍可用于显式复制拥有型值。
+显式复制拥有型值使用 `value.clone()` 或 `Clone::clone(&value)`，类型须实现 `Clone`。
 
 Struct 和 enum 可通过 `#[derive(Clone)]` 生成逐字段调用 `Clone` 的实现；enum 支持 unit、tuple 和 record 变体。
 `#[derive(Copy)]` 生成标记实现，并继续检查所有字段是否为 Copy。两种派生可以组合使用：

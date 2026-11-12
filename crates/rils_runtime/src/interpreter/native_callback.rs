@@ -95,10 +95,15 @@ impl Interpreter {
     ) -> Result<Value, RuntimeError> {
         let declarations =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&self.globals.borrow());
-        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_declarations(
+        let services = crate::runtime_builtins::NativeServices {
+            output: Some(self.output_handler.clone()),
+            formatter: self.host_value_formatter.clone(),
+        };
+        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_services(
             symbol,
             arguments,
             &declarations,
+            services,
             &mut |receiver, trait_name, method, arguments| {
                 self.invoke_context_trait(receiver, trait_name, method, arguments, span)
             },

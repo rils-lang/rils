@@ -121,9 +121,12 @@ impl Checker<'_> {
         if let Expr::Call {
             callee, arguments, ..
         } = expression
-            && matches!(callee.as_ref(), Expr::Variable { name, .. } if matches!(name.as_str(), "#rils_native_print" | "#rils_native_println"))
+            && let Expr::Variable { name, .. } = callee.as_ref()
+            && let Some(index) = rils_builtins::macro_function(name)
+                .and_then(|item| item.entry)
+                .and_then(|entry| entry.format)
         {
-            self.check_call(arguments);
+            self.check_call(arguments.get(index..).unwrap_or_default());
         }
         match expression {
             Expr::Member { object, .. }

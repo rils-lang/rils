@@ -1,20 +1,22 @@
 use rils_builtins::builtin_function;
 
 #[test]
-fn qualified_function_lookup_follows_declared_module_exports() {
+fn enum_variant_imports_preserve_the_declaring_enum() {
     for (qualified, canonical) in [
         ("core::option::Some", "Some"),
         ("core::result::Ok", "Ok"),
         ("core::result::Err", "Err"),
-        ("core::result::is_ok", "is_ok"),
+        ("core::option::None", "None"),
     ] {
         assert!(
             std::ptr::eq(
-                builtin_function(qualified).unwrap(),
-                builtin_function(canonical).unwrap(),
+                rils_builtins::builtin_variant(qualified).unwrap().1,
+                rils_builtins::builtin_variant(canonical).unwrap().1,
             ),
             "{qualified}"
         );
+        assert!(builtin_function(qualified).is_none());
+        assert!(builtin_function(canonical).is_none());
     }
     for path in [
         "std::fs::Ok",

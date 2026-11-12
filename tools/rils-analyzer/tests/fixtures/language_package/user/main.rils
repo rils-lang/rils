@@ -1,1 +1,2 @@
-type_of(42);
+let value: Option<i32> = Some(42);
+assert!(value.is_some());

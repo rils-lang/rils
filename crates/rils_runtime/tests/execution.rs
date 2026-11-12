@@ -127,7 +127,7 @@ fn evaluates_owned_values_and_explicit_clones() {
     let value = eval_value(
         r#"
         let original = "rils";
-        let copied = clone(&original);
+        let copied = original.clone();
         original == copied
         "#,
     )

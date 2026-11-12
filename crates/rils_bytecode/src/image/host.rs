@@ -3,10 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::{
-    types::{FunctionSignature, Type},
-    value::Value,
-};
+use crate::{types::FunctionSignature, value::Value};
 
 use super::{call_core_import, core_imports, resolve_core_import};
 
@@ -19,6 +16,7 @@ pub(super) struct HostBinding {
     pub signature: FunctionSignature,
     pub capability: String,
     pub function: Rc<BytecodeHostHandler>,
+    pub context: Option<(&'static str, crate::runtime_builtins::NativeServices)>,
 }
 
 #[derive(Clone)]
@@ -54,6 +52,14 @@ impl BytecodeHost {
                 call_core_import(operation, arguments)
             })
             .expect("standard core imports are unique");
+            if let Some(declaration) = rils_builtins::builtin_function(name)
+                && declaration.entry.is_some()
+            {
+                host.functions.get_mut(name).expect("registered core entry")[0].context = Some((
+                    declaration.native_symbol.unwrap_or(declaration.path),
+                    Default::default(),
+                ));
+            }
         }
         host
     }
@@ -197,46 +203,26 @@ impl BytecodeHost {
         &mut self,
         handler: Rc<crate::OutputHandler>,
     ) -> Result<(), String> {
-        self.enable_standard_capability("std::io")?;
-        self.functions.remove("std::io::print");
-        self.functions.remove("std::io::println");
-        let print_handler = handler.clone();
-        self.register_function(
-            "std::io::print",
-            FunctionSignature::variadic(Type::Unit),
-            "std::io",
-            move |arguments| {
-                let Some(format) = arguments
-                    .first()
-                    .and_then(|value| value.get_cloned::<String>().ok())
-                else {
-                    return Err("print! requires a format string".into());
-                };
-                let output = crate::formatting::format_arguments(&format, &arguments[1..])?;
-                print_handler(&output, false)?;
-                Ok(Value::from(rils_execution::value::native_unit()))
-            },
-        )?;
-        self.register_function(
-            "std::io::println",
-            FunctionSignature::variadic(Type::Unit),
-            "std::io",
-            move |arguments| {
-                if arguments.is_empty() {
-                    handler("", true)?;
-                    return Ok(Value::from(rils_execution::value::native_unit()));
+        for declaration in rils_builtins::BUILTINS
+            .iter()
+            .filter(|item| item.entry.is_some_and(|entry| entry.output))
+        {
+            let rils_builtins::BuiltinBackend::Host(capability) = declaration.backend else {
+                continue;
+            };
+            self.enable_standard_capability(capability)?;
+            if let Some(bindings) = self.functions.get_mut(declaration.path) {
+                for binding in bindings {
+                    binding.context = Some((
+                        declaration.native_symbol.unwrap_or(declaration.path),
+                        crate::runtime_builtins::NativeServices {
+                            output: Some(handler.clone()),
+                            formatter: None,
+                        },
+                    ));
                 }
-                let Some(format) = arguments
-                    .first()
-                    .and_then(|value| value.get_cloned::<String>().ok())
-                else {
-                    return Err("println! requires a format string".into());
-                };
-                let output = crate::formatting::format_arguments(&format, &arguments[1..])?;
-                handler(&output, true)?;
-                Ok(Value::from(rils_execution::value::native_unit()))
-            },
-        )?;
+            }
+        }
         Ok(())
     }
 
@@ -288,6 +274,7 @@ impl BytecodeHost {
             signature,
             capability: capability.into(),
             function: Rc::new(move |arguments| function(&arguments)),
+            context: None,
         });
         Ok(())
     }
@@ -302,7 +289,16 @@ impl BytecodeHost {
                 .signature
                 .clone()
                 .ok_or_else(|| format!("standard function `{name}` has no signature"))?;
+            let context = rils_builtins::builtin_function(&name)
+                .filter(|declaration| declaration.entry.is_some())
+                .map(|declaration| {
+                    (
+                        declaration.native_symbol.unwrap_or(declaration.path),
+                        Default::default(),
+                    )
+                });
             self.functions.entry(name).or_default().push(HostBinding {
+                context,
                 signature,
                 capability: capability.into(),
                 function: function.function.clone(),

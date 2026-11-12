@@ -1,0 +1,17 @@
+/// Formats borrowed arguments and writes without a trailing newline.
+#[entry]
+#[native_macro(print)]
+#[arity(1, unbounded)]
+#[format_args(0)]
+#[output]
+#[variadic]
+pub fn print() {}
+
+/// Formats borrowed arguments and writes a trailing newline.
+#[entry]
+#[native_macro(println)]
+#[arity(0, unbounded)]
+#[format_args(0)]
+#[output]
+#[variadic]
+pub fn println() {}

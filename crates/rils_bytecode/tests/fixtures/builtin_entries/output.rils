@@ -1,0 +1,15 @@
+struct Label { value: i32 }
+impl Display for Label {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), FormatError> {
+        f.write_str("label")
+    }
+}
+let label = Label { value: 42i32 };
+print!("{}:{:04x}", label, 42i32);
+println!();
+println!("{}", label);
+use std::io::println as line;
+line("path:{}", Label { value: 7i32 });
+std::io::print("path:{}", 9i32);
+assert!(label.value == 42i32);
+true

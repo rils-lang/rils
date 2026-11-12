@@ -1,4 +1,2 @@
-mod exports {
-    pub fn type_of(value: i32) -> string { "i32" }
-}
-use exports::*;
+mod declarations { pub struct Vec { value: i32 } }
+pub use declarations::*;

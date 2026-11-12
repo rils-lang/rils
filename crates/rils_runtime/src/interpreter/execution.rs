@@ -1,3 +1,4 @@
+mod imports;
 use super::*;
 
 mod implementations;
@@ -138,39 +139,16 @@ impl Interpreter {
                 for import in imports {
                     if import.kind == crate::ast::UseImportKind::Glob {
                         let value = resolve_visible_path(&import.path, &environment, import.span)?;
-                        let crate::value::Binding::Declaration(crate::value::Declaration::Module(
-                            module,
-                        )) = value
-                        else {
-                            return Err(RuntimeError::new(
-                                "glob import target must be a module",
-                                import.span,
-                            ));
-                        };
-                        let mut names = module.public.borrow().iter().cloned().collect::<Vec<_>>();
-                        names.sort();
-                        if let Some(name) = names
+                        let values = imports::exports(value, &environment, import.span)?;
+                        if let Some((name, _)) = values
                             .iter()
-                            .find(|name| environment.borrow().contains_local(name))
+                            .find(|(name, _)| environment.borrow().contains_local(name))
                         {
                             return Err(RuntimeError::new(
                                 format!("name `{name}` is already defined"),
                                 import.span,
                             ));
                         }
-                        let values = names
-                            .into_iter()
-                            .map(|name| {
-                                let value =
-                                    module.members.borrow().binding(&name).ok_or_else(|| {
-                                        RuntimeError::new(
-                                            format!("module export `{name}` is unavailable"),
-                                            import.span,
-                                        )
-                                    })?;
-                                Ok((name, value))
-                            })
-                            .collect::<Result<Vec<_>, RuntimeError>>()?;
                         for (name, value) in values {
                             environment.borrow_mut().define(name, value, false, None);
                         }
@@ -658,16 +636,11 @@ pub(super) fn public_names(
                     names.push(name.to_owned());
                 } else {
                     let value = resolve_visible_path(&import.path, environment, import.span)?;
-                    let crate::value::Binding::Declaration(crate::value::Declaration::Module(
-                        module,
-                    )) = value
-                    else {
-                        return Err(RuntimeError::new(
-                            "glob import target must be a module",
-                            import.span,
-                        ));
-                    };
-                    names.extend(module.public.borrow().iter().cloned());
+                    names.extend(
+                        imports::exports(value, environment, import.span)?
+                            .into_iter()
+                            .map(|(name, _)| name),
+                    );
                 }
             }
             names
@@ -689,7 +662,23 @@ pub(super) fn resolve_visible_path(
         .borrow()
         .binding(first)
         .ok_or_else(|| RuntimeError::new(format!("undefined name `{first}`"), span))?;
+    let mut owner_environment = environment.clone();
     for segment in rest {
+        if let crate::value::Binding::Declaration(crate::value::Declaration::EnumType(definition)) =
+            &value
+            && definition
+                .variants
+                .iter()
+                .any(|variant| enum_variant_name(variant) == segment)
+        {
+            value = Value::from_callable(Rc::new(VariantConstructor {
+                type_definition: definition.clone(),
+                variant: segment.clone(),
+                environment: owner_environment.clone(),
+            }))
+            .into();
+            continue;
+        }
         let crate::value::Binding::Declaration(crate::value::Declaration::Module(module)) = value
         else {
             return Err(RuntimeError::new(
@@ -709,6 +698,7 @@ pub(super) fn resolve_visible_path(
                 span,
             )
         })?;
+        owner_environment = module.members.clone();
     }
     Ok(value)
 }

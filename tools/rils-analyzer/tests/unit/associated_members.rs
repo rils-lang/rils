@@ -1,6 +1,55 @@
 use super::{HashMap, HostContract, completion_named, json, position, test_server};
 
 #[test]
+fn standard_entries_complete_as_variants_macros_and_module_functions() {
+    let text = include_str!("../fixtures/builtin_entries.rils");
+    let uri = "file:///builtin-entries.rils".to_owned();
+    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    for (path, name, kind) in [
+        ("core::option::Some", "Some", 20),
+        ("core::option::None", "None", 20),
+        ("core::result::Ok", "Ok", 20),
+        ("std::io::println", "println", 3),
+    ] {
+        let cursor = text.find(path).unwrap() + path.len() - name.len();
+        let pos = position(text, cursor);
+        let items = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
+        let item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| completion_named(item, name))
+            .unwrap_or_else(|| panic!("{path}: {items}"));
+        assert_eq!(item["kind"], kind, "{item}");
+    }
+    let items = server
+        .completion(&json!({"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}))
+        .unwrap();
+    for name in ["Some", "None", "Ok", "Err", "assert!"] {
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, name)),
+            "{name}: {items}"
+        );
+    }
+    for name in [
+        "type_of", "clone", "is_some", "is_none", "is_ok", "is_err", "println",
+    ] {
+        assert!(
+            !items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, name)),
+            "{name}: {items}"
+        );
+    }
+}
+
+#[test]
 fn aliases_share_constant_completion_hover_and_function_signatures() {
     let text = include_str!("../fixtures/associated_members.rils");
     let uri = "file:///associated-members.rils".to_owned();

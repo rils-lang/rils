@@ -42,7 +42,7 @@ fn round_trip_executes_the_same_module() {
                 for value in CounterRange { current: 1, end: 4 } {
                     total = total + value;
                 }
-                let _kind = type_of(total);
+                core::assert(total >= 0);
                 let pair = Pair { left: total, right: 4 };
                 match Choice::Named { value: pair.left } {
                     Choice::Named { value } => value + pair.right,

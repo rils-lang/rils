@@ -441,7 +441,7 @@ fn expand_with_layouts(
             }
         }
     }
-    if exported.is_empty() {
+    if exported.is_empty() && !has_attr(&module.attrs, "rils_context_entry") {
         return Err(Error::new_spanned(
             &module,
             "expected a marked Rils declaration",

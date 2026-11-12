@@ -1,0 +1,5 @@
+let present = core::option::Some(1i32);
+let absent: Option<i32> = core::option::None;
+let success: Result<i32, bool> = core::result::Ok(2i32);
+std::io::println("done");
+assert!(present.is_some() && absent.is_none() && success.is_ok());

@@ -63,7 +63,7 @@ let moved = text;
 // text is no longer usable
 
 let source = "world";
-let copied = clone(&source);
+let copied = source.clone();
 ```
 
 `clone` receives a reference. Passing or returning a non-Copy value and assigning it to another binding also move it.

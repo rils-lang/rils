@@ -17,14 +17,14 @@ fn constructor_signature_help_uses_shared_declarations_for_paths_and_aliases() {
                 .unwrap();
         assert_eq!(actual_name, name);
         assert_eq!(
-            signature,
-            rils_frontend::standard_library::standard_function_signature(name).unwrap()
+            signature.as_type(),
+            rils_frontend::standard_library::standard_variant_type(name).unwrap()
         );
     }
 }
 
 #[test]
-fn structural_clone_signature_comes_from_the_prelude_declaration() {
+fn clone_signature_comes_from_the_trait_declaration() {
     let text = include_str!("../fixtures/structural_clone_signature.rils");
     let program = rils_frontend::parse(rils_frontend::lex(text).unwrap()).unwrap();
     let analysis = rils_frontend::analysis::analyze_program(&program);
@@ -34,8 +34,8 @@ fn structural_clone_signature_comes_from_the_prelude_declaration() {
             .unwrap();
     assert_eq!(name, "clone");
     assert_eq!(
-        signature,
-        rils_frontend::standard_library::standard_function_signature("clone").unwrap()
+        signature.as_type(),
+        rils_frontend::Type::function(vec![], rils_frontend::Type::String)
     );
 }
 

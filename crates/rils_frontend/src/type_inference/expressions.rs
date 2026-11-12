@@ -142,9 +142,12 @@ impl Inferencer<'_> {
     }
 
     fn expression_inner(&mut self, expression: &Expr, id: ExprId, returns: &mut Vec<Type>) -> Type {
+        if self.sum_constructor(expression) == Some("None") {
+            self.result.sum_constructors.insert(id, "None");
+            return Type::Option(Box::new(Type::Unknown));
+        }
         match expression {
             Expr::Literal { value, .. } => literal_type(value, id),
-            Expr::Variable { name, .. } if name == "None" => Type::Option(Box::new(Type::Unknown)),
             Expr::Variable { name, .. } => self
                 .lookup(name)
                 .map_or(Type::Unknown, |binding| binding.ty.clone()),
@@ -215,6 +218,7 @@ impl Inferencer<'_> {
                     .map(|signature| signature.as_type())
                     .or_else(|| self.declared_associated_function_type(segments, owner_arguments))
                     .or_else(|| self.builtin_associated_function_type(segments, owner_arguments))
+                    .or_else(|| crate::standard_library::standard_variant_type(&path))
                     .or_else(|| {
                         crate::standard_library::standard_function_signature(&segments.join("::"))
                             .map(|signature| signature.as_type())
@@ -535,7 +539,7 @@ impl Inferencer<'_> {
                 if let Some(ty) = self.tuple_variant_type(callee, arguments, &argument_types) {
                     return ty;
                 }
-                if let Some(name) = self.sum_constructor(callee) {
+                if let Some(name) = self.sum_constructor(callee).filter(|name| *name != "None") {
                     self.result.sum_constructors.insert(id, name);
                     let payload =
                         Box::new(argument_types.first().cloned().unwrap_or(Type::Unknown));

@@ -26,21 +26,23 @@ fn every_collected_native_declaration_is_published_once() {
 }
 
 #[test]
-fn structural_clone_has_one_language_declaration_and_a_distinct_native_symbol() {
-    let function = rils_builtins::builtin_function("clone").unwrap();
-    let symbol = function.native_symbol.unwrap();
-    assert_eq!(
-        rils_builtins::native_function(symbol).unwrap().path,
-        "clone"
-    );
-    assert!(rils_builtins::builtin(symbol).is_none());
-    assert_ne!(
-        rils_builtins::builtin_member("Clone", "clone")
-            .unwrap()
-            .native_symbol,
-        Some(symbol)
-    );
-    assert_eq!(function.type_parameters, &["T"]);
+fn ordinary_functions_have_module_paths_and_are_not_prelude_exports() {
+    for name in rils_builtins::builtin_module_members("prelude") {
+        assert!(
+            rils_builtins::builtin_function(rils_builtins::resolve_builtin_import(name)).is_none(),
+            "{name}"
+        );
+    }
+    for function in rils_builtins::BUILTINS
+        .iter()
+        .filter(|item| item.kind == BuiltinKind::Function)
+    {
+        assert!(function.path.contains("::"), "{}", function.path);
+        assert!(!rils_builtins::builtin_module_members("prelude").contains(&function.path));
+    }
+    for name in ["type_of", "clone", "is_some", "is_none", "is_ok", "is_err"] {
+        assert!(rils_builtins::builtin_function(name).is_none());
+    }
 }
 
 #[test]

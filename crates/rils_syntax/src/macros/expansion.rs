@@ -72,8 +72,26 @@ pub(super) fn expand_sequence(
             unreachable!()
         };
         let input_stream = TokenStream::from_trees(children);
-        if matches!(name.as_str(), "print" | "println") {
-            validate_format_invocation(&name, &input_stream, call_span)?;
+        if let Some(native) = definition.native {
+            let arity = top_level_arguments(&input_stream).len();
+            if !(native.min_arity..=native.max_arity).contains(&arity) {
+                let expected = if native.max_arity == usize::MAX {
+                    format!("at least {}", native.min_arity)
+                } else if native.min_arity == native.max_arity {
+                    native.min_arity.to_string()
+                } else {
+                    format!("{}..={}", native.min_arity, native.max_arity)
+                };
+                return Err(error(
+                    format!("macro `{name}` expects {expected} argument(s), found {arity}"),
+                    call_span,
+                ));
+            }
+            if let Some(index) = native.format
+                && arity > 0
+            {
+                validate_format_invocation(&name, &input_stream, call_span, index)?;
+            }
         }
         let Some((arm, bindings)) = definition
             .arms
@@ -149,15 +167,13 @@ fn validate_format_invocation(
     name: &str,
     input_stream: &TokenStream,
     call_span: Span,
+    index: usize,
 ) -> Result<(), ParseError> {
-    let arguments = top_level_arguments(input_stream);
-    if arguments.is_empty() {
-        return if name == "println" {
-            Ok(())
-        } else {
-            Err(error("macro `print` requires a format string", call_span))
-        };
-    }
+    let all_arguments = top_level_arguments(input_stream);
+    let arguments = all_arguments
+        .get(index..)
+        .filter(|args| !args.is_empty())
+        .ok_or_else(|| error("missing format string", call_span))?;
     let [
         TokenTree::Token(Token {
             kind: TokenKind::String(format),

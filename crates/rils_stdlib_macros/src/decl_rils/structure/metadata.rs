@@ -185,6 +185,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             opaque_native: #opaque_native,
             layout: Some(#layout),
             native_instances: #native_instances,
+            entry: None,
             syntax_constructors: #syntax_constructors,
             source: Some(#source),
             supertraits: &[],

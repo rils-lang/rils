@@ -94,7 +94,6 @@ fn builtin_generic_results_and_variadic_calls_follow_their_declarations() {
                     length: 2,
                 },
             ),
-            ("type_name", Type::String),
             ("present", Type::Bool),
             ("absent", Type::Bool),
             ("ok", Type::Bool),

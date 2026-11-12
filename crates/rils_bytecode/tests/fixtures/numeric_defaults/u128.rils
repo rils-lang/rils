@@ -1,5 +1,5 @@
 let value: u128 = u128::default();
 let qualified = <u128 as Default>::default();
 assert!(value == 0u128 && qualified == 0u128);
-assert!(type_of(value) == "u128" && type_of(qualified) == "u128");
+assert!({ let _checked: u128 = value; true } && { let _checked: u128 = qualified; true });
 value

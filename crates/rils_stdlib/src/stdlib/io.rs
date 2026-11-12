@@ -2,9 +2,24 @@
 
 use rils_stdlib_macros::decl_rils;
 
+/// Default embedding output channel, replaceable by the host application.
+pub fn default_output(text: &str, newline: bool) -> std::result::Result<(), std::string::String> {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .map_err(|error| error.to_string())?;
+    if newline {
+        stdout.write_all(b"\n").map_err(|error| error.to_string())?;
+    }
+    stdout.flush().map_err(|error| error.to_string())
+}
+
 #[decl_rils(std::io)]
+#[rils_context_entry(std::io::print, rils_stdlib::stdlib::entries::print)]
+#[rils_context_entry(std::io::println, rils_stdlib::stdlib::entries::println)]
 mod native {
-    use super::super::{prelude::Result, string::String};
+    use super::super::prelude::Result;
     use std::io::Write;
 
     /// Portable categories for standard IO and filesystem failures.
@@ -69,31 +84,6 @@ mod native {
         }
     }
 
-    /// Prints values without a trailing newline.
-    #[rils_fn]
-    #[rils_variadic]
-    pub fn print(values: &[String]) {
-        let text = values
-            .iter()
-            .cloned()
-            .map(std::string::String::from)
-            .collect::<std::string::String>();
-        let _ = std::io::stdout().lock().write_all(text.as_bytes());
-    }
-
-    /// Prints values followed by a newline.
-    #[rils_fn]
-    #[rils_variadic]
-    pub fn println(values: &[String]) {
-        let mut text = values
-            .iter()
-            .cloned()
-            .map(std::string::String::from)
-            .collect::<std::string::String>();
-        text.push('\n');
-        let _ = std::io::stdout().lock().write_all(text.as_bytes());
-    }
-
     /// Writes a value to standard output.
     #[rils_fn]
     pub fn write<T: std::fmt::Display>(value: T) -> Result<(), rils_stdlib::stdlib::io::Error> {
@@ -121,7 +111,8 @@ mod native {
     }
 }
 
-pub use native::{Error, ErrorKind, flush, print, println, read_line, write, write_line};
+pub use super::entries::{print, println};
+pub use native::{Error, ErrorKind, flush, read_line, write, write_line};
 
 impl crate::native::bridge::NativeOutput for std::io::ErrorKind {
     fn output_type() -> crate::Type {

@@ -13,6 +13,7 @@ mod aggregate;
 mod assignment;
 mod construction;
 mod declarations;
+mod declared_variant;
 pub(crate) use declarations::storage_type;
 mod sum;
 pub use assignment::{NativeDeclaration, constrain_assignment, native_declaration};

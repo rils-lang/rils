@@ -25,7 +25,7 @@ mod trait_defaults;
 pub use trait_defaults::append_bytecode_iterator_defaults;
 mod type_inference;
 
-pub use rils_syntax::{ast, default, format, lexer, macros, source, token, types};
+pub use rils_syntax::{ast, default, format, lexer, source, token, types};
 
 pub use database::{
     CompilationSession, ModuleData, ModuleGraph, ProjectId, ProjectModuleId, ProjectSemanticIndex,
@@ -57,3 +57,8 @@ pub use rils_syntax::{LexError, ParseCapabilities, ParseError, lex, lex_with_sou
 pub use semantic::{
     DefMap, DefinitionData, ResolvedCall, SymbolContainer, SymbolKind, TypeckResults,
 };
+
+pub mod macros {
+    pub use rils_builtins::STANDARD_NATIVE_MACROS;
+    pub use rils_syntax::macros::*;
+}

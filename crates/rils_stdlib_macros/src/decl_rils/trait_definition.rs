@@ -400,6 +400,7 @@ impl Input {
                 opaque_native: false,
                     layout: None,
             native_instances: &[],
+            entry: None,
             syntax_constructors: &[],
                 source: Some(#source),
                 supertraits: &[#(#supertraits),*],

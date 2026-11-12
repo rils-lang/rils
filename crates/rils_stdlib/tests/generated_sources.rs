@@ -30,7 +30,7 @@ fn exported_definitions_have_parseable_language_sources() {
         rils_stdlib::fnmut_definition!(decl_rils_trait_source),
         rils_stdlib::fnonce_definition!(decl_rils_trait_source),
         rils_stdlib::std_fs_read_to_string_definition!(decl_rils_function_source),
-        rils_stdlib::std_io_print_definition!(decl_rils_function_source),
+        rils_stdlib::std_io_read_line_definition!(decl_rils_function_source),
         rils_stdlib::std_io_write_definition!(decl_rils_function_source),
     ] {
         let tokens = rils_syntax::lex(source).expect("generated source lexes");
@@ -64,8 +64,8 @@ fn grouped_collections_keep_module_source_paths() {
             rils_stdlib::std_fs_read_to_string_definition!(decl_rils_function_source),
         ),
         (
-            "std/io/print.rils",
-            rils_stdlib::std_io_print_definition!(decl_rils_function_source),
+            "std/io/read_line.rils",
+            rils_stdlib::std_io_read_line_definition!(decl_rils_function_source),
         ),
     ] {
         let generated = sources

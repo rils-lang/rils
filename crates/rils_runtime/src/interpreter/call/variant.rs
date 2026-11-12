@@ -42,6 +42,10 @@ impl Interpreter {
             &mut substitutions,
         );
         for (field_type, value) in fields.iter().zip(&arguments) {
+            let expected = field_type.substitute(&substitutions);
+            if expected.is_concrete_type() && expected.accepts(value) {
+                continue;
+            }
             infer_type_from_value(field_type, value, &mut substitutions)
                 .map_err(|message| RuntimeError::new(message, span))?;
         }
@@ -73,13 +77,13 @@ impl Interpreter {
                     .map_err(|message| RuntimeError::new(message, span))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let ty = Type::Named {
-            name: constructor.type_definition.name.clone(),
-            arguments: generic_arguments(
+        let ty = super::super::construction::nominal::variant_type(
+            &constructor.type_definition.name,
+            generic_arguments(
                 &constructor.type_definition.generic_parameters,
                 &substitutions,
             ),
-        };
+        );
         storage
             .construct_tuple_variant(&ty, &constructor.variant, values)
             .map_err(|message| RuntimeError::new(message, span))

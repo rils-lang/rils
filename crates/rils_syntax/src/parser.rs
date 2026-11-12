@@ -49,11 +49,7 @@ impl ParseCapabilities {
 }
 
 pub fn parse(tokens: Vec<Token>) -> Result<Program, ParseError> {
-    parse_with_capabilities(
-        tokens,
-        crate::macros::STANDARD_NATIVE_MACROS,
-        ParseCapabilities::USER,
-    )
+    parse_with_capabilities(tokens, &[], ParseCapabilities::USER)
 }
 
 pub fn parse_with_native_macros(
@@ -75,11 +71,7 @@ pub fn parse_with_native_macros_and_derives(
 /// Parses trusted standard-library declarations, whose callback signatures may
 /// contain lexical reference parameters without constructing an owned reference value.
 pub fn parse_builtin_declarations(tokens: Vec<Token>) -> Result<Program, ParseError> {
-    parse_with_capabilities(
-        tokens,
-        crate::macros::STANDARD_NATIVE_MACROS,
-        ParseCapabilities::STANDARD_LIBRARY,
-    )
+    parse_with_capabilities(tokens, &[], ParseCapabilities::STANDARD_LIBRARY)
 }
 
 pub fn parse_with_capabilities(
@@ -389,7 +381,14 @@ impl<'a> Parser<'a> {
             if self.take(&TokenKind::LeftParen).is_some() {
                 if !self.check(&TokenKind::RightParen) {
                     loop {
-                        let (first, _) = self.expect_identifier("expected attribute argument")?;
+                        let first = if self.capabilities.allow_builtin_attributes
+                            && let TokenKind::Integer(value) = self.peek().kind
+                        {
+                            self.advance();
+                            value.to_string()
+                        } else {
+                            self.expect_identifier("expected attribute argument")?.0
+                        };
                         let mut argument = vec![first];
                         while self.take(&TokenKind::ColonColon).is_some() {
                             argument

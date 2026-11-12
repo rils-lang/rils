@@ -12,6 +12,36 @@ impl Drop for DropProbe {
 }
 
 #[test]
+fn compact_optional_layout_supports_checked_variant_construction() {
+    let dropped = Rc::new(Cell::new(0));
+    let item = DynamicLayout::of::<DropProbe>(Type::named("Probe"));
+    let layout = DynamicLayout::option(item.clone()).unwrap();
+    assert!(layout.variant_payload_layout(2).is_none());
+    let empty = DynamicValue::from_rust(layout.variant_payload_layout(0).unwrap(), ()).unwrap();
+    assert!(
+        !DynamicValue::variant(layout.clone(), 0, empty)
+            .unwrap()
+            .is_some()
+            .unwrap()
+    );
+    for index in [0, 1, 2] {
+        let payload = DynamicValue::from_rust(item.clone(), DropProbe(dropped.clone())).unwrap();
+        let value = DynamicValue::variant(layout.clone(), index, payload);
+        if index == 1 {
+            let value = value.unwrap();
+            assert!(value.is_some().unwrap());
+            assert_eq!(dropped.get(), 1);
+            drop(value);
+        } else {
+            assert!(value.is_err());
+        }
+    }
+    assert_eq!(dropped.get(), 3);
+    let wrong = DynamicValue::from_rust(DynamicLayout::copy_of::<bool>(Type::Bool), true).unwrap();
+    assert!(DynamicValue::variant(layout, 1, wrong).is_err());
+}
+
+#[test]
 fn nested_variant_moves_its_payload_once() {
     let dropped = Rc::new(Cell::new(0));
     let unit = DynamicLayout::copy_of::<()>(Type::Unit);

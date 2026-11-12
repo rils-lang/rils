@@ -104,6 +104,7 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
     let mut declarations = Vec::new();
     let mut declaration_items = Vec::new();
     let mut module_members = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut module_imports = BTreeMap::<String, BTreeMap<String, String>>::new();
     let mut tracked_sources = Vec::new();
     let mut source_entries = Vec::new();
 
@@ -120,7 +121,12 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
         let relative_literal = LitStr::new(&file.relative, input.directory.span());
         let source_module = source_module(path);
         if stem == "modules" {
-            collect_module_tree(&file.program.statements, "", &mut module_members);
+            collect_module_tree(
+                &file.program.statements,
+                "",
+                &mut module_members,
+                &mut module_imports,
+            );
             source_entries.push(source_entry(
                 &file.relative,
                 "",
@@ -174,15 +180,28 @@ fn expand_input(input: Input) -> syn::Result<proc_macro2::TokenStream> {
                 &prefix
             };
             collect_catalog_exports(&file.program.statements, export_module, &mut module_members);
+            if stem != "modules" {
+                collect_module_tree(
+                    &file.program.statements,
+                    export_module,
+                    &mut module_members,
+                    &mut module_imports,
+                );
+            }
         }
     }
 
     let module_entries = module_members.iter().map(|(path, members)| {
+        let imports = module_imports
+            .get(path)
+            .into_iter()
+            .flat_map(|imports| imports.iter())
+            .map(|(name, target)| quote!((#name, #target)));
         let path = LitStr::new(path, input.directory.span());
         let members = members
             .iter()
             .map(|member| LitStr::new(member, input.directory.span()));
-        quote!(BuiltinModule { path: #path, members: &[#(#members),*] })
+        quote!(BuiltinModule { path: #path, members: &[#(#members),*], imports: &[#(#imports),*] })
     });
     let visibility = input.visibility;
     let builtins_visibility = input.builtins_visibility;
@@ -247,9 +266,12 @@ fn discover_rils_files(directory: &Path, files: &mut Vec<PathBuf>) -> std::io::R
 }
 
 fn is_catalog(statements: &[Stmt]) -> bool {
-    statements
-        .iter()
-        .all(|statement| matches!(statement, Stmt::Module { .. } | Stmt::Function { .. }))
+    statements.iter().all(|statement| {
+        matches!(
+            statement,
+            Stmt::Module { .. } | Stmt::Function { .. } | Stmt::Use { .. }
+        )
+    })
 }
 
 fn catalog_prefix(path: &Path) -> String {
@@ -266,6 +288,7 @@ fn catalog_prefix(path: &Path) -> String {
     let relative = &components[stdlib + 1..];
     match relative {
         [file] if file == "prelude.rils" || file == "modules.rils" => String::new(),
+        [file] => file.trim_end_matches(".rils").to_owned(),
         [module, file] => format!("{module}::{}", file.trim_end_matches(".rils")),
         _ => String::new(),
     }
@@ -282,6 +305,7 @@ fn collect_module_tree(
     statements: &[Stmt],
     parent: &str,
     modules: &mut BTreeMap<String, BTreeSet<String>>,
+    reexports: &mut BTreeMap<String, BTreeMap<String, String>>,
 ) {
     for statement in statements {
         match statement {
@@ -298,7 +322,7 @@ fn collect_module_tree(
                     format!("{parent}::{name}")
                 };
                 if let Some(statements) = statements {
-                    collect_module_tree(statements, &path, modules);
+                    collect_module_tree(statements, &path, modules, reexports);
                 }
             }
             Stmt::Use { imports, .. } => {
@@ -308,6 +332,10 @@ fn collect_module_tree(
                             .entry(parent.to_owned())
                             .or_default()
                             .insert(name.to_owned());
+                        reexports
+                            .entry(parent.to_owned())
+                            .or_default()
+                            .insert(name.to_owned(), import.path.join("::"));
                     }
                 }
             }

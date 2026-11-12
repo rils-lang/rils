@@ -36,7 +36,7 @@ rg -n "host|binding|module|capability|pub fn|\.rils" .
 ## Preserve ownership and references
 
 - Assume assignment, argument passing, return, and owning iteration move every non-Copy value.
-- Call `clone(&value)` only when an independent owned copy is required; do not insert cloning merely to silence an ownership error without checking the data flow.
+- Call `value.clone()` only when an independent owned copy is required; do not insert cloning merely to silence an ownership error without checking the data flow.
 - Use `&T` and `&mut T` only as lexical local references or parameters.
 - Never return a reference, capture one in a closure, store one in an owning value, or place one in a global.
 - Allow multiple `&mut` references to the same place when useful; Rils intentionally does not enforce Rust's unique mutable borrowing rule.

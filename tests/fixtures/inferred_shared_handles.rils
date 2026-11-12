@@ -1,3 +1,4 @@
+fn same_type<T>(left: &T, right: &T) -> bool { true }
 struct Item { value: i32 }
 
 fn expired() -> core::rc::Weak<Item> {
@@ -24,16 +25,16 @@ let carried = pair.0.unwrap();
 let mut owners = Vec::new();
 owners.push(carried);
 let restored = owners.pop().unwrap();
-assert!(type_of(&restored) == type_of(&owner));
+assert!(same_type(&restored, &owner));
 assert!(restored.strong_count() == 3usize);
 let mut observers = Vec::new();
 observers.push(pair.1);
 let restored_weak = observers.pop().unwrap();
-assert!(type_of(&restored_weak) == type_of(&observer));
+assert!(same_type(&restored_weak, &observer));
 assert!(restored_weak.weak_count() == 2usize);
 {
     let held = restored_weak.upgrade().unwrap();
-    assert!(type_of(&held) == type_of(&owner));
+    assert!(same_type(&held, &owner));
     assert!(held.strong_count() == 4usize);
 }
 assert!(owner.strong_count() == 3usize);

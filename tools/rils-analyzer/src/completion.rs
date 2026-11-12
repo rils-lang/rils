@@ -287,13 +287,22 @@ impl Server {
 
         for child in rils_builtins::builtin_module_members(&qualifier) {
             if child.starts_with(&member_prefix) && module_names.insert((*child).to_owned()) {
-                let kind = rils_builtins::builtin(child).map_or(9, |declaration| {
-                    if declaration.kind == rils_builtins::BuiltinKind::Module {
-                        9
-                    } else {
-                        7
-                    }
-                });
+                let path = format!("{qualifier}::{child}");
+                let kind = if rils_builtins::builtin_variant(&path).is_some() {
+                    20
+                } else {
+                    rils_builtins::builtin(&path)
+                        .or_else(|| {
+                            rils_builtins::builtin(rils_builtins::resolve_builtin_import(&path))
+                        })
+                        .or_else(|| rils_builtins::builtin(child))
+                        .map_or(9, |declaration| match declaration.kind {
+                            rils_builtins::BuiltinKind::Module => 9,
+                            rils_builtins::BuiltinKind::Function => 3,
+                            rils_builtins::BuiltinKind::Trait => 8,
+                            _ => 7,
+                        })
+                };
                 items.push(json!({
                     "label": child,
                     "kind": kind,
@@ -403,7 +412,8 @@ fn unqualified_completions(
             }));
         }
     }
-    for macro_name in ["assert!", "print!", "println!"] {
+    for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+        let macro_name = format!("{}!", definition.name);
         if macro_name
             .trim_end_matches('!')
             .starts_with(prefix.trim_end_matches('!'))

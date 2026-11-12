@@ -1,6 +1,7 @@
 #![allow(linker_messages)]
 
 mod catalog_files;
+mod entry;
 mod source_helpers;
 mod stdlib;
 

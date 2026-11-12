@@ -169,6 +169,9 @@ impl Engine {
         self.native_macros.push(macros::NativeMacroDefinition {
             name: macro_name,
             target: native_name,
+            min_arity,
+            max_arity,
+            format: None,
         });
         Ok(())
     }

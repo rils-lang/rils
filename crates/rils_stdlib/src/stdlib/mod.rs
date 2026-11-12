@@ -3,6 +3,7 @@ pub mod cell;
 pub mod clone;
 pub mod collections;
 pub mod comparison;
+pub mod entries;
 pub mod float;
 pub mod fmt;
 pub mod fs;

@@ -149,6 +149,40 @@ impl VirtualMachine<'_> {
             .map(Some)
     }
 
+    pub(super) fn invoke_import(
+        &mut self,
+        import: usize,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        let binding = self.imports[import].clone();
+        let value = if let Some((symbol, mut services)) = binding.context {
+            services.formatter = self.host_value_formatter.clone();
+            let context = self.native_context.clone();
+            crate::runtime_builtins::call_native_context_symbol_with_services(
+                symbol,
+                &arguments,
+                &context,
+                services,
+                &mut |receiver, trait_name, method, arguments| {
+                    self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+                },
+            )
+            .ok_or_else(|| {
+                BytecodeError::new(format!("native entry `{symbol}` is unavailable"), span)
+            })?
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    BytecodeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            })?
+        } else {
+            (binding.function)(arguments).map_err(|message| BytecodeError::new(message, span))?
+        };
+        Ok(value)
+    }
+
     pub(super) fn call_native_symbol(
         &mut self,
         symbol: &str,
@@ -156,10 +190,15 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<Value, BytecodeError> {
         let declarations = self.native_context.clone();
-        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_declarations(
+        let services = crate::runtime_builtins::NativeServices {
+            output: None,
+            formatter: self.host_value_formatter.clone(),
+        };
+        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_services(
             symbol,
             arguments,
             &declarations,
+            services,
             &mut |receiver, trait_name, method, arguments| {
                 self.invoke_context_trait(receiver, trait_name, method, arguments, span)
             },

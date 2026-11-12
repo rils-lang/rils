@@ -66,6 +66,27 @@ impl Inferencer<'_> {
                                     .map_or(Type::Unknown, |signature| signature.as_type());
                             bindings.push((name, ty));
                         }
+                        let module = import.path.join("::");
+                        for name in rils_builtins::builtin_module_members(&module) {
+                            if let Some(ty) = crate::standard_library::standard_variant_type(
+                                &format!("{module}::{name}"),
+                            ) {
+                                bindings.push(((*name).into(), ty));
+                            }
+                        }
+                        if let Some(owner) =
+                            rils_builtins::builtin(rils_builtins::resolve_builtin_import(&module))
+                        {
+                            for member in owner.members.iter().filter(|member| {
+                                member.kind == rils_builtins::BuiltinMemberKind::Variant
+                            }) {
+                                if let Some(ty) = crate::standard_library::standard_variant_type(
+                                    &format!("{module}::{}", member.name),
+                                ) {
+                                    bindings.push((member.name.into(), ty));
+                                }
+                            }
+                        }
                         for (name, ty) in bindings {
                             self.scopes.last_mut().expect("scope exists").insert(
                                 name.clone(),
@@ -82,23 +103,25 @@ impl Inferencer<'_> {
                     let name = import.binding_name().expect("single use import");
                     let name_span = import.alias_span.unwrap_or(import.name_span);
                     let path_name = import.path.join("::");
-                    let ty = self
-                        .host_functions
-                        .get(&path_name)
-                        .cloned()
-                        .or_else(|| {
-                            crate::standard_library::standard_function_signature(&path_name)
-                        })
-                        .map_or_else(
-                            || {
-                                if name.chars().next().is_some_and(char::is_uppercase) {
-                                    Type::named(&path_name)
-                                } else {
-                                    Type::Unknown
-                                }
-                            },
-                            |signature| signature.as_type(),
-                        );
+                    let ty = crate::standard_library::standard_variant_type(&path_name)
+                        .unwrap_or_else(|| {
+                            self.host_functions
+                                .get(&path_name)
+                                .cloned()
+                                .or_else(|| {
+                                    crate::standard_library::standard_function_signature(&path_name)
+                                })
+                                .map_or_else(
+                                    || {
+                                        if name.chars().next().is_some_and(char::is_uppercase) {
+                                            Type::named(&path_name)
+                                        } else {
+                                            Type::Unknown
+                                        }
+                                    },
+                                    |signature| signature.as_type(),
+                                )
+                        });
                     self.define_binding(
                         name,
                         name_span,

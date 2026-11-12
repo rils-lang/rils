@@ -272,7 +272,7 @@ fn core_string_and_vec_helpers_match_interpreter() {
             assert!(text.starts_with("  alpha"));
             assert!(text.ends_with("alpha  "));
             assert!(text.find("beta").unwrap() == 8usize);
-            assert!(is_none("missing".find("x")));
+            assert!(("missing".find("x")).is_none());
             assert!(trimmed.replace("alpha", "rils") == "rils beta rils");
             assert!(trimmed == "alpha beta alpha");
 
@@ -338,7 +338,7 @@ fn option_and_result_helpers_match_interpreter() {
         r#"
             let mut option = Some(40);
             let taken = option.take();
-            assert!(is_none(option));
+            assert!((option).is_none());
             assert!(taken.expect("expected a value") == 40);
 
             let ok: Result<i32, string> = Ok(2);
@@ -948,11 +948,12 @@ fn compiles_closures_with_shared_mutable_captures() {
 #[test]
 fn links_and_executes_core_imports() {
     let source = r#"
+            core::assert(true);
             let text = "rils";
-            let copied = clone(&text);
-            let option = Some(type_of(copied));
+            let copied = Clone::clone(&text);
+            let option = Some(copied);
             let missing: Option<i32> = None;
-            if is_some(option) && is_none(missing) {
+            if (option).is_some() && (missing).is_none() {
             let missing: Result<i32, string> = Err("missing");
             Some(40).unwrap_or(0) + missing.unwrap_or(2)
             } else {
@@ -967,7 +968,7 @@ fn links_and_executes_core_imports() {
         .iter()
         .map(|import| import.name.as_str())
         .collect::<HashSet<_>>();
-    assert_eq!(names, HashSet::from(["type_of"]));
+    assert_eq!(names, HashSet::from(["core::assert"]));
     assert_eq!(
         module
             .native_imports
@@ -975,7 +976,7 @@ fn links_and_executes_core_imports() {
             .map(|import| import.symbol.as_str())
             .collect::<HashSet<_>>(),
         HashSet::from([
-            rils_builtins::builtin_function("clone")
+            rils_builtins::builtin_member("Clone", "clone")
                 .unwrap()
                 .native_symbol
                 .unwrap(),
@@ -1258,8 +1259,8 @@ fn option_result_native_methods_and_global_helpers_match_interpreter() {
             && success.is_ok() && failure.is_err()
             && extracted_success.ok().unwrap() == 4
             && extracted_failure.err().unwrap() == "error"
-            && is_some(Some(5)) && is_none(missing)
-            && is_ok(global_success) && is_err(global_failure)
+            && (Some(5)).is_some() && (missing).is_none()
+            && (global_success).is_ok() && (global_failure).is_err()
     "#;
     let module = compile(source).unwrap();
     let symbols = module
@@ -1689,7 +1690,7 @@ fn compiles_borrowed_map_and_set_iteration_with_interpreter_parity() {
 
 #[test]
 fn rejects_unlinked_unauthorized_and_incompatible_imports() {
-    let module = compile("type_of(42)").unwrap();
+    let module = compile("core::assert(true)").unwrap();
 
     let host = BytecodeHost::new(BYTECODE_HOST_ABI_VERSION);
     let error = module.execute_value_with_host(&host).unwrap_err();
@@ -1704,7 +1705,7 @@ fn rejects_unlinked_unauthorized_and_incompatible_imports() {
     incompatible.allow_capability("core");
     incompatible
         .register_function(
-            "type_of",
+            "core::assert",
             FunctionSignature::fixed(Vec::new(), Type::String),
             "core",
             |_| Ok(Value::from(rils_execution::value::native_string("invalid"))),
@@ -1926,7 +1927,7 @@ fn standard_fs_imports_require_explicit_capability() {
             let missing = std::fs::read_to_string(
                 "rils-bytecode-file-that-should-never-exist.txt"
             );
-            is_err(missing)
+            (missing).is_err()
         "#;
     let module = compile(source).unwrap();
     assert!(

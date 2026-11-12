@@ -1,5 +1,5 @@
 let value: i32 = i32::default();
 let qualified = <i32 as Default>::default();
 assert!(value == 0i32 && qualified == 0i32);
-assert!(type_of(value) == "i32" && type_of(qualified) == "i32");
+assert!({ let _checked: i32 = value; true } && { let _checked: i32 = qualified; true });
 value

@@ -6,6 +6,38 @@ use rils_builtins::{
 use rils_stdlib_macros::decl_rils_source;
 
 #[test]
+fn context_entries_supply_macro_policies_signatures_and_capabilities() {
+    let mut names = std::collections::HashSet::new();
+    for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+        assert!(names.insert(definition.name));
+        let declaration = rils_builtins::macro_function(definition.target).unwrap();
+        let entry = declaration.entry.unwrap();
+        assert_eq!(entry.macro_definition, Some(*definition));
+        assert_eq!(
+            (entry.min_arity, entry.max_arity),
+            (definition.min_arity, definition.max_arity)
+        );
+        assert_eq!(entry.format, definition.format);
+        assert_eq!(declaration.kind, BuiltinKind::Function);
+        assert!(declaration.signature.is_some());
+        if entry.output {
+            assert!(matches!(declaration.backend, BuiltinBackend::Host(_)));
+            assert!(
+                declaration.native_symbol.is_none(),
+                "output cannot bypass capability linking"
+            );
+        } else {
+            assert_eq!(declaration.backend, BuiltinBackend::Runtime);
+        }
+    }
+    assert_eq!(
+        names,
+        std::collections::HashSet::from(["print", "println", "assert"])
+    );
+    assert!(rils_builtins::builtin_function("type_of").is_none());
+}
+
+#[test]
 fn catalog_lookups_preserve_static_declaration_identity() {
     for declaration in BUILTINS {
         assert!(std::ptr::eq(
@@ -445,30 +477,18 @@ fn direct_option_result_methods_export_native_symbols() {
 }
 
 #[test]
-fn native_function_aliases_resolve_to_exported_methods() {
-    let aliases = BUILTINS
+fn ordinary_functions_do_not_duplicate_methods() {
+    for function in BUILTINS
         .iter()
-        .filter_map(|function| {
+        .filter(|item| item.kind == BuiltinKind::Function)
+    {
+        assert!(
             function
                 .native_symbol
-                .filter(|symbol| native_member(symbol).is_some())
-                .map(|symbol| (function, symbol))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        aliases
-            .iter()
-            .map(|(function, _)| function.path)
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(["is_some", "is_none", "is_ok", "is_err"])
-    );
-    for (function, symbol) in aliases {
-        assert_eq!(function.kind, BuiltinKind::Function);
-        let method = native_member(symbol).expect("native alias targets an exported method");
-        let function_arity = function.signature.unwrap().parameters.len();
-        let method_arity = method.signature.unwrap().parameters.len();
-        assert!(method.receiver.is_some());
-        assert_eq!(function_arity, method_arity + 1, "{}", function.path);
+                .is_none_or(|symbol| native_member(symbol).is_none()),
+            "{}",
+            function.path
+        );
     }
 }
 
@@ -684,12 +704,11 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
             }]
         }]
     );
-    let some = builtin("Some").expect("Some function");
-    assert_eq!(some.type_parameters, &["T"]);
-    assert_eq!(
-        some.signature.expect("Some signature").result,
-        TypePattern::Option(&TypePattern::Generic("T"))
-    );
+    let (option, some) = rils_builtins::builtin_variant("Some").unwrap();
+    assert_eq!(option.path, "Option");
+    assert_eq!(option.type_parameters, &["T"]);
+    assert_eq!(some.kind, BuiltinMemberKind::Variant);
+    assert!(some.signature.is_none());
 
     let formatter = builtin("Formatter").expect("Formatter declaration");
     for name in ["write_str", "write_derived_debug"] {

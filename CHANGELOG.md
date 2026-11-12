@@ -5,6 +5,11 @@
 
 ## Unreleased
 
+- **破坏性变更：** 移除 `type_of` 及独立的 `clone/is_some/is_none/is_ok/is_err`（包括旧模块导出）；复制改用 `value.clone()` / `Clone::clone(&value)` 并实现 `Clone`，状态查询改用相应方法。标准库普通函数只在模块下提供，不自动进入全局或 prelude，仍可显式 `use` 导入。`Some/None/Ok/Err` 改为真实枚举变体导入，保留原有简写并支持限定路径与别名。旧字节码需从源码重编译，未冻结的 v8 版本号不变。
+- 基础宏与函数入口统一使用标准库声明及上下文实现，格式化、断言和输出错误在解释器与 VM 中共享处理；宏参数数量由声明提前检查。**Rust API 迁移：** 标准宏列表改由 `rils_builtins::STANDARD_NATIVE_MACROS` 导出（frontend 继续转发）；解析完整语言源码使用 `rils_frontend::parse`，底层 syntax 解析按需显式传入宏。手工 `NativeMacroDefinition` 增加 `min_arity/max_arity/format`，`BuiltinDeclaration` 增加 `entry`；`NativeCallContext` 实现增加类型名、格式化与输出服务。标准库 Rust `io::print/println` 改为上下文入口。Engine/BytecodeHost 输出回调、C ABI 和 v8 编码不变。
+
+- 通过 `BytecodeHost::register_function` 替换 `std::io::print/println` 时，回调改收原始实参，不再接收 VM 伪造的 `("{}", 已渲染字符串)`；捕获格式化文本请迁移到 `set_output_handler`。断言自定义消息改用统一的 `Display` 服务，支持脚本格式化实现；消息类型需提供 `Display`，也可改传字符串。
+
 - 原生 Rust 调用的拥有型输入统一使用标准库 `NativeInput`，支持非 Clone 负载、嵌套 Option/Result/tuple/Vec 和通过 `#[rils_input]` 声明的公开字段 struct/enum（含经 Vec 递归的类型）。共享叶子保留原始借用，字符串按值参数不再隐式复制。**Rust API 迁移**：`NativeBridge::input` 改收拥有值，共享参数使用 `with_ref`；生成 helper、底层 `HostFunctionHandler` 和 `BytecodeHostHandler` 改收 `Vec<Value>`。Engine/BytecodeHost 借用式注册方法保持签名。原生普通函数及带按值参数的字符串方法使用 `call_native_owned_symbol`；执行层旧 `NativeValue` 和数值输入 trait 已删除。C ABI、语言所有权语义和 v8 编码不变。
 
 - 标准库方法与 IO 共用可缓存的原生输出转换计划，支持嵌套迭代器及经 Vec/Iter 间接递归的 Rust 返回类型，保留惰性转换、完整类型与析构。Rust 自定义 `NativeOutput` 实现从 `into_native(self, layout)` 迁移为 `prepare(&impl OutputContext) -> Result<OutputPlan<Self>, String>`；组合类型通过 `register` 遍历依赖，再通过上下文获取子计划，惰性结果转换时用 `OutputRef::retain` 持有依赖。Rils 语法、C ABI 与 v8 编码不变。

@@ -140,7 +140,7 @@ fn host_log(values: &[rils::Value]) -> Result<rils::Value, String> {
     for value in values {
         eprintln!("{value}");
     }
-    Ok(rils::Value::Unit)
+    Ok(rils::Value::from(rils::value::native_unit()))
 }
 
 let mut engine = rils::Engine::new();
@@ -151,4 +151,4 @@ engine.eval(r#"log!("hello", 42)"#)?;
 参数依次为 Engine、Rils 宏名、最小参数数量、最大参数数量和原生函数。原生函数必须是
 `fn(&[Value]) -> Result<Value, String>`，也可以使用不捕获环境的闭包。Rust 宏本身不能作为
 运行时函数指针传入；需要在这个原生函数中调用对应的 Rust `println!` 等宏。辅助宏生成的
-Rils matcher 是 `$($argument:expr),*`，参数数量在调用原生函数前检查。
+Rils matcher 是 `$($argument:expr),*`，参数数量在宏展开时按注册声明检查。

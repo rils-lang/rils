@@ -7,12 +7,7 @@ pub(super) fn collect_definitions(
 ) -> Result<CollectedMacros, ParseError> {
     let mut definitions = native_macros
         .iter()
-        .map(|definition| {
-            (
-                definition.name.to_owned(),
-                forwarding_template(definition.target),
-            )
-        })
+        .map(|definition| (definition.name.to_owned(), forwarding_template(*definition)))
         .collect::<HashMap<_, _>>();
     let mut symbols = Vec::new();
     let mut output = Vec::new();
@@ -46,7 +41,7 @@ pub(super) fn collect_definitions(
             };
 
             if definitions
-                .insert(name.clone(), MacroTemplate { arms })
+                .insert(name.clone(), MacroTemplate { arms, native: None })
                 .is_some()
             {
                 return Err(error(format!("duplicate macro `{name}`"), name_span));
@@ -79,10 +74,12 @@ pub(super) fn collect_definitions(
     })
 }
 
-pub(super) fn forwarding_template(target: &str) -> MacroTemplate {
+pub(super) fn forwarding_template(definition: NativeMacroDefinition) -> MacroTemplate {
+    let target = definition.target;
     let span = Span::default();
     let capture = "arguments".to_owned();
     MacroTemplate {
+        native: Some(definition),
         arms: vec![MacroArm {
             matcher: vec![MatcherElement::Repeat {
                 elements: vec![MatcherElement::Capture {

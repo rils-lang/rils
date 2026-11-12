@@ -53,6 +53,44 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 ## 声明与注册的唯一来源
 
+### 基础内建入口
+
+`print!`、`println!`、`assert!` 使用声明驱动的上下文入口。
+`rils_builtins/stdlib` 的函数声明通过 `#[entry]` 标记，并可声明
+`#[native_macro(name)]`、`#[arity(min, max)]`（上限可为 `unbounded`）、
+`#[format_args(index)]` 和 `#[output]`。这些信息生成 `BuiltinDeclaration.entry`：
+宏展开检查参数和格式字符串，前端、所有权分析、HIR 与解释器复用格式参数位置，
+只临时借用宏格式字符串之后的参数。普通函数调用仍遵循其参数所有权规则。
+
+Rust 标准库模块用 `#[rils_context_entry(语言函数路径, Rust处理函数)]` 注册实现，
+复用已有原生上下文分派。`NativeCallContext` 提供 `type_name`、`format_value` 和
+`write_output` 服务；标准库决定格式化、换行及断言行为，宿主只提供输出和格式化回调。
+默认 stdout 写入也在标准库中。`type_of` 与独立的 `clone/is_some/is_none/is_ok/is_err` 已删除，
+复制及状态查询使用 trait 或固有方法。内部 `type_name` 服务只用于诊断，不是语言反射入口。
+
+标准库函数均有模块路径，prelude 不导入普通函数。`Some/None/Ok/Err` 从真实枚举声明导入，
+模块目录保留 re-export 的目标路径；前端与编辑器按变体身份处理，解释器复用通用变体构造器，
+按照声明和布局写入原生负载，不再安装三种专用 Rust 函数适配器。
+`BuiltinModule.imports` 保存声明中的绑定名与目标路径；Rust 侧手写该结构时也需提供此字段。
+
+VM 的宿主链接结果携带调用种类和上下文服务，执行时不按 `std::io::print` 等名称分派，
+也不再把格式化结果包装成另一组格式参数。IO 仍需通过 capability 授权，普通宿主注册
+仍执行其注册回调。这些入口复用既有字节码 import，v8 编码未变。
+
+直接通过 `BytecodeHost::register_function` 替换 IO 函数时，回调现在接收原始实参，
+与普通宿主函数一致；旧的 `("{}", 已渲染字符串)` 特殊参数帧已删除。
+需要捕获格式化文本时，使用 `set_output_handler`，其文本与换行参数保持不变。
+
+Rust 解析 API：包含标准库宏的源码使用 `rils_frontend::parse`；底层 `rils_syntax::parse`
+不再内置标准宏，按需通过 `parse_with_native_macros` 显式传入
+`rils_builtins::STANDARD_NATIVE_MACROS`。手工构造 `NativeMacroDefinition` 需填写
+`min_arity`、`max_arity` 和 `format`，无格式规则时为 `None`。
+
+Iterator 默认方法和通用宿主函数值编译仍属于后续收拢，
+本阶段不表示标准库与执行层已经完全解耦。
+
+### 常量与成员
+
 数值关联常量、关联函数和具体 trait 方法统一进入 `BuiltinDeclaration.members`。
 类型别名与导入先解析为规范类型，再查找成员；`Constant` 的 `value_type` 描述语言中的值，
 生成的零参数 native 符号复用现有调用注册执行标准库方法体。编译器不再另存 MIN/MAX 等值表，

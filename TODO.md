@@ -34,6 +34,13 @@
 
 ### 标准库实现继续收拢
 
+- 基础入口及枚举变体导入已由声明驱动；继续统一 Option/Result 的转换桥，
+  `Iter` 适配、Iterator 默认方法和数组/切片的成员映射。分别限定 feature 范围，
+  不将这些后续项作为基础入口分支的收尾条件。
+- 按实际需求评估 `stringify!`：在宏展开期把输入符号转换为字符串，不引入运行时类型反射。
+- 编译器尚不支持把 capability 宿主函数（如 `std::io::print`）作为函数值保存或传递；
+  后续补齐通用导入函数值及准确诊断，继续保留链接授权，不能转为无权限检查的原生调用。
+
 - IO/文件系统与数值、字符串、基础类型、有限实例方法已共用标准库输出转换计划，执行层旧 NativeOutput 已删除，递归 Rust 输出映射已支持计划预留和惰性结果持有。拥有型输入与标量回调已共用标准库 NativeInput/NativeOutput，公开字段 struct/enum 可用显式输入声明组合解码，支持经 Vec 递归。泛型回调的动态类型见证仍使用现有 sum/storage 桥；后续完善可变引用写回的别名、替换与失败处理协议，以及需要时的惰性迭代器输入能力，不能恢复逐 API 的执行层适配。
 
 - 拥有型输入收拢后的 `vm-native-iterator-returns` 仍有小幅耗时回退：本地三轮 release 对照（work=5000、warmups=3、iterations=15）约增加 3.6%，分配字节约减少 0.9%。继续定位调用分派和输入转换开销，使用 `python tools/benchmark.py vm-native-iterator-returns --work 5000 --warmups 3 --iterations 15` 复测；保留真实所有权转移，不恢复参数隐式 Clone。该数据仅描述此组合场景，尚不是性能发布门槛。

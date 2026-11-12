@@ -1,4 +1,4 @@
-use std::{io::Write, rc::Rc};
+use std::rc::Rc;
 
 use crate::Value;
 
@@ -20,14 +20,5 @@ pub struct HostFormatSpec {
 pub type HostValueFormatter = dyn Fn(&Value, HostFormatSpec) -> Result<Option<String>, String>;
 
 pub fn default_output_handler() -> Rc<OutputHandler> {
-    Rc::new(|text, newline| {
-        let mut stdout = std::io::stdout().lock();
-        stdout
-            .write_all(text.as_bytes())
-            .map_err(|error| error.to_string())?;
-        if newline {
-            stdout.write_all(b"\n").map_err(|error| error.to_string())?;
-        }
-        stdout.flush().map_err(|error| error.to_string())
-    })
+    Rc::new(rils_stdlib::stdlib::io::default_output)
 }

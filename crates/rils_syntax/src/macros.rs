@@ -26,22 +26,10 @@ const MAX_EXPANSION_DEPTH: usize = 64;
 pub struct NativeMacroDefinition {
     pub name: &'static str,
     pub target: &'static str,
+    pub min_arity: usize,
+    pub max_arity: usize,
+    pub format: Option<usize>,
 }
-
-pub const STANDARD_NATIVE_MACROS: &[NativeMacroDefinition] = &[
-    NativeMacroDefinition {
-        name: "print",
-        target: "#rils_native_print",
-    },
-    NativeMacroDefinition {
-        name: "println",
-        target: "#rils_native_println",
-    },
-    NativeMacroDefinition {
-        name: "assert",
-        target: "#rils_native_assert",
-    },
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FragmentKind {
@@ -78,6 +66,7 @@ struct MacroArm {
 
 #[derive(Clone, Debug)]
 struct MacroTemplate {
+    native: Option<NativeMacroDefinition>,
     arms: Vec<MacroArm>,
 }
 

@@ -1,5 +1,5 @@
 let value: isize = isize::default();
 let qualified = <isize as Default>::default();
 assert!(value == 0isize && qualified == 0isize);
-assert!(type_of(value) == "isize" && type_of(qualified) == "isize");
+assert!({ let _checked: isize = value; true } && { let _checked: isize = qualified; true });
 value

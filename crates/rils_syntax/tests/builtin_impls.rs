@@ -53,7 +53,7 @@ fn parses_primitive_impls_and_builtin_member_attributes() {
 fn parses_inferred_builtin_parameter_types_as_unknown() {
     let program = parse_with_capabilities(
         lex("impl Formatter { fn write(&mut self, value: &_) {} }").expect("source lexes"),
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         ParseCapabilities::STANDARD_LIBRARY,
     )
     .expect("source parses");
@@ -82,7 +82,7 @@ fn compiler_internal_is_reserved_and_marked_for_trusted_declarations() {
 
     let program = parse_with_capabilities(
         lex("fn hidden() {}").expect("source lexes"),
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         ParseCapabilities::STANDARD_LIBRARY,
     )
     .expect("trusted declaration parses");
@@ -100,7 +100,7 @@ fn compiler_internal_is_reserved_and_marked_for_trusted_declarations() {
 fn internal_attributes_reject_arguments_even_in_trusted_packages() {
     let error = parse_with_capabilities(
         lex("#[compiler_internal(unchecked)] fn hidden() {}").unwrap(),
-        rils_syntax::macros::STANDARD_NATIVE_MACROS,
+        &[],
         ParseCapabilities::STANDARD_LIBRARY,
     )
     .unwrap_err();
@@ -112,7 +112,7 @@ fn signature_template_names_are_only_builtin_in_trusted_packages() {
     for capabilities in [ParseCapabilities::USER, ParseCapabilities::STANDARD_LIBRARY] {
         let program = parse_with_capabilities(
             lex("fn template(value: integer, item: T) -> MissingType {}").unwrap(),
-            rils_syntax::macros::STANDARD_NATIVE_MACROS,
+            &[],
             capabilities,
         )
         .unwrap();

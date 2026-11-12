@@ -209,14 +209,15 @@ impl Checker<'_> {
                 span: _,
             } => {
                 self.check_shared_clone(expression, callee, arguments);
-                if matches!(
-                    callee_name(callee),
-                    Some("#rils_native_print" | "#rils_native_println")
-                ) {
+                if let Some(format_index) = callee_name(callee)
+                    .and_then(rils_builtins::macro_function)
+                    .and_then(|item| item.entry)
+                    .and_then(|entry| entry.format)
+                {
                     let callee = self.expression(callee);
                     self.discard(callee);
                     for (index, argument) in arguments.iter().enumerate() {
-                        if index > 0 && place_key(argument).is_some() {
+                        if index > format_index && place_key(argument).is_some() {
                             let value = self.borrow_place(argument, false, argument.span());
                             self.discard(value);
                         } else {

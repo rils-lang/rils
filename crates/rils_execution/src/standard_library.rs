@@ -48,10 +48,18 @@ pub fn bytecode_host_functions() -> Vec<(String, Rc<HostFunction>)> {
             let arity = signature.parameters.as_ref().map(Vec::len);
             let function = Rc::new(HostFunction {
                 name: declaration.path.into(),
-                min_arity: arity.unwrap_or(0),
-                max_arity: arity.unwrap_or(usize::MAX),
+                min_arity: declaration
+                    .entry
+                    .map_or(arity.unwrap_or(0), |entry| entry.min_arity),
+                max_arity: declaration
+                    .entry
+                    .map_or(arity.unwrap_or(usize::MAX), |entry| entry.max_arity),
                 signature: Some(signature),
                 function: Rc::new(move |arguments| {
+                    if declaration.entry.is_some() {
+                        return crate::runtime_builtins::call_native_symbol(symbol, &arguments)
+                            .ok_or_else(|| format!("native entry `{symbol}` is unavailable"))?;
+                    }
                     crate::runtime_builtins::call_native_owned_symbol(
                         symbol,
                         arguments,

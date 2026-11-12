@@ -21,11 +21,11 @@ mod consumer {
 use crate::application::is_ok as status;
 use crate::application::is_err as combine;
 use crate::application::clone as increment;
-use core::clone::clone as copy_value;
-use core::result::is_ok as succeeded;
+use core::clone::Clone as CopyValue;
+use core::result::Result as Outcome;
 
 let aliased = status() + combine(10i32, 10i32) + increment(11i32);
-let copied = copy_value(&aliased);
+let copied = CopyValue::clone(&aliased);
 let shadowed = {
     let copy_value = application::clone;
     copy_value(41i32)
@@ -35,7 +35,7 @@ if application::local_calls() == 42i32
     && consumer::imported_calls() == 42i32
     && copied == 42i32
     && shadowed == 42i32
-    && succeeded(success)
+    && Outcome::is_ok(&success)
 {
     42i32
 } else {

@@ -2,24 +2,6 @@ use super::*;
 use rils_frontend::format::FormatSpec;
 
 impl Interpreter {
-    pub(super) fn format_arguments(
-        &mut self,
-        format: &str,
-        arguments: &[Value],
-        span: Span,
-    ) -> Result<String, RuntimeError> {
-        crate::formatting::format_arguments_with(format, arguments, |value, spec| {
-            self.format_value(value, spec, span)
-                .map_err(crate::runtime_builtins::NativeCallError::Callback)
-        })
-        .map_err(|error| match error {
-            crate::runtime_builtins::NativeCallError::Bridge(message) => {
-                RuntimeError::new(message, span)
-            }
-            crate::runtime_builtins::NativeCallError::Callback(error) => error,
-        })
-    }
-
     pub(super) fn format_value(
         &mut self,
         value: &Value,
@@ -91,9 +73,9 @@ mod tests {
         );
         assert_eq!(
             interpreter
-                .format_arguments("value={}", &[value], Span::default())
+                .format_value(&value, &FormatSpec::default(), Span::default())
                 .unwrap(),
-            "value=custom label"
+            "custom label"
         );
     }
 
@@ -115,7 +97,14 @@ mod tests {
         );
         assert_eq!(
             interpreter
-                .format_arguments("{:?}", &[value], Span::default())
+                .format_value(
+                    &value,
+                    &FormatSpec {
+                        kind: rils_frontend::format::FormatKind::Debug,
+                        ..Default::default()
+                    },
+                    Span::default()
+                )
                 .unwrap(),
             "Wrapper { leaf: special leaf }"
         );

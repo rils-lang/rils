@@ -8,6 +8,13 @@ mod returns;
 impl Inferencer<'_> {
     pub(super) fn apply_expected_type(&mut self, expression: &Expr, expected: &Type) {
         let expected = self.resolve_numeric_type(expected, false);
+        if self.sum_constructor(expression) == Some("None") {
+            if matches!(expected, Type::Option(_)) && is_known(&expected) {
+                let id = self.expression_ids.id(expression);
+                self.result.expression_types_by_id.insert(id, expected);
+            }
+            return;
+        }
         if let Expr::Call {
             callee, arguments, ..
         } = expression
@@ -24,7 +31,7 @@ impl Inferencer<'_> {
             ) => {
                 self.record_compatible_type(expression, &expected);
             }
-            (Expr::Variable { name, .. }, _) if name != "None" => {
+            (Expr::Variable { name, .. }, _) => {
                 let Some(index) = self
                     .scopes
                     .iter()
@@ -160,12 +167,6 @@ impl Inferencer<'_> {
             {
                 let id = self.expression_ids.id(expression);
                 self.result.expression_types_by_id.insert(id, expected);
-            }
-            (Expr::Variable { name, .. }, Type::Option(_)) if name == "None" => {
-                if is_known(&expected) {
-                    let id = self.expression_ids.id(expression);
-                    self.result.expression_types_by_id.insert(id, expected);
-                }
             }
             (
                 Expr::Call {
