@@ -1,4 +1,9 @@
-use rils_frontend::{Type, analysis::analyze_program, ast::Stmt, lex, parse};
+use rils_frontend::{
+    Type,
+    analysis::analyze_program,
+    ast::{Expr, Stmt},
+    lex, parse,
+};
 
 #[test]
 fn callback_signatures_determine_numeric_inputs_and_generic_results() {
@@ -50,4 +55,40 @@ fn callback_signatures_determine_numeric_inputs_and_generic_results() {
             expression.span()
         );
     }
+}
+
+#[test]
+fn generic_callback_arguments_keep_the_call_site_parameter_scope() {
+    let program = parse(lex(include_str!("fixtures/callback_result_types.rils")).unwrap()).unwrap();
+    let analysis = analyze_program(&program);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let function = program
+        .statements
+        .iter()
+        .find_map(|statement| match statement {
+            Stmt::Function { name, body, .. } if name == "map_error" => Some(body),
+            _ => None,
+        })
+        .unwrap();
+    let Some(Stmt::Expr {
+        expression: Expr::Call { arguments, .. },
+        ..
+    }) = function.statements.last()
+    else {
+        panic!("generic callback call");
+    };
+    let callback = &arguments[0];
+    let expected = Type::function(vec![Type::Variable("E".into())], Type::Variable("E".into()));
+    assert!(
+        analysis
+            .typeck_results
+            .expression_ids_at(callback.span())
+            .iter()
+            .any(|id| { analysis.typeck_results.expression_type(*id) == Some(&expected) }),
+        "callback must use its call site's E, not pass<T>'s unrelated T"
+    );
 }

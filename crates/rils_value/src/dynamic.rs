@@ -20,6 +20,7 @@ mod compatibility;
 mod copy;
 mod domain;
 pub use domain::{DeferredLayout, LayoutContext, LayoutDomain, LayoutSource};
+mod edit;
 mod mutable;
 mod object;
 pub use mutable::DynamicValueMut;

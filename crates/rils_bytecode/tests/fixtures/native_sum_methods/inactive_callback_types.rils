@@ -1,0 +1,28 @@
+struct Item { text: string }
+
+fn forbidden_text(value: i32) -> string {
+    assert!(false, "inactive text callback ran");
+    "unexpected"
+}
+fn forbidden_items(value: string) -> Vec<Item> {
+    assert!(false, "inactive string callback ran");
+    Vec::new()
+}
+fn forbidden_number_items(value: i32) -> Vec<Item> {
+    assert!(false, "inactive number callback ran");
+    Vec::new()
+}
+
+let first: Option<i32> = None;
+let text = first.map(forbidden_text);
+let second: Option<string> = None;
+let items = second.map(forbidden_items);
+let failure: Result<i32, string> = Err("retained error");
+let failed_items = failure.map(forbidden_number_items);
+let success: Result<i32, string> = Ok(42);
+let unchanged = success.map_err(forbidden_items);
+assert!(text.is_none());
+assert!(items.is_none());
+assert!(failed_items.is_err());
+assert!(unchanged.is_ok());
+(text, items, failed_items, unchanged)

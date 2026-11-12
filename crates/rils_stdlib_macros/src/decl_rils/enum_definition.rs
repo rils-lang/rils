@@ -101,9 +101,9 @@ impl Definition {
                         "native method needs a Rust body",
                     ));
                 }
-                methods.push(function_definition::callback_signature::expose_method(
-                    method,
-                )?);
+                let method = function_definition::callback_signature::expose_method(method)?;
+                sum::contracts::validate(&item, implementation, &method)?;
+                methods.push(method);
             }
         }
         if methods.is_empty()

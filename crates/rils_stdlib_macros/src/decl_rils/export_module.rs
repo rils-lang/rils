@@ -259,6 +259,21 @@ fn expand_with_layouts(
         let Some(attrs) = item_attrs(item) else {
             continue;
         };
+        let bound_markers = attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("rils_bound"))
+            .collect::<Vec<_>>();
+        if let Some(marker) = bound_markers.first()
+            && (bound_markers.len() != 1
+                || !matches!(marker.meta, syn::Meta::Path(_))
+                || !matches!(item, Item::Enum(_))
+                || !has_attr(attrs, "rils_enum"))
+        {
+            return Err(Error::new_spanned(
+                marker,
+                "#[rils_bound] requires one argument-free marker on a #[rils_enum]",
+            ));
+        }
         if let Item::Struct(item) = item {
             structure::instances::specification(item)?;
             if has_attr(attrs, "rils_struct") {
@@ -383,6 +398,20 @@ fn expand_with_layouts(
                 trait_checks.push(trait_impls::checks(&item_type, &traits));
             }
             let filtered = selected_module(&module, item, name);
+            if let Item::Enum(item) = item {
+                let definition = super::Definition::parse(id_path.clone(), &filtered)?;
+                if !definition.methods.is_empty()
+                    || !definition.factories.is_empty()
+                    || has_attr(&item.attrs, "rils_bound")
+                {
+                    let helper = super::sum::helper_name(item);
+                    let module_name = &module.ident;
+                    let generated =
+                        syn::parse2::<syn::File>(super::sum::declaration_helpers(&definition)?)?;
+                    native_helpers.extend(generated.items);
+                    layout_declarations.push(quote!(#[doc(hidden)] pub use #module_name::#helper;));
+                }
+            }
             let opaque = if let Item::Struct(structure) = item {
                 structure::has_opaque_mapping(structure)?
             } else {
@@ -544,6 +573,7 @@ fn expand_with_layouts(
             Item::Enum(value) => value.attrs.retain(|attr| {
                 !attr.path().is_ident("rils_input")
                     && !attr.path().is_ident("rils_enum")
+                    && !attr.path().is_ident("rils_bound")
                     && !attr.path().is_ident("rils_impl")
             }),
             Item::Trait(value) if has_attr(&value.attrs, "rils_trait") => {
@@ -618,8 +648,8 @@ fn expand_with_layouts(
                     !attr.path().is_ident("rils_impl") && !attr.path().is_ident("rils_where")
                 });
                 let mut shadow_methods = Vec::new();
-                let sum =
-                    target_name(value).is_some_and(|name| name == "Option" || name == "Result");
+                let sum = target_name(value).is_some_and(|name| items.iter().any(|item|
+                    matches!(item, Item::Enum(item) if item.ident == *name && has_attr(&item.attrs, "rils_enum"))));
                 for member in &mut value.items {
                     if let ImplItem::Type(associated) = member {
                         associated

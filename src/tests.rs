@@ -2300,7 +2300,11 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("default must be i32"), "{error}");
+    let message = error.to_string();
+    assert!(
+        message.contains("type mismatch") && message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]

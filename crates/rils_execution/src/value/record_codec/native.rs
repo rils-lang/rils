@@ -1,5 +1,5 @@
 //! Preserve registered native identities and inspect their composed children.
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use rils_value::{DynamicLayout, DynamicValueRef};
 
@@ -34,6 +34,15 @@ impl NativeRecordCodec {
         ty: &Type,
         hosts: &[Rc<crate::value::HostType>],
     ) -> Result<Rc<DynamicLayout>, String> {
+        self.resolve_bound_layout(ty, hosts, HashMap::new())
+    }
+
+    pub(crate) fn resolve_bound_layout(
+        &self,
+        ty: &Type,
+        hosts: &[Rc<crate::value::HostType>],
+        bound: HashMap<Type, Rc<DynamicLayout>>,
+    ) -> Result<Rc<DynamicLayout>, String> {
         let provider = RegisteredLayouts {
             codec: self,
             hosts: crate::value::runtime_layouts::HostLayoutProvider::new(hosts),
@@ -52,10 +61,11 @@ impl NativeRecordCodec {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        crate::value::record_layout::RecordLayoutResolver::with_provider(
+        crate::value::record_layout::RecordLayoutResolver::with_bound_layouts(
             &structs,
             &enums,
             Some(&provider),
+            bound,
         )
         .resolve(ty)
     }

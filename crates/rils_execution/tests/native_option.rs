@@ -28,7 +28,7 @@ fn native_option_is_some_handles_variants_and_invalid_receivers() {
     let error = runtime_builtins::call_native_symbol("core::option::option::is_some", &[])
         .unwrap()
         .unwrap_err();
-    assert!(error.contains("one receiver"));
+    assert!(error.contains("1 arguments"), "{error}");
 }
 
 #[test]

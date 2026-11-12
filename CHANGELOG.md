@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- Rust 声明宏支持按具体语言类型绑定的泛型枚举方法转换，Option/Result 的已有查询、拥有型调用、可变 receiver、回调和工厂共用该协议；没有导出方法及受支持工厂的 `#[rils_enum]` 可通过 `#[rils_bound]` 显式启用转换能力。共享查询读取真实字段；可变调用在执行前校验，失败不再留下临时 `None`，方法报错或 unwind 后保留其有效修改，返回值转换在 receiver 恢复之后执行。没有新增可变 receiver 内的脚本回调；Rils 原生存储布局、C ABI 和 v8 编码不变。
+- 修复泛型函数作为回调时的类型参数作用域混淆：例如 `map_error<T, E>` 向 `map_err` 传入 `pass<T>`，现在按实际回调参数 `E` 实例化，不再误用外层同名的 `T`；解释器、VM 和加载后的字节码保持一致。
+
 - **破坏性变更：** 移除 `type_of` 及独立的 `clone/is_some/is_none/is_ok/is_err`（包括旧模块导出）；复制改用 `value.clone()` / `Clone::clone(&value)` 并实现 `Clone`，状态查询改用相应方法。标准库普通函数只在模块下提供，不自动进入全局或 prelude，仍可显式 `use` 导入。`Some/None/Ok/Err` 改为真实枚举变体导入，保留原有简写并支持限定路径与别名。旧字节码需从源码重编译，未冻结的 v8 版本号不变。
 - 基础宏与函数入口统一使用标准库声明及上下文实现，格式化、断言和输出错误在解释器与 VM 中共享处理；宏参数数量由声明提前检查。**Rust API 迁移：** 标准宏列表改由 `rils_builtins::STANDARD_NATIVE_MACROS` 导出（frontend 继续转发）；解析完整语言源码使用 `rils_frontend::parse`，底层 syntax 解析按需显式传入宏。手工 `NativeMacroDefinition` 增加 `min_arity/max_arity/format`，`BuiltinDeclaration` 增加 `entry`；`NativeCallContext` 实现增加类型名、格式化与输出服务。标准库 Rust `io::print/println` 改为上下文入口。Engine/BytecodeHost 输出回调、C ABI 和 v8 编码不变。
 

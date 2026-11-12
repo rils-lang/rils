@@ -9,6 +9,7 @@ use crate::value::OwnedIteratorValue;
 mod callback;
 mod context;
 pub(crate) mod context_call;
+mod enum_call;
 pub use context_call::{
     NativeServices, TraitCallback, call as call_native_context_symbol,
     call_owned_with_declarations as call_native_context_owned_symbol,
@@ -28,7 +29,6 @@ pub(crate) mod input;
 mod instance;
 pub(crate) mod output;
 mod sequence_access;
-mod sum_native;
 
 pub type NativeCallback<'a, E> = dyn FnMut(&Value, Vec<Value>) -> Result<Value, E> + 'a;
 

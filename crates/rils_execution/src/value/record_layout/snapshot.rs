@@ -11,13 +11,16 @@ use std::{
     rc::Rc,
 };
 
+#[derive(Clone)]
 pub(super) struct Declarations {
+    pub bound: HashMap<Type, Rc<DynamicLayout>>,
     pub errors: DeclarationErrors,
     pub definitions: Vec<StructDeclaration>,
     pub enums: Vec<EnumDeclaration>,
     pub native: NativeLayoutSnapshot,
 }
 
+#[derive(Clone)]
 pub(super) enum CopyDeclaration {
     Fixed(bool),
     Declared(Rc<DeclarationTypeResolver>),
@@ -48,6 +51,7 @@ impl CopyDeclaration {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct StructDeclaration {
     pub name: String,
     pub parameters: Vec<Parameter>,
@@ -79,12 +83,13 @@ impl StructDeclaration {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Payload {
     Unit,
     Tuple(Vec<Type>),
     Record(Vec<(String, Type)>),
 }
+#[derive(Clone)]
 pub(super) struct EnumDeclaration {
     pub name: String,
     pub parameters: Vec<Parameter>,
@@ -132,6 +137,9 @@ impl LayoutSource for Declarations {
     fn layout(&self, ty: &Type, context: &LayoutContext) -> Result<Rc<DynamicLayout>, String> {
         if let Type::Named { name, .. } = ty {
             self.errors.check(name)?;
+        }
+        if let Some(layout) = self.bound.get(ty) {
+            return Ok(layout.clone());
         }
         if let Type::Named { name, arguments } = ty
             && (self
@@ -246,7 +254,7 @@ impl Declarations {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Parameter {
     name: String,
     constant: bool,

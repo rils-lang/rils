@@ -1,12 +1,17 @@
 //! Rust call boundaries. Layouts come from the execution backend; conversions
 //! and the functions they call belong to the standard-library declarations.
 use rils_syntax::Type;
-pub use rils_value::{DynamicLayout, DynamicValue};
+pub use rils_value::{DynamicLayout, DynamicValue, DynamicValueRef};
 
 use crate::host_value::RilsHostType;
 
 mod output;
 pub use output::{NativeGenerator, OutputContext, OutputPlan, OutputPlans, OutputRef};
+mod bound;
+pub use bound::{
+    BoundBorrow, BoundContext, BoundNative, BoundPlan, BoundPlans, BoundRoundTrip, EnumShape,
+    bind_parameters,
+};
 
 /// Consume a checked Rils layout into its declaration's Rust representation.
 /// This never implies Clone, nor that Rust and Rils aggregate layouts coincide.

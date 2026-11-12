@@ -1,0 +1,16 @@
+struct Item { text: string, number: i32 }
+
+fn keep(items: &Vec<Item>) -> bool {
+    items.len() == 1usize && items[0usize].text == "payload" && items[0usize].number == 42
+}
+
+fn run() -> i32 {
+    let mut items: Vec<Item> = Vec::new();
+    items.push(Item { text: "payload", number: 42 });
+    let mut retained = Some(items).filter(keep).unwrap();
+    let item = retained.pop().unwrap();
+    assert!(retained.is_empty());
+    assert!(item.text == "payload");
+    item.number
+}
+run()

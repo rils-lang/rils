@@ -156,15 +156,28 @@ Option/Result 的回调方法已直接在带 `FnOnce` 约束、返回普通 Rust
 Hash/Ordered 查询算法和 Deque 的连续表示保持现状。
 完整协议及 Rust 调用迁移说明见 [声明宏文档](../rils_stdlib_macros/README.md)。
 
-Option/Result 的普通消费式方法从 receiver、参数和返回签名生成拥有型桥接，运行时只负责
-原生布局转换，不按方法名实现操作。泛型子值临时移入 Rust 的 `Option<Value>` /
-`Result<Value, Value>` 调用原方法，返回的 sum 直接编码为原生布局；不创建旧
-`Value::Option` / `Value::Result`。可变 Option receiver 使用保留原路径的原生视图，
-写回时保持借用记录，支持非 Clone 字段与集合元素。普通 sum 方法中的显式 `panic!`
-分支由宏生成隐藏的可失败实现，调用边界接收错误。Rust 宿主调用消费式或可变 sum 方法
-使用 `call_native_owned_symbol()`；标签查询仍可使用借用切片入口。
+Option/Result 的已有方法及工厂使用通用 `BoundNative` 转换计划。声明宏按变体和字段生成
+拥有型拆装，原方法体继续留在标准库；执行层不再使用专用 `SumBridge`。有导出方法或
+受支持 trait 工厂的枚举自动生成能力，其他枚举可在 `#[rils_enum]` 上增加无参数的
+`#[rils_bound]`。泛型子值可以在调用边界临时使用执行层 carrier，标准库转换协议本身
+不依赖 `Value`，语言持久存储仍为原生组合布局。
 
-Option/Result 回调也从签名生成拥有型桥接，直接调用宏生成的隐藏可失败方法体，
+`BoundPlan<T>` 在移动前绑定完整语言类型和字段布局；`BoundPlans` 在当前调用上下文内
+按 Rust 转换器与具体兼容布局复用，不跨调用或声明环境共享。空分支同样保留完整类型。
+`BoundBorrow` 使用真实字段的借用视图；固定字段需要保持其 Rust 类型的借用映射，
+当前 Copy 标量符合要求，固定非 Copy 字段不能依靠隐式 Clone 获得共享方法支持。
+Rust 侧递归的 Bound 派生尚不支持，会要求间接 carrier；现有 IO `OutputPlans`
+支持的 Vec/Iter 间接递归输出保持不变。
+
+可变 receiver 另要求已验证的 `BoundRoundTrip`，不能直接使用任意可失败的输入/输出
+转换。临时编辑保留原 place 和引用记录，以 moved 状态表示空位，不写入 `None` 占位。
+调用前校验失败不改 receiver；方法返回错误或发生 unwind 时写回其当前有效状态，
+返回值转换在写回之后执行，不撤销方法已发生的修改。多个同 place 的 `&mut` 仍可
+顺序使用，子投影仍阻止整体替换。本轮不增加可变 receiver 内的脚本回调。
+显式 `panic!` 分支继续由宏生成隐藏的可失败实现。Rust 消费式或可变方法调用使用
+`call_native_owned_symbol()`；共享查询仍可使用借用切片入口。
+
+Option/Result 回调也从签名生成绑定后的输入/输出计划，直接调用宏生成的隐藏可失败方法体，
 运行时不按 `map/and_then` 等名称定义语义。回调参数与结果按所有权传递，
 共享谓词引用仅用于当前调用；返回 sum 保留完整布局及用户/标准库声明。
 即使回调未执行，也要解析输出类型；缺失类型或布局直接报错。
@@ -207,7 +220,7 @@ constructor 入口，以完整预期类型选取并校验具体实例，再通�
 不经过旧 intrinsic 的 receiver 推断，也不接受同名 nominal 类型或其他宽度的结果见证。
 整数默认值为零，浮点默认值为正零，类型及 Copy 能力保持不变。
 Option 的 `#[rils_impl] impl<T> Default` 也通过声明导出，直接执行 Rust 方法体返回 None，
-不要求 T 实现 Default。enum 的无参 Self trait 工厂复用现有 typed constructor 和 sum 转换，
+不要求 T 实现 Default。enum 的无参 Self trait 工厂复用 typed constructor 和绑定后的枚举转换计划，
 保留完整预期类型；带语言 trait 约束的工厂尚不导出，Clone 仍走原有语言 Clone 路径。
 bool、char、unit 使用显式 `#[rils_primitive(语言类型, Rust包装路径)]` 映射，
 Default 来自真实 Rust impl。生成桥接调用后将包装值转回现有原生负载，保持布局不变。

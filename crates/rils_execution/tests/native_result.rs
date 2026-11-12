@@ -93,10 +93,6 @@ fn native_result_methods_reject_invalid_receivers_and_arities() {
                 .contains("expects Result")
         );
         let error = call(vec![]).unwrap().unwrap_err();
-        if runtime_builtins::requires_owned_native_call(symbol) {
-            assert!(error.contains("1 arguments"));
-        } else {
-            assert!(error.contains("one receiver"));
-        }
+        assert!(error.contains("1 arguments"), "{error}");
     }
 }

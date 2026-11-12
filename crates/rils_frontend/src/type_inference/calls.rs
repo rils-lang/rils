@@ -78,27 +78,34 @@ impl Inferencer<'_> {
         } = &function
         {
             for (expected, actual) in parameters.iter().zip(&mut arguments) {
-                let (
-                    Type::Function {
-                        parameters: Some(expected),
-                        ..
-                    },
-                    Type::Function {
-                        parameters: Some(actual_parameters),
-                        ..
-                    },
-                ) = (expected, &*actual)
-                else {
-                    continue;
-                };
-                let mut bindings = HashMap::new();
-                for (parameter, input) in actual_parameters.iter().zip(expected) {
-                    infer_type_variables(parameter, input, &mut bindings);
-                }
-                *actual = actual.substitute(&bindings);
+                *actual = Self::callback_argument_type(expected, actual);
             }
         }
         function_call_result(&function, &arguments)
+    }
+
+    /// Instantiate a callback's own generic parameters in a separate scope
+    /// before inferring the containing call. Otherwise `fn<T>(T) -> T` passed
+    /// to `fn(E) -> F` can incorrectly bind the caller's E and F to that T.
+    pub(super) fn callback_argument_type(expected: &Type, actual: &Type) -> Type {
+        let (
+            Type::Function {
+                parameters: Some(expected),
+                ..
+            },
+            Type::Function {
+                parameters: Some(actual_parameters),
+                ..
+            },
+        ) = (expected, actual)
+        else {
+            return actual.clone();
+        };
+        let mut bindings = HashMap::new();
+        for (parameter, input) in actual_parameters.iter().zip(expected) {
+            infer_type_variables(parameter, input, &mut bindings);
+        }
+        actual.substitute(&bindings)
     }
 
     pub(super) fn trait_call_type(&self, callee: &Expr, arguments: &[Type]) -> Option<Type> {

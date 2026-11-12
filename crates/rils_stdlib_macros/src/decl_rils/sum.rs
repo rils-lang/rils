@@ -1,45 +1,48 @@
 //! Generate sum bridges from receiver and argument signatures.
 
 use quote::quote;
-use syn::{Error, ImplItemFn, ItemEnum, ReturnType, Type};
+use syn::{Error, ImplItemFn, ItemEnum};
 
 use super::{Definition, Tokens};
 
+mod bound;
 mod callback;
+pub(super) mod contracts;
 pub(super) mod factory;
 pub(crate) mod fallible;
 mod owned;
 mod query;
+mod types;
+
+pub(super) fn declaration_helpers(definition: &Definition) -> syn::Result<Tokens> {
+    let aliases = types::aliases(definition)?;
+    let implementation = bound::implementation(definition)?;
+    Ok(quote!(#aliases #implementation))
+}
+
+pub(super) fn helper_name(item: &ItemEnum) -> syn::Ident {
+    types::module_name(item)
+}
 
 pub(super) fn supports_direct_bridge(item: &ItemEnum, method: &ImplItemFn) -> bool {
-    matches!(item.ident.to_string().as_str(), "Option" | "Result")
-        && (uses_sum_adapter(item, method) || shared_query(method))
+    uses_sum_adapter(item, method) || shared_query(item, method)
 }
 
 pub(super) fn uses_sum_adapter(item: &ItemEnum, method: &ImplItemFn) -> bool {
-    owned::supports(item, method) || callback::supports(item, method)
+    (owned::supports(item, method) && !shared_query(item, method))
+        || callback::supports(item, method)
 }
 
-fn shared_query(method: &ImplItemFn) -> bool {
+fn shared_query(item: &ItemEnum, method: &ImplItemFn) -> bool {
     method.sig.inputs.len() == 1
         && method
             .sig
             .receiver()
             .is_some_and(|receiver| receiver.reference.is_some() && receiver.mutability.is_none())
-        && matches!(&method.sig.output, ReturnType::Type(_, ty)
-            if matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("bool")))
+        && owned::supports(item, method)
 }
 
 pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Tokens> {
-    if !matches!(
-        definition.item.ident.to_string().as_str(),
-        "Option" | "Result"
-    ) {
-        return Err(Error::new_spanned(
-            &definition.item.ident,
-            "native bridge supports Option and Result",
-        ));
-    }
     let mut callbacks = Vec::new();
     let mut callback_symbols = Vec::new();
     let mut queries = Vec::new();
@@ -50,14 +53,17 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Tokens> {
         let module = &definition.module;
         let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
         if callback::supports(&definition.item, method) {
-            let call = callback::call(&definition.item, method)?;
+            let call = callback::call(definition, method)?;
             callback_symbols.push(symbol.clone());
             callbacks.push(quote! { #symbol => Some((|| { #call })()), });
             queries.push(
                 quote! { #symbol => Some(Err("native callback context is unavailable".into())), },
             );
+        } else if shared_query(&definition.item, method) {
+            let call = query::call(definition, method)?;
+            queries.push(quote! { #symbol => Some((|| { #call })()), });
         } else if uses_sum_adapter(&definition.item, method) {
-            let call = owned::call(&definition.item, method)?;
+            let call = owned::call(definition, method)?;
             let arity = method.sig.inputs.len();
             owned_symbols.push(symbol.clone());
             owned_calls.push(quote! { #symbol => Some((|| { #call })()), });
@@ -68,9 +74,6 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Tokens> {
                     format!("native method expects {} arguments, found {}", #arity, arguments.len())
                 })),
             });
-        } else if shared_query(method) {
-            let call = query::call(&definition.item, method);
-            queries.push(quote! { #symbol => Some((|| { #call })()), });
         } else {
             return Err(Error::new_spanned(
                 &method.sig,

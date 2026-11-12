@@ -17,6 +17,18 @@ fn generated_sum_methods_move_non_clone_items_in_every_backend() {
             "generic native return",
             include_str!("fixtures/native_sum_methods/generic_return.rils"),
         ),
+        (
+            "nested mutable aliases",
+            include_str!("fixtures/native_sum_methods/nested_mutable.rils"),
+        ),
+        (
+            "borrowed collection filter",
+            include_str!("fixtures/native_sum_methods/borrowed_collection_filter.rils"),
+        ),
+        (
+            "generic callback parameter scope",
+            include_str!("fixtures/native_sum_methods/generic_callback_scope.rils"),
+        ),
     ] {
         assert_eq!(
             eval_value(source).unwrap_or_else(|error| panic!("{name}, interpreter: {error}")),
@@ -32,6 +44,30 @@ fn generated_sum_methods_move_non_clone_items_in_every_backend() {
                 Value::from(rils_execution::value::native_i32(42))
             );
         }
+    }
+}
+
+#[test]
+fn inactive_callbacks_keep_distinct_complete_result_types() {
+    let source = include_str!("fixtures/native_sum_methods/inactive_callback_types.rils");
+    let module = compile(source).expect("compile inactive generic callbacks");
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    let items = Type::Named {
+        name: "Vec".into(),
+        arguments: vec![Type::named("Item")],
+    };
+    let expected = Type::Tuple(vec![
+        Type::Option(Box::new(Type::String)),
+        Type::Option(Box::new(items.clone())),
+        Type::Result(Box::new(items.clone()), Box::new(Type::String)),
+        Type::Result(Box::new(Type::I32), Box::new(items)),
+    ]);
+    for (backend, value) in [
+        ("interpreter", eval_value(source).unwrap()),
+        ("VM", module.execute_value().unwrap()),
+        ("loaded VM", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(Type::of_value(&value), Some(expected.clone()), "{backend}");
     }
 }
 

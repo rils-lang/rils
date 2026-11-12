@@ -127,7 +127,9 @@ impl Inferencer<'_> {
         };
         let mut substitutions = HashMap::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
-            infer_type_variables(parameter, argument, &mut substitutions);
+            let argument =
+                Self::callback_argument_type(&parameter.substitute(&substitutions), argument);
+            infer_type_variables(parameter, &argument, &mut substitutions);
         }
         Some(signature.substitute(&substitutions))
     }
@@ -526,7 +528,11 @@ impl Inferencer<'_> {
                 {
                     let mut substitutions = HashMap::new();
                     for (parameter, argument_type) in parameters.iter().zip(&argument_types) {
-                        infer_type_variables(parameter, argument_type, &mut substitutions);
+                        let argument_type = Self::callback_argument_type(
+                            &parameter.substitute(&substitutions),
+                            argument_type,
+                        );
+                        infer_type_variables(parameter, &argument_type, &mut substitutions);
                     }
                     for ((parameter, argument_type), argument) in
                         parameters.iter().zip(&argument_types).zip(arguments)
