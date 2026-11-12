@@ -1,0 +1,14 @@
+trait ReadNumber { fn read(&self) -> i32; }
+struct Item { text: string, number: i32 }
+impl ReadNumber for Item {
+    fn read(&self) -> i32 {
+        assert!(self.text == "owned payload");
+        self.number
+    }
+}
+fn read<T: ReadNumber>(value: T) -> i32 { value.read() }
+fn translate<T, E: ReadNumber>(value: Result<T, E>) -> Result<T, i32> {
+    value.map_err(read)
+}
+let failure: Result<bool, Item> = Err(Item { text: "owned payload", number: 42 });
+translate(failure).unwrap_err()

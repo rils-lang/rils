@@ -22,7 +22,9 @@ impl Inferencer<'_> {
         for (parameter, argument) in parameters.iter().zip(arguments) {
             let id = self.expression_ids.id(argument);
             if let Some(actual) = self.result.expression_types_by_id.get(&id) {
-                infer_type_variables(parameter, actual, &mut substitutions);
+                let actual =
+                    Self::callback_argument_type(&parameter.substitute(&substitutions), actual);
+                infer_type_variables(parameter, &actual, &mut substitutions);
             }
         }
         for (parameter, argument) in parameters.iter().zip(arguments) {

@@ -17,6 +17,10 @@ fn generated_sum_methods_move_non_clone_items_in_every_backend() {
             "generic native return",
             include_str!("fixtures/native_sum_methods/generic_return.rils"),
         ),
+        (
+            "generic callback parameter scope",
+            include_str!("fixtures/native_sum_methods/generic_callback_scope.rils"),
+        ),
     ] {
         assert_eq!(
             eval_value(source).unwrap_or_else(|error| panic!("{name}, interpreter: {error}")),
