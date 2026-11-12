@@ -280,9 +280,6 @@ impl Inferencer<'_> {
                 else {
                     return Type::opaque_function();
                 };
-                if trait_name == "IntoIterator" && member == "into_iter" {
-                    return Type::function(vec![target.clone()], target);
-                }
                 let Some(Type::Function {
                     parameters: Some(mut parameters),
                     return_type,
@@ -306,7 +303,7 @@ impl Inferencer<'_> {
                         },
                     );
                 }
-                Type::function(parameters, *return_type)
+                Type::function(parameters, self.syntax_type(&return_type))
             }
             Expr::Cast {
                 operand, target, ..

@@ -285,11 +285,6 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
         .map_or(&[], Vec::as_slice)
 }
 
-pub fn is_iterator_default_method(name: &str) -> bool {
-    builtin_member("Iterator", name)
-        .is_some_and(|member| member.kind == BuiltinMemberKind::Method && !member.required)
-}
-
 pub fn native_member_owner(
     symbol: &str,
 ) -> Option<(&'static BuiltinDeclaration, &'static BuiltinMember)> {

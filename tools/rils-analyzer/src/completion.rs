@@ -58,6 +58,25 @@ impl Server {
                     })
                     .unwrap_or_default();
                 if let Some(analysis) = current_analysis {
+                    // The shared signature has already substituted Self and
+                    // associated types; prefer it to generated source symbols.
+                    inherent_items.retain(|item| {
+                        !analysis
+                            .builtin_default_members(receiver_type)
+                            .iter()
+                            .any(|(_, name, _)| item["filterText"].as_str() == Some(name.as_str()))
+                    });
+                    inherent_items.extend(
+                        analysis
+                            .builtin_default_members(receiver_type)
+                            .iter()
+                            .filter(|(_, name, _)| name.starts_with(&member_prefix))
+                            .map(|(owner, name, signature)| {
+                                let label = function_declaration(name, signature);
+                                json!({"label": label, "filterText": name, "insertText": name,
+                                "kind": 2, "detail": format!("{owner}::{name}")})
+                            }),
+                    );
                     inherent_items.extend(analysis.bound_trait_members_at(document.source_id, dot_offset).iter().filter(|(_, name, _)| name.starts_with(&member_prefix)).map(|(owner, name, signature)| {
                             let label = function_declaration(name, signature);
                             json!({"label": label, "filterText": name, "insertText": name, "kind": 2, "detail": format!("{owner}::{name}")})
@@ -135,24 +154,12 @@ impl Server {
                     inherent_items.extend(items);
                     return Ok(json!(inherent_items));
                 }
-                let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type)
-                    .or_else(|| {
-                        implements_iterator_at_completion(&document.text, offset, receiver_type)
-                            .then_some("Iterator")
-                    });
+                let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type);
                 if let Some(owner) = owner {
                     inherent_items.extend(
                         rils_builtins::builtin(owner)
                             .into_iter()
                             .flat_map(|declaration| declaration.members)
-                            .chain(
-                                rils_builtins::builtin("Iterator")
-                                    .filter(|_| owner != "Iterator"
-                                        && rils_frontend::standard_library::builtin_iterator_item_type(receiver_type).is_some())
-                                    .into_iter()
-                                    .flat_map(|declaration| declaration.members)
-                                    .filter(|member| rils_builtins::is_iterator_default_method(member.name)),
-                            )
                             .filter(|member| {
                                 member.kind == rils_builtins::BuiltinMemberKind::Method
                                     && member.name.starts_with(&member_prefix)
@@ -162,12 +169,6 @@ impl Server {
                                             member.name,
                                         )
                                         .is_some())
-                                    && (owner != "Iterator"
-                                        || rils_frontend::standard_library::builtin_owner_name(
-                                            receiver_type,
-                                        )
-                                        .is_some()
-                                        || rils_builtins::is_iterator_default_method(member.name))
                             })
                             .map(|member| builtin_member_completion(receiver_type, member)),
                     );
@@ -581,34 +582,4 @@ fn close_open_delimiters(source: &str) -> String {
     let mut completed = source.to_owned();
     completed.extend(delimiters.into_iter().rev());
     completed
-}
-
-fn implements_iterator_at_completion(text: &str, offset: usize, receiver: &Type) -> bool {
-    let Type::Named { name, .. } = receiver else {
-        return false;
-    };
-    let mut source = text.to_owned();
-    source.insert_str(offset, "__rils_completion");
-    let Ok(tokens) = lex(&source) else {
-        return false;
-    };
-    let Ok(program) = parse(tokens) else {
-        return false;
-    };
-    statements_implement_iterator(&program.statements, name)
-}
-
-fn statements_implement_iterator(statements: &[Stmt], target_name: &str) -> bool {
-    statements.iter().any(|statement| match statement {
-        Stmt::Impl {
-            trait_name: Some(trait_name),
-            target: Type::Named { name, .. },
-            ..
-        } => trait_name == "Iterator" && name == target_name,
-        Stmt::Module {
-            statements: Some(statements),
-            ..
-        } => statements_implement_iterator(statements, target_name),
-        _ => false,
-    })
 }

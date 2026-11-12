@@ -9,6 +9,245 @@ use rils_frontend::{
 };
 
 #[test]
+fn shared_default_registry_covers_every_exported_trait_body() {
+    for declaration in rils_builtins::BUILTINS {
+        if declaration.kind != rils_builtins::BuiltinKind::Trait {
+            continue;
+        }
+        let Some(source) = declaration.source else {
+            continue;
+        };
+        let parsed =
+            rils_frontend::parser::parse_builtin_declarations(lex(source).unwrap()).unwrap();
+        for statement in parsed.statements {
+            let rils_frontend::ast::Stmt::Trait { methods, .. } = statement else {
+                continue;
+            };
+            for method in methods {
+                let registered =
+                    rils_frontend::builtin_trait_default(declaration.path, &method.name);
+                assert_eq!(
+                    registered.is_some(),
+                    method.body.is_some(),
+                    "{}::{}",
+                    declaration.path,
+                    method.name
+                );
+                if let Some(registered) = registered {
+                    assert!(std::ptr::eq(
+                        registered,
+                        rils_frontend::builtin_trait_default(declaration.path, &method.name)
+                            .unwrap()
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn default_candidates_preserve_explicit_native_calls_and_trait_identity() {
+    use rils_frontend::standard_library::{
+        builtin_default_method_for_type, builtin_trait_default_candidates,
+    };
+    let iterator = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![Type::I32],
+    };
+    let (owner, member) = builtin_default_method_for_type(&iterator, "count").unwrap();
+    assert_eq!(owner, "Iterator");
+    assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Owned));
+    assert!(builtin_default_method_for_type(&iterator, "next").is_none());
+    assert_eq!(
+        rils_frontend::standard_library::builtin_receiver_mode(&iterator, "nth"),
+        Some(rils_builtins::ReceiverMode::Mutable)
+    );
+    assert_eq!(
+        rils_frontend::standard_library::builtin_receiver_mode(
+            &Type::Reference {
+                mutable: false,
+                inner: Box::new(iterator.clone())
+            },
+            "nth"
+        ),
+        Some(rils_builtins::ReceiverMode::Mutable)
+    );
+    assert!(builtin_default_method_for_type(&Type::I32, "count").is_none());
+    assert!(builtin_trait_default_candidates("count", |_| false).is_empty());
+    for (owner, name) in [
+        ("PartialEq", "ne"),
+        ("PartialOrd", "lt"),
+        ("PartialOrd", "ge"),
+    ] {
+        assert!(rils_frontend::builtin_trait_default(owner, name).is_some());
+        assert!(builtin_trait_default_candidates(name, |_| true).is_empty());
+        assert!(builtin_default_method_for_type(&Type::I32, name).is_none());
+    }
+    let short = rils_frontend::builtin_default_function_name("Iterator", "count");
+    assert_eq!(
+        short,
+        rils_frontend::builtin_default_function_name("core::iter::Iterator", "count")
+    );
+    assert!(!short.contains("::"));
+    assert_ne!(
+        rils_frontend::builtin_default_function_name("Display", "same"),
+        rils_frontend::builtin_default_function_name("display", "same")
+    );
+}
+
+#[test]
+fn default_signatures_keep_unresolved_literal_constraints_until_call_selection() {
+    let item = Type::IntegerVariable(rils_frontend::Span::default());
+    let range = Type::Named {
+        name: "Range".into(),
+        arguments: vec![item.clone()],
+    };
+    let Type::Function {
+        parameters: Some(parameters),
+        return_type,
+    } = builtin_member_type(&range, "map")
+        .expect("declared signature survives incomplete literal inference")
+    else {
+        panic!("expected callable default");
+    };
+    assert_eq!(
+        parameters[0],
+        Type::function(vec![item], Type::Variable("U".into()))
+    );
+    assert_eq!(
+        *return_type,
+        Type::Named {
+            name: "Iter".into(),
+            arguments: vec![Type::Variable("U".into())]
+        }
+    );
+}
+
+#[test]
+fn source_default_specialization_resolves_associated_and_trait_parameters() {
+    let iterator = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![Type::String],
+    };
+    let last = rils_frontend::specialize_builtin_trait_default(
+        &Type::named("Iterator"),
+        &iterator,
+        "last",
+    )
+    .unwrap();
+    assert_eq!(last.return_type, Some(Type::Option(Box::new(Type::String))));
+    let ne = rils_frontend::specialize_builtin_trait_default(
+        &Type::Named {
+            name: "core::cmp::PartialEq".into(),
+            arguments: vec![Type::I32],
+        },
+        &Type::I32,
+        "ne",
+    )
+    .unwrap();
+    assert_eq!(
+        ne.parameters[1].type_annotation,
+        Some(Type::Reference {
+            mutable: false,
+            inner: Box::new(Type::I32)
+        })
+    );
+    assert_eq!(ne.return_type, Some(Type::Bool));
+}
+
+#[test]
+fn bytecode_default_exports_follow_the_shared_declarations() {
+    let mut program = parse(lex("").unwrap()).unwrap();
+    rils_frontend::append_bytecode_trait_defaults(&mut program, rils_frontend::SourceId::UNKNOWN);
+    let exported = program
+        .statements
+        .iter()
+        .filter_map(|statement| {
+            if let rils_frontend::ast::Stmt::Function { name, .. } = statement {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let mut expected = std::collections::HashSet::new();
+    for declaration in rils_builtins::BUILTINS {
+        if declaration.kind != rils_builtins::BuiltinKind::Trait {
+            continue;
+        }
+        for member in declaration.members {
+            if member.native_symbol.is_none()
+                && rils_frontend::builtin_trait_default(declaration.path, member.name).is_some()
+            {
+                expected.insert(rils_frontend::builtin_default_function_name(
+                    declaration.path,
+                    member.name,
+                ));
+            }
+        }
+    }
+    assert_eq!(exported, expected.iter().map(String::as_str).collect());
+}
+
+#[test]
+fn exported_defaults_resolve_all_call_forms_by_trait_identity() {
+    let source = include_str!("fixtures/builtin_trait_default_calls.rils");
+    let analysis = rils_frontend::analysis::analyze(source).unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for call in [".count()", "Iterator::count(", "Sequence>::count("] {
+        let offset = source.find(call).unwrap() + call.len() - 1;
+        assert!(
+            matches!(
+                analysis
+                    .typeck_results
+                    .resolved_call_containing(rils_frontend::SourceId::UNKNOWN, offset),
+                Some((
+                    _,
+                    rils_frontend::ResolvedCall::TraitDefault {
+                        trait_name: "Iterator",
+                        method: "count",
+                        ..
+                    }
+                ))
+            ),
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn qualified_collection_conversion_uses_the_declared_output_type() {
+    let source = include_str!("fixtures/qualified_collection_iteration.rils");
+    let analysis = rils_frontend::analysis::analyze(source).unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for (name, expected) in [
+        (
+            "iterator",
+            Type::Named {
+                name: "Iter".into(),
+                arguments: vec![Type::I32],
+            },
+        ),
+        ("first", Type::Option(Box::new(Type::I32))),
+    ] {
+        let symbol = analysis
+            .symbols
+            .iter()
+            .find(|symbol| symbol.is_definition && symbol.name == name)
+            .unwrap();
+        assert_eq!(symbol.inferred_type.as_ref(), Some(&expected), "{name}");
+    }
+}
+
+#[test]
 fn numeric_names_and_qualified_constants_come_from_primitive_declarations() {
     let source = include_str!("fixtures/numeric_primitive_names.rils");
     let program = parse(lex(source).unwrap()).unwrap();

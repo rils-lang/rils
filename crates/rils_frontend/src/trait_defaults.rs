@@ -1,90 +1,21 @@
 //! Expands trait method bodies into implementations before shared analysis.
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::collections::HashMap;
+mod bytecode;
 mod project;
+mod registry;
 mod substitution;
+pub use bytecode::append_bytecode_trait_defaults;
 pub(crate) use project::expand_project;
-
-use crate::{
-    ast::{
-        AssociatedType, Block, GenericParameter, ImplMethod, Program, Stmt, TraitMethod, Visibility,
-    },
-    types::Type,
+use registry::builtin_defaults;
+pub use registry::{
+    builtin_default_function_name, builtin_trait_default, specialize_builtin_trait_default,
 };
 
-/// Adds callable copies of the exported Iterator defaults for the bytecode
-/// backend's concrete owned iterator representation.
-pub fn append_bytecode_iterator_defaults(
-    program: &mut Program,
-    owner_source: rils_syntax::SourceId,
-) {
-    let Some(methods) =
-        builtin_methods_for_impl("Iterator", owner_source, &mut program.generated_sources)
-    else {
-        return;
-    };
-    let target = Type::BoundVariable {
-        name: "@IteratorSelf".into(),
-        bounds: vec![Type::named("Iterator")],
-    };
-    let item = Type::Associated {
-        base: Box::new(target.clone()),
-        trait_name: Some("Iterator".into()),
-        trait_arguments: Vec::new(),
-        name: "Item".into(),
-        arguments: Vec::new(),
-    };
-    let associated_types = vec![AssociatedType {
-        name: "Item".into(),
-        name_span: rils_syntax::Span::default(),
-        generic_parameters: Vec::new(),
-        value: Some(item),
-        span: rils_syntax::Span::default(),
-    }];
-    for method in methods.into_iter().filter(|method| method.body.is_some()) {
-        let Some(mut body) = method.body else {
-            continue;
-        };
-        resolve_block_types(&mut body, &target, "Iterator", &associated_types);
-        let mut generics = vec![GenericParameter {
-            is_const: false,
-            name: "@IteratorSelf".into(),
-            // The public call has already selected the declared Iterator impl.
-            // Keep its member contract on the receiver type; backend constraints
-            // are validated by the native declaration's instance selection.
-            bounds: Vec::new(),
-            default: None,
-            span: method.span,
-        }];
-        generics.extend(method.generic_parameters);
-        let parameters = method
-            .parameters
-            .into_iter()
-            .map(|mut parameter| {
-                parameter.type_annotation = parameter
-                    .type_annotation
-                    .map(|ty| resolve_associated_type(ty, &target, "Iterator", &associated_types));
-                if parameter.name == "self" && parameter.type_annotation.is_none() {
-                    parameter.type_annotation = Some(target.clone());
-                }
-                parameter
-            })
-            .collect();
-        program.statements.push(Stmt::Function {
-            visibility: Visibility::Private,
-            attributes: Vec::new(),
-            name: format!("@iterator_{}", method.name),
-            name_span: method.name_span,
-            generic_parameters: generics,
-            parameters,
-            return_type: method
-                .return_type
-                .map(|ty| resolve_associated_type(ty, &target, "Iterator", &associated_types)),
-            body,
-            span: method.span,
-        });
-    }
-}
+use crate::{
+    ast::{AssociatedType, Block, ImplMethod, Program, Stmt, TraitMethod},
+    types::Type,
+};
 
 pub(crate) fn expand(program: &mut Program, source_tokens: &[rils_syntax::token::Token]) {
     let mut defaults = builtin_defaults().clone();
@@ -105,30 +36,6 @@ pub(crate) fn expand(program: &mut Program, source_tokens: &[rils_syntax::token:
         source_tokens,
         &mut program.generated_sources,
     );
-}
-
-fn builtin_defaults() -> &'static HashMap<String, Vec<TraitMethod>> {
-    static DEFAULTS: OnceLock<HashMap<String, Vec<TraitMethod>>> = OnceLock::new();
-    DEFAULTS.get_or_init(|| {
-        let mut defaults = HashMap::new();
-        for declaration in rils_builtins::BUILTINS {
-            if declaration.kind != rils_builtins::BuiltinKind::Trait {
-                continue;
-            }
-            let Some(source) = declaration.source else {
-                continue;
-            };
-            let tokens = rils_syntax::lex(source).expect("generated trait source must lex");
-            let program = rils_syntax::parser::parse_builtin_declarations(tokens)
-                .expect("generated trait source must parse");
-            for statement in program.statements {
-                if let Stmt::Trait { name, methods, .. } = statement {
-                    defaults.insert(name, methods);
-                }
-            }
-        }
-        defaults
-    })
 }
 
 fn collect_local_defaults(

@@ -1044,7 +1044,11 @@ fn iterator_default_body_compiles_without_legacy_runtime_id() {
         module
             .functions
             .iter()
-            .any(|function| function.name.contains("@iterator_count"))
+            .any(|function| function
+                .name
+                .contains(&rils_frontend::builtin_default_function_name(
+                    "Iterator", "count"
+                )))
     );
 }
 

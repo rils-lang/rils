@@ -613,7 +613,6 @@ impl<'a> Inferencer<'a> {
                 .native_trait_member_type(object_type, field)
                 .unwrap_or(Type::Unknown);
         };
-        let iterator_item = self.iterable_item_type(object_type);
         self.types
             .get(name)
             .and_then(|definition| {
@@ -630,17 +629,19 @@ impl<'a> Inferencer<'a> {
                     .or_else(|| self.selected_member_type(object_type, field, true))
                     .or_else(|| definition.methods.get(field).cloned())
                     .or_else(|| {
-                        (self.has_declared_trait(object_type, "Iterator")
-                            && rils_builtins::is_iterator_default_method(field))
-                        .then(|| {
-                            crate::standard_library::builtin_trait_member_type_with_iterator_item(
-                                "Iterator",
-                                object_type,
-                                field,
-                                Some(iterator_item),
-                            )
-                        })
-                        .flatten()
+                        let candidates = crate::standard_library::builtin_trait_default_candidates(
+                            field,
+                            |trait_name| self.has_declared_trait(object_type, trait_name),
+                        );
+                        let [(trait_name, _)] = candidates.as_slice() else {
+                            return None;
+                        };
+                        crate::standard_library::builtin_trait_member_type(
+                            trait_name,
+                            object_type,
+                            field,
+                        )
+                        .map(|ty| self.syntax_type(&ty))
                     });
                 member.map(|member| member.substitute(&substitutions))
             })

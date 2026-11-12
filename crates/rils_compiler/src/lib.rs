@@ -153,7 +153,7 @@ fn compile_program_with_host_and_sources_and_entry(
         ));
     }
     if analysis.typeck_results.has_trait_default_calls() {
-        rils_frontend::append_bytecode_iterator_defaults(&mut program, SourceId::UNKNOWN);
+        rils_frontend::append_bytecode_trait_defaults(&mut program, SourceId::UNKNOWN);
         analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
             &program,
             SourceId::UNKNOWN,
@@ -232,7 +232,7 @@ pub fn compile_program_with_host_and_session(
     let mut syntax = syntax.clone();
     let analysis = if original_analysis.typeck_results.has_trait_default_calls() {
         if let Some(root) = syntax.roots_mut().next() {
-            rils_frontend::append_bytecode_iterator_defaults(root, SourceId::UNKNOWN);
+            rils_frontend::append_bytecode_trait_defaults(root, SourceId::UNKNOWN);
         }
         for (module, unit) in syntax.modules_mut() {
             let source = semantics
@@ -240,7 +240,7 @@ pub fn compile_program_with_host_and_session(
                 .module(module)
                 .and_then(|module| module.source)
                 .unwrap_or(SourceId::UNKNOWN);
-            rils_frontend::append_bytecode_iterator_defaults(unit, source);
+            rils_frontend::append_bytecode_trait_defaults(unit, source);
         }
         let analysis =
             rils_frontend::analyze_project_with_host(&syntax, semantics.module_graph(), host);

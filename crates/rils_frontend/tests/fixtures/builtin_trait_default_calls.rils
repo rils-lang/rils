@@ -1,0 +1,6 @@
+use core::iter::Iterator as Sequence;
+
+let dotted = [1, 2].into_iter().count();
+let trait_path = Iterator::count([1, 2].into_iter());
+let qualified = <Iter<i32> as Sequence>::count([1, 2].into_iter());
+dotted + trait_path + qualified

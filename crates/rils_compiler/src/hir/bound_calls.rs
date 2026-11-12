@@ -138,35 +138,37 @@ impl FunctionLowerer<'_> {
         {
             return None;
         }
-        let candidates =
-            rils_frontend::standard_library::native_trait_method_candidates(member, |owner| {
-                self.declaration_types.implements_trait(target, owner)
-            });
-        let declaration = rils_frontend::standard_library::builtin_member_for_type(target, member)
-            .or_else(|| {
-                rils_frontend::standard_library::builtin_iterator_item_type(target)?;
-                rils_builtins::builtin_member("Iterator", member)
-            })
-            .or(match candidates.as_slice() {
-                [(_, member)] => Some(*member),
-                _ => None,
-            })?;
-        if let Some(symbol) = declaration.native_symbol {
+        if let Some(declaration) =
+            rils_frontend::standard_library::builtin_member_for_type(target, member)
+        {
+            let symbol = declaration.native_symbol?;
             return Some(rils_frontend::semantic::ResolvedCall::Native {
                 symbol,
                 receiver: declaration.receiver,
             });
         }
-        if rils_builtins::builtin_member("Iterator", member)
-            .is_some_and(|default| std::ptr::eq(default, declaration) && !default.required)
-        {
-            return Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
-                trait_name: "Iterator",
-                method: declaration.name,
-                receiver: declaration.receiver?,
+        let candidates =
+            rils_frontend::standard_library::native_trait_method_candidates(member, |owner| {
+                self.declaration_types.implements_trait(target, owner)
             });
+        let defaults =
+            rils_frontend::standard_library::builtin_trait_default_candidates(member, |owner| {
+                self.declaration_types.implements_trait(target, owner)
+            });
+        match (candidates.as_slice(), defaults.as_slice()) {
+            ([(_, declaration)], []) => Some(rils_frontend::semantic::ResolvedCall::Native {
+                symbol: declaration.native_symbol?,
+                receiver: declaration.receiver,
+            }),
+            ([], [(trait_name, declaration)]) => {
+                Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
+                    trait_name,
+                    method: declaration.name,
+                    receiver: declaration.receiver?,
+                })
+            }
+            _ => None,
         }
-        None
     }
     pub(super) fn bound_associated_call(
         &mut self,

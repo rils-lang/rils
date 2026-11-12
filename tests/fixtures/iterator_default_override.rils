@@ -15,4 +15,9 @@ impl Iterator for Counter {
     fn count(self) -> usize { 42usize }
 }
 
+fn count_items<I: Iterator>(items: I) -> usize { items.count() }
+fn count_qualified<I: Iterator>(items: I) -> usize { Iterator::count(items) }
+
+assert!(count_items(Counter { value: 0 }) == 42usize);
+assert!(count_qualified(Counter { value: 0 }) == 42usize);
 Counter { value: 0 }.count()

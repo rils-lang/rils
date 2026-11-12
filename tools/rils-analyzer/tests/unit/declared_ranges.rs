@@ -34,3 +34,31 @@ fn finite_native_instances_expose_inferred_members_and_signatures() {
         "{help}"
     );
 }
+
+#[test]
+fn source_defaults_share_trait_identity_and_associated_signatures() {
+    let text = include_str!("../fixtures/declared_default_members.rils");
+    let uri = "file:///declared-default-members.rils".to_owned();
+    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    for (receiver, expected_default) in [("native", true), ("declared", true), ("impostor", false)]
+    {
+        let offset = text.find(&format!("{receiver}.next(")).unwrap() + receiver.len() + 1;
+        let pos = position(text, offset);
+        let items = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
+        let items = items.as_array().unwrap();
+        let last = items.iter().find(|item| completion_named(item, "last"));
+        assert_eq!(last.is_some(), expected_default, "{receiver}: {items:?}");
+        if let Some(last) = last {
+            assert!(
+                last["label"]
+                    .as_str()
+                    .is_some_and(|label| label.contains("Option<string>")),
+                "{receiver}: {last}"
+            );
+        }
+        assert!(
+            items.iter().any(|item| completion_named(item, "next")),
+            "{receiver}: {items:?}"
+        );
+    }
+}

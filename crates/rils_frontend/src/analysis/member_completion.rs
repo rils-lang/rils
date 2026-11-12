@@ -2,6 +2,17 @@
 use super::*;
 
 impl DocumentAnalysis {
+    /// Applicable source defaults retain the selected trait and resolved signature.
+    pub fn builtin_default_members(&self, receiver: &Type) -> &[(Type, String, Type)] {
+        let receiver = match receiver {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            receiver => receiver,
+        };
+        self.builtin_default_members
+            .get(receiver)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Bound-owned methods retain their trait instance and substituted signature.
     pub fn bound_trait_members_at(&self, source: SourceId, end: usize) -> &[(Type, String, Type)] {
         let Some((id, _)) = self.typeck_results.expression_type_ending_at(source, end) else {
@@ -23,6 +34,8 @@ impl DocumentAnalysis {
             if self.native_trait_members.contains_key(ty) {
                 continue;
             }
+            self.builtin_default_members
+                .insert(ty.clone(), default_members(declaration_types, ty));
             let mut members = Vec::new();
             if matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name)) {
                 self.native_trait_members.insert(ty.clone(), members);
@@ -67,4 +80,70 @@ impl DocumentAnalysis {
             self.native_trait_members.insert(ty.clone(), members);
         }
     }
+}
+
+fn default_members(
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    receiver: &Type,
+) -> Vec<(Type, String, Type)> {
+    if !receiver.is_concrete_type() {
+        return Vec::new();
+    }
+    let mut members = Vec::new();
+    for declaration in rils_builtins::BUILTINS
+        .iter()
+        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+    {
+        for member in declaration.members.iter().filter(|member| {
+            member.receiver.is_some() && !member.required && member.native_symbol.is_none()
+        }) {
+            if declarations.has_inherent_method(receiver, member.name)
+                || crate::standard_library::builtin_member_for_type(receiver, member.name).is_some()
+            {
+                continue;
+            }
+            let candidates =
+                crate::standard_library::builtin_trait_default_candidates(member.name, |owner| {
+                    declarations.implements_trait(receiver, owner)
+                });
+            let [(owner, _)] = candidates.as_slice() else {
+                continue;
+            };
+            if !crate::standard_library::native_trait_method_candidates(member.name, |owner| {
+                declarations.implements_trait(receiver, owner)
+            })
+            .is_empty()
+                || declarations
+                    .member_candidates(receiver, member.name)
+                    .is_some_and(|available| {
+                        available
+                            .iter()
+                            .filter(|(_, result)| {
+                                *result == crate::semantic::TraitObligation::Satisfied
+                            })
+                            .count()
+                            != 1
+                    })
+            {
+                continue;
+            }
+            let required = Type::named(*owner);
+            let Some(signature) = declarations.trait_member_type(&required, receiver, member.name)
+            else {
+                continue;
+            };
+            let required = declarations
+                .trait_instance(receiver, &required)
+                .unwrap_or(required);
+            members.push((
+                required,
+                member.name.to_owned(),
+                declarations.resolve_canonical(&signature),
+            ));
+        }
+    }
+    members
+        .sort_by(|left, right| (&left.1, left.0.to_string()).cmp(&(&right.1, right.0.to_string())));
+    members.dedup();
+    members
 }

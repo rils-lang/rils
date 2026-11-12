@@ -203,8 +203,12 @@ Rust `Iterator`，其 `IntoIterator` 来自 blanket impl；Rils 也在标准库�
 集合的消费式迭代器持有对应存储后端的拥有型游标，并实现 Rust 的 `Iterator` trait；
 执行层的 `OwnedElements` 按需移出条目，保留剩余元素遍历和析构。
 `#[rils_trait]` 的方法体会导出为 Rils 默认方法，缺少重写的 impl 自动获得该实现。
-`Iterator` 的默认方法在 trait 定义处编写，由解释器和字节码从同一份生成源码执行；
-`next` 仍是推进迭代器的底层原语。旧数字调用操作码已移除，旧字节码需重新编译。
+共享前端按 trait 声明登记这些方法体，解释器和字节码复用相同查询；默认调用保留
+trait 身份、具体 receiver 类型及关联类型，不按方法名猜测所属 trait。
+已有固有方法、trait 覆盖方法和声明的原生入口仍使用其实现。字节码把需要的默认方法
+编译为普通泛型函数，解释器按具体类型与 trait 实例缓存绑定后的函数。
+`Iterator` 的适配算法沿用该通用路径，`Iter::next` 的底层推进适配仍待单独收拢。
+旧数字调用操作码已移除，旧字节码需重新编译。
 
 Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的真实 Rust
 `Default` impl 使用 `#[rils_impl]` 导出。方法体通过 `SequenceNew` 创建空存储，

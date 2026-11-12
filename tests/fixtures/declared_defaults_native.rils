@@ -1,0 +1,36 @@
+fn check() -> bool {
+    let mut numbers = Vec::from([10i8, 20i8, 30i8]).into_iter();
+    assert!(numbers.nth(1usize) == Some(20i8));
+    assert!(numbers.next() == Some(30i8));
+    assert!(numbers.count() == 0usize);
+
+    let mut words = Vec::from(["first", "second", "third"]).into_iter();
+    assert!(words.nth(1usize).unwrap() == "second");
+    assert!(words.next().unwrap() == "third");
+    assert!(words.count() == 0usize);
+
+    let source = Vec::from(["one", "three", "seven"]);
+    let mut borrowed = source.iter();
+    {
+        let selected = borrowed.nth(1usize).unwrap();
+        assert!(selected.len() == 5usize);
+        assert!(borrowed.next().unwrap().len() == 5usize);
+    }
+    assert!(borrowed.count() == 0usize);
+
+    let mut fields = (1i64..6i64, Vec::from([7, 8, 9]).into_iter());
+    assert!(fields.0.nth(1usize) == Some(2i64));
+    assert!(fields.0.next() == Some(3i64));
+    assert!(fields.0.count() == 2usize);
+    assert!(fields.1.nth(1usize) == Some(8));
+    assert!(fields.1.next() == Some(9));
+    assert!(fields.1.count() == 0usize);
+
+    let mut indexed = [1i8..4i8, 5i8..8i8];
+    assert!(indexed[0].nth(1usize) == Some(2i8));
+    assert!(indexed[0].next() == Some(3i8));
+    assert!(indexed[1].next() == Some(5i8));
+    true
+}
+
+check()

@@ -1,6 +1,92 @@
 use rils::{BytecodeModule, Value, compile, eval_value};
 
 #[test]
+fn declared_defaults_preserve_receiver_types_places_and_trait_identity() {
+    for (name, source) in [
+        (
+            "native receiver types and places",
+            include_str!("fixtures/declared_defaults_native.rils"),
+        ),
+        (
+            "qualified and aliased trait calls",
+            include_str!("fixtures/declared_defaults_qualified.rils"),
+        ),
+        (
+            "user trait identity and inherent priority",
+            include_str!("fixtures/declared_defaults_identity.rils"),
+        ),
+        (
+            "associated item projection",
+            include_str!("fixtures/declared_defaults_associated_item.rils"),
+        ),
+    ] {
+        let expected = Value::from(rils::value::native_bool(true));
+        assert_eq!(eval_value(source).unwrap(), expected, "interpreter: {name}");
+        let compiled = compile(source).unwrap();
+        assert_eq!(compiled.execute_value().unwrap(), expected, "VM: {name}");
+        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            loaded.execute_value().unwrap(),
+            expected,
+            "loaded VM: {name}"
+        );
+    }
+}
+
+#[test]
+fn declared_defaults_preserve_borrow_rules_and_reject_ambiguous_traits() {
+    for (source, diagnostic) in [
+        (
+            include_str!("fixtures/declared_defaults_shared_mutation.rils"),
+            None,
+        ),
+        (
+            include_str!("fixtures/declared_defaults_ambiguous.rils"),
+            Some("ambiguous"),
+        ),
+        (
+            include_str!("fixtures/declared_defaults_qualified_owned.rils"),
+            None,
+        ),
+    ] {
+        let interpreted = eval_value(source)
+            .err()
+            .unwrap_or_else(|| panic!("invalid default call should be rejected:\n{source}"));
+        let compiled = compile(source)
+            .err()
+            .unwrap_or_else(|| panic!("invalid default call should not compile:\n{source}"));
+        if let Some(diagnostic) = diagnostic {
+            assert!(
+                interpreted.to_string().contains(diagnostic),
+                "{interpreted}"
+            );
+            assert!(compiled.to_string().contains(diagnostic), "{compiled}");
+        }
+    }
+}
+
+#[test]
+fn compiled_default_chains_check_nested_borrows_and_callback_receivers() {
+    // The bytecode frontend must visit the complete receiver chain. The AST
+    // interpreter's older ownership-checking gap is tracked separately in TODO.
+    for (source, diagnostic) in [
+        (
+            include_str!("fixtures/declared_defaults_borrowed_callback.rils"),
+            "bound method values cannot capture a local reference",
+        ),
+        (
+            include_str!("fixtures/declared_defaults_active_item.rils"),
+            "while it is referenced",
+        ),
+    ] {
+        let error = compile(source)
+            .err()
+            .unwrap_or_else(|| panic!("invalid default chain should not compile:\n{source}"));
+        assert!(error.to_string().contains(diagnostic), "{error}");
+    }
+}
+
+#[test]
 fn iterator_callbacks_preserve_direct_bound_and_captured_function_signatures() {
     let source = include_str!("fixtures/iterator_callback_signatures.rils");
     let expected = Value::from(rils::value::native_bool(true));

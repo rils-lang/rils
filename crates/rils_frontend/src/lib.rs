@@ -22,7 +22,10 @@ pub mod standard_library;
 mod static_type_check;
 mod trait_check;
 mod trait_defaults;
-pub use trait_defaults::append_bytecode_iterator_defaults;
+pub use trait_defaults::{
+    append_bytecode_trait_defaults, builtin_default_function_name, builtin_trait_default,
+    specialize_builtin_trait_default,
+};
 mod type_inference;
 
 pub use rils_syntax::{ast, default, format, lexer, source, token, types};

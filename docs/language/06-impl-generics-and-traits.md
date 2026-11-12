@@ -515,6 +515,9 @@ Left::value(&both);
 `&mut self` 方法需要显式传入引用。
 `Iterator::next(&mut iterator)`、`Clone::clone(&value)` 等 trait 路径调用可在解释器和字节码 VM 中使用；
 标准库原生方法按 trait 导出符号分派，脚本类型则调用其对应的 trait impl。
+标准库默认方法同样支持 trait 路径、导入别名和 UFCS，例如
+`Iterator::count([1, 2].into_iter())`、`<Iter<i32> as Iterator>::nth(&mut iterator, 1)`。
+它们与方法语法执行同一份默认方法体；接收类型的显式 trait 实现可覆盖默认行为。
 
 标准库 trait 的原生方法也可以使用方法语法，包括满足约束的 `Option<T>`、`Result<T, E>`、tuple 和数组。例如 `value.hash(&mut state)` 会借用 `value`，并通过字段的 `Hash` 实现处理嵌套用户类型；与 `<Type as Hash>::hash(&value, &mut state)` 使用同一实现。
 
