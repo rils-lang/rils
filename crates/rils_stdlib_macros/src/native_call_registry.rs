@@ -37,7 +37,10 @@ impl Parse for Input {
 }
 
 fn collect(input: Input) -> syn::Result<Tokens> {
-    let mut registry = Registry::default();
+    let mut registry = Registry {
+        cursors: decl_rils::structure::cursor::Catalog::from_modules(&input.modules)?,
+        ..Registry::default()
+    };
     for (path, module) in input.modules {
         registry.add_module(&path, &module)?;
     }
@@ -55,6 +58,7 @@ struct Bridge {
 struct Registry {
     bridges: Vec<Bridge>,
     context_functions: BTreeSet<String>,
+    cursors: decl_rils::structure::cursor::Catalog,
 }
 
 struct ContextEntry {
@@ -118,9 +122,10 @@ impl Registry {
         }
         for declaration in decl_rils::export_module::native_declarations(path, module)? {
             let (tokens, free_function) = match declaration {
-                NativeDeclaration::Type { path, module } => {
-                    (decl_rils::registry_tokens(path, module)?, false)
-                }
+                NativeDeclaration::Type { path, module } => (
+                    decl_rils::registry_tokens(path, module, &self.cursors)?,
+                    false,
+                ),
                 NativeDeclaration::Function { path, function } => (
                     decl_rils::function_definition::registry_tokens(path, *function)?,
                     true,
@@ -167,6 +172,21 @@ impl Registry {
             quote!(mod #name { #tokens })
         });
         let borrowed = self.with("call_symbol").map(|bridge| &bridge.name);
+        let cursors = self
+            .with("cursor_descriptor")
+            .map(|bridge| &bridge.name)
+            .collect::<Vec<_>>();
+        let cursor_registry = (!cursors.is_empty()).then(|| quote! {
+            pub fn cursor_item_type(ty: &crate::Type) -> Option<crate::Type> {
+                #(if let Some(item) = #cursors::cursor_item_type(ty) { return Some(item); })*
+                None
+            }
+
+            pub fn cursor_descriptor(ty: &crate::Type) -> Option<Result<std::rc::Rc<crate::value::NativeType>, String>> {
+                #(if let Some(descriptor) = #cursors::cursor_descriptor(ty) { return Some(descriptor); })*
+                None
+            }
+        });
         let contextual = self
             .with("call_context_symbol")
             .map(|bridge| &bridge.name)
@@ -194,6 +214,8 @@ impl Registry {
         });
         quote! {
             #(#modules)*
+
+            #cursor_registry
 
             pub fn is_context_symbol(symbol: &str) -> bool {
                 false #(|| #contextual::is_context_symbol(symbol))*
@@ -248,6 +270,42 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_outputs_resolve_across_modules_before_native_calls_are_generated() {
+        let sources = [
+            include_str!("../tests/fixtures/cursor_sequence.rs"),
+            include_str!("../tests/fixtures/cursor_storage.rs"),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            let definitions = order.into_iter().map(|index| {
+                crate::registry_sources::definition_tokens(
+                    &syn::parse_file(sources[index]).unwrap(),
+                )
+                .unwrap()
+            });
+            let input: Input = syn::parse2(quote!(#(#definitions)*)).unwrap();
+            let generated = collect(input).unwrap();
+            syn::parse2::<syn::File>(generated.clone()).unwrap();
+            let generated = generated.to_string();
+            assert!(!generated.contains("compile_error"), "{generated}");
+            assert!(generated.contains("with_borrowed_sequence"));
+            assert!(generated.contains("with_owned_sequence"));
+            assert!(generated.contains("cursor_descriptor"));
+            assert!(generated.contains("Traversal"));
+            assert!(!generated.contains("indexed_iter"));
+        }
+        let definitions =
+            crate::registry_sources::definition_tokens(&syn::parse_file(sources[0]).unwrap())
+                .unwrap();
+        let generated = collect(syn::parse2(definitions).unwrap())
+            .unwrap()
+            .to_string();
+        assert!(
+            generated.contains("compile_error"),
+            "undeclared cursor must not be guessed from its shape"
+        );
+    }
 
     #[test]
     fn mixed_exports_aggregate_their_generated_entry_points_without_an_owner_catalogue() {

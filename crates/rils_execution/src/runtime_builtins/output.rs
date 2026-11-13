@@ -1,7 +1,7 @@
 //! Cached declaration-owned output plans and generic runtime handle publication.
 use crate::{
     Type, Value,
-    value::{OwnedIteratorValue, record_codec::NativeRecordCodec},
+    value::{NativeCursor, record_codec::NativeRecordCodec},
 };
 use rils_stdlib::native::bridge::{
     NativeBridge, NativeGenerator, NativeOutput, OutputContext, OutputPlan, OutputPlans, OutputRef,
@@ -59,7 +59,7 @@ impl OutputContext for StandardBridge {
         self.plans.register::<T>(self)
     }
     fn register_generator(&self, ty: &Type) -> Result<(), String> {
-        let descriptor = crate::value::owned_descriptor(ty.clone());
+        let descriptor = super::cursor::descriptor(ty)?;
         if self
             .codec
             .borrow()
@@ -77,6 +77,9 @@ impl OutputContext for StandardBridge {
         self.plans.plan(self)
     }
     fn generator_plan(&self, ty: Type, item: Type) -> Result<OutputPlan<NativeGenerator>, String> {
+        if super::cursor::item_type(&ty).as_ref() != Some(&item) {
+            return Err("native generator result does not match its declared cursor item".into());
+        }
         self.register_generator(&ty)?;
         let layout = self.layout(&ty)?;
         // Resolve only after every dependency has registered its native layout.
@@ -92,8 +95,8 @@ impl OutputContext for StandardBridge {
                 let _ = prepared.set((layout, codec));
             }
             let (item, codec) = prepared.get().expect("prepared generator output");
-            let iterator = OwnedIteratorValue::from_generator(items, item.clone(), codec.clone())?;
-            DynamicValue::from_rust(layout, iterator)
+            let cursor = NativeCursor::from_generator(items, item.clone(), codec.clone())?;
+            DynamicValue::from_rust(layout, cursor)
         }))
     }
 }

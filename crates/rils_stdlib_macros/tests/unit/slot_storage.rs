@@ -39,7 +39,10 @@ fn slot_bridge_calls_arbitrary_declared_methods_and_hides_the_backend() {
     assert!(bridge.contains("commit_receiver_context"), "{bridge}");
     assert!(bridge.contains("fresh_result_context"), "{bridge}");
     assert!(!bridge.contains("native_storage"));
-    assert!(super::super::vector::tokens(&definition).is_none());
+    assert!(
+        super::super::vector::tokens(&definition, &super::super::cursor::Catalog::default())
+            .is_none()
+    );
 }
 
 #[test]

@@ -197,15 +197,12 @@ fn path_tokens(
         }
     }
 
-    let path_name = if is_single_segment && name == "Iterator" {
-        "Iter".to_owned()
-    } else {
-        path.segments
-            .iter()
-            .map(|segment| segment.ident.to_string())
-            .collect::<Vec<_>>()
-            .join("::")
-    };
+    let path_name = path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::");
     let path_name = LitStr::new(&path_name, last.ident.span());
     Ok(quote!(TypePattern::Named {
         path: #path_name,

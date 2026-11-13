@@ -130,7 +130,8 @@ macro_rules! map_cloned_iterator {
                 }
                 _ => Err("hash collection requires native sequence storage".into()),
             })?;
-            context.publish_owned_iterator(layout, items)
+            let iterator_type = crate::stdlib::iterator::iter_type(layout.rils_type().clone());
+            context.publish_owned_iterator(iterator_type, layout, items)
         }
     };
 }

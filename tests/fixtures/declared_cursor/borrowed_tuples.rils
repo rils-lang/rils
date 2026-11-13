@@ -1,0 +1,33 @@
+// Equal-shaped outputs from separate owners must retain their own reference paths.
+fn inspect() -> bool {
+    let mut left: HashMap<i32, string> = HashMap::new();
+    left.insert(11, "left!");
+    let mut right: BTreeMap<i32, string> = BTreeMap::new();
+    right.insert(22, "right!");
+    let sources = (left, right);
+    let mut left_cursor = sources.0.iter();
+    let mut right_cursor = sources.1.iter();
+    let left_entry = left_cursor.next().unwrap();
+    let right_entry = Iterator::next(&mut right_cursor).unwrap();
+    let nested = Some((left_entry, right_entry));
+    let mut copied = nested.unwrap();
+    let original = nested.unwrap();
+    let alternate = 99;
+    let mut copied_left = copied.0;
+    copied_left.0 = &alternate;
+    copied.0 = copied_left;
+    let changed = copied.0;
+    let original_left = original.0;
+    let original_right = original.1;
+    if *changed.0 != 99 { return false; }
+    if *original_left.0 != 11 || *original_right.0 != 22 { return false; }
+    if original_left.1.len() != 5usize || original_right.1.len() != 6usize { return false; }
+    assert!(left_cursor.next().is_none());
+    assert!(right_cursor.next().is_none());
+    assert!(sources.0.len() == 1usize && sources.1.len() == 1usize);
+    let mut observed = 0;
+    for entry in sources.0.iter() { observed = observed + *entry.0; }
+    for entry in sources.1.iter() { observed = observed + *entry.0; }
+    observed == 33 && *original_left.0 == 11 && *original_right.0 == 22
+}
+inspect()

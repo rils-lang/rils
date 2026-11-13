@@ -5,9 +5,6 @@ use rils_stdlib_macros::decl_rils;
 
 mod format;
 
-/// The exported string methods use the common iterator adapter.
-pub type Iterator<T> = Iter<T>;
-
 fn optional<T>(value: std::option::Option<T>) -> Option<T> {
     match value {
         Some(value) => Option::Some(value),
@@ -17,7 +14,7 @@ fn optional<T>(value: std::option::Option<T>) -> Option<T> {
 
 #[decl_rils(core::string)]
 mod native {
-    use super::{Iter, Iterator, Option, optional};
+    use super::{Iter, Option, optional};
 
     /// An owned UTF-8 string.
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -136,7 +133,7 @@ mod native {
         }
         /// Iterates over Unicode scalar values.
         #[export_rils]
-        pub fn chars(&self) -> Iterator<char> {
+        pub fn chars(&self) -> Iter<char> {
             let source = self.0.clone();
             let mut offset = 0;
             Iter::from_generator(std::iter::from_fn(move || {
@@ -147,7 +144,7 @@ mod native {
         }
         /// Iterates over UTF-8 bytes.
         #[export_rils]
-        pub fn bytes(&self) -> Iterator<u8> {
+        pub fn bytes(&self) -> Iter<u8> {
             let source = self.0.clone();
             let mut offset = 0;
             Iter::from_generator(std::iter::from_fn(move || {
@@ -158,7 +155,7 @@ mod native {
         }
         /// Iterates over lines without their terminators.
         #[export_rils]
-        pub fn lines(&self) -> Iterator<String> {
+        pub fn lines(&self) -> Iter<String> {
             let source = self.0.clone();
             let mut offset = 0;
             Iter::from_generator(std::iter::from_fn(move || {
@@ -174,7 +171,7 @@ mod native {
         }
         /// Iterates over substrings separated by the pattern.
         #[export_rils]
-        pub fn split(&self, pattern: String) -> Iterator<String> {
+        pub fn split(&self, pattern: String) -> Iter<String> {
             let source = self.0.clone();
             let pattern = pattern.0;
             let mut offset = 0;

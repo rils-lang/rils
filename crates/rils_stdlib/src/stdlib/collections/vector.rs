@@ -151,7 +151,7 @@ mod native {
     impl<T, S: rils_stdlib::storage::SequenceIntoIter> IntoIterator for Vec<T, S> {
         #[rils_associated(T)]
         type Item = S::Item;
-        #[rils_associated(Iterator<T>)]
+        #[rils_associated(Iter<T>)]
         type IntoIter = S::IntoIter;
         /// Consumes the Vec and creates an iterator.
         fn into_iter(self) -> Self::IntoIter {

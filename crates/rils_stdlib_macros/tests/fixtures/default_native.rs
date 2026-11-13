@@ -34,7 +34,7 @@ mod native {
 
     impl<T, S: super::SequenceIter> Vec<T, S> {
         #[export_rils]
-        #[rils_return(Iter<&T>)]
+        #[rils_return(Traversal<&T>)]
         pub fn scan(&self) -> Result<usize, String> {
             self.0.iter().map(|count| count + 3)
         }
@@ -57,9 +57,29 @@ mod native {
             !self.0.is_empty()
         }
     }
+    #[rils_struct]
+    pub struct Traversal<
+        T,
+        #[rils_storage(cursor(T), storage_fixture::fixture::Traversal)] S = std::vec::IntoIter<T>,
+    >(S, std::marker::PhantomData<T>);
+
+    impl<T, S> Traversal<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
+
+    #[rils_impl]
+    impl<T, S: std::iter::Iterator> std::iter::Iterator for Traversal<T, S> {
+        #[rils_associated(T)]
+        type Item = S::Item;
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next()
+        }
+    }
 }
 
-pub use native::Vec;
+pub use native::{Traversal, Vec};
 
 // A backend with no Rust Vec or element allocation.
 pub struct Length(pub usize);

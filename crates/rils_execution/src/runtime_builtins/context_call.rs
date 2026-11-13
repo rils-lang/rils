@@ -528,12 +528,13 @@ impl<E> NativeCallContext for Context<'_, E> {
 
     fn publish_owned_iterator(
         &self,
+        iterator_type: Type,
         item_layout: Rc<DynamicLayout>,
         items: Vec<DynamicValue>,
     ) -> Result<Value, Self::Error> {
-        let iterator =
-            crate::value::OwnedIteratorValue::from_native(items, item_layout, self.codec.clone())?;
-        Ok(Value::from_owned_iterator(iterator))
+        let cursor =
+            crate::value::NativeCursor::from_native(items, item_layout, self.codec.clone())?;
+        Value::from_cursor(iterator_type, cursor).map_err(Into::into)
     }
 }
 

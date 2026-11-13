@@ -1,7 +1,13 @@
+extern crate self as rils_builtins;
 extern crate self as rils_stdlib;
 extern crate self as rils_value;
 extern crate self as storage_fixture;
 pub type DynamicValue = ();
+#[derive(Clone, Copy)]
+pub enum TypePattern {
+    Generic(&'static str),
+    Reference { mutable: bool, inner: &'static Self },
+}
 pub struct FixtureBackend;
 #[path = "support/storage_schema.rs"]
 pub mod storage;
@@ -87,10 +93,18 @@ mod sequence_access {
         arguments: &[Value],
         schema: &EntrySchema,
         method: &str,
+        item_pattern: super::TypePattern,
         call: impl FnOnce(fixture::Length) -> Result<usize, String>,
     ) -> Result<Value, String> {
         assert_eq!(schema.owner, "Vec");
         assert_eq!(method, "scan");
+        assert!(matches!(
+            item_pattern,
+            super::TypePattern::Reference {
+                mutable: false,
+                inner: &super::TypePattern::Generic("T")
+            }
+        ));
         let [Value::Usize(length)] = arguments else {
             return Err("invalid iterator receiver".into());
         };
@@ -174,6 +188,10 @@ fn custom_mutation_methods_execute_their_bodies_and_preserve_failures() {
 
 #[test]
 fn renamed_iterator_method_executes_its_body_and_preserves_errors() {
+    assert_eq!(
+        fixture::Traversal::<usize>::with_storage(vec![5].into_iter()).next(),
+        Some(5)
+    );
     let symbol = "core::fixture::vec::scan";
     for (length, expected) in [
         (0, Ok(Value::Usize(3))),

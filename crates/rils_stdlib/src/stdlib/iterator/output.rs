@@ -4,10 +4,7 @@ use crate::native::bridge::{NativeOutput, OutputContext, OutputPlan};
 
 impl<T: NativeOutput> NativeOutput for Iter<T> {
     fn output_type() -> crate::Type {
-        crate::Type::Named {
-            name: "Iter".into(),
-            arguments: vec![T::output_type()],
-        }
+        super::iter_type(T::output_type())
     }
     fn prepare(context: &impl OutputContext) -> Result<OutputPlan<Self>, String> {
         let item = context.plan::<T>()?;

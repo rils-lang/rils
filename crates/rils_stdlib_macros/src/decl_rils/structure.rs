@@ -10,6 +10,7 @@ use syn::{
 use crate::type_patterns;
 
 mod context_call;
+pub(crate) mod cursor;
 pub(crate) mod mapped_primitive;
 mod metadata;
 mod native;
@@ -29,8 +30,9 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 pub(super) fn registry_tokens(
     path: Path,
     module: ItemMod,
+    cursors: &cursor::Catalog,
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
-    native::registry_tokens(&Definition::parse(path, module)?)
+    native::registry_tokens(&Definition::parse(path, module)?, cursors)
 }
 
 pub(crate) mod instances;

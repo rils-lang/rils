@@ -1,19 +1,22 @@
 use std::rc::Rc;
 
-use rils_value::SequenceIteratorLease;
+use rils_value::{DynamicValue, SequenceIteratorLease};
 
 use crate::types::Type;
 
 use super::record_codec::NativeRecordCodec;
-use super::{ReferenceValue, Value};
+use super::{ReferenceValue, storage::PreparedOption};
 
+#[path = "iterator/cursor.rs"]
+mod cursor;
 #[path = "iterator/native.rs"]
 mod native;
-pub(crate) use native::owned_descriptor;
+pub use cursor::NativeCursor;
 
-#[path = "iterator/owned.rs"]
-mod owned;
-pub use owned::OwnedIteratorValue;
+#[path = "iterator/projection.rs"]
+mod projection;
+pub(crate) use projection::BorrowedIteratorProjection;
+use projection::PreparedProjection;
 
 pub struct BorrowedIndexedIteratorValue {
     pub source: Rc<ReferenceValue>,
@@ -21,53 +24,10 @@ pub struct BorrowedIndexedIteratorValue {
     pub index: std::cell::Cell<usize>,
     pub length: usize,
     pub element_type: Type,
-    pub(crate) projection: BorrowedIteratorProjection,
+    projection: PreparedProjection,
     pub iterator_type: Type,
-    pub native_codec: Option<Rc<NativeRecordCodec>>,
-}
-
-/// The declaration determines which stored type parameter each reference projects.
-pub(crate) enum BorrowedIteratorProjection {
-    Reference { path: Vec<usize>, inner: Type },
-    Tuple(Vec<Self>),
-}
-
-impl BorrowedIteratorProjection {
-    pub(crate) fn item_type(&self) -> Type {
-        match self {
-            Self::Reference { inner, .. } => Type::Reference {
-                mutable: false,
-                inner: Box::new(inner.clone()),
-            },
-            Self::Tuple(fields) => Type::Tuple(fields.iter().map(Self::item_type).collect()),
-        }
-    }
-
-    fn project(&self, entry: &Rc<ReferenceValue>) -> Result<Value, String> {
-        match self {
-            Self::Reference { path, .. } => {
-                let mut source = entry.clone();
-                for index in path {
-                    source = Rc::new(
-                        source
-                            .project_native_field(&index.to_string())?
-                            .ok_or("iterator field has no native path")?,
-                    );
-                }
-                source
-                    .reborrow(false)
-                    .map(|reference| Value::from_reference(Rc::new(reference)))
-            }
-            Self::Tuple(fields) => {
-                let values = fields
-                    .iter()
-                    .map(|field| field.project(entry))
-                    .collect::<Result<Vec<_>, _>>()?;
-                super::storage::TypedStorageContext::new(&[], &[])
-                    .construct_tuple(&self.item_type(), values)
-            }
-        }
-    }
+    native_codec: Rc<NativeRecordCodec>,
+    next_output: Rc<PreparedOption>,
 }
 
 pub enum IndexedIteratorStorage {
@@ -79,11 +39,46 @@ pub enum IndexedIteratorStorage {
 }
 
 impl BorrowedIndexedIteratorValue {
-    pub fn item_type(&self) -> Type {
-        self.projection.item_type()
+    pub(crate) fn new(
+        source: Rc<ReferenceValue>,
+        storage: IndexedIteratorStorage,
+        length: usize,
+        element_type: Type,
+        projection: BorrowedIteratorProjection,
+        iterator_type: Type,
+        native_codec: Rc<NativeRecordCodec>,
+    ) -> Result<Self, String> {
+        let projection = projection.prepare(&native_codec)?;
+        let next_output = Rc::new(PreparedOption::from_shared_layout(
+            projection.layout.clone(),
+            native_codec.clone(),
+        )?);
+        Ok(Self {
+            source,
+            storage,
+            index: std::cell::Cell::new(0),
+            length,
+            element_type,
+            projection,
+            iterator_type,
+            native_codec,
+            next_output,
+        })
     }
 
-    pub fn next(&self) -> Result<Option<Value>, String> {
+    pub fn item_type(&self) -> Type {
+        self.projection.layout.rils_type().clone()
+    }
+
+    pub(crate) fn output_plan(&self) -> Rc<PreparedOption> {
+        self.next_output.clone()
+    }
+
+    pub(crate) fn codec(&self) -> Rc<NativeRecordCodec> {
+        self.native_codec.clone()
+    }
+
+    pub(crate) fn next_native(&self) -> Result<Option<DynamicValue>, String> {
         match &self.storage {
             IndexedIteratorStorage::NativeArray => {
                 self.source.with_native_view(|view| {
@@ -108,7 +103,7 @@ impl BorrowedIndexedIteratorValue {
         }
         let entry = Rc::new(
             self.source
-                .project_native_index_with_codec(index, self.native_codec.clone())?
+                .project_native_index_with_codec(index, Some(self.native_codec.clone()))?
                 .ok_or("iterator element has no native path")?,
         );
         let item = self.projection.project(&entry)?;

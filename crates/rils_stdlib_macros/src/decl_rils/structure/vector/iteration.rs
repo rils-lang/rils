@@ -1,7 +1,11 @@
 //! Iterator bridges selected by declared receiver and item shapes.
 use super::*;
 
-pub(super) fn supports(method: &ImplItemFn, parameters: &[syn::Ident]) -> bool {
+pub(super) fn supports(
+    method: &ImplItemFn,
+    parameters: &[syn::Ident],
+    cursors: &cursor::Catalog,
+) -> bool {
     if method.sig.inputs.len() != 1
         || !method
             .sig
@@ -10,21 +14,12 @@ pub(super) fn supports(method: &ImplItemFn, parameters: &[syn::Ident]) -> bool {
     {
         return false;
     }
-    let Ok((Type::Path(path), _)) = signature::language_output(method) else {
+    let Ok((output, _)) = signature::language_output(method) else {
         return false;
     };
-    if path.qself.is_some() || path.path.segments.len() != 1 {
-        return false;
-    }
-    let segment = &path.path.segments[0];
-    if segment.ident != "Iter" {
-        return false;
-    }
-    let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return false;
-    };
-    args.args.len() == 1
-        && matches!(args.args.first(), Some(GenericArgument::Type(ty)) if shared_item(ty, parameters))
+    cursors
+        .item_type(&output)
+        .is_some_and(|item| shared_item(&item, parameters))
 }
 
 fn shared_item(ty: &Type, parameters: &[syn::Ident]) -> bool {
@@ -46,6 +41,7 @@ pub(super) fn owned(
     method: &ImplItemFn,
     implementation: Option<&ItemImpl>,
     parameters: &[syn::Ident],
+    cursors: &cursor::Catalog,
 ) -> bool {
     if method.sig.inputs.len() != 1 || !method.sig.receiver().is_some_and(|r| r.reference.is_none())
     {
@@ -64,20 +60,12 @@ pub(super) fn owned(
     let ReturnType::Type(_, output) = &method.sig.output else {
         return false;
     };
-    let Ok(Type::Path(path)) = normalize_trait_type(output, implementation) else {
+    let Ok(output) = normalize_trait_type(output, implementation) else {
         return false;
     };
-    if path.qself.is_some() || path.path.segments.len() != 1 {
-        return false;
-    }
-    let PathArguments::AngleBracketed(args) = &path.path.segments[0].arguments else {
-        return false;
-    };
-    !args.args.is_empty()
-        && args
-            .args
-            .iter()
-            .all(|arg| matches!(arg, GenericArgument::Type(ty) if owned_item(ty, parameters)))
+    cursors
+        .item_type(&output)
+        .is_some_and(|item| owned_item(&item, parameters))
 }
 
 fn owned_item(ty: &Type, parameters: &[syn::Ident]) -> bool {
@@ -100,53 +88,59 @@ mod tests {
         let parameters = [syn::parse_quote!(K), syn::parse_quote!(V)];
         for method in [
             syn::parse_quote!(
-                #[rils_return(Iter<&K>)]
+                #[rils_return(Traversal<&K>)]
                 fn walk(&self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
             syn::parse_quote!(
-                #[rils_return(Iter<(&V, (&K, &V))>)]
+                #[rils_return(Traversal<(&V, (&K, &V))>)]
+                fn walk(&self) -> S::IterOutput<'_> {
+                    todo!()
+                }
+            ),
+            syn::parse_quote!(
+                #[rils_return(Entries<&K, &V>)]
                 fn walk(&self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
         ] {
-            assert!(supports(&method, &parameters));
+            assert!(supports(&method, &parameters, &cursor::fixture_catalog()));
         }
         for method in [
             syn::parse_quote!(
-                #[rils_return(Iter<K>)]
+                #[rils_return(Traversal<K>)]
                 fn iter(&self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
             syn::parse_quote!(
-                #[rils_return(Iter<&Other>)]
+                #[rils_return(Traversal<&Other>)]
                 fn iter(&self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
             syn::parse_quote!(
-                #[rils_return(Iter<(&K, &mut V)>)]
+                #[rils_return(Traversal<(&K, &mut V)>)]
                 fn iter(&self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
             syn::parse_quote!(
-                #[rils_return(Iter<&K>)]
+                #[rils_return(Traversal<&K>)]
                 fn iter(self) -> S::IterOutput<'static> {
                     todo!()
                 }
             ),
             syn::parse_quote!(
-                #[rils_return(Iter<&K>)]
+                #[rils_return(Traversal<&K>)]
                 fn iter(&mut self) -> S::IterOutput<'_> {
                     todo!()
                 }
             ),
         ] {
-            assert!(!supports(&method, &parameters));
+            assert!(!supports(&method, &parameters, &cursor::fixture_catalog()));
         }
     }
 }

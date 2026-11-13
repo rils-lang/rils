@@ -232,19 +232,29 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
-    #[rils_layout(independent)]
-    pub struct BTreeSetIntoIter<T>(std::collections::btree_set::IntoIter<T>);
+    pub struct BTreeSetIntoIter<
+        T,
+        #[rils_storage(cursor(T), rils_stdlib::stdlib::collections::BTreeSetIntoIter)] S = std::collections::btree_set::IntoIter<T>,
+    >(S, std::marker::PhantomData<T>);
+
+    impl<T, S> BTreeSetIntoIter<T, S> {
+        /// Wrap a cursor backend without copying or converting its items.
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
     #[rils_impl]
-    impl<T> std::iter::Iterator for BTreeSetIntoIter<T> {
-        type Item = T;
+    impl<T, S: std::iter::Iterator> std::iter::Iterator for BTreeSetIntoIter<T, S> {
+        #[rils_associated(T)]
+        type Item = S::Item;
         /// Returns the next owned entry.
-        fn next(&mut self) -> std::option::Option<T> {
+        fn next(&mut self) -> std::option::Option<Self::Item> {
             self.0.next()
         }
     }
     impl<T> From<std::collections::btree_set::IntoIter<T>> for BTreeSetIntoIter<T> {
         fn from(cursor: std::collections::btree_set::IntoIter<T>) -> Self {
-            Self(cursor)
+            Self::with_storage(cursor)
         }
     }
 }

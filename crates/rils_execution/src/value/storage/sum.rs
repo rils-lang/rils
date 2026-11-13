@@ -1,6 +1,6 @@
 //! Construct typed sums and propagate errors directly into native storage.
 
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
 
 use rils_value::DynamicValue;
 
@@ -80,7 +80,8 @@ impl TypedStorageContext<'_> {
 #[derive(Clone)]
 pub(crate) struct PreparedOption {
     layout: Rc<rils_value::DynamicLayout>,
-    codec: NativeRecordCodec,
+    codec: Rc<NativeRecordCodec>,
+    descriptor: OnceCell<Rc<rils_value::DynamicType<Value>>>,
 }
 
 impl PreparedOption {
@@ -88,18 +89,33 @@ impl PreparedOption {
         item: Rc<rils_value::DynamicLayout>,
         codec: NativeRecordCodec,
     ) -> Result<Self, String> {
+        Self::from_shared_layout(item, Rc::new(codec))
+    }
+
+    pub(crate) fn from_shared_layout(
+        item: Rc<rils_value::DynamicLayout>,
+        codec: Rc<NativeRecordCodec>,
+    ) -> Result<Self, String> {
         Ok(Self {
             layout: rils_value::DynamicLayout::option(item)?,
             codec,
+            descriptor: OnceCell::new(),
         })
     }
 
-    pub(crate) fn construct_native(self, item: Option<DynamicValue>) -> Result<Value, String> {
+    pub(crate) fn construct_native(&self, item: Option<DynamicValue>) -> Result<Value, String> {
         let payload = match item {
-            Some(item) => DynamicValue::some(self.layout, item)?,
-            None => DynamicValue::none(self.layout)?,
+            Some(item) => DynamicValue::some(self.layout.clone(), item)?,
+            None => DynamicValue::none(self.layout.clone())?,
         };
-        super::super::native_instance::from_native(payload, Rc::new(self.codec))
+        let descriptor = self.descriptor.get_or_init(|| {
+            Rc::new(
+                rils_value::DynamicType::new(self.layout.clone())
+                    .register_metadata(self.codec.clone()),
+            )
+        });
+        super::super::native_instance::with_descriptor(descriptor.clone(), payload)
+            .map(Value::Dynamic)
     }
 
     pub(crate) fn new(
@@ -123,7 +139,8 @@ impl PreparedOption {
         };
         Ok(Self {
             layout: rils_value::DynamicLayout::option(child)?,
-            codec,
+            codec: Rc::new(codec),
+            descriptor: OnceCell::new(),
         })
     }
 
@@ -135,10 +152,13 @@ impl PreparedOption {
                     .option_item()
                     .ok_or("Option has no item layout")?
                     .clone();
-                DynamicValue::some(self.layout, self.codec.into_native(item, child)?)?
+                DynamicValue::some(
+                    self.layout,
+                    Rc::make_mut(&mut self.codec).into_native(item, child)?,
+                )?
             }
             None => DynamicValue::none(self.layout)?,
         };
-        super::super::native_instance::from_native(payload, Rc::new(self.codec))
+        super::super::native_instance::from_native(payload, self.codec)
     }
 }

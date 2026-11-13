@@ -5,10 +5,11 @@ pub(crate) struct BorrowedSequence<'a> {
     value: &'a Value,
     schema: &'a rils_stdlib::storage::EntrySchema,
     method: &'a str,
+    item_pattern: rils_builtins::TypePattern,
 }
 impl rils_stdlib::storage::SequenceIter for BorrowedSequence<'_> {
     type IterOutput<'a>
-        = Result<Value, String>
+        = Result<crate::value::BorrowedIndexedIteratorValue, String>
     where
         Self: 'a;
     fn iter(&self) -> Self::IterOutput<'_> {
@@ -16,6 +17,7 @@ impl rils_stdlib::storage::SequenceIter for BorrowedSequence<'_> {
             std::slice::from_ref(self.value),
             self.schema,
             self.method,
+            self.item_pattern,
         )
     }
 }
@@ -24,7 +26,10 @@ pub(crate) fn with_borrowed_sequence(
     arguments: &[Value],
     schema: &rils_stdlib::storage::EntrySchema,
     method: &str,
-    call: impl FnOnce(BorrowedSequence<'_>) -> Result<Value, String>,
+    item_pattern: rils_builtins::TypePattern,
+    call: impl FnOnce(
+        BorrowedSequence<'_>,
+    ) -> Result<crate::value::BorrowedIndexedIteratorValue, String>,
 ) -> Result<Value, String> {
     let [value] = arguments else {
         return Err("borrowed sequence call expects one receiver".into());
@@ -32,11 +37,17 @@ pub(crate) fn with_borrowed_sequence(
     if value.as_reference().is_none() {
         return Err("borrowed sequence call requires a reference".into());
     }
-    call(BorrowedSequence {
+    let source = call(BorrowedSequence {
         value,
         schema,
         method,
-    })
+        item_pattern,
+    })?;
+    let iterator_type = source.iterator_type.clone();
+    Value::from_cursor(
+        iterator_type,
+        crate::value::NativeCursor::from_borrowed(source),
+    )
 }
 
 /// Validate and retain native storage before calling an owning standard-library body.
@@ -68,11 +79,15 @@ pub(crate) fn with_owned_sequence(
         (items, codec)
     };
     let item_layout = items.item_layout().clone();
+    let declared_item = super::super::cursor::item_type(&iterator_type)
+        .ok_or("sequence result has no declared cursor storage")?;
+    if &declared_item != item_layout.rils_type() {
+        return Err("sequence result cursor has a different declared item type".into());
+    }
     let items = call(items);
     if !item_layout.compatible_with(items.item_layout()) {
         return Err("sequence method returned a different iterator element layout".into());
     }
-    let iterator = crate::value::OwnedIteratorValue::from_cursor(items, codec)?
-        .with_iterator_type(iterator_type);
-    Ok(Value::from_owned_iterator(iterator))
+    let cursor = crate::value::NativeCursor::from_elements(items, codec)?;
+    Value::from_cursor(iterator_type, cursor)
 }

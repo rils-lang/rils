@@ -3,15 +3,20 @@
 use super::*;
 
 pub(super) fn expand(path: Path, module: ItemMod) -> TokenStream {
-    let result = Definition::parse(path, module).and_then(|definition| tokens(&definition));
+    let result = cursor::Catalog::from_definition(&path, &module).and_then(|cursors| {
+        Definition::parse(path, module).and_then(|definition| tokens(&definition, &cursors))
+    });
     match result {
         Ok(tokens) => tokens.into(),
         Err(error) => error.into_compile_error().into(),
     }
 }
 
-fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
-    registry_tokens(definition)?.ok_or_else(|| {
+fn tokens(
+    definition: &Definition,
+    cursors: &cursor::Catalog,
+) -> syn::Result<proc_macro2::TokenStream> {
+    registry_tokens(definition, cursors)?.ok_or_else(|| {
         Error::new_spanned(
             &definition.item,
             "exported native receiver has no value adapter; implement its conversion",
@@ -21,6 +26,7 @@ fn tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
 
 pub(super) fn registry_tokens(
     definition: &Definition,
+    cursors: &cursor::Catalog,
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
     if let Some(context) = super::context_call::tokens(definition)? {
         let mut ordinary = definition.clone();
@@ -42,7 +48,7 @@ pub(super) fn registry_tokens(
         let rest = if ordinary.methods.is_empty() && ordinary.exported_impls.is_empty() {
             None
         } else {
-            registry_tokens(&ordinary)?
+            registry_tokens(&ordinary, cursors)?
         };
         return Ok(Some(quote!(#context #rest)));
     }
@@ -52,7 +58,7 @@ pub(super) fn registry_tokens(
     if let Some(tokens) = super::mapped_primitive::native_tokens(definition)? {
         return Ok(Some(tokens));
     }
-    if let Some(tokens) = super::vector::tokens(definition) {
+    if let Some(tokens) = super::vector::tokens(definition, cursors) {
         return Ok(Some(tokens));
     }
     if let Some(tokens) = super::opaque_call::tokens(definition)? {
@@ -61,32 +67,5 @@ pub(super) fn registry_tokens(
     if let Some(tokens) = super::slot_call::tokens(definition)? {
         return Ok(Some(tokens));
     }
-    let adapter = match definition.item.ident.to_string().as_str() {
-        "Iter" => quote!(super::super::indexed_iter),
-        _ => return Ok(None),
-    };
-    let module = &definition.path;
-    let arms = definition
-        .methods
-        .iter()
-        .chain(exported_trait_methods(definition).map(|(method, _)| method))
-        .map(|method| {
-            let name = &method.sig.ident;
-            let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
-            let arity = method.sig.inputs.len();
-            let call = quote!(Some(#adapter::#name(arguments)));
-            Ok(quote! {
-                #symbol => if arguments.len() == #arity {
-                    #call
-                } else {
-                    Some(Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len())))
-                },
-            })
-        })
-        .collect::<syn::Result<Vec<_>>>()?;
-    Ok(Some(quote! {
-        pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#arms)* _ => { let _ = arguments; None } }
-        }
-    }))
+    super::cursor::tokens(definition)
 }

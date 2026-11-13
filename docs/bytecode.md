@@ -225,7 +225,9 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 `BytecodeModule::validate_host` 或正常执行路径链接到 `BytecodeHost`。自定义
 `Iterator`/`IntoIterator` 的脚本方法登记在模块迭代表中，`for` 会通过普通 VM 调用帧驱动它们。
 标准库 trait 默认方法从声明的方法体编译为普通函数，不写入专用数字 ID；
-`Iter::next` 仍由运行时适配推进。旧 Iterator 数字调用操作码已移除，相关字节码需从源码重新编译。
+`Iter` 及集合 IntoIter 的 `next` 由 `cursor(...)` 声明生成原生注册，调用标准库真实 Rust 方法体；
+执行层仅提供存储游标、引用投影和输出转换。此项不改变指令或 v8 编码。
+旧 Iterator 数字调用操作码已移除，相关旧字节码需从源码重新编译。
 旧 Sequence 的六个数字 ID（`0x0100` 至 `0x0105`）已移除。包含这些调用的旧
 `.rilbc` v8 文件不能继续使用；应从源码重新编译，Unity `.bytes` 和嵌入 `.rilslib` 的字节码模块也应重新生成。
 跨工具交换使用严格、确定性排序的 [Host Manifest v5](capi/host-manifest.md)，不直接序列化 Rust 结构。

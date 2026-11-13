@@ -136,6 +136,25 @@ fn native_operations_keep_the_original_slot_borrowed() {
 }
 
 #[test]
+fn registered_trait_methods_reject_incorrect_declared_return_shapes() {
+    for result in [
+        Value::from(rils_execution::value::native_i32(42)),
+        Value::from(rils_execution::value::native_bool(false)),
+    ] {
+        let descriptor = Rc::new(
+            NativeType::new::<()>(Type::named("InvalidIterator"))
+                .register_method("Iterator::next", move |_| Ok(result.clone())),
+        );
+        let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+        slot.borrow_mut()
+            .initialize(Value::Native(NativeObject::new(descriptor, ()).unwrap()));
+        let receiver = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
+        let error = call("Iterator", "next", &receiver).unwrap_err();
+        assert!(error.contains("must return Option"), "{error}");
+    }
+}
+
+#[test]
 fn clone_projected_value_preserves_owner_and_reference_identity() {
     let context = TypedStorageContext::new(&[], &[]);
     let Value::Dynamic(tuple) = context

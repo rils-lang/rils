@@ -4,8 +4,8 @@ use rils_execution::{
     Type, Value,
     environment::Environment,
     value::{
-        NativeType, OwnedIteratorValue, ReferenceValue, native_instance::NativeInstancePlace,
-        native_ops, record_codec::NativeRecordCodec, storage::TypedStorageContext,
+        NativeCursor, NativeType, ReferenceValue, native_instance::NativeInstancePlace, native_ops,
+        record_codec::NativeRecordCodec, storage::TypedStorageContext,
     },
 };
 use rils_value::DynamicValue;
@@ -35,9 +35,11 @@ fn native_iteration_moves_non_clone_payloads_and_drops_the_unconsumed_tail() {
         let items = (0..length)
             .map(|_| DynamicValue::from_rust(layout.clone(), Probe(drops.clone())).unwrap())
             .collect();
-        let iterator = Value::from_owned_iterator(
-            OwnedIteratorValue::from_native(items, layout, codec).unwrap(),
-        );
+        let iterator = Value::from_cursor(
+            rils_stdlib::stdlib::iterator::iter_type(layout.rils_type().clone()),
+            NativeCursor::from_native(items, layout, codec).unwrap(),
+        )
+        .unwrap();
         assert!(!iterator.is_copy());
         assert!(iterator.clone_owned().is_err());
         let first = advance(&iterator);
@@ -79,9 +81,11 @@ fn owned_iterator_native_children_preserve_local_reference_provenance() {
         .unwrap();
     let mut codec = NativeRecordCodec::new();
     let item = codec.into_native(reference, layout.clone()).unwrap();
-    let iterator = Value::from_owned_iterator(
-        OwnedIteratorValue::from_native(vec![item], layout, codec).unwrap(),
-    );
+    let iterator = Value::from_cursor(
+        rils_stdlib::stdlib::iterator::iter_type(ty),
+        NativeCursor::from_native(vec![item], layout, codec).unwrap(),
+    )
+    .unwrap();
     assert!(iterator.contains_reference());
     assert!(iterator.contains_local_reference(&environment));
     let tuple_type = Type::Tuple(vec![Type::of_value(&iterator).unwrap()]);
@@ -121,7 +125,61 @@ fn iterator_construction_rejects_wrong_layouts_before_advancing() {
     let wrong =
         DynamicValue::from_rust(rils_value::DynamicLayout::copy_of::<bool>(Type::Bool), true)
             .unwrap();
+    assert!(NativeCursor::from_native(vec![wrong], layout, NativeRecordCodec::new()).is_err());
+}
+
+#[test]
+fn cursor_publication_checks_declared_item_before_any_advance() {
+    let drops = Rc::new(Cell::new(0));
+    let descriptor = Rc::new(NativeType::new::<Probe>(Type::named("Probe")));
+    let layout = descriptor.layout_handle();
+    let mut codec = NativeRecordCodec::new();
+    codec.register_native_type(descriptor).unwrap();
+    let cursor = NativeCursor::from_native(
+        vec![DynamicValue::from_rust(layout.clone(), Probe(drops.clone())).unwrap()],
+        layout,
+        codec,
+    )
+    .unwrap();
+    let error = Value::from_cursor(rils_stdlib::stdlib::iterator::iter_type(Type::I32), cursor)
+        .expect_err("wrong declared item must fail");
+    assert!(error.contains("expects i32 items, found Probe"), "{error}");
+    assert_eq!(drops.get(), 1);
+
+    for ty in [
+        Type::Unknown,
+        rils_stdlib::stdlib::iterator::iter_type(Type::Unknown),
+        Type::named("UndeclaredCursor"),
+    ] {
+        let layout = rils_value::DynamicLayout::copy_of::<i32>(Type::I32);
+        let cursor = NativeCursor::from_native(vec![], layout, NativeRecordCodec::new()).unwrap();
+        assert!(Value::from_cursor(ty, cursor).is_err());
+    }
+}
+
+#[test]
+fn result_items_remain_language_values_in_the_fallible_cursor_protocol() {
+    let context = rils_execution::runtime_builtins::NativeOwnedContext::default();
+    let item_type = Type::Result(Box::new(Type::I32), Box::new(Type::Bool));
+    let layout = context.layout(&item_type).unwrap();
+    let branch = DynamicValue::from_rust(context.layout(&Type::Bool).unwrap(), false).unwrap();
+    let item = DynamicValue::variant(layout.clone(), 1, branch).unwrap();
+    let iterator = Value::from_cursor(
+        rils_stdlib::stdlib::iterator::iter_type(item_type.clone()),
+        NativeCursor::from_native(vec![item], layout, NativeRecordCodec::new()).unwrap(),
+    )
+    .unwrap();
+    let first = rils_execution::value::dynamic_option::take_owned(advance(&iterator))
+        .unwrap()
+        .unwrap();
+    assert_eq!(Type::of_value(&first), Some(item_type));
+    let error = rils_execution::value::dynamic_result::take_owned(first)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.get_cloned::<bool>(), Ok(false));
     assert!(
-        OwnedIteratorValue::from_native(vec![wrong], layout, NativeRecordCodec::new()).is_err()
+        rils_execution::value::dynamic_option::take_owned(advance(&iterator))
+            .unwrap()
+            .is_none()
     );
 }
