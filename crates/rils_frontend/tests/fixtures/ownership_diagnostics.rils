@@ -1,0 +1,13 @@
+pub fn ordinary(first: string, second: string) -> string {
+    let taken_first = first;
+    let taken_second = second;
+    first;
+    second
+}
+
+pub fn generic<T>(item: T) -> T {
+    let taken = item;
+    item
+}
+
+pub fn wrong_type() -> i32 { true }

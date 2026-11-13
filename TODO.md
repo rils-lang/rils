@@ -45,10 +45,6 @@
 - 修复内联模块中用户 trait 默认方法的词法环境注册：从模块外调用该模块类型的默认实现时，
   仍可能报告 `default method module ... is unavailable`。标准库默认方法使用独立绑定，
   此项按用户模块环境与跨模块默认方法一致性单独处理。
-- 对齐 AST 与编译入口对迭代默认方法链的所有权预检查。编译器现已检查完整 receiver 链，
-  拒绝借用 receiver 的绑定函数值和结果借用存活期间消费迭代器；AST 入口仍可漏检这类旧路径。
-  回归输入保留在 `tests/fixtures/declared_defaults_borrowed_callback.rils` 和
-  `declared_defaults_active_item.rils`，后续从共享分析与引用来源传播修复，不为 Iterator 增加特例。
 - 按实际需求评估 `stringify!`：在宏展开期把输入符号转换为字符串，不引入运行时类型反射。
 - 编译器尚不支持把 capability 宿主函数（如 `std::io::print`）作为函数值保存或传递；
   后续补齐通用导入函数值及准确诊断，继续保留链接授权，不能转为无权限检查的原生调用。

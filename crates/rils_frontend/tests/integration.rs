@@ -26,6 +26,7 @@ mod layout_contracts;
 mod method_requirements;
 mod native_map_iterator;
 mod native_self_factories;
+mod ownership_diagnostics;
 mod partial_eq_constraints;
 mod project_defaults;
 mod recursive_types;

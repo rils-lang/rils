@@ -5,13 +5,15 @@
 
 ## Unreleased
 
+- 解释器普通源码入口和无 manifest 文件入口现在也在执行前检查共享前端的完整所有权诊断，与编译入口一致拒绝借用 receiver 的绑定函数值、借用结果存活期间的来源 move 等错误；诊断保留原始源码位置，出错前不执行脚本语句。合法的词法借用、拥有型回调及同一位置多个可变引用规则不变。
+
 - 标准库声明宏新增 `cursor(T)` / `cursor((K, V))` 隐藏存储映射，Iter 及各集合 IntoIter 的推进统一执行 Rust Iterator 方法体；拥有型、借用型和原生生成器共用注册与输出转换，复用布局、投影和返回描述符。Rils 方法签名、适配器求值方式、C ABI 和 v8 编码不变。
   **Rust API 迁移：** 删除 `OwnedIteratorValue` 及 `Value::from_owned_iterator` / `from_borrowed_iterator`；使用 `NativeCursor::from_native` / `from_elements` 创建通用游标，再调用返回 `Result` 的 `Value::from_cursor(iterator_type, cursor)`。`NativeCallContext::publish_owned_iterator` 新增显式迭代器类型参数；由标准库声明方选择返回类型，执行层不再补默认 Iter 类型。
   Rust 声明宏不再将类型名 `Iterator<T>` 改写为 `Iter<T>`；需要通用游标时应直接声明 `Iter<T>`，trait 仍使用 `Iterator`。旧 Rust 别名 `rils_stdlib::stdlib::string::Iterator<T>` 也已移除，改用 `rils_stdlib::stdlib::iterator::Iter<T>`。
 
 - 标准库 trait 默认方法统一按声明与 trait 身份分派，支持原生 receiver 的 trait 路径、导入别名和 UFCS 调用，例如 `Iterator::count(values.into_iter())`；默认方法缓存保留接收类型和 trait 实例，显式实现及原生入口优先。解释器、VM 和加载后的字节码使用同一方法体；迭代适配器的求值方式和 v8 编码不变。
   **Rust API 迁移：** `rils_frontend::append_bytecode_iterator_defaults` 更名为 `append_bytecode_trait_defaults`；移除 `rils_builtins::is_iterator_default_method`，查询声明中的默认方法体改用 `rils_frontend::builtin_trait_default(trait_name, method)`，按接收类型选择默认方法改用 `rils_frontend::standard_library::builtin_default_method_for_type`。
-  编译器同时补齐默认方法链的 receiver 所有权检查：借用 receiver 的绑定方法不能作为函数值传递；可改用 Copy 类型的按值 receiver，或普通函数。借用结果仍存活时不能消费其来源，需先结束该词法作用域；AST 入口的对应旧检查缺口仍列为待办。
+  默认方法链的 receiver 所有权检查覆盖解释与编译入口：借用 receiver 的绑定方法不能作为函数值传递；可改用 Copy 类型的按值 receiver，或普通函数。借用结果仍存活时不能消费其来源，需先结束该词法作用域。
 
 - Rust 声明宏支持按具体语言类型绑定的泛型枚举方法转换，Option/Result 的已有查询、拥有型调用、可变 receiver、回调和工厂共用该协议；没有导出方法及受支持工厂的 `#[rils_enum]` 可通过 `#[rils_bound]` 显式启用转换能力。共享查询读取真实字段；可变调用在执行前校验，失败不再留下临时 `None`，方法报错或 unwind 后保留其有效修改，返回值转换在 receiver 恢复之后执行。没有新增可变 receiver 内的脚本回调；Rils 原生存储布局、C ABI 和 v8 编码不变。
 - 修复泛型函数作为回调时的类型参数作用域混淆：例如 `map_error<T, E>` 向 `map_err` 传入 `pass<T>`，现在按实际回调参数 `E` 实例化，不再误用外层同名的 `T`；解释器、VM 和加载后的字节码保持一致。

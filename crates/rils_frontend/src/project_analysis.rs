@@ -157,16 +157,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         .into_iter()
         .filter_map(|span| result.def_map.impl_at(span))
         .collect();
-    result.diagnostics.sort_by_key(|diagnostic| {
-        (
-            diagnostic.span.source,
-            diagnostic.span.start,
-            diagnostic.span.end,
-        )
-    });
-    result
-        .diagnostics
-        .dedup_by(|left, right| left.span == right.span && left.message == right.message);
+    result.sort_diagnostics();
     result
 }
 

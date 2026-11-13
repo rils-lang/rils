@@ -66,9 +66,7 @@ fn declared_defaults_preserve_borrow_rules_and_reject_ambiguous_traits() {
 }
 
 #[test]
-fn compiled_default_chains_check_nested_borrows_and_callback_receivers() {
-    // The bytecode frontend must visit the complete receiver chain. The AST
-    // interpreter's older ownership-checking gap is tracked separately in TODO.
+fn default_chains_check_nested_borrows_and_callback_receivers() {
     for (source, diagnostic) in [
         (
             include_str!("fixtures/declared_defaults_borrowed_callback.rils"),
@@ -79,10 +77,14 @@ fn compiled_default_chains_check_nested_borrows_and_callback_receivers() {
             "while it is referenced",
         ),
     ] {
-        let error = compile(source)
+        let interpreted = eval_value(source)
+            .expect_err("invalid default chain must be rejected before interpretation");
+        let compiled = compile(source)
             .err()
             .unwrap_or_else(|| panic!("invalid default chain should not compile:\n{source}"));
-        assert!(error.to_string().contains(diagnostic), "{error}");
+        for error in [interpreted.to_string(), compiled.to_string()] {
+            assert!(error.contains(diagnostic), "{error}");
+        }
     }
 }
 

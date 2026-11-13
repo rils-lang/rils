@@ -95,12 +95,10 @@ fn nominal_copy_requires_an_explicit_validated_declaration() {
             "{name}: {:?}",
             analysis.diagnostics
         );
+        let interpreted = eval_value(source).unwrap_err().to_string();
         assert!(
-            eval_value(source)
-                .unwrap_err()
-                .to_string()
-                .contains(expected),
-            "{name}: interpreter"
+            interpreted.contains(expected),
+            "{name}: interpreter: {interpreted}"
         );
         assert!(
             compile(source)

@@ -4,10 +4,15 @@ mod default_scope;
 mod derive_fields;
 mod details;
 mod member_completion;
+mod result;
 mod scope;
 mod symbols;
 mod types;
 mod visitor;
+pub use result::{
+    AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, ExternalModuleExport,
+    ExternalTypeField, InlayTypeHint, SymbolOccurrence,
+};
 pub use scope::VisibleName;
 
 use details::*;
@@ -30,157 +35,6 @@ mod imports;
 
 pub use crate::semantic::{SymbolContainer, SymbolKind};
 use imports::{ModuleExport, collect_module_exports};
-
-/// A public declaration exported by a module outside the document currently
-/// being analyzed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExternalModuleExport {
-    /// Canonical module path for module aliases; absent for other declarations.
-    pub target_module: Option<String>,
-    pub name: String,
-    pub span: Span,
-    pub definition_id: Option<SymbolId>,
-    pub kind: SymbolKind,
-    pub inferred_type: Option<Type>,
-    pub detail: Option<String>,
-    pub module_path: String,
-    pub fields: Vec<ExternalTypeField>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExternalTypeField {
-    pub name: String,
-    pub span: Span,
-    pub ty: Type,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SymbolOccurrence {
-    pub name: String,
-    pub span: Span,
-    pub definition_span: Option<Span>,
-    pub symbol_id: Option<SymbolId>,
-    pub definition_id: Option<SymbolId>,
-    pub kind: SymbolKind,
-    pub is_definition: bool,
-    pub inferred_type: Option<Type>,
-    pub detail: Option<String>,
-    pub container: Option<SymbolContainer>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AnalysisDiagnostic {
-    pub message: String,
-    pub span: Span,
-    pub severity: DiagnosticSeverity,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DiagnosticSeverity {
-    Error,
-    Warning,
-}
-
-impl AnalysisDiagnostic {
-    /// Creates an error diagnostic that can be attached to a best-effort
-    /// analysis result by editor tooling.
-    pub fn error(message: impl Into<String>, span: Span) -> Self {
-        Self {
-            message: message.into(),
-            span,
-            severity: DiagnosticSeverity::Error,
-        }
-    }
-
-    pub(crate) fn warning(message: impl Into<String>, span: Span) -> Self {
-        Self {
-            message: message.into(),
-            span,
-            severity: DiagnosticSeverity::Warning,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DocumentAnalysis {
-    lexical_scopes: Vec<scope::LexicalScope>,
-    associated_owners: HashMap<Span, Type>,
-    native_trait_members: HashMap<Type, Vec<(String, String)>>,
-    builtin_default_members: HashMap<Type, Vec<(Type, String, Type)>>,
-    bound_trait_members: HashMap<crate::ExprId, Vec<(Type, String, Type)>>,
-    pub diagnostics: Vec<AnalysisDiagnostic>,
-    /// Generic bodies must be valid for their declared bounds, independently of
-    /// the concrete arguments a dynamic interpreter happens to receive.
-    pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
-    pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
-    /// Invalid storage declarations must be rejected even when never constructed.
-    pub layout_diagnostics: Vec<AnalysisDiagnostic>,
-    /// Source-owned projections requiring a concrete generic instantiation.
-    pub generic_shared_projections: HashMap<crate::BodyId, Vec<crate::SharedProjectionConstraint>>,
-    pub symbols: Vec<SymbolOccurrence>,
-    pub inlay_hints: Vec<InlayTypeHint>,
-    pub def_map: crate::semantic::DefMap,
-    pub typeck_results: crate::semantic::TypeckResults,
-    pub host_type_resolutions: crate::HostTypeResolutionResults,
-    pub verified_trait_impls: Vec<crate::ImplId>,
-    verified_trait_impl_spans: Vec<Span>,
-}
-
-impl DocumentAnalysis {
-    /// Applicable native trait methods for a resolved receiver type.
-    pub fn native_trait_members(&self, receiver: &Type) -> &[(String, String)] {
-        let receiver = match receiver {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            receiver => receiver,
-        };
-        self.native_trait_members
-            .get(receiver)
-            .map_or(&[], Vec::as_slice)
-    }
-    /// Returns the first blocking diagnostic in source order.
-    pub fn first_error(&self) -> Option<&AnalysisDiagnostic> {
-        self.diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
-    }
-
-    pub(crate) fn extend(&mut self, other: Self) {
-        self.associated_owners.extend(other.associated_owners);
-        self.native_trait_members.extend(other.native_trait_members);
-        self.builtin_default_members
-            .extend(other.builtin_default_members);
-        self.bound_trait_members.extend(other.bound_trait_members);
-        self.lexical_scopes.extend(other.lexical_scopes);
-        self.diagnostics.extend(other.diagnostics);
-        self.generic_ownership_diagnostics
-            .extend(other.generic_ownership_diagnostics);
-        self.generic_type_diagnostics
-            .extend(other.generic_type_diagnostics);
-        self.layout_diagnostics.extend(other.layout_diagnostics);
-        for (body, projections) in other.generic_shared_projections {
-            self.generic_shared_projections
-                .entry(body)
-                .or_default()
-                .extend(projections);
-        }
-        self.symbols.extend(other.symbols);
-        self.inlay_hints.extend(other.inlay_hints);
-        self.def_map.extend(other.def_map);
-        self.typeck_results.extend(other.typeck_results);
-        self.host_type_resolutions
-            .extend(other.host_type_resolutions);
-        self.verified_trait_impls.extend(other.verified_trait_impls);
-        self.verified_trait_impl_spans
-            .extend(other.verified_trait_impl_spans);
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InlayTypeHint {
-    pub position: usize,
-    pub span: Span,
-    pub label: String,
-}
 
 #[derive(Clone)]
 struct Definition {
@@ -416,12 +270,7 @@ fn append_host_type_resolution_errors(
             .into_iter()
             .map(|error| AnalysisDiagnostic::error(error.message, error.span)),
     );
-    analysis
-        .diagnostics
-        .sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-    analysis
-        .diagnostics
-        .dedup_by(|left, right| left.span == right.span && left.message == right.message);
+    analysis.sort_diagnostics();
 }
 
 struct Analyzer {
@@ -831,6 +680,9 @@ impl Analyzer {
             expression_types,
             (&declaration_types, &self.module_path),
         );
+        self.result
+            .ownership_diagnostics
+            .extend(ownership.diagnostics.iter().cloned());
         self.result.diagnostics.extend(ownership.diagnostics);
         self.result
             .generic_ownership_diagnostics
@@ -876,12 +728,7 @@ impl Analyzer {
             &declaration_types,
             &self.module_path,
         ));
-        self.result
-            .diagnostics
-            .sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-        self.result
-            .diagnostics
-            .dedup_by(|left, right| left.span == right.span && left.message == right.message);
+        self.result.sort_diagnostics();
         let definition_ids = self
             .result
             .symbols

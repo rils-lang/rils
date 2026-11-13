@@ -4,4 +4,5 @@ mod execution;
 mod formatter_identity;
 mod native_constructor_context;
 mod ordered_atomicity;
+mod ownership_precheck;
 mod project_execution;
