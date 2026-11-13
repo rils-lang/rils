@@ -1,0 +1,34 @@
+#[derive(Clone, Copy)]
+struct Offset { amount: i32 }
+impl Offset {
+    fn apply(self, value: i32) -> i32 { value + self.amount }
+}
+
+fn released_item() -> usize {
+    let source = Vec::from(["one", "three", "seven"]);
+    let mut borrowed = source.iter();
+    {
+        let selected = borrowed.nth(1usize).unwrap();
+        assert!(selected.len() == 5usize);
+    }
+    borrowed.count()
+}
+
+fn owned_callback() -> i32 {
+    let offset = Offset { amount: 2 };
+    let mut values = (1..2).map(offset.apply).collect_vec();
+    values.pop().unwrap()
+}
+
+fn shared_mutable_place() -> i32 {
+    let mut target = 1;
+    {
+        let first = &mut target;
+        let second = &mut target;
+        *first = *second + 1;
+        *second = *first + 2;
+    }
+    target
+}
+
+released_item() == 1usize && owned_callback() == 3 && shared_mutable_place() == 4

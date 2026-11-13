@@ -295,7 +295,7 @@ impl Interpreter {
         analysis: &rils_frontend::analysis::DocumentAnalysis,
     ) -> Result<Value, RuntimeError> {
         if let Some(error) = analysis
-            .generic_ownership_diagnostics
+            .ownership_diagnostics
             .first()
             .or_else(|| analysis.generic_type_diagnostics.first())
             .or_else(|| analysis.layout_diagnostics.first())

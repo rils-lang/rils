@@ -1,0 +1,6 @@
+use crate::invalid::check;
+
+fn main() {
+    println!("ownership precheck must run before output");
+    check();
+}
