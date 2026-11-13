@@ -4,11 +4,12 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use crate::{types::Type, value::Value};
 
 #[cfg(test)]
-use crate::value::OwnedIteratorValue;
+use crate::value::NativeCursor;
 
 mod callback;
 mod context;
 pub(crate) mod context_call;
+pub(crate) mod cursor;
 mod enum_call;
 pub use context_call::{
     NativeServices, TraitCallback, call as call_native_context_symbol,
@@ -230,7 +231,11 @@ fn owned_iterator_value(items: VecDeque<Value>, element_type: Type) -> Value {
         .into_iter()
         .map(|value| codec.into_native(value, layout.clone()).unwrap())
         .collect();
-    Value::from_owned_iterator(OwnedIteratorValue::from_native(items, layout, codec).unwrap())
+    Value::from_cursor(
+        rils_stdlib::stdlib::iterator::iter_type(element_type),
+        NativeCursor::from_native(items, layout, codec).unwrap(),
+    )
+    .unwrap()
 }
 
 #[cfg(test)]
@@ -506,7 +511,7 @@ mod tests {
             )
             .unwrap()
             .unwrap_err()
-            .contains("mutable binding")
+            .contains("borrowed receiver")
         );
     }
 }

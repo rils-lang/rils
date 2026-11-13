@@ -75,6 +75,9 @@ pub(crate) fn declared_iterator_type(collection_type: &Type) -> Option<Type> {
 
 /// Returns `None` only when a user-defined iterator method must be dispatched.
 pub fn next_builtin(value: &mut Value) -> Option<Result<Option<Value>, String>> {
+    if let Value::Native(object) = value {
+        return native_ops::next(object);
+    }
     if let Some(member) = native_ops::declared_method(value, native_ops::NEXT) {
         return Some((|| {
             let Value::Dynamic(object) = value else {
@@ -90,8 +93,5 @@ pub fn next_builtin(value: &mut Value) -> Option<Result<Option<Value>, String>> 
             crate::value::dynamic_option::take_owned(result)
         })());
     }
-    match value {
-        Value::Native(object) => native_ops::next(object),
-        _ => None,
-    }
+    None
 }

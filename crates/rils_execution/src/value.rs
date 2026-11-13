@@ -67,8 +67,7 @@ pub use reference::ReferenceValue;
 #[path = "value/iterator.rs"]
 mod iterator;
 pub(crate) use iterator::BorrowedIteratorProjection;
-pub(crate) use iterator::owned_descriptor;
-pub use iterator::{BorrowedIndexedIteratorValue, IndexedIteratorStorage, OwnedIteratorValue};
+pub use iterator::{BorrowedIndexedIteratorValue, IndexedIteratorStorage, NativeCursor};
 
 pub type HostFunctionHandler = dyn Fn(Vec<Value>) -> Result<Value, String>;
 

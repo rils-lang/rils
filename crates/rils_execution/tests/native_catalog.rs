@@ -80,9 +80,7 @@ fn iterator_trait_symbol_advances_the_original_native_receiver() {
     use rils_execution::{
         Type, Value,
         environment::StorageSlot,
-        value::{
-            OwnedIteratorValue, ReferenceValue, dynamic_option, record_codec::NativeRecordCodec,
-        },
+        value::{NativeCursor, ReferenceValue, dynamic_option, record_codec::NativeRecordCodec},
     };
     use std::{cell::RefCell, rc::Rc};
 
@@ -93,14 +91,16 @@ fn iterator_trait_symbol_advances_the_original_native_receiver() {
     );
     let symbol = member.native_symbol.unwrap();
     let layout = NativeOwnedContext::default().layout(&Type::I32).unwrap();
-    let iterator = Value::from_owned_iterator(
-        OwnedIteratorValue::from_native(
+    let iterator = Value::from_cursor(
+        rils_stdlib::stdlib::iterator::iter_type(Type::I32),
+        NativeCursor::from_native(
             vec![rils_value::DynamicValue::from_rust(layout.clone(), 42i32).unwrap()],
             layout,
             NativeRecordCodec::new(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
     slot.borrow_mut().initialize(iterator);
     let receiver = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));

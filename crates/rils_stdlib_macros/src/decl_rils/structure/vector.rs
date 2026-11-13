@@ -7,7 +7,10 @@ mod iteration;
 mod schema;
 mod signature;
 
-pub(super) fn tokens(definition: &Definition) -> Option<proc_macro2::TokenStream> {
+pub(super) fn tokens(
+    definition: &Definition,
+    cursors: &cursor::Catalog,
+) -> Option<proc_macro2::TokenStream> {
     match storage::kind(&definition.item) {
         Ok(Some(storage::Kind::Sequence)) => {}
         Ok(_) => return None,
@@ -18,10 +21,14 @@ pub(super) fn tokens(definition: &Definition) -> Option<proc_macro2::TokenStream
         Err(error) => return Some(error.into_compile_error()),
     };
     let (_, receiver) = backend?;
-    Some(generate(definition, &receiver).unwrap_or_else(Error::into_compile_error))
+    Some(generate(definition, &receiver, cursors).unwrap_or_else(Error::into_compile_error))
 }
 
-fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2::TokenStream> {
+fn generate(
+    definition: &Definition,
+    receiver: &Path,
+    cursors: &cursor::Catalog,
+) -> syn::Result<proc_macro2::TokenStream> {
     let native_backend = storage::native_backend(&definition.item)?;
     let parameters = storage::language_parameters(&definition.item)?;
     let element = storage::element_type(&definition.item)?;
@@ -84,7 +91,12 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
             borrowed.push(quote!(#symbol => Some(Err("native constructor requires an owned argument frame and a result type".into())),));
             continue;
         }
-        let (body, takes_ownership) = if iteration::owned(method, implementation, &parameters) {
+        let (body, takes_ownership) = if iteration::owned(
+            method,
+            implementation,
+            &parameters,
+            cursors,
+        ) {
             (
                 quote! {
                     super::super::sequence_access::with_owned_sequence(arguments, &SCHEMA, context, |storage| {
@@ -93,12 +105,24 @@ fn generate(definition: &Definition, receiver: &Path) -> syn::Result<proc_macro2
                 },
                 true,
             )
-        } else if iteration::supports(method, &parameters) {
+        } else if iteration::supports(method, &parameters, cursors) {
+            let (output, _) = signature::language_output(method)?;
+            let item = cursors.item_type(&output).expect("validated cursor output");
+            let item_pattern = type_patterns::with_parameters(
+                &item,
+                &parameters
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+            )?;
             (
                 quote! {
-                    super::super::sequence_access::with_borrowed_sequence(arguments, &SCHEMA, #method_name, |storage| {
+                    {
+                    use rils_builtins::TypePattern;
+                    super::super::sequence_access::with_borrowed_sequence(arguments, &SCHEMA, #method_name, #item_pattern, |storage| {
                         #receiver::<#(#generics,)* _>::with_storage(storage).#name()
                     })
+                    }
                 },
                 false,
             )

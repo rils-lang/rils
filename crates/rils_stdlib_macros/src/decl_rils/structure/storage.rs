@@ -59,6 +59,7 @@ struct StorageParameter {
 pub(in crate::decl_rils) enum Kind {
     Sequence,
     Slot,
+    Cursor,
 }
 
 fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
@@ -78,10 +79,11 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
             let kind = match spec.kind.to_string().as_str() {
                 "sequence" => Kind::Sequence,
                 "slot" => Kind::Slot,
+                "cursor" => Kind::Cursor,
                 _ => {
                     return Err(Error::new_spanned(
                         attr,
-                        "expected sequence or slot storage protocol",
+                        "expected sequence, slot or cursor storage protocol",
                     ));
                 }
             };
@@ -91,7 +93,7 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                     "sequence storage requires an explicit backend = path",
                 ));
             }
-            if kind == Kind::Slot && spec.native_backend.is_some() {
+            if kind != Kind::Sequence && spec.native_backend.is_some() {
                 return Err(Error::new_spanned(
                     attr,
                     "backend selection is only supported for sequence storage",
@@ -129,6 +131,12 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                     "slot storage requires one explicit language parameter: slot(T)",
                 ));
             }
+            if kind == Kind::Cursor && spec.element.is_none() {
+                return Err(Error::new_spanned(
+                    attr,
+                    "cursor storage requires an explicit yielded type: cursor(T)",
+                ));
+            }
             let element = match spec.element {
                 Some(element) => element,
                 None if parameters.len() == 1 => {
@@ -150,6 +158,10 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                         "slot element must be its single declared language parameter",
                     ));
                 }
+            } else {
+                validate_element(&element, &parameters)?;
+            }
+            if matches!(kind, Kind::Slot | Kind::Cursor) {
                 if item
                     .fields
                     .iter()
@@ -157,7 +169,7 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                 {
                     return Err(Error::new_spanned(
                         item,
-                        "slot storage cannot expose public fields",
+                        "indirect storage cannot expose public fields",
                     ));
                 }
                 if spec
@@ -168,11 +180,9 @@ fn specification(item: &ItemStruct) -> syn::Result<Option<StorageParameter>> {
                 {
                     return Err(Error::new_spanned(
                         spec.receiver,
-                        "slot wrapper path must omit generic arguments",
+                        "indirect storage wrapper path must omit generic arguments",
                     ));
                 }
-            } else {
-                validate_element(&element, &parameters)?;
             }
             result = Some(StorageParameter {
                 kind,

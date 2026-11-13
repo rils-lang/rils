@@ -47,6 +47,10 @@ mod generated {
 }
 #[test]
 fn owning_trait_body_transforms_the_original_cursor_on_both_backends() {
+    assert_eq!(
+        fixture::Traversal::<usize>::with_storage(vec![5].into_iter()).next(),
+        Some(5)
+    );
     let symbol = "core::fixture::buffer::into_iter";
     assert!(generated::buffer::is_owned_symbol(symbol));
     for items in [vec![], vec![7], vec![1, 2, 3]] {

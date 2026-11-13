@@ -1,0 +1,17 @@
+// The array is built once per invocation, outside repeated iteration.
+pub fn run(limit: i32) -> i32 {
+    let values = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        let mut iterator = values.iter();
+        loop {
+            let item = iterator.next();
+            if item.is_none() { break; }
+            let value = item.unwrap();
+            total = total + (*value);
+        }
+        round = round + 1;
+    }
+    total
+}

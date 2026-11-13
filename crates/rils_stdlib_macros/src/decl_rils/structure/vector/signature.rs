@@ -14,7 +14,6 @@ pub(super) enum Output {
     Usize,
     Element(usize),
     Optional(usize),
-    Iterator(usize),
 }
 impl Output {
     pub fn tokens(self) -> proc_macro2::TokenStream {
@@ -24,7 +23,6 @@ impl Output {
             Self::Usize => quote!(Usize),
             Self::Element(index) => quote!(Element(#index)),
             Self::Optional(index) => quote!(Optional(#index)),
-            Self::Iterator(index) => quote!(Iterator(#index)),
         };
         quote!(super::super::sequence_access::ResultShape::#shape)
     }
@@ -92,8 +90,6 @@ impl Signature {
                     let index = parameter(argument, parameters).ok_or_else(unsupported)?;
                     if segment.ident == "Option" {
                         Output::Optional(index)
-                    } else if segment.ident == "Iterator" || segment.ident == "Iter" {
-                        Output::Iterator(index)
                     } else {
                         return Err(unsupported());
                     }

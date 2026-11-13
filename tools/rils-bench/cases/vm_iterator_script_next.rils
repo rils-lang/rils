@@ -1,0 +1,27 @@
+// Script Iterator calls are a control for native adapter changes.
+struct Counter { current: i32 }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= 9 { return None; }
+        let value = self.current;
+        self.current = value + 1;
+        Some(value)
+    }
+}
+
+pub fn run(limit: i32) -> i32 {
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        let mut iterator = Counter { current: 1 };
+        loop {
+            let item = iterator.next();
+            if item.is_none() { break; }
+            let value = item.unwrap();
+            total = total + (value);
+        }
+        round = round + 1;
+    }
+    total
+}

@@ -15,7 +15,7 @@ mod native {
     impl<T, S: IntoIterator> IntoIterator for Buffer<T, S> {
         #[rils_associated(T)]
         type Item = S::Item;
-        #[rils_associated(Iterator<T>)]
+        #[rils_associated(Traversal<T>)]
         type IntoIter = S::IntoIter;
         fn into_iter(self) -> Self::IntoIter {
             let mut cursor = self.0.into_iter();
@@ -23,5 +23,23 @@ mod native {
             cursor
         }
     }
+    #[rils_struct]
+    pub struct Traversal<
+        T,
+        #[rils_storage(cursor(T), owning_fixture::fixture::Traversal)] S = std::vec::IntoIter<T>,
+    >(S, std::marker::PhantomData<T>);
+    impl<T, S> Traversal<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
+    #[rils_impl]
+    impl<T, S: std::iter::Iterator> std::iter::Iterator for Traversal<T, S> {
+        #[rils_associated(T)]
+        type Item = S::Item;
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next()
+        }
+    }
 }
-pub use native::Buffer;
+pub use native::{Buffer, Traversal};

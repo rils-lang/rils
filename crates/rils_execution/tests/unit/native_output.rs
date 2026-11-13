@@ -73,6 +73,88 @@ fn generated_iterator_conversion_errors_are_propagated_lazily() {
 }
 
 #[test]
+fn reentrant_generator_advance_is_rejected_without_poisoning_the_cursor() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let holder = Rc::new(RefCell::new(None::<crate::value::NativeObject>));
+    let weak = Rc::downgrade(&holder);
+    let failures = Rc::new(RefCell::new(Vec::new()));
+    let observed = failures.clone();
+    let input = Iter::from_generator([17i32, 42].into_iter().inspect(move |_| {
+        let holder = weak.upgrade().expect("test retains the owner");
+        let holder = holder.borrow();
+        let iterator = holder
+            .as_ref()
+            .expect("generator is polled after publication");
+        let error = iterator.call(native_ops::NEXT, &[]).unwrap().unwrap_err();
+        observed.borrow_mut().push(error);
+    }));
+    let Value::Native(iterator) = value(input).unwrap() else {
+        panic!("native iterator")
+    };
+    *holder.borrow_mut() = Some(iterator.clone());
+
+    for expected in [Some(17), Some(42), None, None] {
+        let output = iterator.call(native_ops::NEXT, &[]).unwrap().unwrap();
+        let actual = crate::value::dynamic_option::take_owned(output)
+            .unwrap()
+            .map(|value| value.get_cloned::<i32>().unwrap());
+        assert_eq!(actual, expected);
+    }
+    let errors = failures.borrow();
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.contains("already accessed"))
+    );
+    drop(errors);
+    holder.borrow_mut().take();
+}
+
+#[test]
+fn failed_generator_conversion_drops_the_unconsumed_tail_once() {
+    use std::{cell::Cell, rc::Rc};
+
+    struct Failing(Rc<Cell<usize>>);
+    impl Drop for Failing {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    impl NativeOutput for Failing {
+        fn output_type() -> Type {
+            Type::I32
+        }
+        fn prepare(context: &impl OutputContext) -> Result<OutputPlan<Self>, String> {
+            Ok(OutputPlan::new(
+                context.layout(&Self::output_type())?,
+                |_, _| Err("conversion failed".into()),
+            ))
+        }
+    }
+
+    let drops = Rc::new(Cell::new(0));
+    let input = Iter::from_generator(
+        (0..3)
+            .map(|_| Failing(drops.clone()))
+            .collect::<Vec<_>>()
+            .into_iter(),
+    );
+    let Value::Native(iterator) = value(input).unwrap() else {
+        panic!("native iterator")
+    };
+    assert_eq!(drops.get(), 0);
+    assert_eq!(
+        iterator.call(native_ops::NEXT, &[]).unwrap().unwrap_err(),
+        "conversion failed"
+    );
+    assert_eq!(drops.get(), 1);
+    drop(iterator);
+    assert_eq!(drops.get(), 3);
+}
+
+#[test]
 fn nested_iterator_returns_keep_their_registration_and_remain_lazy() {
     use std::{cell::Cell, rc::Rc};
     let polls = Rc::new(Cell::new(0));

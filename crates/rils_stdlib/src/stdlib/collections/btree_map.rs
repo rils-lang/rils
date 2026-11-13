@@ -151,19 +151,30 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
-    #[rils_layout(independent)]
-    pub struct BTreeMapIntoIter<K, V>(std::collections::btree_map::IntoIter<K, V>);
+    pub struct BTreeMapIntoIter<
+        K,
+        V,
+        #[rils_storage(cursor((K, V)), rils_stdlib::stdlib::collections::BTreeMapIntoIter)] S = std::collections::btree_map::IntoIter<K, V>,
+    >(S, std::marker::PhantomData<(K, V)>);
+
+    impl<K, V, S> BTreeMapIntoIter<K, V, S> {
+        /// Wrap a cursor backend without copying or converting its items.
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
     #[rils_impl]
-    impl<K, V> std::iter::Iterator for BTreeMapIntoIter<K, V> {
-        type Item = (K, V);
+    impl<K, V, S: std::iter::Iterator> std::iter::Iterator for BTreeMapIntoIter<K, V, S> {
+        #[rils_associated((K, V))]
+        type Item = S::Item;
         /// Returns the next owned entry.
-        fn next(&mut self) -> std::option::Option<(K, V)> {
+        fn next(&mut self) -> std::option::Option<Self::Item> {
             self.0.next()
         }
     }
     impl<K, V> From<std::collections::btree_map::IntoIter<K, V>> for BTreeMapIntoIter<K, V> {
         fn from(cursor: std::collections::btree_map::IntoIter<K, V>) -> Self {
-            Self(cursor)
+            Self::with_storage(cursor)
         }
     }
 }

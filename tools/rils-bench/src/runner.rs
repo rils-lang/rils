@@ -31,6 +31,8 @@ pub(crate) fn run() -> ExitCode {
         args.integer_type,
         args.projection_storage,
         args.projection_depth,
+        args.iterator_source,
+        args.iterator_call,
     ) {
         Ok(benchmark) => benchmark,
         Err(error) => {

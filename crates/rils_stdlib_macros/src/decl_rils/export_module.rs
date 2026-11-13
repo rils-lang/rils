@@ -185,23 +185,23 @@ pub(crate) fn native_declarations(
             }
             _ => continue,
         };
-        let path = marker_path(attrs, marker, path, name)?;
+        let id_path = marker_path(attrs, marker, path, name)?;
         declarations.push(if let Item::Fn(function) = item {
             NativeDeclaration::Function {
-                path,
+                path: id_path,
                 function: Box::new(function.clone()),
             }
         } else {
             NativeDeclaration::Type {
-                path,
-                module: selected_module(module, item, name),
+                path: id_path,
+                module: selected_module(module, item, name, path),
             }
         });
     }
     Ok(declarations)
 }
 
-fn selected_module(module: &ItemMod, item: &Item, name: &syn::Ident) -> ItemMod {
+fn selected_module(module: &ItemMod, item: &Item, name: &syn::Ident, namespace: &Path) -> ItemMod {
     let mut filtered = module.clone();
     filtered.content.as_mut().expect("inline module").1 = module
         .content
@@ -215,6 +215,25 @@ fn selected_module(module: &ItemMod, item: &Item, name: &syn::Ident) -> ItemMod 
         })
         .cloned()
         .collect();
+    // Standalone declaration consumers need the same explicit cursor directory
+    // as the aggregate registry. Keep sibling declarations as syntax context,
+    // without generating their bodies or registrations in the target bridge.
+    let cursor_context = module.content.as_ref().expect("inline module").1.iter().filter(|candidate| {
+        matches!(candidate, Item::Struct(item)
+            if item.ident != *name
+                && structure::storage::kind(item).ok().flatten() == Some(structure::storage::Kind::Cursor))
+    }).collect::<Vec<_>>();
+    if !cursor_context.is_empty() {
+        filtered
+            .content
+            .as_mut()
+            .expect("inline module")
+            .1
+            .push(syn::parse_quote! {
+                #[rils_cursor_namespace(#namespace)]
+                mod __rils_cursor_declarations { #(#cursor_context)* }
+            });
+    }
     filtered
 }
 
@@ -397,7 +416,7 @@ fn expand_with_layouts(
                 let item_type: Type = syn::parse_quote!(#module_name::#name);
                 trait_checks.push(trait_impls::checks(&item_type, &traits));
             }
-            let filtered = selected_module(&module, item, name);
+            let filtered = selected_module(&module, item, name, &path);
             if let Item::Enum(item) = item {
                 let definition = super::Definition::parse(id_path.clone(), &filtered)?;
                 if !definition.methods.is_empty()

@@ -185,7 +185,11 @@ pub(crate) fn expand_native(input: TokenStream) -> TokenStream {
     }
 }
 
-pub(crate) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option<Tokens>> {
+pub(crate) fn registry_tokens(
+    path: Path,
+    module: ItemMod,
+    cursors: &structure::cursor::Catalog,
+) -> syn::Result<Option<Tokens>> {
     if string::is_string(&path) {
         return string::native_tokens(path, module).map(Some);
     }
@@ -193,7 +197,7 @@ pub(crate) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
         return primitive::registry_tokens(path, module);
     }
     if structure::contains_struct(&module) {
-        return structure::registry_tokens(path, module);
+        return structure::registry_tokens(path, module, cursors);
     }
     let definition = Definition::parse(path, &module)?;
     if definition.methods.is_empty() && definition.factories.is_empty() {

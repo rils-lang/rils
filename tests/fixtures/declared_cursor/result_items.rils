@@ -1,0 +1,54 @@
+// A cursor failure is distinct from an Err carried by its language Item.
+fn make_vec() -> Vec<Result<i32, string>> {
+    let mut values: Vec<Result<i32, string>> = Vec::new();
+    values.push(Err("first"));
+    values.push(Ok(42));
+    values.push(Err("last"));
+    values
+}
+
+fn make_deque() -> VecDeque<Result<i32, string>> {
+    let mut values: VecDeque<Result<i32, string>> = VecDeque::new();
+    values.push_back(Err("first"));
+    values.push_back(Ok(42));
+    values.push_back(Err("last"));
+    values
+}
+
+{
+    let mut cursor = make_vec().into_iter();
+    assert!(match cursor.next().unwrap() { Err(message) => message == "first", Ok(_) => false });
+    assert!(match Iterator::next(&mut cursor).unwrap() { Ok(value) => value == 42, Err(_) => false });
+    assert!(match cursor.next().unwrap() { Err(message) => message == "last", Ok(_) => false });
+    assert!(cursor.next().is_none());
+    assert!(cursor.next().is_none());
+    let mut total = 0;
+    let mut error_bytes = 0usize;
+    for item in make_vec().into_iter() {
+        match item {
+            Ok(value) => { total = total + value; }
+            Err(message) => { error_bytes = error_bytes + message.len(); }
+        }
+    }
+    assert!(total == 42);
+    assert!(error_bytes == 9usize);
+}
+{
+    let mut cursor = make_deque().into_iter();
+    assert!(match cursor.next().unwrap() { Err(message) => message == "first", Ok(_) => false });
+    assert!(match Iterator::next(&mut cursor).unwrap() { Ok(value) => value == 42, Err(_) => false });
+    assert!(match cursor.next().unwrap() { Err(message) => message == "last", Ok(_) => false });
+    assert!(cursor.next().is_none());
+    assert!(cursor.next().is_none());
+    let mut total = 0;
+    let mut error_bytes = 0usize;
+    for item in make_deque().into_iter() {
+        match item {
+            Ok(value) => { total = total + value; }
+            Err(message) => { error_bytes = error_bytes + message.len(); }
+        }
+    }
+    assert!(total == 42);
+    assert!(error_bytes == 9usize);
+}
+true

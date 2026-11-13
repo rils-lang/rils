@@ -14,6 +14,8 @@ pub(crate) enum Scenario {
     NativeStringReturns,
     #[value(name = "vm-native-iterator-returns")]
     NativeIteratorReturns,
+    #[value(name = "vm-iterator-next")]
+    IteratorNext,
     #[value(name = "sequence-build")]
     SequenceBuild,
     #[value(name = "sequence-index")]
@@ -28,6 +30,23 @@ pub(crate) enum Scenario {
     StorageProjectionRead,
     #[value(name = "storage-projection-write")]
     StorageProjectionWrite,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum IteratorSource {
+    OwnedVec,
+    BorrowedVec,
+    BorrowedMap,
+    BorrowedArray,
+    Generator,
+    Range,
+    Script,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum IteratorCall {
+    Next,
+    For,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -99,4 +118,12 @@ pub(crate) struct Args {
     /// Number of record fields below each aggregate element (0..=32).
     #[arg(long, default_value_t = 0)]
     pub(crate) projection_depth: usize,
+
+    /// Source used by vm-iterator-next; every iterator yields eight items.
+    #[arg(long, value_enum, default_value_t = IteratorSource::BorrowedVec)]
+    pub(crate) iterator_source: IteratorSource,
+
+    /// Explicit next calls or the for-loop iterator instruction.
+    #[arg(long, value_enum, default_value_t = IteratorCall::Next)]
+    pub(crate) iterator_call: IteratorCall,
 }

@@ -43,3 +43,26 @@ fn binary_heap_supports_owned_for_iteration() {
     "#;
     assert_both(source, Value::from(rils::value::native_i32(42)));
 }
+
+#[test]
+fn declared_cursor_sources_keep_next_and_for_contracts() {
+    for source in [
+        include_str!("fixtures/declared_cursor/vec.rils"),
+        include_str!("fixtures/declared_cursor/deque.rils"),
+        include_str!("fixtures/declared_cursor/heap.rils"),
+        include_str!("fixtures/declared_cursor/hash_map.rils"),
+        include_str!("fixtures/declared_cursor/hash_set.rils"),
+        include_str!("fixtures/declared_cursor/btree_map.rils"),
+        include_str!("fixtures/declared_cursor/btree_set.rils"),
+    ] {
+        assert_both(source, Value::from(rils::value::native_bool(true)));
+    }
+}
+
+#[test]
+fn declared_cursor_result_items_remain_language_values() {
+    assert_both(
+        include_str!("fixtures/declared_cursor/result_items.rils"),
+        Value::from(rils::value::native_bool(true)),
+    );
+}

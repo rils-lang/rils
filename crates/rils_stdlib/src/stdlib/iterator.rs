@@ -4,28 +4,57 @@ use rils_stdlib_macros::decl_rils;
 
 mod output;
 
+/// The standard sequence cursor type, with its complete yielded item type.
+pub fn iter_type(item: crate::Type) -> crate::Type {
+    crate::Type::Named {
+        name: "Iter".into(),
+        arguments: vec![item],
+    }
+}
+
 #[decl_rils(core::iter)]
 mod native {
     /// An iterator over owned or borrowed sequence elements.
     #[rils_struct]
-    #[rils_layout(independent)]
-    pub struct Iter<T>(IterStorage<T>);
+    pub struct Iter<
+        T,
+        #[rils_storage(cursor(T), rils_stdlib::stdlib::iterator::Iter)] S = RustCursor<T>,
+    >(S, std::marker::PhantomData<T>);
 
-    enum IterStorage<T> {
+    /// The ordinary Rust storage used when no execution backend is supplied.
+    pub enum RustCursor<T> {
         Owned(std::vec::IntoIter<T>),
         Generated(std::boxed::Box<dyn std::iter::Iterator<Item = T>>),
     }
 
+    impl<T> std::iter::Iterator for RustCursor<T> {
+        type Item = T;
+
+        fn next(&mut self) -> std::option::Option<T> {
+            match self {
+                Self::Owned(items) => items.next(),
+                Self::Generated(items) => items.next(),
+            }
+        }
+    }
+
+    impl<T, S> Iter<T, S> {
+        /// Wrap a cursor backend without copying or converting its items.
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
+
     impl<T> From<std::vec::Vec<T>> for Iter<T> {
         fn from(values: std::vec::Vec<T>) -> Self {
-            Self(IterStorage::Owned(values.into_iter()))
+            Self::with_storage(RustCursor::Owned(values.into_iter()))
         }
     }
 
     impl<T> Iter<T> {
         pub fn into_inner(self) -> std::option::Option<std::vec::IntoIter<T>> {
             match self.0 {
-                IterStorage::Owned(values) => Some(values),
+                RustCursor::Owned(values) => Some(values),
                 _ => None,
             }
         }
@@ -33,20 +62,18 @@ mod native {
 
     impl<T: 'static> Iter<T> {
         pub fn from_generator(items: impl std::iter::Iterator<Item = T> + 'static) -> Self {
-            Self(IterStorage::Generated(std::boxed::Box::new(items)))
+            Self::with_storage(RustCursor::Generated(std::boxed::Box::new(items)))
         }
     }
 
     #[rils_impl]
-    impl<T> std::iter::Iterator for Iter<T> {
-        type Item = T;
+    impl<T, S: std::iter::Iterator> std::iter::Iterator for Iter<T, S> {
+        #[rils_associated(T)]
+        type Item = S::Item;
 
         /// Advances the iterator and borrows its next item.
-        fn next(&mut self) -> std::option::Option<T> {
-            match &mut self.0 {
-                IterStorage::Owned(items) => items.next(),
-                IterStorage::Generated(items) => items.next(),
-            }
+        fn next(&mut self) -> std::option::Option<Self::Item> {
+            self.0.next()
         }
     }
 

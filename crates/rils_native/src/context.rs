@@ -120,6 +120,7 @@ pub trait NativeCallContext {
     /// Publish owned native elements with their concrete item layout and declarations.
     fn publish_owned_iterator(
         &self,
+        iterator_type: Type,
         item_layout: Rc<DynamicLayout>,
         items: Vec<DynamicValue>,
     ) -> Result<Self::Value, Self::Error>;

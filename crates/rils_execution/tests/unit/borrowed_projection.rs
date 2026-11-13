@@ -43,36 +43,30 @@ fn reordered_equal_typed_parameters_keep_declared_identity_and_reference_leases(
     let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
     slot.borrow_mut().initialize(source);
     let source = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
-    let iterator = borrow(std::slice::from_ref(&source), &schema, "iter").unwrap();
-    let Value::Native(iterator) = iterator else {
-        unreachable!()
-    };
-    let item = iterator
-        .with::<BorrowedIndexedIteratorValue, _>(|iterator| iterator.next())
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let values = item
-        .with_native_view(|view| {
-            (0..2)
-                .map(|index| {
-                    view.field(index)?
-                        .with_rust::<Rc<ReferenceValue>, _>(|reference| {
-                            reference.read().unwrap().get_cloned::<i32>().unwrap()
-                        })
+    let item = TypePattern::Tuple(&[
+        TypePattern::Reference {
+            mutable: false,
+            inner: &TypePattern::Generic("K"),
+        },
+        TypePattern::Reference {
+            mutable: false,
+            inner: &TypePattern::Generic("V"),
+        },
+    ]);
+    let iterator = borrow(std::slice::from_ref(&source), &schema, "iter", item).unwrap();
+    let item = iterator.next_native().unwrap().unwrap();
+    let values = (0..2)
+        .map(|index| {
+            item.view()
+                .field(index)?
+                .with_rust::<Rc<ReferenceValue>, _>(|reference| {
+                    reference.read().unwrap().get_cloned::<i32>().unwrap()
                 })
-                .collect::<Result<Vec<_>, String>>()
         })
-        .unwrap()
+        .collect::<Result<Vec<_>, String>>()
         .unwrap();
     assert_eq!(values, [10, 20]);
-    assert!(
-        iterator
-            .with::<BorrowedIndexedIteratorValue, _>(|iterator| iterator.next())
-            .unwrap()
-            .unwrap()
-            .is_none()
-    );
+    assert!(iterator.next_native().unwrap().is_none());
     drop(iterator);
     assert!(
         object

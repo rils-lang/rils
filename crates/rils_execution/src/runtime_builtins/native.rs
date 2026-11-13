@@ -3,17 +3,17 @@
 use crate::Value;
 use rils_stdlib_macros::native_call_registry;
 
-mod fallback;
-
 rils_stdlib::stdlib_definitions!(native_call_registry);
 
 pub fn call_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, String>> {
     if let Some((owner, member)) = rils_builtins::native_member_owner(symbol)
         && owner.kind == rils_builtins::BuiltinKind::Trait
         && let Some(receiver) = arguments.first()
-        && let Some(method) = crate::value::native_ops::declared_method(
-            receiver,
-            &format!("{}::{}", owner.path, member.name),
+        && let Some(receiver_type) = crate::Type::of_value(receiver)
+        && let Some(method) = rils_frontend::standard_library::builtin_trait_member_for_type(
+            &receiver_type,
+            owner.path,
+            member.name,
         )
         && let Some(result) = call_declared_symbol(method.native_symbol?, arguments)
     {
@@ -22,7 +22,7 @@ pub fn call_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Value, St
     // Successful borrowed adapters need no scan of the owned registry.
     // Keep the ownership check before invoking any dynamic descriptor fallback.
     call_declared_symbol(symbol, arguments)
-        .or_else(|| fallback::iterator_next_symbol(symbol, arguments))
+        .or_else(|| super::native_trait::call_registered_trait(symbol, arguments))
         .or_else(|| {
             if is_owned_symbol(symbol) {
                 return Some(Err(

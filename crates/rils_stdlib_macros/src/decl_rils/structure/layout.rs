@@ -48,7 +48,10 @@ fn parameter_index(ty: &Type, parameters: &[syn::Ident]) -> Option<usize> {
         .position(|parameter| path.path.is_ident(parameter))
 }
 
-fn element_type(ty: &Type, parameters: &[syn::Ident]) -> syn::Result<proc_macro2::TokenStream> {
+pub(super) fn element_type(
+    ty: &Type,
+    parameters: &[syn::Ident],
+) -> syn::Result<proc_macro2::TokenStream> {
     if let Some(index) = parameter_index(ty, parameters) {
         return Ok(quote!(arguments[#index].clone()));
     }
@@ -114,7 +117,9 @@ mod tests {
         assert!(metadata.contains("TypePattern :: Generic (\"B\")"));
         assert!(!metadata.contains("S :: IntoIter"));
         assert_eq!(shape(&definition.item), Some(2));
-        let bridge = vector::tokens(&definition).unwrap().to_string();
+        let bridge = vector::tokens(&definition, &cursor::fixture_catalog())
+            .unwrap()
+            .to_string();
         assert!(bridge.contains("EntryShape :: Tuple"), "{bridge}");
         assert!(bridge.contains("Parameter (1usize)"), "{bridge}");
         assert!(bridge.contains("Parameter (0usize)"), "{bridge}");
@@ -137,7 +142,9 @@ mod tests {
         syn::parse2::<syn::File>(tokens(&definition).unwrap()).unwrap();
         assert!(layout.contains("Type :: Tuple"));
         assert_eq!(shape(&definition.item), Some(1));
-        let bridge = vector::tokens(&definition).unwrap().to_string();
+        let bridge = vector::tokens(&definition, &cursor::fixture_catalog())
+            .unwrap()
+            .to_string();
         assert!(bridge.contains("entry schema repeats a language type parameter"));
         let legacy_heap = syn::parse_quote!(
             struct Heap<T>(std::collections::BinaryHeap<T>);

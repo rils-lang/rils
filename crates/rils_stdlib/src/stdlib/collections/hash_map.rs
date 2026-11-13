@@ -127,7 +127,7 @@ mod native {
         #[export_rils]
         #[rils_sequence_context(rils_stdlib::storage::hashed::map_keys_cloned)]
         #[rils_callback_receiver(core::clone::Clone, clone, 0)]
-        #[rils_return(Iterator<K>)]
+        #[rils_return(Iter<K>)]
         pub fn keys_cloned(&self) -> S::KeysOutput {
             self.0.keys_cloned()
         }
@@ -138,7 +138,7 @@ mod native {
         #[export_rils]
         #[rils_sequence_context(rils_stdlib::storage::hashed::map_values_cloned)]
         #[rils_callback_receiver(core::clone::Clone, clone, 0)]
-        #[rils_return(Iterator<V>)]
+        #[rils_return(Iter<V>)]
         pub fn values_cloned(&self) -> S::ValuesOutput {
             self.0.values_cloned()
         }
@@ -157,19 +157,30 @@ mod native {
 
     /// An owning iterator over the collection's entries.
     #[rils_struct]
-    #[rils_layout(independent)]
-    pub struct HashMapIntoIter<K, V>(std::collections::hash_map::IntoIter<K, V>);
+    pub struct HashMapIntoIter<
+        K,
+        V,
+        #[rils_storage(cursor((K, V)), rils_stdlib::stdlib::collections::HashMapIntoIter)] S = std::collections::hash_map::IntoIter<K, V>,
+    >(S, std::marker::PhantomData<(K, V)>);
+
+    impl<K, V, S> HashMapIntoIter<K, V, S> {
+        /// Wrap a cursor backend without copying or converting its items.
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
+        }
+    }
     #[rils_impl]
-    impl<K, V> std::iter::Iterator for HashMapIntoIter<K, V> {
-        type Item = (K, V);
+    impl<K, V, S: std::iter::Iterator> std::iter::Iterator for HashMapIntoIter<K, V, S> {
+        #[rils_associated((K, V))]
+        type Item = S::Item;
         /// Returns the next owned entry.
-        fn next(&mut self) -> std::option::Option<(K, V)> {
+        fn next(&mut self) -> std::option::Option<Self::Item> {
             self.0.next()
         }
     }
     impl<K, V> From<std::collections::hash_map::IntoIter<K, V>> for HashMapIntoIter<K, V> {
         fn from(cursor: std::collections::hash_map::IntoIter<K, V>) -> Self {
-            Self(cursor)
+            Self::with_storage(cursor)
         }
     }
 }
