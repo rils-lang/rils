@@ -410,10 +410,59 @@ fn exported_trait_impl_methods_keep_public_names_and_range_next_is_native() {
     let range = builtin("Range").unwrap();
     let next = range.member("next").unwrap();
     assert!(next.native_symbol.is_some());
-    assert!(rils_builtins::BLANKET_TRAIT_IMPLS.contains(&("Iterator", "IntoIterator")));
+    assert!(rils_builtins::BUILTIN_IMPLS.iter().any(|implementation| {
+        implementation.module == "core::iter"
+            && implementation.source.contains("IntoIterator for I")
+    }));
 
     let borrowed = builtin("Iter").unwrap();
     assert!(borrowed.member("next").is_some());
+}
+
+#[test]
+fn source_implementations_preserve_their_complete_language_contract() {
+    use rils_syntax::{
+        ast::{Expr, Stmt},
+        types::Type,
+    };
+
+    let mut identities = std::collections::HashSet::new();
+    let mut found_iterator = false;
+    for implementation in rils_builtins::BUILTIN_IMPLS {
+        assert!(identities.insert(implementation.id));
+        assert!(implementation.id.starts_with(implementation.module));
+        let source = rils_syntax::parser::parse_builtin_declarations(
+            rils_syntax::lex(implementation.source).unwrap(),
+        )
+        .unwrap();
+        let [
+            Stmt::Impl {
+                generic_parameters,
+                trait_name,
+                target,
+                associated_types,
+                methods,
+                ..
+            },
+        ] = source.statements.as_slice()
+        else {
+            panic!("one complete impl per declaration")
+        };
+        if implementation.module == "core::iter" && trait_name.as_deref() == Some("IntoIterator") {
+            found_iterator = true;
+            assert_eq!(generic_parameters.len(), 1);
+            assert_eq!(generic_parameters[0].name, "I");
+            assert_eq!(generic_parameters[0].bounds, [Type::named("Iterator")]);
+            assert!(matches!(target, Type::Variable(name) if name == "I"));
+            assert_eq!(associated_types.len(), 2);
+            assert_eq!(methods.len(), 1);
+            assert_eq!(methods[0].name, "into_iter");
+            assert!(matches!(methods[0].body.statements.as_slice(),
+                [Stmt::Expr { expression: Expr::Variable { name, .. }, terminated: false }]
+                    if name == "self"));
+        }
+    }
+    assert!(found_iterator);
 }
 
 #[test]

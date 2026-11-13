@@ -1051,7 +1051,10 @@ fn project_into_iterator_item_contract_matches_across_files() {
 #[test]
 fn for_loops_reject_values_without_iterator_traits() {
     let error = eval_value("for value in 42 {}").unwrap_err();
-    assert!(error.to_string().contains("does not implement Iterator"));
+    assert_eq!(
+        error.to_string(),
+        "runtime error: type `i32` does not implement `core::iter::IntoIterator::into_iter`"
+    );
 }
 
 #[test]
@@ -3725,7 +3728,14 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     std::fs::write(&dependency, "pub fn fail() -> i32 { 1 / 0 }").unwrap();
 
     let module = compile_file(&entry).unwrap();
-    assert_eq!(module.sources().len(), 3);
+    assert_eq!(
+        module
+            .sources()
+            .iter()
+            .filter(|source| !source.id.is_generated())
+            .count(),
+        3
+    );
     assert!(
         module
             .sources()

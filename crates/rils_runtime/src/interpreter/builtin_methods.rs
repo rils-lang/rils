@@ -8,7 +8,6 @@ impl Interpreter {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         let arity = match method.method {
-            BuiltinMethod::IteratorIdentity => 0,
             BuiltinMethod::Native(symbol) => rils_builtins::native_member(symbol)
                 .and_then(|member| member.signature)
                 .map(|signature| signature.parameters.len())
@@ -26,7 +25,6 @@ impl Interpreter {
                 values.extend_from_slice(arguments);
                 self.call_native_symbol(symbol, &values, span)
             }
-            BuiltinMethod::IteratorIdentity => Ok((*method.receiver).clone()),
         }
     }
 }

@@ -489,7 +489,17 @@ fn expand_with_layouts(
             }
         }
     }
-    if exported.is_empty() && !has_attr(&module.attrs, "rils_context_entry") {
+    let source_impls = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Impl(item) => Some(super::source_impl::is_source(item)),
+            _ => None,
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    if exported.is_empty()
+        && !source_impls.contains(&true)
+        && !has_attr(&module.attrs, "rils_context_entry")
+    {
         return Err(Error::new_spanned(
             &module,
             "expected a marked Rils declaration",
@@ -523,6 +533,10 @@ fn expand_with_layouts(
         let Item::Impl(implementation) = item else {
             continue;
         };
+        if super::source_impl::is_source(implementation)? {
+            super::source_impl::Definition::parse(&path, implementation)?;
+            continue;
+        }
         let Some(target) = target_name(implementation) else {
             continue;
         };
@@ -618,6 +632,11 @@ fn expand_with_layouts(
                 *item = syn::parse_quote!(pub use #rust as #name;);
             }
             Item::Impl(value) => {
+                if super::source_impl::is_source(value)? {
+                    let implementation = super::source_impl::Definition::parse(&path, value)?;
+                    *item = syn::parse2(implementation.rust_check()?)?;
+                    continue;
+                }
                 let context_owner = items.iter().find_map(|item| match item {
                     Item::Struct(item)
                         if target_name(value) == Some(&item.ident)

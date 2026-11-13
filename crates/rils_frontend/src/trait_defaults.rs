@@ -4,7 +4,7 @@ use std::collections::HashMap;
 mod bytecode;
 mod project;
 mod registry;
-mod substitution;
+pub(crate) mod substitution;
 pub use bytecode::append_bytecode_trait_defaults;
 pub(crate) use project::expand_project;
 use registry::builtin_defaults;
@@ -279,7 +279,7 @@ fn local_methods_for_impl(
         })
 }
 
-fn generated_source_id(
+pub(crate) fn generated_source_id(
     origin: &str,
     name: &str,
     owner_source: rils_syntax::SourceId,
@@ -300,7 +300,7 @@ fn generated_source_id(
     source_id
 }
 
-fn resolve_block_types(
+pub(crate) fn resolve_block_types(
     block: &mut Block,
     target: &Type,
     trait_name: &str,

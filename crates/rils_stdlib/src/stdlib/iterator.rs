@@ -327,10 +327,17 @@ mod native {
         /// Consumes a value and creates an iterator.
         fn into_iter(self) -> <Self as IntoIterator>::IntoIter;
     }
+
+    /// Every iterator consumes itself when converted into an iterator.
+    #[rils_impl]
+    impl<I: Iterator> IntoIterator for I {
+        type Item = <I as Iterator>::Item;
+        type IntoIter = I;
+
+        fn into_iter(self) -> I {
+            self
+        }
+    }
 }
 
 pub use native::{IntoIterator, Iter, Iterator};
-
-/// A blanket relationship supplied by the Rust standard library for every
-/// iterator. Rils uses the same relationship when checking trait bounds.
-pub const BLANKET_TRAIT_IMPLS: &[(&str, &str)] = &[("Iterator", "IntoIterator")];

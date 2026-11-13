@@ -717,6 +717,9 @@ impl Analyzer {
             .generic_type_diagnostics
             .extend(derive_diagnostics.iter().cloned());
         self.result.diagnostics.extend(derive_diagnostics);
+        self.result
+            .impl_coherence_diagnostics
+            .extend(trait_check.coherence_diagnostics);
         self.result.diagnostics.extend(trait_check.diagnostics);
         self.result
             .verified_trait_impl_spans

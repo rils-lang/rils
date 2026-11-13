@@ -44,7 +44,13 @@ impl Inferencer<'_> {
     ) -> Option<Type> {
         let member = segments.last()?;
         let owner = self.associated_owner(segments, arguments)?;
-        if let Some(signature) = self.selected_member_type(&owner, member, false) {
+        let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
+        if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
+            return Some(signature);
+        }
+        if !trait_owner
+            && let Some(signature) = self.builtin_impl_function_type(&owner, None, member, false)
+        {
             return Some(signature);
         }
         let Type::Named { name, arguments } = owner else {
@@ -266,6 +272,11 @@ impl Inferencer<'_> {
                     .declaration_types
                     .trait_instance(&target, &required)
                     .unwrap_or(required);
+                if let Some(signature) =
+                    self.builtin_impl_function_type(&target, Some(&required), member, false)
+                {
+                    return signature;
+                }
                 let Type::Named { name, .. } = &required else {
                     return Type::opaque_function();
                 };

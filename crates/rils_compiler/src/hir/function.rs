@@ -183,6 +183,9 @@ impl<'a> FunctionLowerer<'a> {
                 span,
                 ..
             } => {
+                if let Some(target) = self.expression_type(iterable) {
+                    self.remember_concrete_type(&target);
+                }
                 let iterable = self.expression(iterable)?;
                 let local = self.mutable.len();
                 self.mutable.push(false);

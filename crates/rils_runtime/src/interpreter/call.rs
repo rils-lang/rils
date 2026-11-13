@@ -1,6 +1,7 @@
 use super::execution::anchored_environment;
 use super::*;
 
+mod builtin_impl;
 mod defaults;
 mod helpers;
 mod host;
@@ -11,6 +12,7 @@ mod trait_defaults;
 mod user_function;
 mod variant;
 
+pub(super) use builtin_impl::BuiltinImplKey;
 pub(super) use helpers::{builtin_runtime_member, select_method};
 use helpers::{validate_native_arguments, validate_native_return};
 pub(super) use trait_defaults::{BuiltinDefaultKey, builtin_default_receiver};
@@ -48,15 +50,20 @@ impl Interpreter {
         if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
             return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }
+        if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
+            && let Some(receiver) = arguments.first()
+            && let Some(function) =
+                self.selected_builtin_impl_function(&selector, receiver, span)?
+        {
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
         if let Some(method) = callee.as_callable::<crate::value::BuiltinBoundMethod>()
             && matches!(method.method, BuiltinMethod::Native(symbol) if crate::runtime_builtins::requires_owned_native_call(symbol))
         {
             drop(callee);
             let method = Rc::try_unwrap(method)
                 .map_err(|_| RuntimeError::new("native method receiver is shared", span))?;
-            let BuiltinMethod::Native(symbol) = method.method else {
-                unreachable!("checked native method")
-            };
+            let BuiltinMethod::Native(symbol) = method.method;
             let receiver = Rc::try_unwrap(method.receiver)
                 .map_err(|_| RuntimeError::new("native method receiver is shared", span))?;
             let mut values = Vec::with_capacity(arguments.len() + 1);
@@ -349,6 +356,11 @@ impl Interpreter {
                         span,
                     )?;
                     let receiver = arguments.first().expect("arity checked");
+                    if let Some(function) =
+                        self.selected_builtin_impl_function(&selector, receiver, span)?
+                    {
+                        return self.call_user_function(function, arguments.to_vec(), span);
+                    }
                     let actual = Type::of_value(receiver).ok_or_else(|| {
                         RuntimeError::new("trait method receiver has no runtime type", span)
                     })?;
@@ -415,43 +427,6 @@ impl Interpreter {
                             span,
                         );
                     }
-                    if builtin_trait == Some("IntoIterator")
-                        && selector.method_name == "into_iter"
-                        && (type_implements_trait(actual_target, "Iterator", &selector.environment)
-                            || (receiver.as_reference().is_none()
-                                && crate::value::native_ops::is_iterator(receiver)))
-                    {
-                        return self.call(
-                            Value::from_callable(Rc::new(BuiltinBoundMethod {
-                                receiver: Rc::new(receiver.clone()),
-                                method: BuiltinMethod::IteratorIdentity,
-                            })),
-                            &arguments[1..],
-                            span,
-                        );
-                    }
-                    if builtin_trait == Some("IntoIterator")
-                        && selector.method_name == "into_iter"
-                        && (matches!(actual_target, Type::Array { .. })
-                            || matches!(actual_target, Type::Named { name, .. } if name == "Vec"))
-                    {
-                        let context = crate::runtime_builtins::NativeOwnedContext::from_environment(
-                            &selector.environment.borrow(),
-                        );
-                        return match rils_execution::iteration::into_iterator_with_context(
-                            receiver.clone(),
-                            &context,
-                        )
-                        .map_err(|message| RuntimeError::new(message, span))?
-                        {
-                            rils_execution::iteration::IntoIteratorResult::Ready(value) => {
-                                Ok(value)
-                            }
-                            rils_execution::iteration::IntoIteratorResult::UserDefined(_) => Err(
-                                RuntimeError::new("value does not implement IntoIterator", span),
-                            ),
-                        };
-                    }
                     if let Some(trait_name) = builtin_trait
                         && let Some(trait_member) = rils_builtins::builtin(trait_name)
                             .filter(|declaration| {
@@ -496,7 +471,10 @@ impl Interpreter {
                     }
                     let Type::Named { name, .. } = actual_target else {
                         return Err(RuntimeError::new(
-                            format!("type `{actual_target}` cannot implement traits"),
+                            format!(
+                                "type `{actual_target}` does not implement `{}::{}`",
+                                selector_trait_name, selector.method_name
+                            ),
                             span,
                         ));
                     };
@@ -693,19 +671,13 @@ impl Interpreter {
         if let Some(member) = member::take_struct_field(&object, name, span)? {
             return Ok(member);
         }
+        if let Some(member) = self.bind_builtin_impl(&object, name, &self.globals, span)? {
+            return Ok(member);
+        }
         if let Value::Dynamic(payload) = &object
             && let Some(crate::value::Declaration::StructType(definition)) =
                 rils_execution::value::native_instance::definition(payload)
         {
-            if name == "into_iter"
-                && definition.implemented_traits.borrow().contains("Iterator")
-                && !definition.methods.borrow().contains_key(name)
-            {
-                return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
-                    receiver: Rc::new(object),
-                    method: BuiltinMethod::IteratorIdentity,
-                })));
-            }
             return member::bind_rils_method(
                 object,
                 &definition.methods,
@@ -719,15 +691,6 @@ impl Interpreter {
             && let Some(crate::value::Declaration::EnumType(definition)) =
                 rils_execution::value::native_instance::definition(payload)
         {
-            if name == "into_iter"
-                && definition.implemented_traits.borrow().contains("Iterator")
-                && !definition.methods.borrow().contains_key(name)
-            {
-                return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
-                    receiver: Rc::new(object),
-                    method: BuiltinMethod::IteratorIdentity,
-                })));
-            }
             return member::bind_rils_method(
                 object,
                 &definition.methods,

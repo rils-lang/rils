@@ -35,7 +35,15 @@ struct ProjectDeclarations<'a> {
 
 pub(crate) struct TraitCheckResult {
     pub(crate) diagnostics: Vec<AnalysisDiagnostic>,
+    pub(crate) coherence_diagnostics: Vec<AnalysisDiagnostic>,
     pub(crate) verified_impls: Vec<crate::Span>,
+}
+
+impl TraitCheckResult {
+    fn coherence_error(&mut self, diagnostic: AnalysisDiagnostic) {
+        self.coherence_diagnostics.push(diagnostic.clone());
+        self.diagnostics.push(diagnostic);
+    }
 }
 
 #[cfg(test)]
@@ -60,6 +68,7 @@ pub(crate) fn analyze_with_declarations(
 
     let mut result = TraitCheckResult {
         diagnostics: Vec::new(),
+        coherence_diagnostics: Vec::new(),
         verified_impls: Vec::new(),
     };
     check_impls(&program.statements, module, resolver, &traits, &mut result);
@@ -89,6 +98,7 @@ pub(crate) fn analyze_project(
 
     let mut result = TraitCheckResult {
         diagnostics: Vec::new(),
+        coherence_diagnostics: Vec::new(),
         verified_impls: Vec::new(),
     };
     let declarations = ProjectDeclarations {
@@ -236,6 +246,7 @@ fn check_project_impls(
                     declarations.host_types,
                     implementations,
                     result,
+                    declarations.resolver,
                 );
                 let Some(requirement) = declarations.traits.get(&trait_name) else {
                     check_builtin_supertraits(

@@ -227,6 +227,9 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 `BytecodeModule::validate_host` 或正常执行路径链接到 `BytecodeHost`。自定义
 `Iterator`/`IntoIterator` 的脚本方法登记在模块迭代表中，`for` 会通过普通 VM 调用帧驱动它们。
 标准库 trait 默认方法从声明的方法体编译为普通函数，不写入专用数字 ID；
+标准库通用 impl 同样生成私有泛型函数，按具体 receiver 实例化，并登记现有 trait 表和
+迭代表。`Iterator -> IntoIterator` 的转换执行声明方法体，不再使用 identity 专用分支；
+转换结果按其注册的 `Iterator::next` 能力进入原生游标或脚本调用路径。
 `Iter` 及集合 IntoIter 的 `next` 由 `cursor(...)` 声明生成原生注册，调用标准库真实 Rust 方法体；
 执行层仅提供存储游标、引用投影和输出转换。此项不改变指令或 v8 编码。
 旧 Iterator 数字调用操作码已移除，相关旧字节码需从源码重新编译。

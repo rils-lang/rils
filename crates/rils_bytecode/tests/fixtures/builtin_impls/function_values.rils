@@ -1,0 +1,18 @@
+use core::iter::IntoIterator as Convert;
+struct Once { value: Option<i32> }
+impl Iterator for Once {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.value.take() }
+}
+
+let value = Once { value: Some(20) };
+let bound = value.into_iter;
+let mut first = bound();
+let convert = <Once as Convert>::into_iter;
+let mut second = convert(Once { value: Some(22) });
+let convert_range = <Range<i32> as Convert>::into_iter;
+let mut third = convert_range(1..3);
+let convert_cursor = Iter::<i32>::into_iter;
+let owned = Vec::from([3]).into_iter();
+let mut fourth = convert_cursor(owned);
+first.next().unwrap() + second.next().unwrap() == 42 && third.next() == Some(1) && fourth.next() == Some(3)

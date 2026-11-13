@@ -20,6 +20,14 @@ impl FunctionLowerer<'_> {
         else {
             return Ok(None);
         };
+        let required = self.signature_type(&Type::named(owner.join("::")));
+        if let Some((implementation, mode)) =
+            self.declaration_types
+                .builtin_impl_method(&receiver, Some(&required), member)
+        {
+            let name = rils_frontend::builtin_impl_function_name(implementation, member);
+            return self.declared_body_call(call, &name, mode).map(Some);
+        }
         let target = match receiver {
             Type::Reference { inner, .. } => *inner,
             target => target,
@@ -30,7 +38,6 @@ impl FunctionLowerer<'_> {
         else {
             return Ok(None);
         };
-        let required = self.signature_type(&Type::named(owner.join("::")));
         if !self
             .declaration_types
             .is_nongeneric_trait_receiver(&required, member)
@@ -130,6 +137,20 @@ impl FunctionLowerer<'_> {
         member: &str,
     ) -> Option<rils_frontend::semantic::ResolvedCall> {
         let target = self.expression_type(object)?;
+        if self.declaration_types.has_field(&target, member) {
+            return None;
+        }
+        if let Some((implementation, receiver)) = self
+            .declaration_types
+            .builtin_impl_method(&target, None, member)
+        {
+            return Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                implementation: implementation.into(),
+                method: member.into(),
+                receiver,
+                target,
+            });
+        }
         let target = match &target {
             Type::Reference { inner, .. } => inner.as_ref(),
             target => target,

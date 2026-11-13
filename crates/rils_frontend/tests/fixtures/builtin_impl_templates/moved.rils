@@ -1,0 +1,8 @@
+struct Cursor { item: Option<string> }
+impl Iterator for Cursor {
+    type Item = string;
+    fn next(&mut self) -> Option<string> { self.item.take() }
+}
+let original = Cursor { item: Some("owned") };
+let converted = original.into_iter();
+original.into_iter()

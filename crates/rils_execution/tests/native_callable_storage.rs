@@ -84,7 +84,12 @@ fn native_callable_captures_keep_local_reference_provenance_in_containers() {
 fn consuming_call_handles_release_the_wrapper_and_preserve_failed_downcasts() {
     let value = Value::from_callable(Rc::new(BuiltinBoundMethod {
         receiver: Rc::new(Value::from(rils_execution::value::native_string("owned"))),
-        method: BuiltinMethod::IteratorIdentity,
+        method: BuiltinMethod::Native(
+            rils_builtins::builtin_member("Clone", "clone")
+                .unwrap()
+                .native_symbol
+                .unwrap(),
+        ),
     }));
     assert!(!value.is_copy());
     assert!(value.clone_owned().is_err());

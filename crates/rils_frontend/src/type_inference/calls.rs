@@ -23,38 +23,31 @@ impl Inferencer<'_> {
     }
 
     pub(super) fn blanket_member_type(&self, target: &Type, name: &str) -> Option<Type> {
-        let mut candidates =
-            rils_builtins::BLANKET_TRAIT_IMPLS
+        self.builtin_impl_function_type(target, None, name, true)
+    }
+
+    pub(super) fn builtin_impl_function_type(
+        &self,
+        target: &Type,
+        required: Option<&Type>,
+        name: &str,
+        bound: bool,
+    ) -> Option<Type> {
+        let (id, _) = self
+            .declaration_types
+            .builtin_impl_method(target, required, name)?;
+        let method = crate::specialize_builtin_impl(id, target, name)?;
+        Some(Type::function(
+            method
+                .parameters
                 .iter()
-                .filter_map(|&(bound, provided)| {
-                    if !self.has_declared_trait(target, bound) {
-                        return None;
-                    }
-                    let member =
-                        crate::standard_library::builtin_trait_member_type(provided, target, name)?;
-                    Some(map_type(&member, &mut |ty| {
-                        let qualified = match ty {
-                            Type::Associated {
-                                base,
-                                trait_name: None,
-                                name,
-                                arguments,
-                                ..
-                            } if base.as_ref() == target => Type::Associated {
-                                base: base.clone(),
-                                trait_name: Some(provided.into()),
-                                trait_arguments: Vec::new(),
-                                name: name.clone(),
-                                arguments: arguments.clone(),
-                            },
-                            ty => ty.clone(),
-                        };
-                        let resolved = self.syntax_type(&qualified);
-                        (resolved != *ty).then_some(resolved)
-                    }))
-                });
-        let member = candidates.next()?;
-        candidates.next().is_none().then_some(member)
+                .skip(usize::from(bound))
+                .map(|parameter| {
+                    self.syntax_type(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
+                })
+                .collect(),
+            self.syntax_type(method.return_type.as_ref().unwrap_or(&Type::Unit)),
+        ))
     }
 
     pub(super) fn call_result(&mut self, function: &Type, arguments: &[Type]) -> Type {

@@ -82,6 +82,7 @@ pub struct Interpreter {
     semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
     builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
+    builtin_impl_functions: RefCell<HashMap<call::BuiltinImplKey, Rc<UserFunction>>>,
     frontend_semantics_verified: bool,
     frontend_verified_trait_impls: HashSet<rils_frontend::ImplId>,
     frontend_impl_ids: HashMap<Span, rils_frontend::ImplId>,
@@ -110,6 +111,7 @@ impl Interpreter {
             semantic_expression_ids: None,
             typeck_results: None,
             builtin_default_functions: RefCell::new(HashMap::new()),
+            builtin_impl_functions: RefCell::new(HashMap::new()),
             frontend_semantics_verified: false,
             frontend_verified_trait_impls: HashSet::new(),
             frontend_impl_ids: HashMap::new(),
@@ -295,8 +297,9 @@ impl Interpreter {
         analysis: &rils_frontend::analysis::DocumentAnalysis,
     ) -> Result<Value, RuntimeError> {
         if let Some(error) = analysis
-            .ownership_diagnostics
+            .impl_coherence_diagnostics
             .first()
+            .or_else(|| analysis.ownership_diagnostics.first())
             .or_else(|| analysis.generic_type_diagnostics.first())
             .or_else(|| analysis.layout_diagnostics.first())
         {

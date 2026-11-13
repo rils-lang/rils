@@ -188,7 +188,14 @@ impl Interpreter {
                     };
                     return bind_native_trait_member(receiver, member, span);
                 }
-                if let Some(mode) = super::super::call::builtin_default_receiver(&projected, name) {
+                if let Some(mode) = super::super::call::builtin_default_receiver(&projected, name)
+                    .or_else(|| {
+                        let Type::Reference { inner, .. } = Type::of_value(&projected)? else {
+                            return None;
+                        };
+                        self.builtin_impl_receiver(&inner, name, &environment)
+                    })
+                {
                     let receiver = match mode {
                         rils_builtins::ReceiverMode::Owned => {
                             drop(projected);
@@ -272,6 +279,16 @@ fn native_trait_member(
         return None;
     }
     let target = rils_execution::runtime_type::receiver_type(value)?;
+    if environment
+        .borrow()
+        .declaration_types()
+        .builtin_impl_method(&target, None, name)
+        .is_some()
+    {
+        // A declared source implementation executes its own body; the trait's
+        // abstract native symbol is not an implementation for this receiver.
+        return None;
+    }
     let candidates =
         rils_frontend::standard_library::native_trait_method_candidates(name, |owner| {
             super::super::type_check::type_implements_trait(&target, owner, environment)

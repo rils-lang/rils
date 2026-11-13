@@ -1,0 +1,8 @@
+trait CounterStatus {
+    fn remaining(&self) -> i32;
+}
+
+struct Counter {
+    current: i32,
+    end: i32,
+}

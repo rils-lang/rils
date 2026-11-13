@@ -239,7 +239,6 @@ pub struct BoundMethod {
 #[derive(Clone, Copy)]
 pub enum BuiltinMethod {
     Native(&'static str),
-    IteratorIdentity,
 }
 
 #[derive(Clone)]

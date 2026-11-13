@@ -25,9 +25,6 @@ pub fn into_iterator_with_context(
     value: Value,
     context: &runtime_builtins::NativeOwnedContext,
 ) -> Result<IntoIteratorResult, String> {
-    if value.as_reference().is_none() && native_ops::is_iterator(&value) {
-        return Ok(IntoIteratorResult::Ready(value));
-    }
     // References must use their own trait implementation, never consume a referent.
     if value.as_reference().is_some() {
         return Ok(IntoIteratorResult::UserDefined(value));

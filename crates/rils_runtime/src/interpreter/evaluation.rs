@@ -157,8 +157,11 @@ impl Interpreter {
                         name: owner.join("::"),
                         arguments: arguments.clone(),
                     });
-                    matches!(&target, Type::Named { name, .. } if environment.borrow().is_declared_type(name))
-                        .then_some((target, member))
+                    let declared_owner = matches!(&target, Type::Named { name, .. }
+                        if environment.borrow().is_declared_type(name))
+                        || rils_frontend::standard_library::builtin_type_arguments(&target)
+                            .is_some();
+                    declared_owner.then_some((target, member))
                 } else {
                     None
                 };

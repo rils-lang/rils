@@ -128,6 +128,9 @@ impl<'a> FunctionLowerer<'a> {
                 if let Some(callable) = self.resolved_value(expression_id) {
                     return self.function_value(callable.function, expression);
                 }
+                if let Some(value) = self.builtin_impl_value(expression)? {
+                    return Ok(value);
+                }
                 if let Some(symbol) = self.native_associated_symbol(&segments, expression) {
                     return self.native_function_value(symbol, expression);
                 }
@@ -154,6 +157,9 @@ impl<'a> FunctionLowerer<'a> {
             } => {
                 if let Some(method) = self.resolved_value(expression_id) {
                     return self.function_value(method.function, expression);
+                }
+                if let Some(value) = self.builtin_impl_value(expression)? {
+                    return Ok(value);
                 }
                 let target = self.signature_type(target);
                 let required = self.signature_type(&Type::Named {
@@ -196,10 +202,15 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
-            Expr::Index { span, .. } | Expr::Member { span, .. } => Ok(HirExpression::Place {
-                place: self.place(expression)?,
-                span: *span,
-            }),
+            Expr::Index { span, .. } | Expr::Member { span, .. } => {
+                if let Some(value) = self.builtin_impl_value(expression)? {
+                    return Ok(value);
+                }
+                Ok(HirExpression::Place {
+                    place: self.place(expression)?,
+                    span: *span,
+                })
+            }
             Expr::Assign {
                 target,
                 value,
@@ -373,21 +384,10 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 if matches!(
                     self.typeck_results.resolved_call(expression_id),
-                    Some(rils_frontend::semantic::ResolvedCall::IteratorIdentity)
-                ) {
-                    let receiver = match callee.as_ref() {
-                        Expr::Member { object, .. } if arguments.is_empty() => object.as_ref(),
-                        Expr::Path { .. } | Expr::QualifiedPath { .. } if arguments.len() == 1 => {
-                            &arguments[0]
-                        }
-                        _ => {
-                            return Err(CompileError::unsupported(
-                                "invalid iterator identity call",
-                                *span,
-                            ));
-                        }
-                    };
-                    return self.expression(receiver);
+                    Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl { .. })
+                ) && let Some(call) = self.resolved_trait_default_call(expression)?
+                {
+                    return Ok(call);
                 }
                 if let Some((name, signature, capability)) = self
                     .resolved_import(expression_id)
@@ -460,6 +460,14 @@ impl<'a> FunctionLowerer<'a> {
                         .declaration_types
                         .trait_instance(&target, &resolved_trait)
                         .unwrap_or_else(|| resolved_trait.clone());
+                    if let Some((implementation, receiver)) = self
+                        .declaration_types
+                        .builtin_impl_method(&target, Some(&qualified_trait), member)
+                    {
+                        let name =
+                            rils_frontend::builtin_impl_function_name(implementation, member);
+                        return self.declared_body_call(expression, &name, receiver);
+                    }
                     let implementation_trait = self
                         .declaration_types
                         .trait_implementation_template(&target, &qualified_trait)
@@ -770,6 +778,17 @@ impl<'a> FunctionLowerer<'a> {
                     }) = resolved_call
                     {
                         return self.trait_default_call(expression, trait_name, method, *receiver);
+                    }
+                    if let Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                        implementation,
+                        method,
+                        receiver,
+                        ..
+                    }) = resolved_call
+                    {
+                        let name =
+                            rils_frontend::builtin_impl_function_name(implementation, method);
+                        return self.declared_body_call(expression, &name, *receiver);
                     }
                     if let Some(rils_frontend::semantic::ResolvedCall::NumericIntrinsic {
                         symbol,

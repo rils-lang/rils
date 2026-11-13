@@ -9,7 +9,33 @@ pub fn builtin_instance_supported(
         || declaration
             .native_instances
             .iter()
-            .any(|pattern| resolve_type_pattern(*pattern) == *ty)
+            .any(|pattern| instance_matches(&resolve_type_pattern(*pattern), ty))
+}
+
+// Numeric literals have a constrained family before their concrete type is
+// fixed. Keep that inference variable in signatures while checking that a
+// declared instance can satisfy it; ordinary unknown/generic types do not prove
+// a finite native implementation.
+fn instance_matches(instance: &Type, actual: &Type) -> bool {
+    match (instance, actual) {
+        (Type::Integer(_), Type::IntegerVariable(_) | Type::IntegerInference(_))
+        | (Type::Float(_), Type::FloatVariable(_) | Type::FloatInference(_)) => true,
+        (
+            Type::Named { name, arguments },
+            Type::Named {
+                name: actual_name,
+                arguments: actual_arguments,
+            },
+        ) => {
+            name == actual_name
+                && arguments.len() == actual_arguments.len()
+                && arguments
+                    .iter()
+                    .zip(actual_arguments)
+                    .all(|(instance, actual)| instance_matches(instance, actual))
+        }
+        _ => instance == actual,
+    }
 }
 
 pub fn syntax_constructor(

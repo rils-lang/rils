@@ -1,6 +1,21 @@
 use rils_syntax::{ParseCapabilities, Type, ast::Stmt, lex, parse, parse_with_capabilities};
 
 #[test]
+fn free_impl_targets_require_trusted_declarations() {
+    let source = include_str!("fixtures/builtin_blanket_impl.rils");
+    assert!(
+        parse(lex(source).unwrap())
+            .unwrap_err()
+            .message
+            .contains("impl target")
+    );
+    let program = rils_syntax::parser::parse_builtin_declarations(lex(source).unwrap()).unwrap();
+    assert!(
+        matches!(&program.statements[0], Stmt::Impl { target: Type::Variable(name), generic_parameters, .. } if name == "I" && !generic_parameters[0].bounds.is_empty())
+    );
+}
+
+#[test]
 fn parses_impls_for_builtin_generic_types() {
     let program =
         parse(lex("impl<T> Option<T> { fn take(&mut self) -> Self {} }").expect("source lexes"))

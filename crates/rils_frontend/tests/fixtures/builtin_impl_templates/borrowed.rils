@@ -1,0 +1,11 @@
+let mut first = 20;
+let mut second = 21;
+{
+    let mut cursor = Vec::from([&mut first, &mut second]).into_iter().into_iter();
+    loop {
+        match cursor.next() {
+            Some(value) => { *value = *value + 1; },
+            None => { break; }
+        }
+    }
+}

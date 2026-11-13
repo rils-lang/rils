@@ -107,7 +107,7 @@ fn every_marked_fixture_export_is_collected_once() {
 #[test]
 fn empty_registry_emits_an_empty_declaration_group() {
     let output: syn::File = syn::parse2(collect(Input(Vec::new())).unwrap()).unwrap();
-    assert_eq!(output.items.len(), 5);
+    assert_eq!(output.items.len(), 6);
     let Item::Const(declarations) = &output.items[0] else {
         unreachable!()
     };
@@ -115,6 +115,17 @@ fn empty_registry_emits_an_empty_declaration_group() {
         unreachable!()
     };
     assert!(concat.mac.tokens.is_empty());
+}
+
+#[test]
+fn source_impl_registry_is_declaration_driven_and_rejects_duplicates() {
+    let module: ItemMod = syn::parse_str(include_str!("../fixtures/source_impl.rs")).unwrap();
+    let entry = (syn::parse_quote!(core::fixture), module);
+    let output = collect(Input(vec![entry.clone()])).unwrap().to_string();
+    assert!(output.contains("IMPL_DECLARATIONS"));
+    assert!(output.contains("core::fixture::impl<I:Iterator>IntoIteratorforI{}"));
+    assert!(output.contains("fn into_iter (self) -> I"));
+    assert!(collect(Input(vec![entry.clone(), entry])).is_err());
 }
 
 #[test]

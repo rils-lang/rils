@@ -176,9 +176,6 @@ impl CallTarget for BuiltinBoundMethod {
                         .unwrap_or_else(Type::opaque_function)
                     }
                 }
-                crate::value::BuiltinMethod::IteratorIdentity => {
-                    Type::function(Vec::new(), receiver)
-                }
             };
             Some(signature)
         }

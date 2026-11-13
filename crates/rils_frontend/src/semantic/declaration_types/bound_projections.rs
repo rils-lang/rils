@@ -163,6 +163,27 @@ impl DeclarationTypeResolver {
         item: &str,
     ) -> Vec<Type> {
         let mut candidates = HashSet::new();
+        if let Some(owner) = owner {
+            let constrained = match target {
+                Type::Variable(name) | Type::BoundVariable { name, .. } => Type::BoundVariable {
+                    name: name.clone(),
+                    bounds: bounds.to_vec(),
+                },
+                target => target.clone(),
+            };
+            if self.implementations.iter().any(|declaration| {
+                declaration.builtin_id.is_some()
+                    && declaration
+                        .associated_types
+                        .iter()
+                        .any(|associated| associated.name == item)
+                    && self
+                        .implementation_bindings(declaration, &constrained, Some(owner))
+                        .is_some()
+            }) {
+                candidates.insert(owner.clone());
+            }
+        }
         for bound in self.trait_ancestors(target, bounds) {
             let Type::Named { name, arguments } = bound else {
                 continue;

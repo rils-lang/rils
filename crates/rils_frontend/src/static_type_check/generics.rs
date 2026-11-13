@@ -30,6 +30,13 @@ impl Checker<'_> {
             target = *inner;
         }
         let target = self.syntax_type(&target);
+        if matches!(expression, Expr::Path { .. } | Expr::GenericPath { .. })
+            && matches!(&target, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some())
+        {
+            // Trait::method names the obligation; its receiver is an argument,
+            // not an instance of the trait declaration itself.
+            return;
+        }
         let bounds = match &target {
             Type::BoundVariable { bounds, .. } => Some(bounds.clone()),
             Type::Variable(name) | Type::Named { name, .. } => {

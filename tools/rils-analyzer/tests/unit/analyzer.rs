@@ -3,6 +3,8 @@ use super::{
     file_uri_to_path, function_declaration, offset, path_to_file_uri, position,
     project_session_name, workspace_projects,
 };
+#[path = "builtin_impls.rs"]
+mod builtin_impls;
 mod declared_ranges;
 use crate::project_index;
 use lsp_server::Connection;

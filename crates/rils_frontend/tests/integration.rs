@@ -2,6 +2,7 @@
 
 mod alias_associated_calls;
 mod builtin_declarations;
+mod builtin_impl_templates;
 mod callable_owner_identity;
 mod callback_result_types;
 mod canonical_native_types;

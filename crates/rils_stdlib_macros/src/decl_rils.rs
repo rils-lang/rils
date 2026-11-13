@@ -15,6 +15,7 @@ pub(crate) mod function_definition;
 pub(crate) mod metadata_registry;
 mod native_bridge;
 mod primitive;
+mod source_impl;
 mod string;
 mod sum;
 use sum::native_tokens;

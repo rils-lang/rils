@@ -1,4 +1,9 @@
 pub mod analysis;
+mod builtin_impls;
+pub use builtin_impls::{
+    BuiltinImpl, append_bytecode_builtin_impls, builtin_impl_function_name,
+    builtin_impl_method_with, builtin_impl_trait, builtin_impls, specialize_builtin_impl,
+};
 mod control_flow;
 pub mod copy_types;
 pub mod database;

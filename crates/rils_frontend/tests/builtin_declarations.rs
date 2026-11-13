@@ -374,7 +374,7 @@ fn iterator_adapter_returns_keep_the_declared_owned_type() {
 }
 
 #[test]
-fn iterator_identity_requires_a_trait_impl_and_preserves_associated_item() {
+fn declared_iterator_impl_requires_a_trait_impl_and_preserves_associated_item() {
     let analysis =
         rils_frontend::analysis::analyze(include_str!("fixtures/builtin_iterator_identity.rils"))
             .unwrap();
@@ -410,7 +410,7 @@ fn iterator_identity_requires_a_trait_impl_and_preserves_associated_item() {
         analysis
             .typeck_results
             .resolved_call_containing(rils_frontend::SourceId::UNKNOWN, offset),
-        Some((_, rils_frontend::ResolvedCall::IteratorIdentity))
+        Some((_, rils_frontend::ResolvedCall::BuiltinImpl { .. }))
     ));
 }
 

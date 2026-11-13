@@ -563,6 +563,9 @@ impl<T: Clone> Clone for Wrapper<T> {
 `Iterator`，即可用于 `for`、调用 `.into_iter()` 或通过
 `<MyIterator as IntoIterator>::into_iter(value)` 调用。再为同一类型显式实现
 `IntoIterator` 会与这项通用实现冲突。当前用户代码仍不能声明新的 blanket trait impl。
+这项实现的约束、关联类型和方法体来自同一标准库声明；泛型参数只有 `I: Iterator`
+约束时，也可使用 `IntoIterator` 及其关联类型。调用实际方法体，固有同名方法仍优先于
+方法语法中的 trait 候选；`for` 始终选择标准的 `IntoIterator` 实现。
 显式实现 `IntoIterator` 时需声明 `Item` 和 `IntoIter`；`IntoIter` 必须实现 `Iterator`，
 且 `Item` 必须与 `IntoIter` 的 `Iterator::Item` 一致。
 

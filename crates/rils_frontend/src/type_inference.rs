@@ -241,51 +241,7 @@ impl<'a> Inferencer<'a> {
             &bounds,
             &self.module_path,
         );
-        let ty = self.declaration_types.resolve(&ty, &self.module_path);
-        if let Type::Associated {
-            base,
-            trait_name: Some(trait_name),
-            name,
-            arguments,
-            ..
-        } = &ty
-            && trait_name == "IntoIterator"
-            && arguments.is_empty()
-            && let Type::Named {
-                name: owner,
-                arguments: type_arguments,
-            } = base.as_ref()
-        {
-            if name == "Item" {
-                if let Some(definition) = self.types.get(owner) {
-                    let substitutions = definition
-                        .generic_parameters
-                        .iter()
-                        .cloned()
-                        .zip(type_arguments.iter().cloned())
-                        .collect::<HashMap<_, _>>();
-                    if let Some(item) = definition
-                        .associated_types
-                        .get(&(String::from("IntoIterator"), String::from("Item")))
-                        .or_else(|| {
-                            definition
-                                .associated_types
-                                .get(&(String::from("Iterator"), String::from("Item")))
-                        })
-                    {
-                        return item.substitute(&substitutions);
-                    }
-                }
-                let item = self.iterable_item_type(base);
-                if item != Type::Unknown {
-                    return item;
-                }
-            }
-            if name == "IntoIter" && self.has_declared_trait(base, "Iterator") {
-                return *base.clone();
-            }
-        }
-        ty
+        self.declaration_types.resolve(&ty, &self.module_path)
     }
 
     fn optional_syntax_type(&self, ty: Option<&Type>) -> Type {
@@ -536,6 +492,9 @@ impl<'a> Inferencer<'a> {
         if let Some(member) = self.bound_member_type(object_type, field) {
             return member;
         }
+        if let Some(member) = self.blanket_member_type(object_type, field) {
+            return member;
+        }
         if let Type::Reference { inner, .. } = object_type {
             return self.field_type(inner, field);
         }
@@ -651,54 +610,21 @@ impl<'a> Inferencer<'a> {
     }
 
     fn iterable_item_type(&self, iterable_type: &Type) -> Type {
-        self.iterable_item_type_inner(iterable_type, 0)
-    }
-
-    fn iterable_item_type_inner(&self, iterable_type: &Type, depth: usize) -> Type {
-        if depth >= 8 {
-            return Type::Unknown;
+        let projected = self.declaration_types.resolve_canonical(&Type::Associated {
+            base: Box::new(iterable_type.clone()),
+            trait_name: Some("core::iter::IntoIterator".into()),
+            trait_arguments: Vec::new(),
+            name: "Item".into(),
+            arguments: Vec::new(),
+        });
+        if !matches!(projected, Type::Associated { .. }) {
+            return projected;
         }
         match iterable_type {
-            Type::Reference { inner, .. } => self.iterable_item_type_inner(inner, depth + 1),
+            Type::Reference { inner, .. } => self.iterable_item_type(inner),
             Type::Array { element, .. } => (**element).clone(),
-            Type::Named { name, arguments } => {
-                if let Some(item) = crate::standard_library::builtin_into_iterator_item_type(
-                    iterable_type,
-                )
-                .or_else(|| crate::standard_library::builtin_iterator_item_type(iterable_type))
-                {
-                    return item;
-                }
-                let Some(definition) = self.types.get(name) else {
-                    return Type::Unknown;
-                };
-                let substitutions = definition
-                    .generic_parameters
-                    .iter()
-                    .cloned()
-                    .zip(arguments.iter().cloned())
-                    .collect::<HashMap<_, _>>();
-                if let Some(item) = definition
-                    .associated_types
-                    .get(&(String::from("IntoIterator"), String::from("Item")))
-                {
-                    return item.substitute(&substitutions);
-                }
-                if let Some(item) = definition
-                    .associated_types
-                    .get(&("Iterator".into(), "Item".into()))
-                {
-                    return item.substitute(&substitutions);
-                }
-                let Some(iterator) = definition
-                    .associated_types
-                    .get(&("IntoIterator".into(), "IntoIter".into()))
-                else {
-                    return Type::Unknown;
-                };
-                self.iterable_item_type_inner(&iterator.substitute(&substitutions), depth + 1)
-            }
-            _ => Type::Unknown,
+            _ => crate::standard_library::builtin_into_iterator_item_type(iterable_type)
+                .unwrap_or(Type::Unknown),
         }
     }
 

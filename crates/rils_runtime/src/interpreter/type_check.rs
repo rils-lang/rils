@@ -255,23 +255,6 @@ pub(super) fn type_implements_trait(
     };
     let trait_name = rils_frontend::standard_library::builtin_type_name(&canonical_trait)
         .unwrap_or(&canonical_trait);
-    // Resolve native iterator capabilities through shared declarations, including
-    // concrete instance restrictions. Source impls use the shared solver below.
-    if !matches!(actual, Type::Named { name, .. } if environment.borrow().is_declared_type(name)) {
-        if trait_name == "Iterator"
-            && rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some()
-        {
-            return true;
-        }
-        if trait_name == "IntoIterator"
-            && (matches!(actual, Type::Array { .. })
-                || rils_frontend::standard_library::builtin_into_iterator_item_type(actual)
-                    .is_some()
-                || rils_frontend::standard_library::builtin_iterator_item_type(actual).is_some())
-        {
-            return true;
-        }
-    }
     if matches!(actual, Type::Named { name, .. }
         if matches!(environment.borrow().get_declaration(name), Some(crate::value::Declaration::HostType(_))))
         && matches!(trait_name, "Display" | "Debug")

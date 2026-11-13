@@ -1,0 +1,34 @@
+struct Counter { current: i32, end: i32 }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= self.end { return None; }
+        let current = self.current;
+        self.current = current + 1;
+        Some(current)
+    }
+}
+type Converted = <Counter as IntoIterator>::IntoIter;
+fn generic<I: Iterator>(value: I) -> I { IntoIterator::into_iter(value) }
+fn check() -> bool {
+    let mut direct = Counter { current: 1, end: 3 }.into_iter();
+    let first = direct.next().unwrap();
+    let mut qualified: Converted = <Counter as core::iter::IntoIterator>::into_iter(direct);
+    let second = qualified.next().unwrap();
+    let factory = Counter { current: 3, end: 4 }.into_iter;
+    let mut bound = factory();
+    let third = bound.next().unwrap();
+    let mut inferred = generic(Counter { current: 4, end: 5 });
+    let fourth = inferred.next().unwrap();
+    let mut associated = Counter::into_iter(Counter { current: 5, end: 6 });
+    let fifth = associated.next().unwrap();
+    let mut total = 0;
+    for item in (Counter { current: 1, end: 4 }) { total = total + item; }
+    let mut native = (1..3).into_iter();
+    let native_first = native.next().unwrap();
+    let cursor_factory = Iter::<i32>::into_iter;
+    let mut cursor = cursor_factory(Vec::from([2, 3]).into_iter().into_iter());
+    first == 1 && second == 2 && third == 3 && fourth == 4 && fifth == 5
+        && total == 6 && native_first == 1 && cursor.next().unwrap() == 2
+}
+check()

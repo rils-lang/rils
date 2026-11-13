@@ -128,6 +128,39 @@ cursor; attributing the exact peak increase requires allocation profiling. Borro
 Vec and array peaks decreased. The JSON records and executable hashes remain local
 under `target/benchmarks/iterator-*` and are not committed.
 
+The standard-library blanket impl change was compared against `0e2104cc` on
+2026-11-13, using the same release configuration, Windows x86-64, shared target,
+and verified dependency source roots. The seven-source matrix used work=1000,
+warmups=3 and iterations=15. Explicit `next()` timings changed by -0.4% to +1.2%;
+allocation counts differed by only 1 to 39 allocations per invocation, not per
+iteration, and peak live bytes were identical. The owned Vec `next` result uses
+an isolated repeat because its initial pair overlapped another benchmark.
+
+Executing the declared `IntoIterator` body adds observable conversion costs:
+
+| Source | `for` median time | `for` allocations | `for` allocated bytes |
+| --- | ---: | ---: | ---: |
+| Owned Vec | +5.6% | +4.5% | +3.6% |
+| Borrowed Vec | +14.4% to +14.8% | +23.5% | +18.1% |
+| Borrowed Map | +8.6% to +10.5% | +12.3% | +12.3% |
+| Borrowed array | +13.2% to +13.3% | +20.0% | +17.6% |
+| Generator | -0.5% | +2.3% | +1.8% |
+| Range | +2.6% | +4.8% | +4.1% |
+| Script | -0.2% | +0.4% | +0.2% |
+
+The borrowed `for` cases were repeated; allocation metrics were identical.
+The separate `vm-native-iterator-returns` case (work=5000, warmups=3,
+iterations=15) changed by +2.2% and +5.3% in two pairs with reversed executable
+order; allocations increased 3.6%, allocated bytes 3.1% and peak live bytes 2.4%.
+These eight-item rounds emphasize conversion overhead. Source inspection points
+to ordinary call setup, ownership checks and returned-value processing; borrowed
+cursor checks construct temporary reference descriptors, while owned cursor checks
+can traverse remaining elements. These are not isolated per-operation measurements
+or evidence of strictly constant conversion cost. Generic call and reference
+metadata optimizations remain follow-up work; the declared method body must still
+execute. Raw results and executable hashes remain in local
+`target/benchmarks/blanket-*` files and are not committed.
+
 Native continuous storage can be measured independently of script dispatch:
 
 ```console

@@ -1,0 +1,29 @@
+mod custom {
+    pub trait Iterator {
+        type Item;
+        fn next(&mut self) -> Option<i32>;
+    }
+    pub trait IntoIterator {
+        fn into_iter(self) -> i32;
+    }
+    pub struct Fake;
+    impl Iterator for Fake {
+        type Item = i32;
+        fn next(&mut self) -> Option<i32> { None }
+    }
+    impl IntoIterator for Fake {
+        fn into_iter(self) -> i32 { 99 }
+    }
+}
+use custom::Fake;
+struct Real { value: Option<i32> }
+impl core::iter::Iterator for Real {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.value.take() }
+}
+
+let fake = <custom::Fake as custom::IntoIterator>::into_iter((Fake {}));
+let mut real = <Real as core::iter::IntoIterator>::into_iter(Real { value: Some(2) });
+let mut total = 0;
+for value in Real { value: Some(40) } { total = total + value; }
+fake == 99 && total + real.next().unwrap() == 42
