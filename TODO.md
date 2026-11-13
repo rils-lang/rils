@@ -64,7 +64,12 @@
   普通 enum 方法尚不能仅从预期返回类型补齐新增泛型参数；目前只有回调和工厂入口接收
   该类型见证。扩展时应贯通通用拥有型/共享调用入口，不增加单个方法的适配。
 
-- 拥有型输入收拢后的 `vm-native-iterator-returns` 仍有小幅耗时回退：本地三轮 release 对照（work=5000、warmups=3、iterations=15）约增加 3.6%，分配字节约减少 0.9%。继续定位调用分派和输入转换开销，使用 `python tools/benchmark.py vm-native-iterator-returns --work 5000 --warmups 3 --iterations 15` 复测；保留真实所有权转移，不恢复参数隐式 Clone。该数据仅描述此组合场景，尚不是性能发布门槛。
+- 游标声明和缓存已降低借用迭代的推进开销；相对 `62039462` 的本机 release 对照中，
+  `vm-native-iterator-returns` 耗时约下降 2%～3%、分配字节下降 3.4%。后续继续评估
+  生成器显式 `next` 的临时分配（本次增加 1.4%）及 Map tuple/reference 缓存的存活内存
+  （显式 `next` 峰值增加约 24 KiB），区分调用转换与缓存生命周期成本。复测入口和边界见
+  [迭代基准说明](tools/rils-bench/README.md)；保留真实所有权转移，不恢复隐式 Clone，
+  尚不设置性能发布门槛。
 
 - Range 已使用声明驱动的有限原生实例化；构造、Clone、相等、格式化和迭代统一执行标准库 Rust 方法，执行层的整数名单和 Range 专用适配已删除。Formatter 方法、派生 Debug 的字段遍历和格式化能力检查已收拢到标准库；后端通过通用上下文提供受控存储访问和 trait/native 调用。
 - Range 的动态步进后端暂缓，优先沿用 Rust 风格的 trait、泛型和现有标准库方法体收拢；不把动态存储协议作为这一阶段的前置条件。

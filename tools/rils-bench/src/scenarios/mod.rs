@@ -1,11 +1,12 @@
 mod headers;
+mod iterator;
 mod native_returns;
 mod projection;
 mod sequence;
 mod vm;
 pub(crate) use sequence::StorageMetrics;
 
-use crate::args::{IntegerType, ProjectionStorage, Scenario};
+use crate::args::{IntegerType, IteratorCall, IteratorSource, ProjectionStorage, Scenario};
 
 pub(crate) struct Benchmark {
     pub(crate) name: &'static str,
@@ -27,6 +28,8 @@ pub(crate) fn build(
     integer_type: IntegerType,
     projection_storage: ProjectionStorage,
     projection_depth: usize,
+    iterator_source: IteratorSource,
+    iterator_call: IteratorCall,
 ) -> Result<Benchmark, String> {
     match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
@@ -41,6 +44,7 @@ pub(crate) fn build(
         Scenario::NativeIteratorReturns => {
             native_returns::benchmark(work, native_returns::Case::Iterator)
         }
+        Scenario::IteratorNext => iterator::benchmark(work, iterator_source, iterator_call),
         Scenario::SequenceBuild => sequence::benchmark(work, sequence::Operation::Build),
         Scenario::SequenceIndex => sequence::benchmark(work, sequence::Operation::Index),
         Scenario::SequenceMutate => sequence::benchmark(work, sequence::Operation::Mutate),

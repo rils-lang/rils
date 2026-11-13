@@ -33,6 +33,15 @@ adds source revision and host metadata, then writes the record beneath `target/b
 Those machine-specific results include the case filename and source revision in their metadata;
 they are generated artifacts and must not be committed.
 
+Before running samples, the wrapper builds with Cargo and reads the executable path
+from Cargo's artifact output, honoring the configured shared target directory. It checks
+the adjacent `rils-bench.d` dependency file: local `crates/rils_*` and `tools/rils-bench`
+sources must belong to the current checkout. An artifact retained from another checkout
+or archived baseline causes a clear failure before execution or metadata is saved; the
+wrapper never deletes build caches automatically. Rebuild the affected local packages
+for the intended checkout before retrying. This checks artifact source paths, not a
+content hash of the entire checkout; keep source snapshots for uncommitted comparisons.
+
 The initial `vm-integer-loop` scenario compiles once, warms up the bytecode VM, then measures
 repeated execution of a fixed integer loop. It is intended to expose instruction-dispatch,
 register, and frame-allocation regressions without including parse or compile time.
@@ -60,6 +69,64 @@ per loop and validates every item. Compilation and first execution are outside
 the measurements. Compare time and allocation counts using the same cases and
 sample settings on both revisions; these are complete VM call measurements,
 including loop/control overhead, rather than isolated converter timings.
+
+The complete iterator path also has an explicit source/call matrix:
+
+```console
+python tools/benchmark.py vm-iterator-next --iterator-source borrowed-vec --iterator-call next --work 1000
+python tools/benchmark.py vm-iterator-next --iterator-source borrowed-map --iterator-call for --work 1000
+```
+
+`--iterator-source` accepts `owned-vec`, `borrowed-vec`, `borrowed-map`,
+`borrowed-array`, `generator`, `range`, and `script`. `--iterator-call` selects
+explicit `next()` calls (including Option inspection/unwrapping) or `for` dispatch.
+Both consume eight items per work round and verify a checksum of `36 * work`.
+The case filename records both selections in the JSON and result filename.
+
+Timing includes one public VM invocation, iterator creation, consumption, item
+access, loop control and destruction. Compilation and warm-up remain outside it.
+Borrowed sources and the split input string are constructed once per invocation;
+the eight Map inserts occur outside the repeated work loop. Owned Vec necessarily
+constructs a fresh eight-element source each round. Generator splits eight pieces
+whose lengths are 1 through 8; Range and a script Iterator yield 1 through 8.
+These are end-to-end paths, not isolated `next()` or allocation-free storage timings.
+Use `--work 1000` or more to amortize the one-time borrowed-source setup, compare
+identical source/call settings across revisions, and normalize by `8 * work` yielded
+items. Each round additionally polls once for exhaustion. Range and script provide
+controls for changes limited to native Iter. Compare with `vm-empty-call` and the
+existing native storage workloads; do not subtract their timings as if they had
+identical setup costs.
+
+The cursor declaration change was compared locally on Windows x86-64 in release
+mode against `62039462`, with the same benchmark sources copied into the baseline
+source snapshot. Both builds used the existing shared target directory; only local
+release packages were refreshed between builds, and dependency source paths were
+verified before saving the two executables. No builds or tests ran alongside samples.
+With work=1000, warmups=3, iterations=10, the measured changes were:
+
+| Source | `next` median time | `for` median time | `next` allocations | `for` allocations |
+| --- | ---: | ---: | ---: | ---: |
+| Owned Vec | -9.5% | -19.0% | -5.4% | -24.8% |
+| Borrowed Vec | -25.9% | -66.0% | -29.0% | -71.3% |
+| Borrowed Map | -25.4% | -67.2% | -28.0% | -62.7% |
+| Borrowed array | -26.8% | -66.5% | -28.9% | -70.7% |
+| Generator | +0.6% to +1.0% | -4.0% | +1.4% | -3.6% |
+| Range | -0.8% | -2.1% | unchanged | unchanged |
+| Script | -0.6% | see below | unchanged | unchanged |
+
+Generator `next` was repeated with reversed executable order. Script `for` changed
+from +10.6% in the first pair to -0.7% in the reversed-order repeat, so its timing is
+inconclusive; its allocation counts, bytes and peak were identical. The existing
+`vm-native-iterator-returns` scenario (work=5000, warmups=3, iterations=15) improved
+by 2.0% and 3.0% in two pairs, with allocations -2.4% and allocated bytes -3.4%.
+These local samples are observations, not release thresholds or universal speedups.
+
+Caching also has a live-memory tradeoff: borrowed Map `next` peak grew from 79,702
+to 104,289 bytes, and Map `for` from 87,450 to 91,514 bytes, despite lower total
+allocated bytes. Tuple/reference layout and output metadata remain alive with the
+cursor; attributing the exact peak increase requires allocation profiling. Borrowed
+Vec and array peaks decreased. The JSON records and executable hashes remain local
+under `target/benchmarks/iterator-*` and are not committed.
 
 Native continuous storage can be measured independently of script dispatch:
 

@@ -1,0 +1,13 @@
+// Split creates an owned lazy generator; piece lengths sum to 36.
+pub fn run(limit: i32) -> i32 {
+    let text = "a,bb,ccc,dddd,eeeee,ffffff,ggggggg,hhhhhhhh";
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        for value in text.split(",") {
+            total = total + i32::try_from(value.len()).unwrap();
+        }
+        round = round + 1;
+    }
+    total
+}
