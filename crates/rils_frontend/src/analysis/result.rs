@@ -92,6 +92,8 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    /// Implementation uniqueness and orphan rules required before dispatch.
+    pub impl_coherence_diagnostics: Vec<AnalysisDiagnostic>,
     /// Invalid storage declarations must be rejected even when never constructed.
     pub layout_diagnostics: Vec<AnalysisDiagnostic>,
     /// Source-owned projections requiring a concrete generic instantiation.
@@ -107,7 +109,11 @@ pub struct DocumentAnalysis {
 
 impl DocumentAnalysis {
     pub(crate) fn sort_diagnostics(&mut self) {
-        for diagnostics in [&mut self.diagnostics, &mut self.ownership_diagnostics] {
+        for diagnostics in [
+            &mut self.diagnostics,
+            &mut self.ownership_diagnostics,
+            &mut self.impl_coherence_diagnostics,
+        ] {
             diagnostics.sort_by_key(|diagnostic| {
                 (
                     diagnostic.span.source,
@@ -152,6 +158,8 @@ impl DocumentAnalysis {
         self.generic_type_diagnostics
             .extend(other.generic_type_diagnostics);
         self.layout_diagnostics.extend(other.layout_diagnostics);
+        self.impl_coherence_diagnostics
+            .extend(other.impl_coherence_diagnostics);
         for (body, projections) in other.generic_shared_projections {
             self.generic_shared_projections
                 .entry(body)

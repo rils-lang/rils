@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod bound_calls;
+mod builtin_impls;
 mod construction;
 mod defaults;
 mod expression;

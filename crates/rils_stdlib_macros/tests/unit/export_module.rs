@@ -112,6 +112,19 @@ fn marked_trait_impl_cannot_target_a_rust_helper() {
 }
 
 #[test]
+fn generic_source_implementation_emits_rust_checks_without_a_conflicting_impl() {
+    let module: ItemMod = syn::parse_str(include_str!("../fixtures/source_impl.rs")).unwrap();
+    let output = expand_with_layouts(syn::parse_quote!(core::fixture), module, false).unwrap();
+    let output: syn::File = syn::parse2(output).unwrap();
+    let Item::Mod(module) = &output.items[0] else {
+        unreachable!()
+    };
+    let items = &module.content.as_ref().unwrap().1;
+    assert_eq!(items.len(), 1);
+    assert!(matches!(items[0], Item::Const(_)));
+}
+
+#[test]
 fn mixed_trait_derive_requires_an_explicit_target() {
     let module: ItemMod = syn::parse_quote! {
         mod native {

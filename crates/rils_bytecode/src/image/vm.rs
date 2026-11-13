@@ -340,7 +340,10 @@ impl<'a> VirtualMachine<'a> {
                                 )?;
                                 continue;
                             }
-                            self.script_iterator(value, instruction.span)?
+                            return Err(BytecodeError::new(
+                                format!("{} has no IntoIterator method", value.type_name()),
+                                instruction.span,
+                            ));
                         }
                     };
                     self.frame_mut().registers[destination] = Some(iterator);

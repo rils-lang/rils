@@ -1,0 +1,25 @@
+use core::iter::Iterator as Step;
+use core::iter::IntoIterator as Convert;
+
+struct Once<T> { value: Option<T> }
+impl<T> Step for Once<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.value.take() }
+}
+
+fn require_conversion<I: Convert>(value: I) -> <I as Convert>::IntoIter {
+    <I as Convert>::into_iter(value)
+}
+fn keep_iterator<I: Step>(value: I) -> I {
+    require_conversion(value)
+}
+fn first<I: Step>(value: I) -> Option<<I as Convert>::Item> {
+    let mut iterator: <I as Convert>::IntoIter = require_conversion(value);
+    iterator.next()
+}
+
+let mut once = keep_iterator(Once { value: Some("owned") });
+let text: <Once<string> as Convert>::Item = once.next().unwrap();
+let native = first(10..13);
+let cursor = first(Vec::from([20, 21]).into_iter());
+text == "owned" && once.next().is_none() && native == Some(10) && cursor == Some(20)

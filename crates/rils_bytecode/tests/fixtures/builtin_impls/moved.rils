@@ -1,0 +1,8 @@
+struct Once { value: Option<string> }
+impl Iterator for Once {
+    type Item = string;
+    fn next(&mut self) -> Option<string> { self.value.take() }
+}
+let original = Once { value: Some("owned") };
+let moved = original.into_iter();
+original.into_iter()

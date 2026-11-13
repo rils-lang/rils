@@ -1,0 +1,6 @@
+fn check() -> usize {
+    let iterator = Vec::from([1, 2]).into_iter();
+    let converted = iterator.into_iter();
+    converted.count() + iterator.count()
+}
+check()

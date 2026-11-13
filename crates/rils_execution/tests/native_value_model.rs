@@ -243,8 +243,8 @@ fn native_iterator_dispatch_follows_registration_instead_of_a_type_name() {
         ),
     );
     let value = native(descriptor, Ticks(0));
-    let IntoIteratorResult::Ready(mut iterator) = into_iterator(value).unwrap() else {
-        panic!("registered native iterator was not accepted")
+    let IntoIteratorResult::UserDefined(mut iterator) = into_iterator(value).unwrap() else {
+        panic!("registered native iterator must execute its declared IntoIterator implementation")
     };
     assert!(matches!(
         next_builtin(&mut iterator),

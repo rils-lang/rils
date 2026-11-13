@@ -7,7 +7,7 @@ impl DeclarationTypeResolver {
         let Type::BoundVariable { bounds, .. } = target else {
             return Vec::new();
         };
-        let mut result = Vec::new();
+        let mut result = self.builtin_impl_members(target);
         for owner in self.trait_ancestors(target, bounds) {
             let Type::Named { name, .. } = &owner else {
                 continue;

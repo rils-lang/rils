@@ -11,6 +11,36 @@ pub fn is_iterator(value: &Value) -> bool {
     has_method(value, NEXT).unwrap_or(false)
 }
 
+/// Inspect a native receiver's required trait methods, including a borrowed place.
+/// This is dispatch evidence only: callers must retain the receiver's type and
+/// must not infer an owning trait implementation for a reference to that place.
+pub fn has_registered_trait_methods(value: &Value, required: &crate::Type) -> bool {
+    let crate::Type::Named { name, arguments } = required else {
+        return false;
+    };
+    if !arguments.is_empty() {
+        return false;
+    }
+    let Some(declaration) = rils_frontend::standard_library::builtin_trait_name(name)
+        .and_then(rils_builtins::builtin)
+        .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+    else {
+        return false;
+    };
+    let Some(trait_name) = declaration.path.rsplit("::").next() else {
+        return false;
+    };
+    let mut methods = declaration
+        .members
+        .iter()
+        .filter(|member| member.required && member.kind == rils_builtins::BuiltinMemberKind::Method)
+        .peekable();
+    methods.peek().is_some()
+        && methods.all(|member| {
+            has_method(value, &format!("{trait_name}::{}", member.name)).unwrap_or(false)
+        })
+}
+
 /// Inspect method registration without cloning or decoding the receiver payload.
 pub fn has_method(value: &Value, symbol: &str) -> Result<bool, String> {
     if declared_method(value, symbol).is_some() {

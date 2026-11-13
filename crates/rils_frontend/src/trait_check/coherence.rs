@@ -39,6 +39,7 @@ pub(super) fn check_project_coherence(
     host_types: &HashSet<String>,
     implementations: &mut HashMap<CoherenceKey, crate::Span>,
     result: &mut TraitCheckResult,
+    resolver: &crate::semantic::DeclarationTypeResolver,
 ) -> bool {
     let trait_id = trait_ids
         .get(trait_name)
@@ -62,9 +63,11 @@ pub(super) fn check_project_coherence(
         target_id,
         implementations,
         result,
+        resolver,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_coherence_pair(
     trait_instance: (&str, &[Type]),
     target: &Type,
@@ -73,6 +76,7 @@ fn check_coherence_pair(
     target_id: Option<CoherenceIdentity>,
     implementations: &mut HashMap<CoherenceKey, crate::Span>,
     result: &mut TraitCheckResult,
+    resolver: &crate::semantic::DeclarationTypeResolver,
 ) -> bool {
     let (trait_name, trait_arguments) = trait_instance;
     let (Some(trait_id), Some(target_id)) = (trait_id, target_id) else {
@@ -80,14 +84,14 @@ fn check_coherence_pair(
     };
     if matches!(&trait_id, CoherenceIdentity::Foreign(path) if rils_builtins::callable_trait_kind(path).is_some())
     {
-        result.diagnostics.push(AnalysisDiagnostic::error(
+        result.coherence_error(AnalysisDiagnostic::error(
             format!("callable trait `{trait_name}` is sealed and cannot be implemented manually"),
             span,
         ));
         return false;
     }
     if !trait_id.is_local() && !target_id.is_local() {
-        result.diagnostics.push(AnalysisDiagnostic::error(
+        result.coherence_error(AnalysisDiagnostic::error(
             "trait impl violates the orphan rule: either the trait or target type must be declared in the current project",
             span,
         ));
@@ -98,34 +102,19 @@ fn check_coherence_pair(
         trait_arguments: trait_arguments.to_vec(),
         target_id,
     };
-    if let CoherenceIdentity::Foreign(path) = &key.trait_id {
-        let is_builtin = |path: &str, name: &str| {
-            rils_builtins::builtin(name).is_some_and(|declaration| declaration.path == path)
-        };
-        let overlapping =
-            rils_builtins::BLANKET_TRAIT_IMPLS
-                .iter()
-                .find_map(|&(bound, provided)| {
-                    let counterpart = if is_builtin(path, bound) {
-                        provided
-                    } else if is_builtin(path, provided) {
-                        bound
-                    } else {
-                        return None;
-                    };
-                    implementations.keys().find(|other| {
-                        other.target_id == key.target_id
-                            && matches!(&other.trait_id, CoherenceIdentity::Foreign(other_path)
-                        if is_builtin(other_path, counterpart))
-                    })
-                });
-        if overlapping.is_some() {
-            result.diagnostics.push(AnalysisDiagnostic::error(
-                format!("trait `{trait_name}` overlaps a standard-library blanket implementation for `{target}`"),
-                span,
-            ));
-            return false;
-        }
+    if matches!(key.trait_id, CoherenceIdentity::Foreign(_))
+        && resolver.overlaps_builtin_impl(
+            target,
+            &Type::Named {
+                name: trait_name.into(),
+                arguments: trait_arguments.to_vec(),
+            },
+        )
+    {
+        result.coherence_error(AnalysisDiagnostic::error(
+            format!("trait `{trait_name}` overlaps a standard-library blanket implementation for `{target}`"), span,
+        ));
+        return false;
     }
     let overlaps = implementations.keys().any(|existing| {
         existing.trait_id == key.trait_id
@@ -138,7 +127,7 @@ fn check_coherence_pair(
                 .all(|(left, right)| crate::types::merge_types(left, right).is_some())
     });
     if overlaps {
-        result.diagnostics.push(AnalysisDiagnostic::error(
+        result.coherence_error(AnalysisDiagnostic::error(
             format!("trait `{trait_name}` is already implemented for `{target}`"),
             span,
         ));
@@ -285,6 +274,7 @@ pub(super) fn check_local_coherence(
                         target_id,
                         implementations,
                         result,
+                        resolver,
                     ) {
                         invalid_impls.insert(*span);
                     }

@@ -145,35 +145,7 @@ fn expand_type(
                 if resolved != projection {
                     return expand(&resolved, environment, span, stack);
                 }
-                if trait_name.as_deref() == Some("IntoIterator")
-                    && name == "IntoIter"
-                    && arguments.is_empty()
-                    && type_implements_trait(&base, "Iterator", environment)
-                {
-                    return Ok(base);
-                }
-                let lookup_trait = if trait_name.as_deref() == Some("IntoIterator")
-                    && name == "Item"
-                    && arguments.is_empty()
-                    && type_implements_trait(&base, "Iterator", environment)
-                {
-                    Some("Iterator")
-                } else {
-                    trait_name.as_deref()
-                };
-                if lookup_trait != trait_name.as_deref() {
-                    let projection = Type::Associated {
-                        base: Box::new(base.clone()),
-                        trait_name: lookup_trait.map(str::to_owned),
-                        trait_arguments: trait_arguments.clone(),
-                        name: name.clone(),
-                        arguments: arguments.clone(),
-                    };
-                    let resolved = environment.borrow().resolve_declaration_type(&projection);
-                    if resolved != projection {
-                        return expand(&resolved, environment, span, stack);
-                    }
-                }
+                let lookup_trait = trait_name.as_deref();
                 if let Some(message) = environment
                     .borrow()
                     .declaration_types()
@@ -193,20 +165,6 @@ fn expand_type(
                         arguments,
                     });
                 };
-                if lookup_trait == Some("Iterator")
-                    && name == "Item"
-                    && let Some(item) =
-                        rils_frontend::standard_library::builtin_iterator_item_type(&base)
-                {
-                    return Ok(item);
-                }
-                if trait_name.as_deref() == Some("IntoIterator")
-                    && name == "Item"
-                    && let Some(item) =
-                        rils_frontend::standard_library::builtin_into_iterator_item_type(&base)
-                {
-                    return Ok(item);
-                }
                 let definitions = match environment.borrow().get_declaration(target_name) {
                     Some(crate::value::Declaration::StructType(definition)) => definition
                         .associated_types

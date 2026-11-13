@@ -120,7 +120,23 @@ fn collect(input: Input) -> syn::Result<Tokens> {
     let mut callbacks = Vec::new();
     let mut receiver_callbacks = Vec::new();
     let mut fixed_callbacks = Vec::new();
+    let mut source_impls = Vec::new();
+    let mut source_ids = std::collections::BTreeSet::new();
     for (path, module) in input.0 {
+        for item in &module.content.as_ref().expect("inline module").1 {
+            if let Item::Impl(item) = item
+                && super::source_impl::is_source(item)?
+            {
+                let declaration = super::source_impl::Definition::parse(&path, item)?;
+                if !source_ids.insert(declaration.id.clone()) {
+                    return Err(syn::Error::new_spanned(
+                        item,
+                        "duplicate source implementation declaration",
+                    ));
+                }
+                source_impls.push(declaration.metadata());
+            }
+        }
         if super::primitive::contains_mapping(&module) {
             // Family declarations export their own primitive list and intrinsic
             // constants. Preserve that interface without enumerating primitives.
@@ -326,6 +342,7 @@ fn collect(input: Input) -> syn::Result<Tokens> {
         pub const CALLBACK_REQUIREMENTS: &[(&str, &str, &str, usize)] = &[#(#callbacks),*];
         pub const RECEIVER_CALLBACK_REQUIREMENTS: &[(&str, &str, &str, usize)] = &[#(#receiver_callbacks),*];
         pub const FIXED_CALLBACK_REQUIREMENTS: &[(&str, &str, &str, &str)] = &[#(#fixed_callbacks),*];
+        pub const IMPL_DECLARATIONS: &[crate::BuiltinImplDeclaration] = &[#(#source_impls),*];
     })
 }
 

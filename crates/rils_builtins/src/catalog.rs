@@ -136,6 +136,19 @@ pub struct BuiltinTraitImpl {
     pub requirements: &'static [(&'static str, &'static str)],
 }
 
+/// A standard-library implementation with an ordinary language method body.
+/// Its complete source owns generic bounds, associated types and method signatures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltinImplDeclaration {
+    /// Stable declaration identity derived from the module and implementation header.
+    pub id: &'static str,
+    /// Namespace used when resolving names in the declaration.
+    pub module: &'static str,
+    pub source: &'static str,
+}
+
+pub use crate::native_definitions::IMPL_DECLARATIONS as BUILTIN_IMPLS;
+
 #[inline]
 pub fn native_implements(type_name: &str, trait_name: &str) -> bool {
     native_implements_with(type_name, trait_name, |_, _| false)

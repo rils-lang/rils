@@ -1,0 +1,21 @@
+fn converted(values: &Vec<i32>) -> Iter<&i32> {
+    values.iter().into_iter()
+}
+let mut values = Vec::from([20, 21]);
+let mut total = 0;
+{
+    let first = &mut values[0];
+    let second = &mut values[1];
+    let mut cursor = Vec::from([first, second]).into_iter().into_iter();
+    loop {
+        match cursor.next() {
+            Some(value) => { *value = *value + 1; },
+            None => { break; }
+        }
+    }
+}
+{
+    let cursor = converted(&values);
+    for value in cursor { total = total + *value; }
+}
+total == 43 && values[0] == 21 && values[1] == 22

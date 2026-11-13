@@ -162,8 +162,24 @@ impl DeclarationTypeResolver {
         arguments: &[Type],
         visiting: &mut HashSet<String>,
     ) -> Option<Type> {
-        if !target.is_concrete_type() {
-            return None;
+        if !target.is_concrete_type() && !matches!(target, Type::Named { .. }) {
+            let Type::BoundVariable { bounds, .. } = target else {
+                return None;
+            };
+            // Invalid bounds may be recursive aliases. Do not expand those again
+            // through a fresh obligation query while normalizing a projection.
+            if bounds.iter().any(|bound| {
+                let Type::Named { name, .. } = bound else {
+                    return true;
+                };
+                let canonical = self
+                    .path(name, &[], &mut HashSet::new())
+                    .unwrap_or_else(|| name.clone());
+                !self.traits.contains_key(&canonical)
+                    && super::traits::builtin_trait_contract(&canonical).is_none()
+            }) {
+                return None;
+            }
         }
         let mut candidates = Vec::new();
         for declaration in &self.implementations {
@@ -211,6 +227,9 @@ impl DeclarationTypeResolver {
             return candidates.pop();
         }
         if !candidates.is_empty() || !arguments.is_empty() {
+            return None;
+        }
+        if !target.is_concrete_type() && !matches!(target, Type::Named { .. }) {
             return None;
         }
         if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {

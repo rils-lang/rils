@@ -178,11 +178,27 @@ fn semantic_signature_at_call(
             let definition = analysis.def_map.definition(*definition)?;
             function_signature(definition.name.clone(), definition.inferred_type.clone()?)
         }
-        rils_frontend::ResolvedCall::IteratorIdentity => {
-            let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
+        rils_frontend::ResolvedCall::BuiltinImpl {
+            implementation,
+            method,
+            target,
+            ..
+        } => {
+            let specialized =
+                rils_frontend::specialize_builtin_impl(implementation, target, method)?;
+            let mut parameters = specialized
+                .parameters
+                .into_iter()
+                .map(|parameter| parameter.type_annotation)
+                .collect::<Option<Vec<_>>>()?;
+            if member_call_receiver(analysis, source, text, open).is_some()
+                && !parameters.is_empty()
+            {
+                parameters.remove(0);
+            }
             Some((
-                "into_iter".into(),
-                FunctionSignature::fixed(Vec::new(), receiver_type.clone()),
+                method.clone(),
+                FunctionSignature::fixed(parameters, specialized.return_type.unwrap_or(Type::Unit)),
             ))
         }
         rils_frontend::ResolvedCall::TraitDefault { method, .. } => {

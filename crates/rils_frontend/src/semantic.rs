@@ -187,7 +187,12 @@ pub enum ResolvedCall {
     SumConstructor {
         name: &'static str,
     },
-    IteratorIdentity,
+    BuiltinImpl {
+        implementation: String,
+        method: String,
+        receiver: rils_builtins::ReceiverMode,
+        target: Type,
+    },
     TraitDefault {
         trait_name: &'static str,
         method: &'static str,
@@ -275,6 +280,12 @@ impl TypeckResults {
             .any(|call| matches!(call, ResolvedCall::TraitDefault { .. }))
     }
 
+    pub fn has_builtin_impl_calls(&self) -> bool {
+        self.resolved_calls
+            .values()
+            .any(|call| matches!(call, ResolvedCall::BuiltinImpl { .. }))
+    }
+
     pub fn resolved_value(&self, id: ExprId) -> Option<DefId> {
         self.resolved_values.get(&id).copied()
     }
@@ -337,25 +348,11 @@ pub(crate) fn resolve_project_calls(
     host_type_resolutions: &crate::HostTypeResolutionResults,
     declarations: &DeclarationTypeResolver,
 ) {
-    let mut iterator_types = rils_builtins::BUILTINS
-        .iter()
-        .filter(|declaration| {
-            declaration.kind == rils_builtins::BuiltinKind::Struct
-                && crate::standard_library::builtin_declares_trait(declaration, "Iterator")
-        })
-        .map(|declaration| declaration.path.rsplit("::").next().unwrap().to_owned())
-        .collect::<HashSet<_>>();
     let mut callables = CallableDefinitions {
         declarations: declarations.clone(),
         ..Default::default()
     };
     for (_, module_path, program) in units {
-        collect_trait_implementations(
-            &program.statements,
-            &mut module_path.to_vec(),
-            "Iterator",
-            &mut iterator_types,
-        );
         collect_callable_definitions(
             &program.statements,
             &mut module_path.to_vec(),
@@ -403,7 +400,6 @@ pub(crate) fn resolve_project_calls(
                     definitions,
                     callables: &callables,
                     host_functions,
-                    iterator_types: &iterator_types,
                     expression_ids: &expression_ids,
                     results,
                     namespace,
@@ -426,7 +422,6 @@ struct CallResolutionContext<'a> {
     definitions: &'a DefMap,
     callables: &'a CallableDefinitions,
     host_functions: &'a HashMap<String, FunctionSignature>,
-    iterator_types: &'a HashSet<String>,
     expression_ids: &'a ExpressionIdentityMap,
     results: &'a TypeckResults,
     namespace: &'a [String],
@@ -443,7 +438,6 @@ fn resolve_callee(
         definitions,
         callables,
         host_functions,
-        iterator_types,
         expression_ids,
         results,
         namespace,
@@ -456,20 +450,28 @@ fn resolve_callee(
         return Some(ResolvedCall::Definition(definition));
     }
     if let Expr::Path { segments, .. } = callee
-        && let [.., trait_name, member] = segments.as_slice()
+        && let [.., _, member] = segments.as_slice()
         && let Some(receiver) = arguments.first()
         && let Some(receiver_type) = expression_ids
             .get(receiver)
             .and_then(|id| results.expression_type(id))
     {
-        let receiver_type = match receiver_type {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            receiver_type => receiver_type,
-        };
         let resolved_trait = callables.declarations.resolve(
             &Type::named(segments[..segments.len() - 1].join("::")),
             namespace,
         );
+        if let Some(call) = builtin_source_impl_call(
+            receiver_type,
+            Some(&resolved_trait),
+            member,
+            &callables.declarations,
+        ) {
+            return Some(call);
+        }
+        let receiver_type = match receiver_type {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            receiver_type => receiver_type,
+        };
         if let Type::Named { name: owner, .. } = receiver_type
             && let Some(definition) = unique_method(callables.methods.iter().filter(|method| {
                 &method.owner == owner
@@ -487,12 +489,6 @@ fn resolve_callee(
                 builtin_source_default_call(name, receiver_type, member, &callables.declarations)
         {
             return Some(default);
-        }
-        if trait_name.rsplit("::").next() == Some("IntoIterator")
-            && member == "into_iter"
-            && matches!(receiver_type, Type::Named { name, .. } if iterator_types.contains(name))
-        {
-            return Some(ResolvedCall::IteratorIdentity);
         }
     }
     if let Expr::Member { object, .. } = callee
@@ -532,31 +528,27 @@ fn resolve_callee(
             },
             namespace,
         );
+        let target = callables.declarations.resolve(target, namespace);
+        if let Some(call) =
+            builtin_source_impl_call(&target, Some(&required), member, &callables.declarations)
+        {
+            return Some(call);
+        }
         if let Type::Named { name, .. } = required
-            && let Some(default) = builtin_source_default_call(
-                &name,
-                &callables.declarations.resolve(target, namespace),
-                member,
-                &callables.declarations,
-            )
+            && let Some(default) =
+                builtin_source_default_call(&name, &target, member, &callables.declarations)
         {
             return Some(default);
         }
     }
     match callee {
-        Expr::QualifiedPath {
-            target: Type::Named { name: owner, .. },
-            trait_name,
-            member,
-            ..
-        } if trait_name.rsplit("::").next() == Some("IntoIterator")
-            && member == "into_iter"
-            && iterator_types.contains(owner) =>
-        {
-            Some(ResolvedCall::IteratorIdentity)
-        }
         Expr::Member { object, name, .. } => {
             let receiver = results.expression_type(expression_ids.get(object)?)?;
+            if let Some(call) =
+                builtin_source_impl_call(receiver, None, name, &callables.declarations)
+            {
+                return Some(call);
+            }
             let mut receiver = receiver;
             while let Type::Reference { inner, .. } = receiver {
                 receiver = inner;
@@ -572,20 +564,8 @@ fn resolve_callee(
                     receiver: Some(rils_builtins::ReceiverMode::Owned),
                 });
             }
-            if name == "into_iter"
-                && matches!(receiver, Type::Named { name: owner, .. } if iterator_types.contains(owner))
-            {
-                return Some(ResolvedCall::IteratorIdentity);
-            }
-            let iterator_member = match receiver {
-                Type::Named { name: owner, .. } if iterator_types.contains(owner) => {
-                    rils_builtins::builtin_member("Iterator", name).filter(|member| member.required)
-                }
-                _ => None,
-            };
-            let member = crate::standard_library::builtin_member_for_type(receiver, name)
-                .or(iterator_member)
-                .or_else(|| {
+            let member =
+                crate::standard_library::builtin_member_for_type(receiver, name).or_else(|| {
                     (name == "clone")
                         .then(|| rils_builtins::builtin_member("Clone", "clone"))
                         .flatten()
@@ -675,6 +655,21 @@ fn resolve_callee(
             }),
         _ => None,
     }
+}
+
+fn builtin_source_impl_call(
+    target: &Type,
+    required: Option<&Type>,
+    method: &str,
+    declarations: &DeclarationTypeResolver,
+) -> Option<ResolvedCall> {
+    let (id, receiver) = declarations.builtin_impl_method(target, required, method)?;
+    Some(ResolvedCall::BuiltinImpl {
+        implementation: id.into(),
+        method: method.into(),
+        receiver,
+        target: target.clone(),
+    })
 }
 
 fn builtin_source_default_call(
@@ -966,38 +961,6 @@ fn contextual_name(namespace: &[String], self_type: Option<&str>, name: &str) ->
         return qualified_name(&parent, remainder);
     }
     qualified_name(namespace, name)
-}
-
-pub(crate) fn collect_trait_implementations(
-    statements: &[Stmt],
-    prefix: &mut Vec<String>,
-    trait_name: &str,
-    output: &mut HashSet<String>,
-) {
-    for statement in statements {
-        match statement {
-            Stmt::Module {
-                name,
-                statements: Some(statements),
-                ..
-            } => {
-                prefix.push(name.clone());
-                collect_trait_implementations(statements, prefix, trait_name, output);
-                prefix.pop();
-            }
-            Stmt::Impl {
-                trait_name: Some(implemented),
-                target: Type::Named { name, .. },
-                ..
-            } if implemented == trait_name => {
-                output.insert(name.clone());
-                if !prefix.is_empty() && !name.contains("::") {
-                    output.insert(format!("{}::{name}", prefix.join("::")));
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 fn callee_definition(callee: &Expr, definitions: &DefMap) -> Option<DefId> {

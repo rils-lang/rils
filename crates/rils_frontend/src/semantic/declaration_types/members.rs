@@ -28,7 +28,7 @@ impl DeclarationTypeResolver {
         target: &Type,
         member: &str,
     ) -> Option<Vec<(Type, TraitObligation)>> {
-        if !target.is_concrete_type() {
+        if matches!(target, Type::Unknown) {
             return None;
         }
         if self.has_inherent_method(target, member) {

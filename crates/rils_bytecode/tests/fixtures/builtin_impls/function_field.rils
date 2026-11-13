@@ -1,0 +1,9 @@
+struct WithField { into_iter: fn() -> i32 }
+impl Iterator for WithField {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}
+fn answer() -> i32 { 42 }
+let value = WithField { into_iter: answer };
+let field = value.into_iter;
+field() == 42

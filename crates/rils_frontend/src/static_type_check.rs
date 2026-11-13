@@ -37,16 +37,8 @@ pub(crate) struct StaticTypeAnalysis {
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
 }
 
-#[derive(Clone)]
-struct Alias {
-    parameters: Vec<String>,
-    target: Type,
-}
-
 struct Checker<'a> {
     expression_types: ExpressionTypes<'a>,
-    associated_items: HashMap<(String, String), Alias>,
-    iterator_types: HashSet<String>,
     opaque_types: HashMap<String, bool>,
     generic_bounds: HashMap<String, Vec<Type>>,
     generic_type_diagnostics: Vec<AnalysisDiagnostic>,
@@ -79,8 +71,6 @@ impl<'a> Checker<'a> {
     ) -> Self {
         let mut checker = Self {
             expression_types,
-            associated_items: HashMap::new(),
-            iterator_types: HashSet::new(),
             opaque_types: HashMap::new(),
             generic_bounds: HashMap::new(),
             generic_type_diagnostics: Vec::new(),
@@ -103,14 +93,7 @@ impl<'a> Checker<'a> {
                 .map(|symbol| symbol.span)
                 .collect(),
         };
-        checker.collect_associated_items(&program.statements);
         checker.collect_opaque_types(&program.statements, &mut Vec::new());
-        crate::semantic::collect_trait_implementations(
-            &program.statements,
-            &mut Vec::new(),
-            "Iterator",
-            &mut checker.iterator_types,
-        );
         checker
     }
 
@@ -119,47 +102,6 @@ impl<'a> Checker<'a> {
         StaticTypeAnalysis {
             diagnostics: self.diagnostics,
             generic_type_diagnostics: self.generic_type_diagnostics,
-        }
-    }
-
-    fn collect_associated_items(&mut self, statements: &[Stmt]) {
-        for statement in statements {
-            match statement {
-                Stmt::Module {
-                    statements: Some(statements),
-                    ..
-                } => self.collect_associated_items(statements),
-                Stmt::Impl {
-                    target: Type::Named { name, .. },
-                    trait_name: Some(trait_name),
-                    generic_parameters,
-                    associated_types,
-                    ..
-                } if matches!(
-                    trait_name.rsplit("::").next(),
-                    Some("Iterator" | "IntoIterator")
-                ) =>
-                {
-                    if let Some(item) = associated_types.iter().find(|item| item.name == "Item")
-                        && let Some(value) = &item.value
-                    {
-                        self.associated_items.insert(
-                            (
-                                name.clone(),
-                                trait_name.rsplit("::").next().unwrap().to_owned(),
-                            ),
-                            Alias {
-                                parameters: generic_parameters
-                                    .iter()
-                                    .map(|parameter| parameter.name.clone())
-                                    .collect(),
-                                target: self.host_types.resolved_type(value),
-                            },
-                        );
-                    }
-                }
-                _ => {}
-            }
         }
     }
 
@@ -797,58 +739,11 @@ impl<'a> Checker<'a> {
     }
 
     fn expand(&self, ty: &Type) -> Type {
+        let resolved = self.declaration_types.resolve(ty, &self.module_path);
+        if resolved != *ty {
+            return self.expand(&resolved);
+        }
         let (name, arguments) = match ty {
-            Type::Associated {
-                base,
-                trait_name: Some(trait_name),
-                name,
-                arguments,
-                ..
-            } if trait_name == "IntoIterator" && name == "Item" && arguments.is_empty() => {
-                let base = self.expand(base);
-                if let Type::Named { name, arguments } = &base {
-                    for source_trait in ["IntoIterator", "Iterator"] {
-                        if let Some(alias) = self
-                            .associated_items
-                            .get(&(name.clone(), source_trait.to_owned()))
-                        {
-                            let substitutions = alias
-                                .parameters
-                                .iter()
-                                .cloned()
-                                .zip(arguments.iter().cloned())
-                                .collect::<HashMap<_, _>>();
-                            return self.expand(&alias.target.substitute(&substitutions));
-                        }
-                    }
-                }
-                if let Some(item) = crate::standard_library::builtin_iterator_item_type(&base) {
-                    return item;
-                }
-                if let Some(item) = crate::standard_library::builtin_into_iterator_item_type(&base)
-                {
-                    return item;
-                }
-                return ty.clone();
-            }
-            Type::Associated {
-                base,
-                trait_name: Some(trait_name),
-                name,
-                arguments,
-                ..
-            } if trait_name == "IntoIterator" && name == "IntoIter" && arguments.is_empty() => {
-                let base = self.expand(base);
-                if let Type::Named { name, .. } = &base
-                    && (self.iterator_types.contains(name)
-                        || rils_builtins::builtin(name).is_some_and(|definition| {
-                            crate::standard_library::builtin_declares_trait(definition, "Iterator")
-                        }))
-                {
-                    return base;
-                }
-                return ty.clone();
-            }
             Type::Option(inner) => return Type::Option(Box::new(self.expand(inner))),
             Type::Result(ok, error) => {
                 return Type::Result(Box::new(self.expand(ok)), Box::new(self.expand(error)));

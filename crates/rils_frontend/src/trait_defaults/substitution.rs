@@ -3,7 +3,7 @@ use crate::ast::{Block, Expr, Stmt};
 use crate::types::Type;
 use std::collections::HashMap;
 
-pub(super) fn block(block: &mut Block, bindings: &HashMap<String, Type>) {
+pub(crate) fn block(block: &mut Block, bindings: &HashMap<String, Type>) {
     for statement in &mut block.statements {
         match statement {
             Stmt::Let {

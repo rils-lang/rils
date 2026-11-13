@@ -1,0 +1,8 @@
+struct Counter;
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}
+trait Other { fn into_iter(self) -> i32; }
+impl Other for Counter { fn into_iter(self) -> i32 { 17 } }
+Counter {}.into_iter()

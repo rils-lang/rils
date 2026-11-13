@@ -526,6 +526,16 @@ impl<'a> Checker<'a> {
             &ty?.substitute(&self.generic_assumptions),
             &self.module_path,
         );
+        if let Some((_, mode)) = self
+            .declaration_types
+            .builtin_impl_method(&ty, None, method)
+        {
+            return Some(match mode {
+                rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
+                rils_builtins::ReceiverMode::Shared => ReceiverMode::Borrowed { mutable: false },
+                rils_builtins::ReceiverMode::Mutable => ReceiverMode::Borrowed { mutable: true },
+            });
+        }
         let ty = match &ty {
             Type::Reference { inner, .. } => inner.as_ref(),
             ty => ty,

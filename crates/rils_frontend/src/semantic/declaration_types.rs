@@ -10,6 +10,7 @@ use crate::{
 mod associated_owner;
 mod bound_identity;
 mod bound_projections;
+mod builtin_impls;
 mod derived_fields;
 mod functions;
 mod incremental;
@@ -56,7 +57,7 @@ struct Alias {
 
 /// Shared resolution of nominal declaration paths and transparent aliases.
 /// Generic variables remain variables; this table never invents a layout.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct DeclarationTypeResolver {
     copy_types: crate::copy_types::CopyTypes,
     inline_layouts: crate::recursive_types::InlineLayouts,
@@ -241,6 +242,7 @@ impl DeclarationTypeResolver {
                 } => {
                     self.implementations
                         .push(obligations::ImplementationDeclaration {
+                            builtin_id: None,
                             target: target.clone(),
                             trait_type: Type::Named {
                                 name: trait_name.clone(),
@@ -515,7 +517,13 @@ impl DeclarationTypeResolver {
         if candidates.is_empty() && namespace == DeclarationNamespace::Type {
             crate::standard_library::builtin_type_name(name)
                 .or_else(|| crate::standard_library::builtin_trait_name(name))
-                .map(str::to_owned)
+                .map(|builtin| {
+                    if name.contains("::") && self.types.contains(builtin) {
+                        name.to_owned()
+                    } else {
+                        builtin.to_owned()
+                    }
+                })
         } else {
             None
         }

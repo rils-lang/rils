@@ -1,0 +1,10 @@
+struct Cursor;
+impl IntoIterator for Cursor {
+    type Item = i32;
+    type IntoIter = Cursor;
+    fn into_iter(self) -> Cursor { self }
+}
+impl Iterator for Cursor {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}

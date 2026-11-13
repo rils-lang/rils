@@ -10,16 +10,25 @@ impl FunctionLowerer<'_> {
         let Some(id) = self.expression_ids.get(call) else {
             return Ok(None);
         };
-        let Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
-            trait_name,
-            method,
-            receiver,
-        }) = self.typeck_results.resolved_call(id)
-        else {
-            return Ok(None);
-        };
-        self.trait_default_call(call, trait_name, method, *receiver)
-            .map(Some)
+        match self.typeck_results.resolved_call(id) {
+            Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
+                trait_name,
+                method,
+                receiver,
+            }) => self
+                .trait_default_call(call, trait_name, method, *receiver)
+                .map(Some),
+            Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                implementation,
+                method,
+                receiver,
+                ..
+            }) => {
+                let name = rils_frontend::builtin_impl_function_name(implementation, method);
+                self.declared_body_call(call, &name, *receiver).map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn trait_default_call(
@@ -27,6 +36,16 @@ impl FunctionLowerer<'_> {
         call: &Expr,
         trait_name: &str,
         method: &str,
+        receiver: rils_builtins::ReceiverMode,
+    ) -> Result<HirExpression, CompileError> {
+        let name = rils_frontend::builtin_default_function_name(trait_name, method);
+        self.declared_body_call(call, &name, receiver)
+    }
+
+    pub(super) fn declared_body_call(
+        &mut self,
+        call: &Expr,
+        name: &str,
         receiver: rils_builtins::ReceiverMode,
     ) -> Result<HirExpression, CompileError> {
         let Expr::Call {
@@ -52,10 +71,9 @@ impl FunctionLowerer<'_> {
                 ));
             }
         };
-        let name = rils_frontend::builtin_default_function_name(trait_name, method);
-        let function = self.symbol_id(self.functions, &name).ok_or_else(|| {
+        let function = self.symbol_id(self.functions, name).ok_or_else(|| {
             CompileError::unsupported(
-                format!("exported {trait_name} default `{method}` has no compiled body"),
+                format!("exported declaration `{name}` has no compiled body"),
                 *span,
             )
         })?;

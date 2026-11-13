@@ -71,6 +71,22 @@ impl DocumentAnalysis {
                                     == 1
                             })
                     {
+                        let required = declaration_types
+                            .trait_instance(ty, &Type::named(owner))
+                            .unwrap_or_else(|| {
+                                declaration_types.resolve_canonical(&Type::named(owner))
+                            });
+                        if declaration_types
+                            .builtin_impl_method(ty, None, member.name)
+                            .and_then(|(id, _)| crate::builtin_impl_trait(id, ty))
+                            .is_some_and(|provided| {
+                                declaration_types.resolve_canonical(&provided) == required
+                            })
+                        {
+                            // The source template is the selected implementation
+                            // of this exact trait, not another same-named method.
+                            continue;
+                        }
                         members.push((owner.clone(), member.name.to_owned()));
                     }
                 }
@@ -89,7 +105,7 @@ fn default_members(
     if !receiver.is_concrete_type() {
         return Vec::new();
     }
-    let mut members = Vec::new();
+    let mut members = declarations.builtin_impl_members(receiver);
     for declaration in rils_builtins::BUILTINS
         .iter()
         .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)

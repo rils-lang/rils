@@ -1,0 +1,14 @@
+struct Counter { value: Option<i32> }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.value.take() }
+}
+impl Counter {
+    fn into_iter(self) -> i32 { 99 }
+}
+
+let ordinary = Counter { value: Some(1) }.into_iter();
+let mut qualified = <Counter as IntoIterator>::into_iter(Counter { value: Some(2) });
+let mut total = 0;
+for value in Counter { value: Some(40) } { total = total + value; }
+ordinary == 99 && total + qualified.next().unwrap() == 42

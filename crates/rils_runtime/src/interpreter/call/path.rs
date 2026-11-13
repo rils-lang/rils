@@ -26,6 +26,9 @@ pub(super) fn resolve_associated_path(
     {
         return native_declared_member(owner, member, span);
     }
+    if let Some(selector) = builtin_impl_selector(&target, member, &environment) {
+        return Ok(selector);
+    }
     match base {
         crate::value::Declaration::TypeAlias(alias) => {
             let target = expand_type_aliases(
@@ -163,6 +166,9 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
     span: Span,
 ) -> Result<Value, RuntimeError> {
     let target = expand_resolved_type(target, environment, span)?;
+    if let Some(selector) = builtin_impl_selector(&target, member, environment) {
+        return Ok(selector);
+    }
     if let Some((declaration, _)) = rils_frontend::standard_library::builtin_type_arguments(&target)
     {
         return native_declared_member(declaration.path, member, span);
@@ -199,6 +205,23 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
         ),
         span,
     ))
+}
+
+fn builtin_impl_selector(
+    target: &Type,
+    member: &str,
+    environment: &EnvironmentRef,
+) -> Option<Value> {
+    let resolver = environment.borrow().declaration_types();
+    let (implementation, _) = resolver.builtin_impl_method(target, None, member)?;
+    let required =
+        resolver.resolve_canonical(&rils_frontend::builtin_impl_trait(implementation, target)?);
+    Some(Value::from_callable(Rc::new(TraitMethodSelector {
+        target: Some(target.clone()),
+        trait_name: required,
+        method_name: member.into(),
+        environment: environment.clone(),
+    })))
 }
 
 fn native_declared_member(owner: &str, member: &str, span: Span) -> Result<Value, RuntimeError> {

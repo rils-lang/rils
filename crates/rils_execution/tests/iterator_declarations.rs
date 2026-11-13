@@ -100,10 +100,11 @@ fn sequence_iteration_matches_declared_trait_calls_without_a_type_list() {
             for _ in 0..2 {
                 assert!(next_builtin(&mut automatic).unwrap().unwrap().is_none());
             }
-            // Existing iterators retain their current cursor under the blanket conversion.
+            // Source implementations are dispatched by an execution backend;
+            // storage preparation must not bypass their declared method body.
             assert!(matches!(
                 into_iterator(automatic).unwrap(),
-                IntoIteratorResult::Ready(_)
+                IntoIteratorResult::UserDefined(_)
             ));
         }
     }

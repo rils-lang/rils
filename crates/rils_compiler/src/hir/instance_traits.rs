@@ -274,6 +274,7 @@ impl FunctionLowerer<'_> {
                 }
                 for target in pending {
                     visited.insert(target.clone());
+                    self.instantiate_builtin_impls(&target, iterators, implementations)?;
                     let Type::Named { name, .. } = &target else {
                         continue;
                     };

@@ -350,6 +350,11 @@ impl VirtualMachine<'_> {
     }
 
     pub(super) fn script_iterator(&self, value: Value, span: Span) -> Result<Value, BytecodeError> {
+        // Conversion has already executed the selected IntoIterator method.
+        // Native next implementations retain their cached cursor hot path.
+        if rils_execution::value::native_ops::is_iterator(&value) {
+            return Ok(value);
+        }
         let methods = self.iterator_methods(&value).ok_or_else(|| {
             BytecodeError::new(
                 format!("{} does not implement Iterator", value.type_name()),

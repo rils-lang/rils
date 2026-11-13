@@ -2,5 +2,6 @@
 
 mod bound_enum;
 mod native_free_functions;
+mod source_impl;
 mod sum_failures;
 mod type_patterns;

@@ -1,0 +1,5 @@
+fn escape() -> Iter<&i32> {
+    let values = Vec::from([42]);
+    values.iter().into_iter()
+}
+escape()

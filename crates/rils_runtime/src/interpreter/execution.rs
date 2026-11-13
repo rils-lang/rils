@@ -531,18 +531,25 @@ impl Interpreter {
                 ..
             } => {
                 let value = self.evaluate(iterable, environment.clone())?;
-                let iterator = if Type::of_value(&value)
-                    .is_some_and(|ty| type_implements_trait(&ty, "IntoIterator", &environment))
-                {
-                    let method = self.resolve_member(value, "into_iter", *span)?;
-                    self.call_owned(method, Vec::new(), *span, environment.clone())?
-                } else {
-                    value
-                };
+                let target = Type::of_value(&value).ok_or_else(|| {
+                    RuntimeError::new("for-loop value has no runtime type", *span)
+                })?;
+                let method = Value::from_callable(Rc::new(TraitMethodSelector {
+                    target: Some(target),
+                    trait_name: Type::named("core::iter::IntoIterator"),
+                    method_name: "into_iter".into(),
+                    environment: environment.clone(),
+                }));
+                let iterator = self.call_owned(method, vec![value], *span, environment.clone())?;
                 let iterator_type = Type::of_value(&iterator).ok_or_else(|| {
                     RuntimeError::new("for-loop value has no runtime type", *span)
                 })?;
-                if !type_implements_trait(&iterator_type, "Iterator", &environment) {
+                if !type_implements_trait(&iterator_type, "core::iter::Iterator", &environment)
+                    && !crate::value::native_ops::has_registered_trait_methods(
+                        &iterator,
+                        &Type::named("core::iter::Iterator"),
+                    )
+                {
                     return Err(RuntimeError::new(
                         format!("type `{iterator_type}` does not implement Iterator"),
                         *span,

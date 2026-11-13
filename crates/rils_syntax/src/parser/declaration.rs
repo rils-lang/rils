@@ -359,7 +359,14 @@ impl Parser<'_> {
                 | Type::Integer(_)
                 | Type::Float(_)
         ) && !(self.capabilities.allow_builtin_attributes
-            && matches!(target, Type::Unit | Type::Bool | Type::Char))
+            && matches!(
+                target,
+                Type::Unit
+                    | Type::Bool
+                    | Type::Char
+                    | Type::Variable(_)
+                    | Type::BoundVariable { .. }
+            ))
         {
             return Err(ParseError {
                 message: "impl target must be a nominal or built-in generic type".into(),

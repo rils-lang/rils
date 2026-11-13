@@ -1,0 +1,6 @@
+fn check() -> usize {
+    let mut iterator = Vec::from([1, 2]).into_iter();
+    let borrowed = &mut iterator;
+    IntoIterator::into_iter(borrowed).count()
+}
+check()

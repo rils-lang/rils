@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- 标准库 `#[rils_impl]` 支持导出有约束类型参数目标的通用实现，`Iterator -> IntoIterator` 的约束、关联类型和方法体由同一声明提供；泛型调用、解释器与 VM 共用该实现，用户 blanket impl 仍未开放。**Rust API 迁移：** `BLANKET_TRAIT_IMPLS` 名称关系表改为完整 `BUILTIN_IMPLS` 声明；删除 `BuiltinMethod::IteratorIdentity`，消费端通过共享声明查询选择并执行方法体。字节码 v8 编码与 C ABI 不变。
+- 解释器在执行前拒绝共享前端报告的 impl 冲突、孤儿规则和封闭 trait 违规，与编译入口一致；同时实现 Iterator 与显式 IntoIterator 的类型须删除冲突的后者实现。
+
 - 解释器普通源码入口和无 manifest 文件入口现在也在执行前检查共享前端的完整所有权诊断，与编译入口一致拒绝借用 receiver 的绑定函数值、借用结果存活期间的来源 move 等错误；诊断保留原始源码位置，出错前不执行脚本语句。合法的词法借用、拥有型回调及同一位置多个可变引用规则不变。
 
 - 标准库声明宏新增 `cursor(T)` / `cursor((K, V))` 隐藏存储映射，Iter 及各集合 IntoIter 的推进统一执行 Rust Iterator 方法体；拥有型、借用型和原生生成器共用注册与输出转换，复用布局、投影和返回描述符。Rils 方法签名、适配器求值方式、C ABI 和 v8 编码不变。

@@ -137,6 +137,7 @@ fn compile_program_with_host_and_sources_and_entry(
     entry: Option<(rils_frontend::SourceId, String)>,
 ) -> Result<mir::MirProgram, CompileError> {
     let mut program = program.clone();
+    rils_frontend::append_bytecode_builtin_impls(&mut program, SourceId::UNKNOWN);
     let mut analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
         &program,
         SourceId::UNKNOWN,
@@ -230,9 +231,21 @@ pub fn compile_program_with_host_and_session(
         ));
     }
     let mut syntax = syntax.clone();
-    let analysis = if original_analysis.typeck_results.has_trait_default_calls() {
+    if syntax.roots().len() == 0 {
+        syntax.push_root(Program {
+            statements: Vec::new(),
+            language_declaration_spans: Vec::new(),
+            type_references: Vec::new(),
+            macros: Vec::new(),
+            generated_sources: Vec::new(),
+        });
+    }
+    let analysis = {
         if let Some(root) = syntax.roots_mut().next() {
-            rils_frontend::append_bytecode_trait_defaults(root, SourceId::UNKNOWN);
+            rils_frontend::append_bytecode_builtin_impls(root, SourceId::UNKNOWN);
+            if original_analysis.typeck_results.has_trait_default_calls() {
+                rils_frontend::append_bytecode_trait_defaults(root, SourceId::UNKNOWN);
+            }
         }
         for (module, unit) in syntax.modules_mut() {
             let source = semantics
@@ -240,7 +253,9 @@ pub fn compile_program_with_host_and_session(
                 .module(module)
                 .and_then(|module| module.source)
                 .unwrap_or(SourceId::UNKNOWN);
-            rils_frontend::append_bytecode_trait_defaults(unit, source);
+            if original_analysis.typeck_results.has_trait_default_calls() {
+                rils_frontend::append_bytecode_trait_defaults(unit, source);
+            }
         }
         let analysis =
             rils_frontend::analyze_project_with_host(&syntax, semantics.module_graph(), host);
@@ -254,8 +269,6 @@ pub fn compile_program_with_host_and_session(
             ));
         }
         analysis
-    } else {
-        original_analysis.clone()
     };
     let entry = (|| {
         let source = semantics.entry_source()?;

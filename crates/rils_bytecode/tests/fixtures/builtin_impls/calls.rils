@@ -1,0 +1,25 @@
+use core::iter::IntoIterator as Convert;
+
+struct Counter { current: i32, end: i32 }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current == self.end { return None; }
+        let value = self.current;
+        self.current = value + 1;
+        Some(value)
+    }
+}
+
+let mut explicit = Counter { current: 2, end: 4 }.into_iter();
+let mut qualified = <Counter as Convert>::into_iter(Counter { current: 4, end: 6 });
+let mut range = <Range<i32> as Convert>::into_iter(6..8);
+let cursor = Vec::from([8, 9]).into_iter();
+let mut converted_cursor = <Iter<i32> as Convert>::into_iter(cursor);
+let mut total = explicit.next().unwrap() + qualified.next().unwrap();
+total = total + range.next().unwrap() + converted_cursor.next().unwrap();
+for value in explicit { total = total + value; }
+for value in qualified { total = total + value; }
+for value in range { total = total + value; }
+for value in converted_cursor { total = total + value; }
+total == 44

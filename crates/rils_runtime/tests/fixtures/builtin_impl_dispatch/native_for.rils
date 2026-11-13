@@ -1,0 +1,6 @@
+fn check() -> i32 {
+    let mut total = 0;
+    for item in host::cursor() { total = total + item; }
+    total
+}
+check()

@@ -2,6 +2,46 @@
 
 Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
 
+## Declaration-owned generic implementations
+
+An exported `#[rils_impl]` on a bare bounded type parameter declares an ordinary
+Rils implementation template. For example, the standard iterator relationship is
+declared beside its traits:
+
+```rust,ignore
+#[rils_impl]
+impl<I: Iterator> IntoIterator for I {
+    type Item = <I as Iterator>::Item;
+    type IntoIter = I;
+
+    fn into_iter(self) -> I { self }
+}
+```
+
+The aggregate metadata exports the complete source, namespace and implementation
+identity in `rils_builtins::BUILTIN_IMPLS`. Bounds, associated types and method bodies
+remain one declaration. The language executes and compiles these methods through
+its ordinary function pipeline. No native callback or method-name adapter is emitted.
+
+Rust already supplies the blanket implementation, so the macro emits private generic
+validation functions instead of a conflicting Rust impl. These compile the declared
+method bodies and check signatures and associated types against the existing Rust
+trait. The current template form accepts one type parameter with positive inline
+trait bounds, non-generic methods with owned `self` or `mut self` receivers, and
+non-generic associated types. Shared/mutable-reference receivers and associated
+functions are rejected until source bodies can bind the original receiver place.
+
+Bodies can use method parameters, lexical locals, receiver method calls and ordinary
+control flow. Non-local expression paths must start with `core::` or `std::`; implicit
+module names and `self::`/`super::`/`crate::` paths are rejected. Body type annotations
+may use the impl parameter, `Self`, primitives, or complete `core::`/`std::` paths,
+including structural compositions. Match variants must be qualified; lowercase
+binding patterns stay local to their arm. Closures, macros, local items, conditional
+bindings and let-else are currently rejected. These restrictions prevent a copied
+body from resolving names in its caller's module. Other unsupported forms fail at
+the declaration; this facility does not enable user blanket impls.
+Nominal `#[rils_impl]` declarations continue to generate their normal native bridges.
+
 ## Ordinary function bridges
 
 `#[decl_rils(...)]` generates ordinary `#[rils_fn]` call helpers in the original Rust
