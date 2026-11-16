@@ -12,3 +12,10 @@ fn eval_file_loads_external_modules() {
 
     assert_eq!(value, Value::from(rils_execution::value::native_i32(42)));
 }
+
+#[test]
+fn default_method_binding_does_not_export_private_helpers() {
+    let source = include_str!("fixtures/trait_default_private.rils");
+    let error = Engine::new().eval_value(source).unwrap_err().to_string();
+    assert!(error.contains("no public member `seed`"), "{error}");
+}

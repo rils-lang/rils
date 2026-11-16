@@ -314,6 +314,38 @@ impl Environment {
         }
     }
 
+    /// Resolves a canonical definition path, including modules being initialized.
+    /// Only module scopes can anchor the path; ordinary local scopes must not
+    /// contribute bindings to a declaration's lexical environment.
+    pub fn resolve_module_environment(
+        environment: &EnvironmentRef,
+        path: &[String],
+    ) -> Option<EnvironmentRef> {
+        let mut current = environment.clone();
+        let prefix = loop {
+            let scope = current.borrow();
+            if scope.module && !scope.module_path.is_empty() && path.starts_with(&scope.module_path)
+            {
+                break scope.module_path.len();
+            }
+            let parent = scope.parent.clone();
+            drop(scope);
+            let Some(parent) = parent else {
+                break 0;
+            };
+            current = parent;
+        };
+        for segment in &path[prefix..] {
+            // A canonical path must not fall back to a parent scope's names.
+            let declaration = current.borrow().names.get(segment).cloned()?;
+            let Declaration::Module(module) = declaration else {
+                return None;
+            };
+            current = module.members.clone();
+        }
+        Some(current)
+    }
+
     pub fn current_module(environment: &EnvironmentRef) -> Option<EnvironmentRef> {
         let mut current = Some(environment.clone());
         while let Some(candidate) = current {

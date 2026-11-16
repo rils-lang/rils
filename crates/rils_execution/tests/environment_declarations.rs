@@ -1,6 +1,6 @@
 use rils_execution::{
     environment::Environment,
-    value::{Declaration, StructType},
+    value::{Declaration, ModuleValue, StructType},
 };
 use std::rc::Rc;
 
@@ -74,4 +74,47 @@ fn aliases_deduplicate_declarations_and_registry_retains_module_metadata() {
     assert!(root.borrow().get("model::Item").is_none());
     drop(root);
     assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn canonical_modules_use_active_scopes_without_capturing_local_or_parent_names() {
+    let root = Environment::global();
+    let outer = Environment::named_module_child(root.clone(), "outer");
+    let current = Environment::named_module_child(outer.clone(), "current");
+    let local = Environment::child(current.clone());
+    let sibling = Environment::named_module_child(outer.clone(), "sibling");
+    let unrelated = Environment::named_module_child(root.clone(), "unrelated");
+    for (owner, name, members) in [
+        (&outer, "sibling", &sibling),
+        (&root, "unrelated", &unrelated),
+        (&local, "sibling", &unrelated),
+    ] {
+        owner.borrow_mut().define(
+            name,
+            Declaration::Module(Rc::new(ModuleValue {
+                name: name.into(),
+                members: members.clone(),
+                public: Default::default(),
+            })),
+            false,
+            None,
+        );
+    }
+    // `outer` and `current` are still being initialized, so neither has been
+    // published in its parent; only completed sibling modules are registered.
+    for (path, expected) in [
+        (vec![], &root),
+        (vec!["outer"], &outer),
+        (vec!["outer", "current"], &current),
+        (vec!["outer", "sibling"], &sibling),
+        (vec!["unrelated"], &unrelated),
+    ] {
+        let path = path.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        let found = Environment::resolve_module_environment(&local, &path).unwrap();
+        assert!(Rc::ptr_eq(&found, expected), "{path:?}");
+    }
+    for path in [["outer", "unrelated"], ["missing", "sibling"]] {
+        let path = path.map(str::to_owned);
+        assert!(Environment::resolve_module_environment(&local, &path).is_none());
+    }
 }
