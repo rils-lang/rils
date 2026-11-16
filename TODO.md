@@ -49,9 +49,6 @@
 - 标准库当前只有无 trait 类型参数的 `Iterator` 默认方法使用生成函数路径；带原生入口的
   比较默认方法继续调用声明的原生实现。若新增带类型参数且无原生入口的 trait 默认方法，
   需先把完整 trait 实例实参贯通调用记录与函数实例化，并覆盖方法泛型参数的作用域隔离。
-- 修复内联模块中用户 trait 默认方法的词法环境注册：从模块外调用该模块类型的默认实现时，
-  仍可能报告 `default method module ... is unavailable`。标准库默认方法使用独立绑定，
-  此项按用户模块环境与跨模块默认方法一致性单独处理。
 - 按实际需求评估 `stringify!`：在宏展开期把输入符号转换为字符串，不引入运行时类型反射。
 - 编译器尚不支持把 capability 宿主函数（如 `std::io::print`）作为函数值保存或传递；
   后续补齐通用导入函数值及准确诊断，继续保留链接授权，不能转为无权限检查的原生调用。
@@ -96,6 +93,10 @@
 
 ### 运行时与编译器
 
+- 统一模块私有函数的访问检查：`mod api { fn seed() -> i32 { 42 } } api::seed()`
+  被解释器拒绝，但编译器仍可能生成可执行字节码。需让共享前端按调用处的模块身份拒绝外部访问，
+  同时保留 trait 默认方法在定义模块内调用私有辅助函数的权限；覆盖内联模块、文件模块、
+  导入别名和重导出。现有复现见 `crates/rils_runtime/tests/fixtures/trait_default_private.rils`。
 - Rust 执行入口已返回 `RilsValue`，原生组合值和集合元素引用可沿布局借用读取，内建集合查询与方法桥接已统一使用受控存储视图；继续检查脚本内部 `ReferenceValue::read`、其他方法分发及宿主边界，消除不必要的拥有型 `Value` 转换。用户结构体映射的 derive 暂缓，后续放入已确定的 `rils_host_macros`，生成临时 Rust 对象的移出、异常恢复和写回代码。`Vec<T>` 的布局提升、索引引用及迭代器创建已移除 `can_read_element` 门槛；迁移内部调用后删除仅供兼容的原始 `Value` 返回入口。
 - `Value` 迁移以删除旧表示为阶段终点，交叉影响的构造、存储、调用、引用、返回和宿主接口一起修改；不为维持旧测试增设过渡兼容层。允许中间态测试未迁完，发布前必须恢复完整验证。所有标量、Option/Result、tuple/数组及全部内建集合的旧表示、两种旧 Map/Set 借用迭代器已删除；累计删除 49 项，旧枚举由本轮迁移开始的 52 项降至 3 项。IndexedStorage、FieldSlot、HashKey/KeyIdentity、旧集合 receiver、引用投影及比较路径也已删除。
 - OwnedIterator、BorrowedIndexedIterator、BytecodeIterator 已接入 Native 注册，删除对应旧 Value 分支及拥有型迭代器的 Value 缓存；空迭代器和耗尽后的 None 保留元素布局与声明，自定义 Native 描述符、非 Copy 析构和引用来源已有测试。Reference 已接入原生引用叶子布局并删除旧枚举分支；独立引用、容器内引用、解释器/VM 投影、借用模式、Copy 和宿主读取共用原生句柄。十种函数、绑定方法和构造器分支已从 Value 删除，容器编码中的 Callable 枚举也已删除；统一使用 Dynamic callable 句柄，由具体 CallTarget 提供签名、显示及捕获值遍历，后端按具体目标执行。声明绑定已与值槽位分离：TypeDeclarations 拥有声明，名称解析返回 Binding，模块导出保留声明身份；StructType/EnumType/TraitType/TypeAlias/HostType/BuiltinType/Module 已移出 Value，声明无法进入 StorageSlot。Value 当前仅保留 Native/Dynamic/HostObject 三类物理存储。构造器使用 callable 目标，实例只保留布局与声明身份；保留 Value 作为三类存储的统一载体，清理其中残留的旧表示和兼容转换。

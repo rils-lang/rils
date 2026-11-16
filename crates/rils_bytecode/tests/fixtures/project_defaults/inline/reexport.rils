@@ -1,0 +1,33 @@
+mod group {
+    mod helpers {
+        pub fn seed() -> i32 { 42 }
+    }
+    pub mod api {
+        use super::helpers::seed as answer;
+        pub trait Read {
+            fn read(&self) -> i32 { answer() }
+        }
+    }
+    pub mod bridge {
+        pub use super::api::Read as Selected;
+    }
+    pub mod model {
+        use super::bridge::Selected as Readable;
+        fn seed() -> bool { false }
+        pub trait Read { fn read(&self) -> bool { seed() } }
+        pub struct Item { value: i32 }
+        impl Readable for Item {}
+        pub fn check() -> bool {
+            let item = Item { value: 0 };
+            item.read() == 42 && <Item as Readable>::read(&item) == 42
+        }
+    }
+}
+mod other {
+    use crate::group::bridge::Selected;
+    fn seed() -> i32 { 99 }
+    pub struct Item { value: i32 }
+    impl Selected for Item {}
+}
+let item = other::Item { value: 0 };
+group::model::check() && item.read() == 42

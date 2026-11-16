@@ -340,21 +340,21 @@ impl Interpreter {
                     }
                 }
                 for method in methods {
-                    let mut lexical_environment = environment.clone();
-                    if let Some(module) = &method.definition_module {
-                        lexical_environment = Environment::root(&environment);
-                        for segment in module {
-                            let declaration = lexical_environment.borrow().get_declaration(segment);
-                            let Some(crate::value::Declaration::Module(module)) = declaration
-                            else {
-                                return Err(RuntimeError::new(
-                                    format!("default method module `{segment}` is unavailable"),
-                                    method.span,
-                                ));
-                            };
-                            lexical_environment = module.members.clone();
+                    let lexical_environment = match &method.definition_module {
+                        Some(module) => {
+                            Environment::resolve_module_environment(&environment, module)
+                                .ok_or_else(|| {
+                                    RuntimeError::new(
+                                        format!(
+                                            "default method module `{}` is unavailable",
+                                            module.join("::")
+                                        ),
+                                        method.span,
+                                    )
+                                })?
                         }
-                    }
+                        None => environment.clone(),
+                    };
                     let method_environment = Environment::child(lexical_environment);
                     method_environment.borrow_mut().define(
                         "Self",
