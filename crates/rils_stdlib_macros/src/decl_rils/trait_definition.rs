@@ -395,6 +395,7 @@ impl Input {
         Ok(quote! {
             #pattern_import
             pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
+            structural_sequence: None,
                 path: #name,
                 kind: crate::BuiltinKind::Trait,
                 opaque_native: false,

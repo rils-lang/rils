@@ -66,9 +66,12 @@ pub fn builtin_struct_declarations() -> &'static [BuiltinStructDeclaration] {
     DECLARATIONS.get_or_init(|| {
         rils_builtins::BUILTINS
             .iter()
-            .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Struct)
+            .filter(|declaration| {
+                declaration.kind == rils_builtins::BuiltinKind::Struct
+                    && declaration.structural_sequence.is_none()
+            })
             .map(|declaration| BuiltinStructDeclaration {
-                associated_types: associated_types(declaration),
+                associated_types: associated_types(declaration).clone(),
                 name: declaration.path,
                 opaque_native: declaration.opaque_native,
                 generic_parameters: declaration
@@ -128,7 +131,20 @@ fn is_runtime(name: &str) -> bool {
         .is_some_and(|item| item.backend == rils_builtins::BuiltinBackend::Runtime)
 }
 
-fn associated_types(
+pub(super) fn associated_types(
+    declaration: &'static rils_builtins::BuiltinDeclaration,
+) -> &'static HashMap<(String, String), crate::types::Type> {
+    type AssociatedTypes = HashMap<(String, String), crate::types::Type>;
+    static TYPES: OnceLock<HashMap<&'static str, AssociatedTypes>> = OnceLock::new();
+    &TYPES.get_or_init(|| {
+        rils_builtins::BUILTINS
+            .iter()
+            .map(|declaration| (declaration.path, parse_associated_types(declaration)))
+            .collect()
+    })[declaration.path]
+}
+
+fn parse_associated_types(
     declaration: &rils_builtins::BuiltinDeclaration,
 ) -> HashMap<(String, String), crate::types::Type> {
     let mut result = HashMap::new();
@@ -139,11 +155,14 @@ fn associated_types(
         for statement in program.statements {
             if let crate::ast::Stmt::Impl {
                 trait_name: Some(trait_name),
-                target: crate::types::Type::Named { name, .. },
+                target,
                 associated_types,
                 ..
             } = statement
-                && name == declaration.path
+                && (matches!(&target, crate::types::Type::Named { name, .. } if name == declaration.path)
+                    || declaration
+                        .structural_sequence
+                        .is_some_and(|mapping| mapping.argument(&target).is_some()))
             {
                 for associated in associated_types {
                     if let Some(value) = associated.value {

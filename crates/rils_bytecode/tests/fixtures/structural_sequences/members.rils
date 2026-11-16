@@ -1,0 +1,18 @@
+fn inspect<T: PartialEq>(items: &[T], needle: &T) -> bool {
+    let mut count = 0usize;
+    for item in items.iter() { count = count + 1; }
+    count == items.len() && !items.is_empty() && items.contains(needle)
+}
+fn fixed<T, const N: usize>(items: &[T; N]) -> usize { items.len() }
+fn consume<T, const N: usize>(items: [T; N]) -> usize {
+    let mut count = 0usize;
+    for item in items { count = count + 1; }
+    count
+}
+let values = ["first", "second"];
+let needle = "second";
+let vector = Vec::from(["first", "second"]);
+let empty: [i32; 0] = [];
+inspect(&values, &needle) && inspect(&vector, &needle)
+    && fixed(&values) == 2 && fixed(&empty) == 0
+    && empty.is_empty() && consume(values) == 2 && consume(empty) == 0

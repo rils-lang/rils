@@ -13,4 +13,5 @@ mod numeric_defaults;
 mod option_default;
 mod primitive_mapping;
 mod string_default;
+mod structural_sequences;
 mod unary_declarations;

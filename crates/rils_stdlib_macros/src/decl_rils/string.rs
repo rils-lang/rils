@@ -156,6 +156,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
         Ok(methods) => quote! {
             use crate::TypePattern;
             pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
+            structural_sequence: None,
                 path: "string",
                 kind: crate::BuiltinKind::Primitive,
                 opaque_native: false,

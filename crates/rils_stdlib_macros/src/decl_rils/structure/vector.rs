@@ -33,8 +33,19 @@ fn generate(
     let parameters = storage::language_parameters(&definition.item)?;
     let element = storage::element_type(&definition.item)?;
     let schema = schema::tokens(&element, &parameters)?;
+    let structural = structural::mapping(&definition.item)?;
+    let target = structural
+        .as_ref()
+        .map(|mapping| {
+            let target = mapping.tokens();
+            quote!(Some(#target))
+        })
+        .unwrap_or_else(|| quote!(None));
     let count = parameters.len();
-    let owner = definition.item.ident.to_string();
+    let owner = structural
+        .as_ref()
+        .map(|mapping| mapping.name())
+        .unwrap_or_else(|| definition.item.ident.to_string());
     let module = &definition.path;
     let generics = parameters
         .iter()
@@ -162,7 +173,7 @@ fn generate(
         }
     });
     Ok(quote! {
-        const SCHEMA: rils_stdlib::storage::EntrySchema = rils_stdlib::storage::EntrySchema { owner: #owner, parameters: #count, entry: #schema };
+        const SCHEMA: rils_stdlib::storage::EntrySchema = rils_stdlib::storage::EntrySchema { target: #target, owner: #owner, parameters: #count, entry: #schema };
         pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
             match symbol { #(#borrowed)* _ => None }
         }

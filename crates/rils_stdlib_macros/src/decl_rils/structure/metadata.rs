@@ -5,12 +5,26 @@ use super::*;
 pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro2::TokenStream> {
     let source = definition.source()?;
     let mapping = mapped_primitive::mapping(&definition.item)?;
-    let name = mapping
+    let structural = structural::mapping(&definition.item)?;
+    let name = structural
         .as_ref()
-        .map(|mapping| mapping.name.clone())
+        .map(|mapping| mapping.name())
+        .or_else(|| mapping.as_ref().map(|mapping| mapping.name.clone()))
         .unwrap_or_else(|| definition.item.ident.to_string());
     let opaque_native = mapping.is_none() && opaque_native(&definition.item);
-    let layout = super::layout_contract::tokens(&definition.item)?;
+    let structural_sequence = structural
+        .as_ref()
+        .map(|mapping| {
+            let target = mapping.tokens();
+            quote!(Some(#target))
+        })
+        .unwrap_or_else(|| quote!(None));
+    let layout = if structural.is_some() {
+        quote!(None)
+    } else {
+        let layout = super::layout_contract::tokens(&definition.item)?;
+        quote!(Some(#layout))
+    };
     let kind = if mapping.is_some() {
         quote!(crate::BuiltinKind::Primitive)
     } else {
@@ -183,10 +197,11 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
     Ok(quote! {
         use crate::TypePattern;
         pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
+            structural_sequence: #structural_sequence,
             path: #path,
             kind: #kind,
             opaque_native: #opaque_native,
-            layout: Some(#layout),
+            layout: #layout,
             native_instances: #native_instances,
             entry: None,
             syntax_constructors: #syntax_constructors,

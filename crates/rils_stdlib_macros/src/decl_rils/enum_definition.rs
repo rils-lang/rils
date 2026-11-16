@@ -367,6 +367,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
     Ok(quote! {
         use crate::TypePattern;
         pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
+            structural_sequence: None,
             path: #path,
             kind: crate::BuiltinKind::Enum,
             opaque_native: false,

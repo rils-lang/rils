@@ -375,11 +375,11 @@ impl DeclarationTypeResolver {
                     matches!(name, "Default" | "Clone" | "Eq")
                         && elements.iter().all(|ty| satisfies(ty, name))
                 }
-                Type::Array { .. } if name == "IntoIterator" => true,
                 Type::Array { element, length } => {
-                    matches!(name, "Default" | "Clone" | "Eq")
-                        && (name != "Default" || crate::default::default_plan(target).is_some())
-                        && (*length == 0 && name == "Default" || satisfies(element, name))
+                    crate::standard_library::builtin_implements_with(target, name, satisfies)
+                        || matches!(name, "Default" | "Clone" | "Eq")
+                            && (name != "Default" || crate::default::default_plan(target).is_some())
+                            && (*length == 0 && name == "Default" || satisfies(element, name))
                 }
                 Type::Reference { .. } | Type::Function { .. } if name == "Clone" => true,
                 Type::Named { name, .. } if self.is_declared_type(name) => false,

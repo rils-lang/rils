@@ -368,24 +368,6 @@ fn migrated_vec_exports_sequence_methods_without_legacy_ids() {
             length: "N"
         }]
     );
-    for name in ["len", "iter", "contains", "is_empty"] {
-        assert!(rils_builtins::sequence_view_member(
-            vector.member(name).unwrap(),
-            false
-        ));
-    }
-    assert!(rils_builtins::sequence_view_member(
-        vector.member("into_iter").unwrap(),
-        true
-    ));
-    assert!(!rils_builtins::sequence_view_member(
-        vector.member("into_iter").unwrap(),
-        false
-    ));
-    assert!(!rils_builtins::sequence_view_member(
-        vector.member("push").unwrap(),
-        true
-    ));
     for name in [
         "len",
         "is_empty",
@@ -889,7 +871,7 @@ fn derived_vec_is_empty_has_no_numeric_id() {
         .member("is_empty")
         .expect("Vec::is_empty declaration");
     assert!(member.native_symbol.is_some());
-    assert!(rils_builtins::sequence_view_member(member, false));
+    assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Shared));
 }
 
 #[test]

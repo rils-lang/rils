@@ -213,6 +213,7 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 | --- | --- | --- |
 | 普通组合布局 | Option/Result、tuple、数组、用户 struct/enum | 布局记录字段、分支和具体子类型；构造、投影及消费转换按布局进行。 |
 | `rils_storage(sequence(...), Wrapper, backend = Backend)` | Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet、BTreeSet | 隐藏 Rust 存储参数，显式选择原生后端；宏注册头布局、构造、析构、投影与租约。方法体通过 stdlib 存储能力操作受控视图或拥有型游标。 |
+| `rils_target([T; N])` / `rils_target([T])` + sequence 存储 | 固定数组、借用切片 | 显式绑定结构类型、元素参数及数组长度，不导出包装结构体或另建布局；复用序列调用与游标协议。 |
 | `rils_storage(cursor(...), Wrapper)` | Iter 及各集合的 IntoIter | 声明条目类型，隐藏 Rust 游标参数；宏生成原生方法注册，临时包装通用游标后调用真正的 Rust Iterator 方法体。 |
 | `rils_native(opaque, RustTypePath)` | Box、Rc、Weak | 以 `DynamicValue` 实例化语言参数，调用原 Rust 包装方法；外层布局不提前解析间接子值。 |
 | `rils_native(instantiated, RustTypePath)` + `rils_instances(...)` | Range | 声明有限的具体 Rust 泛型实例，自动生成布局、构造和借用方法调用；类型检查使用同一实例列表。 |
@@ -221,6 +222,15 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 集合构造、查询、修改与现有迭代方法均执行 stdlib 方法体。Map 的 `sequence((K, V))` 等条目声明生成 `EntrySchema`，布局、输入转换和借用字段投影共同使用它；K/V 即使实例化为同一类型，也保留不同参数身份。`#[rils_param([T; N])]` 保留语言固定数组签名，Rust 后端通过关联输入类型接收拥有型数组游标。
 
 `IndexedView` 与 `OwnedElements` 分别承担受控读取和消费式取值。拥有型迭代按需移出元素并保留剩余元素的析构责任，不要求元素 Copy 或 Clone。借用迭代器保留来源、投影和结构修改保护。这不表示所有集合都已提供 `iter_mut` 等接口，实际可用成员以导出声明为准。
+
+结构序列通过 `#[rils_target([T; N])]` 或 `#[rils_target([T])]` 显式映射语言 receiver。
+宏从同一映射生成成员元数据、带 const 参数的语言 impl 和存储校验；前端与 Analyzer 按实际
+结构类型选择声明，不再将数组/切片视作 Vec。`N` 从调用处的数组类型绑定，不要求 Rust
+预先编译每个数组长度。映射本身不注册新布局，也不提供拥有型切片构造。
+切片映射仅允许共享借用 receiver，通过原有 indexed 存储读取元素与长度；固定数组另外
+声明拥有型 IntoIterator。普通名义集合的 EntrySchema 严格匹配其声明 owner，不能接收数组。
+数组/切片使用独立的 native 成员符号；迁移前引用 Vec 成员符号的 `.rilbc` 应从源码重新编译。
+当前 v8 尚未冻结，本次不改变编码版本号。
 
 Cell/RefCell 通过 `SlotNew`、`SlotReplace`、`SlotCopy` 和 `SlotBorrow` 执行原方法体；生成器按签名选择适配，不按 Cell 方法名实现行为。`Cell::get` 通过 `#[rils_where(T: Copy)]` 声明语言约束，共享前端提前检查，执行层仍按实际布局验证 Copy。RefCell 投影保留原存储和来源，支持 Rils 允许的同一 place 多个可变引用；活跃投影会阻止销毁或替换其来源值。更复杂的类型谓词及其他声明形式的约束导出仍待扩展。
 
@@ -272,7 +282,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 以下为与本主题直接相关的开放项，详细范围和排期仍以 [TODO](../TODO.md) 为准：
 
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
-- **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；游标推进、Iterator 默认方法及 IntoIterator 通用实现已由声明驱动。后续收拢数组/切片成员映射。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
+- **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；游标推进、Iterator 默认方法、IntoIterator 通用实现及数组/切片成员映射已由声明驱动。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
 - **连续存储性能。** 使用 `python tools/benchmark.py sequence-*` 分别测量常驻内存、临时分配和操作耗时；继续优化投影与边界转换。Map/Set 查询结构和 Deque 环形缓冲区仍需单独讨论。
 - **泛型与回调约束。** 继续扩展声明约束的复合类型谓词与 Fn 系列捕获能力检查；结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围，已支持回调调用不等于所有泛型约束在两种后端都已一致检查。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。

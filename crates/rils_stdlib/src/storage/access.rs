@@ -15,6 +15,7 @@ pub enum EntryShape {
 /// Generated from a collection's storage declaration, independently of its name.
 #[derive(Clone, Copy, Debug)]
 pub struct EntrySchema {
+    pub target: Option<super::StructuralSequence>,
     pub owner: &'static str,
     pub parameters: usize,
     pub entry: EntryShape,
@@ -22,11 +23,22 @@ pub struct EntrySchema {
 
 impl EntrySchema {
     pub fn validate(&self, layout: &DynamicLayout) -> Result<(), String> {
-        if matches!(self.entry, EntryShape::Parameter(0))
-            && self.parameters == 1
-            && matches!(layout.rils_type(), Type::Array { .. })
-        {
-            return Ok(());
+        if let Some(target) = self.target {
+            if self.parameters != 1 || !matches!(self.entry, EntryShape::Parameter(0)) {
+                return Err("structural sequence requires its declared element schema".into());
+            }
+            let item = layout
+                .indexed_item_type()
+                .ok_or("receiver requires indexed storage")?;
+            match target {
+                super::StructuralSequence::Array { .. }
+                    if target.argument(layout.rils_type()) != Some(item)
+                        || !matches!(layout.rils_type(), Type::Array { length, .. } if layout.field_count() == Some(*length)) =>
+                {
+                    return Err(format!("wrong {} receiver", self.owner));
+                }
+                _ => return Ok(()),
+            }
         }
         let Type::Named { name, arguments } = layout.rils_type() else {
             return Err(format!("wrong {} receiver", self.owner));
@@ -45,6 +57,26 @@ impl EntrySchema {
         Ok(())
     }
 
+    /// Resolve the language receiver without changing its physical storage.
+    pub fn receiver(&self, layout: &DynamicLayout) -> Result<(Type, Vec<Type>), String> {
+        self.validate(layout)?;
+        if let Some(target) = self.target {
+            let item = layout
+                .indexed_item_type()
+                .ok_or("receiver requires indexed storage")?
+                .clone();
+            let receiver = match target {
+                super::StructuralSequence::Slice { .. } => Type::Slice(Box::new(item.clone())),
+                _ => layout.rils_type().clone(),
+            };
+            return Ok((receiver, vec![item]));
+        }
+        let Type::Named { arguments, .. } = layout.rils_type() else {
+            unreachable!()
+        };
+        Ok((layout.rils_type().clone(), arguments.clone()))
+    }
+
     pub fn parameter_path(&self, parameter: usize) -> Result<Vec<DynamicPathStep>, String> {
         let mut path = Vec::new();
         if parameter < self.parameters && self.entry.find(parameter, &mut path) {
@@ -60,7 +92,7 @@ impl EntrySchema {
         parameter: usize,
     ) -> Result<Rc<DynamicLayout>, String> {
         self.validate(layout)?;
-        let mut current = layout.sequence_item()?.clone();
+        let mut current = layout.indexed_item()?;
         for step in self.parameter_path(parameter)? {
             let DynamicPathStep::Field(index) = step else {
                 unreachable!()

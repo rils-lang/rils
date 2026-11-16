@@ -10,6 +10,8 @@ mod slot;
 pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};
 
 mod access;
+mod structural;
+pub use structural::StructuralSequence;
 mod collections;
 mod collections_native;
 mod collections_rust;

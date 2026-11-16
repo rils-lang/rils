@@ -5,7 +5,7 @@ impl Parser<'_> {
         self.type_annotation_inner(false)
     }
 
-    fn type_annotation_inner(&mut self, allow_slice: bool) -> Result<Type, ParseError> {
+    pub(super) fn type_annotation_inner(&mut self, allow_slice: bool) -> Result<Type, ParseError> {
         if self.take(&TokenKind::Less).is_some() {
             let base = self.type_annotation()?;
             self.expect(&TokenKind::As, "expected `as` in qualified associated type")?;

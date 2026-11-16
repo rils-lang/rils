@@ -6,6 +6,7 @@ pub enum EntryShape {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct EntrySchema {
+    pub target: Option<()>,
     pub owner: &'static str,
     pub parameters: usize,
     pub entry: EntryShape,

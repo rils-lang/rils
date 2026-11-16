@@ -64,8 +64,7 @@ pub fn search_contains<C: NativeCallContext>(
         owner,
         schema,
     };
-    let result = crate::stdlib::collections::vector::Vec::<C::Value, _>::with_storage(storage)
-        .contains(value)?;
+    let result = storage.contains(value)?;
     context.publish(DynamicValue::from_rust(
         DynamicLayout::copy_of::<bool>(Type::Bool),
         result,

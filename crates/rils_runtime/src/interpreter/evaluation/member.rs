@@ -294,7 +294,14 @@ fn native_trait_member(
             super::super::type_check::type_implements_trait(&target, owner, environment)
         });
     match candidates.as_slice() {
-        [(_, member)] => Some(*member),
+        [(_, member)]
+            if rils_frontend::standard_library::builtin_member_receiver_available(
+                &Type::of_value(value)?,
+                member,
+            ) =>
+        {
+            Some(*member)
+        }
         _ => None,
     }
 }

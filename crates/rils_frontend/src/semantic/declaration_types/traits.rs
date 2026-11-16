@@ -63,6 +63,16 @@ impl DeclarationTypeResolver {
             if implementation.trait_name != trait_name {
                 return None;
             }
+            if declaration
+                .members
+                .iter()
+                .filter(|member| member.trait_name == Some(trait_name))
+                .any(|member| {
+                    !crate::standard_library::builtin_member_receiver_available(target, member)
+                })
+            {
+                return None;
+            }
             let arguments = implementation
                 .trait_arguments
                 .iter()

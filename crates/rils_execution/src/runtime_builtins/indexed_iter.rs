@@ -26,27 +26,8 @@ pub(super) fn borrow(
     let object = native
         .as_ref()
         .ok_or("iter receiver is not a native indexed sequence")?;
-    let source_type = object.descriptor().layout().rils_type();
-    let (owner_type, type_arguments) = match source_type {
-        Type::Array { element, .. } if schema.parameters == 1 => {
-            if !schema.parameter_path(0)?.is_empty() {
-                return Err("array iterator requires a single element storage schema".into());
-            }
-            let arguments = vec![*element.clone()];
-            (
-                Type::Named {
-                    name: schema.owner.into(),
-                    arguments: arguments.clone(),
-                },
-                arguments,
-            )
-        }
-        Type::Named { arguments, .. } => {
-            schema.validate(object.descriptor().layout())?;
-            (source_type.clone(), arguments.clone())
-        }
-        _ => return Err("iterator receiver does not match its storage schema".into()),
-    };
+    let layout = object.descriptor().layout();
+    let (owner_type, type_arguments) = schema.receiver(layout)?;
     let declaration =
         rils_builtins::builtin(schema.owner).ok_or("iterator owner has no shared declaration")?;
     let projection = projection(item_pattern, declaration, &type_arguments, schema)?;

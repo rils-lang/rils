@@ -449,7 +449,7 @@ impl Analyzer {
             }
         }
         for builtin in rils_builtins::BUILTINS {
-            if builtin.path.contains("::") {
+            if builtin.path.contains("::") || builtin.structural_sequence.is_some() {
                 continue;
             }
             let kind = match builtin.kind {

@@ -8,7 +8,6 @@ fn sequence_search_constraints_are_visible_to_shared_analysis() {
         .unwrap();
     assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Shared));
     assert!(member.native_symbol.is_some());
-    assert!(rils_builtins::sequence_view_member(member, false));
 
     let valid = parse(lex(include_str!("fixtures/sequence_search/valid.rils")).unwrap()).unwrap();
     let analysis = analyze_program(&valid);

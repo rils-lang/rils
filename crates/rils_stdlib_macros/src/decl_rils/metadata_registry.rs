@@ -122,8 +122,18 @@ fn collect(input: Input) -> syn::Result<Tokens> {
     let mut fixed_callbacks = Vec::new();
     let mut source_impls = Vec::new();
     let mut source_ids = std::collections::BTreeSet::new();
+    let mut structural_targets = std::collections::BTreeSet::new();
     for (path, module) in input.0 {
         for item in &module.content.as_ref().expect("inline module").1 {
+            if let Item::Struct(item) = item
+                && let Some(target) = super::structure::structural_sequence_identity(item)?
+                && !structural_targets.insert(target)
+            {
+                return Err(syn::Error::new_spanned(
+                    item,
+                    "overlapping structural sequence mappings",
+                ));
+            }
             if let Item::Impl(item) = item
                 && super::source_impl::is_source(item)?
             {

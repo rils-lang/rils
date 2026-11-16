@@ -17,8 +17,8 @@ pub(crate) fn builtin_declares_trait(
 }
 
 /// Checks an exact native type's declared trait and resolves its conditional
-/// requirements to actual type arguments. Structural language types are handled
-/// by the caller, so arrays and references never inherit Vec's capabilities.
+/// requirements to actual type arguments. Structural receiver mappings use
+/// their own declarations; references never inherit an owned receiver's traits.
 pub fn builtin_implements_with(
     object: &Type,
     trait_name: &str,

@@ -11,7 +11,7 @@ pub(crate) fn builtin_runtime_member(
     {
         return None;
     }
-    let ty = receiver_type(value)?;
+    let ty = Type::of_value(value)?;
     if value.host_type_definition().ok()?.is_some() {
         return None;
     }
@@ -30,8 +30,7 @@ pub(crate) fn builtin_runtime_member(
             }
         });
     let member = member?;
-    let array = matches!(ty, Type::Array { .. });
-    if array && !rils_builtins::sequence_view_member(member, value.as_reference().is_none()) {
+    if !rils_frontend::standard_library::builtin_member_receiver_available(&ty, member) {
         return None;
     }
     let method = BuiltinMethod::Native(member.native_symbol?);

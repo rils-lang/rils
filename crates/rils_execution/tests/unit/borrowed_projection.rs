@@ -11,6 +11,7 @@ use std::cell::RefCell;
 #[test]
 fn reordered_equal_typed_parameters_keep_declared_identity_and_reference_leases() {
     let schema = EntrySchema {
+        target: None,
         owner: "HashMap",
         parameters: 2,
         entry: EntryShape::Tuple(&[EntryShape::Parameter(1), EntryShape::Parameter(0)]),

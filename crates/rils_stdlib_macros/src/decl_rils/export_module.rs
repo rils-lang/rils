@@ -601,6 +601,7 @@ fn expand_with_layouts(
                         && !attr.path().is_ident("rils_syntax")
                         && !attr.path().is_ident("rils_format")
                         && !attr.path().is_ident("rils_primitive")
+                        && !attr.path().is_ident("rils_target")
                 });
             }
             Item::Enum(value) => value.attrs.retain(|attr| {

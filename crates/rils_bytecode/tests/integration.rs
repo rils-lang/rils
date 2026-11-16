@@ -68,6 +68,7 @@ mod sequence_search_contracts;
 mod shared_clone_permissions;
 mod slot_projection;
 mod string_default;
+mod structural_sequences;
 mod sum_shadowing;
 mod sum_symbol_identity;
 mod trait_contract_identity;
