@@ -109,7 +109,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "scenario",
-        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "vm-native-number-returns", "vm-native-string-returns", "vm-native-iterator-returns", "vm-iterator-next", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers", "storage-projection-read", "storage-projection-write"],
+        choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "vm-native-number-returns", "vm-native-string-returns", "vm-native-iterator-returns", "vm-iterator-next", "ast-iterator-next", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers", "storage-projection-read", "storage-projection-write"],
     )
     parser.add_argument("--warmups", type=int, default=3)
     parser.add_argument("--iterations", type=int, default=20)
@@ -178,7 +178,7 @@ def main() -> int:
     case_suffix = ""
     if arguments.scenario.startswith("storage-projection-"):
         case_suffix = f"-{arguments.projection_storage}-depth-{arguments.projection_depth}"
-    elif arguments.scenario == "vm-iterator-next":
+    elif arguments.scenario in ("vm-iterator-next", "ast-iterator-next"):
         case_suffix = f"-{arguments.iterator_source}-{arguments.iterator_call}"
     output = RESULTS / f"{arguments.scenario}-{integer_type}{case_suffix}-{timestamp}.json"
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

@@ -1,4 +1,5 @@
 mod headers;
+mod interpreter;
 mod iterator;
 mod native_returns;
 mod projection;
@@ -45,6 +46,9 @@ pub(crate) fn build(
             native_returns::benchmark(work, native_returns::Case::Iterator)
         }
         Scenario::IteratorNext => iterator::benchmark(work, iterator_source, iterator_call),
+        Scenario::InterpreterIteratorNext => {
+            iterator::interpreter_benchmark(work, iterator_source, iterator_call)
+        }
         Scenario::SequenceBuild => sequence::benchmark(work, sequence::Operation::Build),
         Scenario::SequenceIndex => sequence::benchmark(work, sequence::Operation::Index),
         Scenario::SequenceMutate => sequence::benchmark(work, sequence::Operation::Mutate),

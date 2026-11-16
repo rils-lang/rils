@@ -8,6 +8,23 @@ pub(super) fn benchmark(
     source: IteratorSource,
     call: IteratorCall,
 ) -> Result<Benchmark, String> {
+    build(work, source, call, false)
+}
+
+pub(super) fn interpreter_benchmark(
+    work: usize,
+    source: IteratorSource,
+    call: IteratorCall,
+) -> Result<Benchmark, String> {
+    build(work, source, call, true)
+}
+
+fn build(
+    work: usize,
+    source: IteratorSource,
+    call: IteratorCall,
+    interpreter: bool,
+) -> Result<Benchmark, String> {
     use IteratorCall::{For, Next};
     use IteratorSource::{
         BorrowedArray, BorrowedMap, BorrowedVec, Generator, OwnedVec, Range, Script,
@@ -32,6 +49,9 @@ pub(super) fn benchmark(
     let expected = count
         .checked_mul(36)
         .ok_or("iterator checksum exceeds i32")?;
+    if interpreter {
+        return super::interpreter::benchmark(case, count, expected);
+    }
     // The existing VM budget is per work item; each round advances eight items.
     benchmark_case(
         case,

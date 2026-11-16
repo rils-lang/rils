@@ -75,6 +75,7 @@ The complete iterator path also has an explicit source/call matrix:
 ```console
 python tools/benchmark.py vm-iterator-next --iterator-source borrowed-vec --iterator-call next --work 1000
 python tools/benchmark.py vm-iterator-next --iterator-source borrowed-map --iterator-call for --work 1000
+python tools/benchmark.py ast-iterator-next --iterator-source borrowed-vec --iterator-call for --work 100
 ```
 
 `--iterator-source` accepts `owned-vec`, `borrowed-vec`, `borrowed-map`,
@@ -90,6 +91,10 @@ the eight Map inserts occur outside the repeated work loop. Owned Vec necessaril
 constructs a fresh eight-element source each round. Generator splits eight pieces
 whose lengths are 1 through 8; Range and a script Iterator yield 1 through 8.
 These are end-to-end paths, not isolated `next()` or allocation-free storage timings.
+`ast-iterator-next` reuses the same source/call matrix and checksum with a persistent
+Engine. Source declarations are installed outside measurement; each sample evaluates
+`run(work)` through the public API, so parsing and analysis of that short invocation
+remain included. Do not compare its absolute timings with VM as pure dispatch costs.
 Use `--work 1000` or more to amortize the one-time borrowed-source setup, compare
 identical source/call settings across revisions, and normalize by `8 * work` yielded
 items. Each round additionally polls once for exhaustion. Range and script provide
@@ -160,6 +165,35 @@ or evidence of strictly constant conversion cost. Generic call and reference
 metadata optimizations remain follow-up work; the declared method body must still
 execute. Raw results and executable hashes remain in local
 `target/benchmarks/blanket-*` files and are not committed.
+
+The qualified `for` dispatch fix was compared against `0cf76fb1` on 2026-11-16
+on Windows x86-64. Both snapshots used the same benchmark harness, shared target
+and release configuration; local dependency roots and executable hashes were
+checked. No builds or tests overlapped measurement. All seven sources were tested
+with `next` and `for` in both AST and VM modes (28 cases), work=100, warmups=2 and
+iterations=9. The AST `for` changes were:
+
+| Source | Median time | Allocations | Allocated bytes |
+| --- | ---: | ---: | ---: |
+| Owned Vec | -9.6% | -11.9% | -16.4% |
+| Borrowed Vec | -9.1% to +2.5% | -16.1% | -21.1% |
+| Borrowed Map | -10.0% | -15.5% | -19.7% |
+| Borrowed array | -10.0% to +12.1% | -16.1% | -21.1% |
+| Generator | -6.4% | -7.8% | -9.3% |
+| Range | -15.1% | -16.7% | -23.4% |
+| Script | -41.2% | -42.9% | -32.6% |
+
+Borrowed Vec/array `for` and array/script `next` were repeated with reversed
+executable order. Their allocation metrics repeated exactly, but the borrowed
+`for` timing gains are inconclusive; array `next` also moved from +11.3% to -0.2%.
+AST native explicit `next` allocations increased by less than 0.02%, and script
+explicit `next` by 0.37%. AST `for` peak live bytes increased from 154,961 to 159,665
+for native sources and from 158,310 to 159,814 for script; public invocation
+analysis remains included, so these peaks cannot be attributed solely to cursor
+binding. VM allocation counts, bytes and peaks were identical in all 14 cases;
+median time changes ranged from -4.1% to +3.6%. These local observations are not
+performance thresholds. Raw JSON and hashes are in ignored
+`target/benchmarks/iterator-next-*` files.
 
 Native continuous storage can be measured independently of script dispatch:
 
