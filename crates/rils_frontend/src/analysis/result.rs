@@ -92,6 +92,8 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    /// Source access restrictions required before evaluating any statements.
+    pub visibility_diagnostics: Vec<AnalysisDiagnostic>,
     /// Implementation uniqueness and orphan rules required before dispatch.
     pub impl_coherence_diagnostics: Vec<AnalysisDiagnostic>,
     /// Invalid storage declarations must be rejected even when never constructed.
@@ -112,6 +114,7 @@ impl DocumentAnalysis {
         for diagnostics in [
             &mut self.diagnostics,
             &mut self.ownership_diagnostics,
+            &mut self.visibility_diagnostics,
             &mut self.impl_coherence_diagnostics,
         ] {
             diagnostics.sort_by_key(|diagnostic| {
@@ -157,6 +160,8 @@ impl DocumentAnalysis {
             .extend(other.generic_ownership_diagnostics);
         self.generic_type_diagnostics
             .extend(other.generic_type_diagnostics);
+        self.visibility_diagnostics
+            .extend(other.visibility_diagnostics);
         self.layout_diagnostics.extend(other.layout_diagnostics);
         self.impl_coherence_diagnostics
             .extend(other.impl_coherence_diagnostics);

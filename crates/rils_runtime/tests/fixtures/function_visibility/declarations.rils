@@ -1,0 +1,4 @@
+mod api {
+    fn hidden() -> i32 { 42 }
+    pub fn read() -> i32 { hidden() }
+}

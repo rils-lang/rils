@@ -1,0 +1,2 @@
+mod api { fn hidden<T>(value: T) -> T { value } }
+api::hidden::<i32>(42)

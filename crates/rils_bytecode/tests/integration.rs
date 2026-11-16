@@ -34,6 +34,7 @@ mod inherited_members;
 mod iterator_dispatch;
 mod map_clone_iterators;
 mod method_requirements;
+mod module_visibility;
 mod native_borrow_context;
 mod native_borrowed_members;
 mod native_callbacks;

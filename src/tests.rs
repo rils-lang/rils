@@ -3141,7 +3141,11 @@ fn inline_modules_enforce_visibility_and_support_use_aliases() {
         "#,
     )
     .unwrap_err();
-    assert!(private.to_string().contains("no public member `hidden`"));
+    assert!(
+        private
+            .to_string()
+            .contains("function path `math::hidden` is private")
+    );
 }
 
 #[test]

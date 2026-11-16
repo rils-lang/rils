@@ -3,12 +3,31 @@
 use super::*;
 
 impl Checker<'_> {
+    pub(super) fn visibility_error(&mut self, message: String, span: Span) {
+        self.visibility_diagnostics
+            .push(AnalysisDiagnostic::error(message.clone(), span));
+        self.diagnostic(message, span);
+    }
+
+    pub(super) fn check_function_path_visibility(&mut self, name: &str, span: Span) {
+        // Generic paths include their type arguments in the expression span,
+        // whereas symbol references retain just the source identifier.
+        let name_span = Span::in_source(span.source, span.start, span.start + name.len());
+        if let Some(path) = self.declaration_types.inaccessible_function_path(
+            name,
+            &self.module_path,
+            self.function_bindings.get(&name_span).copied(),
+        ) {
+            self.visibility_error(format!("function path `{path}` is private"), span);
+        }
+    }
+
     pub(super) fn check_type_path_visibility(&mut self, name: &str, span: Span) {
         if let Some(path) = self
             .declaration_types
             .inaccessible_type_path(name, &self.module_path)
         {
-            self.diagnostic(format!("type path `{path}` is private"), span);
+            self.visibility_error(format!("type path `{path}` is private"), span);
         }
     }
 
@@ -25,7 +44,7 @@ impl Checker<'_> {
             .declaration_types
             .inaccessible_type(ty, &self.module_path)
         {
-            self.diagnostic(format!("type path `{path}` is private"), span);
+            self.visibility_error(format!("type path `{path}` is private"), span);
         }
     }
 

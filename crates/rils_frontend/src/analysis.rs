@@ -703,6 +703,9 @@ impl Analyzer {
         );
         self.result.diagnostics.extend(static_types.diagnostics);
         self.result
+            .visibility_diagnostics
+            .extend(static_types.visibility_diagnostics);
+        self.result
             .generic_type_diagnostics
             .extend(static_types.generic_type_diagnostics);
         let trait_check = crate::trait_check::analyze_with_declarations(

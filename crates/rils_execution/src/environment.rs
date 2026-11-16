@@ -357,6 +357,18 @@ impl Environment {
         None
     }
 
+    /// Whether a lexical scope belongs to a module or one of its descendants.
+    pub fn is_within(environment: &EnvironmentRef, owner: &EnvironmentRef) -> bool {
+        let mut current = Some(environment.clone());
+        while let Some(scope) = current {
+            if Rc::ptr_eq(&scope, owner) {
+                return true;
+            }
+            current = scope.borrow().parent.clone();
+        }
+        false
+    }
+
     pub fn parent_module(environment: &EnvironmentRef) -> Option<EnvironmentRef> {
         let current = Self::current_module(environment)?;
         let mut candidate = current.borrow().parent.clone();

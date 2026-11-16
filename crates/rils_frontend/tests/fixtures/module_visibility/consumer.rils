@@ -1,0 +1,2 @@
+pub fn direct() -> i32 { crate::api::hidden() }
+pub fn generic() -> i32 { crate::api::generic::<i32>(42) }
