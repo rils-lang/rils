@@ -1,4 +1,4 @@
-use super::{IteratorCall, IteratorSource, benchmark};
+use super::{IteratorCall, IteratorSource, benchmark, interpreter_benchmark};
 
 #[test]
 fn iterator_sources_and_calls_agree_on_empty_and_repeated_checksums() {
@@ -13,10 +13,12 @@ fn iterator_sources_and_calls_agree_on_empty_and_repeated_checksums() {
     ] {
         for call in [IteratorCall::Next, IteratorCall::For] {
             for work in [0, 1, 3] {
-                benchmark(work, source, call)
-                    .unwrap_or_else(|error| panic!("{source:?}/{call:?}/{work}: {error}"))
-                    .run()
-                    .unwrap();
+                for run in [benchmark, interpreter_benchmark] {
+                    run(work, source, call)
+                        .unwrap_or_else(|error| panic!("{source:?}/{call:?}/{work}: {error}"))
+                        .run()
+                        .unwrap();
+                }
             }
         }
     }

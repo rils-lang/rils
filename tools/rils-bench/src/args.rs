@@ -16,6 +16,8 @@ pub(crate) enum Scenario {
     NativeIteratorReturns,
     #[value(name = "vm-iterator-next")]
     IteratorNext,
+    #[value(name = "ast-iterator-next")]
+    InterpreterIteratorNext,
     #[value(name = "sequence-build")]
     SequenceBuild,
     #[value(name = "sequence-index")]

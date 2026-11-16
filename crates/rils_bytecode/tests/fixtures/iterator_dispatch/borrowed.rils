@@ -1,0 +1,30 @@
+let mut values = Vec::from([1, 2, 3]);
+{
+    let first = &mut values[0];
+    let second = &mut values[1];
+    for value in Vec::from([first, second]).into_iter() {
+        *value = *value + 10;
+    }
+}
+let mut total = 0;
+{
+    for value in values.iter() {
+        if *value == 12 { continue; }
+        total = total + *value;
+    }
+}
+{
+    for value in values.iter() {
+        total = total + *value;
+        break;
+    }
+}
+values[0] = 20;
+let array = [1, 2];
+for outer in array.iter() {
+    for inner in values.iter() {
+        total = total + *outer + *inner;
+        break;
+    }
+}
+total == 68 && values[0] == 20 && values[1] == 12

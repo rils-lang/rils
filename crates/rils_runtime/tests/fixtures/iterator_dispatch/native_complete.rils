@@ -1,0 +1,3 @@
+let mut count = 0;
+for value in host::cursor() { count = count + value; }
+count == 3

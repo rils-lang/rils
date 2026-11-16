@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 修复解释器 `for` 循环误选同名固有方法或其他 trait 的 `next`：循环按标准 `Iterator` 身份绑定推进方法并复用该绑定；标准库默认迭代方法同步使用限定调用，跨模块关联类型保留声明身份。显式 `.next()` 仍遵循固有方法优先与 trait 歧义规则，借用来源和推进错误继续保留。
+
 - 标准库 `#[rils_impl]` 支持导出有约束类型参数目标的通用实现，`Iterator -> IntoIterator` 的约束、关联类型和方法体由同一声明提供；泛型调用、解释器与 VM 共用该实现，用户 blanket impl 仍未开放。**Rust API 迁移：** `BLANKET_TRAIT_IMPLS` 名称关系表改为完整 `BUILTIN_IMPLS` 声明；删除 `BuiltinMethod::IteratorIdentity`，消费端通过共享声明查询选择并执行方法体。字节码 v8 编码与 C ABI 不变。
 - 解释器在执行前拒绝共享前端报告的 impl 冲突、孤儿规则和封闭 trait 违规，与编译入口一致；同时实现 Iterator 与显式 IntoIterator 的类型须删除冲突的后者实现。
 

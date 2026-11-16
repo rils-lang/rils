@@ -1,0 +1,22 @@
+mod custom {
+    pub trait Iterator { fn next(&mut self) -> i32; }
+}
+use custom::Iterator as OtherIterator;
+struct Counter { current: i32 }
+impl OtherIterator for Counter {
+    fn next(&mut self) -> i32 { 99 }
+}
+impl core::iter::Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= 2 { return None; }
+        self.current = self.current + 1;
+        Some(self.current)
+    }
+}
+let mut explicit = Counter { current: 0 };
+let other = <Counter as custom::Iterator>::next(&mut explicit);
+let standard = <Counter as core::iter::Iterator>::next(&mut explicit).unwrap();
+let mut total = 0;
+for value in Counter { current: 0 } { total = total + value; }
+other == 99 && standard == 1 && total == 3

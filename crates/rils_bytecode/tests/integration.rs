@@ -31,6 +31,7 @@ mod hash_contracts;
 mod hasher_trait;
 mod host_native_storage;
 mod inherited_members;
+mod iterator_dispatch;
 mod map_clone_iterators;
 mod method_requirements;
 mod native_borrow_context;

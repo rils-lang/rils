@@ -3,6 +3,7 @@
 mod builtin_impl_dispatch;
 mod execution;
 mod formatter_identity;
+mod iterator_dispatch;
 mod native_constructor_context;
 mod ordered_atomicity;
 mod ownership_precheck;

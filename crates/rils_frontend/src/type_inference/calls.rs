@@ -148,7 +148,11 @@ impl Inferencer<'_> {
             },
         );
         let function = map_type(&Type::function(parameters, *return_type), &mut |ty| {
-            let resolved = self.syntax_type(ty);
+            // These types come from the selected standard declaration and an
+            // already resolved receiver, not syntax in the caller's module.
+            // Resolving them there again could rebind Iterator::Item to a local
+            // same-name trait even for a fully qualified standard trait call.
+            let resolved = self.declaration_types.resolve_canonical(ty);
             (resolved != *ty).then_some(resolved)
         });
         let Type::Named { name, arguments } = target else {

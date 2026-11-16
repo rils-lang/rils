@@ -89,7 +89,7 @@ mod native {
         fn count(self) -> usize {
             let mut iterator = self;
             let mut count = 0usize;
-            while iterator.next().is_some() {
+            while core::iter::Iterator::next(&mut iterator).is_some() {
                 count = count + 1usize;
             }
             count
@@ -103,19 +103,19 @@ mod native {
         fn nth(&mut self, index: usize) -> Option<<Self as Iterator>::Item> {
             let mut remaining = index;
             while remaining > 0usize {
-                if self.next().is_none() {
+                if core::iter::Iterator::next(self).is_none() {
                     return None;
                 }
                 remaining = remaining - 1usize;
             }
-            self.next()
+            core::iter::Iterator::next(self)
         }
         /// Consumes the iterator and collects its items into a Vec.
         fn collect_vec(self) -> Vec<<Self as Iterator>::Item> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -129,7 +129,7 @@ mod native {
             let mut values = Vec::new();
             let mut remaining = count;
             while remaining > 0usize {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -144,7 +144,7 @@ mod native {
             let mut skipped = 0usize;
             let mut values = Vec::new();
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -173,7 +173,7 @@ mod native {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -189,7 +189,7 @@ mod native {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -205,7 +205,7 @@ mod native {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -221,7 +221,7 @@ mod native {
             let mut iterator = self;
             let mut result = initial;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -233,7 +233,7 @@ mod native {
         fn for_each(self, operation: fn(<Self as Iterator>::Item) -> ()) {
             let mut iterator = self;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
@@ -244,7 +244,7 @@ mod native {
         fn any(self, predicate: fn(<Self as Iterator>::Item) -> bool) -> bool {
             let mut iterator = self;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     return false;
                 }
@@ -257,7 +257,7 @@ mod native {
         fn all(self, predicate: fn(<Self as Iterator>::Item) -> bool) -> bool {
             let mut iterator = self;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     return true;
                 }
@@ -273,7 +273,7 @@ mod native {
         ) -> Option<<Self as Iterator>::Item> {
             let mut iterator = self;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     return None;
                 }
@@ -288,7 +288,7 @@ mod native {
             let mut iterator = self;
             let mut index = 0usize;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     return None;
                 }
@@ -304,7 +304,7 @@ mod native {
             let mut values = Vec::new();
             let mut index = 0usize;
             loop {
-                let item = iterator.next();
+                let item = core::iter::Iterator::next(&mut iterator);
                 if item.is_none() {
                     break;
                 }
