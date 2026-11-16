@@ -7,6 +7,7 @@ use crate::{
     ast::{Program, Stmt, UseImportKind},
 };
 
+mod access;
 mod associated_owner;
 mod bound_identity;
 mod bound_projections;
@@ -221,6 +222,7 @@ impl DeclarationTypeResolver {
                     | Stmt::Enum { name, .. }
                     | Stmt::Trait { name, .. }
                     | Stmt::TypeAlias { name, .. }
+                    | Stmt::Function { name, .. }
                     | Stmt::Module { name, .. } => Some(name),
                     _ => None,
                 };
@@ -352,8 +354,20 @@ impl DeclarationTypeResolver {
                         },
                     );
                 }
-                Stmt::Use { imports, .. } => {
+                Stmt::Use {
+                    imports,
+                    visibility,
+                    ..
+                } => {
                     for import in imports {
+                        if !visibility.is_public()
+                            && let Some(binding) = import.binding_name()
+                        {
+                            self.private_paths.insert(
+                                crate::exports::join_path(&namespace, binding),
+                                module.to_vec(),
+                            );
+                        }
                         let path = import.path.join("::");
                         match import.kind {
                             UseImportKind::Single => {

@@ -1,0 +1,3 @@
+mod api { pub fn visible() -> i32 { 42 } }
+mod bridge { use crate::api::visible as hidden; }
+bridge::hidden()

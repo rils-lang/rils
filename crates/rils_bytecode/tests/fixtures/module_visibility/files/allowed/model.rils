@@ -1,0 +1,3 @@
+fn seed() -> bool { false }
+pub struct Item { value: i32 }
+impl crate::api::Read for Item {}

@@ -1,0 +1,3 @@
+fn hidden() -> i32 { 42 }
+fn generic<T>(value: T) -> T { value }
+pub fn read() -> i32 { hidden() }

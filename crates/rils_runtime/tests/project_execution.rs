@@ -17,5 +17,26 @@ fn eval_file_loads_external_modules() {
 fn default_method_binding_does_not_export_private_helpers() {
     let source = include_str!("fixtures/trait_default_private.rils");
     let error = Engine::new().eval_value(source).unwrap_err().to_string();
-    assert!(error.contains("no public member `seed`"), "{error}");
+    assert!(
+        error.contains("function path `api::seed` is private"),
+        "{error}"
+    );
+}
+
+#[test]
+fn function_privacy_survives_incremental_engine_evaluation() {
+    let mut engine = Engine::new();
+    engine
+        .eval_value(include_str!(
+            "fixtures/function_visibility/declarations.rils"
+        ))
+        .unwrap();
+    let error = engine
+        .eval_value(include_str!("fixtures/function_visibility/private.rils"))
+        .unwrap_err();
+    assert!(error.to_string().contains("private"), "{error}");
+    let result = engine
+        .eval_value(include_str!("fixtures/function_visibility/public.rils"))
+        .unwrap();
+    assert_eq!(result.get_cloned::<i32>(), Ok(42));
 }

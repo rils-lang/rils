@@ -1,0 +1,6 @@
+mod api;
+mod model;
+mod relay { pub use crate::api::*; }
+let callback = relay::read;
+let item = model::Item { value: 0 };
+callback() == 42 && item.read() == 42

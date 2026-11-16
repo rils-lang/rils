@@ -384,6 +384,7 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        let caller = environment.clone();
         let (environment, segments) = anchored_environment(segments, environment, span)?;
         if let [owner, member] = segments
             && let Some(target) = environment.borrow().type_bindings().get(owner).cloned()
@@ -424,7 +425,9 @@ impl Interpreter {
                     .map_err(|message| RuntimeError::new(message, span));
             }
             let segment = &segments[index];
-            if !module.public.borrow().contains(segment) {
+            if !module.public.borrow().contains(segment)
+                && !Environment::is_within(&caller, &module.members)
+            {
                 return Err(RuntimeError::new(
                     format!("module `{}` has no public member `{segment}`", module.name),
                     span,

@@ -669,6 +669,7 @@ pub(super) fn resolve_visible_path(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<crate::value::Binding, RuntimeError> {
+    let caller = environment.clone();
     let (environment, path) = anchored_environment(path, environment, span)?;
     let Some((first, rest)) = path.split_first() else {
         return Err(RuntimeError::new("empty path", span));
@@ -701,7 +702,9 @@ pub(super) fn resolve_visible_path(
                 span,
             ));
         };
-        if !module.public.borrow().contains(segment) {
+        if !module.public.borrow().contains(segment)
+            && !Environment::is_within(&caller, &module.members)
+        {
             return Err(RuntimeError::new(
                 format!("module `{}` has no public member `{segment}`", module.name),
                 span,

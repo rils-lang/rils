@@ -1,0 +1,198 @@
+//! Source access follows import bindings before their canonical targets.
+//! A public re-export may expose a public item from a private module, while a
+//! private import must not expose even an otherwise public function.
+use super::*;
+use crate::{Span, analysis::SymbolKind};
+
+struct AccessPath {
+    canonical: String,
+    inaccessible: Option<String>,
+}
+
+impl DeclarationTypeResolver {
+    pub fn inaccessible_function_path(
+        &self,
+        name: &str,
+        module: &[String],
+        definition: Option<Span>,
+    ) -> Option<String> {
+        let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        let (span, kind) = self.symbols.get(&resolved.canonical)?;
+        if *kind != SymbolKind::Function || definition.is_some_and(|definition| definition != *span)
+        {
+            return None;
+        }
+        resolved.inaccessible
+    }
+
+    pub fn inaccessible_import_path(
+        &self,
+        name: &str,
+        module: &[String],
+        reexport: bool,
+    ) -> Option<String> {
+        let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        resolved.inaccessible.or_else(|| {
+            // Access inside the declaring module does not grant permission to
+            // publish a private function, including through an imported alias.
+            (reexport
+                && self.functions.contains_key(&resolved.canonical)
+                && self.private_paths.contains_key(&resolved.canonical))
+            .then_some(resolved.canonical)
+        })
+    }
+
+    fn private_binding(&self, path: &str, caller: &[String]) -> Option<String> {
+        self.private_paths
+            .get(path)
+            .filter(|owner| !caller.starts_with(owner))
+            .map(|_| path.to_owned())
+    }
+
+    fn access_path(
+        &self,
+        name: &str,
+        module: &[String],
+        caller: &[String],
+        visiting: &mut HashSet<String>,
+    ) -> Option<AccessPath> {
+        let segments = name.split("::").collect::<Vec<_>>();
+        let mut scope = module.to_vec();
+        let mut index = 0;
+        while let Some(segment) = segments.get(index) {
+            match *segment {
+                "crate" => scope.clear(),
+                "self" => {}
+                "super" => {
+                    scope.pop()?;
+                }
+                _ => break,
+            }
+            index += 1;
+        }
+        let first = *segments.get(index)?;
+        let anchored = index > 0;
+        let mut resolved = loop {
+            if let Some(resolved) = self.access_member(&scope, first, caller, visiting) {
+                break resolved;
+            }
+            if anchored || scope.pop().is_none() {
+                return None;
+            }
+        };
+        for segment in &segments[index + 1..] {
+            if !self
+                .symbols
+                .get(&resolved.canonical)
+                .is_some_and(|(_, kind)| *kind == SymbolKind::Module)
+            {
+                return None;
+            }
+            let owner = resolved
+                .canonical
+                .split("::")
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let next = self.access_member(&owner, segment, caller, visiting)?;
+            resolved = AccessPath {
+                canonical: next.canonical,
+                inaccessible: resolved.inaccessible.or(next.inaccessible),
+            };
+        }
+        Some(resolved)
+    }
+
+    fn access_member(
+        &self,
+        module: &[String],
+        name: &str,
+        caller: &[String],
+        visiting: &mut HashSet<String>,
+    ) -> Option<AccessPath> {
+        let owner = module.join("::");
+        let path = crate::exports::join_path(&owner, name);
+        if self.symbols.contains_key(&path) {
+            return Some(AccessPath {
+                inaccessible: self.private_binding(&path, caller),
+                canonical: path,
+            });
+        }
+        if !visiting.insert(path.clone()) {
+            return None;
+        }
+        let result = self.access_import(module, name, caller, visiting);
+        visiting.remove(&path);
+        result.map(|mut result| {
+            result.inaccessible = self.private_binding(&path, caller).or(result.inaccessible);
+            result
+        })
+    }
+
+    fn access_import(
+        &self,
+        module: &[String],
+        name: &str,
+        caller: &[String],
+        visiting: &mut HashSet<String>,
+    ) -> Option<AccessPath> {
+        let owner = module.join("::");
+        let mut selected: Option<AccessPath> = None;
+        for (_, target) in self
+            .imports
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .filter(|(binding, _)| binding == name)
+        {
+            // The import's target is accessed at its declaration, not at every
+            // consumer of a public re-export. The binding itself is checked above.
+            if let Some(candidate) = self.access_path(target, module, module, visiting) {
+                if selected
+                    .as_ref()
+                    .is_some_and(|value| value.canonical != candidate.canonical)
+                {
+                    return None;
+                }
+                selected = Some(candidate);
+            }
+        }
+        if selected.is_some() {
+            return selected;
+        }
+        for target in self.globs.get(&owner).into_iter().flatten() {
+            let Some(target) = self.access_path(target, module, module, visiting) else {
+                continue;
+            };
+            if !self
+                .symbols
+                .get(&target.canonical)
+                .is_some_and(|(_, kind)| *kind == SymbolKind::Module)
+            {
+                continue;
+            }
+            let target_module = target
+                .canonical
+                .split("::")
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let Some(mut candidate) = self.access_member(&target_module, name, caller, visiting)
+            else {
+                continue;
+            };
+            // A glob imports exports, even when used inside the target's tree.
+            let binding = crate::exports::join_path(&target.canonical, name);
+            candidate.inaccessible = target
+                .inaccessible
+                .or_else(|| self.private_paths.contains_key(&binding).then_some(binding))
+                .or(candidate.inaccessible);
+            if selected
+                .as_ref()
+                .is_some_and(|value| value.canonical != candidate.canonical)
+            {
+                return None;
+            }
+            selected = Some(candidate);
+        }
+        selected
+    }
+}

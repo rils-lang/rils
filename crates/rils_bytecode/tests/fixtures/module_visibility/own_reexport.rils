@@ -1,0 +1,5 @@
+mod api {
+    fn hidden() -> i32 { 42 }
+    pub use self::hidden as exported;
+}
+api::exported()

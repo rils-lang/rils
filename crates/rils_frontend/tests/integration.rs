@@ -25,6 +25,7 @@ mod hash_contracts;
 mod inherited_members;
 mod layout_contracts;
 mod method_requirements;
+mod module_visibility;
 mod native_map_iterator;
 mod native_self_factories;
 mod ownership_diagnostics;

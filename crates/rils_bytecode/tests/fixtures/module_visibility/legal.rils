@@ -1,0 +1,26 @@
+mod api {
+    fn seed() -> i32 { 42 }
+    fn generic<T>(value: T) -> T { value }
+    pub fn read() -> i32 { self::seed() }
+    pub fn callback() -> fn() -> i32 { seed }
+    pub fn copied() -> i32 { self::generic::<i32>(seed()) }
+    pub fn qualified() -> i32 { crate::api::seed() }
+    mod inner { pub fn exported() -> i32 { super::seed() } }
+    pub use self::inner::exported as exposed;
+    pub trait Read { fn read(&self) -> i32 { seed() } }
+}
+mod bridge { pub use crate::api::exposed as selected; }
+mod model {
+    fn seed() -> bool { false }
+    pub struct Item { value: i32 }
+    impl crate::api::Read for Item {}
+}
+use bridge::selected as alias;
+use api as module_alias;
+let item = model::Item { value: 0 };
+let callback = api::callback();
+fn seven() -> i32 { 7 }
+let seed = seven;
+item.read() == 42 && api::read() == 42 && api::copied() == 42
+    && api::exposed() == 42 && alias() == 42 && callback() == 42
+    && module_alias::read() == 42 && seed() == 7 && api::qualified() == 42

@@ -34,6 +34,7 @@ pub(crate) fn analyze(
 
 pub(crate) struct StaticTypeAnalysis {
     pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub visibility_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
 }
 
@@ -45,10 +46,12 @@ struct Checker<'a> {
     return_types: Vec<Option<Type>>,
     self_types: Vec<Option<Type>>,
     diagnostics: Vec<AnalysisDiagnostic>,
+    visibility_diagnostics: Vec<AnalysisDiagnostic>,
     host_types: crate::HostTypeResolutionView<'a>,
     declaration_types: crate::semantic::DeclarationTypeResolver,
     module_path: Vec<String>,
     value_bindings: HashSet<Span>,
+    function_bindings: HashMap<Span, Span>,
 }
 
 impl<'a> Checker<'a> {
@@ -77,6 +80,7 @@ impl<'a> Checker<'a> {
             return_types: Vec::new(),
             self_types: Vec::new(),
             diagnostics: Vec::new(),
+            visibility_diagnostics: Vec::new(),
             host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
             declaration_types: declarations.0.clone(),
             module_path: declarations.1.to_vec(),
@@ -84,6 +88,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .filter(|symbol| {
                     !symbol.is_definition
+                        && symbol.definition_span.is_some()
                         && matches!(
                             symbol.kind,
                             crate::analysis::SymbolKind::Variable
@@ -91,6 +96,13 @@ impl<'a> Checker<'a> {
                         )
                 })
                 .map(|symbol| symbol.span)
+                .collect(),
+            function_bindings: symbols
+                .iter()
+                .filter_map(|symbol| {
+                    (!symbol.is_definition && symbol.kind == crate::analysis::SymbolKind::Function)
+                        .then_some((symbol.span, symbol.definition_span?))
+                })
                 .collect(),
         };
         checker.collect_opaque_types(&program.statements, &mut Vec::new());
@@ -101,6 +113,7 @@ impl<'a> Checker<'a> {
         self.statements(&program.statements);
         StaticTypeAnalysis {
             diagnostics: self.diagnostics,
+            visibility_diagnostics: self.visibility_diagnostics,
             generic_type_diagnostics: self.generic_type_diagnostics,
         }
     }
@@ -175,6 +188,24 @@ impl<'a> Checker<'a> {
     fn statement_inner(&mut self, statement: &Stmt) {
         self.check_statement_type_visibility(statement);
         match statement {
+            Stmt::Use {
+                imports,
+                visibility,
+                ..
+            } => {
+                for import in imports {
+                    if let Some(path) = self.declaration_types.inaccessible_import_path(
+                        &import.path.join("::"),
+                        &self.module_path,
+                        visibility.is_public(),
+                    ) {
+                        self.visibility_error(
+                            format!("import path `{path}` is private"),
+                            import.span,
+                        );
+                    }
+                }
+            }
             Stmt::Module {
                 name,
                 statements: Some(statements),
@@ -271,7 +302,6 @@ impl<'a> Checker<'a> {
             Stmt::Module {
                 statements: None, ..
             }
-            | Stmt::Use { .. }
             | Stmt::Struct { .. }
             | Stmt::Enum { .. }
             | Stmt::TypeAlias { .. }
@@ -318,6 +348,12 @@ impl<'a> Checker<'a> {
         if let Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } = expression
         {
             self.check_type_path_visibility(&segments.join("::"), *span);
+            self.check_function_path_visibility(&segments.join("::"), *span);
+        }
+        if let Expr::Variable { name, span } = expression
+            && !self.value_bindings.contains(span)
+        {
+            self.check_function_path_visibility(name, *span);
         }
         match expression {
             Expr::Member { object, .. }
