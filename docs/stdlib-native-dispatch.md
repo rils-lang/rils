@@ -184,6 +184,11 @@ blanket impl。前端按完整目标类型和声明约束选择实现，并从�
 `self` / `mut self` 的非泛型方法及关联类型。方法体的非局部名称须使用显式完整路径，
 不依赖复制后的调用模块环境；暂不接受借用 receiver、用户 blanket impl、特化或 `where`。
 
+解释器 `for` 在取得迭代器后，复用限定 trait 调用的绑定入口选择标准 `Iterator::next`，
+在循环内复用方法与原 place 的引用，不按普通成员名反复查找。标准库默认迭代方法明确
+调用相同的 trait；其签名的关联类型按声明身份解析，不重新解释为调用模块中的同名 trait。
+原生推进仍执行声明注册的入口，保留游标缓存、引用来源和错误传播。
+
 Vec、VecDeque、BinaryHeap、HashMap、BTreeMap、HashSet 和 BTreeSet 的 Default 通过声明调用真实 Rust impl，由 `SequenceNew` 创建空存储。无参、返回 Self 的签名生成构造入口，预期类型提供完整泛型实参；类型别名的关联调用按原声明解析。tuple/数组递归调用元素类型的实际 Default，数组逐项构造，不隐式 Clone。用户同名集合必须具有自己的 Default 实现，缺少实现时不能转入标准库构造。
 
 字符串 Default 同样通过声明调用真实 Rust 方法体，删除了 `DefaultPlan::String` 和后端的空字符串构造分支。`string::default()`、UFCS、类型别名与 trait 导入别名返回规范的 `Type::String`；嵌套 tuple、数组和派生字段复用同一调用，每项独立构造，保留非 Copy 所有权。原生导入验证要求无参数及规范结果类型，拒绝 `Unknown`、错误泛型参数、伪造 `foreign::string` 和同名 `Type::Named`；源码别名在生成导入前展开。

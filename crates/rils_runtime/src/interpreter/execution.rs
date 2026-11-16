@@ -562,19 +562,27 @@ impl Interpreter {
                     iterator_name,
                     iterator,
                     true,
-                    Some(iterator_type),
+                    Some(iterator_type.clone()),
                 );
-
+                let slot = loop_environment
+                    .borrow()
+                    .slot(iterator_name)
+                    .expect("for-loop iterator slot exists");
+                let receiver =
+                    Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
+                let method = self.bind_qualified_trait_method(
+                    &TraitMethodSelector {
+                        target: Some(iterator_type),
+                        trait_name: Type::named("core::iter::Iterator"),
+                        method_name: "next".into(),
+                        environment: environment.clone(),
+                    },
+                    &receiver,
+                    *span,
+                )?;
                 loop {
                     self.tick(*span)?;
-                    let slot = loop_environment
-                        .borrow()
-                        .slot(iterator_name)
-                        .expect("for-loop iterator slot exists");
-                    let receiver =
-                        Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
-                    let method = self.resolve_member(receiver, "next", *span)?;
-                    let next = self.call(method, &[], *span)?;
+                    let next = self.call(method.clone(), &[], *span)?;
                     let (structs, enums) = loop_environment.borrow().visible_type_definitions();
                     let item = rils_execution::value::dynamic_option::take_owned_with_definitions(
                         next, &structs, &enums,

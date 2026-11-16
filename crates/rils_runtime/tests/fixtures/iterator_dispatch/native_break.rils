@@ -1,0 +1,6 @@
+let mut count = 0;
+for value in host::cursor() {
+    count = count + value;
+    break;
+}
+count == 1
