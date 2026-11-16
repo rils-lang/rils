@@ -113,39 +113,7 @@ impl<'a> FunctionLowerer<'a> {
                 }
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
-                let segments = self.resolve_self_path(segments);
-                if let Some(member) = self.native_associated_member(&segments, expression)
-                    && member.kind == rils_builtins::BuiltinMemberKind::Constant
-                    && let Some(symbol) = member.native_symbol
-                {
-                    return Ok(HirExpression::CallNative {
-                        symbol: symbol.into(),
-                        return_type: None,
-                        arguments: Vec::new(),
-                        span: *span,
-                    });
-                }
-                if let Some(callable) = self.resolved_value(expression_id) {
-                    return self.function_value(callable.function, expression);
-                }
-                if let Some(value) = self.builtin_impl_value(expression)? {
-                    return Ok(value);
-                }
-                if let Some(symbol) = self.native_associated_symbol(&segments, expression) {
-                    return self.native_function_value(symbol, expression);
-                }
-                let (type_id, variant) = self.enum_variant_path(&segments, *span)?;
-                if matches!(&self.type_definitions[type_id], HirTypeDefinition::Enum { variants, .. }
-                    if variants.iter().any(|entry| matches!(entry, EnumVariant::Tuple { name, .. } if name == &variant)))
-                {
-                    return self.variant_constructor_value(expression, type_id, variant, *span);
-                }
-                Ok(HirExpression::ConstructUnitVariant {
-                    type_id,
-                    expected: self.constructor_type(expression, type_id)?,
-                    variant,
-                    span: *span,
-                })
+                self.path_expression(expression, expression_id, segments, *span)
             }
             Expr::QualifiedPath {
                 target,
@@ -584,6 +552,18 @@ impl<'a> FunctionLowerer<'a> {
                 if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } =
                     callee.as_ref()
                 {
+                    if let [name] = segments.as_slice()
+                        && self.lookup(name).is_some()
+                    {
+                        return Ok(HirExpression::CallValue {
+                            callee: Box::new(self.expression(callee)?),
+                            arguments: arguments
+                                .iter()
+                                .map(|argument| self.expression(argument))
+                                .collect::<Result<_, _>>()?,
+                            span: *span,
+                        });
+                    }
                     let segments = self.resolve_self_path(segments);
                     if let Some(callable) = self.resolved_definition(expression_id) {
                         return self.direct_function_call(

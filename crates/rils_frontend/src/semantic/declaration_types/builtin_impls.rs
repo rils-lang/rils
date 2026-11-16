@@ -14,6 +14,7 @@ impl Default for DeclarationTypeResolver {
             globs: Default::default(),
             private_paths: Default::default(),
             functions: Default::default(),
+            function_definitions: Default::default(),
             traits: Default::default(),
             inherent_methods: Default::default(),
             fields: Default::default(),

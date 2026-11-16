@@ -51,7 +51,7 @@ struct Checker<'a> {
     declaration_types: crate::semantic::DeclarationTypeResolver,
     module_path: Vec<String>,
     value_bindings: HashSet<Span>,
-    function_bindings: HashMap<Span, Span>,
+    function_bindings: crate::semantic::FunctionReferences,
 }
 
 impl<'a> Checker<'a> {
@@ -97,13 +97,7 @@ impl<'a> Checker<'a> {
                 })
                 .map(|symbol| symbol.span)
                 .collect(),
-            function_bindings: symbols
-                .iter()
-                .filter_map(|symbol| {
-                    (!symbol.is_definition && symbol.kind == crate::analysis::SymbolKind::Function)
-                        .then_some((symbol.span, symbol.definition_span?))
-                })
-                .collect(),
+            function_bindings: crate::semantic::FunctionReferences::new(symbols),
         };
         checker.collect_opaque_types(&program.statements, &mut Vec::new());
         checker
@@ -147,6 +141,10 @@ impl<'a> Checker<'a> {
     }
 
     fn statements(&mut self, statements: &[Stmt]) {
+        for statement in statements {
+            self.declaration_types
+                .collect_function_definition(statement, &self.module_path);
+        }
         for statement in statements {
             self.statement(statement);
         }

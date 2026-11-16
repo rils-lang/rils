@@ -69,7 +69,8 @@ pub struct DeclarationTypeResolver {
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
-    functions: HashMap<String, GenericFunctionDeclaration>,
+    functions: HashMap<String, crate::Span>,
+    function_definitions: HashMap<crate::Span, GenericFunctionDeclaration>,
     traits: HashMap<String, traits::TraitDeclaration>,
     implementations: Vec<obligations::ImplementationDeclaration>,
     inherent_methods: Vec<(Type, Vec<String>, Vec<String>)>,
@@ -295,28 +296,11 @@ impl DeclarationTypeResolver {
                     ));
                 }
                 Stmt::Function {
-                    name,
-                    generic_parameters,
-                    parameters,
-                    return_type,
-                    ..
+                    name, name_span, ..
                 } => {
-                    self.functions.insert(
-                        crate::exports::join_path(&namespace, name),
-                        GenericFunctionDeclaration {
-                            parameters: generic_parameters.clone(),
-                            signature: Type::function(
-                                parameters
-                                    .iter()
-                                    .map(|parameter| {
-                                        parameter.type_annotation.clone().unwrap_or(Type::Unknown)
-                                    })
-                                    .collect(),
-                                return_type.clone().unwrap_or(Type::Unknown),
-                            ),
-                            module: module.to_vec(),
-                        },
-                    );
+                    self.collect_function_definition(statement, module);
+                    self.functions
+                        .insert(crate::exports::join_path(&namespace, name), *name_span);
                 }
                 Stmt::Struct { name, fields, .. } => {
                     let name = crate::exports::join_path(&namespace, name);

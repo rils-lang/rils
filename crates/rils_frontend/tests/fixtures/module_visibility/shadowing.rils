@@ -1,4 +1,4 @@
-mod api { fn hidden<T>(value: T) -> T { value } }
+mod api { fn hidden(value: i32) -> i32 { value } }
 use api::*;
 fn local_function() -> i32 {
     fn hidden(value: i32) -> i32 { value + 1 }

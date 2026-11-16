@@ -10,13 +10,10 @@ impl Checker<'_> {
     }
 
     pub(super) fn check_function_path_visibility(&mut self, name: &str, span: Span) {
-        // Generic paths include their type arguments in the expression span,
-        // whereas symbol references retain just the source identifier.
-        let name_span = Span::in_source(span.source, span.start, span.start + name.len());
         if let Some(path) = self.declaration_types.inaccessible_function_path(
             name,
             &self.module_path,
-            self.function_bindings.get(&name_span).copied(),
+            self.function_bindings.get(name, span),
         ) {
             self.visibility_error(format!("function path `{path}` is private"), span);
         }

@@ -648,6 +648,7 @@ impl Analyzer {
             host_type_resolutions,
             self.host_contract.as_ref(),
             (&declaration_types, &self.module_path),
+            &self.result.symbols,
         );
         self.result.bound_trait_members.extend(
             inference

@@ -78,6 +78,7 @@ pub(crate) fn infer_with_host_functions_and_host_types(
     host_type_resolutions: &crate::HostTypeResolutionResults,
     host_contract: Option<&rils_host::HostContract>,
     declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+    symbols: &[crate::analysis::SymbolOccurrence],
 ) -> InferenceResult {
     Inferencer::new(
         program,
@@ -86,6 +87,7 @@ pub(crate) fn infer_with_host_functions_and_host_types(
         host_type_resolutions,
         host_contract,
         declarations,
+        symbols,
     )
     .run(program)
 }
@@ -103,6 +105,7 @@ struct Inferencer<'a> {
     host_types: crate::HostTypeResolutionView<'a>,
     declaration_types: crate::semantic::DeclarationTypeResolver,
     module_path: Vec<String>,
+    function_bindings: crate::semantic::FunctionReferences,
 }
 
 impl<'a> Inferencer<'a> {
@@ -113,6 +116,7 @@ impl<'a> Inferencer<'a> {
         host_type_resolutions: &'a crate::HostTypeResolutionResults,
         host_contract: Option<&rils_host::HostContract>,
         declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+        symbols: &[crate::analysis::SymbolOccurrence],
     ) -> Self {
         let mut globals = HashMap::new();
         for definition in rils_builtins::STANDARD_NATIVE_MACROS {
@@ -189,6 +193,7 @@ impl<'a> Inferencer<'a> {
             host_functions: host_functions.clone(),
             declaration_types: declarations.0.clone(),
             module_path: declarations.1.to_vec(),
+            function_bindings: crate::semantic::FunctionReferences::new(symbols),
             host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
         };
         inferencer.collect_host_type_definitions(host_contract);

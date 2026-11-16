@@ -17,6 +17,7 @@ impl DeclarationTypeResolver {
         }
         self.private_paths.extend(next.private_paths);
         self.functions.extend(next.functions);
+        self.function_definitions.extend(next.function_definitions);
         self.traits.extend(next.traits);
         for declaration in next.implementations {
             self.implementations.retain(|previous| {

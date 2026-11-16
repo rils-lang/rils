@@ -1,0 +1,8 @@
+use crate::api::choose as select;
+type Item = i32;
+pub fn run() -> bool {
+    fn select<T>(value: T) -> T { value }
+    let local = select::<Item>(42);
+    let imported = crate::api::choose::<i32, crate::api::Item>(local, true);
+    imported && local == 42
+}

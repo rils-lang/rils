@@ -132,6 +132,8 @@ let holder: Holder<i32> = Holder {
 
 泛型自由函数和模块函数支持从实参、预期返回类型推断类型参数，也支持 `make::<bool>()` 显式指定参数。显式参数按声明顺序对应，冲突和 trait 约束不满足会报错。具体类型绑定在执行函数体之前建立，因此泛型体内可以调用 `T::default()` 或 `<T as Default>::default()`：
 
+局部函数可以遮蔽模块或导入的同名函数。类型参数数量、声明顺序、参数类型和 trait 约束按实际解析到的函数检查；显式实例化的函数值也遵循相同规则。限定模块路径仍访问该模块的函数，别名和跨文件调用保留原始声明身份。
+
 ```rust
 fn make<T: Default>() -> T { <T as Default>::default() }
 let flag: bool = make();
