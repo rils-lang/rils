@@ -1,0 +1,7 @@
+fn choose<T>(value: T) -> T { value }
+fn run() -> bool {
+    fn choose<T: Copy>(value: T) -> T { value }
+    let value = choose::<string>("owned");
+    true
+}
+run()

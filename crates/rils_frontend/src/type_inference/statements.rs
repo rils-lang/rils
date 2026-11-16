@@ -4,6 +4,10 @@ use super::*;
 
 impl Inferencer<'_> {
     pub(super) fn statements(&mut self, statements: &[Stmt], returns: &mut Vec<Type>) -> Type {
+        for statement in statements {
+            self.declaration_types
+                .collect_function_definition(statement, &self.module_path);
+        }
         let mut result = Type::Unit;
         for statement in statements {
             result = self.statement(statement, returns);

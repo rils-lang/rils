@@ -22,6 +22,7 @@ mod derived_debug_matrix;
 mod exported_callback_functions;
 mod function_value_references;
 mod generic_bindings;
+mod generic_callee_identity;
 mod generic_shared_projection;
 mod generic_trait;
 mod generic_trait_method;

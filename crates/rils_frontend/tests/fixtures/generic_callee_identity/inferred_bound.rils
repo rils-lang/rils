@@ -1,0 +1,6 @@
+fn choose<T>(value: T) -> T { value }
+fn run() -> string {
+    fn choose<T: Copy>(value: T) -> T { value }
+    choose("owned")
+}
+run()

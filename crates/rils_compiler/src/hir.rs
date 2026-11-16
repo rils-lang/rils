@@ -26,6 +26,7 @@ mod instances;
 mod ir;
 mod literals;
 mod native_values;
+mod paths;
 mod program;
 mod signatures;
 mod symbols;

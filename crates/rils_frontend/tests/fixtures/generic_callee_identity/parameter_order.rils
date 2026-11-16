@@ -1,0 +1,5 @@
+fn choose<A, B>(value: A, other: B) -> (A, B) { (value, other) }
+let answer = {
+    fn choose<B, A>(value: A, other: B) -> (A, B) { (value, other) }
+    choose::<bool, i32>(42, true)
+};

@@ -1,0 +1,24 @@
+fn choose<T: Copy>(value: bool, other: T) -> T { other }
+fn explicit() -> string {
+    fn choose<T>(value: T) -> T { value }
+    choose::<string>("owned")
+}
+fn inferred() -> i32 {
+    fn choose<T>(value: T) -> T { value }
+    choose(42)
+}
+fn nested() -> i32 {
+    fn choose<T>(value: T) -> T { value }
+    let first = choose::<i32>(20);
+    let second = {
+        fn choose<A, B>(value: A, ignored: B) -> A { value }
+        choose::<i32, bool>(22, true)
+    };
+    first + second
+}
+fn callback() -> i32 {
+    fn choose<T>(value: T) -> T { value }
+    let function: fn(i32) -> i32 = choose::<i32>;
+    function(42)
+}
+explicit() == "owned" && inferred() == 42 && nested() == 42 && callback() == 42

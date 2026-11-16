@@ -105,7 +105,14 @@ impl Checker<'_> {
             } => (segments.join("::"), Some(arguments)),
             _ => return,
         };
-        let Some(declaration) = self.declaration_types.function(&name, &self.module_path) else {
+        // GenericPath's expression span includes type arguments; the resolved
+        // symbol retains the identifier's span. Never re-resolve a local
+        // binding through the module namespace, even if its name also exists there.
+        let declaration = match self.function_bindings.get(&name, callee.span()) {
+            Some(definition) => self.declaration_types.function_by_definition(definition),
+            None => self.declaration_types.function(&name, &self.module_path),
+        };
+        let Some(declaration) = declaration else {
             return;
         };
         if let Some(explicit) = explicit

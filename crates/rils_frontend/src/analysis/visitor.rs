@@ -404,9 +404,16 @@ impl Analyzer {
                         imports::path_export(&self.module_exports, &self.module_path, segments)
                 {
                     let member = segments.last().expect("non-empty path");
+                    let path_end = if matches!(expression, Expr::GenericPath { .. }) {
+                        span.start
+                            + segments.iter().map(String::len).sum::<usize>()
+                            + (segments.len() - 1) * 2
+                    } else {
+                        span.end
+                    };
                     self.result.symbols.push(SymbolOccurrence {
                         name: member.clone(),
-                        span: member_name_span(*span, member),
+                        span: Span::in_source(span.source, path_end - member.len(), path_end),
                         definition_span: Some(export.span),
                         symbol_id: None,
                         definition_id: export.definition_id,

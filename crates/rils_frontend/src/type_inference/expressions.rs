@@ -168,11 +168,18 @@ impl Inferencer<'_> {
                     .host_types
                     .resolved_expression_path(expression)
                     .unwrap_or(segments);
-                if matches!(expression, Expr::GenericPath { .. })
-                    && let Some(declaration) = self
-                        .declaration_types
-                        .function(&segments.join("::"), &self.module_path)
-                {
+                let source_function = matches!(expression, Expr::GenericPath { .. })
+                    .then(|| {
+                        let name = segments.join("::");
+                        match self.function_bindings.get(&name, expression.span()) {
+                            Some(definition) => {
+                                self.declaration_types.function_by_definition(definition)
+                            }
+                            None => self.declaration_types.function(&name, &self.module_path),
+                        }
+                    })
+                    .flatten();
+                if let Some(declaration) = source_function {
                     let substitutions = declaration
                         .parameters
                         .iter()

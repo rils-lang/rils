@@ -20,7 +20,16 @@ impl DeclarationTypeResolver {
 
     pub fn function(&self, name: &str, module: &[String]) -> Option<GenericFunctionDeclaration> {
         let path = self.function_path(name, module)?;
-        let mut declaration = self.functions.get(&path)?.clone();
+        self.function_by_definition(*self.functions.get(&path)?)
+    }
+
+    /// Look up the declaration selected by lexical name resolution, including
+    /// local functions that must never enter the module-level path namespace.
+    pub(crate) fn function_by_definition(
+        &self,
+        definition: crate::Span,
+    ) -> Option<GenericFunctionDeclaration> {
+        let mut declaration = self.function_definitions.get(&definition)?.clone();
         let bounds = declaration
             .parameters
             .iter()
@@ -38,5 +47,31 @@ impl DeclarationTypeResolver {
                 .collect();
         }
         Some(declaration)
+    }
+
+    pub(crate) fn collect_function_definition(&mut self, statement: &Stmt, module: &[String]) {
+        let Stmt::Function {
+            name_span,
+            generic_parameters,
+            parameters,
+            return_type,
+            ..
+        } = statement
+        else {
+            return;
+        };
+        self.function_definitions
+            .entry(*name_span)
+            .or_insert_with(|| GenericFunctionDeclaration {
+                parameters: generic_parameters.clone(),
+                signature: Type::function(
+                    parameters
+                        .iter()
+                        .map(|parameter| parameter.type_annotation.clone().unwrap_or(Type::Unknown))
+                        .collect(),
+                    return_type.clone().unwrap_or(Type::Unknown),
+                ),
+                module: module.to_vec(),
+            });
     }
 }

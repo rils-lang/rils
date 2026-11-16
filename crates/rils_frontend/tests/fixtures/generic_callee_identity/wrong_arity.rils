@@ -1,0 +1,6 @@
+fn choose<A, B>(a: A, b: B) -> A { a }
+fn run() -> i32 {
+    fn choose<T>(value: T) -> T { value }
+    choose::<i32, bool>(42)
+}
+run()
