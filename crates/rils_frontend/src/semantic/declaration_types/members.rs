@@ -2,6 +2,110 @@
 use super::*;
 
 impl DeclarationTypeResolver {
+    /// Resolve impl parameters supplied by method arguments, then prove the
+    /// complete obligation. Receiver-only discovery must not invent those types.
+    /// Returned signatures include the receiver as their first parameter.
+    pub fn member_call_candidates(
+        &self,
+        target: &Type,
+        member: &str,
+        arguments: &[Type],
+    ) -> Vec<(Type, Type)> {
+        if self.has_field(target, member) || self.has_inherent_method(target, member) {
+            return Vec::new();
+        }
+        let mut candidates = Vec::new();
+        for declaration in &self.implementations {
+            let Some(mut bindings) = self.match_implementation(declaration, target, None) else {
+                continue;
+            };
+            // Give unbound impl parameters a separate namespace before inserting
+            // caller types; a caller's T must never become an inference variable.
+            let mut pending = Vec::new();
+            for parameter in &declaration.parameters {
+                if !bindings.contains_key(&parameter.name) {
+                    let fresh = format!("#member-impl:{}", parameter.name);
+                    bindings.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
+                    pending.push(fresh);
+                }
+            }
+            let required = self
+                .resolve(&declaration.trait_type, &declaration.module)
+                .substitute(&bindings);
+            let required = self.trait_instance(target, &required).unwrap_or(required);
+            let Some(Type::Function {
+                mut parameters,
+                return_type,
+            }) = self.trait_member_type(&required, target, member)
+            else {
+                continue;
+            };
+            let Some(parameters) = parameters.as_mut() else {
+                continue;
+            };
+            let Type::Named { name, .. } = &required else {
+                continue;
+            };
+            if !self.is_declared_type(name) {
+                let Some(mode) = crate::standard_library::builtin_trait_name(name)
+                    .and_then(|owner| rils_builtins::builtin_member(owner, member))
+                    .and_then(|method| method.receiver)
+                else {
+                    continue;
+                };
+                parameters.insert(
+                    0,
+                    match mode {
+                        rils_builtins::ReceiverMode::Owned => target.clone(),
+                        rils_builtins::ReceiverMode::Shared
+                        | rils_builtins::ReceiverMode::Mutable => Type::Reference {
+                            mutable: mode == rils_builtins::ReceiverMode::Mutable,
+                            inner: Box::new(target.clone()),
+                        },
+                    },
+                );
+            }
+            if parameters.len() != arguments.len() + 1 {
+                continue;
+            }
+            let mut inferred = HashMap::new();
+            if !parameters
+                .iter()
+                .skip(1)
+                .zip(arguments)
+                .all(|(expected, actual)| {
+                    crate::types::infer_generic_arguments(expected, actual, &mut inferred).is_ok()
+                })
+            {
+                continue;
+            }
+            inferred.retain(|name, _| pending.contains(name));
+            if pending.iter().any(|name| !inferred.contains_key(name)) {
+                continue;
+            }
+            let mut argument_check = super::impl_matching::ImplMatcher::new(&[]);
+            if !parameters
+                .iter()
+                .skip(1)
+                .zip(arguments)
+                .all(|(expected, actual)| {
+                    argument_check.argument_matches(&expected.substitute(&inferred), actual)
+                })
+            {
+                continue;
+            }
+            let required = required.substitute(&inferred);
+            if self.trait_obligation(target, &required) != TraitObligation::Satisfied {
+                continue;
+            }
+            let signature = Type::function(parameters.clone(), *return_type).substitute(&inferred);
+            candidates.push((required, signature));
+        }
+        candidates.sort_by_key(|(required, _)| required.to_string());
+        candidates.dedup();
+        candidates
+    }
+
     pub fn has_field(&self, target: &Type, field: &str) -> bool {
         matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.contains(field)))
     }

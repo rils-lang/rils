@@ -2,7 +2,11 @@
 use super::*;
 
 impl Checker<'_> {
-    pub(super) fn check_conditional_member(&mut self, expression: &Expr) {
+    pub(super) fn check_conditional_member(
+        &mut self,
+        expression: &Expr,
+        arguments: Option<&[Expr]>,
+    ) {
         let (mut target, name) = match expression {
             Expr::Member { object, name, .. } => (self.ty(object), name),
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
@@ -82,6 +86,25 @@ impl Checker<'_> {
             .iter()
             .filter(|(_, result)| *result == crate::semantic::TraitObligation::Satisfied)
             .collect::<Vec<_>>();
+        if available.is_empty()
+            && let Some(arguments) = arguments.filter(|_| matches!(expression, Expr::Member { .. }))
+        {
+            let arguments = arguments
+                .iter()
+                .map(|argument| self.syntax_type(&self.ty(argument)))
+                .collect::<Vec<_>>();
+            let inferred = self
+                .declaration_types
+                .member_call_candidates(&target, name, &arguments);
+            if inferred.len() == 1 {
+                return;
+            }
+            if inferred.len() > 1 {
+                self.diagnostic(format!("method `{name}` is ambiguous for `{target}`; candidates: {}; use a qualified trait path",
+                    inferred.iter().map(|(required, _)| required.to_string()).collect::<Vec<_>>().join(", ")), expression.span());
+                return;
+            }
+        }
         match available.len() {
             1 => {},
             0 => self.diagnostic(format!("type `{target}` does not implement required trait for method `{name}`; candidates: {}",

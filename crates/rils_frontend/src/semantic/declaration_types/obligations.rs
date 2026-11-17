@@ -145,27 +145,20 @@ impl DeclarationTypeResolver {
         target: &Type,
         required: Option<&Type>,
     ) -> Option<HashMap<String, Type>> {
-        // Concrete source impls cannot prove an obligation of an arbitrary
-        // type parameter. Trusted blanket targets instead prove their own
-        // requirements from that parameter's declared bounds.
-        if declaration.builtin_id.is_none()
-            && matches!(target, Type::Variable(_) | Type::BoundVariable { .. })
-        {
+        let pattern = self.resolve(&declaration.target, &declaration.module);
+        let mut matcher = super::impl_matching::ImplMatcher::new(&declaration.parameters);
+        if !matcher.matches(&pattern, target) {
             return None;
         }
-        let mut bindings = HashMap::new();
-        crate::types::infer_generic_arguments(
-            &self.resolve(&declaration.target, &declaration.module),
-            target,
-            &mut bindings,
-        )
-        .ok()?;
         if let Some(required) = required {
             let declared = self.resolve(&declaration.trait_type, &declaration.module);
-            let declared = self.trait_instance(target, &declared).unwrap_or(declared);
-            crate::types::infer_generic_arguments(&declared, required, &mut bindings).ok()?;
+            // Defaults containing Self remain in the impl's parameter scope.
+            let declared = self.trait_instance(&pattern, &declared).unwrap_or(declared);
+            if !matcher.matches(&declared, required) {
+                return None;
+            }
         }
-        Some(bindings)
+        Some(matcher.bindings)
     }
 
     fn check_requirements(

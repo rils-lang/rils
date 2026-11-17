@@ -135,8 +135,9 @@ fn resolve_callee(
     if let Some(definition) = lexical_callee_definition(callee, definitions) {
         return Some(ResolvedCall::Definition(definition));
     }
-    if let Some(definition) =
-        callables.resolve(callee, expression_ids, results, namespace, *self_type)
+    if let Some(definition) = callables
+        .resolve(callee, expression_ids, results, namespace, *self_type)
+        .or_else(|| callables.resolve_member_call(callee, arguments, expression_ids, results))
     {
         return Some(ResolvedCall::Definition(definition));
     }

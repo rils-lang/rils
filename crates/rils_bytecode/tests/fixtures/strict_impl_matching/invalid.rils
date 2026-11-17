@@ -1,0 +1,7 @@
+struct Wrapper<T> { value: T }
+trait Inspect { fn inspect(&self) -> i32; }
+impl Inspect for Wrapper<i32> {
+    fn inspect(&self) -> i32 { self.value }
+}
+fn unchecked<T>(value: &Wrapper<T>) -> i32 { value.inspect() }
+unchecked(&Wrapper { value: true })

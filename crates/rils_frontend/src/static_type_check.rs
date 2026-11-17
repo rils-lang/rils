@@ -334,8 +334,12 @@ impl<'a> Checker<'a> {
     }
 
     fn expression(&mut self, expression: &Expr) {
+        self.expression_with_call_arguments(expression, None);
+    }
+
+    fn expression_with_call_arguments(&mut self, expression: &Expr, arguments: Option<&[Expr]>) {
         self.check_builtin_requirements(expression, None);
-        self.check_conditional_member(expression);
+        self.check_conditional_member(expression, arguments);
         if matches!(expression, Expr::GenericPath { .. }) {
             let result = match self.ty(expression) {
                 Type::Function { return_type, .. } => *return_type,
@@ -525,7 +529,7 @@ impl<'a> Checker<'a> {
                 arguments,
                 span,
             } => {
-                self.expression(callee);
+                self.expression_with_call_arguments(callee, Some(arguments));
                 self.check_generic_call(callee, arguments, &self.ty(expression));
                 self.check_builtin_requirements(callee, Some((arguments, self.ty(expression))));
                 for argument in arguments {

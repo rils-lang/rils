@@ -67,6 +67,7 @@ mod runtime_native_fields;
 mod sequence_search_contracts;
 mod shared_clone_permissions;
 mod slot_projection;
+mod strict_impl_matching;
 mod string_default;
 mod structural_sequences;
 mod sum_shadowing;

@@ -14,6 +14,7 @@ mod bound_projections;
 mod builtin_impls;
 mod derived_fields;
 mod functions;
+mod impl_matching;
 mod incremental;
 mod inheritance;
 mod layout_contract;
