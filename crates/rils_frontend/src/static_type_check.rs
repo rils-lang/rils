@@ -354,8 +354,20 @@ impl<'a> Checker<'a> {
             self.check_function_path_visibility(name, *span);
         }
         match expression {
-            Expr::Member { object, .. }
-            | Expr::Borrow { target: object, .. }
+            Expr::Member { object, name, span } => {
+                self.expression(object);
+                let object_type = self.ty(object);
+                if let Some(owner) = crate::standard_library::builtin_owner_name(&object_type)
+                    && let Some(member) = rils_builtins::builtin_member(owner, name)
+                    && !crate::standard_library::builtin_member_receiver_available(
+                        &object_type,
+                        member,
+                    )
+                {
+                    self.diagnostic(format!("method `{name}` requires an owned receiver"), *span);
+                }
+            }
+            Expr::Borrow { target: object, .. }
             | Expr::Try {
                 operand: object, ..
             } => self.expression(object),
@@ -711,13 +723,6 @@ impl<'a> Checker<'a> {
         let Expr::Member { object, name, .. } = callee else {
             return false;
         };
-        if crate::standard_library::unsupported_sequence_member(&self.ty(object), name) {
-            self.diagnostic(
-                format!("method `{name}` is not available on arrays or slices"),
-                span,
-            );
-            return true;
-        }
         if crate::standard_library::builtin_receiver_mode(&self.ty(object), name).is_none() {
             return false;
         }

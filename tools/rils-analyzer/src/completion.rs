@@ -163,12 +163,11 @@ impl Server {
                             .filter(|member| {
                                 member.kind == rils_builtins::BuiltinMemberKind::Method
                                     && member.name.starts_with(&member_prefix)
-                                    && (owner != "Vec"
-                                        || rils_frontend::standard_library::builtin_member_for_type(
-                                            receiver_type,
-                                            member.name,
-                                        )
-                                        .is_some())
+                                    && rils_frontend::standard_library::builtin_member_for_type(
+                                        receiver_type,
+                                        member.name,
+                                    )
+                                    .is_some()
                             })
                             .map(|member| builtin_member_completion(receiver_type, member)),
                     );

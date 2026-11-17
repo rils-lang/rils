@@ -1,5 +1,21 @@
 //! Indexed access independent of the sequence's backing allocation.
-use super::{DropKind, DynamicValueRef};
+use super::{DropKind, DynamicLayout, DynamicValueRef};
+
+impl DynamicLayout {
+    pub fn indexed_item_type(&self) -> Option<&rils_syntax::Type> {
+        match &self.drop_kind {
+            DropKind::Array { item, .. } => Some(item.rils_type()),
+            _ => self.sequence_item_type(),
+        }
+    }
+
+    pub fn indexed_item(&self) -> Result<std::rc::Rc<Self>, String> {
+        match &self.drop_kind {
+            DropKind::Array { item, .. } => Ok(item.retained()),
+            _ => self.sequence_item(),
+        }
+    }
+}
 
 pub struct IndexedView<'a> {
     view: DynamicValueRef<'a>,

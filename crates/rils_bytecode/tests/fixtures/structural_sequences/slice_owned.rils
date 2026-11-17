@@ -1,0 +1,2 @@
+fn consume(items: [i32]) -> usize { items.len() }
+0

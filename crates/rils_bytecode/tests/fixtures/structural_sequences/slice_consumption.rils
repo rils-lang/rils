@@ -1,0 +1,6 @@
+fn consume(items: &[i32]) -> usize {
+    let mut count = 0usize;
+    for item in items.into_iter() { count = count + 1; }
+    count
+}
+consume(&[1, 2])

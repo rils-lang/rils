@@ -1,0 +1,5 @@
+{
+let values = [1, 2];
+let borrowed = &values;
+borrowed.into_iter()
+}

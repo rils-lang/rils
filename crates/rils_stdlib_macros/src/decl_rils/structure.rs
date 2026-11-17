@@ -15,6 +15,10 @@ pub(crate) mod mapped_primitive;
 mod metadata;
 mod native;
 mod requirements;
+mod structural;
+#[cfg(test)]
+#[path = "../../tests/unit/structural_mapping.rs"]
+mod structural_mapping_tests;
 use metadata::metadata_tokens;
 pub(in crate::decl_rils) mod opaque;
 mod opaque_call;
@@ -47,6 +51,9 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 pub(crate) fn supports_layout(item: &ItemStruct) -> bool {
+    if structural::mapping(item).ok().flatten().is_some() {
+        return false;
+    }
     has_opaque_mapping(item).unwrap_or(false)
         || instances::specification(item).ok().flatten().is_some()
         || layout::shape(item).is_some()
@@ -54,6 +61,10 @@ pub(crate) fn supports_layout(item: &ItemStruct) -> bool {
 
 pub(crate) fn has_opaque_mapping(item: &ItemStruct) -> syn::Result<bool> {
     Ok(opaque::parameter(item)?.is_some() || slot::wrapper(item)?.is_some())
+}
+
+pub(crate) fn structural_sequence_identity(item: &ItemStruct) -> syn::Result<Option<&'static str>> {
+    Ok(structural::mapping(item)?.map(|mapping| mapping.identity()))
 }
 
 #[derive(Clone)]
@@ -234,6 +245,7 @@ impl Definition {
             exported_impls,
         };
         mapped_primitive::validate(&definition)?;
+        structural::validate(&definition)?;
         Ok(definition)
     }
 
@@ -252,17 +264,30 @@ impl Definition {
         } else {
             format!("<{}>", type_parameters.join(", "))
         };
+        let structural = structural::mapping(&self.item)?;
+        let target = structural
+            .as_ref()
+            .map(|mapping| mapping.target())
+            .unwrap_or_else(|| format!("{name}{generics}"));
+        let impl_generics = if let Some(mapping) = &structural {
+            mapping
+                .generics(storage::language_generics(&self.item)?)
+                .to_token_stream()
+                .to_string()
+        } else {
+            generics.clone()
+        };
         let mut source = String::new();
         for line in super::documentation(&self.item.attrs).lines() {
             source.push_str(&format!("/// {line}\n"));
         }
         let opaque = opaque_native(&self.item);
-        if opaque && mapping.is_none() {
+        if opaque && mapping.is_none() && structural.is_none() {
             source.push_str("#[compiler_internal]\n");
         }
         let public_fields = public_fields(&self.item);
-        if mapping.is_some() {
-            // Primitive identity comes from the mapping, not a nominal struct.
+        if mapping.is_some() || structural.is_some() {
+            // The mapping supplies the language identity without a nominal struct.
         } else if public_fields.is_empty() {
             source.push_str(&format!("pub struct {name}{generics};\n"));
         } else {
@@ -278,11 +303,12 @@ impl Definition {
             source.push_str("}\n");
         }
         for method in &self.methods {
-            let owner = &self.method_owners[&method.sig.ident.to_string()];
-            source.push_str(&format!(
-                "\nimpl{} {name}{generics} {{\n",
-                owner.to_token_stream()
-            ));
+            let owner = self.method_owners[&method.sig.ident.to_string()].clone();
+            let owner = structural
+                .as_ref()
+                .map(|mapping| mapping.generics(owner.clone()))
+                .unwrap_or(owner);
+            source.push_str(&format!("\nimpl{} {target} {{\n", owner.to_token_stream()));
             write_method(&mut source, method, None)?;
             source.push_str("}\n");
         }
@@ -297,7 +323,7 @@ impl Definition {
                 .expect("trait path")
                 .ident;
             source.push_str(&format!(
-                "\nimpl{generics} {trait_name} for {name}{generics} {{\n"
+                "\nimpl{impl_generics} {trait_name} for {target} {{\n"
             ));
             for member in &implementation.items {
                 match member {

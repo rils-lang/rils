@@ -263,6 +263,12 @@ fn borrowed_sequence_iteration_uses_shared_dispatch_and_retains_its_lease() {
     assert!(!rils_execution::runtime_builtins::requires_owned_native_call(symbol("iter")));
     let context = NativeOwnedContext::default();
     for array in [false, true] {
+        let iterator_symbol = rils_builtins::builtin(if array { "[T; N]" } else { "Vec" })
+            .unwrap()
+            .member("iter")
+            .unwrap()
+            .native_symbol
+            .unwrap();
         for length in [0, 1, 4] {
             let value = context
                 .storage()
@@ -284,7 +290,7 @@ fn borrowed_sequence_iteration_uses_shared_dispatch_and_retains_its_lease() {
                     .unwrap()
             };
             assert!(
-                call_native_symbol(symbol("iter"), std::slice::from_ref(&value))
+                call_native_symbol(iterator_symbol, std::slice::from_ref(&value))
                     .unwrap()
                     .is_err()
             );
@@ -292,7 +298,14 @@ fn borrowed_sequence_iteration_uses_shared_dispatch_and_retains_its_lease() {
             storage.borrow_mut().initialize(value);
             let receiver =
                 Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, true)));
-            let iterator = call_native_symbol(symbol("iter"), std::slice::from_ref(&receiver))
+            if array {
+                assert!(
+                    call_native_symbol(symbol("iter"), std::slice::from_ref(&receiver))
+                        .unwrap()
+                        .is_err()
+                );
+            }
+            let iterator = call_native_symbol(iterator_symbol, std::slice::from_ref(&receiver))
                 .unwrap()
                 .unwrap();
             if !array {

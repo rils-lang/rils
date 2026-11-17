@@ -338,7 +338,7 @@ impl Parser<'_> {
     pub(super) fn impl_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let generic_parameters = self.generic_parameters()?;
         self.generic_scopes.push(generic_parameters.clone());
-        let first_type = self.type_annotation()?;
+        let first_type = self.type_annotation_inner(self.capabilities.allow_builtin_attributes)?;
         let (trait_name, trait_arguments, target) = if self.take(&TokenKind::For).is_some() {
             let Type::Named { name, arguments } = first_type else {
                 return Err(ParseError {
@@ -346,7 +346,11 @@ impl Parser<'_> {
                     span: start,
                 });
             };
-            (Some(name), arguments, self.type_annotation()?)
+            (
+                Some(name),
+                arguments,
+                self.type_annotation_inner(self.capabilities.allow_builtin_attributes)?,
+            )
         } else {
             (None, Vec::new(), first_type)
         };
@@ -366,6 +370,9 @@ impl Parser<'_> {
                     | Type::Char
                     | Type::Variable(_)
                     | Type::BoundVariable { .. }
+                    | Type::Array { .. }
+                    | Type::ArrayParameter { .. }
+                    | Type::Slice(_)
             ))
         {
             return Err(ParseError {

@@ -45,13 +45,6 @@ impl<'a> Call<'a> {
         &self,
         parameter: usize,
     ) -> Result<std::rc::Rc<rils_value::DynamicLayout>, String> {
-        if let crate::Type::Array { element, .. } = self.receiver.descriptor().layout().rils_type()
-        {
-            if parameter != 0 {
-                return Err("array has only one element parameter".into());
-            }
-            return self.services.0.resolve_layout(element, &[]);
-        }
         self.schema
             .parameter_layout(self.receiver.descriptor().layout(), parameter)
     }

@@ -494,6 +494,12 @@ impl<'a> Inferencer<'a> {
     }
 
     fn field_type(&self, object_type: &Type, field: &str) -> Type {
+        if let Some(owner) = crate::standard_library::builtin_owner_name(object_type)
+            && let Some(member) = rils_builtins::builtin_member(owner, field)
+            && !crate::standard_library::builtin_member_receiver_available(object_type, member)
+        {
+            return Type::Unknown;
+        }
         if let Some(member) = self.bound_member_type(object_type, field) {
             return member;
         }

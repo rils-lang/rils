@@ -154,6 +154,7 @@ fn declaration_selected_backend_controls_mutations_and_layout_compatibility() {
     assert_eq!(layout.layout(), other.layout());
     assert!(!layout.compatible_with(&other));
     let schema = EntrySchema {
+        target: None,
         owner: "Buffer",
         parameters: 1,
         entry: EntryShape::Parameter(0),

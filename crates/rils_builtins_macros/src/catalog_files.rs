@@ -129,6 +129,7 @@ fn declaration_tokens(
             );
             Ok(quote! {
                 BuiltinDeclaration {
+            structural_sequence: None,
                     path: #path,
                     kind: BuiltinKind::Module,
                     opaque_native: false,
@@ -244,6 +245,7 @@ fn declaration_tokens(
                 native_symbol.map_or_else(|| quote!(None), |symbol| quote!(Some(#symbol)));
             Ok(quote! {
                 BuiltinDeclaration {
+            structural_sequence: None,
                     path: #path,
                     kind: BuiltinKind::Function,
                     opaque_native: false,

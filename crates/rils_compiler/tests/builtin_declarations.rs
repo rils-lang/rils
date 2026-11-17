@@ -60,6 +60,14 @@ fn compiler_preserves_all_declared_structs_once_including_host_capability_record
                 _ => None,
             })
             .collect::<Vec<_>>();
+        if declaration.structural_sequence.is_some() {
+            assert!(
+                definitions.is_empty(),
+                "{} must not create a nominal type",
+                declaration.path
+            );
+            continue;
+        }
         assert_eq!(definitions.len(), 1, "{}", declaration.path);
         let (opaque, parameters, fields) = definitions[0];
         assert_eq!(*opaque, declaration.opaque_native);

@@ -131,10 +131,6 @@ impl DocumentAnalysis {
 
     /// Applicable native trait methods for a resolved receiver type.
     pub fn native_trait_members(&self, receiver: &Type) -> &[(String, String)] {
-        let receiver = match receiver {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            receiver => receiver,
-        };
         self.native_trait_members
             .get(receiver)
             .map_or(&[], Vec::as_slice)

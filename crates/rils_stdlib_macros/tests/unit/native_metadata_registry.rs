@@ -1,4 +1,23 @@
 use super::*;
+
+#[test]
+fn registry_rejects_overlapping_structural_sequence_mappings() {
+    let file = syn::parse_file(include_str!("../../../rils_stdlib/src/stdlib/array.rs")).unwrap();
+    let module = file
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            Item::Mod(module) => Some(module),
+            _ => None,
+        })
+        .unwrap();
+    let input = Input(vec![
+        (syn::parse_quote!(core::first), module.clone()),
+        (syn::parse_quote!(core::second), module),
+    ]);
+    let error = collect(input).unwrap_err().to_string();
+    assert!(error.contains("overlapping structural"), "{error}");
+}
 use quote::ToTokens;
 use syn::{Ident, punctuated::Punctuated};
 

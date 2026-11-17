@@ -1,0 +1,6 @@
+{
+    let values = [1, 2];
+    let borrowed = &values;
+    let consume = borrowed.into_iter;
+    consume()
+}

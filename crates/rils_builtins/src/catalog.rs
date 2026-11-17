@@ -73,6 +73,8 @@ pub enum BuiltinLayout {
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinDeclaration {
+    /// Explicit structural receiver identity; never an exported nominal type.
+    pub structural_sequence: Option<rils_stdlib::storage::StructuralSequence>,
     /// Declaration-owned policy for a context entry point.
     pub entry: Option<crate::BuiltinEntry>,
     pub path: &'static str,
@@ -229,15 +231,6 @@ pub fn builtin_member(owner: &str, name: &str) -> Option<&'static BuiltinMember>
     builtin(owner)?.member(name)
 }
 
-/// Fixed arrays and slices share Vec's read-only sequence operations. Only an
-/// owned fixed array can use the consuming IntoIterator implementation.
-pub fn sequence_view_member(member: &BuiltinMember, owned_array: bool) -> bool {
-    member.receiver == Some(ReceiverMode::Shared)
-        || (owned_array
-            && member.receiver == Some(ReceiverMode::Owned)
-            && member.trait_name == Some("IntoIterator"))
-}
-
 pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
     static MEMBERS: std::sync::OnceLock<
         std::collections::HashMap<&'static str, Vec<&'static str>>,
@@ -252,6 +245,9 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
                 members.entry(module).or_default().push(name);
             }
             for declaration in BUILTINS {
+                if declaration.structural_sequence.is_some() {
+                    continue;
+                }
                 if (declaration.kind == BuiltinKind::Function
                     || matches!(declaration.backend, BuiltinBackend::Host(_)))
                     && let Some((module, name)) = declaration.path.rsplit_once("::")

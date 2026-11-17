@@ -349,6 +349,7 @@ impl Input {
         Ok(quote! {
             use crate::TypePattern;
             pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
+            structural_sequence: None,
                 path: #path,
                 kind: crate::BuiltinKind::Function,
                 opaque_native: false,

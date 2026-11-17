@@ -4,6 +4,7 @@ use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue};
 use std::rc::Rc;
 
 const NESTED: EntrySchema = EntrySchema {
+    target: None,
     owner: "Flipped",
     parameters: 2,
     entry: EntryShape::Tuple(&[
@@ -104,4 +105,75 @@ fn entry_schema_rejects_missing_repeated_or_wrong_parameter_layouts() {
         assert!(EntrySchema { entry, ..NESTED }.validate(&layout).is_err());
     }
     assert!(NESTED.parameter_path(2).is_err());
+}
+
+#[test]
+fn structural_sequence_schema_never_grants_arrays_a_nominal_owner() {
+    use rils_stdlib::storage::{Contiguous, StructuralSequence};
+    let integer = DynamicLayout::copy_of::<i32>(Type::I32);
+    let nominal = EntrySchema {
+        target: None,
+        owner: "Vec",
+        parameters: 1,
+        entry: EntryShape::Parameter(0),
+    };
+    let array = EntrySchema {
+        target: Some(StructuralSequence::Array {
+            element: "T",
+            length: "N",
+        }),
+        owner: "Array",
+        ..nominal
+    };
+    let slice = EntrySchema {
+        target: Some(StructuralSequence::Slice { element: "T" }),
+        owner: "Slice",
+        ..nominal
+    };
+    let vector = DynamicLayout::sequence::<Contiguous>(
+        Type::Named {
+            name: "Vec".into(),
+            arguments: vec![Type::I32],
+        },
+        integer.clone(),
+    );
+    assert!(nominal.validate(&vector).is_ok());
+    assert!(array.validate(&vector).is_err());
+    assert!(slice.validate(&vector).is_ok());
+    let wrong_storage = DynamicLayout::sequence::<Contiguous>(
+        Type::Array {
+            element: Box::new(Type::I32),
+            length: 3,
+        },
+        integer.clone(),
+    );
+    assert!(array.validate(&wrong_storage).is_err());
+    for length in [0, 3] {
+        let layout = DynamicLayout::array(integer.clone(), length).unwrap();
+        assert!(nominal.validate(&layout).is_err());
+        assert!(
+            EntrySchema {
+                owner: "Unrelated",
+                ..nominal
+            }
+            .validate(&layout)
+            .is_err()
+        );
+        assert!(array.validate(&layout).is_ok());
+        assert!(slice.validate(&layout).is_ok());
+        assert_eq!(array.receiver(&layout).unwrap().0, *layout.rils_type());
+        assert_eq!(
+            slice.receiver(&layout).unwrap().0,
+            Type::Slice(Box::new(Type::I32))
+        );
+        assert!(
+            array
+                .parameter_layout(&layout, 0)
+                .unwrap()
+                .compatible_with(&integer)
+        );
+    }
+    for schema in [nominal, array, slice] {
+        assert!(schema.validate(&integer).is_err());
+    }
 }

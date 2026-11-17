@@ -27,22 +27,23 @@ impl DocumentAnalysis {
         types: impl Iterator<Item = &'a Type>,
     ) {
         for ty in types {
+            let receiver = ty;
             let ty = match ty {
                 Type::Reference { inner, .. } => inner.as_ref(),
                 ty => ty,
             };
-            if self.native_trait_members.contains_key(ty) {
+            if self.native_trait_members.contains_key(receiver) {
                 continue;
             }
             self.builtin_default_members
                 .insert(ty.clone(), default_members(declaration_types, ty));
             let mut members = Vec::new();
             if matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name)) {
-                self.native_trait_members.insert(ty.clone(), members);
+                self.native_trait_members.insert(receiver.clone(), members);
                 continue;
             }
             if !ty.is_concrete_type() {
-                self.native_trait_members.insert(ty.clone(), members);
+                self.native_trait_members.insert(receiver.clone(), members);
                 continue;
             }
             for declaration in rils_builtins::BUILTINS
@@ -54,6 +55,10 @@ impl DocumentAnalysis {
                     .iter()
                     .filter(|member| member.receiver.is_some() && member.native_symbol.is_some())
                 {
+                    if !crate::standard_library::builtin_member_receiver_available(receiver, member)
+                    {
+                        continue;
+                    }
                     let candidates = crate::standard_library::native_trait_method_candidates(
                         member.name,
                         |owner| declaration_types.implements_trait(ty, owner),
@@ -93,7 +98,7 @@ impl DocumentAnalysis {
             }
             members.sort();
             members.dedup();
-            self.native_trait_members.insert(ty.clone(), members);
+            self.native_trait_members.insert(receiver.clone(), members);
         }
     }
 }

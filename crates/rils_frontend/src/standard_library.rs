@@ -167,12 +167,9 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
 /// Resolves an exported associated type using its declaration's generic arguments.
 pub fn builtin_associated_type(object: &Type, trait_name: &str, name: &str) -> Option<Type> {
     let (owner, self_type, generics) = builtin_owner(object)?;
-    let declaration = builtin_struct_declarations()
-        .iter()
-        .find(|item| item.name == owner)?;
-    let target = declaration
-        .associated_types
-        .get(&(trait_name.into(), name.into()))?;
+    let declaration = rils_builtins::builtin(owner)?;
+    let target =
+        declarations::associated_types(declaration).get(&(trait_name.into(), name.into()))?;
     let mut substitutions = generics
         .into_iter()
         .map(|(name, ty)| (name.to_owned(), ty))
@@ -297,12 +294,7 @@ pub fn builtin_member_for_type(
 ) -> Option<&'static rils_builtins::BuiltinMember> {
     let (owner, _, _) = builtin_owner(object)?;
     let member = rils_builtins::builtin_member(owner, name)?;
-    if sequence_view_ownership(object)
-        .is_some_and(|owned_array| !rils_builtins::sequence_view_member(member, owned_array))
-    {
-        return None;
-    }
-    Some(member)
+    builtin_member_receiver_available(object, member).then_some(member)
 }
 
 pub fn builtin_trait_member_for_type(
@@ -315,29 +307,19 @@ pub fn builtin_trait_member_for_type(
         .members
         .iter()
         .find(|member| member.name == name && member.trait_name == Some(trait_name))?;
-    if sequence_view_ownership(object)
-        .is_some_and(|owned_array| !rils_builtins::sequence_view_member(member, owned_array))
-    {
-        return None;
-    }
-    Some(member)
+    builtin_member_receiver_available(object, member).then_some(member)
 }
 
-pub fn unsupported_sequence_member(object: &Type, name: &str) -> bool {
-    sequence_view_ownership(object).is_some_and(|owned_array| {
-        builtin_owner(object)
-            .and_then(|(owner, _, _)| rils_builtins::builtin_member(owner, name))
-            .is_some_and(|member| !rils_builtins::sequence_view_member(member, owned_array))
-    })
-}
-
-fn sequence_view_ownership(ty: &Type) -> Option<bool> {
-    match ty {
-        Type::Reference { inner, .. } => sequence_view_ownership(inner).map(|_| false),
-        Type::Array { .. } => Some(true),
-        Type::Slice(_) => Some(false),
-        _ => None,
-    }
+/// A borrowed structural view cannot acquire an owned receiver via trait fallback.
+pub fn builtin_member_receiver_available(
+    object: &Type,
+    member: &rils_builtins::BuiltinMember,
+) -> bool {
+    !matches!(object, Type::Reference { .. })
+        || member.receiver != Some(rils_builtins::ReceiverMode::Owned)
+        || builtin_owner_name(object)
+            .and_then(rils_builtins::builtin)
+            .is_none_or(|owner| owner.structural_sequence.is_none())
 }
 
 /// Builds the type-erased ABI signature used when a built-in member is
@@ -433,6 +415,7 @@ pub fn builtin_type_name(name: &str) -> Option<&'static str> {
             | rils_builtins::BuiltinKind::Enum
     )
     .then_some(declaration.path)
+    .filter(|_| declaration.structural_sequence.is_none())
 }
 
 pub fn builtin_trait_name(name: &str) -> Option<&'static str> {
@@ -443,20 +426,26 @@ pub fn builtin_trait_name(name: &str) -> Option<&'static str> {
 pub(crate) fn builtin_named_declaration(
     name: &str,
 ) -> Option<&'static rils_builtins::BuiltinDeclaration> {
-    rils_builtins::builtin(name).or_else(|| {
-        let (module, exported_name) = name.rsplit_once("::")?;
-        if rils_builtins::builtin_module_members(module).contains(&exported_name) {
-            rils_builtins::builtin(exported_name)
-        } else {
-            None
-        }
-    })
+    rils_builtins::builtin(name)
+        .or_else(|| {
+            let (module, exported_name) = name.rsplit_once("::")?;
+            if rils_builtins::builtin_module_members(module).contains(&exported_name) {
+                rils_builtins::builtin(exported_name)
+            } else {
+                None
+            }
+        })
+        .filter(|declaration| declaration.structural_sequence.is_none())
 }
 
-/// Exact native declarations, excluding references and sequence method views.
+/// Exact native declarations, including explicitly mapped structural types.
+/// References do not inherit the owned receiver's trait implementations.
 pub fn builtin_type_arguments(
     object: &Type,
 ) -> Option<(&'static rils_builtins::BuiltinDeclaration, Vec<&Type>)> {
+    if let Some((declaration, argument)) = mapped_sequence(object) {
+        return Some((declaration, vec![argument]));
+    }
     let (name, arguments) = match object {
         Type::Unit => ("()", Vec::new()),
         Type::Bool => ("bool", Vec::new()),
@@ -470,6 +459,9 @@ pub fn builtin_type_arguments(
         _ => return None,
     };
     let declaration = builtin_named_declaration(name)?;
+    if declaration.structural_sequence.is_some() {
+        return None;
+    }
     if arguments.len() == declaration.type_parameters.len()
         && !builtin_instance_supported(declaration, object)
         && object.is_concrete_type()
@@ -502,25 +494,44 @@ pub fn builtin_type_arguments(
 pub(crate) fn builtin_owner(
     object: &Type,
 ) -> Option<(&'static str, Type, HashMap<&'static str, Type>)> {
-    let mut generics = HashMap::new();
-    match object {
-        Type::Reference { inner, .. } => builtin_owner(inner),
-        Type::Array { element, .. } => {
-            generics.insert("T", (**element).clone());
-            Some(("Vec", object.clone(), generics))
-        }
-        Type::Slice(element) => {
-            generics.insert("T", (**element).clone());
-            Some(("Vec", object.clone(), generics))
-        }
-        _ => {
-            let (declaration, arguments) = builtin_type_arguments(object)?;
-            for (parameter, argument) in declaration.type_parameters.iter().zip(arguments) {
-                generics.insert(*parameter, argument.clone());
-            }
-            Some((declaration.path, object.clone(), generics))
-        }
+    if let Type::Reference { inner, .. } = object {
+        return builtin_owner(inner);
     }
+    if let Some((declaration, _)) = mapped_sequence(object) {
+        let bindings = declaration
+            .structural_sequence?
+            .bindings(object)?
+            .into_iter()
+            .collect();
+        return Some((declaration.path, object.clone(), bindings));
+    }
+    let (declaration, arguments) = builtin_type_arguments(object)?;
+    let generics = declaration
+        .type_parameters
+        .iter()
+        .zip(arguments)
+        .map(|(parameter, argument)| (*parameter, argument.clone()))
+        .collect();
+    Some((declaration.path, object.clone(), generics))
+}
+
+fn mapped_sequence(object: &Type) -> Option<(&'static rils_builtins::BuiltinDeclaration, &Type)> {
+    static MAPPINGS: std::sync::OnceLock<Vec<&'static rils_builtins::BuiltinDeclaration>> =
+        std::sync::OnceLock::new();
+    MAPPINGS
+        .get_or_init(|| {
+            rils_builtins::BUILTINS
+                .iter()
+                .filter(|item| item.structural_sequence.is_some())
+                .collect()
+        })
+        .iter()
+        .find_map(|declaration| {
+            declaration
+                .structural_sequence?
+                .argument(object)
+                .map(|argument| (*declaration, argument))
+        })
 }
 
 /// Resolve a declaration pattern using its concrete owner and generic bindings.
@@ -540,10 +551,23 @@ pub fn resolve_member_pattern(
             element: Box::new(resolve_member_pattern(*element, self_type, generics)),
             length,
         },
-        TypePattern::ArrayParameter { element, length } => Type::ArrayParameter {
-            element: Box::new(resolve_member_pattern(*element, self_type, generics)),
-            length: length.into(),
-        },
+        TypePattern::ArrayParameter { element, length } => {
+            let element = Box::new(resolve_member_pattern(*element, self_type, generics));
+            match generics.get(length) {
+                Some(Type::ConstUsize(length)) => Type::Array {
+                    element,
+                    length: *length,
+                },
+                Some(Type::Variable(length)) => Type::ArrayParameter {
+                    element,
+                    length: length.clone(),
+                },
+                _ => Type::ArrayParameter {
+                    element,
+                    length: length.into(),
+                },
+            }
+        }
         TypePattern::Slice(element) => Type::Slice(Box::new(resolve_member_pattern(
             *element, self_type, generics,
         ))),

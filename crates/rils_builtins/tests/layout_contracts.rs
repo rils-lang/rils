@@ -8,7 +8,7 @@ fn every_type_has_an_explicit_layout_contract() {
             matches!(
                 declaration.kind,
                 BuiltinKind::Primitive | BuiltinKind::Struct | BuiltinKind::Enum
-            ),
+            ) && declaration.structural_sequence.is_none(),
             "{}",
             declaration.path,
         );

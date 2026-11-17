@@ -143,6 +143,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             let members = super::trait_calls::members(&definition, mapping)?;
             Ok(quote! {
                 crate::BuiltinDeclaration {
+            structural_sequence: None,
                     path: #name,
                     kind: crate::BuiltinKind::Primitive,
                     opaque_native: false,
