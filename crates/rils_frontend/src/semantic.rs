@@ -20,7 +20,7 @@ mod syntax_ids;
 mod visit;
 
 pub use declaration_types::{
-    DeclarationTypeResolver, TraitObligation, requires_storage_declaration,
+    DeclarationTypeResolver, SourceMethodId, TraitObligation, requires_storage_declaration,
 };
 pub use expression_ids::ExpressionIdentityMap;
 pub(crate) use expression_ids::{ExpressionIds, ExpressionTypes};

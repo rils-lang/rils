@@ -1,0 +1,17 @@
+trait Build { fn build() -> Self; }
+impl Build for bool { fn build() -> Self { true } }
+type Flag = bool;
+assert!(bool::build());
+assert!(Flag::build());
+trait Consume { fn consume(self) -> usize; }
+impl Consume for string { fn consume(self) -> usize { self.len() } }
+let message = "hello";
+assert!(message.consume() == 5usize);
+trait Count {
+    fn count(&self) -> usize;
+    fn twice(&self) -> usize { self.count() + self.count() }
+}
+impl Count for Vec<i32> { fn count(&self) -> usize { self.len() } }
+let values = Vec::from([1, 2, 3]);
+assert!(values.twice() == 6usize);
+true

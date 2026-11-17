@@ -6,6 +6,7 @@ use crate::{types::Type, value::Value};
 mod declarations;
 mod generic_types;
 mod signatures;
+mod source_methods;
 use declarations::TypeDeclarations;
 
 pub type EnvironmentRef = Rc<RefCell<Environment>>;

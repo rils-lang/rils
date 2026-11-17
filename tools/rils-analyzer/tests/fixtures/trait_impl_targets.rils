@@ -1,0 +1,7 @@
+trait Inspect { fn inspect(&self, offset: i32) -> i32; }
+impl Inspect for bool { fn inspect(&self, offset: i32) -> i32 { offset } }
+impl Inspect for Vec<i32> { fn inspect(&self, offset: i32) -> i32 { offset + 1 } }
+let flag = true;
+let first = flag.inspect(1);
+let values = Vec::from([1, 2]);
+let second = values.inspect(2);

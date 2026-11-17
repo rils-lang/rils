@@ -1,0 +1,7 @@
+mod contract;
+mod implementation;
+use contract::Inspect as View;
+let item = true;
+assert!(<bool as View>::inspect(&item) == 7);
+assert!(item.inspect() == 7);
+true

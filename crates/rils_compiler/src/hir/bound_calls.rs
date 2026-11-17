@@ -2,6 +2,18 @@
 use super::*;
 
 impl FunctionLowerer<'_> {
+    pub(super) fn source_trait_callable(
+        &self,
+        target: &Type,
+        required: &Type,
+        member: &str,
+    ) -> Option<MethodInfo> {
+        let location = self
+            .declaration_types
+            .source_trait_method(target, required, member)?;
+        self.trait_callables.get(&location).copied()
+    }
+
     /// Resolve a trait-qualified associated call against the concrete receiver
     /// before considering a native fallback. This also handles trait aliases
     /// and calls from an instantiated generic body.
@@ -28,15 +40,16 @@ impl FunctionLowerer<'_> {
             let name = rils_frontend::builtin_impl_function_name(implementation, member);
             return self.declared_body_call(call, &name, mode).map(Some);
         }
-        let target = match receiver {
-            Type::Reference { inner, .. } => *inner,
-            target => target,
-        };
-        let Type::Named {
-            name: owner_name, ..
-        } = &target
-        else {
-            return Ok(None);
+        let target = match (
+            self.declaration_types
+                .trait_receiver_mode(&required, member),
+            receiver,
+        ) {
+            (
+                Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable),
+                Type::Reference { inner, .. },
+            ) => *inner,
+            (_, receiver) => receiver,
         };
         if !self
             .declaration_types
@@ -47,17 +60,7 @@ impl FunctionLowerer<'_> {
         let Some(required) = self.declaration_types.trait_instance(&target, &required) else {
             return Ok(None);
         };
-        let Some(template) = self
-            .declaration_types
-            .trait_implementation_template(&target, &required)
-        else {
-            return Ok(None);
-        };
-        let Some(callable) = self
-            .trait_callables
-            .get(&(owner_name.clone(), template.to_string(), member.clone()))
-            .copied()
-        else {
+        let Some(callable) = self.source_trait_callable(&target, &required, member) else {
             return Ok(None);
         };
         let actual = arguments
@@ -103,9 +106,6 @@ impl FunctionLowerer<'_> {
             _ => return Ok(None),
         };
         let target = self.signature_type(raw);
-        let Type::Named { name: owner, .. } = &target else {
-            return Ok(None);
-        };
         let bounds = bounds
             .iter()
             .map(|bound| self.signature_type(bound))
@@ -121,15 +121,7 @@ impl FunctionLowerer<'_> {
         }
         Ok(candidates
             .first()
-            .and_then(|(owner_trait, _)| {
-                let template = self
-                    .declaration_types
-                    .trait_implementation_template(&target, owner_trait)
-                    .unwrap_or_else(|| owner_trait.clone());
-                self.trait_callables
-                    .get(&(owner.clone(), template.to_string(), member.to_owned()))
-            })
-            .copied())
+            .and_then(|(owner_trait, _)| self.source_trait_callable(&target, owner_trait, member)))
     }
     pub(super) fn concrete_builtin_call(
         &self,
@@ -244,16 +236,7 @@ impl FunctionLowerer<'_> {
             }
             return self.default_expression(&target, call.span()).map(Some);
         }
-        let template = self
-            .declaration_types
-            .trait_implementation_template(&target, required)
-            .unwrap_or_else(|| required.clone())
-            .to_string();
-        if let Type::Named { name, .. } = &target
-            && let Some(callable) =
-                self.trait_callables
-                    .get(&(name.clone(), template, member.clone()))
-        {
+        if let Some(callable) = self.source_trait_callable(&target, required, member) {
             return self
                 .direct_function_call(callable.function, call, callee, arguments)
                 .map(Some);

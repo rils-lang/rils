@@ -217,17 +217,31 @@ impl DeclarationTypeResolver {
                 .substitute(&bindings),
             ));
         }
-        let signature =
-            crate::standard_library::builtin_trait_member_type(trait_name, target, member)?;
+        let name = crate::standard_library::builtin_trait_name(trait_name)?;
+        let declaration = rils_builtins::builtin(name)?;
+        let method = declaration.member(member)?;
+        let signature = method.signature?;
         let Type::Named { arguments, .. } = self.trait_instance(target, required)? else {
             return None;
         };
-        let bindings = builtin_trait_parameters(trait_name)?
+        let mut generics = declaration
+            .type_parameters
             .iter()
-            .map(|parameter| parameter.name.clone())
+            .copied()
             .zip(arguments)
-            .collect();
-        Some(signature.substitute(&bindings))
+            .collect::<HashMap<_, _>>();
+        generics.extend(
+            method
+                .type_parameters
+                .iter()
+                .map(|name| (*name, Type::Variable((*name).into()))),
+        );
+        let resolve =
+            |pattern| crate::standard_library::resolve_member_pattern(pattern, target, &generics);
+        Some(self.resolve_canonical(&Type::function(
+            signature.parameters.iter().copied().map(resolve).collect(),
+            resolve(signature.result),
+        )))
     }
 }
 

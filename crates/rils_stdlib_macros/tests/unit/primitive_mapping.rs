@@ -91,13 +91,13 @@ fn primitive_bridges_reject_signatures_without_owned_conversion() {
 }
 
 #[test]
-fn primitive_declaration_mode_keeps_source_impls_separate_from_user_extensions() {
+fn primitive_impl_targets_parse_for_both_source_and_builtin_declarations() {
     for target in ["bool", "char", "()"] {
         let source = format!("impl Default for {target} {{ fn default() -> Self {{}} }}");
         assert!(
             rils_syntax::parser::parse_builtin_declarations(rils_syntax::lex(&source).unwrap())
                 .is_ok()
         );
-        assert!(rils_syntax::parser::parse(rils_syntax::lex(&source).unwrap()).is_err());
+        assert!(rils_syntax::parser::parse(rils_syntax::lex(&source).unwrap()).is_ok());
     }
 }

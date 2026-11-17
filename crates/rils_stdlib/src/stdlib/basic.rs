@@ -69,6 +69,7 @@ mod boxed {
     /// An owned heap indirection for recursive data structures.
     #[rils_struct]
     #[rils_native(opaque, rils_stdlib::stdlib::basic::Box)]
+    #[rils_fundamental]
     pub struct Box<T>(std::boxed::Box<T>);
 
     impl<T> Box<T> {

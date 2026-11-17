@@ -34,7 +34,7 @@ enum DeclarationNamespace {
     Symbol,
 }
 pub use functions::GenericFunctionDeclaration;
-pub use obligations::TraitObligation;
+pub use obligations::{SourceMethodId, TraitObligation};
 
 /// Owned sums need both branch types even when only one branch is present.
 /// Indexed aggregates carry these declarations recursively; references do not.
@@ -256,6 +256,15 @@ impl DeclarationTypeResolver {
                             parameters: generic_parameters.clone(),
                             associated_types: associated_types.clone(),
                             methods: methods.iter().map(|method| method.name.clone()).collect(),
+                            method_locations: methods
+                                .iter()
+                                .map(|method| {
+                                    (
+                                        method.name.clone(),
+                                        SourceMethodId::new(*span, trait_name, &method.name),
+                                    )
+                                })
+                                .collect(),
                             field_traits: derived_fields::for_implementation(
                                 statements, target, trait_name, *span,
                             ),

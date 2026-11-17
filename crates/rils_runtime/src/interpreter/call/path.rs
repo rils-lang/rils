@@ -29,6 +29,9 @@ pub(super) fn resolve_associated_path(
     if let Some(selector) = builtin_impl_selector(&target, member, &environment) {
         return Ok(selector);
     }
+    if let Some(function) = source_associated_method(&target, member, &environment) {
+        return Ok(function);
+    }
     match base {
         crate::value::Declaration::TypeAlias(alias) => {
             let target = expand_type_aliases(
@@ -166,6 +169,9 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
     span: Span,
 ) -> Result<Value, RuntimeError> {
     let target = expand_resolved_type(target, environment, span)?;
+    if let Some(function) = source_associated_method(&target, member, environment) {
+        return Ok(function);
+    }
     if let Some(selector) = builtin_impl_selector(&target, member, environment) {
         return Ok(selector);
     }
@@ -205,6 +211,26 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
         ),
         span,
     ))
+}
+
+fn source_associated_method(
+    target: &Type,
+    member: &str,
+    environment: &EnvironmentRef,
+) -> Option<Value> {
+    let declarations = environment.borrow().declaration_types();
+    let candidates = declarations.member_candidates(target, member)?;
+    let eligible = candidates
+        .iter()
+        .filter(|(_, result)| *result == rils_frontend::semantic::TraitObligation::Satisfied)
+        .collect::<Vec<_>>();
+    let [(required, _)] = eligible.as_slice() else {
+        return None;
+    };
+    environment
+        .borrow()
+        .source_trait_method(target, required, member)
+        .map(Value::from_callable)
 }
 
 fn builtin_impl_selector(
@@ -316,30 +342,16 @@ pub(super) fn resolve_qualified_path(
     {
         *name = trait_name.to_owned();
     }
-    if let Type::Named { name, .. } = &target {
-        let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        let methods =
-            match super::super::execution::resolve_visible_declaration(&path, environment, span)? {
-                crate::value::Declaration::StructType(owner) => owner
-                    .trait_methods
-                    .borrow()
-                    .get(&trait_instance.to_string())
-                    .cloned(),
-                crate::value::Declaration::EnumType(owner) => owner
-                    .trait_methods
-                    .borrow()
-                    .get(&trait_instance.to_string())
-                    .cloned(),
-                _ => None,
-            };
-        if let Some(function) = methods.and_then(|methods| methods.get(member).cloned())
-            && function
-                .parameters
-                .first()
-                .is_none_or(|parameter| parameter.name != "self")
-        {
-            return Ok(Value::from_callable(function));
-        }
+    if let Some(function) =
+        environment
+            .borrow()
+            .source_trait_method(&target, &trait_instance, member)
+        && function
+            .parameters
+            .first()
+            .is_none_or(|parameter| parameter.name != "self")
+    {
+        return Ok(Value::from_callable(function));
     }
     Ok(Value::from_callable(Rc::new(TraitMethodSelector {
         target: Some(target),

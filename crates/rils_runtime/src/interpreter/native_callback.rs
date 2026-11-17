@@ -10,35 +10,22 @@ impl Interpreter {
         span: Span,
         environment: EnvironmentRef,
     ) -> Result<Option<Value>, RuntimeError> {
-        if let Some(symbol) = Type::of_value(&receiver).and_then(|ty| {
-            crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
-        }) {
+        let target = Type::of_value(&receiver);
+        let function = target.as_ref().and_then(|target| {
+            environment
+                .borrow()
+                .source_trait_method(target, trait_type, method)
+        });
+        if function.is_none()
+            && let Some(symbol) = target.as_ref().and_then(|ty| {
+                crate::runtime_builtins::native_owned_trait_symbol(ty, trait_type, method)
+            })
+        {
             arguments.insert(0, receiver);
             return self
                 .call_native_owned_symbol(symbol, arguments, None, span, environment)
                 .map(Some);
         }
-        let definition = rils_execution::value::native_instance::value_definition(&receiver)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        let methods = match &definition {
-            Some(crate::value::Declaration::StructType(definition)) => &definition.trait_methods,
-            Some(crate::value::Declaration::EnumType(definition)) => &definition.trait_methods,
-            _ => return Ok(None),
-        };
-        let receiver_type = Type::of_value(&receiver);
-        let template = receiver_type.as_ref().and_then(|target| {
-            environment
-                .borrow()
-                .declaration_types()
-                .trait_implementation_template(target, trait_type)
-        });
-        let trait_name = template.as_ref().unwrap_or(trait_type).to_string();
-        let function = methods
-            .borrow()
-            .iter()
-            .find(|(name, _)| crate::runtime_builtins::same_trait(name, &trait_name))
-            .and_then(|(_, methods)| methods.get(method))
-            .cloned();
         let Some(function) = function else {
             return Ok(None);
         };
@@ -54,27 +41,12 @@ impl Interpreter {
         mut arguments: Vec<Value>,
         span: Span,
     ) -> Result<Option<Value>, RuntimeError> {
-        let definition = rils_execution::value::native_instance::value_definition(receiver)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        let methods = match &definition {
-            Some(crate::value::Declaration::StructType(definition)) => &definition.trait_methods,
-            Some(crate::value::Declaration::EnumType(definition)) => &definition.trait_methods,
-            _ => return Ok(None),
-        };
         let target = rils_execution::runtime_type::receiver_type(receiver);
-        let template = target.as_ref().and_then(|target| {
+        let function = target.as_ref().and_then(|target| {
             self.globals
                 .borrow()
-                .declaration_types()
-                .trait_implementation_template(target, trait_type)
+                .source_trait_method(target, trait_type, method)
         });
-        let trait_name = template.as_ref().unwrap_or(trait_type).to_string();
-        let function = methods
-            .borrow()
-            .iter()
-            .find(|(name, _)| crate::runtime_builtins::same_trait(name, &trait_name))
-            .and_then(|(_, methods)| methods.get(method))
-            .cloned();
         let Some(function) = function else {
             return Ok(None);
         };

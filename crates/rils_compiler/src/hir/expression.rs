@@ -166,7 +166,7 @@ impl<'a> FunctionLowerer<'a> {
                 })?;
                 Ok(HirExpression::BindMethod {
                     function: self.instantiate_bound_method(method, object, expression, &[])?,
-                    receiver: Box::new(self.method_receiver(object, receiver)?),
+                    receiver: Box::new(self.source_method_receiver(object, name, receiver)?),
                     span: *span,
                 })
             }
@@ -298,11 +298,16 @@ impl<'a> FunctionLowerer<'a> {
                         },
                     );
                 }
-                let integer = self.expression_type(left).and_then(|value| match value {
-                    Type::Integer(integer) => Some(integer),
-                    _ => None,
+                let numeric = self.expression_type(left).is_some_and(|ty| {
+                    ty.is_numeric() && self.expression_type(right).as_ref() == Some(&ty)
                 });
-                let numeric = self.expression_type(left).is_some_and(|ty| ty.is_numeric());
+                let integer = self
+                    .expression_type(left)
+                    .filter(|_| numeric)
+                    .and_then(|value| match value {
+                        Type::Integer(integer) => Some(integer),
+                        _ => None,
+                    });
                 let borrowed = !numeric
                     && matches!(
                         operator,
@@ -436,16 +441,8 @@ impl<'a> FunctionLowerer<'a> {
                             rils_frontend::builtin_impl_function_name(implementation, member);
                         return self.declared_body_call(expression, &name, receiver);
                     }
-                    let implementation_trait = self
-                        .declaration_types
-                        .trait_implementation_template(&target, &qualified_trait)
-                        .unwrap_or_else(|| qualified_trait.clone());
-                    if let Type::Named { name: owner, .. } = &target
-                        && let Some(callable) = self.trait_callables.get(&(
-                            owner.clone(),
-                            implementation_trait.to_string(),
-                            member.clone(),
-                        ))
+                    if let Some(callable) =
+                        self.source_trait_callable(&target, &qualified_trait, member)
                     {
                         return self.direct_function_call(
                             callable.function,
@@ -483,25 +480,6 @@ impl<'a> FunctionLowerer<'a> {
                                 .collect::<Result<_, _>>()?,
                             span: *span,
                         });
-                    }
-                    if let (
-                        Type::Named { name: owner, .. },
-                        Type::Named {
-                            name: trait_name, ..
-                        },
-                    ) = (&target, &resolved_trait)
-                        && let Some(callable) = self.trait_callables.get(&(
-                            owner.clone(),
-                            trait_name.clone(),
-                            member.clone(),
-                        ))
-                    {
-                        return self.direct_function_call(
-                            callable.function,
-                            expression,
-                            callee,
-                            arguments,
-                        );
                     }
                     if let Some(callable) = self.resolved_definition(expression_id)
                         && self
@@ -701,7 +679,7 @@ impl<'a> FunctionLowerer<'a> {
                             arguments.len() + usize::from(method.receiver.is_some()),
                         );
                         if let Some(receiver) = method.receiver {
-                            lowered.push(self.method_receiver(object, receiver)?);
+                            lowered.push(self.source_method_receiver(object, name, receiver)?);
                         }
                         lowered.extend(
                             arguments

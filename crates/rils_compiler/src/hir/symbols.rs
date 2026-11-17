@@ -24,6 +24,7 @@ pub(super) struct FunctionDeclaration<'a> {
     pub(super) exported: bool,
     pub(super) self_type: Option<Type>,
     pub(super) trait_type: Option<Type>,
+    pub(super) source_method: Option<rils_frontend::semantic::SourceMethodId>,
 }
 
 #[derive(Clone, Copy)]
@@ -34,7 +35,7 @@ pub(super) struct MethodInfo {
 }
 
 /// Canonical declaration identities for calls synthesized during lowering.
-pub(super) type TraitCallables = HashMap<(String, String, String), MethodInfo>;
+pub(super) type TraitCallables = HashMap<rils_frontend::semantic::SourceMethodId, MethodInfo>;
 
 pub(super) fn collect_trait_callables(
     statements: &[Stmt],
@@ -50,36 +51,12 @@ pub(super) fn collect_trait_callables(
                 trait_name: Some(trait_name),
                 trait_arguments,
                 methods,
+                span,
                 ..
             } => {
-                let Some(method_target) = qualified_type_name(module, target) else {
-                    continue;
-                };
+                let method_target = resolver.resolve(target, module).to_string();
                 let method_trait =
                     normalized_trait_name(resolver, target, module, trait_name, trait_arguments);
-                let resolved_target = resolver.resolve(target, module);
-                let Type::Named { name: target, .. } = &resolved_target else {
-                    continue;
-                };
-                let Type::Named {
-                    name: trait_name, ..
-                } = resolver.resolve(&Type::named(trait_name), module)
-                else {
-                    continue;
-                };
-                let trait_name = rils_frontend::standard_library::builtin_trait_name(&trait_name)
-                    .unwrap_or(&trait_name);
-                let required = Type::Named {
-                    name: trait_name.to_owned(),
-                    arguments: trait_arguments
-                        .iter()
-                        .map(|argument| resolver.resolve(argument, module))
-                        .collect(),
-                };
-                let trait_name = resolver
-                    .trait_instance(&resolved_target, &required)
-                    .unwrap_or(required)
-                    .to_string();
                 for method in methods {
                     if let Some(callable) = callables.get(&method_key(
                         &method_target,
@@ -87,7 +64,11 @@ pub(super) fn collect_trait_callables(
                         &method.name,
                     )) {
                         result.insert(
-                            (target.clone(), trait_name.clone(), method.name.clone()),
+                            rils_frontend::semantic::SourceMethodId::new(
+                                *span,
+                                trait_name,
+                                &method.name,
+                            ),
                             *callable,
                         );
                     }
@@ -143,6 +124,7 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
         exported,
         self_type: None,
         trait_type: None,
+        source_method: None,
     })
 }
 
@@ -499,9 +481,7 @@ pub(super) fn collect_method_symbols(
                 span,
                 ..
             } => {
-                let Some(target_name) = qualified_type_name(prefix, target) else {
-                    continue;
-                };
+                let target_name = resolver.resolve(target, prefix).to_string();
                 let trait_name = trait_name.as_deref().map(|name| {
                     normalized_trait_name(resolver, target, prefix, name, trait_arguments)
                 });
@@ -553,14 +533,14 @@ pub(super) fn collect_method_declarations<'a>(
                 generic_parameters,
                 methods: definitions,
                 trait_arguments,
+                span: implementation_span,
                 ..
             } => {
-                let Some(target_name) = qualified_type_name(prefix, target) else {
-                    continue;
-                };
+                let target_name = resolver.resolve(target, prefix).to_string();
                 let trait_instance = trait_name.as_ref().map(|name| {
                     normalized_trait_name(resolver, target, prefix, name, trait_arguments)
                 });
+                let source_trait = trait_name.as_deref().unwrap_or_default();
                 let trait_name = trait_name
                     .as_deref()
                     .map(|name| qualify_symbol(prefix, name));
@@ -578,6 +558,11 @@ pub(super) fn collect_method_declarations<'a>(
                             owner_parameter_count: generic_parameters.len(),
                             name: &method.name,
                             name_span: method.name_span,
+                            source_method: Some(rils_frontend::semantic::SourceMethodId::new(
+                                *implementation_span,
+                                source_trait,
+                                &method.name,
+                            )),
                             qualified_name: qualified_name(
                                 method.definition_module.as_deref().unwrap_or(prefix),
                                 &method.name,
@@ -591,13 +576,7 @@ pub(super) fn collect_method_declarations<'a>(
                                 name: name.clone(),
                                 arguments: trait_arguments.clone(),
                             }),
-                            self_type: Some(match target {
-                                Type::Named { arguments, .. } => Type::Named {
-                                    name: target_name.clone(),
-                                    arguments: arguments.clone(),
-                                },
-                                _ => unreachable!("qualified_type_name requires a named target"),
-                            }),
+                            self_type: Some(resolver.resolve(target, prefix)),
                         },
                     ));
                 }
@@ -619,13 +598,6 @@ pub(super) fn collect_method_declarations<'a>(
             }
             _ => {}
         }
-    }
-}
-
-pub(super) fn qualified_type_name(prefix: &[String], ty: &Type) -> Option<String> {
-    match ty {
-        Type::Named { name, .. } => Some(qualify_symbol(prefix, name)),
-        _ => None,
     }
 }
 

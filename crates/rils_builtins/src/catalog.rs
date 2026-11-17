@@ -81,6 +81,8 @@ pub struct BuiltinDeclaration {
     pub kind: BuiltinKind,
     /// Rust-backed struct storage has fields Rils cannot initialize directly.
     pub opaque_native: bool,
+    /// The single language type argument transmits locality for orphan checks.
+    pub fundamental: bool,
     /// Layout dependencies generated from the same declaration as the backend.
     /// Non-type declarations have no layout contract.
     pub layout: Option<BuiltinLayout>,

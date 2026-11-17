@@ -503,6 +503,11 @@ impl<'a> Inferencer<'a> {
         if let Some(member) = self.bound_member_type(object_type, field) {
             return member;
         }
+        if !self.declaration_types.has_field(object_type, field)
+            && let Some(member) = self.selected_member_type(object_type, field, true)
+        {
+            return member;
+        }
         if let Some(member) = self.blanket_member_type(object_type, field) {
             return member;
         }

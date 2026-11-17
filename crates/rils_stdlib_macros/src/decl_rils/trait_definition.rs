@@ -399,6 +399,7 @@ impl Input {
                 path: #name,
                 kind: crate::BuiltinKind::Trait,
                 opaque_native: false,
+                fundamental: false,
                     layout: None,
             native_instances: &[],
             entry: None,

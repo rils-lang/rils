@@ -24,18 +24,15 @@ impl Interpreter {
                 }
                 let target = expand_source_type(target, &environment, *span)?;
                 let target = &target;
-                let Type::Named {
-                    name: target_name, ..
-                } = target
-                else {
-                    unreachable!("parser validates impl targets");
+                let target_name = target.to_string();
+                let target_value = match target {
+                    Type::Named { name, .. } => {
+                        environment.borrow().get_declaration(name).ok_or_else(|| {
+                            RuntimeError::new(format!("unknown impl target `{name}`"), *span)
+                        })?
+                    }
+                    target => crate::value::Declaration::BuiltinType(target.clone()),
                 };
-                let target_value = environment
-                    .borrow()
-                    .get_declaration(target_name)
-                    .ok_or_else(|| {
-                        RuntimeError::new(format!("unknown impl target `{target_name}`"), *span)
-                    })?;
                 let trait_definition = trait_name
                     .as_ref()
                     .map(|trait_name| {
@@ -314,29 +311,14 @@ impl Interpreter {
                             *span,
                         ));
                     }
-                    let implemented = implemented_traits(&target_value).ok_or_else(|| {
-                        RuntimeError::new(format!("`{target_name}` is not a struct or enum"), *span)
-                    })?;
-                    let target_type_name = match &target_value {
-                        crate::value::Declaration::StructType(definition) => &definition.name,
-                        crate::value::Declaration::EnumType(definition) => &definition.name,
-                        _ => unreachable!("implementation target was validated"),
-                    };
-                    let pending = self
-                        .pending_value_traits
-                        .remove(&(target_type_name.clone(), definition.name.clone()));
-                    if implemented
-                        .borrow()
-                        .contains(trait_instance.as_ref().expect("trait instance"))
-                        && !pending
-                    {
-                        return Err(RuntimeError::new(
-                            format!(
-                                "trait `{}` is already implemented for `{target_name}`",
-                                definition.name
-                            ),
-                            *span,
-                        ));
+                    if implemented_traits(&target_value).is_some() {
+                        let target_type_name = match &target_value {
+                            crate::value::Declaration::StructType(definition) => &definition.name,
+                            crate::value::Declaration::EnumType(definition) => &definition.name,
+                            _ => unreachable!("implementation target was validated"),
+                        };
+                        self.pending_value_traits
+                            .remove(&(target_type_name.clone(), definition.name.clone()));
                     }
                 }
                 for method in methods {
@@ -437,6 +419,14 @@ impl Interpreter {
                         semantic_expression_ids,
                         typeck_results: self.typeck_results.clone(),
                     });
+                    environment.borrow().register_source_method(
+                        rils_frontend::semantic::SourceMethodId::new(
+                            *span,
+                            trait_name.as_deref().unwrap_or_default(),
+                            &method.name,
+                        ),
+                        function.clone(),
+                    );
                     let (inherent_methods, trait_methods) = match &target_value {
                         crate::value::Declaration::StructType(definition) => {
                             if trait_definition.is_none()
@@ -472,6 +462,7 @@ impl Interpreter {
                             }
                             (&definition.methods, &definition.trait_methods)
                         }
+                        _ if trait_definition.is_some() => continue,
                         _ => {
                             return Err(RuntimeError::new(
                                 format!("`{target_name}` is not a struct or enum"),
@@ -479,20 +470,11 @@ impl Interpreter {
                             ));
                         }
                     };
-                    if let Some(trait_definition) = &trait_definition {
+                    if trait_definition.is_some() {
                         let mut all_trait_methods = trait_methods.borrow_mut();
                         let trait_table = all_trait_methods
                             .entry(trait_instance.clone().expect("trait instance"))
                             .or_default();
-                        if trait_table.contains_key(&method.name) {
-                            return Err(RuntimeError::new(
-                                format!(
-                                    "duplicate method `<{target_name} as {}>::{}`",
-                                    trait_definition.name, method.name
-                                ),
-                                method.span,
-                            ));
-                        }
                         trait_table.insert(method.name.clone(), function);
                     } else {
                         if inherent_methods.borrow().contains_key(&method.name) {
@@ -522,10 +504,11 @@ impl Interpreter {
                         }
                         _ => {}
                     }
-                    implemented_traits(&target_value)
-                        .expect("validated nominal impl target")
-                        .borrow_mut()
-                        .insert(trait_instance.expect("trait instance"));
+                    if let Some(implemented) = implemented_traits(&target_value) {
+                        implemented
+                            .borrow_mut()
+                            .insert(trait_instance.expect("trait instance"));
+                    }
                 }
                 Ok(Flow::Value(Value::from(
                     rils_execution::value::native_unit(),

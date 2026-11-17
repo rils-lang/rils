@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn trait_impl_targets_fundamental_marker_is_validated_and_stripped() {
+    let fixture = syn::parse_file(include_str!("../fixtures/fundamental.rs")).unwrap();
+    for item in fixture.items {
+        let Item::Mod(module) = item else {
+            panic!("fixture module");
+        };
+        let name = module.ident.to_string();
+        let result = expand_with_layouts(syn::parse_quote!(core::fixture), module, true);
+        if name == "valid" {
+            let generated: syn::File = syn::parse2(result.unwrap()).unwrap();
+            let module = generated
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Mod(module) if module.ident == "valid" => Some(module),
+                    _ => None,
+                })
+                .unwrap();
+            for item in &module.content.as_ref().unwrap().1 {
+                if let Item::Struct(item) = item {
+                    assert!(
+                        item.attrs
+                            .iter()
+                            .all(|attr| !attr.path().is_ident("rils_fundamental"))
+                    );
+                }
+            }
+        } else {
+            assert!(result.is_err(), "{name}");
+        }
+    }
+}
+
+#[test]
 fn derive_field_requirements_accept_nonempty_trait_paths() {
     let marker =
         syn::parse_str::<DeriveMarker>("Marker, fields(core::cmp::Eq, core::hash::Hash)").unwrap();

@@ -62,13 +62,13 @@ impl Server {
                     // associated types; prefer it to generated source symbols.
                     inherent_items.retain(|item| {
                         !analysis
-                            .builtin_default_members(receiver_type)
+                            .declared_trait_members(receiver_type)
                             .iter()
                             .any(|(_, name, _)| item["filterText"].as_str() == Some(name.as_str()))
                     });
                     inherent_items.extend(
                         analysis
-                            .builtin_default_members(receiver_type)
+                            .declared_trait_members(receiver_type)
                             .iter()
                             .filter(|(_, name, _)| name.starts_with(&member_prefix))
                             .map(|(owner, name, signature)| {

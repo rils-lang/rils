@@ -1,0 +1,10 @@
+trait Identify { fn identify(&self) -> i32; }
+impl Identify for Vec<i32> { fn identify(&self) -> i32 { 1 } }
+impl Identify for Vec<bool> { fn identify(&self) -> i32 { 2 } }
+impl Identify for [i32; 2] { fn identify(&self) -> i32 { 3 } }
+impl Identify for [i32; 3] { fn identify(&self) -> i32 { 4 } }
+let ints = Vec::from([1, 2]);
+let bools = Vec::from([true, false]);
+let two = [1, 2];
+let three = [1, 2, 3];
+ints.identify() == 1 && bools.identify() == 2 && two.identify() == 3 && three.identify() == 4

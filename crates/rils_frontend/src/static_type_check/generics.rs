@@ -7,7 +7,7 @@ impl Checker<'_> {
         expression: &Expr,
         arguments: Option<&[Expr]>,
     ) {
-        let (mut target, name) = match expression {
+        let (target, name) = match expression {
             Expr::Member { object, name, .. } => (self.ty(object), name),
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
                 let Some((name, owner)) = segments.split_last() else {
@@ -30,10 +30,8 @@ impl Checker<'_> {
             }
             _ => return,
         };
-        while let Type::Reference { inner, .. } = target {
-            target = *inner;
-        }
         let target = self.syntax_type(&target);
+        let target = self.declaration_types.member_target(&target, name).clone();
         if matches!(expression, Expr::Path { .. } | Expr::GenericPath { .. })
             && matches!(&target, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some())
         {
@@ -86,7 +84,8 @@ impl Checker<'_> {
             .iter()
             .filter(|(_, result)| *result == crate::semantic::TraitObligation::Satisfied)
             .collect::<Vec<_>>();
-        if available.is_empty()
+        if available.len() != 1
+            && available.windows(2).all(|pair| matches!((&pair[0].0, &pair[1].0), (Type::Named { name: left, .. }, Type::Named { name: right, .. }) if left == right))
             && let Some(arguments) = arguments.filter(|_| matches!(expression, Expr::Member { .. }))
         {
             let arguments = arguments

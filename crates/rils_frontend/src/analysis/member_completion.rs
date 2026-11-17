@@ -2,13 +2,9 @@
 use super::*;
 
 impl DocumentAnalysis {
-    /// Applicable source defaults retain the selected trait and resolved signature.
-    pub fn builtin_default_members(&self, receiver: &Type) -> &[(Type, String, Type)] {
-        let receiver = match receiver {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            receiver => receiver,
-        };
-        self.builtin_default_members
+    /// Applicable declared methods retain their selected trait and resolved signature.
+    pub fn declared_trait_members(&self, receiver: &Type) -> &[(Type, String, Type)] {
+        self.declared_trait_members
             .get(receiver)
             .map_or(&[], Vec::as_slice)
     }
@@ -35,8 +31,14 @@ impl DocumentAnalysis {
             if self.native_trait_members.contains_key(receiver) {
                 continue;
             }
-            self.builtin_default_members
-                .insert(ty.clone(), default_members(declaration_types, ty));
+            let mut declared = default_members(declaration_types, ty);
+            declared.extend(declaration_types.source_member_signatures(receiver));
+            declared.sort_by(|left, right| {
+                (&left.1, left.0.to_string()).cmp(&(&right.1, right.0.to_string()))
+            });
+            declared.dedup();
+            self.declared_trait_members
+                .insert(receiver.clone(), declared);
             let mut members = Vec::new();
             if matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name)) {
                 self.native_trait_members.insert(receiver.clone(), members);

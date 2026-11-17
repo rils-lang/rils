@@ -3,6 +3,19 @@ use rils_builtins::{
 };
 use rils_stdlib_macros::decl_rils_source;
 
+#[test]
+fn trait_impl_targets_locality_is_declared_by_the_standard_library() {
+    let fundamental = rils_builtins::BUILTINS
+        .iter()
+        .filter(|declaration| declaration.fundamental)
+        .map(|declaration| declaration.path)
+        .collect::<Vec<_>>();
+    assert_eq!(fundamental, vec!["Box"]);
+    for name in ["Vec", "Option", "Rc"] {
+        assert!(!builtin(name).unwrap().fundamental, "{name}");
+    }
+}
+
 fn native(path: &str) -> &'static rils_builtins::BuiltinDeclaration {
     native_definitions::DECLARATIONS
         .iter()

@@ -50,17 +50,9 @@ impl VirtualMachine<'_> {
         mut arguments: Vec<Value>,
         span: Span,
     ) -> Result<Option<Value>, BytecodeError> {
-        let Some(ty) = rils_execution::runtime_type::receiver_type(&receiver) else {
+        let Some(ty) = Type::of_value(&receiver) else {
             return Ok(None);
         };
-        if let Some(symbol) =
-            crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
-        {
-            arguments.insert(0, receiver);
-            return self
-                .call_native_owned_symbol(symbol, arguments, None, span)
-                .map(Some);
-        }
         let trait_name = trait_type.to_string();
         let target = match &ty {
             Type::Named { name, .. } => name.clone(),
@@ -80,6 +72,15 @@ impl VirtualMachine<'_> {
             }
             None => None,
         };
+        if function.is_none()
+            && let Some(symbol) =
+                crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
+        {
+            arguments.insert(0, receiver);
+            return self
+                .call_native_owned_symbol(symbol, arguments, None, span)
+                .map(Some);
+        }
         let Some(function) = function else {
             return Ok(None);
         };

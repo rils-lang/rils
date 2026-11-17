@@ -1,0 +1,5 @@
+struct Local;
+impl core::ops::Add<Local> for TARGET {
+    type Output = i32;
+    fn add(self, rhs: Local) -> i32 { 1 }
+}

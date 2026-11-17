@@ -147,6 +147,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                     path: #name,
                     kind: crate::BuiltinKind::Primitive,
                     opaque_native: false,
+                    fundamental: false,
                     layout: Some(crate::BuiltinLayout::Independent),
             native_instances: &[],
             entry: None,

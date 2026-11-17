@@ -20,6 +20,7 @@ mod structural;
 #[path = "../../tests/unit/structural_mapping.rs"]
 mod structural_mapping_tests;
 use metadata::metadata_tokens;
+pub(in crate::decl_rils) mod fundamental;
 pub(in crate::decl_rils) mod opaque;
 mod opaque_call;
 mod slot;

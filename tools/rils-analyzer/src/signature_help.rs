@@ -175,6 +175,14 @@ fn semantic_signature_at_call(
             rils_frontend::standard_library::standard_variant_type(name)?,
         ),
         rils_frontend::ResolvedCall::Definition(definition) => {
+            if let Some((name, receiver)) = member_call_receiver(analysis, source, text, open)
+                && let Some((_, _, signature)) = analysis
+                    .declared_trait_members(receiver)
+                    .iter()
+                    .find(|(_, member, _)| *member == name)
+            {
+                return function_signature(name, signature.clone());
+            }
             let definition = analysis.def_map.definition(*definition)?;
             function_signature(definition.name.clone(), definition.inferred_type.clone()?)
         }

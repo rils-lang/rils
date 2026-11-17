@@ -1,0 +1,28 @@
+struct Amount { value: i32 }
+impl Add<Amount> for i32 {
+    type Output = i32;
+    fn add(self, rhs: Amount) -> i32 { self + rhs.value }
+}
+impl PartialEq<Amount> for i32 {
+    fn eq(&self, rhs: &Amount) -> bool { *self == rhs.value }
+}
+impl Neg for Box<Amount> {
+    type Output = i32;
+    fn neg(self) -> i32 { 7 }
+}
+impl Neg for &Amount {
+    type Output = i32;
+    fn neg(self) -> i32 { -self.value }
+}
+assert!((2 + Amount { value: 3 }) == 5);
+assert!(<i32 as Add<Amount>>::add(4, Amount { value: 5 }) == 9);
+assert!(4i32.add(Amount { value: 5 }) == 9);
+assert!(4i32.add(5) == 9);
+assert!(3 == Amount { value: 3 });
+assert!(3 != Amount { value: 4 });
+assert!(-Box::new(Amount { value: 1 }) == 7);
+{
+    let amount = Amount { value: 2 };
+    assert!(-&amount == -2);
+}
+true

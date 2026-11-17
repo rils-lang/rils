@@ -25,7 +25,7 @@ impl CoherenceIdentity {
 pub(super) struct CoherenceKey {
     trait_id: CoherenceIdentity,
     trait_arguments: Vec<Type>,
-    target_id: CoherenceIdentity,
+    target: Type,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -64,6 +64,7 @@ pub(super) fn check_project_coherence(
         implementations,
         result,
         resolver,
+        &|name| types.contains_key(name) && !host_types.contains(name),
     )
 }
 
@@ -77,9 +78,10 @@ fn check_coherence_pair(
     implementations: &mut HashMap<CoherenceKey, crate::Span>,
     result: &mut TraitCheckResult,
     resolver: &crate::semantic::DeclarationTypeResolver,
+    local: &dyn Fn(&str) -> bool,
 ) -> bool {
     let (trait_name, trait_arguments) = trait_instance;
-    let (Some(trait_id), Some(target_id)) = (trait_id, target_id) else {
+    let (Some(trait_id), Some(_target_id)) = (trait_id, target_id) else {
         return true;
     };
     if matches!(&trait_id, CoherenceIdentity::Foreign(path) if rils_builtins::callable_trait_kind(path).is_some())
@@ -90,9 +92,9 @@ fn check_coherence_pair(
         ));
         return false;
     }
-    if !trait_id.is_local() && !target_id.is_local() {
+    if !trait_id.is_local() && !super::orphan::permits(target, trait_arguments, local) {
         result.coherence_error(AnalysisDiagnostic::error(
-            "trait impl violates the orphan rule: either the trait or target type must be declared in the current project",
+            "trait impl violates the orphan rule: a local trait or a local Self/trait argument is required, with no preceding uncovered type parameters",
             span,
         ));
         return false;
@@ -100,7 +102,7 @@ fn check_coherence_pair(
     let key = CoherenceKey {
         trait_id,
         trait_arguments: trait_arguments.to_vec(),
-        target_id,
+        target: target.clone(),
     };
     if matches!(key.trait_id, CoherenceIdentity::Foreign(_))
         && resolver.overlaps_builtin_impl(
@@ -118,13 +120,10 @@ fn check_coherence_pair(
     }
     let overlaps = implementations.keys().any(|existing| {
         existing.trait_id == key.trait_id
-            && existing.target_id == key.target_id
-            && existing.trait_arguments.len() == key.trait_arguments.len()
-            && existing
-                .trait_arguments
-                .iter()
-                .zip(&key.trait_arguments)
-                .all(|(left, right)| crate::types::merge_types(left, right).is_some())
+            && super::overlap::headers(
+                (&existing.target, &existing.trait_arguments),
+                (&key.target, &key.trait_arguments),
+            )
     });
     if overlaps {
         result.coherence_error(AnalysisDiagnostic::error(
@@ -176,23 +175,7 @@ fn host_type_identity(name: &str, host_types: &HashSet<String>) -> Option<Cohere
 }
 
 fn foreign_type_identity(target: &Type) -> Option<CoherenceIdentity> {
-    matches!(
-        target,
-        Type::String | Type::Integer(_) | Type::Float(_) | Type::Option(_) | Type::Result(_, _)
-    )
-    .then(|| CoherenceIdentity::Foreign(target_constructor_name(target)))
-}
-
-fn target_constructor_name(target: &Type) -> String {
-    match target {
-        Type::Named { name, .. } => name.clone(),
-        Type::String => "string".into(),
-        Type::Integer(integer) => integer.name().into(),
-        Type::Float(float) => float.name().into(),
-        Type::Option(_) => "Option".into(),
-        Type::Result(_, _) => "Result".into(),
-        other => other.to_string(),
-    }
+    Some(CoherenceIdentity::Foreign(target.to_string()))
 }
 
 pub(super) fn check_local_coherence(
@@ -275,6 +258,7 @@ pub(super) fn check_local_coherence(
                         implementations,
                         result,
                         resolver,
+                        &local,
                     ) {
                         invalid_impls.insert(*span);
                     }

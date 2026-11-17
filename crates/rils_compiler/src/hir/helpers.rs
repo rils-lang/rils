@@ -194,25 +194,48 @@ impl<'a> FunctionLowerer<'a> {
                     span: expression.span(),
                 })
             }
-            ReceiverMode::Reference { mutable } => match expression {
-                Expr::Variable { name, span } => Ok(HirExpression::BorrowLocal {
-                    local: self.lookup(name).ok_or_else(|| {
-                        CompileError::unsupported(format!("unknown local `{name}`"), *span)
-                    })?,
-                    mutable,
-                    span: *span,
-                }),
-                Expr::Member { .. } | Expr::Index { .. } => Ok(HirExpression::BorrowPlace {
-                    place: self.place(expression)?,
-                    mutable,
-                    span: expression.span(),
-                }),
-                _ => Ok(HirExpression::BorrowTemporary {
-                    value: Box::new(self.expression(expression)?),
-                    mutable,
-                    span: expression.span(),
-                }),
-            },
+            ReceiverMode::Reference { mutable } => self.borrow_method_value(expression, mutable),
+        }
+    }
+
+    pub(super) fn source_method_receiver(
+        &mut self,
+        expression: &Expr,
+        member: &str,
+        receiver: ReceiverMode,
+    ) -> Result<HirExpression, CompileError> {
+        if let ReceiverMode::Reference { mutable } = receiver
+            && let Some(ty @ Type::Reference { .. }) = self.expression_type(expression)
+            && self.declaration_types.member_target(&ty, member) == &ty
+        {
+            return self.borrow_method_value(expression, mutable);
+        }
+        self.method_receiver(expression, receiver)
+    }
+
+    fn borrow_method_value(
+        &mut self,
+        expression: &Expr,
+        mutable: bool,
+    ) -> Result<HirExpression, CompileError> {
+        match expression {
+            Expr::Variable { name, span } => Ok(HirExpression::BorrowLocal {
+                local: self.lookup(name).ok_or_else(|| {
+                    CompileError::unsupported(format!("unknown local `{name}`"), *span)
+                })?,
+                mutable,
+                span: *span,
+            }),
+            Expr::Member { .. } | Expr::Index { .. } => Ok(HirExpression::BorrowPlace {
+                place: self.place(expression)?,
+                mutable,
+                span: expression.span(),
+            }),
+            _ => Ok(HirExpression::BorrowTemporary {
+                value: Box::new(self.expression(expression)?),
+                mutable,
+                span: expression.span(),
+            }),
         }
     }
 

@@ -44,6 +44,7 @@ struct Checker<'a> {
     generic_bounds: HashMap<String, Vec<Type>>,
     generic_type_diagnostics: Vec<AnalysisDiagnostic>,
     return_types: Vec<Option<Type>>,
+    derived_origins: HashSet<Span>,
     self_types: Vec<Option<Type>>,
     diagnostics: Vec<AnalysisDiagnostic>,
     visibility_diagnostics: Vec<AnalysisDiagnostic>,
@@ -78,6 +79,7 @@ impl<'a> Checker<'a> {
             generic_bounds: HashMap::new(),
             generic_type_diagnostics: Vec::new(),
             return_types: Vec::new(),
+            derived_origins: declarations.0.derived_source_origins(),
             self_types: Vec::new(),
             diagnostics: Vec::new(),
             visibility_diagnostics: Vec::new(),
@@ -702,8 +704,10 @@ impl<'a> Checker<'a> {
                     .declaration_types
                     .trait_instance(&target, &required)
                     .unwrap_or(required);
-                if matches!(&required, Type::Named { arguments, .. } if !arguments.is_empty())
-                    && !span.source.is_generated()
+                // Quoted derive bodies share the originating declaration's span.
+                // Their obligations are diagnosed at the actual field types.
+                if !span.source.is_generated()
+                    && !self.derived_origins.contains(span)
                     && target.is_concrete_type()
                     && required.is_concrete_type()
                     && self.declaration_types.trait_obligation(&target, &required)

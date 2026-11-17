@@ -9,7 +9,8 @@ impl VirtualMachine<'_> {
         right: Value,
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let numeric = Type::of_value(&left).is_some_and(|ty| ty.is_numeric());
+        let numeric = Type::of_value(&left)
+            .is_some_and(|ty| ty.is_numeric() && Type::of_value(&right).as_ref() == Some(&ty));
         if !numeric
             && let Some((trait_name, method)) = rils_builtins::binary_operator_contract(operator)
             && let Some(rhs) = Type::of_value(&right)

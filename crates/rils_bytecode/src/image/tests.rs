@@ -1650,7 +1650,12 @@ fn rejects_blanket_into_iterator_ufcs_for_non_iterators() {
         Ok(_) => panic!("Plain is not an iterator"),
         Err(error) => error,
     };
-    assert!(error.message.contains("did not resolve UFCS"), "{error}");
+    assert!(
+        error
+            .message
+            .contains("does not implement required trait `IntoIterator`"),
+        "{error}"
+    );
 
     let invalid_projection =
         "struct Plain; let value: <Plain as IntoIterator>::IntoIter = Plain {}; value";

@@ -371,6 +371,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
             path: #path,
             kind: crate::BuiltinKind::Enum,
             opaque_native: false,
+            fundamental: false,
             layout: Some(crate::BuiltinLayout::Inline(&[#(#layout_fields),*])),
             native_instances: &[],
             entry: None,
