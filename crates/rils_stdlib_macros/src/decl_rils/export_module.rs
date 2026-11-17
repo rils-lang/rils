@@ -294,6 +294,7 @@ fn expand_with_layouts(
             ));
         }
         if let Item::Struct(item) = item {
+            structure::fundamental::declared(item)?;
             structure::instances::specification(item)?;
             if has_attr(attrs, "rils_struct") {
                 structure::layout_contract::tokens(item)?;
@@ -303,6 +304,12 @@ fn expand_with_layouts(
             return Err(Error::new_spanned(
                 item,
                 "#[rils_layout] is supported only on a #[rils_struct]",
+            ));
+        }
+        if has_attr(attrs, "rils_fundamental") && !matches!(item, Item::Struct(_)) {
+            return Err(Error::new_spanned(
+                item,
+                "#[rils_fundamental] is supported only on a #[rils_struct]",
             ));
         }
         if let Item::Struct(item) = item
@@ -597,6 +604,7 @@ fn expand_with_layouts(
                         && !attr.path().is_ident("rils_impl")
                         && !attr.path().is_ident("rils_native")
                         && !attr.path().is_ident("rils_layout")
+                        && !attr.path().is_ident("rils_fundamental")
                         && !attr.path().is_ident("rils_instances")
                         && !attr.path().is_ident("rils_syntax")
                         && !attr.path().is_ident("rils_format")

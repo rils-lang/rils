@@ -11,28 +11,31 @@ impl Interpreter {
         let Expr::Member { object, name, span } = callee else {
             return Ok(None);
         };
-        let Some(mut target) = self.constructor_type(object, environment)? else {
+        let Some(target) = self.constructor_type(object, environment)? else {
             return Ok(None);
         };
-        let borrowed = matches!(target, Type::Reference { .. });
-        while let Type::Reference { inner, .. } = target {
-            target = *inner;
-        }
+        let original = target.clone();
+        let target = environment
+            .borrow()
+            .declaration_types()
+            .member_target(&target, name)
+            .clone();
+        let borrowed = matches!(original, Type::Reference { .. }) && original != target;
         {
             let environment = environment.borrow();
             let declarations = environment.declaration_types();
-            if !matches!(&target, Type::Named { name, .. } if declarations.is_declared_type(name)) {
-                return Ok(None);
-            }
             let Some(candidates) = declarations.member_candidates(&target, name) else {
                 return Ok(None);
             };
-            if candidates
-                .iter()
-                .any(|(_, result)| *result == rils_frontend::semantic::TraitObligation::Satisfied)
-                || candidates
+            if !candidates.windows(2).all(|pair| matches!((&pair[0].0, &pair[1].0), (Type::Named { name: left, .. }, Type::Named { name: right, .. }) if left == right)) {
+                return Ok(None);
+            }
+            if candidates.len() == 1
+                && (candidates.iter().any(|(_, result)| {
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                }) || candidates
                     .iter()
-                    .all(|(required, _)| required.is_concrete_type())
+                    .all(|(required, _)| required.is_concrete_type()))
             {
                 return Ok(None);
             }
@@ -48,16 +51,7 @@ impl Interpreter {
             .borrow()
             .declaration_types()
             .member_call_candidates(&target, name, &arguments);
-        let [
-            (
-                required,
-                Type::Function {
-                    parameters: Some(parameters),
-                    ..
-                },
-            ),
-        ] = candidates.as_slice()
-        else {
+        let [(required, _)] = candidates.as_slice() else {
             if candidates.len() > 1 {
                 return Err(RuntimeError::new(
                     format!(
@@ -68,34 +62,18 @@ impl Interpreter {
             }
             return Ok(None);
         };
-        let receiver = match parameters.first() {
-            Some(Type::Reference { .. }) if borrowed => {
-                self.evaluate(object, environment.clone())?
-            }
-            Some(Type::Reference { mutable, .. }) => {
-                if matches!(
-                    object.as_ref(),
-                    Expr::Variable { .. }
-                        | Expr::Member { .. }
-                        | Expr::Index { .. }
-                        | Expr::Unary {
-                            operator: UnaryOp::Dereference,
-                            ..
-                        }
-                ) {
-                    self.resolve_place(object, environment, *span)?
-                        .borrow(*mutable, *span)?
-                } else {
-                    let value = self.evaluate(object, environment.clone())?;
-                    let storage = Rc::new(RefCell::new(
-                        crate::environment::StorageSlot::uninitialized(*mutable),
-                    ));
-                    storage.borrow_mut().initialize(value);
-                    Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, *mutable)))
-                }
-            }
-            _ => self.evaluate(object, environment.clone())?,
-        };
+        if environment
+            .borrow()
+            .source_trait_method(&target, required, name)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let mode = environment
+            .borrow()
+            .declaration_types()
+            .trait_receiver_mode(required, name);
+        let receiver = self.evaluate_method_receiver(object, mode, borrowed, *span, environment)?;
         let selector = TraitMethodSelector {
             trait_name: required.clone(),
             method_name: name.clone(),
@@ -113,7 +91,7 @@ impl Interpreter {
         span: Span,
         environment: &EnvironmentRef,
     ) -> Result<Option<Value>, RuntimeError> {
-        let Some(mut raw) = self
+        let Some(raw) = self
             .semantic_expression_ids
             .as_ref()
             .and_then(|ids| ids.get(object))
@@ -121,70 +99,82 @@ impl Interpreter {
         else {
             return Ok(None);
         };
-        let borrowed = matches!(raw, Type::Reference { .. });
-        while let Type::Reference { inner, .. } = raw {
-            raw = inner;
-        }
-        let candidates = environment.borrow().generic_member_candidates(raw, member);
-        let [(required @ Type::Named { name: owner, .. }, signature)] = candidates.as_slice()
-        else {
-            return Ok(None);
-        };
-        if !environment
+        let original = raw;
+        let declarations = environment.borrow().declaration_types();
+        let raw = declarations.member_target(raw, member);
+        let borrowed = matches!(original, Type::Reference { .. }) && original != raw;
+        let target = expand_source_type(raw, environment, span)?;
+        let mut candidates = environment
             .borrow()
-            .declaration_types()
-            .is_declared_type(owner)
-        {
-            return Ok(None);
+            .generic_member_candidates(raw, member)
+            .into_iter()
+            .map(|(required, _)| required)
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            candidates = declarations
+                .member_candidates(&target, member)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, result)| {
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                })
+                .map(|(required, _)| required)
+                .collect();
         }
-        let Type::Function {
-            parameters: Some(parameters),
-            ..
-        } = signature
+        let [required] = candidates.as_slice() else {
+            return Ok(None);
+        };
+        let Some(function) = environment
+            .borrow()
+            .source_trait_method(&target, required, member)
         else {
             return Ok(None);
         };
-        let receiver = match parameters.first() {
-            Some(Type::Reference { .. }) if borrowed => {
-                self.evaluate(object, environment.clone())?
-            }
-            Some(Type::Reference { mutable, .. }) => self
-                .resolve_place(object, environment, span)?
-                .borrow(*mutable, span)?,
-            _ => self.evaluate(object, environment.clone())?,
-        };
-        let definition = rils_execution::value::native_instance::value_definition(&receiver)
-            .map_err(|message| RuntimeError::new(message, span))?;
-        let key = rils_execution::runtime_type::receiver_type(&receiver)
-            .and_then(|target| {
-                environment
-                    .borrow()
-                    .declaration_types()
-                    .trait_implementation_template(&target, required)
-            })
-            .unwrap_or_else(|| required.clone())
-            .to_string();
-        let function = match definition {
-            Some(crate::value::Declaration::StructType(definition)) => definition
-                .trait_methods
-                .borrow()
-                .get(&key)
-                .and_then(|methods| methods.get(member))
-                .cloned(),
-            Some(crate::value::Declaration::EnumType(definition)) => definition
-                .trait_methods
-                .borrow()
-                .get(&key)
-                .and_then(|methods| methods.get(member))
-                .cloned(),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            RuntimeError::new(format!("no implementation for `{owner}::{member}`"), span)
-        })?;
+        let mode = declarations.trait_receiver_mode(required, member);
+        let receiver = self.evaluate_method_receiver(object, mode, borrowed, span, environment)?;
         Ok(Some(Value::from_callable(Rc::new(BoundMethod {
             receiver: Rc::new(receiver),
             function,
         }))))
+    }
+    fn evaluate_method_receiver(
+        &mut self,
+        object: &Expr,
+        mode: Option<rils_builtins::ReceiverMode>,
+        borrowed: bool,
+        span: Span,
+        environment: &EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
+        use rils_builtins::ReceiverMode;
+        let mutable = match mode {
+            Some(ReceiverMode::Shared | ReceiverMode::Mutable) if borrowed => {
+                return self.evaluate(object, environment.clone());
+            }
+            Some(ReceiverMode::Shared) => false,
+            Some(ReceiverMode::Mutable) => true,
+            _ => return self.evaluate(object, environment.clone()),
+        };
+        if matches!(
+            object,
+            Expr::Variable { .. }
+                | Expr::Member { .. }
+                | Expr::Index { .. }
+                | Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    ..
+                }
+        ) {
+            return self
+                .resolve_place(object, environment, span)?
+                .borrow(mutable, span);
+        }
+        let value = self.evaluate(object, environment.clone())?;
+        let storage = Rc::new(RefCell::new(
+            crate::environment::StorageSlot::uninitialized(mutable),
+        ));
+        storage.borrow_mut().initialize(value);
+        Ok(Value::from_reference(Rc::new(ReferenceValue::new_storage(
+            storage, mutable,
+        ))))
     }
 }

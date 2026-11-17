@@ -2,6 +2,41 @@
 use super::*;
 
 impl Interpreter {
+    pub(super) fn selected_source_trait_function(
+        &self,
+        selector: &TraitMethodSelector,
+        receiver: &Value,
+        span: Span,
+    ) -> Result<Option<Rc<UserFunction>>, RuntimeError> {
+        let actual = Type::of_value(receiver)
+            .ok_or_else(|| RuntimeError::new("trait method receiver has no runtime type", span))?;
+        let target = selector
+            .target
+            .as_ref()
+            .map(|target| expand_type_aliases(target, &selector.environment, span))
+            .transpose()?;
+        let declarations = selector.environment.borrow().declaration_types();
+        let target = target.as_ref().unwrap_or_else(|| {
+            match (
+                declarations.trait_receiver_mode(&selector.trait_name, &selector.method_name),
+                &actual,
+            ) {
+                (
+                    Some(
+                        rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable,
+                    ),
+                    Type::Reference { inner, .. },
+                ) => inner.as_ref(),
+                _ => &actual,
+            }
+        });
+        Ok(selector.environment.borrow().source_trait_method(
+            target,
+            &selector.trait_name,
+            &selector.method_name,
+        ))
+    }
+
     pub(in crate::interpreter) fn bind_qualified_trait_method(
         &self,
         selector: &TraitMethodSelector,
@@ -22,6 +57,12 @@ impl Interpreter {
         }
         let actual = Type::of_value(receiver)
             .ok_or_else(|| RuntimeError::new("trait method receiver has no runtime type", span))?;
+        if let Some(function) = self.selected_source_trait_function(selector, receiver, span)? {
+            return Ok(Value::from_callable(Rc::new(BoundMethod {
+                receiver: Rc::new(receiver.clone()),
+                function,
+            })));
+        }
         let actual_target = match &actual {
             Type::Reference { inner, .. } => inner.as_ref(),
             actual => actual,
@@ -109,56 +150,12 @@ impl Interpreter {
         ) {
             return Ok(method);
         }
-        let Type::Named { name, .. } = actual_target else {
-            return Err(RuntimeError::new(
-                format!(
-                    "type `{actual_target}` does not implement `{}::{}`",
-                    selector_trait_name, selector.method_name
-                ),
-                span,
-            ));
-        };
-        let target = selector
-            .environment
-            .borrow()
-            .get_declaration(name)
-            .ok_or_else(|| {
-                RuntimeError::new(format!("unknown trait method target `{name}`"), span)
-            })?;
-        let template = selector
-            .environment
-            .borrow()
-            .declaration_types()
-            .trait_implementation_template(actual_target, &selector.trait_name)
-            .map(|ty| ty.to_string())
-            .unwrap_or_else(|| selector_trait_name.clone());
-        let function = match target {
-            crate::value::Declaration::StructType(definition) => definition
-                .trait_methods
-                .borrow()
-                .get(&template)
-                .and_then(|methods| methods.get(&selector.method_name))
-                .cloned(),
-            crate::value::Declaration::EnumType(definition) => definition
-                .trait_methods
-                .borrow()
-                .get(&template)
-                .and_then(|methods| methods.get(&selector.method_name))
-                .cloned(),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            RuntimeError::new(
-                format!(
-                    "type `{name}` does not implement `{}::{}`",
-                    selector_trait_name, selector.method_name
-                ),
-                span,
-            )
-        })?;
-        Ok(Value::from_callable(Rc::new(BoundMethod {
-            receiver: Rc::new(receiver.clone()),
-            function,
-        })))
+        Err(RuntimeError::new(
+            format!(
+                "type `{actual_target}` does not implement `{}::{}`",
+                selector_trait_name, selector.method_name
+            ),
+            span,
+        ))
     }
 }

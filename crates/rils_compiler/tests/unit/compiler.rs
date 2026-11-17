@@ -230,7 +230,8 @@ fn host_enum_variants_are_real_extensible_rils_enums() {
     compile_with_host(
         r#"
             use unity_engine::CameraType;
-            impl CameraType {
+            trait CameraKind { fn is_game(&self) -> bool; }
+            impl CameraKind for CameraType {
                 fn is_game(&self) -> bool {
                     match self {
                         CameraType::Game => true,

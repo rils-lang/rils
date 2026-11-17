@@ -25,6 +25,7 @@ impl Default for DeclarationTypeResolver {
                 .iter()
                 .map(|implementation| obligations::ImplementationDeclaration {
                     builtin_id: Some(implementation.id),
+                    method_locations: HashMap::new(),
                     target: implementation.target.clone(),
                     trait_type: implementation.trait_type.clone(),
                     parameters: implementation.generic_parameters.clone(),

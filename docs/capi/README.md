@@ -58,7 +58,7 @@ C/C# 通过 generation handle 管理其生命周期。普通宿主调用
 `()`、`bool`、全部定宽整数、`isize`/`usize`、`f32`/`f64` 和 `char`。`low`/`high` 保存整数位模式，
 浮点数使用 IEEE 位模式，`char` 使用 Unicode scalar value。`HostHandle` 使用 session 绑定的对象
 身份；`InlineValue` 使用 16 字节 payload，按声明的 `fields(...)` 标量序列以小端格式解释并校验尾部
-填充为零。宿主 enum 在 Rils 中保持可 `match`、可扩展固有 `impl` 的 enum；C ABI 只传其声明的
+填充为零。宿主 enum 在 Rils 中保持可 `match`、可通过本地 trait 扩展的 enum；C ABI 只传其声明的
 底层整数。`[Flags]` enum 自动实现 `BitFlags`，未命名组合保留原始位模式。数组和 Option/Result
 值协议仍留到后续阶段。
 

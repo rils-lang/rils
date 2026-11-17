@@ -4,11 +4,7 @@ use super::*;
 
 impl FunctionLowerer<'_> {
     fn default_trait_call(&self, ty: &Type, span: Span) -> Result<HirExpression, CompileError> {
-        if let Type::Named { name, .. } = ty
-            && let Some(callable) =
-                self.trait_callables
-                    .get(&(name.clone(), "Default".into(), "default".into()))
-        {
+        if let Some(callable) = self.source_trait_callable(ty, &Type::named("Default"), "default") {
             return Ok(HirExpression::ApplyStorage {
                 value: Box::new(HirExpression::Call {
                     function: self.instantiate_with_owner(

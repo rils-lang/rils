@@ -13,10 +13,18 @@ impl<'a> FunctionLowerer<'a> {
         arguments: &[Expr],
     ) -> Result<FunctionId, CompileError> {
         let owner = self.expression_type(object).unwrap_or(Type::Unknown);
-        let owner = match owner {
-            Type::Reference { inner, .. } => *inner,
-            ty => ty,
+        let member = match call {
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Member { name, .. } => Some(name.as_str()),
+                _ => None,
+            },
+            Expr::Member { name, .. } => Some(name.as_str()),
+            _ => None,
         };
+        let owner = member.map_or_else(
+            || owner.clone(),
+            |member| self.declaration_types.member_target(&owner, member).clone(),
+        );
         let mut actual = Vec::new();
         if let Some(receiver) = method.receiver {
             actual.push(match receiver {

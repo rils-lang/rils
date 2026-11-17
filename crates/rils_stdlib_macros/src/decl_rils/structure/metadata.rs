@@ -194,6 +194,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             })
         })
         .collect::<syn::Result<Vec<_>>>()?;
+    let fundamental = super::fundamental::declared(&definition.item)?;
     Ok(quote! {
         use crate::TypePattern;
         pub const DECLARATION: crate::BuiltinDeclaration = crate::BuiltinDeclaration {
@@ -201,6 +202,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
             path: #path,
             kind: #kind,
             opaque_native: #opaque_native,
+            fundamental: #fundamental,
             layout: #layout,
             native_instances: #native_instances,
             entry: None,

@@ -1,0 +1,23 @@
+trait Score { fn score(&self) -> i32; }
+impl Score for bool { fn score(&self) -> i32 { if *self { 1 } else { 0 } } }
+impl Score for i32 { fn score(&self) -> i32 { *self + 1 } }
+impl Score for char { fn score(&self) -> i32 { if *self == 'a' { 3 } else { 0 } } }
+impl Score for () { fn score(&self) -> i32 { 4 } }
+impl Score for string { fn score(&self) -> i32 { if self.len() == 5usize { 5 } else { 0 } } }
+fn inspect<T: Score>(value: T) -> i32 { value.score() }
+trait Create { fn create() -> Self; }
+impl Create for bool { fn create() -> Self { true } }
+let flag = true;
+let number = 1i32;
+let letter = 'a';
+let unit = ();
+let text = "hello";
+assert!(flag.score() == 1);
+assert!(number.score() == 2);
+assert!(letter.score() == 3);
+assert!(unit.score() == 4);
+assert!(text.score() == 5);
+assert!(inspect(flag) == 1);
+assert!(<i32 as Score>::score(&number) == 2);
+assert!(Score::score(&letter) == 3);
+<bool as Create>::create()

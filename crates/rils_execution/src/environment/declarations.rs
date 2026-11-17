@@ -11,6 +11,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 pub(super) struct TypeDeclarations {
     values: RefCell<HashMap<String, Declaration>>,
     resolver: Rc<RefCell<DeclarationTypeResolver>>,
+    pub(super) source_methods:
+        RefCell<HashMap<rils_frontend::semantic::SourceMethodId, Rc<crate::value::UserFunction>>>,
 }
 
 impl TypeDeclarations {

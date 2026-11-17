@@ -48,6 +48,13 @@ impl Interpreter {
         if let Some(function) = callee.as_callable::<crate::value::HostFunction>() {
             return self.call_host(&function, arguments, span);
         }
+        if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
+            && let Some(receiver) = arguments.first()
+            && let Some(function) =
+                self.selected_source_trait_function(&selector, receiver, span)?
+        {
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
         if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
             return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }

@@ -275,12 +275,9 @@ impl FunctionLowerer<'_> {
                 for target in pending {
                     visited.insert(target.clone());
                     self.instantiate_builtin_impls(&target, iterators, implementations)?;
-                    let Type::Named { name, .. } = &target else {
-                        continue;
-                    };
                     for template in marker_templates
                         .iter()
-                        .filter(|template| template.target == *name)
+                        .filter(|template| matches!(&target, Type::Named { name, .. } if template.target == *name))
                     {
                         if self
                             .declaration_types
@@ -295,7 +292,7 @@ impl FunctionLowerer<'_> {
                             implementations.push(entry);
                         }
                     }
-                    for template in templates.iter().filter(|template| template.target == *name) {
+                    for template in &templates {
                         let Some(declaration) = template
                             .methods
                             .values()
@@ -325,6 +322,11 @@ impl FunctionLowerer<'_> {
                         if !required.is_concrete_type()
                             || self.declaration_types.trait_obligation(&target, &required)
                                 != rils_frontend::semantic::TraitObligation::Satisfied
+                            || self.declaration_types.source_trait_method(
+                                &target,
+                                &required,
+                                declaration.name,
+                            ) != declaration.source_method
                         {
                             continue;
                         }
@@ -415,10 +417,7 @@ impl FunctionLowerer<'_> {
                     if !visited.contains(&target) {
                         continue;
                     }
-                    let Type::Named { name, .. } = &target else {
-                        continue;
-                    };
-                    for template in templates.iter().filter(|template| template.target == *name) {
+                    for template in &templates {
                         for (trait_name, member, type_arguments) in &callbacks {
                             if template.trait_name != *trait_name
                                 && !rils_frontend::standard_library::builtin_trait_name(
@@ -443,6 +442,11 @@ impl FunctionLowerer<'_> {
                                 - declaration.owner_parameter_count
                                 != type_arguments.len()
                                 || !self.declaration_types.implements_trait(&target, trait_name)
+                                || self.declaration_types.source_trait_method(
+                                    &target,
+                                    &Type::named(trait_name),
+                                    member,
+                                ) != declaration.source_method
                                 || !instantiated.insert((
                                     target.clone(),
                                     trait_name.clone(),

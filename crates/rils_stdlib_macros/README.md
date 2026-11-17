@@ -127,6 +127,13 @@ canonical declaration path selects the generated bridge.
 
 ## Layout dependencies
 
+`#[rils_fundamental]` on an exported `#[rils_struct]` declares orphan-rule locality
+forwarding through its single language type parameter. The standard library uses it
+for `Box<T>`: `Box<Local>` is local, while `Box<T>` does not cover the parameter `T`.
+Ordinary containers do not forward locality. This marker has no storage, layout or
+ownership effect and is stripped from Rust output. Arguments, duplicate markers,
+non-struct items and declarations without exactly one language type parameter are rejected.
+
 Type metadata carries `BuiltinLayout::Inline(fields)` or `BuiltinLayout::Independent`.
 Named records include all fields, including private fields; enums include every variant.
 Field patterns retain declared generic parameter identities even inside nested types.

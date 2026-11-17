@@ -240,7 +240,7 @@ fn builtin_impl_templates_annotate_calls_and_publish_completion_signatures() {
     };
     assert_eq!(
         analysis
-            .builtin_default_members(&range)
+            .declared_trait_members(&range)
             .iter()
             .filter(|(_, name, _)| name == "into_iter")
             .count(),
@@ -272,5 +272,5 @@ fn builtin_impl_templates_annotate_calls_and_publish_completion_signatures() {
         .find(|symbol| symbol.is_definition && symbol.name == "inferred_range_item")
         .unwrap();
     assert_eq!(range_item.inferred_type, Some(Type::I32));
-    assert!(analysis.builtin_default_members(&cursor(Type::I32)).iter().any(|(_, name, signature)| name == "into_iter" && matches!(signature, Type::Function { return_type, .. } if return_type.as_ref() == &cursor(Type::I32))));
+    assert!(analysis.declared_trait_members(&cursor(Type::I32)).iter().any(|(_, name, signature)| name == "into_iter" && matches!(signature, Type::Function { return_type, .. } if return_type.as_ref() == &cursor(Type::I32))));
 }

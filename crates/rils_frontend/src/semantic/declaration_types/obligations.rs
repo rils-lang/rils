@@ -18,12 +18,32 @@ pub(super) struct ImplementationDeclaration {
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub associated_types: Vec<crate::ast::AssociatedType>,
     pub methods: Vec<String>,
+    pub method_locations: HashMap<String, SourceMethodId>,
     pub field_traits: Vec<Type>,
     pub derived: bool,
     pub module: Vec<String>,
 }
 
 type ObligationKey = (Type, Type);
+
+/// A default/derived body can reuse a name span in several implementations.
+/// Keep its owning implementation and trait, including synthetic declarations.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SourceMethodId {
+    implementation: crate::Span,
+    trait_name: String,
+    member: String,
+}
+
+impl SourceMethodId {
+    pub fn new(implementation: crate::Span, trait_name: &str, member: &str) -> Self {
+        Self {
+            implementation,
+            trait_name: trait_name.into(),
+            member: member.into(),
+        }
+    }
+}
 
 #[derive(Default)]
 struct Query {
@@ -32,6 +52,52 @@ struct Query {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn derived_source_origins(&self) -> HashSet<crate::Span> {
+        self.implementations
+            .iter()
+            .filter(|declaration| declaration.derived)
+            .flat_map(|declaration| {
+                declaration
+                    .method_locations
+                    .values()
+                    .map(|method| method.implementation)
+            })
+            .collect()
+    }
+
+    /// The selected source implementation's methods, identified by declarations
+    /// rather than by the storage representation or constructor name of Self.
+    pub fn source_trait_methods(
+        &self,
+        target: &Type,
+        required: &Type,
+    ) -> Option<HashMap<String, SourceMethodId>> {
+        let target = self.resolve_canonical(target);
+        let required = self.trait_instance(&target, required)?;
+        let mut matches = self.implementations.iter().filter(|declaration| {
+            declaration.builtin_id.is_none()
+                && self
+                    .implementation_bindings(declaration, &target, Some(&required))
+                    .is_some()
+        });
+        let declaration = matches.next()?;
+        matches
+            .next()
+            .is_none()
+            .then(|| declaration.method_locations.clone())
+    }
+
+    pub fn source_trait_method(
+        &self,
+        target: &Type,
+        required: &Type,
+        member: &str,
+    ) -> Option<SourceMethodId> {
+        self.source_trait_methods(target, required)?
+            .get(member)
+            .cloned()
+    }
+
     pub fn overlaps_builtin_impl(&self, target: &Type, required: &Type) -> bool {
         self.implementations.iter().any(|declaration| {
             declaration.builtin_id.is_some()

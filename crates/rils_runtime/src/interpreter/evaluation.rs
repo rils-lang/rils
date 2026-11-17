@@ -271,7 +271,17 @@ impl Interpreter {
                         .as_ref()
                         .and_then(|ids| ids.get(left))
                         .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
-                        .is_some_and(Type::is_numeric);
+                        .is_some_and(|left_type| {
+                            left_type.is_numeric()
+                                && self
+                                    .semantic_expression_ids
+                                    .as_ref()
+                                    .and_then(|ids| ids.get(right))
+                                    .and_then(|id| {
+                                        self.typeck_results.as_ref()?.expression_type(id)
+                                    })
+                                    == Some(left_type)
+                        });
                     if numeric {
                         let left = self.evaluate(left, environment.clone())?;
                         let right = self.evaluate(right, environment)?;
@@ -311,7 +321,9 @@ impl Interpreter {
                 let right = self.evaluate(right, environment.clone())?;
                 if let Some((trait_name, method)) =
                     rils_builtins::binary_operator_contract(*operator)
-                    && !Type::of_value(&left).is_some_and(|ty| ty.is_numeric())
+                    && !Type::of_value(&left).is_some_and(|ty| {
+                        ty.is_numeric() && Type::of_value(&right).as_ref() == Some(&ty)
+                    })
                     && let Some(rhs) = Type::of_value(&right)
                 {
                     let trait_instance = Type::Named {

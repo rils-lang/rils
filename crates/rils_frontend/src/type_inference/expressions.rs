@@ -301,8 +301,9 @@ impl Inferencer<'_> {
                 let Some(Type::Function {
                     parameters: Some(mut parameters),
                     return_type,
-                }) =
-                    crate::standard_library::builtin_trait_member_type(trait_name, &target, member)
+                }) = self
+                    .declaration_types
+                    .trait_member_type(&required, &target, member)
                 else {
                     return Type::opaque_function();
                 };

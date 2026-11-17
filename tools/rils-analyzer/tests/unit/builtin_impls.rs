@@ -2,6 +2,32 @@ use super::{HostContract, completion_named, json, position, test_server};
 use std::collections::HashMap;
 
 #[test]
+fn trait_impl_targets_completion_and_signature_help_use_source_traits() {
+    let text = include_str!("../fixtures/trait_impl_targets.rils");
+    let uri = "file:///trait-impl-targets.rils";
+    let server = test_server(uri, text, HashMap::new(), HostContract::new());
+    for receiver in ["flag", "values"] {
+        let start = text.find(&format!("{receiver}.inspect(")).unwrap();
+        let pos = position(text, start + receiver.len() + 1);
+        let completions = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
+        let methods = completions
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| completion_named(item, "inspect"))
+            .collect::<Vec<_>>();
+        assert_eq!(methods.len(), 1, "{receiver}: {completions}");
+        assert!(methods[0]["label"].as_str().unwrap().ends_with("-> i32"));
+        let pos = position(text, start + receiver.len() + ".inspect(".len());
+        let help = server.signature_help(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
+        assert_eq!(
+            help["signatures"][0]["label"], "fn inspect(i32) -> i32",
+            "{receiver}: {help}"
+        );
+    }
+}
+
+#[test]
 fn source_impl_completion_and_signature_help_keep_the_actual_receiver_type() {
     let text = include_str!("../fixtures/builtin_impls.rils");
     let analyzed = rils_frontend::analysis::analyze(text).unwrap();

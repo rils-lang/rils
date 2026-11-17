@@ -160,20 +160,19 @@ fn resolve_callee(
         ) {
             return Some(call);
         }
-        let receiver_type = match receiver_type {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            receiver_type => receiver_type,
+        let receiver_type = match (
+            callables
+                .declarations
+                .trait_receiver_mode(&resolved_trait, member),
+            receiver_type,
+        ) {
+            (
+                Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable),
+                Type::Reference { inner, .. },
+            ) => inner.as_ref(),
+            _ => receiver_type,
         };
-        if let Type::Named { name: owner, .. } = receiver_type
-            && let Some(definition) = unique_method(callables.methods.iter().filter(|method| {
-                &method.owner == owner
-                    && method
-                        .trait_name
-                        .as_deref()
-                        .is_some_and(|name| matches!(&resolved_trait, Type::Named { name: required, .. } if name == required))
-                    && method.name == *member
-            }))
-        {
+        if let Some(definition) = callables.trait_method(receiver_type, &resolved_trait, member) {
             return Some(ResolvedCall::Definition(definition));
         }
         if let Type::Named { name, .. } = &resolved_trait
@@ -460,14 +459,12 @@ fn collect_callable_definitions(
                 trait_name,
                 trait_arguments,
                 methods,
+                span,
                 ..
             } => {
-                let Type::Named { name: owner, .. } = target else {
-                    continue;
-                };
-                let owner = match output.declarations.resolve(&Type::named(owner), namespace) {
+                let owner = match output.declarations.resolve(target, namespace) {
                     Type::Named { name, .. } => name,
-                    _ => qualified_name(namespace, owner),
+                    other => other.to_string(),
                 };
                 let required = trait_name.as_ref().map(|trait_name| {
                     match output.declarations.resolve(
@@ -486,18 +483,16 @@ fn collect_callable_definitions(
                 });
                 output.methods.extend(methods.iter().filter_map(|method| {
                     Some(MethodDefinition {
+                        source: SourceMethodId::new(
+                            *span,
+                            trait_name.as_deref().unwrap_or_default(),
+                            &method.name,
+                        ),
                         owner: owner.clone(),
                         trait_name: required.as_ref().and_then(|ty| match ty {
                             Type::Named { name, .. } => Some(name.clone()),
                             _ => None,
                         }),
-                        trait_arguments: required
-                            .as_ref()
-                            .and_then(|ty| match ty {
-                                Type::Named { arguments, .. } => Some(arguments.clone()),
-                                _ => None,
-                            })
-                            .unwrap_or_default(),
                         name: method.name.clone(),
                         definition: definitions.resolution(method.name_span)?,
                     })

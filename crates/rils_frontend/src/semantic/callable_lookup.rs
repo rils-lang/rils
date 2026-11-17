@@ -11,14 +11,35 @@ pub(super) struct CallableDefinitions {
 }
 
 pub(super) struct MethodDefinition {
+    pub(super) source: SourceMethodId,
     pub(super) owner: String,
     pub(super) trait_name: Option<String>,
-    pub(super) trait_arguments: Vec<Type>,
     pub(super) name: String,
     pub(super) definition: DefId,
 }
 
 impl CallableDefinitions {
+    pub(super) fn trait_method(&self, target: &Type, required: &Type, name: &str) -> Option<DefId> {
+        let source = self
+            .declarations
+            .source_trait_method(target, required, name)?;
+        self.methods
+            .iter()
+            .find(|method| method.source == source)
+            .map(|method| method.definition)
+    }
+
+    fn selected_trait_method(&self, target: &Type, name: &str) -> Option<DefId> {
+        let candidates = self.declarations.member_candidates(target, name)?;
+        let eligible = candidates
+            .iter()
+            .filter(|(_, result)| *result == TraitObligation::Satisfied)
+            .collect::<Vec<_>>();
+        let [(required, _)] = eligible.as_slice() else {
+            return None;
+        };
+        self.trait_method(target, required, name)
+    }
     pub(super) fn resolve_member_call(
         &self,
         callee: &Expr,
@@ -29,13 +50,8 @@ impl CallableDefinitions {
         let Expr::Member { object, name, .. } = callee else {
             return None;
         };
-        let mut receiver = results.expression_type(expression_ids.get(object)?)?;
-        while let Type::Reference { inner, .. } = receiver {
-            receiver = inner;
-        }
-        let Type::Named { name: owner, .. } = receiver else {
-            return None;
-        };
+        let receiver = results.expression_type(expression_ids.get(object)?)?;
+        let receiver = self.declarations.member_target(receiver, name);
         let arguments = arguments
             .iter()
             .map(|argument| {
@@ -50,22 +66,7 @@ impl CallableDefinitions {
         let [(required, _)] = candidates.as_slice() else {
             return None;
         };
-        let template = self
-            .declarations
-            .trait_implementation_template(receiver, required)?;
-        let Type::Named {
-            name: trait_name,
-            arguments: trait_arguments,
-        } = template
-        else {
-            return None;
-        };
-        unique_method(self.methods.iter().filter(|method| {
-            method.owner == *owner
-                && method.name == *name
-                && method.trait_name.as_deref() == Some(trait_name.as_str())
-                && (method.trait_arguments.is_empty() || method.trait_arguments == trait_arguments)
-        }))
+        self.trait_method(receiver, required, name)
     }
 
     pub(super) fn resolve(
@@ -111,6 +112,9 @@ impl CallableDefinitions {
                     },
                     namespace,
                 );
+                if let Some(definition) = self.selected_trait_method(&target, name) {
+                    return Some(definition);
+                }
                 let owner = match &target {
                     Type::Named { name, .. } => name.as_str(),
                     _ => owner,
@@ -141,10 +145,7 @@ impl CallableDefinitions {
                 } else {
                     target.clone()
                 };
-                let Type::Named { name: owner, .. } = self.declarations.resolve(&target, namespace)
-                else {
-                    return None;
-                };
+                let target = self.declarations.resolve(&target, namespace);
                 let required = self.declarations.resolve(
                     &Type::Named {
                         name: trait_name.clone(),
@@ -156,28 +157,16 @@ impl CallableDefinitions {
                     .declarations
                     .trait_instance(&target, &required)
                     .unwrap_or(required);
-                let Type::Named {
-                    name: trait_name,
-                    arguments: trait_arguments,
-                } = required
-                else {
-                    return None;
-                };
-                unique_method(self.methods.iter().filter(|method| {
-                    method.owner == owner
-                        && method.trait_name.as_deref() == Some(trait_name.as_str())
-                        && method.trait_arguments == trait_arguments
-                        && method.name == *member
-                }))
+                self.trait_method(&target, &required, member)
             }
             Expr::Member { object, name, .. } => {
                 let receiver = results.expression_type(expression_ids.get(object)?)?;
-                let receiver = match receiver {
-                    Type::Reference { inner, .. } => inner.as_ref(),
-                    receiver => receiver,
-                };
+                let receiver = self.declarations.member_target(receiver, name);
                 if self.declarations.has_field(receiver, name) {
                     return None;
+                }
+                if let Some(definition) = self.selected_trait_method(receiver, name) {
+                    return Some(definition);
                 }
                 let Type::Named { name: owner, .. } = receiver else {
                     return None;

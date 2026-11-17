@@ -1,0 +1,20 @@
+trait Size { fn size(&self) -> usize; }
+impl<T> Size for Vec<T> { fn size(&self) -> usize { self.len() } }
+impl<T, const N: usize> Size for [T; N] { fn size(&self) -> usize { self.len() } }
+impl Size for (i32, bool) { fn size(&self) -> usize { 2usize } }
+impl<T> Size for Option<T> { fn size(&self) -> usize { if self.is_some() { 1usize } else { 0usize } } }
+impl Size for [i32] { fn size(&self) -> usize { self.len() } }
+fn size_of<T: Size>(value: T) -> usize { value.size() }
+let vector = Vec::from([1, 2, 3]);
+assert!(vector.size() == 3usize);
+assert!(size_of(vector) == 3usize);
+let array = [1, 2];
+assert!(array.size() == 2usize);
+assert!((1, true).size() == 2usize);
+let optional = Some(1);
+assert!(optional.size() == 1usize);
+{
+    let slice: &[i32] = &array;
+    assert!(slice.size() == 2usize);
+}
+true

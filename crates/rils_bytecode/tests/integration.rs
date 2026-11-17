@@ -74,5 +74,6 @@ mod structural_sequences;
 mod sum_shadowing;
 mod sum_symbol_identity;
 mod trait_contract_identity;
+mod trait_impl_targets;
 mod unary_contracts;
 mod vec_native_receiver;

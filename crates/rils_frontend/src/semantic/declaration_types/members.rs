@@ -2,6 +2,69 @@
 use super::*;
 
 impl DeclarationTypeResolver {
+    /// Instantiated source trait signatures for editor discovery.
+    pub fn source_member_signatures(&self, receiver: &Type) -> Vec<(Type, String, Type)> {
+        let names = self
+            .implementations
+            .iter()
+            .filter(|declaration| declaration.builtin_id.is_none())
+            .flat_map(|declaration| declaration.methods.iter())
+            .collect::<HashSet<_>>();
+        let mut members = Vec::new();
+        for name in names {
+            let target = self.member_target(receiver, name);
+            let candidates = self.member_candidates(target, name).unwrap_or_default();
+            let eligible = candidates
+                .iter()
+                .filter(|(_, result)| *result == TraitObligation::Satisfied)
+                .collect::<Vec<_>>();
+            let [(required, _)] = eligible.as_slice() else {
+                continue;
+            };
+            if self.source_trait_method(target, required, name).is_none()
+                || self.trait_receiver_mode(required, name).is_none()
+            {
+                continue;
+            }
+            let Some(mut signature) = self.trait_member_type(required, target, name) else {
+                continue;
+            };
+            if matches!(required, Type::Named { name, .. } if self.is_declared_type(name))
+                && let Type::Function {
+                    parameters: Some(parameters),
+                    ..
+                } = &mut signature
+                && !parameters.is_empty()
+            {
+                parameters.remove(0);
+            }
+            members.push((
+                required.clone(),
+                name.clone(),
+                self.resolve_canonical(&signature),
+            ));
+        }
+        members.sort_by(|left, right| left.1.cmp(&right.1));
+        members
+    }
+
+    /// Try an explicitly implemented reference Self before automatic dereference.
+    /// Impl matching remains exact; coercion belongs to the call's receiver.
+    pub fn member_target<'a>(&self, mut target: &'a Type, member: &str) -> &'a Type {
+        while let Type::Reference { inner, .. } = target {
+            if self.implementations.iter().any(|declaration| {
+                declaration.methods.iter().any(|name| name == member)
+                    && self
+                        .match_implementation(declaration, target, None)
+                        .is_some()
+            }) {
+                break;
+            }
+            target = inner;
+        }
+        target
+    }
+
     /// Resolve impl parameters supplied by method arguments, then prove the
     /// complete obligation. Receiver-only discovery must not invent those types.
     /// Returned signatures include the receiver as their first parameter.
@@ -101,6 +164,48 @@ impl DeclarationTypeResolver {
             let signature = Type::function(parameters.clone(), *return_type).substitute(&inferred);
             candidates.push((required, signature));
         }
+        for (required, result) in self.member_candidates(target, member).unwrap_or_default() {
+            if result != TraitObligation::Satisfied
+                || !matches!(&required, Type::Named { name, .. } if !self.is_declared_type(name))
+                || self
+                    .source_trait_method(target, &required, member)
+                    .is_some()
+            {
+                continue;
+            }
+            let Some(Type::Function {
+                parameters: Some(mut parameters),
+                return_type,
+            }) = self.trait_member_type(&required, target, member)
+            else {
+                continue;
+            };
+            let Some(mode) = self.trait_receiver_mode(&required, member) else {
+                continue;
+            };
+            let mut matcher = super::impl_matching::ImplMatcher::new(&[]);
+            if parameters.len() != arguments.len()
+                || !parameters
+                    .iter()
+                    .zip(arguments)
+                    .all(|(expected, actual)| matcher.argument_matches(expected, actual))
+            {
+                continue;
+            }
+            parameters.insert(
+                0,
+                match mode {
+                    rils_builtins::ReceiverMode::Owned => target.clone(),
+                    rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable => {
+                        Type::Reference {
+                            mutable: mode == rils_builtins::ReceiverMode::Mutable,
+                            inner: Box::new(target.clone()),
+                        }
+                    }
+                },
+            );
+            candidates.push((required, Type::function(parameters, *return_type)));
+        }
         candidates.sort_by_key(|(required, _)| required.to_string());
         candidates.dedup();
         candidates
@@ -158,6 +263,38 @@ impl DeclarationTypeResolver {
                 (required, result)
             })
             .collect::<Vec<_>>();
+        // A source impl with a different trait argument can coexist with the
+        // native implementation (for example i32: Add<Local> and Add<i32>).
+        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
+            && let Some(member) = crate::standard_library::builtin_member_for_type(target, member)
+            && member.receiver.is_some()
+            && let Some(owner_trait) = member.trait_name
+            && let Some((owner, self_type, generics)) =
+                crate::standard_library::builtin_owner(target)
+            && let Some(declaration) = rils_builtins::builtin(owner)
+        {
+            for implementation in declaration
+                .trait_impls
+                .iter()
+                .filter(|implementation| implementation.trait_name == owner_trait)
+            {
+                let required = Type::Named {
+                    name: owner_trait.into(),
+                    arguments: implementation
+                        .trait_arguments
+                        .iter()
+                        .map(|pattern| {
+                            crate::standard_library::resolve_member_pattern(
+                                *pattern, &self_type, &generics,
+                            )
+                        })
+                        .collect(),
+                };
+                let required = self.trait_instance(target, &required).unwrap_or(required);
+                let result = self.trait_obligation(target, &required);
+                candidates.push((required, result));
+            }
+        }
         if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
             && crate::standard_library::builtin_member_for_type(target, member).is_none()
         {

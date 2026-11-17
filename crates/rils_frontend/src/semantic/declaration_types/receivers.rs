@@ -21,7 +21,7 @@ pub(super) fn source_receiver(parameters: &[crate::ast::Parameter]) -> Option<Re
 }
 
 impl DeclarationTypeResolver {
-    fn trait_receiver(&self, required: &Type, member: &str) -> Option<ReceiverMode> {
+    pub fn trait_receiver_mode(&self, required: &Type, member: &str) -> Option<ReceiverMode> {
         let Type::Named { name, .. } = required else {
             return None;
         };
@@ -45,10 +45,7 @@ impl DeclarationTypeResolver {
         member: &str,
         arguments: Option<&[Type]>,
     ) -> Option<ReceiverMode> {
-        let mut target = receiver;
-        while let Type::Reference { inner, .. } = target {
-            target = inner;
-        }
+        let target = self.member_target(receiver, member);
         if self.has_field(target, member) {
             return None;
         }
@@ -74,7 +71,7 @@ impl DeclarationTypeResolver {
             let [(required, _)] = candidates.as_slice() else {
                 return None;
             };
-            return self.trait_receiver(required, member);
+            return self.trait_receiver_mode(required, member);
         }
         if let Some(candidates) = self.member_candidates(target, member) {
             let mut eligible = candidates
@@ -82,7 +79,7 @@ impl DeclarationTypeResolver {
                 .filter(|(_, result)| *result == TraitObligation::Satisfied);
             if let Some((required, _)) = eligible.next() {
                 return if eligible.next().is_none() {
-                    self.trait_receiver(required, member)
+                    self.trait_receiver_mode(required, member)
                 } else {
                     None
                 };
@@ -92,7 +89,7 @@ impl DeclarationTypeResolver {
                 let [(required, _)] = candidates.as_slice() else {
                     return None;
                 };
-                return self.trait_receiver(required, member);
+                return self.trait_receiver_mode(required, member);
             }
             return None;
         }

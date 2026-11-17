@@ -9,6 +9,8 @@ use crate::{
 
 mod coherence;
 mod contracts;
+mod orphan;
+mod overlap;
 
 use contracts::{check_builtin_associated_types, check_contract};
 mod iterator_contract;
@@ -74,6 +76,7 @@ pub(crate) fn analyze_with_declarations(
     check_impls(&program.statements, module, resolver, &traits, &mut result);
     iterator_contract::check(&[(module, program)], resolver, &mut result.diagnostics);
     check_local_coherence(program, module, resolver, host_types, &mut result);
+    orphan::check_inherent_targets(program, module, resolver, host_types, &mut result);
     result
 }
 
@@ -117,6 +120,13 @@ pub(crate) fn analyze_project(
             module_path,
             &declarations,
             &mut implementations,
+            &mut result,
+        );
+        orphan::check_inherent_targets(
+            program,
+            module_path,
+            declarations.resolver,
+            host_types,
             &mut result,
         );
     }
@@ -348,7 +358,7 @@ fn check_impls(
                 generic_parameters,
                 trait_name: Some(trait_name),
                 trait_arguments,
-                target: target @ Type::Named { .. },
+                target,
                 associated_types,
                 methods,
                 span,

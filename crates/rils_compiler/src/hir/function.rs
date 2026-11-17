@@ -294,6 +294,7 @@ impl<'a> FunctionLowerer<'a> {
                     exported: false,
                     self_type: self.self_type.clone(),
                     trait_type: None,
+                    source_method: None,
                 })?;
                 self.generated
                     .functions

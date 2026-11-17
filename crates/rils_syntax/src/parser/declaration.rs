@@ -338,7 +338,8 @@ impl Parser<'_> {
     pub(super) fn impl_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let generic_parameters = self.generic_parameters()?;
         self.generic_scopes.push(generic_parameters.clone());
-        let first_type = self.type_annotation_inner(self.capabilities.allow_builtin_attributes)?;
+        // An impl names a type; it does not allocate an owned value of that type.
+        let first_type = self.type_annotation_inner(true)?;
         let (trait_name, trait_arguments, target) = if self.take(&TokenKind::For).is_some() {
             let Type::Named { name, arguments } = first_type else {
                 return Err(ParseError {
@@ -346,11 +347,7 @@ impl Parser<'_> {
                     span: start,
                 });
             };
-            (
-                Some(name),
-                arguments,
-                self.type_annotation_inner(self.capabilities.allow_builtin_attributes)?,
-            )
+            (Some(name), arguments, self.type_annotation_inner(true)?)
         } else {
             (None, Vec::new(), first_type)
         };
@@ -362,18 +359,18 @@ impl Parser<'_> {
                 | Type::String
                 | Type::Integer(_)
                 | Type::Float(_)
-        ) && !(self.capabilities.allow_builtin_attributes
-            && matches!(
-                target,
-                Type::Unit
-                    | Type::Bool
-                    | Type::Char
-                    | Type::Variable(_)
-                    | Type::BoundVariable { .. }
-                    | Type::Array { .. }
-                    | Type::ArrayParameter { .. }
-                    | Type::Slice(_)
-            ))
+        ) && !(matches!(
+            target,
+            Type::Unit
+                | Type::Bool
+                | Type::Char
+                | Type::Tuple(_)
+                | Type::Reference { .. }
+                | Type::Array { .. }
+                | Type::ArrayParameter { .. }
+                | Type::Slice(_)
+        )) && !(self.capabilities.allow_builtin_attributes
+            && matches!(target, Type::Variable(_) | Type::BoundVariable { .. }))
         {
             return Err(ParseError {
                 message: "impl target must be a nominal or built-in generic type".into(),

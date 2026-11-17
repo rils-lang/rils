@@ -404,11 +404,22 @@ Trait impl 会验证：
 - `self` 的位置一致
 - 返回类型一致，包括 `Self`
 - 同一个 trait 不会对同一类型重复实现
-- 遵守孤儿规则：trait 或目标类型至少一个必须声明在当前项目中
+- 遵守孤儿规则：本地 trait 可以为内建、结构类型及外部类型实现；外部 trait 则要求 Self 或某个 trait 类型参数是本地类型，且它之前不能出现未被覆盖的类型参数
 
 项目内不同模块共享同一套 coherence 检查。通过 `use`、alias 或完整模块路径指向同一 trait 和
 目标类型时，只允许一个 impl；不同模块中仅短名称相同的声明保持不同身份。内建类型、内建 trait
-和 Host 类型属于外部身份，因此不能为两个均非本地的身份新增 impl。未来外部库声明也遵循同一规则。
+和 Host 类型属于外部身份。引用透传本地性；标准库显式将 `Box<T>` 标记为同样透传，
+因此 `&Local`、`Box<Local>` 算本地，`Vec<Local>` 不算。普通容器覆盖其类型参数，
+引用和 Box 不覆盖：`impl<T> Add<Local> for Vec<T>` 满足孤儿规则，
+`impl<T> Add<Local> for Box<T>` 不满足。未来外部库声明也遵循同一规则。
+
+例如本地 `trait Score { fn score(&self) -> i32; }` 可以有
+`impl Score for bool { fn score(&self) -> i32 { if *self { 1 } else { 0 } } }`。
+点号调用、泛型约束调用及 UFCS 共享完整的 Self 与 trait 身份；
+`Vec<i32>` 和 `Vec<bool>` 可以有不同的实现，泛型头部可能相交的实现仍会被拒绝。
+切片 `[T]` 可作为 impl 目标，实际使用仍须经过 `&[T]` 或 `&mut [T]`，不能成为拥有型值。
+固有 `impl Type` 仅允许当前项目声明的 struct/enum；扩展内建或宿主类型应声明本地 trait。
+用户裸类型参数目标的 blanket impl 与封闭的 callable trait 实现仍不开放。
 
 ## Default 与派生
 

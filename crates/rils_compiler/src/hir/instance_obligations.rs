@@ -41,29 +41,27 @@ impl FunctionLowerer<'_> {
                 }) {
                     continue;
                 }
-                let Type::Named { name: owner, .. } = &target else {
-                    continue;
-                };
-                let Some(template) = self
+                let Some(methods) = self
                     .declaration_types
-                    .trait_implementation_template(&target, &required)
+                    .source_trait_methods(&target, &required)
                 else {
                     continue;
                 };
-                let mut callables = self
-                    .trait_callables
+                let mut callables = methods
                     .iter()
-                    .filter(|((name, trait_name, _), _)| {
-                        name == owner && *trait_name == template.to_string()
+                    .filter_map(|(name, location)| {
+                        self.trait_callables
+                            .get(location)
+                            .map(|callable| (name, callable))
                     })
                     .collect::<Vec<_>>();
-                callables.sort_by_key(|((_, _, member), _)| member.as_str());
+                callables.sort_by_key(|(member, _)| *member);
                 let Some((_, first)) = callables.first() else {
                     continue;
                 };
                 let source = first.source;
                 let mut methods = HashMap::new();
-                for ((_, _, member), callable) in callables {
+                for (member, callable) in callables {
                     if self
                         .generated
                         .templates

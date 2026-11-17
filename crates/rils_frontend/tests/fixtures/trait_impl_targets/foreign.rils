@@ -1,0 +1,5 @@
+struct Local;
+impl core::ops::Neg for TARGET {
+    type Output = i32;
+    fn neg(self) -> i32 { 1 }
+}
