@@ -1,0 +1,6 @@
+trait Child: Observe {}
+fn observe<T: Child>(item: T) -> T {
+    item.action();
+    item.action();
+    item
+}

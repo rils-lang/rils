@@ -1,0 +1,3 @@
+let item = Wrapper { value: SharedValue { value: 1i32 }, text: "kept" };
+item.action();
+item.text

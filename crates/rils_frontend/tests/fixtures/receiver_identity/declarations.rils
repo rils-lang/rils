@@ -1,0 +1,27 @@
+trait SharedTag {}
+trait OwnedTag {}
+trait MutableTag {}
+struct SharedValue { value: i32 }
+struct OwnedValue { value: bool }
+struct MutableValue { value: char }
+impl SharedTag for SharedValue {}
+impl OwnedTag for OwnedValue {}
+impl MutableTag for MutableValue {}
+struct Wrapper<T> { value: T, text: string }
+trait Observe { fn action(&self) -> i32; }
+trait Consume { fn action(self) -> i32; }
+trait Change { fn action(&mut self) -> i32; }
+// receiver impls
+impl<T: SharedTag> Observe for Wrapper<T> {
+    fn action(&self) -> i32 { 1 }
+}
+// next receiver
+impl<T: OwnedTag> Consume for Wrapper<T> {
+    fn action(self) -> i32 { 2 }
+}
+// next receiver
+impl<T: MutableTag> Change for Wrapper<T> {
+    fn action(&mut self) -> i32 { self.text = "changed"; 3 }
+}
+// receiver uses
+__CASE__

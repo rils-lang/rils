@@ -22,6 +22,7 @@ mod layout_contract;
 mod members;
 mod obligations;
 mod projections;
+mod receivers;
 mod symbols;
 mod traits;
 mod visibility;
@@ -74,7 +75,7 @@ pub struct DeclarationTypeResolver {
     function_definitions: HashMap<crate::Span, GenericFunctionDeclaration>,
     traits: HashMap<String, traits::TraitDeclaration>,
     implementations: Vec<obligations::ImplementationDeclaration>,
-    inherent_methods: Vec<(Type, Vec<String>, Vec<String>)>,
+    inherent_methods: Vec<receivers::InherentImplementation>,
     fields: HashMap<String, HashSet<String>>,
     host_types: HashSet<String>,
     host_flags: HashSet<String>,
@@ -290,11 +291,20 @@ impl DeclarationTypeResolver {
                     methods,
                     ..
                 } => {
-                    self.inherent_methods.push((
-                        target.clone(),
-                        methods.iter().map(|method| method.name.clone()).collect(),
-                        module.to_vec(),
-                    ));
+                    self.inherent_methods
+                        .push(receivers::InherentImplementation {
+                            target: target.clone(),
+                            methods: methods
+                                .iter()
+                                .map(|method| {
+                                    (
+                                        method.name.clone(),
+                                        receivers::source_receiver(&method.parameters),
+                                    )
+                                })
+                                .collect(),
+                            module: module.to_vec(),
+                        });
                 }
                 Stmt::Function {
                     name, name_span, ..
