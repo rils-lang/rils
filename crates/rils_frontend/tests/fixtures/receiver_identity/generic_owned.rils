@@ -1,0 +1,4 @@
+fn consume<T: Consume>(item: T) {
+    item.action();
+    item.action();
+}

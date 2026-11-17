@@ -1,0 +1,7 @@
+trait Take<R> { fn take(self, other: R) -> i32; }
+impl<T, R: Copy> Take<R> for Wrapper<T> {
+    fn take(self, other: R) -> i32 { 7 }
+}
+let item = Wrapper { value: SharedValue { value: 1 }, text: "moved" };
+item.take(1);
+item.text

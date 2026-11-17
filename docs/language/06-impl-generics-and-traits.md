@@ -670,6 +670,11 @@ impl core::fmt::Display for Point {
 类型别名和显式 owner 实参路径采用同样的规则，例如 `Alias::method(&value)` 和
 `Holder::<i32>::method(&value)`。
 
+所有权检查也按选中的声明确定 receiver：`self` 消费非 Copy 值，`&self` 共享借用，
+`&mut self` 要求可变访问。不同条件 trait 的同名方法不会因 impl 声明顺序而互相覆盖；
+若类型参数需要从方法实参推断，先补全 trait 实例再判断。绑定方法值遵循同一选择结果：
+拥有型 receiver 会移入函数值，借用型 receiver 不能被绑定方法值捕获。
+
 具体类型的关联投影同样只使用满足约束的实现，例如 `Alias::Item`；多个可用定义不会因为最终
 类型相同而合并。泛型函数、方法和别名中的 `T::Item` 则先按声明的 bound 确定所属 trait；多个 bound
 提供同名项时写为 `<T as Trait>::Item`。父 trait 的方法和关联函数也通过同一继承查询选择；同一声明经过菱形继承的多个路径只算一个候选，不同 trait 即使签名相同也不能静默合并。

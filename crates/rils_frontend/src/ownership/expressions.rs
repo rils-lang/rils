@@ -39,9 +39,9 @@ impl Checker<'_> {
                     Some(Type::Function { .. })
                 ) =>
             {
-                match self.receiver_mode(self.expression_types.get(object), name) {
+                match self.receiver_mode(self.expression_types.get(object), name, None) {
                     Some(ReceiverMode::Owned) => self.expression(object),
-                    Some(ReceiverMode::Borrowed { .. }) => {
+                    Some(ReceiverMode::Shared | ReceiverMode::Mutable) => {
                         self.diagnostic(
                             "bound method values cannot capture a local reference",
                             *span,
@@ -231,7 +231,7 @@ impl Checker<'_> {
                     self.read_place(callee);
                     None
                 } else if let Expr::Member { object, name, .. } = callee.as_ref() {
-                    self.receiver_effect(object, name)
+                    self.receiver_effect(object, name, arguments)
                 } else {
                     let callee = self.expression(callee);
                     self.discard(callee);

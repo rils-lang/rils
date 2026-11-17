@@ -1,0 +1,3 @@
+let item = Wrapper { value: SharedValue { value: 1 }, text: "borrowed" };
+let callback = item.action;
+callback()

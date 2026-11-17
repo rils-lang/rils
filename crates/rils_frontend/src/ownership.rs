@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-mod declarations;
 mod deferred_permissions;
 mod expressions;
+mod receivers;
 mod reference_permissions;
 pub use deferred_permissions::{
     SharedAccess, SharedProjectionConstraint, SharedProjectionStep, check_shared_projection,
@@ -11,6 +11,7 @@ pub(crate) use reference_permissions::carries_mutable_reference;
 mod regions;
 mod scopes;
 use regions::{RegionId, Regions};
+use rils_builtins::ReceiverMode;
 
 use crate::{
     analysis::AnalysisDiagnostic,
@@ -33,7 +34,7 @@ pub(crate) fn analyze(
     expression_types: ExpressionTypes<'_>,
     declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
 ) -> OwnershipAnalysis {
-    Checker::new(program, binding_types, expression_types, declarations).run(program)
+    Checker::new(binding_types, expression_types, declarations).run(program)
 }
 
 #[derive(Clone)]
@@ -74,19 +75,11 @@ impl ExpressionValue {
 
 type Snapshot = (Vec<Scope>, HashMap<String, (usize, usize)>);
 
-#[derive(Clone, Copy)]
-enum ReceiverMode {
-    Owned,
-    Borrowed { mutable: bool },
-}
-
 struct Checker<'a> {
     binding_types: &'a HashMap<Span, Type>,
     expression_types: ExpressionTypes<'a>,
     declaration_types: &'a crate::semantic::DeclarationTypeResolver,
     module_path: Vec<String>,
-    receivers: HashMap<(String, String), ReceiverMode>,
-    inherent_receivers: HashMap<(String, String), ReceiverMode>,
     scopes: Vec<Scope>,
     regions: Regions,
     active_borrows: HashMap<String, (usize, usize)>,
@@ -101,18 +94,15 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     fn new(
-        program: &Program,
         binding_types: &'a HashMap<Span, Type>,
         expression_types: ExpressionTypes<'a>,
         declarations: (&'a crate::semantic::DeclarationTypeResolver, &'a [String]),
     ) -> Self {
-        let mut checker = Self {
+        Self {
             binding_types,
             expression_types,
             declaration_types: declarations.0,
             module_path: declarations.1.to_vec(),
-            receivers: HashMap::new(),
-            inherent_receivers: HashMap::new(),
             scopes: vec![Scope {
                 region: Regions::ROOT,
                 bindings: HashMap::new(),
@@ -128,9 +118,7 @@ impl<'a> Checker<'a> {
             generic_assumptions: HashMap::new(),
             deferred_owner: None,
             deferred_projections: Vec::new(),
-        };
-        checker.collect_nominals(&program.statements);
-        checker
+        }
     }
 
     fn run(mut self, program: &Program) -> OwnershipAnalysis {
@@ -479,31 +467,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn receiver_effect(&mut self, object: &Expr, method: &str) -> Option<ExpressionValue> {
-        let mode = self.receiver_mode(self.expression_types.get(object), method);
-        match mode {
-            Some(ReceiverMode::Owned) => Some(match object {
-                Expr::Variable { name, .. } => self.take_variable(name, object),
-                _ => self.expression(object),
-            }),
-            Some(ReceiverMode::Borrowed { mutable }) => Some(if place_root(object).is_some() {
-                self.borrow_place(object, mutable, object.span())
-            } else {
-                self.expression(object)
-            }),
-            None => {
-                let callee = Expr::Member {
-                    object: Box::new(object.clone()),
-                    name: method.into(),
-                    span: object.span(),
-                };
-                let value = self.expression(&callee);
-                self.discard(value);
-                None
-            }
-        }
-    }
-
     fn repeatable_callee(&self, callee: &Expr) -> bool {
         let Some(ty) = self.expression_types.get(callee) else {
             return false;
@@ -519,51 +482,6 @@ impl<'a> Checker<'a> {
                 if !self.declaration_types.is_declared_type(name)
                     && rils_builtins::callable_trait_kind(name).is_some_and(|kind| kind.is_repeatable()))
         })
-    }
-
-    fn receiver_mode(&self, ty: Option<&Type>, method: &str) -> Option<ReceiverMode> {
-        let ty = self.declaration_types.resolve(
-            &ty?.substitute(&self.generic_assumptions),
-            &self.module_path,
-        );
-        if let Some((_, mode)) = self
-            .declaration_types
-            .builtin_impl_method(&ty, None, method)
-        {
-            return Some(match mode {
-                rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
-                rils_builtins::ReceiverMode::Shared => ReceiverMode::Borrowed { mutable: false },
-                rils_builtins::ReceiverMode::Mutable => ReceiverMode::Borrowed { mutable: true },
-            });
-        }
-        let ty = match &ty {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            ty => ty,
-        };
-        if let Type::Named { name, .. } = ty {
-            let key = (name.clone(), method.into());
-            if let Some(mode) = self.inherent_receivers.get(&key) {
-                return Some(*mode);
-            }
-            if self.declaration_types.is_declared_type(name)
-                && let Some(mode) = self.receivers.get(&key)
-            {
-                return Some(*mode);
-            }
-        }
-        if !matches!(ty, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
-            && let Some(mode) = crate::standard_library::builtin_receiver_mode(ty, method)
-        {
-            return Some(match mode {
-                rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
-                rils_builtins::ReceiverMode::Shared => ReceiverMode::Borrowed { mutable: false },
-                rils_builtins::ReceiverMode::Mutable => ReceiverMode::Borrowed { mutable: true },
-            });
-        }
-        if method == "clone" && self.is_standard_clone_method(ty) {
-            return Some(ReceiverMode::Borrowed { mutable: false });
-        }
-        None
     }
 
     fn borrow_place(&mut self, target: &Expr, mutable: bool, span: Span) -> ExpressionValue {

@@ -1,0 +1,3 @@
+let mut item = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
+let callback = item.action;
+callback()

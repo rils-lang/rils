@@ -61,6 +61,7 @@ mod option_default;
 mod partial_order_contracts;
 mod primitive_default;
 mod project_defaults;
+mod receiver_identity;
 mod recursive_layouts;
 mod reference_projection;
 mod runtime_native_fields;

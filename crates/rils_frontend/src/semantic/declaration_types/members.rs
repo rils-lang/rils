@@ -112,17 +112,15 @@ impl DeclarationTypeResolver {
 
     /// Inherent methods take precedence over trait methods with the same name.
     pub fn has_inherent_method(&self, target: &Type, member: &str) -> bool {
-        self.inherent_methods
-            .iter()
-            .any(|(pattern, methods, module)| {
-                methods.iter().any(|name| name == member)
-                    && crate::types::infer_generic_arguments(
-                        &self.resolve(pattern, module),
-                        target,
-                        &mut HashMap::new(),
-                    )
-                    .is_ok()
-            })
+        self.inherent_methods.iter().any(|implementation| {
+            implementation.methods.contains_key(member)
+                && crate::types::infer_generic_arguments(
+                    &self.resolve(&implementation.target, &implementation.module),
+                    target,
+                    &mut HashMap::new(),
+                )
+                .is_ok()
+        })
     }
 
     /// Matching source traits, with concrete obligations evaluated before selection.
