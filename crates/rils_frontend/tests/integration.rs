@@ -38,6 +38,7 @@ mod scoped_alias_details;
 mod scoped_enum_coverage;
 mod sequence_search_constraints;
 mod shared_reference_extraction;
+mod strict_impl_matching;
 mod structural_sequences;
 mod sum_constructor_types;
 mod sum_shadowing;

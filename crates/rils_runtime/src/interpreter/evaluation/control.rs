@@ -30,7 +30,10 @@ impl Interpreter {
         environment: EnvironmentRef,
         expression: &Expr,
     ) -> Result<Value, RuntimeError> {
-        let callee_value = self.evaluate(callee, environment.clone())?;
+        let callee_value = match self.evaluate_trait_call_member(callee, arguments, &environment)? {
+            Some(value) => value,
+            None => self.evaluate(callee, environment.clone())?,
+        };
         let borrowed_format = match callee {
             Expr::Variable { name, .. } => rils_builtins::macro_function(name)
                 .and_then(|item| item.entry)

@@ -18,3 +18,4 @@ impl PartialOrd<Right> for Left {
 let a = Wrapper { value: Left { value: 2 } };
 let b = Wrapper { value: Right { value: 3 } };
 a < b && a.lt(&b) && a.value.value == 2 && b.value.value == 3
+    && (Wrapper { value: Left { value: 1 } }).lt(&b)

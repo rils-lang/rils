@@ -1,0 +1,51 @@
+trait Inspect {
+    type Item;
+    fn inspect(&self) -> i32;
+}
+trait OtherInspect { fn inspect(&self) -> i32; }
+struct Wrapper<T> { value: T }
+impl Inspect for Wrapper<i32> {
+    type Item = bool;
+    fn inspect(&self) -> i32 { 1 }
+}
+impl OtherInspect for Wrapper<bool> {
+    fn inspect(&self) -> i32 { 2 }
+}
+
+trait OptionShape {}
+impl OptionShape for Wrapper<Option<i32>> {}
+trait ResultShape {}
+impl ResultShape for Wrapper<Result<i32, bool>> {}
+trait TupleShape {}
+impl TupleShape for Wrapper<(i32, bool)> {}
+trait ArrayShape {}
+impl ArrayShape for Wrapper<[i32; 3]> {}
+trait SliceShape {}
+impl SliceShape for Wrapper<&[i32]> {}
+trait FunctionShape {}
+impl FunctionShape for Wrapper<fn(i32) -> bool> {}
+
+trait Relation<U> {}
+impl<T> Relation<T> for Wrapper<T> {}
+trait FixedArgument<U> {}
+impl<T> FixedArgument<i32> for Wrapper<T> {}
+trait Reflexive<Rhs = Self> {}
+impl<T> Reflexive for Wrapper<T> {}
+
+struct Pair<A, B> { first: A, second: B }
+impl<A, B> Reflexive for Pair<A, B> {}
+trait Repeated {}
+impl<T> Repeated for Pair<T, T> {}
+trait ArrayPair {}
+impl<T, const N: usize> ArrayPair for Pair<[T; N], [T; N]> {}
+trait Conditional {}
+impl<T: Clone> Conditional for Wrapper<T> {}
+
+trait Check<U> { fn check(&self, rhs: &Wrapper<U>) -> bool; }
+impl<T: PartialEq<U>, U> Check<U> for Wrapper<T> {
+    fn check(&self, rhs: &Wrapper<U>) -> bool { self.value == rhs.value }
+}
+trait RepeatedArguments<U> { fn compare(&self, left: &U, right: &U) -> bool; }
+impl<T, U> RepeatedArguments<U> for Wrapper<T> {
+    fn compare(&self, left: &U, right: &U) -> bool { true }
+}

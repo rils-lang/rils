@@ -2,6 +2,110 @@
 use super::super::*;
 
 impl Interpreter {
+    pub(super) fn evaluate_trait_call_member(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Expr],
+        environment: &EnvironmentRef,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let Expr::Member { object, name, span } = callee else {
+            return Ok(None);
+        };
+        let Some(mut target) = self.constructor_type(object, environment)? else {
+            return Ok(None);
+        };
+        let borrowed = matches!(target, Type::Reference { .. });
+        while let Type::Reference { inner, .. } = target {
+            target = *inner;
+        }
+        {
+            let environment = environment.borrow();
+            let declarations = environment.declaration_types();
+            if !matches!(&target, Type::Named { name, .. } if declarations.is_declared_type(name)) {
+                return Ok(None);
+            }
+            let Some(candidates) = declarations.member_candidates(&target, name) else {
+                return Ok(None);
+            };
+            if candidates
+                .iter()
+                .any(|(_, result)| *result == rils_frontend::semantic::TraitObligation::Satisfied)
+                || candidates
+                    .iter()
+                    .all(|(required, _)| required.is_concrete_type())
+            {
+                return Ok(None);
+            }
+        }
+        let arguments = arguments
+            .iter()
+            .map(|argument| self.constructor_type(argument, environment))
+            .collect::<Result<Option<Vec<_>>, _>>()?;
+        let Some(arguments) = arguments else {
+            return Ok(None);
+        };
+        let candidates = environment
+            .borrow()
+            .declaration_types()
+            .member_call_candidates(&target, name, &arguments);
+        let [
+            (
+                required,
+                Type::Function {
+                    parameters: Some(parameters),
+                    ..
+                },
+            ),
+        ] = candidates.as_slice()
+        else {
+            if candidates.len() > 1 {
+                return Err(RuntimeError::new(
+                    format!(
+                        "method `{name}` is ambiguous for `{target}`; use a qualified trait path"
+                    ),
+                    *span,
+                ));
+            }
+            return Ok(None);
+        };
+        let receiver = match parameters.first() {
+            Some(Type::Reference { .. }) if borrowed => {
+                self.evaluate(object, environment.clone())?
+            }
+            Some(Type::Reference { mutable, .. }) => {
+                if matches!(
+                    object.as_ref(),
+                    Expr::Variable { .. }
+                        | Expr::Member { .. }
+                        | Expr::Index { .. }
+                        | Expr::Unary {
+                            operator: UnaryOp::Dereference,
+                            ..
+                        }
+                ) {
+                    self.resolve_place(object, environment, *span)?
+                        .borrow(*mutable, *span)?
+                } else {
+                    let value = self.evaluate(object, environment.clone())?;
+                    let storage = Rc::new(RefCell::new(
+                        crate::environment::StorageSlot::uninitialized(*mutable),
+                    ));
+                    storage.borrow_mut().initialize(value);
+                    Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, *mutable)))
+                }
+            }
+            _ => self.evaluate(object, environment.clone())?,
+        };
+        let selector = TraitMethodSelector {
+            trait_name: required.clone(),
+            method_name: name.clone(),
+            target: Some(target),
+            environment: environment.clone(),
+        };
+        self.bind_qualified_trait_method(&selector, &receiver, *span)
+            .map(Some)
+    }
+
     pub(super) fn evaluate_bound_member(
         &mut self,
         object: &Expr,

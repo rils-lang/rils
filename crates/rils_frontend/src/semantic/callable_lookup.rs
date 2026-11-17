@@ -19,6 +19,55 @@ pub(super) struct MethodDefinition {
 }
 
 impl CallableDefinitions {
+    pub(super) fn resolve_member_call(
+        &self,
+        callee: &Expr,
+        arguments: &[Expr],
+        expression_ids: &ExpressionIdentityMap,
+        results: &TypeckResults,
+    ) -> Option<DefId> {
+        let Expr::Member { object, name, .. } = callee else {
+            return None;
+        };
+        let mut receiver = results.expression_type(expression_ids.get(object)?)?;
+        while let Type::Reference { inner, .. } = receiver {
+            receiver = inner;
+        }
+        let Type::Named { name: owner, .. } = receiver else {
+            return None;
+        };
+        let arguments = arguments
+            .iter()
+            .map(|argument| {
+                results
+                    .expression_type(expression_ids.get(argument)?)
+                    .cloned()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let candidates = self
+            .declarations
+            .member_call_candidates(receiver, name, &arguments);
+        let [(required, _)] = candidates.as_slice() else {
+            return None;
+        };
+        let template = self
+            .declarations
+            .trait_implementation_template(receiver, required)?;
+        let Type::Named {
+            name: trait_name,
+            arguments: trait_arguments,
+        } = template
+        else {
+            return None;
+        };
+        unique_method(self.methods.iter().filter(|method| {
+            method.owner == *owner
+                && method.name == *name
+                && method.trait_name.as_deref() == Some(trait_name.as_str())
+                && (method.trait_arguments.is_empty() || method.trait_arguments == trait_arguments)
+        }))
+    }
+
     pub(super) fn resolve(
         &self,
         callee: &Expr,

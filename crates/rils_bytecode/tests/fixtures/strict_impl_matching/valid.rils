@@ -1,0 +1,23 @@
+struct Wrapper<T> { value: T }
+trait IntegerView { fn inspect(&self) -> i32; }
+trait BooleanView { fn inspect(&self) -> i32; }
+impl IntegerView for Wrapper<i32> {
+    fn inspect(&self) -> i32 { self.value }
+}
+impl BooleanView for Wrapper<bool> {
+    fn inspect(&self) -> i32 { if self.value { 7 } else { 0 } }
+}
+trait Read { type Item; fn read(self) -> Self::Item; }
+impl<T: Copy> Read for Wrapper<Option<T>> {
+    type Item = T;
+    fn read(self) -> T { self.value.unwrap() }
+}
+fn inspect<T: IntegerView>(value: &T) -> i32 { value.inspect() }
+fn read<T: Read>(value: T) -> T::Item { value.read() }
+fn first<T: Copy, const N: usize>(values: [T; N]) -> T { values[0] }
+let integer = Wrapper { value: 11 };
+let boolean = Wrapper { value: true };
+let nested = Wrapper { value: Some(13) };
+inspect(&integer) == 11 && integer.inspect() == 11 && boolean.inspect() == 7
+    && read(nested) == 13 && first([17, 19]) == 17
+    && 2 + 3 == 5 && 1.5 + 2.5 == 4.0
