@@ -18,6 +18,8 @@ pub(super) struct Definition {
     pub(super) module: Path,
     pub(super) item: ItemEnum,
     pub(super) methods: Vec<ImplItemFn>,
+    callback_requirements:
+        std::collections::HashMap<String, function_definition::callback_signature::Requirements>,
     pub(super) traits: Vec<Path>,
     pub(super) trait_impls: Vec<trait_impls::ConditionalImpl>,
     pub(super) factories: Vec<sum::factory::Factory>,
@@ -47,6 +49,7 @@ impl Definition {
             ));
         }
         let mut methods = Vec::new();
+        let mut callback_requirements = std::collections::HashMap::new();
         let mut trait_impls = Vec::new();
         let mut factories = Vec::new();
         for implementation in items.iter().filter_map(|item| match item {
@@ -101,6 +104,12 @@ impl Definition {
                         "native method needs a Rust body",
                     ));
                 }
+                callback_requirements.insert(
+                    method.sig.ident.to_string(),
+                    function_definition::callback_signature::Requirements::from_signature(
+                        &method.sig,
+                    ),
+                );
                 let method = function_definition::callback_signature::expose_method(method)?;
                 sum::contracts::validate(&item, implementation, &method)?;
                 methods.push(method);
@@ -140,6 +149,7 @@ impl Definition {
             module: path,
             item,
             methods,
+            callback_requirements,
             traits,
             trait_impls,
             factories,
@@ -206,7 +216,13 @@ pub(super) fn rils_source(definition: &Definition) -> String {
     source.push_str("}\n\n");
     source.push_str(&format!("impl{} {}{} {{\n", generics, item.ident, generics));
     for method in &definition.methods {
-        source.push_str(&docs(&method.attrs, "    "));
+        let requirements = &definition.callback_requirements[&method.sig.ident.to_string()];
+        for line in requirements
+            .documentation(documentation(&method.attrs))
+            .lines()
+        {
+            source.push_str(&format!("    /// {line}\n"));
+        }
         let mut signature = method.sig.clone();
         signature.generics.where_clause = None;
         let signature = signature
@@ -293,7 +309,9 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
                 ));
             }
             let name = method.sig.ident.to_string();
-            let documentation = documentation(&method.attrs);
+            let requirements = &definition.callback_requirements[&method.sig.ident.to_string()];
+            let documentation = requirements.documentation(documentation(&method.attrs));
+            let parameter_capabilities = requirements.tokens();
             let id_path = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
             if !supports_direct_bridge(&definition.item, method) {
                 return Err(Error::new_spanned(
@@ -341,6 +359,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
                     kind: crate::BuiltinMemberKind::Method,
                     trait_name: None,
                     signature: Some(crate::BuiltinSignature {
+                        parameter_capabilities: #parameter_capabilities,
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: false,

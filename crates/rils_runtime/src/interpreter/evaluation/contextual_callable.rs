@@ -8,6 +8,53 @@ impl Interpreter {
         expression: &Expr,
         environment: &EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        if let Some(function) = value.as_callable::<crate::value::NativeFunction>()
+            && let NativeFunctionBody::Symbol(symbol) = function.body
+            && let Some(declaration) = rils_builtins::native_function(symbol)
+        {
+            if let Expr::GenericPath { arguments, .. } = expression
+                && arguments.len() != declaration.type_parameters.len()
+            {
+                return Err(RuntimeError::new(
+                    format!(
+                        "`{symbol}` expects {} type arguments, found {}",
+                        declaration.type_parameters.len(),
+                        arguments.len()
+                    ),
+                    expression.span(),
+                ));
+            }
+            if let Some(inferred) = self
+                .semantic_expression_ids
+                .as_ref()
+                .and_then(|ids| ids.get(expression))
+                .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
+            {
+                let expected = expand_resolved_type(
+                    &inferred.substitute(&environment.borrow().type_bindings()),
+                    environment,
+                    expression.span(),
+                )?;
+                if expected.is_concrete_type()
+                    && let Type::Function {
+                        parameters,
+                        return_type,
+                    } = expected
+                {
+                    let signature = crate::FunctionSignature {
+                        parameters,
+                        return_type: *return_type,
+                    };
+                    if function.signature.as_ref() == Some(&signature) {
+                        return Ok(value);
+                    }
+                    let mut function = (*function).clone();
+                    function.signature = Some(signature);
+                    return Ok(Value::from_callable(Rc::new(function)));
+                }
+            }
+            return Ok(value);
+        }
         let Some(function) = value.as_callable::<UserFunction>() else {
             return Ok(value);
         };

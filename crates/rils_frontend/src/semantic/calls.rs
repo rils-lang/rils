@@ -78,12 +78,6 @@ pub(crate) fn resolve_project_calls(
                 {
                     results.resolve_value(id, definition);
                 }
-                let Expr::Call {
-                    callee, arguments, ..
-                } = expression
-                else {
-                    return;
-                };
                 let context = CallResolutionContext {
                     definitions,
                     callables: &callables,
@@ -93,6 +87,30 @@ pub(crate) fn resolve_project_calls(
                     namespace,
                     self_type,
                     host_types: &host_types,
+                };
+                let Expr::Call {
+                    callee, arguments, ..
+                } = expression
+                else {
+                    // Native free-function values use the same canonical path
+                    // resolution as direct calls, including imports and shadowing.
+                    if matches!(
+                        expression,
+                        Expr::Variable { .. } | Expr::Path { .. } | Expr::GenericPath { .. }
+                    ) && let Some(ResolvedCall::Import { name, .. }) =
+                        resolve_callee(expression, &[], &context)
+                        && let Some(symbol) = rils_builtins::builtin_function(&name)
+                            .and_then(|declaration| declaration.native_symbol)
+                    {
+                        results.resolve_call(
+                            id,
+                            ResolvedCall::Native {
+                                symbol,
+                                receiver: None,
+                            },
+                        );
+                    }
+                    return;
                 };
                 if !matches!(
                     results.resolved_call(id),

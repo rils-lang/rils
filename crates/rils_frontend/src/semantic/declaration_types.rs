@@ -542,6 +542,8 @@ impl DeclarationTypeResolver {
                         builtin.to_owned()
                     }
                 })
+        } else if candidates.is_empty() && namespace == DeclarationNamespace::Function {
+            rils_builtins::builtin_function(name).map(|declaration| declaration.path.to_owned())
         } else {
             None
         }

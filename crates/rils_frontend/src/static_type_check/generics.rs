@@ -135,6 +135,29 @@ impl Checker<'_> {
             None => self.declaration_types.function(&name, &self.module_path),
         };
         let Some(declaration) = declaration else {
+            if let Some(explicit) = explicit {
+                let path = self
+                    .host_types
+                    .resolved_expression_path(callee)
+                    .map(|segments| segments.join("::"))
+                    .unwrap_or(name.clone());
+                let path = self
+                    .declaration_types
+                    .function_path(&path, &self.module_path)
+                    .unwrap_or(path);
+                if let Some(declaration) = rils_builtins::builtin_function(&path)
+                    && declaration.type_parameters.len() != explicit.len()
+                {
+                    self.diagnostic(
+                        format!(
+                            "`{path}` expects {} type arguments, found {}",
+                            declaration.type_parameters.len(),
+                            explicit.len()
+                        ),
+                        callee.span(),
+                    );
+                }
+            }
             return;
         };
         if let Some(explicit) = explicit

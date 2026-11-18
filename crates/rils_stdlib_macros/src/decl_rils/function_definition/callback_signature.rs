@@ -7,7 +7,10 @@ use syn::{
     TypeParamBound, WherePredicate, parse_quote,
 };
 
+mod requirements;
 mod shadow;
+
+pub(crate) use requirements::Requirements;
 
 pub(crate) use shadow::{function as shadow_function, method as shadow_method};
 

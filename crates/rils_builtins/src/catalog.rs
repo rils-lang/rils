@@ -312,6 +312,15 @@ pub fn native_member(symbol: &str) -> Option<&'static BuiltinMember> {
     native_member_owner(symbol).map(|(_, member)| member)
 }
 
+/// Signature and leading receiver count at a native invocation boundary.
+pub fn native_signature(symbol: &str) -> Option<(BuiltinSignature, usize)> {
+    if let Some(member) = native_member(symbol) {
+        Some((member.signature?, usize::from(member.receiver.is_some())))
+    } else {
+        Some((native_function(symbol)?.signature?, 0))
+    }
+}
+
 /// Whether an exported signature requires the runtime's callable bridge.
 pub fn requires_native_callback(symbol: &str) -> bool {
     native_member(symbol)

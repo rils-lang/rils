@@ -55,6 +55,11 @@ Rust 自定义输出映射由 `into_native` 迁移到 `prepare`。`register` 先
 
 调用能力复用标准库 `Fn` / `FnMut` / `FnOnce` 的分类，由共享前端分析捕获与消费路径，随函数值传到解释器和 VM；解释器不再单独扫描函数 AST 来判断 bound。共享表同时保存函数体的能力和各参数的调用要求，后者在显式泛型实例化后仍保留。`CallTarget::capability` 描述实际值的能力，未知宿主目标默认只保证 `FnOnce`。函数签名继续只描述参数与返回类型。Iterator 的默认方法从标准库声明导出 `FnMut` 回调约束，通用桥接保留其泛型参数、关联类型与方法体。
 
+原生 Rust 回调的 `Fn` / `FnMut` / `FnOnce` 约束由宏生成
+`BuiltinSignature::parameter_capabilities`，参数位置不含 receiver；普通参数不产生能力要求。
+共享前端检查直接调用，解释器和 VM 的原生入口在进入方法体前按实际函数值验证，包含别名及不执行回调的分支。
+导出的声明文档同步显示回调要求。原生导入按规范符号读取同一声明，v8 编码无需增加字段。
+
 Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declaration::BuiltinType` 直接持有共享 `Type`。例如 `Declaration::BuiltinType(BuiltinType::Integer(kind))` 改为 `Declaration::BuiltinType(Type::Integer(kind))`，浮点和字符串对应 `Type::Float(kind)` 与 `Type::String`；构造和模式匹配均按此迁移。类型声明仍与运行时值分离，此调整不改变 C ABI 或字节码格式。
 
 数组和标准库序列也已采用按元素布局分配的连续负载。标准库声明选择 `Contiguous` 后端，值层提供通用 `ValueBuffer`；元素不各自持有 `DynamicValue`，初始化状态与租约放在拥有者侧。剩余标准库收拢与性能优化仍以 TODO 为准。
@@ -298,7 +303,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
 - **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；游标推进、Iterator 默认方法、IntoIterator 通用实现及数组/切片成员映射已由声明驱动。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
 - **连续存储性能。** 使用 `python tools/benchmark.py sequence-*` 分别测量常驻内存、临时分配和操作耗时；继续优化投影与边界转换。Map/Set 查询结构和 Deque 环形缓冲区仍需单独讨论。
-- **泛型与回调约束。** 函数与方法参数的 Fn 系列捕获能力已接入共享前端；继续扩展类型和 impl 级别的 callable bound、声明约束的复合类型谓词，以及原生回调声明的能力要求。结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围。
+- **泛型与回调约束。** 函数与方法参数的 Fn 系列捕获能力已接入共享前端，原生回调参数的能力要求已随声明导出并在共享调用边界检查；继续扩展类型和 impl 级别的 callable bound、声明约束的复合类型谓词。结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。
 - **执行边界与调用优化。** 继续检查 `ReferenceValue::read`、局部槽位、VM 寄存器和宿主边界中不必要的拥有型转换；补齐 TODO 中已记录的集合/引用编译边界，并将已验证的原生导入链接到进程内调用槽位。
 

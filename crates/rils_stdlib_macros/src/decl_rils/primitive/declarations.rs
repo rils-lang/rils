@@ -125,6 +125,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                     name: #name,
                     kind: #kind,
                     signature: crate::BuiltinSignature {
+                        parameter_capabilities: &[],
                         parameters: &[#(#parameters),*], result: #result, variadic: false,
                     },
                     documentation: #documentation,

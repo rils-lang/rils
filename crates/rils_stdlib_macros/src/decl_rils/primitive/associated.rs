@@ -63,7 +63,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
         Ok(quote! {
             crate::BuiltinMember {
                 name: #name, trait_name: None, kind: #kind,
-                signature: Some(crate::BuiltinSignature { parameters: &[#(#parameters),*], result: #result, variadic: false }),
+                signature: Some(crate::BuiltinSignature { parameter_capabilities: &[],  parameters: &[#(#parameters),*], result: #result, variadic: false }),
                 value_type: #value_type, receiver: None, native_symbol: Some(#symbol), native_bridge: true,
                 required: true, type_parameters: &[], documentation: #documentation,
             }

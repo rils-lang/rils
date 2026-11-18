@@ -288,27 +288,36 @@ impl Server {
         for child in rils_builtins::builtin_module_members(&qualifier) {
             if child.starts_with(&member_prefix) && module_names.insert((*child).to_owned()) {
                 let path = format!("{qualifier}::{child}");
+                let declaration = rils_builtins::builtin(&path)
+                    .or_else(|| {
+                        rils_builtins::builtin(rils_builtins::resolve_builtin_import(&path))
+                    })
+                    .or_else(|| rils_builtins::builtin(child));
                 let kind = if rils_builtins::builtin_variant(&path).is_some() {
                     20
                 } else {
-                    rils_builtins::builtin(&path)
-                        .or_else(|| {
-                            rils_builtins::builtin(rils_builtins::resolve_builtin_import(&path))
-                        })
-                        .or_else(|| rils_builtins::builtin(child))
-                        .map_or(9, |declaration| match declaration.kind {
-                            rils_builtins::BuiltinKind::Module => 9,
-                            rils_builtins::BuiltinKind::Function => 3,
-                            rils_builtins::BuiltinKind::Trait => 8,
-                            _ => 7,
-                        })
+                    declaration.map_or(9, |declaration| match declaration.kind {
+                        rils_builtins::BuiltinKind::Module => 9,
+                        rils_builtins::BuiltinKind::Function => 3,
+                        rils_builtins::BuiltinKind::Trait => 8,
+                        _ => 7,
+                    })
                 };
-                items.push(json!({
+                let mut item = json!({
                     "label": child,
                     "kind": kind,
                     "detail": format!("built-in {}::{child}", qualifier),
                     "sortText": format!("0_{child}")
-                }));
+                });
+                if let Some(declaration) =
+                    declaration.filter(|declaration| !declaration.documentation.is_empty())
+                {
+                    item["documentation"] = json!({
+                        "kind": "markdown",
+                        "value": declaration.documentation,
+                    });
+                }
+                items.push(item);
             }
         }
 

@@ -81,6 +81,16 @@ impl<'a> FunctionLowerer<'a> {
     fn expression_value(&mut self, expression: &Expr) -> Result<HirExpression, CompileError> {
         let expression_id = self.expression_id(expression)?;
         if matches!(
+            expression,
+            Expr::Variable { .. } | Expr::Path { .. } | Expr::GenericPath { .. }
+        ) && let Some(rils_frontend::ResolvedCall::Native {
+            symbol,
+            receiver: None,
+        }) = self.typeck_results.resolved_call(expression_id)
+        {
+            return self.native_function_value(symbol, expression);
+        }
+        if matches!(
             self.typeck_results.resolved_call(expression_id),
             Some(rils_frontend::ResolvedCall::SumConstructor { name: "None" })
         ) {

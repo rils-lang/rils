@@ -291,6 +291,11 @@ fn exported_option_result_callbacks_use_native_symbols() {
                 .member(method)
                 .expect("exported callback method");
             assert!(member.native_symbol.is_some(), "{type_name}::{method}");
+            assert_eq!(
+                member.signature.unwrap().parameter_capabilities,
+                &[(0, rils_builtins::CallableTraitKind::Once)]
+            );
+            assert!(member.documentation.contains("core::ops::FnOnce"));
         }
     }
 }
@@ -586,7 +591,7 @@ fn rils_standard_library_files_supply_type_member_and_variant_metadata() {
     );
     assert_eq!(
         option.member("map").expect("Option::map").documentation,
-        "Maps a present value with the supplied function."
+        "Maps a present value with the supplied function.\nCallback `transform` requires `core::ops::FnOnce`."
     );
 
     let result = builtin("Result").expect("Result declaration");
@@ -1082,4 +1087,38 @@ fn sequence_transfer_signatures_retain_element_parameters() {
             .result,
         TypePattern::Option(&TypePattern::Generic("T"))
     );
+}
+
+#[test]
+fn native_callback_contracts_follow_declarations() {
+    use rils_builtins::CallableTraitKind::{Mut, Once};
+    for (symbol, expected) in [
+        ("core::ops::apply_twice", &[(1, Mut)][..]),
+        ("core::ops::combine", &[(2, Once)][..]),
+        ("core::ops::chain", &[(0, Once), (2, Once)][..]),
+    ] {
+        let (signature, receiver) = rils_builtins::native_signature(symbol).unwrap();
+        assert_eq!(receiver, 0);
+        assert_eq!(signature.parameter_capabilities, expected);
+    }
+    for owner in rils_builtins::BUILTINS {
+        for signature in owner
+            .signature
+            .into_iter()
+            .chain(owner.members.iter().filter_map(|member| member.signature))
+        {
+            let mut seen = std::collections::HashSet::new();
+            for &(index, _) in signature.parameter_capabilities {
+                assert!(seen.insert(index), "{}: duplicate callback", owner.path);
+                assert!(
+                    matches!(
+                        signature.parameters.get(index),
+                        Some(rils_builtins::TypePattern::Function { .. })
+                    ),
+                    "{}: callback must have a function signature",
+                    owner.path
+                );
+            }
+        }
+    }
 }

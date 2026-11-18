@@ -97,6 +97,7 @@ pub(in crate::decl_rils) fn members(definition: &Definition) -> Vec<Tokens> {
                         trait_name: Some(#trait_name),
                         kind: crate::BuiltinMemberKind::AssociatedFunction,
                         signature: Some(crate::BuiltinSignature {
+                            parameter_capabilities: &[],
                             parameters: &[], result: crate::TypePattern::SelfType, variadic: false,
                         }),
                         value_type: None,

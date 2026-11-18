@@ -203,6 +203,9 @@ pub fn call_native_symbol_with_callback<E>(
         call_native_constructor_symbol(symbol, arguments, context, expected)
             .map(|result| result.map_err(Into::into))
     } else if requires_native_callback(symbol) {
+        if let Err(message) = callback::check_arguments(symbol, &arguments) {
+            return Some(Err(NativeCallError::Bridge(message)));
+        }
         native::call_callback_symbol(symbol, arguments, context, expected, callback).map(|result| {
             let value = result?;
             if let Some(expected) = expected

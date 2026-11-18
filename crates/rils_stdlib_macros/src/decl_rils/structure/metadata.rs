@@ -179,6 +179,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     trait_name: #trait_name,
                     kind: #kind,
                     signature: Some(crate::BuiltinSignature {
+                        parameter_capabilities: &[],
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: false,

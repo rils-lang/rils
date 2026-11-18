@@ -19,12 +19,14 @@ pub(super) fn ordinary_helper(
     path: Path,
     function: ItemFn,
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    let callback_requirements = callback_signature::Requirements::from_signature(&function.sig);
     let (function, native_callback, shadow_callback) = callback_signature::expose(function)?;
     let input = Input {
         path,
         function,
         native_callback,
         shadow_callback,
+        callback_requirements,
     };
     input.validate()?;
     if native_callback {
@@ -39,18 +41,21 @@ struct Input {
     function: ItemFn,
     native_callback: bool,
     shadow_callback: bool,
+    callback_requirements: callback_signature::Requirements,
 }
 
 pub(crate) fn registry_tokens(
     path: Path,
     function: ItemFn,
 ) -> syn::Result<Option<proc_macro2::TokenStream>> {
+    let callback_requirements = callback_signature::Requirements::from_signature(&function.sig);
     let (function, native_callback, shadow_callback) = callback_signature::expose(function)?;
     let input = Input {
         path,
         function,
         native_callback,
         shadow_callback,
+        callback_requirements,
     };
     input.validate()?;
     if native_callback {
@@ -64,7 +69,8 @@ impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let path = input.parse()?;
         input.parse::<Token![;]>()?;
-        let function = input.parse()?;
+        let function: ItemFn = input.parse()?;
+        let callback_requirements = callback_signature::Requirements::from_signature(&function.sig);
         let (function, native_callback, shadow_callback) = callback_signature::expose(function)?;
         if !input.is_empty() {
             return Err(input.error("unexpected tokens after exported function"));
@@ -74,6 +80,7 @@ impl Parse for Input {
             function,
             native_callback,
             shadow_callback,
+            callback_requirements,
         })
     }
 }
@@ -258,7 +265,11 @@ impl Input {
 
     fn source(&self) -> syn::Result<String> {
         let mut source = String::new();
-        for line in super::documentation(&self.function.attrs).lines() {
+        for line in self
+            .callback_requirements
+            .documentation(super::documentation(&self.function.attrs))
+            .lines()
+        {
             source.push_str(&format!("/// {line}\n"));
         }
         let parameters = if self.variadic() {
@@ -320,7 +331,10 @@ impl Input {
         } else {
             quote!(crate::BuiltinBackend::Runtime)
         };
-        let docs = super::documentation(&self.function.attrs);
+        let docs = self
+            .callback_requirements
+            .documentation(super::documentation(&self.function.attrs));
+        let parameter_capabilities = self.callback_requirements.tokens();
         let parameters = if self.variadic() {
             Vec::new()
         } else {
@@ -364,6 +378,7 @@ impl Input {
                 type_parameters: &[#(#type_parameters),*],
                 members: &[],
                 signature: Some(crate::BuiltinSignature {
+                    parameter_capabilities: #parameter_capabilities,
                     parameters: &[#(#parameters),*],
                     result: #result,
                     variadic: #variadic,
@@ -410,6 +425,7 @@ mod tests {
             path: syn::parse_quote!(std::fs::read_to_string),
             native_callback: false,
             shadow_callback: false,
+            callback_requirements: Default::default(),
             function: syn::parse_quote! {
                 /// Reads a file.
                 pub fn read_to_string(path: String) -> Result<String, crate::stdlib::io::Error> {
@@ -431,6 +447,7 @@ mod tests {
             path: syn::parse_quote!(std::fs::write),
             native_callback: false,
             shadow_callback: false,
+            callback_requirements: Default::default(),
             function: syn::parse_quote!(
                 pub fn write() {}
             ),
@@ -444,6 +461,7 @@ mod tests {
             path: syn::parse_quote!(std::io::write),
             native_callback: false,
             shadow_callback: false,
+            callback_requirements: Default::default(),
             function: syn::parse_quote! {
                 pub fn write<T: std::fmt::Display>(value: T) -> Result<(), crate::stdlib::io::Error> { loop {} }
             },
@@ -462,6 +480,7 @@ mod tests {
             path: syn::parse_quote!(std::io::print),
             native_callback: false,
             shadow_callback: false,
+            callback_requirements: Default::default(),
             function: syn::parse_quote! {
                 #[rils_variadic]
                 pub fn print(values: &[String]) { loop {} }

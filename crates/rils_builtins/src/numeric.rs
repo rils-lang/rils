@@ -65,6 +65,9 @@ pub enum TypePattern {
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinSignature {
     pub parameters: &'static [TypePattern],
+    /// Required callable capabilities, indexed in `parameters` (without receiver).
+    /// An empty list imposes no invocation contract beyond the type signature.
+    pub parameter_capabilities: &'static [(usize, crate::CallableTraitKind)],
     pub result: TypePattern,
     pub variadic: bool,
 }

@@ -74,8 +74,8 @@ impl Signature {
                 return_type,
             } = parameter
             {
-                // NativeCallback can transport an opaque host token. A typed
-                // script callable contributes only concrete parts of its own
+                // Embedding call targets may leave their signature opaque. A
+                // typed script callable contributes only concrete parts of its own
                 // signature; its generic variables belong to another scope.
                 if let Type::Function {
                     parameters: actual,

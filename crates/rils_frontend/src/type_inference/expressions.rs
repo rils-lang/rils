@@ -190,6 +190,24 @@ impl Inferencer<'_> {
                         .declaration_types
                         .resolve_canonical(&declaration.signature.substitute(&substitutions));
                 }
+                let path = segments.join("::");
+                let function_path = self
+                    .declaration_types
+                    .function_path(&path, &self.module_path);
+                if let Expr::GenericPath { .. } = expression
+                    && let Some(declaration) =
+                        rils_builtins::builtin_function(function_path.as_deref().unwrap_or(&path))
+                    && let Some(signature) =
+                        crate::standard_library::standard_function_signature(declaration.path)
+                {
+                    let substitutions = declaration
+                        .type_parameters
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .zip(owner_arguments.iter().map(|ty| self.syntax_type(ty)))
+                        .collect();
+                    return signature.as_type().substitute(&substitutions);
+                }
                 if let [owner, member] = segments
                     && let Some(Binding {
                         ty: Type::BoundVariable { bounds, .. },
@@ -208,10 +226,6 @@ impl Inferencer<'_> {
                         return signature.clone();
                     }
                 }
-                let path = segments.join("::");
-                let function_path = self
-                    .declaration_types
-                    .function_path(&path, &self.module_path);
                 self.host_functions
                     .get(function_path.as_deref().unwrap_or(&path))
                     .cloned()
@@ -235,8 +249,10 @@ impl Inferencer<'_> {
                     .or_else(|| self.builtin_associated_function_type(segments, owner_arguments))
                     .or_else(|| crate::standard_library::standard_variant_type(&path))
                     .or_else(|| {
-                        crate::standard_library::standard_function_signature(&segments.join("::"))
-                            .map(|signature| signature.as_type())
+                        crate::standard_library::standard_function_signature(
+                            function_path.as_deref().unwrap_or(&path),
+                        )
+                        .map(|signature| signature.as_type())
                     })
                     .or_else(|| self.nominal_variant_type(expression))
                     .or_else(|| {
