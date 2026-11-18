@@ -33,6 +33,8 @@ pub struct MirProgram {
 }
 
 pub struct MirFunction {
+    pub capability: rils_frontend::semantic::CallableKind,
+    pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     pub name: String,
     pub exported: bool,
     pub blocks: Vec<BasicBlock>,

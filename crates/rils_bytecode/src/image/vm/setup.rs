@@ -76,6 +76,7 @@ impl<'a> VirtualMachine<'a> {
             ));
         }
         let locals = new_local_storage(callee);
+        returns::check_callable_arguments(callee, &arguments, callee.span)?;
         let type_bindings = returns::resolve_type_bindings(callee, arguments.iter());
         let return_type = callee
             .return_type

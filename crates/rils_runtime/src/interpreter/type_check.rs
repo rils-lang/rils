@@ -153,7 +153,9 @@ pub(super) fn validate_generic_bounds(
             .cloned()
             .unwrap_or(Type::Unknown);
         for bound in &parameter.bounds {
-            let bound = bound.substitute(substitutions);
+            let bound = environment
+                .borrow()
+                .resolve_declaration_type(&bound.substitute(substitutions));
             let Type::Named {
                 name: bound_name, ..
             } = &bound
@@ -180,7 +182,7 @@ pub(super) fn validate_generic_bounds(
             }
             let value = values.and_then(|(parameters, arguments)| {
                 parameters.iter().zip(arguments).find_map(|(argument_parameter, argument)| {
-                    matches!(&argument_parameter.type_annotation, Some(Type::Variable(name)) if name == &parameter.name)
+                    matches!(&argument_parameter.type_annotation, Some(Type::Variable(name) | Type::BoundVariable { name, .. }) if name == &parameter.name)
                         .then_some(argument)
                 })
             });
@@ -226,7 +228,9 @@ fn type_implements_trait_bound(
         return matches_parameters
             && return_type.as_ref() == expected_return
             && value.is_some_and(|value| {
-                super::callable::callable_kind(value).is_some_and(|kind| kind.satisfies(required))
+                value
+                    .callable()
+                    .is_some_and(|callable| callable.capability().satisfies(required))
             });
     }
     if arguments.is_empty() {

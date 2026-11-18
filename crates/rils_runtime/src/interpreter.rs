@@ -7,7 +7,6 @@ use std::{
 mod builtin_methods;
 mod builtins;
 mod call;
-mod callable;
 mod construction;
 mod evaluation;
 mod execution;
@@ -302,6 +301,7 @@ impl Interpreter {
             .or_else(|| analysis.ownership_diagnostics.first())
             .or_else(|| analysis.visibility_diagnostics.first())
             .or_else(|| analysis.generic_type_diagnostics.first())
+            .or_else(|| analysis.callable_diagnostics.first())
             .or_else(|| analysis.layout_diagnostics.first())
         {
             return Err(RuntimeError::new(error.message.clone(), error.span));

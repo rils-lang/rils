@@ -48,13 +48,39 @@ impl Interpreter {
                     .zip(explicit),
             );
         }
-        validate_generic_bounds(
-            &function.generic_parameters[..fixed_count],
-            &bindings,
-            None,
-            &function.closure,
-            span,
-        )?;
+        let mut checked = function.generic_parameters[..fixed_count].to_vec();
+        for generic in &mut checked {
+            let mut remaining = Vec::new();
+            for bound in &generic.bounds {
+                let bound = function
+                    .closure
+                    .borrow()
+                    .resolve_declaration_type(&bound.substitute(&bindings));
+                if let Some(signature) =
+                    rils_frontend::semantic::callable_contract_signature(&bound)
+                {
+                    let deferred = function.typeck_results.as_ref()
+                        .and_then(|types| types.callable_capabilities.parameters(function.body.span))
+                        .is_some_and(|requirements| function.parameters.iter().zip(requirements).any(|(parameter, requirement)| {
+                            requirement.is_some() && matches!(&parameter.type_annotation, Some(Type::Variable(name) | Type::BoundVariable { name, .. }) if name == &generic.name)
+                        }));
+                    if bindings.get(&generic.name) != Some(&signature) || !deferred {
+                        return Err(RuntimeError::new(
+                            format!(
+                                "cannot specialize callable bound `{bound}` without a matching signature and parameter capability contract"
+                            ),
+                            span,
+                        ));
+                    }
+                    // The shared body contract survives specialization and is
+                    // checked against the actual value at each invocation.
+                } else {
+                    remaining.push(bound);
+                }
+            }
+            generic.bounds = remaining;
+        }
+        validate_generic_bounds(&checked, &bindings, None, &function.closure, span)?;
         let mut specialized = (*function).clone();
         specialized.semantic_expression_ids = function
             .semantic_expression_ids
@@ -187,6 +213,17 @@ impl Interpreter {
             infer_type_from_type(&return_type, expected, &mut substitutions)
                 .map_err(|message| RuntimeError::new(message, span))?;
         }
+        rils_frontend::semantic::infer_callable_generics(
+            &function.generic_parameters,
+            &mut substitutions,
+            |bound, known| {
+                function
+                    .closure
+                    .borrow()
+                    .resolve_declaration_type(&bound.substitute(known))
+            },
+        )
+        .map_err(|message| RuntimeError::new(message, span))?;
         validate_generic_bounds(
             &function.generic_parameters,
             &substitutions,
@@ -194,12 +231,36 @@ impl Interpreter {
             &function.closure,
             span,
         )?;
+        if let Some(requirements) = function
+            .typeck_results
+            .as_ref()
+            .and_then(|types| types.callable_capabilities.parameters(function.body.span))
+        {
+            for (required, value) in requirements.iter().zip(&arguments) {
+                if let Some(required) = required
+                    && !value
+                        .callable()
+                        .is_some_and(|callable| callable.capability().satisfies(*required))
+                {
+                    return Err(RuntimeError::new(
+                        "callable argument does not satisfy the parameter capture capability",
+                        span,
+                    ));
+                }
+            }
+        }
         let pending_return_bounds = function
             .generic_parameters
             .iter()
             .filter(|parameter| substitutions.get(&parameter.name) == Some(&Type::Unknown))
             .cloned()
             .collect::<Vec<_>>();
+        function
+            .invocation
+            .begin(crate::value::callable::CallTarget::capability(
+                function.as_ref(),
+            ))
+            .map_err(|message| RuntimeError::new(message, span))?;
         environment
             .borrow_mut()
             .set_type_bindings(substitutions.clone());

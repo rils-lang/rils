@@ -1,0 +1,7 @@
+fn repeat<F: FnOnce<(), i32>>(callback: F) -> i32 {
+    let mut total = 0;
+    for _ in 0..2 { total = total + callback(); }
+    total
+}
+fn number() -> i32 { 7 }
+repeat(number)

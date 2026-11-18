@@ -82,7 +82,14 @@ pub fn append_bytecode_trait_defaults(program: &mut Program, owner_source: rils_
                         span: method.span,
                     }),
             );
-            generics.extend(method.generic_parameters);
+            generics.extend(method.generic_parameters.into_iter().map(|mut parameter| {
+                parameter.bounds = parameter
+                    .bounds
+                    .into_iter()
+                    .map(|ty| resolve_associated_type(ty, &target, trait_name, &associated_types))
+                    .collect();
+                parameter
+            }));
             let parameters = method
                 .parameters
                 .into_iter()

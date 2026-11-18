@@ -89,6 +89,8 @@ impl<'a> VirtualMachine<'a> {
                     let callee = &self.module.functions[function];
                     self.frame_mut().registers[destination] =
                         Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
+                            capability: callee.capability,
+                            invocation: Default::default(),
                             function,
                             name: callee.name.clone(),
                             parameter_count: callee.parameter_count,
@@ -107,6 +109,8 @@ impl<'a> VirtualMachine<'a> {
                     let callee = &self.module.functions[function];
                     self.frame_mut().registers[destination] =
                         Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
+                            capability: callee.capability,
+                            invocation: Default::default(),
                             function,
                             name: callee.name.clone(),
                             parameter_count: callee.parameter_count - 1,
@@ -162,6 +166,8 @@ impl<'a> VirtualMachine<'a> {
                     let type_bindings = self.frame().type_bindings.clone();
                     self.frame_mut().registers[destination] =
                         Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
+                            capability: callee.capability,
+                            invocation: Default::default(),
                             function,
                             name: callee.name.clone(),
                             parameter_count: callee.parameter_count,
@@ -412,6 +418,7 @@ impl<'a> VirtualMachine<'a> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let callee = &self.module.functions[function];
                     let locals = new_local_storage(callee);
+                    returns::check_callable_arguments(callee, &arguments, instruction.span)?;
                     let type_bindings = returns::resolve_type_bindings(callee, arguments.iter());
                     let return_type = callee
                         .return_type
@@ -467,6 +474,7 @@ impl<'a> VirtualMachine<'a> {
                             ));
                         }
                     };
+                    let capability = crate::value::callable::CallTarget::capability(&callee);
                     let mut call_arguments = std::mem::take(&mut callee.bound_arguments);
                     call_arguments.extend(
                         arguments
@@ -488,6 +496,15 @@ impl<'a> VirtualMachine<'a> {
                             instruction.span,
                         ));
                     }
+                    returns::check_callable_arguments(
+                        bytecode_function,
+                        &call_arguments,
+                        instruction.span,
+                    )?;
+                    callee
+                        .invocation
+                        .begin(capability)
+                        .map_err(|message| BytecodeError::new(message, instruction.span))?;
                     let mut locals = new_local_storage(bytecode_function);
                     let mut type_bindings = callee.type_bindings.clone();
                     type_bindings.extend(returns::resolve_type_bindings(

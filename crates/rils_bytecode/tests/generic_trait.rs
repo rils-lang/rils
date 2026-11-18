@@ -2,15 +2,18 @@ use rils_bytecode::compile;
 use rils_runtime::eval_value;
 
 #[test]
-fn callable_bounds_report_an_explicit_compile_error_until_verified() {
+fn callable_bounds_compile_with_the_same_result_as_the_interpreter() {
     let source = include_str!("fixtures/function_trait_bound.rils");
-    assert!(eval_value(source).is_ok());
-    let error = match compile(source) {
-        Ok(_) => panic!("bytecode does not yet verify callable bounds"),
-        Err(error) => error,
-    };
-    assert!(error.message.contains("callable trait bounds"));
-    assert_ne!(error.span.start, error.span.end);
+    let interpreted = eval_value(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let loaded = rils_bytecode::BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(14));
+    }
 }
 
 #[test]

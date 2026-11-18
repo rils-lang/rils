@@ -1,6 +1,7 @@
 use super::*;
 
 mod bound_members;
+mod contextual_callable;
 mod control;
 mod member;
 mod values;
@@ -55,6 +56,7 @@ impl Interpreter {
         }?;
         let value =
             self.materialize_unit_constructor(value, expression, &constructor_environment)?;
+        let value = self.contextual_callable(value, expression, &constructor_environment)?;
         if let Some(environment) = storage_environment
             && self.pending_return.is_none()
             && self.pending_loop_flow.is_none()

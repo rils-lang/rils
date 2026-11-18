@@ -544,11 +544,13 @@ impl Inferencer<'_> {
                 {
                     let mut substitutions = HashMap::new();
                     for (parameter, argument_type) in parameters.iter().zip(&argument_types) {
+                        self.unify(parameter, argument_type);
+                        let parameter = self.resolve_numeric_type(parameter, false);
                         let argument_type = Self::callback_argument_type(
                             &parameter.substitute(&substitutions),
                             argument_type,
                         );
-                        infer_type_variables(parameter, &argument_type, &mut substitutions);
+                        infer_type_variables(&parameter, &argument_type, &mut substitutions);
                     }
                     for ((parameter, argument_type), argument) in
                         parameters.iter().zip(&argument_types).zip(arguments)

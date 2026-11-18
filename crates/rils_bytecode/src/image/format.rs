@@ -353,6 +353,8 @@ fn write_function(writer: &mut Writer, function: &BytecodeFunction) -> Result<()
     writer.collection(&function.parameter_types, write_optional_type)?;
     write_optional_type(writer, &function.return_type)?;
     writer.index(function.capture_count, "capture count")?;
+    write_callable_kind(writer, &Some(function.capability))?;
+    writer.collection(&function.parameter_capabilities, write_callable_kind)?;
     writer.span(function.span)
 }
 
@@ -396,8 +398,42 @@ fn read_function(reader: &mut Reader<'_>) -> Result<BytecodeFunction> {
         )?,
         return_type: read_optional_type(reader)?,
         capture_count: reader.index()?,
+        capability: read_callable_kind(reader)?
+            .ok_or_else(|| BytecodeFormatError::new("missing function callable capability"))?,
+        parameter_capabilities: reader.collection_limited(
+            read_callable_kind,
+            MAX_LOCALS_PER_FUNCTION,
+            "callable parameter capabilities",
+        )?,
         span: reader.span()?,
     })
+}
+
+fn write_callable_kind(
+    writer: &mut Writer,
+    kind: &Option<rils_frontend::semantic::CallableKind>,
+) -> Result<()> {
+    use rils_frontend::semantic::CallableKind;
+    writer.u8(match kind {
+        None => 0,
+        Some(CallableKind::Once) => 1,
+        Some(CallableKind::Mut) => 2,
+        Some(CallableKind::Shared) => 3,
+    });
+    Ok(())
+}
+
+fn read_callable_kind(
+    reader: &mut Reader<'_>,
+) -> Result<Option<rils_frontend::semantic::CallableKind>> {
+    use rils_frontend::semantic::CallableKind;
+    match reader.u8()? {
+        0 => Ok(None),
+        1 => Ok(Some(CallableKind::Once)),
+        2 => Ok(Some(CallableKind::Mut)),
+        3 => Ok(Some(CallableKind::Shared)),
+        _ => Err(BytecodeFormatError::new("invalid callable capability tag")),
+    }
 }
 
 fn write_source_file(writer: &mut Writer, source: &SourceFile) -> Result<()> {

@@ -264,6 +264,8 @@ fn native_callable_fields_keep_reference_origins_in_captures_and_bound_arguments
             (vec![], vec![reference])
         };
         let target = Value::from_callable(Rc::new(BytecodeFunctionValue {
+            capability: rils_frontend::semantic::CallableKind::Shared,
+            invocation: Default::default(),
             function: 0,
             name: "callback".into(),
             parameter_count: 0,

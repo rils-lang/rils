@@ -1,0 +1,10 @@
+fn consumer() -> fn() -> string {
+    let text = "once";
+    fn take() -> string { text }
+    take
+}
+fn erased(callback: fn() -> string) {
+    callback();
+    callback();
+}
+erased(consumer());

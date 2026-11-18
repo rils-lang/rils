@@ -403,6 +403,7 @@ impl Interpreter {
                         .as_ref()
                         .map(|ids| ids.for_cloned_block(&method.body, &function_body));
                     let function = Rc::new(UserFunction {
+                        invocation: Default::default(),
                         owner_type: Some(target.clone()),
                         owner_parameter_count: generic_parameters.len(),
                         name: trait_definition.as_ref().map_or_else(

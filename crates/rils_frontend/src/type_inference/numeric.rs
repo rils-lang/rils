@@ -16,6 +16,14 @@ impl Inferencer<'_> {
 
     pub(super) fn unify(&mut self, left: &Type, right: &Type) {
         match (left, right) {
+            (Type::BoundVariable { bounds, .. }, Type::Function { .. }) => {
+                for signature in bounds
+                    .iter()
+                    .filter_map(crate::semantic::callable_contract_signature)
+                {
+                    self.unify(&signature, right);
+                }
+            }
             (Type::IntegerInference(left), Type::IntegerInference(right))
             | (Type::FloatInference(left), Type::FloatInference(right)) => {
                 let left = self.numeric_root(*left);
@@ -109,6 +117,13 @@ impl Inferencer<'_> {
 
     pub(super) fn resolve_numeric_type(&mut self, ty: &Type, defaults: bool) -> Type {
         match ty {
+            Type::BoundVariable { name, bounds } => Type::BoundVariable {
+                name: name.clone(),
+                bounds: bounds
+                    .iter()
+                    .map(|bound| self.resolve_numeric_type(bound, defaults))
+                    .collect(),
+            },
             Type::IntegerInference(variable) => {
                 let root = self.numeric_root(*variable);
                 self.numeric_fixed

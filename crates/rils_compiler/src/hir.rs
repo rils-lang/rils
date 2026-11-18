@@ -14,6 +14,7 @@ use crate::{
 
 mod bound_calls;
 mod builtin_impls;
+mod call_expression;
 mod construction;
 mod defaults;
 mod expression;

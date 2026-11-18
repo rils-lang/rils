@@ -1,0 +1,7 @@
+fn shared<F: Fn<(), i32>>(callback: F) -> i32 { callback() }
+fn counter() -> fn() -> i32 {
+    let mut value = 0;
+    fn next() -> i32 { value = value + 1; value }
+    next
+}
+shared(counter())

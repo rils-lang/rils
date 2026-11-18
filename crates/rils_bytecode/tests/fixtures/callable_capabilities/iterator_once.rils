@@ -1,0 +1,6 @@
+fn consumer() -> fn(i32) -> string {
+    let text = "once";
+    fn take(value: i32) -> string { text }
+    take
+}
+[1, 2].into_iter().map(consumer()).collect_vec()

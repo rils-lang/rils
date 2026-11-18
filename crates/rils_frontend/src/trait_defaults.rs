@@ -468,6 +468,13 @@ pub(crate) fn resolve_associated_type(
                 })
                 .collect(),
         },
+        Type::BoundVariable { name, bounds } => Type::BoundVariable {
+            name,
+            bounds: bounds
+                .into_iter()
+                .map(|bound| resolve_associated_type(bound, target, trait_name, associated_types))
+                .collect(),
+        },
         other => other,
     }
 }

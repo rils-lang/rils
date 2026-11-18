@@ -7,6 +7,21 @@ use super::{DynamicObject, Value};
 use crate::{Type, environment::EnvironmentRef};
 
 mod targets;
+pub use rils_frontend::semantic::CallableKind;
+
+/// Shared by aliases of a consuming closure; failure cannot restore ownership.
+#[derive(Clone, Default)]
+pub struct InvocationState(Rc<std::cell::Cell<bool>>);
+
+impl InvocationState {
+    pub fn begin(&self, kind: CallableKind) -> Result<(), &'static str> {
+        if kind == CallableKind::Once && self.0.replace(true) {
+            Err("FnOnce callable has already been consumed")
+        } else {
+            Ok(())
+        }
+    }
+}
 
 thread_local! {
     static MUTABLE_REFERENCE_SCAN: RefCell<HashSet<*const ()>> = RefCell::new(HashSet::new());
@@ -23,6 +38,9 @@ impl Drop for MutableReferenceScan {
 /// Execution backends dispatch supported concrete targets. This interface
 /// describes storage and captured values without depending on either backend.
 pub trait CallTarget: Any {
+    fn capability(&self) -> CallableKind {
+        CallableKind::Once
+    }
     fn is_copy(&self) -> bool {
         true
     }
@@ -35,8 +53,11 @@ pub trait CallTarget: Any {
 pub struct Callable(Rc<dyn CallTarget>);
 
 impl Callable {
+    pub fn capability(&self) -> CallableKind {
+        self.0.capability()
+    }
     pub(crate) fn is_copy(&self) -> bool {
-        self.0.is_copy()
+        self.capability().is_repeatable() && self.0.is_copy()
     }
     pub fn downcast<T: CallTarget>(&self) -> Option<Rc<T>> {
         let target: Rc<dyn Any> = self.0.clone();

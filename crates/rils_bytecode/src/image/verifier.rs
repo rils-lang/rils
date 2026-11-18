@@ -206,6 +206,7 @@ impl BytecodeModule {
         }
         if function.instructions.is_empty()
             || function.parameter_types.len() != function.parameter_count
+            || function.parameter_capabilities.len() != function.parameter_count
             || function.parameter_count + function.capture_count > function.local_count
             || function.local_mutability.len() != function.local_count
         {
@@ -215,6 +216,28 @@ impl BytecodeModule {
             ));
         }
         let mut has_return = false;
+        if function
+            .parameter_capabilities
+            .iter()
+            .zip(&function.parameter_types)
+            .any(|(kind, ty)| {
+                kind.is_some()
+                    && !ty.as_ref().is_some_and(|ty| {
+                        matches!(
+                            ty,
+                            Type::Function {
+                                parameters: Some(_),
+                                ..
+                            }
+                        ) && ty.is_concrete_type()
+                    })
+            })
+        {
+            return Err(BytecodeError::new(
+                "callable capability requires a complete function parameter signature",
+                function.span,
+            ));
+        }
         if !function
             .parameter_types
             .iter()

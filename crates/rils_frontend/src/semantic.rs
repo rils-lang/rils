@@ -8,6 +8,10 @@ use crate::{
 };
 
 mod callable_lookup;
+mod capabilities;
+pub use capabilities::{
+    CallableCapabilities, CallableKind, callable_contract_signature, infer_callable_generics,
+};
 mod calls;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
 mod declaration_types;
@@ -227,6 +231,8 @@ pub enum ResolvedCall {
 /// inferred types and resolved callees instead of repeating name lookup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeckResults {
+    pub callable_capabilities: CallableCapabilities,
+    pub(crate) function_signatures: HashMap<Span, Type>,
     expression_ids: ExpressionIds,
     expression_types: HashMap<ExprId, Type>,
     resolved_calls: HashMap<ExprId, ResolvedCall>,
@@ -239,6 +245,8 @@ impl TypeckResults {
         expression_types: HashMap<ExprId, Type>,
     ) -> Self {
         Self {
+            callable_capabilities: CallableCapabilities::default(),
+            function_signatures: HashMap::new(),
             expression_ids,
             expression_types,
             resolved_calls: HashMap::new(),
@@ -260,6 +268,11 @@ impl TypeckResults {
 
     pub fn expression_type(&self, id: ExprId) -> Option<&Type> {
         self.expression_types.get(&id)
+    }
+
+    /// Inferred declaration signature keyed by the immutable source body.
+    pub fn function_signature(&self, body: Span) -> Option<&Type> {
+        self.function_signatures.get(&body)
     }
 
     pub fn expression_type_ending_at(
@@ -311,6 +324,9 @@ impl TypeckResults {
     }
 
     pub(crate) fn extend(&mut self, other: Self) {
+        self.callable_capabilities
+            .extend(other.callable_capabilities);
+        self.function_signatures.extend(other.function_signatures);
         self.expression_ids.extend(other.expression_ids);
         self.expression_types.extend(other.expression_types);
         self.resolved_calls.extend(other.resolved_calls);

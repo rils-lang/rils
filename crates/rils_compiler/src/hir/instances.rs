@@ -197,6 +197,25 @@ impl<'a> FunctionLowerer<'a> {
             )
             .map_err(|message| CompileError::new(message, span))?;
         }
+        rils_frontend::semantic::infer_callable_generics(
+            &declaration.generic_parameters,
+            &mut bindings,
+            |bound, known| child.signature_type(&bound.substitute(known)),
+        )
+        .map_err(|message| {
+            CompileError::new(
+                format!(
+                    "{message} in callable bounds of `{}`",
+                    declaration.qualified_name
+                ),
+                span,
+            )
+        })?;
+        child.type_bindings = bindings
+            .iter()
+            .filter(|(_, ty)| ty.is_concrete_type())
+            .map(|(name, ty)| (name.clone(), ty.clone()))
+            .collect();
         let types = declaration
             .generic_parameters
             .iter()
@@ -213,6 +232,21 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 for bound in &parameter.bounds {
                     let required = child.signature_type(bound).substitute(&bindings);
+                    if let Some(signature) =
+                        rils_frontend::semantic::callable_contract_signature(&required)
+                    {
+                        if ty != &signature {
+                            return Err(CompileError::new(
+                                format!(
+                                    "type `{ty}` does not implement required trait `{required}`"
+                                ),
+                                span,
+                            ));
+                        }
+                        // Capture capability is checked at the source value and
+                        // again at the typed callable parameter boundary in VM.
+                        continue;
+                    }
                     if self.declaration_types.trait_obligation(ty, &required)
                         != rils_frontend::semantic::TraitObligation::Satisfied
                     {

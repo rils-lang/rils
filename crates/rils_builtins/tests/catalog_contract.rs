@@ -645,7 +645,7 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
         BuiltinMemberKind::AssociatedType
     );
     let map = iterator.member("map").expect("Iterator::map");
-    assert_eq!(map.type_parameters, &["U"]);
+    assert_eq!(map.type_parameters, &["U", "F"]);
     assert!(!map.required);
     let source = iterator.source.expect("Iterator exports its source");
     let program =
@@ -908,13 +908,19 @@ fn trait_requirements_and_provided_methods_come_from_stdlib() {
     let map = iterator.member("map").expect("Iterator::map");
     assert!(matches!(
         map.signature.expect("Iterator::map signature").parameters,
-        [TypePattern::Function {
-            parameters: [TypePattern::Associated {
-                trait_name: Some("Iterator"),
-                name: "Item",
-                ..
-            }],
-            ..
+        [TypePattern::BoundGeneric {
+            name: "F",
+            bounds: [TypePattern::Named {
+                path: "FnMut",
+                arguments: [
+                    TypePattern::Tuple([TypePattern::Associated {
+                        trait_name: Some("Iterator"),
+                        name: "Item",
+                        ..
+                    }]),
+                    TypePattern::Generic("U")
+                ]
+            }]
         }]
     ));
 

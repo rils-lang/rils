@@ -169,7 +169,7 @@ mod native {
             reversed.into_iter()
         }
         /// Transforms every remaining item with the supplied function.
-        fn map<U>(self, transform: fn(<Self as Iterator>::Item) -> U) -> Iter<U> {
+        fn map<U, F: FnMut<(<Self as Iterator>::Item,), U>>(self, transform: F) -> Iter<U> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
@@ -182,9 +182,9 @@ mod native {
             values.into_iter()
         }
         /// Keeps items for which the predicate returns true.
-        fn filter(
+        fn filter<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
             self,
-            predicate: fn(&<Self as Iterator>::Item) -> bool,
+            predicate: F,
         ) -> Iter<<Self as Iterator>::Item> {
             let mut iterator = self;
             let mut values = Vec::new();
@@ -201,7 +201,10 @@ mod native {
             values.into_iter()
         }
         /// Transforms and keeps items for which the function returns Some.
-        fn filter_map<U>(self, transform: fn(<Self as Iterator>::Item) -> Option<U>) -> Iter<U> {
+        fn filter_map<U, F: FnMut<(<Self as Iterator>::Item,), Option<U>>>(
+            self,
+            transform: F,
+        ) -> Iter<U> {
             let mut iterator = self;
             let mut values = Vec::new();
             loop {
@@ -217,7 +220,11 @@ mod native {
             values.into_iter()
         }
         /// Accumulates all remaining items from an initial value.
-        fn fold<U>(self, initial: U, accumulate: fn(U, <Self as Iterator>::Item) -> U) -> U {
+        fn fold<U, F: FnMut<(U, <Self as Iterator>::Item), U>>(
+            self,
+            initial: U,
+            accumulate: F,
+        ) -> U {
             let mut iterator = self;
             let mut result = initial;
             loop {
@@ -230,7 +237,7 @@ mod native {
             result
         }
         /// Calls a function for every remaining item.
-        fn for_each(self, operation: fn(<Self as Iterator>::Item) -> ()) {
+        fn for_each<F: FnMut<(<Self as Iterator>::Item,), ()>>(self, operation: F) {
             let mut iterator = self;
             loop {
                 let item = core::iter::Iterator::next(&mut iterator);
@@ -241,7 +248,7 @@ mod native {
             }
         }
         /// Returns true when any item satisfies the predicate.
-        fn any(self, predicate: fn(<Self as Iterator>::Item) -> bool) -> bool {
+        fn any<F: FnMut<(<Self as Iterator>::Item,), bool>>(self, predicate: F) -> bool {
             let mut iterator = self;
             loop {
                 let item = core::iter::Iterator::next(&mut iterator);
@@ -254,7 +261,7 @@ mod native {
             }
         }
         /// Returns true when every item satisfies the predicate.
-        fn all(self, predicate: fn(<Self as Iterator>::Item) -> bool) -> bool {
+        fn all<F: FnMut<(<Self as Iterator>::Item,), bool>>(self, predicate: F) -> bool {
             let mut iterator = self;
             loop {
                 let item = core::iter::Iterator::next(&mut iterator);
@@ -267,9 +274,9 @@ mod native {
             }
         }
         /// Returns the first item satisfying the predicate.
-        fn find(
+        fn find<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
             self,
-            predicate: fn(&<Self as Iterator>::Item) -> bool,
+            predicate: F,
         ) -> Option<<Self as Iterator>::Item> {
             let mut iterator = self;
             loop {
@@ -284,7 +291,10 @@ mod native {
             }
         }
         /// Returns the index of the first item satisfying the predicate.
-        fn position(self, predicate: fn(<Self as Iterator>::Item) -> bool) -> Option<usize> {
+        fn position<F: FnMut<(<Self as Iterator>::Item,), bool>>(
+            self,
+            predicate: F,
+        ) -> Option<usize> {
             let mut iterator = self;
             let mut index = 0usize;
             loop {
