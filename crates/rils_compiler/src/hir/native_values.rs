@@ -81,6 +81,13 @@ impl FunctionLowerer<'_> {
         let function = self.generated.next_id.get();
         self.generated.next_id.set(function + 1);
         let count = parameters.len();
+        let mut parameter_capabilities = vec![None; count];
+        if let Some((declaration, receiver)) = rils_builtins::native_signature(symbol) {
+            for &(index, kind) in declaration.parameter_capabilities {
+                let slot = parameter_capabilities.get_mut(index + receiver).ok_or_else(|| CompileError::new("native function value signature does not match its callback declaration", span))?;
+                *slot = Some(kind);
+            }
+        }
         let specialized_result =
             rils_frontend::standard_library::empty_native_self_factory_result_matches(
                 symbol,
@@ -105,7 +112,7 @@ impl FunctionLowerer<'_> {
             function,
             HirFunction {
                 capability: rils_frontend::semantic::CallableKind::Shared,
-                parameter_capabilities: vec![None; count],
+                parameter_capabilities,
                 name: format!("<native {symbol}: {signature}>"),
                 exported: false,
                 parameter_count: count,

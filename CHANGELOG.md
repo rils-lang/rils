@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- 原生回调从 Rust 声明保留 `Fn` / `FnMut` / `FnOnce` 能力要求，`core::ops` 导出函数及 Option/Result 方法与共享前端、Analyzer、解释器和 VM 使用同一契约；函数别名在原生入口验证，回调未执行的分支也不跳过检查。**迁移：** `apply_twice` 等重复回调入口不再接受只保证 `FnOnce` 的值；未知 `fn(...) -> ...` 参数应改为有 `FnMut` / `Fn` 约束的泛型参数。Rust `BuiltinSignature` 增加 `parameter_capabilities`（无约束填 `&[]`）；底层 `NativeCallback` 的实参必须是携带能力元数据的 `CallTarget`，不能再用普通数值或 unit 作为回调占位。字节码 v8 编码和包版本不变。
+
 - 泛型自由函数和方法参数的 `Fn` / `FnMut` / `FnOnce` 约束接入共享前端与字节码实例化；解释器、编译器和 Analyzer 提前检查签名、捕获行为及可能重复消费。函数值携带调用能力，字节码加载校验能力标签与参数表，VM 调用边界继续验证。Iterator 的重复回调改为声明 `FnMut`。**迁移：** 需要重复调用的泛型回调应使用 `FnMut` 或 `Fn` 约束；仅有 `fn(...) -> ...` 签名的未知回调不能证明满足这两个约束，直接调用仍有运行时消费检查。未冻结的 v8 functions 编码增加能力字段，旧 `.rilbc` 需从源码重新编译；格式号与包版本不变。
 
 - 本地 trait 可以为内建类型、tuple、数组、切片及引用实现，解释器、VM 和加载后的字节码按完整 Self 与 trait 身份调用；Analyzer 同步提供补全与签名。孤儿检查支持本地 trait 参数、引用及标准库显式标记的 `Box<T>` 本地性透传，并拒绝前置未覆盖参数及重叠实现。**迁移：** 内建、宿主等外部类型上的固有 impl 需改为本地 trait impl；字节码 v8 与包版本保持不变。

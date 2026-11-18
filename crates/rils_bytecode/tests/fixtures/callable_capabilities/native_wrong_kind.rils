@@ -1,0 +1,6 @@
+fn consumer() -> fn(string) -> string {
+    let captured = "once";
+    fn take(input: string) -> string { captured }
+    take
+}
+core::ops::apply_twice("seed", consumer())

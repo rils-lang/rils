@@ -16,6 +16,14 @@ pub enum CallableTraitKind {
 }
 
 impl CallableTraitKind {
+    pub fn trait_name(self) -> &'static str {
+        match self {
+            Self::Once => "core::ops::FnOnce",
+            Self::Mut => "core::ops::FnMut",
+            Self::Shared => "core::ops::Fn",
+        }
+    }
+
     pub fn is_repeatable(self) -> bool {
         self != Self::Once
     }

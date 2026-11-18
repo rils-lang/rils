@@ -6,6 +6,7 @@ use super::{
 #[path = "builtin_impls.rs"]
 mod builtin_impls;
 mod declared_ranges;
+mod native_callback;
 mod structural_sequences;
 use crate::project_index;
 use lsp_server::Connection;

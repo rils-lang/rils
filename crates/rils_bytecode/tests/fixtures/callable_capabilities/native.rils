@@ -1,0 +1,30 @@
+fn consumer() -> fn(string) -> string {
+    let captured = "once";
+    fn take(input: string) -> string { captured }
+    take
+}
+fn counter() -> fn(i32) -> i32 {
+    let mut count = 0;
+    fn advance(input: i32) -> i32 { count = count + 1; input + count }
+    advance
+}
+fn double(input: i32) -> i32 { input * 2 }
+fn forward<F: FnMut<(i32,), i32>>(callback: F) -> i32 {
+    core::ops::apply_twice(1, callback)
+}
+assert!(Some("seed").map(consumer()).unwrap() == "once");
+let error: Result<i32, string> = Err("seed");
+assert!(error.map_err(consumer()).unwrap_err() == "once");
+let absent: Option<string> = None;
+assert!(absent.map(consumer()).is_none());
+let success: Result<i32, string> = Ok(42);
+assert!(success.map_err(consumer()).unwrap() == 42);
+assert!(core::ops::apply_twice(1, counter()) == 4);
+assert!(forward(counter()) == 4);
+let apply = core::ops::apply_twice::<i32>;
+assert!(apply(2, double) == 8);
+assert!(apply(1, counter()) == 4);
+use core::ops::apply_twice as repeat;
+let imported = repeat::<i32>;
+assert!(imported(1, counter()) == 4);
+true

@@ -15,7 +15,7 @@ fn callback_and_bridge_errors_keep_distinct_types() {
     );
     let failure = call_native_symbol_with_callback(
         symbol,
-        vec![present, Value::from(rils_execution::value::native_i32(0))],
+        vec![present, callback_token()],
         &NativeOwnedContext::default(),
         Some(&Type::Option(Box::new(Type::I32))),
         &mut |_, _| Err::<Value, _>(CallbackFailure),
@@ -31,7 +31,7 @@ fn callback_and_bridge_errors_keep_distinct_types() {
         symbol,
         vec![
             Value::from(rils_execution::value::native_i32(1)),
-            Value::from(rils_execution::value::native_i32(0)),
+            callback_token(),
         ],
         &NativeOwnedContext::default(),
         Some(&Type::Option(Box::new(Type::I32))),
@@ -52,7 +52,7 @@ fn filter_passes_a_shared_reference_and_skips_absent_values() {
     let mut calls = 0;
     let kept = call_native_symbol_with_callback(
         symbol,
-        vec![present, Value::from(rils_execution::value::native_i32(0))],
+        vec![present, callback_token()],
         &NativeOwnedContext::default(),
         Some(&Type::Option(Box::new(Type::I32))),
         &mut |_, arguments| {
@@ -81,7 +81,7 @@ fn filter_passes_a_shared_reference_and_skips_absent_values() {
     let absent = native_option(None, Type::I32);
     let skipped = call_native_symbol_with_callback(
         symbol,
-        vec![absent, Value::from(rils_execution::value::native_i32(0))],
+        vec![absent, callback_token()],
         &NativeOwnedContext::default(),
         Some(&Type::Option(Box::new(Type::I32))),
         &mut |_, _| -> Result<Value, CallbackFailure> {
@@ -103,7 +103,7 @@ fn filter_passes_a_shared_reference_and_skips_absent_values() {
     );
     let failure = call_native_symbol_with_callback(
         symbol,
-        vec![present, Value::from(rils_execution::value::native_i32(0))],
+        vec![present, callback_token()],
         &NativeOwnedContext::default(),
         Some(&Type::Option(Box::new(Type::I32))),
         &mut |_, _| Ok::<_, CallbackFailure>(Value::from(rils_execution::value::native_i32(1))),
@@ -119,7 +119,7 @@ fn free_function_callback_symbols_are_registered() {
         "core::ops::apply_twice",
         vec![
             Value::from(rils_execution::value::native_i32(1)),
-            Value::from(rils_execution::value::native_i32(0)),
+            callback_token(),
         ],
         &NativeOwnedContext::default(),
         Some(&Type::I32),
@@ -139,9 +139,9 @@ fn free_function_callback_symbols_are_registered() {
 fn free_function_bridge_distinguishes_callback_and_arity_errors() {
     let symbol = "core::ops::chain";
     let arguments = [
-        Value::from(rils_execution::value::native_i32(0)),
+        callback_token(),
         Value::from(rils_execution::value::native_i32(4)),
-        Value::from(rils_execution::value::native_i32(1)),
+        callback_token(),
     ];
     let callback_error = call_native_symbol_with_callback(
         symbol,
@@ -188,7 +188,7 @@ fn callback_transport_transfers_unique_native_owners() {
     );
     let result = call_native_symbol_with_callback(
         "core::option::option::map",
-        vec![receiver, Value::from(rils_execution::value::native_unit())],
+        vec![receiver, callback_token()],
         &context,
         Some(&expected),
         &mut |_, arguments| {
@@ -228,7 +228,7 @@ fn callback_transport_transfers_unique_native_owners() {
         "core::ops::apply_twice",
         vec![
             Value::from(rils_execution::value::native_string("free")),
-            Value::from(rils_execution::value::native_unit()),
+            callback_token(),
         ],
         &context,
         Some(&Type::String),
@@ -270,10 +270,7 @@ fn skipped_callbacks_require_complete_valid_output_layouts() {
     ] {
         let failure = call_native_symbol_with_callback(
             "core::option::option::map",
-            vec![
-                native_option(None, Type::I32),
-                Value::from(rils_execution::value::native_unit()),
-            ],
+            vec![native_option(None, Type::I32), callback_token()],
             &context,
             expected.as_ref(),
             &mut |_, _| -> Result<Value, CallbackFailure> { panic!("must not invoke callback") },
@@ -285,10 +282,7 @@ fn skipped_callbacks_require_complete_valid_output_layouts() {
     let expected = Type::Option(Box::new(Type::String));
     let result = call_native_symbol_with_callback(
         "core::option::option::map",
-        vec![
-            native_option(None, Type::I32),
-            Value::from(rils_execution::value::native_unit()),
-        ],
+        vec![native_option(None, Type::I32), callback_token()],
         &context,
         Some(&expected),
         &mut |_, _| -> Result<Value, CallbackFailure> { panic!("must not invoke callback") },
@@ -316,10 +310,7 @@ fn shared_non_copy_receivers_and_wrong_callback_results_are_rejected() {
     );
     let error = call_native_symbol_with_callback(
         "core::option::option::map",
-        vec![
-            retained.clone(),
-            Value::from(rils_execution::value::native_unit()),
-        ],
+        vec![retained.clone(), callback_token()],
         &context,
         Some(&expected),
         &mut |_, _| -> Result<Value, CallbackFailure> { panic!("must not invoke callback") },
@@ -347,7 +338,7 @@ fn shared_non_copy_receivers_and_wrong_callback_results_are_rejected() {
                 Some(Value::from(rils_execution::value::native_i32(1))),
                 Type::I32,
             ),
-            Value::from(rils_execution::value::native_unit()),
+            callback_token(),
         ],
         &context,
         Some(&expected),
@@ -372,7 +363,7 @@ fn retaining_a_predicate_borrow_prevents_transfer_of_its_non_copy_owner() {
                 ))),
                 Type::String,
             ),
-            Value::from(rils_execution::value::native_unit()),
+            callback_token(),
         ],
         &context,
         Some(&expected),
@@ -392,5 +383,74 @@ fn retaining_a_predicate_borrow_prevents_transfer_of_its_non_copy_owner() {
         Value::from_reference(reference)
             .with_ref::<String, _>(|text| text == "borrowed")
             .unwrap()
+    );
+}
+
+// The embedding hook owns invocation; the transported handle must still carry
+// the same capability metadata as a script callable.
+struct CallbackToken(rils_execution::value::callable::CallableKind);
+impl rils_execution::value::callable::CallTarget for CallbackToken {
+    fn capability(&self) -> rils_execution::value::callable::CallableKind {
+        self.0
+    }
+    fn signature(&self) -> Option<Type> {
+        None
+    }
+    fn description(&self) -> String {
+        "test callback".into()
+    }
+}
+fn callback_token() -> Value {
+    Value::from_callable(std::rc::Rc::new(CallbackToken(
+        rils_execution::value::callable::CallableKind::Shared,
+    )))
+}
+
+#[test]
+fn native_callback_contracts_reject_before_any_invocation() {
+    use rils_execution::value::callable::CallableKind;
+    let context = NativeOwnedContext::default();
+    for (kind, accepted) in [
+        (CallableKind::Once, false),
+        (CallableKind::Mut, true),
+        (CallableKind::Shared, true),
+    ] {
+        let mut calls = 0;
+        let result = call_native_symbol_with_callback(
+            "core::ops::apply_twice",
+            vec![
+                Value::from(rils_execution::value::native_i32(1)),
+                Value::from_callable(std::rc::Rc::new(CallbackToken(kind))),
+            ],
+            &context,
+            Some(&Type::I32),
+            &mut |_, values| {
+                calls += 1;
+                Ok::<_, CallbackFailure>(values.into_iter().next().unwrap())
+            },
+        )
+        .unwrap();
+        assert_eq!(result.is_ok(), accepted, "{kind:?}");
+        assert_eq!(calls, if accepted { 2 } else { 0 });
+        if let Err(error) = result {
+            assert!(
+                matches!(error, NativeCallError::Bridge(message) if message.contains("capture capability"))
+            );
+        }
+    }
+    let error = call_native_symbol_with_callback(
+        "core::option::option::map",
+        vec![
+            native_option(None, Type::I32),
+            Value::from(rils_execution::value::native_unit()),
+        ],
+        &context,
+        Some(&Type::Option(Box::new(Type::I32))),
+        &mut |_, _| -> Result<Value, CallbackFailure> { panic!("absent callback must not run") },
+    )
+    .unwrap()
+    .unwrap_err();
+    assert!(
+        matches!(error, NativeCallError::Bridge(message) if message.contains("requires a callable"))
     );
 }

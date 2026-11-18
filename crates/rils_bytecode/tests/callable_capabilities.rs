@@ -4,6 +4,10 @@ use rils_bytecode::{BytecodeModule, compile};
 fn callable_capabilities_agree_across_execution_backends() {
     for (case, source) in [
         (
+            "native",
+            include_str!("fixtures/callable_capabilities/native.rils"),
+        ),
+        (
             "captures",
             include_str!("fixtures/callable_capabilities/captures.rils"),
         ),
@@ -64,6 +68,9 @@ fn callable_capabilities_keep_source_identity_across_modules() {
 #[test]
 fn callable_capabilities_reject_invalid_contracts_before_execution() {
     for source in [
+        include_str!("fixtures/callable_capabilities/native_wrong_arity.rils"),
+        include_str!("fixtures/callable_capabilities/native_wrong_kind.rils"),
+        include_str!("fixtures/callable_capabilities/native_unknown_kind.rils"),
         include_str!("fixtures/callable_capabilities/wrong_kind.rils"),
         include_str!("fixtures/callable_capabilities/wrong_signature.rils"),
         include_str!("fixtures/callable_capabilities/repeated_once.rils"),
@@ -77,6 +84,40 @@ fn callable_capabilities_reject_invalid_contracts_before_execution() {
         assert!(analysis.first_error().is_some(), "{source}");
         assert!(rils_runtime::eval_value(source).is_err(), "{source}");
         assert!(compile(source).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn native_callback_capabilities_survive_erased_function_aliases() {
+    let source = include_str!("fixtures/callable_capabilities/native_alias_wrong_kind.rils");
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for error in [
+        rils_runtime::eval_value(source).unwrap_err().to_string(),
+        compiled.execute_value().unwrap_err().to_string(),
+        loaded.execute_value().unwrap_err().to_string(),
+    ] {
+        assert!(error.contains("capture capability"), "{error}");
+        assert!(!error.contains("callback must not run"), "{error}");
+    }
+}
+
+#[test]
+fn native_callback_capabilities_report_the_declared_requirement() {
+    for source in [
+        include_str!("fixtures/callable_capabilities/native_wrong_kind.rils"),
+        include_str!("fixtures/callable_capabilities/native_unknown_kind.rils"),
+    ] {
+        let analysis = rils_frontend::analysis::analyze(source).unwrap();
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|error| error.message.contains("capture capability")
+                    && error.message.contains("core::ops::FnMut")),
+            "{:?}",
+            analysis.diagnostics
+        );
     }
 }
 

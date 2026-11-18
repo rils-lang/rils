@@ -260,7 +260,7 @@ fn declaration_tokens(
                     trait_impls: &[],
                     type_parameters: &[#(#type_parameters),*],
                     members: &[],
-                    signature: Some(BuiltinSignature {
+                    signature: Some(BuiltinSignature { parameter_capabilities: &[],
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: #variadic,

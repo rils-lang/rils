@@ -143,6 +143,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                 crate::BuiltinMember {
                     name: #name, trait_name: Some(#trait_name), kind: #kind,
                     signature: Some(crate::BuiltinSignature {
+                        parameter_capabilities: &[],
                         parameters: &[#(#parameters),*], result: crate::TypePattern::SelfType, variadic: false,
                     }),
                     value_type: None, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,

@@ -9,6 +9,7 @@ impl Checker<'_> {
         facts: &[Facts],
     ) {
         self.check_signature_contracts(call, callee, arguments, facts);
+        self.check_native_contracts(call, callee, facts);
         let definition = self
             .id(call)
             .and_then(|id| self.types.resolved_call(id))
@@ -103,6 +104,42 @@ impl Checker<'_> {
                 {
                     self.diagnostic(format!("type `{actual}` does not implement required trait `{required}`: incompatible callable signature or capture capability"), call.span());
                 }
+            }
+        }
+    }
+
+    fn check_native_contracts(&mut self, call: &Expr, callee: &Expr, facts: &[Facts]) {
+        let contract = match self.id(call).and_then(|id| self.types.resolved_call(id)) {
+            Some(ResolvedCall::Native { symbol, .. }) => rils_builtins::native_signature(symbol)
+                .map(|(signature, receiver)| (*symbol, signature, receiver)),
+            Some(ResolvedCall::Import { name, .. }) => rils_builtins::builtin_function(name)
+                .and_then(|declaration| {
+                    declaration
+                        .signature
+                        .map(|signature| (declaration.path, signature, 0))
+                }),
+            _ => None,
+        };
+        let Some((symbol, signature, receiver)) = contract else {
+            return;
+        };
+        // Member calls keep the receiver outside the explicit arguments; UFCS
+        // calls pass it as the first argument.
+        let offset = if matches!(callee, Expr::Member { .. }) {
+            0
+        } else {
+            receiver
+        };
+        for &(index, required) in signature.parameter_capabilities {
+            let Some(actual) = facts.get(index + offset) else {
+                continue;
+            };
+            if !actual
+                .kind
+                .unwrap_or(CallableKind::Once)
+                .satisfies(required)
+            {
+                self.diagnostic(format!("native callback argument {} of `{symbol}` has incompatible capture capability: requires {}", index + 1, required.trait_name()), call.span());
             }
         }
     }
