@@ -11,6 +11,8 @@ use rils_execution::{
 
 fn function(captures: Vec<rils_execution::environment::StorageRef>) -> Rc<BytecodeFunctionValue> {
     Rc::new(BytecodeFunctionValue {
+        capability: rils_frontend::semantic::CallableKind::Shared,
+        invocation: Default::default(),
         function: 0,
         name: "test_target".into(),
         parameter_count: 1,

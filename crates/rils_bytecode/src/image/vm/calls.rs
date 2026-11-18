@@ -87,6 +87,8 @@ impl VirtualMachine<'_> {
         arguments.insert(0, receiver);
         let callee = &self.module.functions[function];
         let callable = Value::from_callable(Rc::new(crate::value::BytecodeFunctionValue {
+            capability: callee.capability,
+            invocation: Default::default(),
             function,
             name: callee.name.clone(),
             parameter_count: callee.parameter_count,
@@ -138,6 +140,8 @@ impl VirtualMachine<'_> {
         );
         let callee = &self.module.functions[function];
         let callable = Value::from_callable(Rc::new(crate::value::BytecodeFunctionValue {
+            capability: callee.capability,
+            invocation: Default::default(),
             function,
             name: callee.name.clone(),
             parameter_count: callee.parameter_count,
@@ -296,6 +300,13 @@ impl VirtualMachine<'_> {
         }
         let mut call_arguments = function.bound_arguments.clone();
         call_arguments.extend(arguments);
+        returns::check_callable_arguments(callee, &call_arguments, span)?;
+        function
+            .invocation
+            .begin(crate::value::callable::CallTarget::capability(
+                function.as_ref(),
+            ))
+            .map_err(|message| BytecodeError::new(message, span))?;
         let mut locals = new_local_storage(callee);
         let mut type_bindings = function.type_bindings.clone();
         type_bindings.extend(returns::resolve_type_bindings(

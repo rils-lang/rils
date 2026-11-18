@@ -53,6 +53,8 @@ impl FunctionLowerer<'_> {
         self.generated.functions.borrow_mut().push((
             function,
             HirFunction {
+                capability: rils_frontend::semantic::CallableKind::Shared,
+                parameter_capabilities: vec![None; count],
                 name: format!("<constructor {variant}>"),
                 exported: false,
                 parameter_count: count,

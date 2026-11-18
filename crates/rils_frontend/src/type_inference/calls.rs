@@ -51,6 +51,18 @@ impl Inferencer<'_> {
     }
 
     pub(super) fn call_result(&mut self, function: &Type, arguments: &[Type]) -> Type {
+        let callable = match function {
+            Type::Variable(name) => self.lookup(name).map(|binding| binding.ty.clone()),
+            _ => None,
+        };
+        let function = callable.as_ref().unwrap_or(function);
+        let signature = match function {
+            Type::BoundVariable { bounds, .. } => bounds.iter().find_map(|bound| {
+                crate::semantic::callable_contract_signature(&self.syntax_type(bound))
+            }),
+            _ => None,
+        };
+        let function = signature.as_ref().unwrap_or(function);
         // Substitute established numeric constraints before matching a callback
         // signature. Leave unconstrained literals available to later contexts.
         let mut fixed_numeric = |ty: &Type| match ty {
@@ -81,6 +93,13 @@ impl Inferencer<'_> {
     /// before inferring the containing call. Otherwise `fn<T>(T) -> T` passed
     /// to `fn(E) -> F` can incorrectly bind the caller's E and F to that T.
     pub(super) fn callback_argument_type(expected: &Type, actual: &Type) -> Type {
+        let signature = match expected {
+            Type::BoundVariable { bounds, .. } => bounds
+                .iter()
+                .find_map(crate::semantic::callable_contract_signature),
+            _ => None,
+        };
+        let expected = signature.as_ref().unwrap_or(expected);
         let (
             Type::Function {
                 parameters: Some(expected),
@@ -254,6 +273,13 @@ pub(super) fn map_type(ty: &Type, replace: &mut impl FnMut(&Type) -> Option<Type
         return ty;
     }
     match ty {
+        Type::BoundVariable { name, bounds } => Type::BoundVariable {
+            name: name.clone(),
+            bounds: bounds
+                .iter()
+                .map(|bound| map_type(bound, replace))
+                .collect(),
+        },
         Type::Named { name, arguments } => Type::Named {
             name: name.clone(),
             arguments: arguments.iter().map(|ty| map_type(ty, replace)).collect(),

@@ -432,6 +432,19 @@ impl<'a> Inferencer<'a> {
                             .chain(&method.generic_parameters)
                             .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
                             .collect::<HashMap<_, _>>();
+                        let bound_types = bounds
+                            .iter()
+                            .filter(|(_, bounds)| !bounds.is_empty())
+                            .map(|(name, bounds)| {
+                                (
+                                    name.clone(),
+                                    Type::BoundVariable {
+                                        name: name.clone(),
+                                        bounds: bounds.clone(),
+                                    },
+                                )
+                            })
+                            .collect();
                         if let Some(name) = trait_name {
                             bounds.insert(
                                 "Self".into(),
@@ -443,7 +456,7 @@ impl<'a> Inferencer<'a> {
                         }
                         let signature_type = |ty: &Type| {
                             let ty = self.declaration_types.qualify_projections(
-                                &self.host_types.resolved_type(ty),
+                                &self.host_types.resolved_type(ty).substitute(&bound_types),
                                 &bounds,
                                 &self.module_path,
                             );
@@ -831,6 +844,13 @@ fn function_call_result(function: &Type, arguments: &[Type]) -> Type {
 
 fn infer_type_variables(expected: &Type, actual: &Type, substitutions: &mut HashMap<String, Type>) {
     // Static checking reports conflicts; inference keeps the last consistent bindings.
+    if let Type::BoundVariable { bounds, .. } = expected {
+        for bound in bounds {
+            if let Some(signature) = crate::semantic::callable_contract_signature(bound) {
+                let _ = crate::types::infer_generic_arguments(&signature, actual, substitutions);
+            }
+        }
+    }
     let _ = crate::types::infer_generic_arguments(expected, actual, substitutions);
 }
 

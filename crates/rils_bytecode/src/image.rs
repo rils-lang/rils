@@ -112,6 +112,8 @@ enum RuntimeType {
 
 #[derive(Clone)]
 struct BytecodeFunction {
+    capability: rils_frontend::semantic::CallableKind,
+    parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     name: String,
     exported: bool,
     constants: Vec<Constant>,

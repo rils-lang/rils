@@ -1,0 +1,15 @@
+struct Runner { token: i32 }
+impl Runner {
+    fn apply<F: Fn<(i32,), i32>>(&self, callback: F) -> i32 { callback(6) }
+}
+fn read_text() -> fn() -> usize {
+    let text = "rils";
+    fn length() -> usize { text.len() }
+    length
+}
+fn twice<F: Fn<(), usize>>(callback: F) -> usize { callback() + callback() }
+fn double(value: i32) -> i32 { value * 2 }
+let runner = Runner { token: 0 };
+assert!(runner.apply(double) == 12);
+assert!(twice(read_text()) == 8usize);
+true

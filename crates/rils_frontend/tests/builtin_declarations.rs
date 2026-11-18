@@ -110,9 +110,13 @@ fn default_signatures_keep_unresolved_literal_constraints_until_call_selection()
     else {
         panic!("expected callable default");
     };
+    let Type::BoundVariable { name, bounds } = &parameters[0] else {
+        panic!("expected declared FnMut bound");
+    };
+    assert_eq!(name, "F");
     assert_eq!(
-        parameters[0],
-        Type::function(vec![item], Type::Variable("U".into()))
+        rils_frontend::semantic::callable_contract_signature(&bounds[0]),
+        Some(Type::function(vec![item], Type::Variable("U".into())))
     );
     assert_eq!(
         *return_type,

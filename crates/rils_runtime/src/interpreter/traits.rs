@@ -106,7 +106,11 @@ pub(super) fn validate_trait_method_signature(
                 .iter()
                 .map(|bound| {
                     expand_type_aliases(
-                        &bound.substitute(bindings),
+                        &substitute_associated(
+                            &bound.substitute(bindings),
+                            target,
+                            associated_types,
+                        ),
                         environment,
                         implementation.span,
                     )
@@ -327,6 +331,13 @@ pub(super) fn substitute_self(value: &Type, target: &Type) -> Type {
                 .map(|argument| substitute_self(argument, target))
                 .collect(),
         },
+        Type::BoundVariable { name, bounds } => Type::BoundVariable {
+            name: name.clone(),
+            bounds: bounds
+                .iter()
+                .map(|bound| substitute_self(bound, target))
+                .collect(),
+        },
         other => other.clone(),
     }
 }
@@ -423,6 +434,13 @@ pub(super) fn substitute_associated(
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_associated(argument, target, associated_types))
+                .collect(),
+        },
+        Type::BoundVariable { name, bounds } => Type::BoundVariable {
+            name: name.clone(),
+            bounds: bounds
+                .iter()
+                .map(|bound| substitute_associated(bound, target, associated_types))
                 .collect(),
         },
         other => other.clone(),

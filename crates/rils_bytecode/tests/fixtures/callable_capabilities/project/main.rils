@@ -1,0 +1,4 @@
+mod api;
+use api::reader as make;
+use api::twice as run;
+run(make()) == 18

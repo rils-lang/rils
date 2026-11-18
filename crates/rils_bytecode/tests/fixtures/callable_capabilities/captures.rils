@@ -1,0 +1,22 @@
+fn twice<F: Fn<(), i32>>(callback: F) -> i32 { callback() + callback() }
+fn twice_mut<F: FnMut<(), i32>>(callback: F) -> i32 { callback() + callback() }
+fn once<F: FnOnce<(), string>>(callback: F) -> string { callback() }
+fn reader() -> fn() -> i32 {
+    let value = 6;
+    fn read() -> i32 { value }
+    read
+}
+fn counter() -> fn() -> i32 {
+    let mut value = 0;
+    fn next() -> i32 { value = value + 1; value }
+    next
+}
+fn consumer() -> fn() -> string {
+    let value = "rils";
+    fn take() -> string { value }
+    take
+}
+assert!(twice(reader()) == 12);
+assert!(twice_mut(counter()) == 3);
+assert!(once(consumer()) == "rils");
+true

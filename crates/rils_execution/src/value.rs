@@ -73,6 +73,7 @@ pub type HostFunctionHandler = dyn Fn(Vec<Value>) -> Result<Value, String>;
 
 #[derive(Clone)]
 pub struct UserFunction {
+    pub invocation: callable::InvocationState,
     pub name: String,
     pub owner_type: Option<Type>,
     pub owner_parameter_count: usize,
@@ -87,6 +88,8 @@ pub struct UserFunction {
 
 #[derive(Clone)]
 pub struct BytecodeFunctionValue {
+    pub capability: callable::CallableKind,
+    pub invocation: callable::InvocationState,
     pub function: usize,
     pub name: String,
     pub parameter_count: usize,

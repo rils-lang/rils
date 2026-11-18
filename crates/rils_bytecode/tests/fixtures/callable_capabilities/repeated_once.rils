@@ -1,0 +1,3 @@
+fn twice<F: FnOnce<(), i32>>(callback: F) -> i32 { callback() + callback() }
+fn number() -> i32 { 7 }
+twice(number)

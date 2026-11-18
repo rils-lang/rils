@@ -101,6 +101,8 @@ impl Builder {
             self.terminate(MirTerminator::Return(result), function.span);
         }
         Ok(MirFunction {
+            capability: function.capability,
+            parameter_capabilities: function.parameter_capabilities,
             name: function.name,
             exported: function.exported,
             blocks: self.blocks,

@@ -11,7 +11,7 @@ pub use imports::*;
 pub use numeric::*;
 pub use rils_stdlib::NATIVE_DERIVES;
 pub use rils_stdlib::stdlib::fmt::capabilities as format_capabilities;
-pub use rils_stdlib::stdlib::ops::callable_trait_kind;
+pub use rils_stdlib::stdlib::ops::{CallableTraitKind, callable_trait_kind};
 pub use rils_stdlib::stdlib::structural::structural_trait_requirements;
 
 #[doc(hidden)]

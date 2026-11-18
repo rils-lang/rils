@@ -575,6 +575,8 @@ fn encode_function(
         })
         .collect();
     Ok(BytecodeFunction {
+        capability: program.capability,
+        parameter_capabilities: program.parameter_capabilities,
         name: program.name,
         exported: program.exported,
         constants,

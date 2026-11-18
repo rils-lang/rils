@@ -60,6 +60,8 @@ pub enum HirTypeDefinition {
 }
 
 pub struct HirFunction {
+    pub capability: rils_frontend::semantic::CallableKind,
+    pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     pub name: String,
     pub exported: bool,
     pub parameter_count: usize,

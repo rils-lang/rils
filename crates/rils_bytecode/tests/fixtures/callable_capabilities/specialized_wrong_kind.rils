@@ -1,0 +1,8 @@
+fn twice<F: Fn<(), i32>>(callback: F) -> i32 { callback() + callback() }
+fn counter() -> fn() -> i32 {
+    let mut value = 0;
+    fn next() -> i32 { value = value + 1; value }
+    next
+}
+let specialized = twice::<fn() -> i32>;
+specialized(counter())

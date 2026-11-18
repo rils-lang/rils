@@ -340,10 +340,20 @@ impl Type {
 
     pub fn substitute(&self, substitutions: &HashMap<String, Type>) -> Self {
         match self {
-            Self::Variable(name) | Self::BoundVariable { name, .. } => substitutions
+            Self::Variable(name) => substitutions
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
+            Self::BoundVariable { name, bounds } => substitutions
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| Self::BoundVariable {
+                    name: name.clone(),
+                    bounds: bounds
+                        .iter()
+                        .map(|bound| bound.substitute(substitutions))
+                        .collect(),
+                }),
             Self::Named { name, arguments }
                 if arguments.is_empty() && substitutions.contains_key(name) =>
             {

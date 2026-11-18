@@ -25,7 +25,7 @@
 
 ## 泛型 trait bound 一致性
 
-- 泛型自由函数与 impl 方法已共用具体实例缓存，普通 trait 约束与条件 impl 已接入共享查询；继续完善 Fn/FnMut/FnOnce 的静态捕获能力检查，以及捕获局部环境的泛型函数实例化。
+- 泛型自由函数与 impl 方法已共用具体实例缓存，普通 trait 约束与条件 impl 已接入共享查询；Fn/FnMut/FnOnce 的参数签名、捕获能力与重复消费已接入共享前端和字节码。继续支持类型声明与 impl 级别的 callable bound，以及捕获局部环境的泛型函数实例化。
 - 标准库结构体固有方法的类型参数约束已从 Rust impl、方法和显式存储映射导出，`Cell<T>::get()` 的 Copy 条件已接入共享静态检查。后续把其他声明形式的约束投影收拢到相同协议，并扩展复合类型谓词；Rils 源码 `where` 语法仍待设计。
 - 关联函数的 owner 参数与方法参数需要独立表达，当前不支持 `Owner::<T>::method::<U>` 两组显式参数。
 - 数组签名已支持 `const N: usize` 与长度推导；后续扩展 const 表达式、函数体内的 const 值读取与显式 const 实参。
@@ -125,7 +125,7 @@
 
 - Add Rils `Deref` / `DerefMut` support for `Box<T>` so scripts can borrow its child with `*box` and mutate it through a lexical reference. `Box::new` and `into_inner` already move the child through the owned native call bridge.
 
-- `FnOnce`、`FnMut`、`Fn` 已导出，解释器按签名和捕获行为检查 bound；继续把捕获能力分析移到共享前端，让字节码路径也拒绝不满足的 bound，并静态约束 `FnOnce` 泛型回调的重复调用。Option/Result 方法与导出自由函数已从普通 `Fn*` Rust 实现生成隐藏的可失败桥接；继续扩展回调调用的宏改写范围、其他方法 receiver 的原生桥接及引用、容器等值类型转换。
+- `FnOnce`、`FnMut`、`Fn` 的捕获能力与泛型参数消费分析已移到共享前端，解释器和 VM 共用值级能力元数据；Option/Result 方法与导出自由函数已从普通 `Fn*` Rust 实现生成隐藏的可失败桥接。继续让原生回调声明保留完整的调用能力要求，扩展回调调用的宏改写范围、其他方法 receiver 的原生桥接及引用、容器等值类型转换。
 - 完善泛型 trait 身份：普通泛型 trait 实例可作为 bound 使用，同一类型对同一 trait 的不同类型实参可分别实现，限定关联类型与 trait UFCS 路径保留并校验实参，coherence 和方法表按实例身份区分。
 - 条件 trait impl、条件 Copy、具体 receiver 的同名成员和泛型函数/方法/别名中的关联投影已接入共享查询；父 trait 方法、关联函数和显式嵌套投影已接入共享继承查询。继续完善泛型聚合字段、关联项约束推导和未限定的链式投影，并设计用户 blanket impl 和更精确的重叠检查。标准库 `Iterator -> IntoIterator` 的 blanket 关系保持声明驱动。
 - 为标准库原生桥接补齐 `&mut self` 的 place 代理与写回，以及泛型返回值的类型见证和所有权转换；完成后移除相应旧 ID 适配。

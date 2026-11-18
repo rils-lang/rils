@@ -483,12 +483,7 @@ impl ProgramLowerer {
 fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileError> {
     for statement in statements {
         match statement {
-            Stmt::Function {
-                generic_parameters,
-                body,
-                ..
-            } => {
-                reject_callable_parameters(generic_parameters)?;
+            Stmt::Function { body, .. } => {
                 reject_unchecked_callable_bounds(&body.statements)?;
             }
             Stmt::Impl {
@@ -498,7 +493,6 @@ fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileEr
             } => {
                 reject_callable_parameters(generic_parameters)?;
                 for method in methods {
-                    reject_callable_parameters(&method.generic_parameters)?;
                     reject_unchecked_callable_bounds(&method.body.statements)?;
                 }
             }
@@ -536,7 +530,7 @@ pub(super) fn reject_callable_parameters(
             matches!(bound, Type::Named { name, .. } if rils_stdlib::stdlib::ops::callable_trait_kind(name).is_some())
         }) {
             return Err(CompileError::unsupported(
-                "callable trait bounds are not yet checked by the bytecode backend",
+                "callable bounds on type declarations and impl parameters are not supported by the bytecode backend yet",
                 parameter.span,
             ));
         }

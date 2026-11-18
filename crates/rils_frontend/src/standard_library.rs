@@ -547,6 +547,14 @@ pub fn resolve_member_pattern(
             .get(name)
             .cloned()
             .unwrap_or_else(|| Type::Variable(name.into())),
+        TypePattern::BoundGeneric { name, bounds } => Type::BoundVariable {
+            name: name.into(),
+            bounds: bounds
+                .iter()
+                .copied()
+                .map(|bound| resolve_member_pattern(bound, self_type, generics))
+                .collect(),
+        },
         TypePattern::Array { element, length } => Type::Array {
             element: Box::new(resolve_member_pattern(*element, self_type, generics)),
             length,

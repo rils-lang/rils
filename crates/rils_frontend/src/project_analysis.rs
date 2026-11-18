@@ -149,6 +149,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         .iter()
         .map(|(_, path, program)| (path.as_slice(), program))
         .collect::<Vec<_>>();
+    crate::callable_analysis::refresh(&resolution_units, &declaration_types, &mut result);
     let trait_check =
         crate::trait_check::analyze_project(&trait_units, &result.def_map, host_types);
     result

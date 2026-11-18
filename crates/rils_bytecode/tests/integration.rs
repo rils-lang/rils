@@ -6,6 +6,7 @@ mod borrowed_sums;
 mod bound_projections;
 mod builtin_entries;
 mod builtin_impls;
+mod callable_capabilities;
 mod callable_owner_identity;
 mod collection_defaults;
 mod compact_storage;

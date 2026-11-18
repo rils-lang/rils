@@ -1,0 +1,7 @@
+fn consumer(text: string) -> fn() -> string {
+    fn take() -> string { text }
+    take
+}
+let callbacks = (consumer("once"), 42);
+callbacks.0();
+callbacks.0();

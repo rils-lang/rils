@@ -1,6 +1,8 @@
 use super::*;
 use rils_execution::Value;
 
+#[path = "../../../tests/unit/callable_verifier.rs"]
+mod callable_verifier;
 #[path = "../../../tests/unit/layout_validation.rs"]
 mod layout_validation;
 

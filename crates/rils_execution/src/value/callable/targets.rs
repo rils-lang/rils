@@ -3,6 +3,12 @@ use super::*;
 use crate::value::*;
 use crate::{ast::EnumVariant, types::FunctionSignature};
 impl CallTarget for UserFunction {
+    fn capability(&self) -> CallableKind {
+        self.typeck_results
+            .as_ref()
+            .and_then(|types| types.callable_capabilities.body(self.body.span))
+            .unwrap_or(CallableKind::Once)
+    }
     fn signature(&self) -> Option<Type> {
         let function = self;
         Some(function_type(function))
@@ -12,6 +18,13 @@ impl CallTarget for UserFunction {
     }
 }
 impl CallTarget for BytecodeFunctionValue {
+    fn capability(&self) -> CallableKind {
+        if self.bound_arguments.iter().all(Value::is_copy) {
+            self.capability
+        } else {
+            CallableKind::Once
+        }
+    }
     fn is_copy(&self) -> bool {
         self.bound_arguments.iter().all(Value::is_copy)
     }
@@ -33,6 +46,9 @@ impl CallTarget for BytecodeFunctionValue {
     }
 }
 impl CallTarget for NativeFunction {
+    fn capability(&self) -> CallableKind {
+        CallableKind::Shared
+    }
     fn signature(&self) -> Option<Type> {
         let function = self;
         Some(
@@ -47,6 +63,9 @@ impl CallTarget for NativeFunction {
     }
 }
 impl CallTarget for HostFunction {
+    fn capability(&self) -> CallableKind {
+        CallableKind::Shared
+    }
     fn signature(&self) -> Option<Type> {
         let function = self;
         Some(
@@ -61,6 +80,13 @@ impl CallTarget for HostFunction {
     }
 }
 impl CallTarget for HostBoundMethod {
+    fn capability(&self) -> CallableKind {
+        if self.receiver.is_copy() {
+            CallableKind::Shared
+        } else {
+            CallableKind::Once
+        }
+    }
     fn is_copy(&self) -> bool {
         self.receiver.is_copy()
     }
@@ -82,6 +108,9 @@ impl CallTarget for HostBoundMethod {
     }
 }
 impl CallTarget for VariantConstructor {
+    fn capability(&self) -> CallableKind {
+        CallableKind::Shared
+    }
     fn signature(&self) -> Option<Type> {
         let constructor = self;
         {
@@ -115,6 +144,13 @@ impl CallTarget for VariantConstructor {
     }
 }
 impl CallTarget for BoundMethod {
+    fn capability(&self) -> CallableKind {
+        if self.receiver.is_copy() {
+            self.function.capability()
+        } else {
+            CallableKind::Once
+        }
+    }
     fn is_copy(&self) -> bool {
         self.receiver.is_copy()
     }
@@ -141,6 +177,13 @@ impl CallTarget for BoundMethod {
     }
 }
 impl CallTarget for BuiltinBoundMethod {
+    fn capability(&self) -> CallableKind {
+        if self.receiver.is_copy() {
+            CallableKind::Shared
+        } else {
+            CallableKind::Once
+        }
+    }
     fn is_copy(&self) -> bool {
         self.receiver.is_copy()
     }
@@ -188,6 +231,9 @@ impl CallTarget for BuiltinBoundMethod {
     }
 }
 impl CallTarget for TraitMethodSelector {
+    fn capability(&self) -> CallableKind {
+        CallableKind::Shared
+    }
     fn signature(&self) -> Option<Type> {
         Some(Type::opaque_function())
     }
@@ -196,12 +242,30 @@ impl CallTarget for TraitMethodSelector {
     }
 }
 fn function_type(function: &crate::value::UserFunction) -> Type {
+    let mut bindings = function.closure.borrow().type_bindings();
+    for parameter in &function.generic_parameters {
+        bindings.remove(&parameter.name);
+    }
     Type::function(
         function
             .parameters
             .iter()
             .map(|parameter| parameter.type_annotation.clone().unwrap_or(Type::Unknown))
             .collect(),
-        function.return_type.clone().unwrap_or(Type::Unknown),
+        function
+            .return_type
+            .clone()
+            .or_else(|| {
+                let Type::Function { return_type, .. } = function
+                    .typeck_results
+                    .as_ref()?
+                    .function_signature(function.body.span)?
+                else {
+                    return None;
+                };
+                Some(return_type.as_ref().clone())
+            })
+            .unwrap_or(Type::Unknown),
     )
+    .substitute(&bindings)
 }

@@ -848,6 +848,11 @@ impl Analyzer {
         );
         self.result.def_map = def_map;
         self.result.typeck_results = typeck_results;
+        crate::callable_analysis::refresh(
+            &[(self.source_id, &self.module_path, program)],
+            &declaration_types,
+            &mut self.result,
+        );
         self.result
     }
 }

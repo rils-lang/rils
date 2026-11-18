@@ -53,6 +53,8 @@ impl<'a> FunctionLowerer<'a> {
             .map(|statement| self.statement(statement))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(HirFunction {
+            capability: rils_frontend::semantic::CallableKind::Shared,
+            parameter_capabilities: Vec::new(),
             name: "<script>".into(),
             exported: false,
             parameter_count: 0,
@@ -111,7 +113,18 @@ impl<'a> FunctionLowerer<'a> {
             self.scopes[0].insert(parameter.name.clone(), local);
         }
         let statements = self.statements(&declaration.body.statements)?;
+        let parameter_capabilities = self
+            .typeck_results
+            .callable_capabilities
+            .parameters(declaration.body.span)
+            .map_or_else(|| vec![None; declaration.parameters.len()], <[_]>::to_vec);
         Ok(HirFunction {
+            capability: self
+                .typeck_results
+                .callable_capabilities
+                .body(declaration.body.span)
+                .unwrap_or(rils_frontend::semantic::CallableKind::Once),
+            parameter_capabilities,
             name: declaration.qualified_name,
             exported: declaration.exported,
             parameter_count: declaration.parameters.len(),
@@ -239,7 +252,21 @@ impl<'a> FunctionLowerer<'a> {
                 span,
                 ..
             } => {
-                super::program::reject_callable_parameters(generic_parameters)?;
+                if generic_parameters
+                    .iter()
+                    .flat_map(|parameter| &parameter.bounds)
+                    .any(|bound| {
+                        rils_frontend::semantic::callable_contract_signature(
+                            &self.signature_type(bound),
+                        )
+                        .is_some()
+                    })
+                {
+                    return Err(CompileError::unsupported(
+                        "callable bounds on local generic functions require concrete instantiation, which is not supported yet",
+                        *name_span,
+                    ));
+                }
                 let local = self.mutable.len();
                 self.mutable.push(false);
                 self.scopes.last_mut().unwrap().insert(name.clone(), local);
