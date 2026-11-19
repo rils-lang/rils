@@ -425,15 +425,11 @@ fn recover_analysis(
     document: &Document,
     offset: usize,
 ) -> Option<DocumentAnalysis> {
+    let exports = server.external_exports_for_source(document.source_id);
     for insertion in ["1i32)", "1i32);", "()", "());"] {
         let mut source = document.text.clone();
         source.insert_str(offset, insertion);
-        if let Ok(analysis) = analyze_with_host_and_source_id_and_external_exports(
-            &source,
-            document.source_id,
-            server.host_for_source(document.source_id),
-            &HashMap::new(),
-        ) {
+        if let Ok(analysis) = server.analyze_document_text(document.source_id, &source, &exports) {
             return Some(analysis);
         }
     }

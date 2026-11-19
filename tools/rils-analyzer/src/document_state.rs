@@ -80,26 +80,16 @@ impl Server {
             })?
     }
 
-    #[cfg(test)]
     pub(super) fn update_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
-        self.update_document_state(uri, text, true)
-    }
-
-    pub(super) fn update_document_fast(
-        &mut self,
-        uri: String,
-        text: String,
-    ) -> Result<(), AnyError> {
-        self.update_document_state(uri, text, false)
-    }
-
-    fn update_document_state(
-        &mut self,
-        uri: String,
-        text: String,
-        rebuild_project: bool,
-    ) -> Result<(), AnyError> {
         let uri = normalize_document_uri(&uri);
+        if self
+            .documents
+            .get(&uri)
+            .is_some_and(|document| document.text == text)
+        {
+            let document = &self.documents[&uri];
+            return self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis));
+        }
         let source_id = self.source_id_for_uri(&uri)?;
         let capabilities = self
             .compilation
@@ -107,24 +97,8 @@ impl Server {
             .parse_capabilities(source_id)
             .unwrap_or_else(|| self.parse_capabilities_for_uri(&uri));
         self.compilation
-            .sources_mut()
-            .set_source_with_id_and_capabilities(
-                source_id,
-                uri.clone(),
-                text.clone(),
-                capabilities,
-            );
-        // Recompute the current document so spans and newly introduced symbols
-        // follow edits. The fast path deliberately avoids rebuilding project
-        // semantics and relinking every open document.
-        let analysis = if rebuild_project {
-            self.analyze_source(source_id, &HashMap::new())
-        } else {
-            // A last-valid tree belongs to an older text revision. Do not use
-            // its spans for navigation or semantic highlighting of this text.
-            self.parse_source(source_id)
-                .and_then(|_| self.analyze_source(source_id, &HashMap::new()))
-        };
+            .update_source(source_id, uri.clone(), text.clone(), capabilities);
+        let analysis = self.analyze_source(source_id, &HashMap::new());
         self.documents.insert(
             uri.clone(),
             Document {
@@ -133,23 +107,57 @@ impl Server {
                 analysis,
             },
         );
-        if rebuild_project {
-            self.reanalyze_documents();
+        if let Some(affected) = self.projects_affected_by_source(source_id) {
+            self.reanalyze_selected_projects(Some(&affected));
             self.refresh_project_symbol_links();
-            self.publish_all_diagnostics()
+            self.publish_project_diagnostics(&affected)?;
         } else {
-            let diagnostics = self
-                .documents
-                .get(&uri)
-                .map(|document| diagnostics(&document.text, &document.analysis))
-                .unwrap_or_default();
-            self.publish_diagnostics(&uri, diagnostics)
+            let document = &self.documents[&uri];
+            self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis))?;
         }
+        Ok(())
+    }
+
+    pub(super) fn close_document(&mut self, uri: String) -> Result<(), AnyError> {
+        let uri = normalize_document_uri(&uri);
+        if self.workspace_documents.contains(&uri) {
+            let path = file_uri_to_path(&uri)
+                .ok_or_else(|| invalid_data("workspace document must have a file URI"))?;
+            match fs::read_to_string(&path) {
+                Ok(text) => self.update_document(uri.clone(), text)?,
+                Err(error) => {
+                    // An unavailable file must not leave an unsaved declaration overlay behind.
+                    self.update_document(uri.clone(), String::new())?;
+                    self.show_workspace_error(format!(
+                        "failed to restore closed source `{}`: {error}",
+                        path.display()
+                    ))?;
+                }
+            }
+        } else {
+            self.documents.remove(&uri);
+        }
+        self.publish_diagnostics(&uri, Vec::new())
+    }
+
+    fn publish_project_diagnostics(&self, projects: &HashSet<PathBuf>) -> Result<(), AnyError> {
+        for (uri, document) in &self.documents {
+            if self
+                .project_for_source(document.source_id)
+                .is_some_and(|project| projects.contains(project.root()))
+            {
+                self.publish_diagnostics(uri, diagnostics(&document.text, &document.analysis))?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn source_id_for_uri(&mut self, uri: &str) -> Result<SourceId, AnyError> {
         if let Some(document) = self.documents.get(uri) {
             return Ok(document.source_id);
+        }
+        if let Some(source) = self.compilation.sources().source_id(uri) {
+            return Ok(source);
         }
         let source_id = SourceId::new(self.next_source_id);
         self.next_source_id = self.next_source_id.checked_add(1).ok_or_else(|| {

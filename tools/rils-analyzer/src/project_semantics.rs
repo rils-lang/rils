@@ -2,27 +2,60 @@
 use super::*;
 
 impl Server {
+    pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
+        let owner = self.project_for_source(source)?;
+        let mut affected = HashSet::from([owner.root().to_path_buf()]);
+        if let ProjectOrigin::Language(kind) = owner.origin() {
+            affected.extend(
+                self.projects
+                    .iter()
+                    .filter(|project| {
+                        project
+                            .language_dependencies()
+                            .any(|dependency| dependency == kind)
+                    })
+                    .map(|project| project.root().to_path_buf()),
+            );
+        }
+        Some(affected)
+    }
+
     pub(super) fn reanalyze_documents(&mut self) {
+        self.reanalyze_selected_projects(None);
+    }
+
+    pub(super) fn reanalyze_selected_projects(&mut self, selected: Option<&HashSet<PathBuf>>) {
         for (uri, document) in &self.documents {
+            if selected.is_some_and(|selected| {
+                !self
+                    .project_for_source(document.source_id)
+                    .is_some_and(|project| selected.contains(project.root()))
+            }) {
+                continue;
+            }
             let capabilities = self
                 .compilation
                 .sources()
                 .parse_capabilities(document.source_id)
                 .unwrap_or_else(|| self.parse_capabilities_for_uri(uri));
-            self.compilation
-                .sources_mut()
-                .set_source_with_id_and_capabilities(
-                    document.source_id,
-                    uri.clone(),
-                    document.text.clone(),
-                    capabilities,
-                );
+            self.compilation.update_source(
+                document.source_id,
+                uri.clone(),
+                document.text.clone(),
+                capabilities,
+            );
         }
-        self.rebuild_project_semantics(None);
+        self.rebuild_project_semantics(None, selected);
         let exports = project_index::collect_external_exports(self);
         let analyses = self
             .documents
             .values()
+            .filter(|document| {
+                selected.is_none_or(|selected| {
+                    self.project_for_source(document.source_id)
+                        .is_some_and(|project| selected.contains(project.root()))
+                })
+            })
             .map(|document| {
                 let external_exports = self
                     .project_for_source(document.source_id)
@@ -35,19 +68,21 @@ impl Server {
             })
             .collect::<HashMap<_, _>>();
         for document in self.documents.values_mut() {
-            document.analysis = analyses
-                .get(&document.source_id)
-                .cloned()
-                .expect("analysis collected for every document");
+            if let Some(analysis) = analyses.get(&document.source_id) {
+                document.analysis = analysis.clone();
+            }
         }
-        self.rebuild_project_semantics(Some(&exports));
+        self.rebuild_project_semantics(Some(&exports), selected);
     }
 
     pub(super) fn rebuild_project_semantics(
         &mut self,
         inherited_exports: Option<&project_index::ProjectExportIndex>,
+        selected: Option<&HashSet<PathBuf>>,
     ) {
-        self.compilation.clear_projects();
+        if selected.is_none() {
+            self.compilation.clear_projects();
+        }
         for project in &self.projects {
             self.compilation
                 .register_project(project_session_name(project));
@@ -60,6 +95,9 @@ impl Server {
             })
             .and_then(|project| self.compilation.project_id(&project_session_name(project)));
         for project in &self.projects {
+            if selected.is_some_and(|selected| !selected.contains(project.root())) {
+                continue;
+            }
             let project_id = self
                 .compilation
                 .register_project(project_session_name(project));
@@ -93,6 +131,7 @@ impl Server {
                 self.documents
                     .get(&path_to_file_uri(path))
                     .and_then(|document| {
+                        index.set_entry_source(document.source_id);
                         self.parse_source(document.source_id).ok().or_else(|| {
                             self.compilation
                                 .sources()
@@ -105,6 +144,7 @@ impl Server {
                 .compilation
                 .project_syntax_mut(project_id)
                 .expect("registered project must have syntax storage");
+            *syntax = Default::default();
             if let Some(program) = prelude_program {
                 syntax.push_root(program);
             }

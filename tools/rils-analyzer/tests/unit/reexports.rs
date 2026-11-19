@@ -147,10 +147,9 @@ fn edits_retarget_exports_without_changing_project_ids_or_crossing_projects() {
         server.documents[&api]
             .analysis
             .as_ref()
-            .unwrap()
-            .diagnostics
-            .iter()
-            .any(|error| error.message.contains("parse error"))
+            .unwrap_err()
+            .to_string()
+            .contains("parse error")
     );
     for (project, id) in server.projects.iter().zip(ids) {
         assert_eq!(

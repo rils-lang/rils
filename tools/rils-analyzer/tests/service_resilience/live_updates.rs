@@ -1,0 +1,289 @@
+use super::support::Client;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn uri(path: &Path) -> String {
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    if path.starts_with('/') {
+        format!("file://{path}")
+    } else {
+        format!("file:///{path}")
+    }
+}
+
+fn start() -> Client {
+    Client::start(
+        json!({"capabilities":{}, "workspaceFolders":[
+            {"name":"one", "uri":uri(&fixture("reexports/one"))},
+            {"name":"two", "uri":uri(&fixture("reexports/two"))}
+        ]}),
+        None,
+    )
+}
+
+fn open(client: &mut Client, path: &Path, text: &str) {
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{
+            "uri":uri(path), "text":text, "version":1, "languageId":"rils"
+        }}),
+    );
+}
+
+fn change(client: &mut Client, path: &Path, text: &str, version: u32) {
+    client.notify(
+        "textDocument/didChange",
+        json!({"textDocument":{
+        "uri":uri(path), "version":version
+    }, "contentChanges":[{"text":text}]}),
+    );
+}
+
+fn at(path: &Path, text: &str, needle: &str, advance: usize) -> Value {
+    let offset = text.find(needle).unwrap() + advance;
+    let before = &text[..offset];
+    json!({"textDocument":{"uri":uri(path)}, "position":{
+        "line":before.matches('\n').count(),
+        "character":before.rsplit('\n').next().unwrap().encode_utf16().count()
+    }})
+}
+
+fn definition(client: &mut Client, main: &Path, text: &str) -> Value {
+    client.request(
+        "textDocument/definition",
+        at(main, text, "calculate(41)", 1),
+    )["result"]
+        .clone()
+}
+
+fn diagnostics(client: &Client, path: &Path) -> Value {
+    client
+        .notifications
+        .iter()
+        .rev()
+        .find(|message| {
+            message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri(path)
+        })
+        .unwrap_or_else(|| panic!("no diagnostics for {}", path.display()))["params"]["diagnostics"]
+        .clone()
+}
+
+#[test]
+fn live_updates_keep_cross_file_targets_signatures_references_and_diagnostics_current() {
+    let mut client = start();
+    let main = fixture("reexports/one/src/main.rils");
+    let other = fixture("reexports/two/src/main.rils");
+    let api = fixture("reexports/one/src/api.rils");
+    let origin = fixture("reexports/one/src/origin.rils");
+    let main_text = fs::read_to_string(&main).unwrap();
+    let other_text = fs::read_to_string(&other).unwrap();
+    let initial = definition(&mut client, &main, &main_text);
+    assert_eq!(initial["uri"], uri(&origin));
+    assert_eq!(initial["range"]["start"]["line"], 0);
+    open(&mut client, &main, &main_text);
+    assert_eq!(definition(&mut client, &main, &main_text), initial);
+    let shifted = format!("\n{main_text}");
+    change(&mut client, &main, &shifted, 2);
+    assert_eq!(definition(&mut client, &main, &shifted), initial);
+    open(&mut client, &api, &fs::read_to_string(&api).unwrap());
+    change(
+        &mut client,
+        &api,
+        include_str!("../fixtures/reexports/retarget.rils"),
+        2,
+    );
+    let target = definition(&mut client, &main, &shifted);
+    assert_eq!(target["uri"], uri(&origin));
+    assert_eq!(target["range"]["start"]["line"], 1);
+    assert!(diagnostics(&client, &main).as_array().unwrap().is_empty());
+    let original = fs::read_to_string(&origin).unwrap();
+    let references = client.request(
+        "textDocument/references",
+        at(&origin, &original, "replacement", 1),
+    );
+    let locations = references["result"].as_array().unwrap();
+    assert!(
+        locations
+            .iter()
+            .any(|location| location["uri"] == uri(&main)),
+        "{references}"
+    );
+    assert!(
+        locations
+            .iter()
+            .all(|location| !location["uri"].as_str().unwrap().contains("/two/")),
+        "{references}"
+    );
+    open(&mut client, &origin, &original);
+    change(
+        &mut client,
+        &origin,
+        include_str!("../fixtures/live_updates/origin_bool.rils"),
+        2,
+    );
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, &shifted, "calculate(41)", 10),
+    );
+    assert!(
+        help["result"]["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|value| value.contains("bool")),
+        "{help}"
+    );
+    assert!(!diagnostics(&client, &main).as_array().unwrap().is_empty());
+    let hover = client.request(
+        "textDocument/hover",
+        at(&main, &shifted, "calculate(41)", 1),
+    );
+    assert!(hover["result"].to_string().contains("bool"), "{hover}");
+    let other_target = definition(&mut client, &other, &other_text);
+    assert_eq!(
+        other_target["uri"],
+        uri(&fixture("reexports/two/src/origin.rils"))
+    );
+    assert_eq!(other_target["range"]["start"]["line"], 0);
+    change(
+        &mut client,
+        &api,
+        include_str!("../fixtures/live_updates/api_without_function.rils"),
+        3,
+    );
+    let completion = include_str!("../fixtures/live_updates/api_completion.rils");
+    let probe = fixture("reexports/one")
+        .canonicalize()
+        .unwrap()
+        .join("src/probe.rils");
+    open(&mut client, &probe, completion);
+    let items = client.request(
+        "textDocument/completion",
+        at(&probe, completion, "crate::api::", 12),
+    );
+    let items = items["result"].as_array().unwrap();
+    assert!(
+        items.iter().any(|item| item["filterText"] == "Data"),
+        "{items:?}"
+    );
+    assert!(
+        items.iter().all(|item| item["filterText"] != "calculate"),
+        "removed export survived: {items:?}"
+    );
+    client.shutdown();
+}
+
+#[test]
+fn live_updates_recover_imported_signatures_and_fields_without_old_source_ranges() {
+    let mut client = start();
+    let main = fixture("reexports/one/src/main.rils");
+    let origin = fixture("reexports/one/src/origin.rils");
+    let main_text = fs::read_to_string(&main).unwrap();
+    open(&mut client, &main, &main_text);
+    let completion = include_str!("../fixtures/live_updates/completion.rils");
+    change(&mut client, &main, completion, 2);
+    let items = client.request("textDocument/completion", at(&main, completion, "data.", 5));
+    assert!(
+        items["result"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["filterText"] == "value")),
+        "{items}"
+    );
+    let signature = include_str!("../fixtures/live_updates/signature.rils");
+    change(&mut client, &main, signature, 3);
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, signature, "calculate(", 10),
+    );
+    assert!(
+        help["result"]["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("i32")),
+        "{help}"
+    );
+    let tokens = client.request(
+        "textDocument/semanticTokens/full",
+        json!({"textDocument":{"uri":uri(&main)}}),
+    );
+    assert_eq!(tokens["result"]["data"], json!([]));
+    change(&mut client, &main, &main_text, 4);
+    open(&mut client, &origin, &fs::read_to_string(&origin).unwrap());
+    change(
+        &mut client,
+        &origin,
+        include_str!("../fixtures/live_updates/origin_invalid.rils"),
+        2,
+    );
+    // Last-valid declarations keep dependent type checks useful; their old spans
+    // cannot be presented as locations in the new, invalid revision.
+    assert!(definition(&mut client, &main, &main_text).is_null());
+    assert!(diagnostics(&client, &main).as_array().unwrap().is_empty());
+    assert!(!diagnostics(&client, &origin).as_array().unwrap().is_empty());
+    let restored = format!("\n{}", fs::read_to_string(&origin).unwrap());
+    change(&mut client, &origin, &restored, 3);
+    let target = definition(&mut client, &main, &main_text);
+    assert_eq!(target["uri"], uri(&origin));
+    assert_eq!(target["range"]["start"]["line"], 1);
+    client.shutdown();
+}
+
+#[test]
+fn live_updates_closing_a_project_document_restores_disk_declarations() {
+    let mut client = start();
+    let main = fixture("reexports/one/src/main.rils");
+    let api = fixture("reexports/one/src/api.rils");
+    let text = fs::read_to_string(&main).unwrap();
+    open(&mut client, &api, &fs::read_to_string(&api).unwrap());
+    change(
+        &mut client,
+        &api,
+        include_str!("../fixtures/reexports/retarget.rils"),
+        2,
+    );
+    assert_eq!(
+        definition(&mut client, &main, &text)["range"]["start"]["line"],
+        1
+    );
+    client.notify(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":uri(&api)}}),
+    );
+    let restored = definition(&mut client, &main, &text);
+    assert_eq!(
+        restored["uri"],
+        uri(&fixture("reexports/one/src/origin.rils"))
+    );
+    assert_eq!(restored["range"]["start"]["line"], 0);
+    assert_eq!(diagnostics(&client, &api), json!([]));
+    client.shutdown();
+}
+
+#[test]
+fn live_updates_reopen_loose_documents_without_reusing_a_different_source_identity() {
+    let mut client = start();
+    client.open_healthy();
+    client.assert_healthy();
+    client.notify(
+        "textDocument/didClose",
+        json!({"textDocument":{"uri":"file:///resilience/healthy.rils"}}),
+    );
+    client.open_healthy();
+    client.assert_healthy();
+    assert!(
+        !client
+            .notifications
+            .iter()
+            .any(|notification| notification["method"] == "window/showMessage")
+    );
+    client.shutdown();
+}

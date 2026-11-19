@@ -48,6 +48,54 @@ impl CompilationSession {
         &mut self.sources
     }
 
+    /// Update one source, invalidating its owning projects and their dependents.
+    /// Unlike unrestricted source access, this preserves unrelated project analyses.
+    pub fn update_source(
+        &mut self,
+        id: SourceId,
+        name: impl Into<String>,
+        text: impl Into<String>,
+        capabilities: ParseCapabilities,
+    ) {
+        let previous = (
+            self.sources.revision(id),
+            self.sources.parse_capabilities(id),
+        );
+        self.sources
+            .set_source_with_id_and_capabilities(id, name, text, capabilities);
+        if previous
+            == (
+                self.sources.revision(id),
+                self.sources.parse_capabilities(id),
+            )
+        {
+            return;
+        }
+        let mut affected = self
+            .projects
+            .iter()
+            .filter_map(|(project, index)| {
+                (index.module(id).is_some() || index.entry_source() == Some(id)).then_some(*project)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        loop {
+            let before = affected.len();
+            for (project, index) in &self.projects {
+                if index
+                    .dependencies()
+                    .any(|dependency| affected.contains(&dependency))
+                {
+                    affected.insert(*project);
+                }
+            }
+            if before == affected.len() {
+                break;
+            }
+        }
+        self.project_analyses
+            .retain(|project, _| !affected.contains(project));
+    }
+
     pub fn register_project(&mut self, name: impl Into<String>) -> ProjectId {
         let name = name.into();
         if let Some(id) = self.projects_by_name.get(&name) {

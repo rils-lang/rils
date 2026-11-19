@@ -316,3 +316,64 @@ fn compilation_session_invalidates_cached_analysis_on_input_or_host_changes() {
         .set_source("app/main.rils", "fn main() {}");
     assert!(session.project_analysis(project, &host).is_none());
 }
+
+#[test]
+fn live_updates_invalidate_source_owners_and_transitive_dependents_only() {
+    use crate::parser::ParseCapabilities;
+    let mut session = CompilationSession::default();
+    let source = session
+        .sources_mut()
+        .set_source("library/prelude.rils", "fn before() {}");
+    let library = session.register_project("library");
+    let app = session.register_project("app");
+    let consumer = session.register_project("consumer");
+    let other = session.register_project("other");
+    session
+        .project_mut(library)
+        .unwrap()
+        .set_entry_source(source);
+    session.project_mut(app).unwrap().add_dependency(library);
+    session.project_mut(consumer).unwrap().add_dependency(app);
+    let host = rils_host::HostContract::new();
+    for project in [library, app, consumer, other] {
+        session.set_project_analysis(project, &host, crate::analysis::DocumentAnalysis::default());
+    }
+    session.update_source(
+        source,
+        "library/prelude.rils",
+        "fn before() {}",
+        ParseCapabilities::USER,
+    );
+    assert!(session.project_analysis(library, &host).is_some());
+    session.update_source(
+        source,
+        "library/prelude.rils",
+        "fn after() {}",
+        ParseCapabilities::USER,
+    );
+    for project in [library, app, consumer] {
+        assert!(session.project_analysis(project, &host).is_none());
+    }
+    assert!(session.project_analysis(other, &host).is_some());
+    let module = session.sources().source_id("library/prelude.rils").unwrap();
+    session
+        .project_mut(other)
+        .unwrap()
+        .register("module", module);
+    session.set_project_analysis(other, &host, crate::analysis::DocumentAnalysis::default());
+    session.update_source(
+        source,
+        "library/prelude.rils",
+        "fn final_value() {}",
+        ParseCapabilities::USER,
+    );
+    assert!(session.project_analysis(other, &host).is_none());
+    session.set_project_analysis(other, &host, crate::analysis::DocumentAnalysis::default());
+    session.update_source(
+        source,
+        "library/prelude.rils",
+        "fn final_value() {}",
+        ParseCapabilities::STANDARD_LIBRARY,
+    );
+    assert!(session.project_analysis(other, &host).is_none());
+}

@@ -26,6 +26,9 @@ impl Server {
                 && let Some(target_uri) = self.document_uri_for_source(definition.span.source)
                 && let Some(target_document) = self.documents.get(target_uri)
             {
+                if target_document.analysis.is_err() {
+                    return Ok(Value::Null);
+                }
                 return Ok(json!({
                     "uri": target_uri,
                     "range": range(&target_document.text, definition.span)
@@ -62,6 +65,9 @@ impl Server {
                     .iter()
                     .find(|(_, candidate)| candidate.source_id == definition_span.source)
                 {
+                    if target_document.analysis.is_err() {
+                        return Some(Value::Null);
+                    }
                     return Some(json!({
                         "uri": target_uri,
                         "range": range(&target_document.text, definition_span)
