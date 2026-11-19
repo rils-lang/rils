@@ -74,6 +74,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
     for (_, path, program) in &units {
         collect_exports(program, path, None, path.is_empty(), &mut exports);
     }
+    crate::exports::extend_external_functions(&mut exports, host_functions, host_types);
     resolve_reexports(
         &mut exports,
         units
@@ -109,6 +110,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         );
     }
 
+    crate::exports::extend_external_functions(&mut resolved_exports, host_functions, host_types);
     let mut result = DocumentAnalysis::default();
     result.diagnostics.extend(resolve_reexports(
         &mut resolved_exports,

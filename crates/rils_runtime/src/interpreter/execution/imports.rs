@@ -2,6 +2,16 @@
 use super::*;
 use crate::value::{Binding, Declaration};
 
+pub(super) fn same_function(left: &Binding, right: &Binding) -> bool {
+    match (left, right) {
+        (Binding::Value(left), Binding::Value(right)) => left
+            .callable()
+            .zip(right.callable())
+            .is_some_and(|(left, right)| left.same_target(&right)),
+        _ => false,
+    }
+}
+
 pub(super) fn exports(
     value: Binding,
     environment: &EnvironmentRef,

@@ -1,0 +1,5 @@
+pub use crate::api::*;
+pub mod nested {
+    use super::advance as step;
+    pub fn indirect() -> fn(i32) -> i32 { step }
+}

@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::Path};
 use rils_frontend::{
     analysis::ExternalModuleExport,
     ast::Program,
-    exports::{collect_exports, resolve_reexports},
+    exports::{collect_exports, extend_external_functions, resolve_reexports},
 };
 
 use crate::{Server, path_to_file_uri};
@@ -99,6 +99,7 @@ pub(super) fn collect_external_exports(server: &Server) -> ProjectExportIndex {
             collect_exports(&program, &[], analysis, false, &mut exports);
             units.push((Vec::new(), program));
         }
+        extend_external_functions(&mut exports, &server.host_functions, &server.host_types);
         resolve_reexports(
             &mut exports,
             units

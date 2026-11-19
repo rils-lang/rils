@@ -571,7 +571,8 @@ fn preserves_external_import_symbol_kinds() {
             ExternalModuleExport {
                 target_module: None,
                 name: "Event".into(),
-                span: Span::in_source(SourceId::new(2), 9, 14),
+                span: Some(Span::in_source(SourceId::new(2), 9, 14)),
+                external_function: None,
                 definition_id: Some(event_id),
                 kind: SymbolKind::Type,
                 inferred_type: None,
@@ -582,7 +583,8 @@ fn preserves_external_import_symbol_kinds() {
             ExternalModuleExport {
                 target_module: None,
                 name: "timing".into(),
-                span: Span::in_source(SourceId::new(2), 23, 29),
+                span: Some(Span::in_source(SourceId::new(2), 23, 29)),
+                external_function: None,
                 definition_id: Some(timing_id),
                 kind: SymbolKind::Function,
                 inferred_type: Some(Type::function(vec![Type::I32], Type::named("Event"))),

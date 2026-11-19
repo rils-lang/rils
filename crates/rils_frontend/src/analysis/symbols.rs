@@ -44,6 +44,7 @@ impl Analyzer {
         self.scopes.last_mut().expect("scope exists").insert(
             name.into(),
             Definition {
+                external_function: None,
                 span: (!is_synthetic).then_some(span),
                 id: (!is_synthetic).then_some(id),
                 kind,
@@ -66,6 +67,7 @@ impl Analyzer {
         };
         *next_symbol = next_symbol.checked_add(1).expect("symbol id overflow");
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: name.into(),
             span,
             definition_span: Some(span),
@@ -82,12 +84,13 @@ impl Analyzer {
 
     pub(super) fn reference(&mut self, name: &str, span: Span, fallback_kind: SymbolKind) {
         if let Some(definition) = self.lookup(name).cloned() {
-            let export = self
-                .module_exports
-                .values()
-                .flatten()
-                .find(|export| Some(export.span) == definition.span);
+            let export = self.module_exports.values().flatten().find(|export| {
+                (definition.span.is_some() && export.span == definition.span)
+                    || (definition.external_function.is_some()
+                        && export.external_function == definition.external_function)
+            });
             self.result.symbols.push(SymbolOccurrence {
+                external_function: definition.external_function,
                 name: name.into(),
                 span,
                 definition_span: definition.span,
@@ -107,6 +110,7 @@ impl Analyzer {
                 ));
             }
             self.result.symbols.push(SymbolOccurrence {
+                external_function: None,
                 name: name.into(),
                 span,
                 definition_span: None,
@@ -127,6 +131,7 @@ impl Analyzer {
             .get(name)
             .and_then(|methods| (methods.len() == 1).then(|| methods[0].clone()));
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: name.into(),
             span: member_name_span(span, name),
             definition_span: method.as_ref().map(|method| method.span),
@@ -175,6 +180,7 @@ impl Analyzer {
             Span::in_source(symbol_span.source, start, start + variant_name.len())
         };
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: variant_name.clone(),
             span: variant_span,
             definition_span: variant.span,
@@ -211,6 +217,7 @@ impl Analyzer {
                 self.reference(type_name, type_span, SymbolKind::Type);
             } else {
                 self.result.symbols.push(SymbolOccurrence {
+                    external_function: None,
                     name: type_name.clone(),
                     span: type_span,
                     definition_span: None,

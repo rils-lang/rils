@@ -22,10 +22,17 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
                 analyzer.reference(segment, *segment_span, SymbolKind::Module);
             } else {
                 analyzer.result.symbols.push(SymbolOccurrence {
+                    external_function: is_imported_item
+                        .then(|| {
+                            exported
+                                .as_ref()
+                                .and_then(|export| export.external_function.clone())
+                        })
+                        .flatten(),
                     name: segment.clone(),
                     span: *segment_span,
                     definition_span: is_imported_item
-                        .then(|| exported.as_ref().map(|export| export.span))
+                        .then(|| exported.as_ref().and_then(|export| export.span))
                         .flatten(),
                     symbol_id: None,
                     definition_id: is_imported_item
@@ -89,7 +96,8 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
                 .expect("scope")
                 .get_mut(name)
                 .expect("import binding");
-            definition.span = Some(exported.span);
+            definition.span = exported.span;
+            definition.external_function = exported.external_function.clone();
             definition.id = exported.definition_id;
             let symbol = analyzer
                 .result
@@ -97,7 +105,8 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
                 .last_mut()
                 .expect("import occurrence");
             symbol.definition_id = exported.definition_id;
-            symbol.definition_span = Some(exported.span);
+            symbol.definition_span = exported.span;
+            symbol.external_function = exported.external_function;
             symbol.inferred_type = exported.inferred_type;
         }
     }
@@ -120,18 +129,37 @@ pub(super) fn path_export(
 }
 
 fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
-    let exports = crate::exports::resolve_module_path(
+    let module = crate::exports::resolve_module_path(
         &analyzer.module_exports,
         &analyzer.module_path,
         &import.path,
-    )
-    .and_then(|module| analyzer.module_exports.get(&module))
-    .cloned();
+    );
+    import_metadata_types(
+        analyzer,
+        module.as_deref().unwrap_or(&import.path.join("::")),
+    );
+    let exports = module
+        .and_then(|module| analyzer.module_exports.get(&module))
+        .cloned();
     let Some(exports) = exports else {
         *analyzer.glob_imports.last_mut().expect("scope exists") = true;
         return;
     };
     for export in exports {
+        if analyzer
+            .scopes
+            .last()
+            .and_then(|scope| scope.get(&export.name))
+            .is_some_and(|existing| {
+                export.kind == SymbolKind::Function
+                    && existing.kind == export.kind
+                    && (export.external_function.is_some()
+                        && existing.external_function == export.external_function
+                        || export.span.is_some() && existing.span == export.span)
+            })
+        {
+            continue;
+        }
         if !analyzer.replaces_builtin(&export.name, import.span, export.kind)
             && analyzer
                 .scopes
@@ -147,12 +175,64 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         analyzer.scopes.last_mut().expect("scope exists").insert(
             export.name,
             Definition {
-                span: Some(export.span),
+                external_function: export.external_function,
+                span: export.span,
                 id: export.definition_id,
                 kind: export.kind,
                 container: Some(SymbolContainer::Module(export.module_path)),
             },
         );
+    }
+}
+
+// The external function table is not a complete module catalog. Type and trait
+// imports continue to come from their own shared declarations, including host
+// types that have no associated functions.
+fn import_metadata_types(analyzer: &mut Analyzer, module: &str) {
+    let prefix = format!("{module}::");
+    let mut names = analyzer
+        .host_types
+        .iter()
+        .filter_map(|path| {
+            let name = path.strip_prefix(&prefix)?;
+            (!name.contains("::")).then(|| (name.to_owned(), SymbolKind::Type))
+        })
+        .collect::<Vec<_>>();
+    names.extend(
+        rils_builtins::builtin_module_members(module)
+            .iter()
+            .filter_map(|name| {
+                let path = format!("{module}::{name}");
+                let kind = if crate::standard_library::builtin_type_name(&path).is_some() {
+                    SymbolKind::Type
+                } else if crate::standard_library::builtin_trait_name(&path).is_some() {
+                    SymbolKind::Trait
+                } else {
+                    return None;
+                };
+                Some(((*name).to_owned(), kind))
+            }),
+    );
+    for (name, kind) in names {
+        if analyzer
+            .module_exports
+            .get(module)
+            .is_some_and(|exports| exports.iter().any(|export| export.name == name))
+        {
+            continue;
+        }
+        analyzer
+            .scopes
+            .last_mut()
+            .expect("scope exists")
+            .entry(name)
+            .or_insert(Definition {
+                span: None,
+                id: None,
+                external_function: None,
+                kind,
+                container: Some(SymbolContainer::Module(module.to_owned())),
+            });
     }
 }
 

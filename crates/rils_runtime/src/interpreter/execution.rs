@@ -140,16 +140,22 @@ impl Interpreter {
                     if import.kind == crate::ast::UseImportKind::Glob {
                         let value = resolve_visible_path(&import.path, &environment, import.span)?;
                         let values = imports::exports(value, &environment, import.span)?;
-                        if let Some((name, _)) = values
-                            .iter()
-                            .find(|(name, _)| environment.borrow().contains_local(name))
-                        {
+                        if let Some((name, _)) = values.iter().find(|(name, value)| {
+                            let scope = environment.borrow();
+                            scope.contains_local(name)
+                                && !scope.binding(name).is_some_and(|existing| {
+                                    imports::same_function(&existing, value)
+                                })
+                        }) {
                             return Err(RuntimeError::new(
                                 format!("name `{name}` is already defined"),
                                 import.span,
                             ));
                         }
                         for (name, value) in values {
+                            if environment.borrow().contains_local(&name) {
+                                continue;
+                            }
                             environment.borrow_mut().define(name, value, false, None);
                         }
                         continue;

@@ -160,6 +160,16 @@ fn resolve_callee(
     if let Some(definition) = lexical_callee_definition(callee, definitions) {
         return Some(ResolvedCall::Definition(definition));
     }
+    if let Some(identity) = function_references::callee_span(callee)
+        .and_then(|span| definitions.external_function(span))
+    {
+        return match identity {
+            crate::analysis::ExternalFunction::Builtin(path) => standard_import(path),
+            crate::analysis::ExternalFunction::Host(path) => {
+                Some(ResolvedCall::Host { path: path.clone() })
+            }
+        };
+    }
     if let Some(definition) = callables
         .resolve(callee, expression_ids, results, namespace, *self_type)
         .or_else(|| callables.resolve_member_call(callee, arguments, expression_ids, results))

@@ -106,7 +106,13 @@ fn unique<'a>(
 }
 
 fn same_declaration(left: &ExternalModuleExport, right: &ExternalModuleExport) -> bool {
-    left.span == right.span && left.kind == right.kind && left.target_module == right.target_module
+    left.kind == right.kind
+        && left.target_module == right.target_module
+        && if left.external_function.is_some() || right.external_function.is_some() {
+            left.external_function == right.external_function
+        } else {
+            left.span == right.span
+        }
 }
 
 pub fn resolve_export<'a>(

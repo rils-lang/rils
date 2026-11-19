@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- 标准库与宿主函数支持 `pub use` 重导出，包括跨文件别名链、模块别名和通配导出。编译器与 Analyzer 共用外部声明身份，保留原始签名、宿主重载集合及 capability；无源码的外部函数不再需要虚构源码位置。私有、循环和歧义导出继续报错，同一函数通过多条通配路径导入时不会误报重复声明。字节码 v8 与包版本不变。
+  **Rust 前端集成迁移：** `ExternalModuleExport.span` 改为 `Option<Span>`，有源码时使用 `Some(span)`，无源码时使用 `None`；`ExternalModuleExport` 与 `SymbolOccurrence` 新增 `external_function` 字段，普通源码声明填 `None`，外部函数填对应的 `ExternalFunction` 身份。
+
 - 字节码支持把带 capability 的标准库与宿主函数保存、传参和返回，包括导入别名、跨文件函数返回及容器中的函数值。调用继续经过原导入的签名与授权检查；可变参数函数需要明确的固定函数类型上下文，Host Contract 重载按完整签名选择，歧义在函数路径处报错。复用现有函数表和导入指令，v8 编码不变。
 
 - 原生回调从 Rust 声明保留 `Fn` / `FnMut` / `FnOnce` 能力要求，`core::ops` 导出函数及 Option/Result 方法与共享前端、Analyzer、解释器和 VM 使用同一契约；函数别名在原生入口验证，回调未执行的分支也不跳过检查。**迁移：** `apply_twice` 等重复回调入口不再接受只保证 `FnOnce` 的值；未知 `fn(...) -> ...` 参数应改为有 `FnMut` / `Fn` 约束的泛型参数。Rust `BuiltinSignature` 增加 `parameter_capabilities`（无约束填 `&[]`）；底层 `NativeCallback` 的实参必须是携带能力元数据的 `CallTarget`，不能再用普通数值或 unit 作为回调占位。字节码 v8 编码和包版本不变。

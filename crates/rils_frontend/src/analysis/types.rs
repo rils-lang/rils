@@ -85,6 +85,7 @@ impl Analyzer {
                 ));
             }
             self.result.symbols.push(SymbolOccurrence {
+                external_function: None,
                 name: reference.name.clone(),
                 span: reference.span,
                 definition_span: resolved,
@@ -99,7 +100,7 @@ impl Analyzer {
                         self.module_exports
                             .values()
                             .flatten()
-                            .find(|export| Some(export.span) == resolved)
+                            .find(|export| resolved.is_some() && export.span == resolved)
                             .and_then(|export| export.detail.clone())
                     }),
                 container: self
@@ -112,7 +113,7 @@ impl Analyzer {
                         self.module_exports
                             .values()
                             .flatten()
-                            .find(|export| Some(export.span) == resolved)
+                            .find(|export| resolved.is_some() && export.span == resolved)
                             .map(|export| SymbolContainer::Module(export.module_path.clone()))
                     }),
             });
@@ -276,11 +277,12 @@ impl Analyzer {
             ));
         }
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: reference.name.clone(),
             span: reference.span,
             definition_span: export
                 .as_ref()
-                .map(|export| export.span)
+                .and_then(|export| export.span)
                 .or_else(|| declared.map(|(span, _)| span))
                 .or_else(|| local.as_ref().and_then(|local| local.definition_span)),
             symbol_id: None,

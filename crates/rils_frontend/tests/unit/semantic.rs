@@ -400,6 +400,7 @@ fn body_owners_do_not_depend_on_definition_span_lookup() {
         local: 2,
     };
     let symbols = [first, second].map(|id| crate::analysis::SymbolOccurrence {
+        external_function: None,
         name: format!("function_{}", id.local),
         span: shared_span,
         definition_span: Some(shared_span),

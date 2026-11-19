@@ -1,0 +1,2 @@
+mod api { use std::fs::try_exists as available; }
+pub use api::available as exists;

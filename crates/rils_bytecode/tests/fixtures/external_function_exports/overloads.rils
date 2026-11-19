@@ -1,0 +1,6 @@
+mod api { pub use host::convert as convert; }
+mod relay { pub use crate::api::convert as query; }
+use relay::query;
+let number: fn(i32) -> i32 = query;
+let text: fn(string) -> i32 = relay::query;
+number(41) + text("rils")

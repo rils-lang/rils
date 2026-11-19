@@ -21,6 +21,7 @@ impl Default for DeclarationTypeResolver {
             host_types: Default::default(),
             host_flags: Default::default(),
             symbols: Default::default(),
+            external_symbols: Default::default(),
             implementations: crate::builtin_impls()
                 .iter()
                 .map(|implementation| obligations::ImplementationDeclaration {

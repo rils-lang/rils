@@ -80,6 +80,7 @@ pub struct DeclarationTypeResolver {
     host_types: HashSet<String>,
     host_flags: HashSet<String>,
     symbols: HashMap<String, (crate::Span, crate::analysis::SymbolKind)>,
+    external_symbols: HashMap<String, crate::analysis::SymbolKind>,
 }
 
 impl DeclarationTypeResolver {
@@ -135,6 +136,18 @@ impl DeclarationTypeResolver {
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
         for (module, declarations) in exports {
             for export in declarations {
+                if let Some(identity) = &export.external_function {
+                    let (crate::analysis::ExternalFunction::Builtin(path)
+                    | crate::analysis::ExternalFunction::Host(path)) = identity;
+                    self.external_symbols
+                        .insert(path.clone(), crate::analysis::SymbolKind::Function);
+                    let mut owner = path.as_str();
+                    while let Some((parent, _)) = owner.rsplit_once("::") {
+                        self.external_symbols
+                            .insert(parent.into(), crate::analysis::SymbolKind::Module);
+                        owner = parent;
+                    }
+                }
                 if matches!(
                     export.kind,
                     crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait

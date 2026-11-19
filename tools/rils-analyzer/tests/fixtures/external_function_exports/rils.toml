@@ -1,0 +1,3 @@
+[project]
+name = "external_exports"
+src = "src"

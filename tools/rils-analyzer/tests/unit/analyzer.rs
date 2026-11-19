@@ -7,6 +7,7 @@ use super::{
 mod builtin_impls;
 mod capability_function_values;
 mod declared_ranges;
+mod external_function_exports;
 mod native_callback;
 mod structural_sequences;
 use crate::project_index;

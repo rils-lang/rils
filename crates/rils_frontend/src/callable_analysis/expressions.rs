@@ -284,6 +284,15 @@ impl Checker<'_> {
         }
     }
     fn value(&self, expression: &Expr, state: &State) -> Facts {
+        if crate::semantic::callee_span(expression)
+            .and_then(|span| self.definitions.external_function(span))
+            .is_some()
+        {
+            return Facts {
+                kind: Some(CallableKind::Shared),
+                ..Facts::default()
+            };
+        }
         if let Some(id) = self.definition(expression) {
             if let Some(facts) = state
                 .bindings

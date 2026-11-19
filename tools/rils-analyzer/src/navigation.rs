@@ -115,9 +115,13 @@ impl Server {
             self.project_symbol_id(&uri, document, offset, symbol.kind)
                 .or(symbol.definition_id)
         };
-        let Some(target_id) = target_id else {
+        let external = symbol.external_function.as_ref();
+        if target_id.is_none() && external.is_none() {
             return Ok(json!([]));
-        };
+        }
+        let project = self
+            .project_for_source(document.source_id)
+            .map(Project::root);
         let mut locations = self
             .documents
             .iter()
@@ -126,9 +130,17 @@ impl Server {
                     .into_iter()
                     .flat_map(|analysis| analysis.symbols.iter())
                     .filter(|candidate| {
-                        (candidate.symbol_id == Some(target_id)
-                            || candidate.definition_id == Some(target_id))
-                            && (include_declaration || !candidate.is_definition)
+                        (if let Some(external) = external {
+                            candidate.external_function.as_ref() == Some(external)
+                                && (candidate_document.source_id == document.source_id
+                                    || project.is_some()
+                                        && self
+                                            .project_for_source(candidate_document.source_id)
+                                            .map(Project::root)
+                                            == project)
+                        } else {
+                            candidate.symbol_id == target_id || candidate.definition_id == target_id
+                        }) && (include_declaration || !candidate.is_definition)
                     })
                     .map(|candidate| {
                         json!({

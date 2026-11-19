@@ -19,6 +19,7 @@ use callable_lookup::*;
 mod expression_ids;
 mod function_references;
 pub(crate) use function_references::FunctionReferences;
+pub(crate) use function_references::callee_span;
 use function_references::{callee_definition, lexical_callee_definition};
 mod syntax_ids;
 mod visit;
@@ -70,6 +71,7 @@ pub struct DefinitionData {
 pub struct DefMap {
     definitions: HashMap<DefId, DefinitionData>,
     resolutions: HashMap<Span, DefId>,
+    external_functions: HashMap<Span, crate::analysis::ExternalFunction>,
     bodies: HashMap<Span, BodyId>,
     definition_bodies: HashMap<DefId, BodyId>,
     impls: HashMap<Span, ImplId>,
@@ -82,6 +84,11 @@ impl DefMap {
     ) -> Self {
         let mut result = Self::default();
         for symbol in symbols {
+            if let Some(identity) = &symbol.external_function {
+                result
+                    .external_functions
+                    .insert(symbol.span, identity.clone());
+            }
             let id = if symbol.is_definition {
                 let Some(id) = symbol.symbol_id else {
                     continue;
@@ -128,6 +135,10 @@ impl DefMap {
         self.resolutions.get(&span).copied()
     }
 
+    pub fn external_function(&self, span: Span) -> Option<&crate::analysis::ExternalFunction> {
+        self.external_functions.get(&span)
+    }
+
     pub fn definition_at(&self, span: Span) -> Option<&DefinitionData> {
         self.resolution(span).and_then(|id| self.definition(id))
     }
@@ -155,6 +166,7 @@ impl DefMap {
     pub(crate) fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
         self.resolutions.extend(other.resolutions);
+        self.external_functions.extend(other.external_functions);
         self.bodies.extend(other.bodies);
         self.definition_bodies.extend(other.definition_bodies);
         self.impls.extend(other.impls);

@@ -10,8 +10,8 @@ mod symbols;
 mod types;
 mod visitor;
 pub use result::{
-    AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, ExternalModuleExport,
-    ExternalTypeField, InlayTypeHint, SymbolOccurrence,
+    AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, ExternalFunction,
+    ExternalModuleExport, ExternalTypeField, InlayTypeHint, SymbolOccurrence,
 };
 pub use scope::VisibleName;
 
@@ -40,6 +40,7 @@ use imports::{ModuleExport, collect_module_exports};
 struct Definition {
     span: Option<Span>,
     id: Option<SymbolId>,
+    external_function: Option<ExternalFunction>,
     kind: SymbolKind,
     container: Option<SymbolContainer>,
 }
@@ -349,8 +350,10 @@ impl Analyzer {
         let definition_modules = external_exports
             .values()
             .flatten()
-            .filter(|export| export.span.source == source_id)
-            .map(|export| (export.span, export.module_path.clone()))
+            .filter_map(|export| {
+                let span = export.span.filter(|span| span.source == source_id)?;
+                Some((span, export.module_path.clone()))
+            })
             .collect();
         let mut module_exports = collect_module_exports(&program.statements, module_path);
         for (module, exports) in external_exports {
@@ -361,6 +364,7 @@ impl Analyzer {
                         name: export.name.clone(),
                         target_module: export.target_module.clone(),
                         span: export.span,
+                        external_function: export.external_function.clone(),
                         definition_id: export.definition_id,
                         kind: export.kind,
                         inferred_type: export.inferred_type.clone(),
@@ -371,15 +375,18 @@ impl Analyzer {
                     .collect()
             });
         }
+        crate::exports::extend_external_functions(&mut module_exports, host_functions, host_types);
+        crate::exports::mark_language_functions(&mut module_exports, program);
         let export_diagnostics =
             crate::exports::resolve_reexports(&mut module_exports, [(module_path, program)]);
+        declaration_types.extend_exports(&module_exports);
         let mut globals = HashMap::new();
         let mut struct_fields = HashMap::new();
         let mut indexed_external_fields = HashSet::new();
         for exports in external_exports.values() {
             for export in exports {
                 if export.fields.is_empty()
-                    || export.span.source == source_id
+                    || export.span.is_some_and(|span| span.source == source_id)
                     || !indexed_external_fields.insert((export.name.clone(), export.span))
                 {
                     continue;
@@ -413,6 +420,7 @@ impl Analyzer {
             globals.insert(
                 name.into(),
                 Definition {
+                    external_function: None,
                     span: None,
                     id: None,
                     kind: SymbolKind::Function,
@@ -425,6 +433,7 @@ impl Analyzer {
                 globals.insert(
                     (*name).into(),
                     Definition {
+                        external_function: None,
                         span: None,
                         id: None,
                         kind: SymbolKind::Variant,
@@ -437,11 +446,14 @@ impl Analyzer {
             && let Some(exports) = external_exports.get("")
         {
             for export in exports {
-                if export.target_module.is_some() && export.span.start == export.span.end {
+                if export.target_module.is_some()
+                    && export.span.is_none_or(|span| span.start == span.end)
+                {
                     continue;
                 }
                 globals.entry(export.name.clone()).or_insert(Definition {
-                    span: Some(export.span),
+                    external_function: export.external_function.clone(),
+                    span: export.span,
                     id: export.definition_id,
                     kind: export.kind,
                     container: Some(SymbolContainer::Module("crate".into())),
@@ -463,6 +475,7 @@ impl Analyzer {
             globals.insert(
                 builtin.path.into(),
                 Definition {
+                    external_function: None,
                     span: None,
                     id: None,
                     kind,
@@ -474,6 +487,7 @@ impl Analyzer {
             globals.insert(
                 name.into(),
                 Definition {
+                    external_function: None,
                     span: None,
                     id: None,
                     kind: SymbolKind::Module,
@@ -491,6 +505,7 @@ impl Analyzer {
                 continue;
             };
             globals.entry(root.into()).or_insert(Definition {
+                external_function: None,
                 span: None,
                 id: None,
                 kind: if name.contains("::") {
@@ -506,6 +521,7 @@ impl Analyzer {
                 continue;
             };
             globals.entry(root.into()).or_insert(Definition {
+                external_function: None,
                 span: None,
                 id: None,
                 kind: if name.contains("::") {
