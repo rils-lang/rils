@@ -200,6 +200,9 @@ mod native {
         /// Restricts the value to the inclusive interval, failing for invalid bounds.
         #[export_rils]
         pub fn clamp(self, minimum: Self, maximum: Self) -> Self {
+            if minimum.0.is_nan() || maximum.0.is_nan() || minimum.0 > maximum.0 {
+                panic!("float clamp requires non-NaN bounds with min <= max");
+            }
             Self(self.0.clamp(minimum.0, maximum.0))
         }
         /// Computes self * a + b with one rounding operation.

@@ -26,6 +26,9 @@ schema 确认其身份，普通用户类型仍要求原始声明身份。
 输入端采用标准库 `NativeInput`，普通函数和字符串按值参数消费真实参数帧。参数准备、
 解释器 host 调用与 VM capability import 不再先浅拷贝整个参数数组。数值族读取映射
 由标准库声明生成，执行层旧 `native_value::NativeValue` 与数值 `NativeInput` 已删除。
+数值关联函数的目标类型要求由声明中的 receiver 形态推导；数值方法的溢出、除零和
+浮点边界检查保留在标准库方法体，复用现有显式 `panic!` 到桥接错误的转换。
+执行入口与原生 descriptor 共用该方法体，不再按 `try_from`、`pow`、`clamp` 等名称分派规则。
 标量回调共用输入/输出协议；泛型回调直接移动执行值，保留现有完整类型见证。
 Option/Result、二元 tuple、Vec 和显式 `#[rils_input]` 的公开字段 struct/enum 可组合解码，
 支持经 Vec 递归的 Rust 类型。输入声明独立于输出能力，惰性迭代器不自动获得输入转换。
@@ -99,8 +102,8 @@ Rust 解析 API：包含标准库宏的源码使用 `rils_frontend::parse`；底
 `rils_builtins::STANDARD_NATIVE_MACROS`。手工构造 `NativeMacroDefinition` 需填写
 `min_arity`、`max_arity` 和 `format`，无格式规则时为 `None`。
 
-Iterator 默认方法已共用声明方法体与 trait 身份；通用宿主函数值编译、数组/切片成员映射
-仍属于后续收拢，当前不表示标准库与执行层已经完全解耦。
+Iterator 默认方法已共用声明方法体与 trait 身份，数组/切片成员映射也已由声明驱动。
+带 capability 的宿主函数值编译仍待补齐，当前不表示标准库与执行层已经完全解耦。
 
 ### 常量与成员
 

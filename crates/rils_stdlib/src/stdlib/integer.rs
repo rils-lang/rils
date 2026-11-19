@@ -432,30 +432,40 @@ mod native {
         /// Raises to a non-negative integer power, failing on overflow.
         #[export_rils]
         pub fn pow(self, exponent: u32) -> Self {
-            Self(self.0.checked_pow(exponent).expect("integer overflow"))
+            match self.0.checked_pow(exponent) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
         }
         /// Computes Euclidean division, failing on zero or overflow.
         #[export_rils]
         pub fn div_euclid(self, other: Self) -> Self {
-            Self(
-                self.0
-                    .checked_div_euclid(other.0)
-                    .expect("division by zero or integer overflow"),
-            )
+            if other.0 == 0 {
+                panic!("division by zero");
+            }
+            match self.0.checked_div_euclid(other.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
         }
         /// Computes the least non-negative remainder, failing on zero or overflow.
         #[export_rils]
         pub fn rem_euclid(self, other: Self) -> Self {
-            Self(
-                self.0
-                    .checked_rem_euclid(other.0)
-                    .expect("division by zero or integer overflow"),
-            )
+            if other.0 == 0 {
+                panic!("division by zero");
+            }
+            match self.0.checked_rem_euclid(other.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
         }
         /// Returns the absolute value, failing on signed minimum overflow.
         #[export_rils]
         pub fn abs(self) -> Self {
-            Self(IntegerMagnitude::checked_abs(self.0).expect("integer overflow"))
+            match IntegerMagnitude::checked_abs(self.0) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
         }
         /// Reverses the byte order.
         #[export_rils]

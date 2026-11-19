@@ -1,0 +1,3 @@
+type Number = __TYPE__;
+let value: Number = __VALUE__;
+__CALL__

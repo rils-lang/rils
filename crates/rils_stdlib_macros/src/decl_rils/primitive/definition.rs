@@ -269,14 +269,18 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
                 items.push(storage::wrapper_output_mapping(primitive));
             }
 
-            for implementation in definition.implementations(mapping) {
-                for method in super::trait_calls::fallible_methods(implementation) {
-                    let template: ItemImpl =
-                        syn::parse_quote! { impl<TNum> Number<TNum> { #method } };
-                    match specialize(&template, primitive) {
-                        Ok(item) => items.push(Item::Impl(item)),
-                        Err(error) => return error.into_compile_error().into(),
-                    }
+            let inherent_methods = definition
+                .methods
+                .iter()
+                .filter_map(super::super::sum::fallible::method);
+            let trait_methods = definition
+                .implementations(mapping)
+                .flat_map(super::trait_calls::fallible_methods);
+            for method in inherent_methods.chain(trait_methods) {
+                let template: ItemImpl = syn::parse_quote! { impl<TNum> Number<TNum> { #method } };
+                match specialize(&template, primitive) {
+                    Ok(item) => items.push(Item::Impl(item)),
+                    Err(error) => return error.into_compile_error().into(),
                 }
             }
             for template in templates

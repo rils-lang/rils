@@ -225,10 +225,10 @@ trait methods and exported sequence-context methods; compilation records concret
 receiver and nested types for direct calls and native function values. Unlike
 `rils_callback`, it does not supply a generic argument to the callback method.
 
-Native iterator advancement still uses an adapter in
-`runtime_builtins/native/fallback.rs`. Iterator fallback applies only to the `Iterator`
-trait's own method and concrete `Iterator` impls, so an inherent method named `next` keeps
-its generated bridge.
+Native iterator advancement uses `cursor(T)` storage declarations and generated
+`Iterator` registrations. It executes the stdlib method body while preserving trait
+identity, so an inherent method named `next` keeps its own generated bridge. See the
+[cursor protocol](../../docs/stdlib-native-dispatch.md#游标声明与推进).
 Range uses the finite native-instance protocol below. Its dynamic stepping backend remains deferred.
 Numeric families retain their existing intrinsic methods and constants, while marked
 Rust trait templates export static Self factories through the existing typed
@@ -240,6 +240,10 @@ NativeOutput. Explicit `panic!` branches reuse the fallible body transformation 
 become bridge errors; checked arithmetic and zero checks live in the stdlib bodies.
 The primitive fast path calls the same fallible methods. The generator does not select
 arithmetic behavior by method name or provide a separate implementation of the operator.
+Inherent numeric methods use the same fallible transformation; overflow and invalid
+clamp bounds are checked in their stdlib bodies. Integer intrinsic declarations without
+a receiver select their instance from the explicit target type, independently of the
+method name.
 
 String trait impls retain associated type bindings and support `self`, `mut self` and
 `&self`. Consuming methods move string payloads through the owned call frame; the

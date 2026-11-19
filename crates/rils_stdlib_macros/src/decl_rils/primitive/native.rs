@@ -47,32 +47,13 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 });
                 argument_names.push(argument);
             }
-            let preflight = match name.to_string().as_str() {
-                "clamp" if float => quote! {
-                    if arg_1.0.is_nan() || arg_2.0.is_nan() || arg_1.0 > arg_2.0 {
-                        return Err("float clamp requires non-NaN bounds with min <= max".into());
-                    }
-                },
-                "pow" if !float => quote! {
-                    if native_self.0.checked_pow(arg_1).is_none() { return Err("integer overflow".into()); }
-                },
-                "abs" if primitive.to_string().starts_with('i') => quote! {
-                    if native_self.0.checked_abs().is_none() { return Err("integer overflow".into()); }
-                },
-                "div_euclid" if !float => quote! {
-                    if arg_1.0 == 0 { return Err("division by zero".into()); }
-                    if native_self.0.checked_div_euclid(arg_1.0).is_none() { return Err("integer overflow".into()); }
-                },
-                "rem_euclid" if !float => quote! {
-                    if arg_1.0 == 0 { return Err("division by zero".into()); }
-                    if native_self.0.checked_rem_euclid(arg_1.0).is_none() { return Err("integer overflow".into()); }
-                },
-                _ => quote!(),
-            };
+            let fallible = super::super::sum::fallible::method(method);
+            let call_name = fallible.as_ref().map_or(name, |method| &method.sig.ident);
+            let propagate = fallible.is_some().then(|| quote!(?));
             let call = if receiver.is_some() {
-                quote!(native_self.#name(#(#argument_names),*))
+                quote!(native_self.#call_name(#(#argument_names),*)#propagate)
             } else {
-                quote!(#rust_path::#name(#(#argument_names),*))
+                quote!(#rust_path::#call_name(#(#argument_names),*)#propagate)
             };
             Ok(quote! {
                 #id_path => Some((|| -> Result<crate::Value, String> {
@@ -81,7 +62,6 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     }
                     #receiver_input
                     #(#argument_inputs)*
-                    #preflight
                     crate::runtime_builtins::output::value(#call)
                 })())
             })
@@ -139,28 +119,9 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     names.push(name);
                 }
                 let arity = names.len();
-                let preflight = match method_name.to_string().as_str() {
-                    "clamp" if float => quote! {
-                        if arg_0.0.is_nan() || arg_1.0.is_nan() || arg_0.0 > arg_1.0 {
-                            return Err("float clamp requires non-NaN bounds with min <= max".into());
-                        }
-                    },
-                    "pow" if !float => quote! {
-                        if receiver.0.checked_pow(arg_0).is_none() { return Err("integer overflow".into()); }
-                    },
-                    "abs" if primitive.to_string().starts_with('i') => quote! {
-                        if receiver.0.checked_abs().is_none() { return Err("integer overflow".into()); }
-                    },
-                    "div_euclid" if !float => quote! {
-                        if arg_0.0 == 0 { return Err("division by zero".into()); }
-                        if receiver.0.checked_div_euclid(arg_0.0).is_none() { return Err("integer overflow".into()); }
-                    },
-                    "rem_euclid" if !float => quote! {
-                        if arg_0.0 == 0 { return Err("division by zero".into()); }
-                        if receiver.0.checked_rem_euclid(arg_0.0).is_none() { return Err("integer overflow".into()); }
-                    },
-                    _ => quote!(),
-                };
+                let fallible = super::super::sum::fallible::method(method);
+                let call_name = fallible.as_ref().map_or(method_name, |method| &method.sig.ident);
+                let propagate = fallible.is_some().then(|| quote!(?));
                 Ok(quote! {
                     .register_method(#symbol, |context| {
                         if context.arguments().len() != #arity {
@@ -168,8 +129,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                         }
                         let receiver = context.receiver::<#rust_type, _>(|value| *value)?;
                         #(#inputs)*
-                        #preflight
-                        crate::runtime_builtins::output::value(receiver.#method_name(#(#names),*))
+                        crate::runtime_builtins::output::value(receiver.#call_name(#(#names),*)#propagate)
                     })
                 })
             })
@@ -210,11 +170,26 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         };
         quote!(Some(#receiver_type) => #call_name(symbol, arguments),)
     });
-    let target_dispatch = mappings.iter().map(|mapping| {
-        let wrapper = mapping.variant();
-        let call_name = format_ident!("call_{}", mapping.primitive);
-        quote!(Some(rils_builtins::IntegerType::#wrapper) => #call_name(symbol, arguments),)
-    });
+    let associated_dispatch = definition.methods.iter()
+        .filter(|method| method.sig.receiver().is_none()
+            && !method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
+        .map(|method| {
+            let name = &method.sig.ident;
+            let symbol = format!("core::integer::{name}");
+            let target_dispatch = mappings.iter().map(|mapping| {
+                let wrapper = mapping.variant();
+                let call_name = format_ident!("call_{}", mapping.primitive);
+                quote!(Some(rils_builtins::IntegerType::#wrapper) => #call_name(symbol, arguments),)
+            });
+            quote! {
+                #symbol => {
+                    if target.is_none() {
+                        return Some(Err(concat!("integer ", stringify!(#name), " is missing its target type").into()));
+                    }
+                    match target { #(#target_dispatch)* _ => None }
+                },
+            }
+        });
     let arithmetic = arithmetic::dispatch(&definition);
     if float {
         return quote! {
@@ -236,10 +211,9 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
             target: Option<rils_builtins::IntegerType>,
             arguments: &[crate::Value],
         ) -> Option<Result<crate::Value, String>> {
-            if symbol == "core::integer::try_from" {
-                match target { #(#target_dispatch)* _ => None }
-            } else {
-                match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#receiver_dispatch)* _ => None }
+            match symbol {
+                #(#associated_dispatch)*
+                _ => match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#receiver_dispatch)* _ => None },
             }
         }
 
