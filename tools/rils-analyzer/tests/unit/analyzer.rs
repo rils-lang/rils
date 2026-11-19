@@ -2348,7 +2348,7 @@ fn parse_errors_remain_diagnostics_not_request_failures() {
 }
 
 #[test]
-fn keeps_last_valid_symbols_when_an_edit_is_temporarily_invalid() {
+fn keeps_last_valid_syntax_separate_from_current_document_results() {
     let uri = "file:///stale-analysis.rils".to_owned();
     let (connection, _client) = Connection::memory();
     let mut server = Server {
@@ -2369,19 +2369,20 @@ fn keeps_last_valid_symbols_when_an_edit_is_temporarily_invalid() {
         .unwrap();
 
     let document = server.documents.get(&uri).unwrap();
-    let analysis = analysis(document).expect("last valid analysis should remain available");
     assert!(
-        analysis
-            .symbols
-            .iter()
-            .any(|symbol| symbol.is_definition && symbol.name == "keep")
+        document
+            .analysis
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("parse error")
     );
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("parse error"))
-    );
+    let program = server
+        .compilation
+        .sources()
+        .last_valid_parse(document.source_id)
+        .expect("declaration recovery retains the previous syntax");
+    assert!(program.statements.iter().any(|statement| matches!(statement, rils_frontend::ast::Stmt::Function { name, .. } if name == "keep")));
 }
 
 #[test]

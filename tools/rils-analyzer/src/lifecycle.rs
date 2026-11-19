@@ -102,7 +102,7 @@ impl Server {
             "textDocument/didOpen" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;
                 let text = string_at(&notification.params, &["textDocument", "text"])?;
-                self.update_document_fast(uri, text)?;
+                self.update_document(uri, text)?;
             }
             "textDocument/didChange" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;
@@ -123,17 +123,14 @@ impl Server {
                 let Some(text) = text else {
                     return Ok(());
                 };
-                self.update_document_fast(uri, text)?;
+                self.update_document(uri, text)?;
             }
             "textDocument/didClose" => {
                 let uri = normalize_document_uri(&string_at(
                     &notification.params,
                     &["textDocument", "uri"],
                 )?);
-                if !self.workspace_documents.contains(&uri) {
-                    self.documents.remove(&uri);
-                }
-                self.publish_diagnostics(&uri, Vec::new())?;
+                self.close_document(uri)?;
             }
             "rils/hostManifestChanged" => {
                 if let Err(error) = self.reload_host_manifests(&notification.params) {

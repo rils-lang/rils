@@ -1,16 +1,37 @@
-//! Document analysis with project namespace and last-valid-syntax recovery.
+//! Current document analysis and recovery share the owning project's declarations.
 use super::*;
 
 impl Server {
-    /// Analyze the current revision, falling back to the last valid syntax
-    /// tree while an editor is in the middle of an invalid edit. The fallback
-    /// is deliberately kept in `SourceDatabase` and never used by compiler
-    /// entry points, so diagnostics still report the current syntax error.
+    /// Document results always describe the current revision. Last-valid syntax
+    /// is retained separately for project exports, never for current source ranges.
     pub(crate) fn analyze_source(
         &self,
         source_id: SourceId,
         external_exports: &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
     ) -> Result<DocumentAnalysis, FrontendError> {
+        let program = self.parse_source(source_id)?;
+        Ok(self.analyze_program(source_id, &program, external_exports))
+    }
+
+    pub(super) fn analyze_document_text(
+        &self,
+        source_id: SourceId,
+        text: &str,
+        external_exports: &rils_frontend::exports::ExportTable,
+    ) -> Result<DocumentAnalysis, FrontendError> {
+        let tokens = lex_with_source_id(text, source_id).map_err(FrontendError::Lex)?;
+        let program = self
+            .parse_tokens(source_id, tokens)
+            .map_err(FrontendError::Parse)?;
+        Ok(self.analyze_program(source_id, &program, external_exports))
+    }
+
+    fn analyze_program(
+        &self,
+        source_id: SourceId,
+        program: &rils_frontend::ast::Program,
+        external_exports: &rils_frontend::exports::ExportTable,
+    ) -> DocumentAnalysis {
         let module_path = self
             .compilation
             .sources()
@@ -25,30 +46,77 @@ impl Server {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        match self.parse_source(source_id) {
-            Ok(program) => Ok(rils_frontend::analyze_module_with_host(
-                &program,
+        if let Some(declarations) = self.document_declarations(source_id, &module_path, program) {
+            return rils_frontend::analyze_module_with_host_and_declarations(
+                program,
                 source_id,
                 &module_path,
                 self.host_for_source(source_id),
                 external_exports,
-            )),
-            Err(error) => {
-                let Some(program) = self.compilation.sources().last_valid_parse(source_id) else {
-                    return Err(error);
-                };
-                let mut analysis = rils_frontend::analyze_module_with_host(
-                    &program,
-                    source_id,
-                    &module_path,
-                    self.host_for_source(source_id),
-                    external_exports,
-                );
-                analysis
-                    .diagnostics
-                    .push(AnalysisDiagnostic::error(error.to_string(), error.span()));
-                Ok(analysis)
+                &declarations,
+            );
+        }
+        rils_frontend::analyze_module_with_host(
+            program,
+            source_id,
+            &module_path,
+            self.host_for_source(source_id),
+            external_exports,
+        )
+    }
+
+    fn document_declarations(
+        &self,
+        source: SourceId,
+        module_path: &[String],
+        program: &rils_frontend::ast::Program,
+    ) -> Option<rils_frontend::semantic::DeclarationTypeResolver> {
+        let project = self.project_for_source(source)?;
+        let id = self
+            .compilation
+            .project_id(&project_session_name(project))?;
+        let index = self.compilation.project(id)?;
+        let syntax = self.compilation.project_syntax(id)?;
+        let mut units = Vec::new();
+        // Substitute the current/recovered text for its older project snapshot.
+        // Other modules may deliberately retain their last valid declarations.
+        for root in syntax.roots() {
+            if index.entry_source() != Some(source) {
+                units.push((Vec::new(), root));
             }
         }
+        for (module, cached) in syntax.modules() {
+            let module = index.module_graph().module(module)?;
+            if module.source != Some(source) {
+                units.push((
+                    module
+                        .path
+                        .split("::")
+                        .filter(|part| !part.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                    cached,
+                ));
+            }
+        }
+        units.push((module_path.to_vec(), program));
+        Some(
+            rils_frontend::semantic::DeclarationTypeResolver::from_programs(
+                units
+                    .iter()
+                    .map(|(path, program)| (path.as_slice(), *program)),
+            ),
+        )
+    }
+
+    pub(super) fn external_exports_for_source(
+        &self,
+        source: SourceId,
+    ) -> rils_frontend::exports::ExportTable {
+        self.project_for_source(source)
+            .map(|project| {
+                project_index::collect_external_exports(self).for_project(self, project, true)
+            })
+            .unwrap_or_default()
     }
 }

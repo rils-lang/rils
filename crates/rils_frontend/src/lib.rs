@@ -42,8 +42,9 @@ pub use database::{
 };
 pub use error::FrontendError;
 pub use host_analysis::{
-    analyze_module_with_host, analyze_program_with_host_and_source_id_and_external_exports,
-    analyze_with_host, analyze_with_host_and_source_id_and_external_exports,
+    analyze_module_with_host, analyze_module_with_host_and_declarations,
+    analyze_program_with_host_and_source_id_and_external_exports, analyze_with_host,
+    analyze_with_host_and_source_id_and_external_exports,
 };
 pub use host_type_resolution::{
     HostTypeResolutionError, HostTypeResolutionResults, HostTypeResolutionView, resolve_host_types,

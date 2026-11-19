@@ -4,6 +4,7 @@ impl Server {
     pub(super) fn completion(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
         let host = self.host_for_source(document.source_id);
+        let exports = self.external_exports_for_source(document.source_id);
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
@@ -12,21 +13,18 @@ impl Server {
             } else {
                 let mut source = document.text.clone();
                 source.insert_str(offset, "__rils_completion");
-                recovered = analyze_with_host_and_source_id_and_external_exports(
-                    &source,
-                    document.source_id,
-                    host,
-                    &HashMap::new(),
-                )
-                .ok()
-                .or_else(|| {
-                    recover_member_completion_analysis(
-                        &document.text,
-                        dot_offset,
-                        document.source_id,
-                        host,
-                    )
-                });
+                recovered = self
+                    .analyze_document_text(document.source_id, &source, &exports)
+                    .ok()
+                    .or_else(|| {
+                        recover_member_completion_analysis(
+                            self,
+                            &exports,
+                            &document.text,
+                            dot_offset,
+                            document.source_id,
+                        )
+                    });
                 recovered.as_ref()
             };
             if let Some(receiver_type) = current_analysis.and_then(|analysis| {
@@ -200,7 +198,13 @@ impl Server {
             .or_else(|| completion_target(&document.text, offset))
         else {
             let recovered = analysis(document).is_none().then(|| {
-                recover_member_completion_analysis(&document.text, offset, document.source_id, host)
+                recover_member_completion_analysis(
+                    self,
+                    &exports,
+                    &document.text,
+                    offset,
+                    document.source_id,
+                )
             });
             return Ok(json!(unqualified_completions(
                 analysis(document).or_else(|| recovered.as_ref().and_then(Option::as_ref)),
@@ -219,13 +223,8 @@ impl Server {
             if offset == document.text.len() {
                 source.push(';');
             }
-            analyze_with_host_and_source_id_and_external_exports(
-                &source,
-                document.source_id,
-                host,
-                &HashMap::new(),
-            )
-            .ok()
+            self.analyze_document_text(document.source_id, &source, &exports)
+                .ok()
         } else {
             None
         };
@@ -545,10 +544,11 @@ fn inherent_method_completions(
 }
 
 fn recover_member_completion_analysis(
+    server: &Server,
+    exports: &rils_frontend::exports::ExportTable,
     source: &str,
     dot_offset: usize,
     source_id: SourceId,
-    host_contract: &HostContract,
 ) -> Option<DocumentAnalysis> {
     source[..dot_offset]
         .match_indices(';')
@@ -556,13 +556,9 @@ fn recover_member_completion_analysis(
         .rev()
         .find_map(|end| {
             let candidate = close_open_delimiters(&source[..end]);
-            analyze_with_host_and_source_id_and_external_exports(
-                &candidate,
-                source_id,
-                host_contract,
-                &HashMap::new(),
-            )
-            .ok()
+            server
+                .analyze_document_text(source_id, &candidate, exports)
+                .ok()
         })
 }
 

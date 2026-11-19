@@ -1,0 +1,3 @@
+use crate::api::Data;
+let data: Data = Data { value: 1 };
+data.

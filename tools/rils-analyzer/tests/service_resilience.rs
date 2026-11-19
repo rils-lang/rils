@@ -1,3 +1,5 @@
+#[path = "service_resilience/live_updates.rs"]
+mod live_updates;
 #[path = "service_resilience/project_hosts.rs"]
 mod project_hosts;
 mod support;

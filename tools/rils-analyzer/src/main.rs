@@ -6,13 +6,11 @@ use std::{
 };
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
-use rils_frontend::analyze_with_host_and_source_id_and_external_exports;
 use rils_frontend::{
     CompilationSession, DefinitionData, FrontendError, FunctionSignature, ProjectSemanticIndex,
     SourceId, Span, Type,
     analysis::{
-        AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, SymbolContainer, SymbolKind,
-        SymbolOccurrence,
+        DiagnosticSeverity, DocumentAnalysis, SymbolContainer, SymbolKind, SymbolOccurrence,
     },
     ast::Stmt,
     lexer::{lex, lex_with_source_id},
