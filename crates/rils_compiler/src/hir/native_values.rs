@@ -68,7 +68,6 @@ impl FunctionLowerer<'_> {
                 span,
             ));
         };
-        self.remember_concrete_type(&signature);
         self.remember_callback_types(
             symbol,
             &parameters.iter().cloned().map(Some).collect::<Vec<_>>(),
@@ -78,8 +77,6 @@ impl FunctionLowerer<'_> {
         if let Some(function) = self.generated.native_instances.borrow().get(&key).copied() {
             return Ok(HirExpression::Function { function, span });
         }
-        let function = self.generated.next_id.get();
-        self.generated.next_id.set(function + 1);
         let count = parameters.len();
         let mut parameter_capabilities = vec![None; count];
         if let Some((declaration, receiver)) = rils_builtins::native_signature(symbol) {
@@ -93,7 +90,7 @@ impl FunctionLowerer<'_> {
                 symbol,
                 return_type,
             ) || rils_builtins::requires_native_callback(symbol);
-        let mut body = HirExpression::CallNative {
+        let body = HirExpression::CallNative {
             symbol: symbol.to_owned(),
             return_type: specialized_result.then(|| *return_type.clone()),
             arguments: (0..count)
@@ -101,33 +98,13 @@ impl FunctionLowerer<'_> {
                 .collect(),
             span,
         };
-        if rils_frontend::semantic::requires_storage_declaration(return_type) {
-            body = HirExpression::ApplyStorage {
-                value: Box::new(body),
-                expected: *return_type.clone(),
-                span,
-            };
-        }
-        self.generated.functions.borrow_mut().push((
-            function,
-            HirFunction {
-                capability: rils_frontend::semantic::CallableKind::Shared,
-                parameter_capabilities,
-                name: format!("<native {symbol}: {signature}>"),
-                exported: false,
-                parameter_count: count,
-                parameter_types: parameters.iter().cloned().map(Some).collect(),
-                return_type: Some(*return_type.clone()),
-                capture_count: 0,
-                local_count: count,
-                local_mutability: vec![false; count],
-                statements: vec![HirStatement::Return {
-                    value: Some(body),
-                    span,
-                }],
-                span,
-            },
-        ));
+        let function = self.emit_function_value(
+            format!("<native {symbol}: {signature}>"),
+            &signature,
+            parameter_capabilities,
+            body,
+            span,
+        );
         self.generated
             .native_instances
             .borrow_mut()

@@ -1,0 +1,5 @@
+use std::fs::try_exists as available;
+
+pub fn query() -> fn(string) -> Result<bool, std::io::Error> {
+    available
+}

@@ -8,6 +8,7 @@ mod builtin_entries;
 mod builtin_impls;
 mod callable_capabilities;
 mod callable_owner_identity;
+mod capability_function_values;
 mod collection_defaults;
 mod compact_storage;
 mod comparison_contracts;

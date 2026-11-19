@@ -5,6 +5,7 @@ use super::{
 };
 #[path = "builtin_impls.rs"]
 mod builtin_impls;
+mod capability_function_values;
 mod declared_ranges;
 mod native_callback;
 mod structural_sequences;

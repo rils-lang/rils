@@ -1,0 +1,10 @@
+use std::io::println as line;
+use host::convert as convert;
+let number: fn(i32) -> i32 = convert;
+let text: fn(string) -> i32 = convert;
+let emit: fn(string) -> () = line;
+let query = std::fs::try_exists;
+number(20);
+text("value");
+emit("ready");
+query("Cargo.toml");

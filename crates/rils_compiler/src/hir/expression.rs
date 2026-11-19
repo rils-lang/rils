@@ -83,12 +83,26 @@ impl<'a> FunctionLowerer<'a> {
         if matches!(
             expression,
             Expr::Variable { .. } | Expr::Path { .. } | Expr::GenericPath { .. }
-        ) && let Some(rils_frontend::ResolvedCall::Native {
-            symbol,
-            receiver: None,
-        }) = self.typeck_results.resolved_call(expression_id)
-        {
-            return self.native_function_value(symbol, expression);
+        ) {
+            match self.typeck_results.resolved_call(expression_id) {
+                Some(rils_frontend::ResolvedCall::Native {
+                    symbol,
+                    receiver: None,
+                }) => {
+                    return self.native_function_value(symbol, expression);
+                }
+                Some(rils_frontend::ResolvedCall::Import {
+                    name,
+                    signature,
+                    capability,
+                }) => {
+                    return self.import_function_value(name, signature, capability, expression);
+                }
+                Some(rils_frontend::ResolvedCall::Host { path }) => {
+                    return self.host_function_value(path, expression);
+                }
+                _ => {}
+            }
         }
         if matches!(
             self.typeck_results.resolved_call(expression_id),

@@ -44,11 +44,20 @@ impl Inferencer<'_> {
                     (&actual, &expected),
                     (Type::Function { .. }, Type::Function { .. })
                 ) && !self.binding_initializers[index].contains_key(name)
-                    && self
+                    && (matches!(
+                        &actual,
+                        Type::Function {
+                            parameters: None,
+                            ..
+                        }
+                    ) || self
                         .declaration_types
                         .function(name, &self.module_path)
-                        .is_some()
+                        .is_some())
                 {
+                    // A declaration with no fixed parameter list (for example
+                    // a host overload set) specializes at each use, not in the
+                    // imported binding shared by subsequent contexts.
                     self.record_compatible_type(expression, &expected);
                     return;
                 }

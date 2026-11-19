@@ -1,0 +1,6 @@
+use host::convert as convert;
+let number: fn(i32) -> i32 = convert;
+let text: fn(string) -> i32 = convert;
+let qualified: fn(string) -> i32 = host::convert;
+assert!(qualified("unused") == 21);
+number(20) + text("unused")

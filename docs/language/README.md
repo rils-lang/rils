@@ -11,7 +11,7 @@ Rust 的生命周期和唯一可变借用限制。
 1. [值与类型](01-values-and-types.md)
 2. [变量、作用域与所有权](02-bindings-and-ownership.md)
 3. [表达式与控制流（含算术 trait、Neg/Not、异型比较、受检数值运算与 Range）](03-expressions-and-control-flow.md)
-4. [函数与闭包](04-functions-and-closures.md)
+4. [函数与闭包（含标准库与宿主函数值）](04-functions-and-closures.md)
 5. [Struct、Enum 与集合（含泛型递归布局、空集合推导、迭代器和 Cell 方法约束）](05-data-types-and-collections.md)
 6. [Impl、泛型与 Trait（含算术重载、原生方法函数值、泛型父约束与关联类型投影）](06-impl-generics-and-traits.md)
 7. [模式匹配与宏](07-patterns-and-macros.md)

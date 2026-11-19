@@ -1,0 +1,8 @@
+use std::fs::try_exists as exists;
+fn check<F: Fn<(string,), Result<bool, std::io::Error>>>(callback: F) -> bool {
+    callback("Cargo.toml").unwrap()
+}
+let read = std::fs::read_to_string;
+let query = exists;
+let stored: (fn(string) -> Result<bool, std::io::Error>,) = (std::fs::try_exists,);
+read("Cargo.toml").is_ok() && check(query) && stored.0("Cargo.toml").unwrap()
