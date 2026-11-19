@@ -1,55 +1,132 @@
-//! host manifests for the analyzer service.
+//! Project-scoped manifest loading and transactional refresh.
 use super::*;
+mod reader;
+use reader::read_manifests;
 
 impl Server {
     pub(super) fn load_host_manifests(&mut self, initialization: &Value) -> Result<(), AnyError> {
-        let mut paths = match initialization.get("initializationOptions") {
-            Some(options) if options.get("hostManifestPaths").is_some() => {
-                match manifest_paths(options) {
-                    Ok(paths) => paths,
-                    Err(error) => {
-                        self.show_workspace_error(error.to_string())?;
-                        Vec::new()
-                    }
-                }
-            }
-            _ => Vec::new(),
-        };
-        if paths.is_empty() {
-            for project in &self.projects {
-                paths.extend(project.host_manifests().iter().cloned());
-            }
+        self.hosts = HostContexts::default();
+        if let Some(options) = initialization.get("initializationOptions")
+            && let Err(error) = self.configure_host_manifests(options)
+        {
+            self.show_workspace_error(error.to_string())?;
         }
-        let (contract, errors) = read_manifests(paths);
-        self.install_host_contract(contract);
-        for error in errors {
+        for error in self.refresh_host_manifests(false) {
             self.show_workspace_error(error)?;
         }
         Ok(())
     }
 
-    pub(super) fn reload_host_manifests(&mut self, paths: Vec<PathBuf>) -> Result<(), AnyError> {
-        let (contract, errors) = read_manifests(paths);
-        if !errors.is_empty() {
-            // A failed refresh must not destroy the last working host model.
-            return Err(invalid_data(errors.join("\n")));
+    pub(super) fn reload_host_manifests(&mut self, params: &Value) -> Result<(), AnyError> {
+        if params.get("hostManifestPaths").is_none() && params.get("hostManifestProjects").is_none()
+        {
+            return Err(invalid_data(
+                "expected hostManifestPaths or hostManifestProjects",
+            ));
         }
-        self.install_host_contract(contract);
+        self.configure_host_manifests(params)?;
+        let errors = self.refresh_host_manifests(true);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid_data(errors.join("\n")))
+        }
+    }
+
+    fn configure_host_manifests(&mut self, params: &Value) -> Result<(), AnyError> {
+        let loose = params
+            .get("hostManifestPaths")
+            .map(|_| manifest_paths(params))
+            .transpose()?;
+        let overrides = params
+            .get("hostManifestProjects")
+            .map(|projects| {
+                let projects = projects
+                    .as_array()
+                    .ok_or_else(|| invalid_data("hostManifestProjects must be an array"))?;
+                let mut result = HashMap::new();
+                for project in projects {
+                    let uri = string_at(project, &["projectUri"])?;
+                    let path = file_uri_to_path(&uri)
+                        .ok_or_else(|| invalid_data("projectUri must be a file URI"))?;
+                    let uri = path_to_file_uri(&path);
+                    if !self.projects.iter().any(|project| {
+                        project.origin() == ProjectOrigin::Workspace
+                            && path_to_file_uri(project.root()) == uri
+                    }) {
+                        return Err(invalid_data(format!(
+                            "unknown host manifest project `{uri}`"
+                        )));
+                    }
+                    if result
+                        .insert(uri.clone(), manifest_paths(project)?)
+                        .is_some()
+                    {
+                        return Err(invalid_data(format!(
+                            "duplicate host manifest project `{uri}`"
+                        )));
+                    }
+                }
+                Ok::<_, AnyError>(result)
+            })
+            .transpose()?;
+        // Validate the complete configuration before changing any selection.
+        if let Some(paths) = loose {
+            self.hosts.loose_paths = paths;
+        }
+        if let Some(overrides) = overrides {
+            self.hosts.overrides = overrides;
+        }
         Ok(())
     }
 
-    fn install_host_contract(&mut self, contract: HostContract) {
-        self.host_contract = contract;
-        self.host_functions = self.host_contract.signatures();
-        self.host_types = self
-            .host_contract
-            .types()
-            .map(|ty| ty.name.clone())
-            .collect();
+    fn refresh_host_manifests(&mut self, transactional: bool) -> Vec<String> {
+        let (contract, mut errors) = read_manifests(self.hosts.loose_paths.clone());
+        if !transactional || errors.is_empty() {
+            self.hosts.loose = contract;
+        }
+        for project in &self.projects {
+            let id = self
+                .compilation
+                .register_project(project_session_name(project));
+            if matches!(project.origin(), ProjectOrigin::Language(_)) {
+                self.hosts.projects.insert(id, HostContract::new());
+                continue;
+            }
+            let paths =
+                if let Some(paths) = self.hosts.overrides.get(&path_to_file_uri(project.root())) {
+                    Ok(paths.clone())
+                } else if !transactional {
+                    Ok(project.host_manifests().to_vec())
+                } else {
+                    // Rediscover files and configured directories on every refresh,
+                    // including additions, removals and edits to the project's config.
+                    project
+                        .manifest_path()
+                        .map_or_else(
+                            || Project::for_legacy_entry(project.root()),
+                            Project::from_file,
+                        )
+                        .map(|fresh| fresh.host_manifests().to_vec())
+                };
+            let (contract, project_errors) = match paths {
+                Ok(paths) => read_manifests(paths),
+                Err(error) => (HostContract::new(), vec![error.to_string()]),
+            };
+            if !transactional || project_errors.is_empty() {
+                self.hosts.projects.insert(id, contract);
+            }
+            errors.extend(
+                project_errors
+                    .into_iter()
+                    .map(|error| format!("project `{}`: {error}", project.root().display())),
+            );
+        }
+        errors
     }
 }
 
-pub(super) fn manifest_paths(params: &Value) -> Result<Vec<PathBuf>, AnyError> {
+fn manifest_paths(params: &Value) -> Result<Vec<PathBuf>, AnyError> {
     params
         .get("hostManifestPaths")
         .and_then(Value::as_array)
@@ -62,52 +139,4 @@ pub(super) fn manifest_paths(params: &Value) -> Result<Vec<PathBuf>, AnyError> {
                 .ok_or_else(|| invalid_data("hostManifestPaths contains an invalid path"))
         })
         .collect()
-}
-
-fn read_manifests(mut paths: Vec<PathBuf>) -> (HostContract, Vec<String>) {
-    paths.sort();
-    paths.dedup();
-    let mut merged: Option<HostContract> = None;
-    let mut errors = Vec::new();
-    for path in paths {
-        let result = (|| -> Result<HostContract, AnyError> {
-            let bytes = fs::read(&path).map_err(|error| {
-                invalid_data(format!(
-                    "failed to read host manifest `{}`: {error}",
-                    path.display()
-                ))
-            })?;
-            let contract = HostContract::from_manifest_bytes(&bytes).map_err(|error| {
-                invalid_data(format!(
-                    "invalid host manifest `{}`: {error}",
-                    path.display()
-                ))
-            })?;
-            if contract.host_abi_version() != HOST_CONTRACT_ABI_VERSION {
-                return Err(invalid_data(format!(
-                    "host manifest `{}` uses ABI {}, but analyzer supports ABI {HOST_CONTRACT_ABI_VERSION}",
-                    path.display(),
-                    contract.host_abi_version()
-                )));
-            }
-            if let Some(target) = &merged {
-                // merge can mutate before failing: publish only a complete fragment.
-                let mut candidate = target.clone();
-                candidate.merge(&contract).map_err(|error| {
-                    invalid_data(format!(
-                        "failed to merge host manifest `{}`: {error}",
-                        path.display()
-                    ))
-                })?;
-                Ok(candidate)
-            } else {
-                Ok(contract)
-            }
-        })();
-        match result {
-            Ok(contract) => merged = Some(contract),
-            Err(error) => errors.push(error.to_string()),
-        }
-    }
-    (merged.unwrap_or_default(), errors)
 }

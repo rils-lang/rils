@@ -115,7 +115,7 @@ impl Server {
                 && arguments.is_empty()
             {
                 let signatures = self
-                    .host_contract
+                    .host_for_source(source)
                     .receiver_methods(receiver_type)
                     .into_iter()
                     .filter(|function| {
@@ -143,7 +143,7 @@ impl Server {
         let resolved = resolve_path_alias(text, &path);
         let name = resolved.rsplit("::").next()?.to_owned();
         let signatures = self
-            .host_contract
+            .host_for_source(source)
             .functions_named(&resolved)
             .map(|function| {
                 let mut signature = function.signature.clone();
@@ -431,7 +431,7 @@ fn recover_analysis(
         if let Ok(analysis) = analyze_with_host_and_source_id_and_external_exports(
             &source,
             document.source_id,
-            &server.host_contract,
+            server.host_for_source(document.source_id),
             &HashMap::new(),
         ) {
             return Some(analysis);

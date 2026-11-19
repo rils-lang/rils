@@ -1,10 +1,10 @@
-use super::{HashMap, HostContract, json, position, test_server};
+use super::{HostContract, json, position, test_server};
 
 #[test]
 fn generic_type_defaults_share_hover_completion_and_signatures() {
     let text = include_str!("../fixtures/generic_type_defaults.rils");
     let uri = "file:///generic-type-defaults.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let analysis = server.documents[&uri].analysis.as_ref().unwrap();
     assert!(
         analysis.diagnostics.is_empty(),

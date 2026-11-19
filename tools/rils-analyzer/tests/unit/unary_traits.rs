@@ -1,4 +1,4 @@
-use super::{HashMap, HostContract, completion_named, json, position, test_server};
+use super::{HostContract, completion_named, json, position, test_server};
 
 #[test]
 fn unary_members_follow_declared_instance_ranges_and_concrete_signatures() {
@@ -10,7 +10,7 @@ fn unary_members_follow_declared_instance_ranges_and_concrete_signatures() {
         analyzed.diagnostics
     );
     let uri = "file:///unary-traits.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (call, ty, absent) in [
         ("signed.neg(", "i16", None),
         ("unsigned.not(", "u16", Some("neg")),

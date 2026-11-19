@@ -1,6 +1,4 @@
-use super::{
-    FunctionSignature, HashMap, HostContract, Type, diagnostics, json, position, test_server,
-};
+use super::{FunctionSignature, HostContract, Type, diagnostics, json, position, test_server};
 
 #[test]
 fn capability_function_values_keep_contextual_signatures_in_the_editor() {
@@ -17,7 +15,7 @@ fn capability_function_values_keep_contextual_signatures_in_the_editor() {
             )
             .unwrap();
     }
-    let server = test_server(&uri, text, HashMap::new(), contract);
+    let server = test_server(&uri, text, contract);
     let document = &server.documents[&uri];
     let errors = diagnostics(text, &document.analysis);
     assert!(errors.is_empty(), "{errors:?}");

@@ -1,11 +1,10 @@
 use super::{HostContract, completion_named, json, position, test_server};
-use std::collections::HashMap;
 
 #[test]
 fn trait_impl_targets_completion_and_signature_help_use_source_traits() {
     let text = include_str!("../fixtures/trait_impl_targets.rils");
     let uri = "file:///trait-impl-targets.rils";
-    let server = test_server(uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(uri, text, HostContract::new());
     for receiver in ["flag", "values"] {
         let start = text.find(&format!("{receiver}.inspect(")).unwrap();
         let pos = position(text, start + receiver.len() + 1);
@@ -37,7 +36,7 @@ fn source_impl_completion_and_signature_help_keep_the_actual_receiver_type() {
         analyzed.diagnostics
     );
     let uri = "file:///builtin-impls.rils";
-    let server = test_server(uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(uri, text, HostContract::new());
     for (receiver, result) in [
         ("range", "Range<i16>"),
         ("declared", "Counter"),
@@ -124,7 +123,7 @@ fn source_impl_completion_and_signature_help_keep_the_actual_receiver_type() {
 fn source_impl_completion_does_not_follow_a_user_trait_with_the_same_name() {
     let text = include_str!("../fixtures/builtin_impls.rils");
     let uri = "file:///builtin-impl-identity.rils";
-    let server = test_server(uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(uri, text, HostContract::new());
     let pos = position(text, text.find("fake.next(").unwrap() + "fake.".len());
     let completions = server
         .completion(&json!({

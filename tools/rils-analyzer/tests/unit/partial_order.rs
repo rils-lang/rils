@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 #[test]
 fn generic_supertraits_keep_rhs_in_completion_and_signature_help() {
     use super::{HostContract, completion_named, json, position, test_server};
@@ -7,7 +5,7 @@ fn generic_supertraits_keep_rhs_in_completion_and_signature_help() {
     let result = rils_frontend::analysis::analyze(text).unwrap();
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     let uri = "file:///partial-order.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (call, rhs) in [
         ("left.partial_cmp(", "Right"),
         ("left.lt(", "U"),

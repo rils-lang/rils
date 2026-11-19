@@ -24,14 +24,28 @@ impl Server {
             .sources()
             .source_file(source_id)
             .map(|file| file.name.as_str())?;
-        self.projects.iter().find(|project| {
-            project
-                .modules()
-                .any(|file| path_to_file_uri(&file.path) == uri)
-                || project
-                    .prelude()
-                    .is_some_and(|path| path_to_file_uri(path) == uri)
-        })
+        self.projects
+            .iter()
+            .find(|project| {
+                project
+                    .modules()
+                    .any(|file| path_to_file_uri(&file.path) == uri)
+                    || project
+                        .prelude()
+                        .is_some_and(|path| path_to_file_uri(path) == uri)
+            })
+            .or_else(|| {
+                // Newly opened files may not be in the last workspace scan yet.
+                // The nearest project owns their host environment, including nested projects.
+                let path = file_uri_to_path(uri)?;
+                self.projects
+                    .iter()
+                    .filter(|project| {
+                        file_uri_to_path(&path_to_file_uri(project.root()))
+                            .is_some_and(|root| path.starts_with(root))
+                    })
+                    .max_by_key(|project| project.root().components().count())
+            })
     }
 
     pub(crate) fn parse_tokens(

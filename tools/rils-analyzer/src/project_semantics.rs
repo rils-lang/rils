@@ -63,6 +63,7 @@ impl Server {
             let project_id = self
                 .compilation
                 .register_project(project_session_name(project));
+            let host = self.host_for_project(project).clone();
             let mut index = ProjectSemanticIndex::default();
             for dependency in project.language_dependencies() {
                 match dependency {
@@ -130,21 +131,21 @@ impl Server {
                         rils_frontend::analyze_project_with_host_and_external_exports(
                             syntax,
                             semantics.module_graph(),
-                            &self.host_contract,
+                            &host,
                             &language_exports,
                         )
                     } else {
                         rils_frontend::analyze_project_with_host(
                             syntax,
                             semantics.module_graph(),
-                            &self.host_contract,
+                            &host,
                         )
                     }
                 } else {
                     rils_frontend::analyze_project_with_host(
                         syntax,
                         semantics.module_graph(),
-                        &self.host_contract,
+                        &host,
                     )
                 }
             };
@@ -153,7 +154,7 @@ impl Server {
                 .expect("registered project must have semantic storage")
                 .index_def_map(&analysis.def_map);
             self.compilation
-                .set_project_analysis(project_id, &self.host_contract, analysis);
+                .set_project_analysis(project_id, &host, analysis);
         }
     }
 
@@ -166,7 +167,10 @@ impl Server {
     pub(super) fn project_analysis(&self, project: &Project) -> Option<&DocumentAnalysis> {
         self.compilation
             .project_id(&project_session_name(project))
-            .and_then(|id| self.compilation.project_analysis(id, &self.host_contract))
+            .and_then(|id| {
+                self.compilation
+                    .project_analysis(id, self.host_for_project(project))
+            })
     }
 
     pub(super) fn document_uri_for_source(&self, source: SourceId) -> Option<&str> {

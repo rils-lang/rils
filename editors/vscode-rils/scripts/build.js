@@ -19,8 +19,8 @@ esbuild.buildSync({
 });
 
 esbuild.buildSync({
-  entryPoints: [path.join(root, "src", "manifest-scan.ts")],
-  outfile: path.join(root, "out", "test", "manifest-scan.js"),
+  entryPoints: [path.join(root, "src", "manifest-config.ts")],
+  outfile: path.join(root, "out", "test", "manifest-config.js"),
   bundle: true,
   platform: "node",
   format: "cjs",

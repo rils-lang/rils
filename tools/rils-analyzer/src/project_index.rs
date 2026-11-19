@@ -99,7 +99,12 @@ pub(super) fn collect_external_exports(server: &Server) -> ProjectExportIndex {
             collect_exports(&program, &[], analysis, false, &mut exports);
             units.push((Vec::new(), program));
         }
-        extend_external_functions(&mut exports, &server.host_functions, &server.host_types);
+        let host = server.host_for_project(project);
+        let host_types = host
+            .types()
+            .map(|declaration| declaration.name.clone())
+            .collect();
+        extend_external_functions(&mut exports, &host.signatures(), &host_types);
         resolve_reexports(
             &mut exports,
             units

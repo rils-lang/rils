@@ -34,9 +34,7 @@ pub(super) fn start() -> Result<(), AnyError> {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -138,8 +136,7 @@ impl Server {
                 self.publish_diagnostics(&uri, Vec::new())?;
             }
             "rils/hostManifestChanged" => {
-                let paths = host_manifests::manifest_paths(&notification.params)?;
-                if let Err(error) = self.reload_host_manifests(paths) {
+                if let Err(error) = self.reload_host_manifests(&notification.params) {
                     self.connection
                         .sender
                         .send(Message::Notification(Notification::new(
@@ -149,11 +146,10 @@ impl Server {
                                 "message": format!("Rils host manifest reload failed: {error}"),
                             }),
                         )))?;
-                } else {
-                    self.reanalyze_documents();
-                    self.refresh_project_symbol_links();
-                    self.publish_all_diagnostics()?;
                 }
+                self.reanalyze_documents();
+                self.refresh_project_symbol_links();
+                self.publish_all_diagnostics()?;
             }
             _ => {}
         }

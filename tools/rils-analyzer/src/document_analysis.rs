@@ -30,7 +30,7 @@ impl Server {
                 &program,
                 source_id,
                 &module_path,
-                &self.host_contract,
+                self.host_for_source(source_id),
                 external_exports,
             )),
             Err(error) => {
@@ -41,7 +41,7 @@ impl Server {
                     &program,
                     source_id,
                     &module_path,
-                    &self.host_contract,
+                    self.host_for_source(source_id),
                     external_exports,
                 );
                 analysis

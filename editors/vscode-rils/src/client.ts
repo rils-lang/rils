@@ -7,7 +7,7 @@ import {
   TransportKind,
 } from "vscode-languageclient/node";
 import { resolveServer } from "./server";
-import { resolveHostManifestPaths } from "./manifests";
+import { resolveHostManifestProjects } from "./manifests";
 import { watchManifests } from "./watchers";
 
 let client: LanguageClient | undefined;
@@ -35,7 +35,7 @@ export async function startClient(context: vscode.ExtensionContext): Promise<voi
       configurationSection: "rils",
     },
     initializationOptions: {
-      hostManifestPaths: resolveHostManifestPaths(),
+      hostManifestProjects: resolveHostManifestProjects(),
     },
   };
 
