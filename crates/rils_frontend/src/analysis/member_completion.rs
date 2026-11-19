@@ -2,6 +2,13 @@
 use super::*;
 
 impl DocumentAnalysis {
+    /// Instantiated source fields, including defaulted type arguments.
+    pub fn declared_fields(&self, receiver: &Type) -> &[(String, Type)] {
+        self.declared_fields
+            .get(receiver)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Applicable declared methods retain their selected trait and resolved signature.
     pub fn declared_trait_members(&self, receiver: &Type) -> &[(Type, String, Type)] {
         self.declared_trait_members
@@ -31,6 +38,14 @@ impl DocumentAnalysis {
             if self.native_trait_members.contains_key(receiver) {
                 continue;
             }
+            let fields = declaration_types
+                .inline_layouts()
+                .instantiated_fields(ty)
+                .into_iter()
+                .filter(|(name, _)| declaration_types.has_field(ty, name))
+                .map(|(name, ty)| (name, declaration_types.resolve_canonical(&ty)))
+                .collect();
+            self.declared_fields.insert(receiver.clone(), fields);
             let mut declared = default_members(declaration_types, ty);
             declared.extend(declaration_types.source_member_signatures(receiver));
             declared.sort_by(|left, right| {

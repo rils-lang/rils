@@ -1,0 +1,4 @@
+trait Mark {}
+struct Slot<T: Mark> { value: T }
+struct Outer<T, U = Slot<T>> { first: T, second: U }
+fn invalid(value: Outer<bool>) {}

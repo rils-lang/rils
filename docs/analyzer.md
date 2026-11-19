@@ -56,6 +56,7 @@ Analyzer 按以下顺序查找包：
 - Host Manifest 中声明的模块、类型、enum variant 与函数；
 - 项目模块中的公开函数、类型、trait 和子模块；
 - 任意可解析 receiver 的成员和 Iterator 等 trait 默认方法。
+- struct、enum、trait 和类型别名的默认类型参数；声明 hover 保留默认值，字段补全从共享前端的实例化字段取得具体类型。
 
 在模块路径后输入 `::`，或在成员表达式后输入 `.`，即可列出当前可访问的符号。未闭合的分组
 `use` 也会提供候选项。

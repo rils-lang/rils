@@ -7,7 +7,7 @@ impl Default for DeclarationTypeResolver {
             copy_types: Default::default(),
             inline_layouts: Default::default(),
             types: Default::default(),
-            type_arities: Default::default(),
+            type_parameters: Default::default(),
             exposed_types: Default::default(),
             aliases: Default::default(),
             imports: Default::default(),

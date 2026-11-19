@@ -1,0 +1,17 @@
+struct Slot<T = i32> { value: T }
+enum Choice<T = i32, E = bool> { Value(T), Error(E), Empty }
+type Slots<T = i32> = Vec<Slot<T>>;
+fn read(value: Slot) -> i32 { value.value }
+fn selected(value: Choice) -> i32 {
+    match value { Choice::Value(value) => value, _ => 0 }
+}
+let value: Slot = Slot { value: 7 };
+let text = Slot { value: "text" };
+let explicit: Slot<bool> = Slot { value: true };
+let choice: Choice = Choice::Value(8);
+let partial = Choice::<i32>::Value(9);
+let empty: Choice<string> = Choice::Empty;
+let mut values = Slots::new();
+values.push(Slot { value: 3 });
+read(value) == 7 && text.value == "text" && explicit.value && selected(choice) == 8
+    && selected(partial) == 9 && values.len() == 1

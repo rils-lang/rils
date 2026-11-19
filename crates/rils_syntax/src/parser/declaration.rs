@@ -174,7 +174,7 @@ impl Parser<'_> {
         allow_receiver: bool,
     ) -> Result<ImplMethod, ParseError> {
         let (name, name_span) = self.expect_identifier("expected function name after `fn`")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after function name")?;
         let mut parameters = Vec::new();
@@ -239,7 +239,7 @@ impl Parser<'_> {
 
     pub(super) fn struct_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let (name, name_span) = self.expect_identifier("expected struct name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(true)?;
         self.generic_scopes.push(generic_parameters.clone());
         let (fields, end) = if let Some(semicolon) = self.take(&TokenKind::Semicolon) {
             (Vec::new(), semicolon.span)
@@ -260,7 +260,7 @@ impl Parser<'_> {
 
     pub(super) fn enum_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let (name, name_span) = self.expect_identifier("expected enum name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(true)?;
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftBrace, "expected `{` after enum name")?;
         let mut variants = Vec::new();
@@ -336,7 +336,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn impl_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         // An impl names a type; it does not allocate an owned value of that type.
         let first_type = self.type_annotation_inner(true)?;
@@ -440,7 +440,7 @@ impl Parser<'_> {
 
     pub(super) fn trait_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let (name, name_span) = self.expect_identifier("expected trait name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(true)?;
         self.generic_scopes.push(generic_parameters.clone());
         let mut bounds = Vec::new();
         if self.take(&TokenKind::Colon).is_some() {
@@ -523,7 +523,7 @@ impl Parser<'_> {
 
     pub(super) fn type_alias_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let (name, name_span) = self.expect_identifier("expected type alias name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(true)?;
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::Equal, "expected `=` in type alias")?;
         let target = self.type_annotation()?;
@@ -545,7 +545,7 @@ impl Parser<'_> {
         require_value: bool,
     ) -> Result<AssociatedType, ParseError> {
         let (name, name_span) = self.expect_identifier("expected associated type name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         let value = if self.take(&TokenKind::Equal).is_some() {
             Some(self.type_annotation()?)
@@ -576,7 +576,7 @@ impl Parser<'_> {
         start: Span,
     ) -> Result<TraitMethod, ParseError> {
         let (name, name_span) = self.expect_identifier("expected trait method name")?;
-        let generic_parameters = self.generic_parameters()?;
+        let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after method name")?;
         let mut parameters = Vec::new();

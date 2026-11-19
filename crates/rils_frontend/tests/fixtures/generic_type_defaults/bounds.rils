@@ -1,0 +1,2 @@
+trait Mark {}
+struct Value<T: Mark = i32> { value: T }

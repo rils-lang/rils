@@ -1,0 +1,3 @@
+trait Mark {}
+struct Slot<T: Mark = i32> { value: T }
+true

@@ -1,0 +1,5 @@
+mod api;
+use api::Alias as Imported;
+struct Item { value: bool }
+let value: Imported = api::make();
+api::read(value) == 12

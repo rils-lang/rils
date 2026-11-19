@@ -6,7 +6,7 @@ impl DeclarationTypeResolver {
         self.copy_types.extend(next.copy_types);
         self.inline_layouts.extend(next.inline_layouts);
         self.types.extend(next.types);
-        self.type_arities.extend(next.type_arities);
+        self.type_parameters.extend(next.type_parameters);
         self.exposed_types.extend(next.exposed_types);
         self.aliases.extend(next.aliases);
         for (module, imports) in next.imports {

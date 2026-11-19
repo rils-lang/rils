@@ -1,0 +1,5 @@
+trait Source { type Item; }
+trait Mark {}
+impl Source for i32 { type Item = bool; }
+struct Projected<T: Source, U: Mark = T::Item> { first: T, second: U }
+fn invalid(value: Projected<i32>) {}

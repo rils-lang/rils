@@ -30,6 +30,7 @@ mod generic_shared_projection;
 mod generic_trait;
 mod generic_trait_method;
 mod generic_trait_projections;
+mod generic_type_defaults;
 mod hash_collection_callbacks;
 mod hash_contracts;
 mod hasher_trait;

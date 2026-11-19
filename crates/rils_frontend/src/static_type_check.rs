@@ -11,6 +11,7 @@ use crate::{
 mod builtin_requirements;
 mod generics;
 mod operators;
+mod type_defaults;
 mod visibility;
 
 pub(crate) fn analyze(
@@ -181,6 +182,7 @@ impl<'a> Checker<'a> {
             }
             _ => {}
         }
+        self.check_parameter_defaults(statement);
         self.statement_inner(statement);
         self.generic_bounds = saved;
     }
@@ -340,6 +342,7 @@ impl<'a> Checker<'a> {
     }
 
     fn expression_with_call_arguments(&mut self, expression: &Expr, arguments: Option<&[Expr]>) {
+        self.check_constructor_application(expression);
         self.check_builtin_requirements(expression, None);
         self.check_conditional_member(expression, arguments);
         if matches!(expression, Expr::GenericPath { .. }) {
