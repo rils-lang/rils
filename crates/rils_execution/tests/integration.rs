@@ -57,6 +57,7 @@ mod native_value_model;
 mod native_vector;
 mod numeric_defaults;
 mod numeric_dispatch;
+mod numeric_intrinsics;
 mod opaque_generic_metadata;
 mod opaque_native_calls;
 mod opaque_native_metadata;

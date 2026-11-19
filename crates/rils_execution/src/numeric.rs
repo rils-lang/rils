@@ -42,17 +42,13 @@ pub fn execute_integer_intrinsic(
     target: Option<IntegerType>,
     values: &[Value],
 ) -> Result<Value, String> {
-    if symbol == "core::integer::try_from" && target.is_none() {
-        return Err("integer try_from is missing its target type".into());
-    }
     if target.is_none()
         && let Some(Value::Native(object)) = values.first()
         && matches!(object.descriptor().rils_type(), Type::Integer(_))
-        && let Some(declaration) = rils_builtins::intrinsic(symbol)
-        && let Some(result) = object.call(
-            &format!("core::integer::{}", declaration.name),
-            &values[1..],
-        )
+        && rils_builtins::INTEGER_INTRINSICS
+            .iter()
+            .any(|declaration| declaration.symbol == symbol)
+        && let Some(result) = object.call(symbol, &values[1..])
     {
         return result;
     }

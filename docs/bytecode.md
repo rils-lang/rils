@@ -339,8 +339,8 @@ section 拒绝加载，未知可选 section 在完成边界验证后跳过。
 格式 v8 为已迁移的标准库原生方法使用独立的 native imports 表，表项保存规范符号路径和签名；
 `CallNative` 按表索引调用生成的 Rust 桥接实现。verifier 检查符号、签名、实参数和索引。
 Option/Result 的回调方法及带原生适配器的标准库自由函数也使用此指令；VM 把 Rils 函数值交给原生桥接时，在同一模块和调用预算内执行回调，并保留回调中的错误位置。回调参数按所有权进入调用帧，不克隆非 Copy 负载。原生导入表保留擦除参数签名与经前端推导的返回类型；verifier 从导出声明校验返回形状及完整类型见证，VM 代入当前泛型绑定后分配输出布局，未调用回调的分支同样保留类型。native import 的 v8 编码不变；旧回调字节码需重新编译。
-标准库 runtime 成员、数值 intrinsic 和 `Clone` 调用会以规范路径写入 native imports，并编码为 `CallNative`；带目标类型的整数关联函数将目标宽度写入符号路径。尚未实现独立原生桥接的成员由符号分发层转接现有运行时实现。旧实验字节码的 `CallRuntime` / `CallIntrinsic` 操作码已移除，包含这两种指令的文件需要重新编译。
-loader 仍拒绝未知或不支持对应调用方式的 ID。`std` 和宿主 Manifest 导入使用独立的 host imports 表。
+标准库原生成员、数值 intrinsic 和 `Clone` 调用会以规范路径写入 native imports，并编码为 `CallNative`；带目标类型的整数关联函数将目标宽度写入符号路径。调用入口由标准库声明生成，执行层提供通用转换与上下文。旧实验字节码的 `CallRuntime` / `CallIntrinsic` 操作码已移除，包含这两种指令的文件需要重新编译。
+loader 仍拒绝未知或不支持对应调用方式的符号。带 capability 的标准库函数和宿主 Manifest 导入使用独立的 host imports 表。
 
 格式 v6 在 v5 的 trait implementation 表之外增加带显式 `IntegerType` 的 `IntegerBinary` 指令。
 静态分析无法证明类型的运算、浮点运算和字符串拼接仍使用通用 `Binary` 指令。旧 loader 不会误读
