@@ -92,23 +92,30 @@ pub(crate) fn resolve_project_calls(
                     callee, arguments, ..
                 } = expression
                 else {
-                    // Native free-function values use the same canonical path
+                    // Imported function values use the same canonical path
                     // resolution as direct calls, including imports and shadowing.
                     if matches!(
                         expression,
                         Expr::Variable { .. } | Expr::Path { .. } | Expr::GenericPath { .. }
-                    ) && let Some(ResolvedCall::Import { name, .. }) =
-                        resolve_callee(expression, &[], &context)
-                        && let Some(symbol) = rils_builtins::builtin_function(&name)
-                            .and_then(|declaration| declaration.native_symbol)
+                    ) && let Some(call) = resolve_callee(expression, &[], &context)
                     {
-                        results.resolve_call(
-                            id,
-                            ResolvedCall::Native {
-                                symbol,
-                                receiver: None,
-                            },
-                        );
+                        let call = match call {
+                            ResolvedCall::Import { ref name, .. } => {
+                                if let Some(symbol) = rils_builtins::builtin_function(name)
+                                    .and_then(|declaration| declaration.native_symbol)
+                                {
+                                    ResolvedCall::Native {
+                                        symbol,
+                                        receiver: None,
+                                    }
+                                } else {
+                                    call
+                                }
+                            }
+                            ResolvedCall::Host { .. } => call,
+                            _ => return,
+                        };
+                        results.resolve_call(id, call);
                     }
                     return;
                 };

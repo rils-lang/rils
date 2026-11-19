@@ -341,6 +341,7 @@ impl ProgramLowerer {
             shared_projections: Rc::new(self.shared_projections.clone()),
             instances: Rc::new(RefCell::new(HashMap::new())),
             native_instances: Rc::new(RefCell::new(HashMap::new())),
+            import_instances: Rc::new(RefCell::new(HashMap::new())),
             instance_depth: Rc::new(Cell::new(0)),
             next_id: Rc::new(Cell::new(
                 self.methods

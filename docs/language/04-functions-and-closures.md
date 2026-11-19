@@ -33,6 +33,38 @@ struct、enum、trait、impl、类型别名、模块和 use 是模块级声明�
 enum 的 tuple 变体可以作为构造函数值使用，例如 `let make = Message::Text; make("hello")`。
 调用会移入负载，unit 变体仍直接表示一个 enum 值。
 
+### 标准库与宿主函数值
+
+标准库和已声明签名的宿主函数可以保存、作为回调传递或从函数返回；`use` 别名、模块内
+导入及跨文件函数返回保留原函数身份。解释器、VM 和加载后的字节码均支持，例如：
+
+```rust
+let read = std::fs::read_to_string;
+let result = read("data.txt");
+```
+
+字节码中的函数值仍保留原来的宿主导入及 capability 要求。宿主必须提供匹配签名的绑定，
+并授权相应能力；把函数存入变量或容器不会绕过链接检查。
+
+可变参数函数需要由类型上下文确定固定签名。同一导入别名可以在不同取值处使用不同签名：
+
+```rust
+use std::io::println as line;
+let plain: fn(string) -> () = line;
+let formatted: fn(string, i32) -> () = line;
+plain("ready");
+formatted("value:{}", 42);
+```
+
+Host Contract 提供重载时，编译器按完整函数签名选择唯一候选，包括参数和返回类型；
+没有匹配项、有歧义或无法确定固定签名时，在函数路径处报告诊断。已取出的函数值具有固定
+签名，后续调用不会按实参重新选择重载。
+
+当前项目编译尚不支持直接用 `pub use` 重导出标准库或宿主函数；可以先在模块内导入，
+再由公开函数返回相应函数值。此限制属于外部声明的模块导出解析，不改变函数值的调用方式。
+
+### 函数体与类型
+
 内建数值方法查找会沿嵌套引用解析目标类型。标准库方法返回的 `Self` 保留 receiver 类型，关联构造函数则从实参推导泛型参数；例如 `let mut next = range.clone()` 和 `let owner = core::rc::Rc::new(value)` 通常无需额外类型标注。
 
 函数体最后一个无分号表达式是隐式返回值，也可以使用 `return`：

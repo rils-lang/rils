@@ -20,7 +20,9 @@ mod defaults;
 mod expression;
 mod function;
 mod function_ids;
+mod function_values;
 mod helpers;
+mod import_values;
 mod instance_obligations;
 mod instance_traits;
 mod instances;
@@ -157,6 +159,7 @@ struct GeneratedFunctions<'a> {
         Rc<HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>>,
     instances: Rc<RefCell<instances::FunctionInstances>>,
     native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
+    import_instances: Rc<RefCell<import_values::ImportFunctionInstances>>,
     instance_depth: Rc<Cell<usize>>,
     next_id: Rc<Cell<FunctionId>>,
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,

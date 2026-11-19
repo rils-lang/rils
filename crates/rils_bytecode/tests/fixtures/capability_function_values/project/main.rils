@@ -1,0 +1,5 @@
+mod api;
+use api::query as select;
+let direct = select();
+let returned = api::query();
+direct("Cargo.toml").unwrap() && returned("Cargo.toml").unwrap()
