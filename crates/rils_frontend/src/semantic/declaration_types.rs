@@ -12,6 +12,7 @@ mod associated_owner;
 mod bound_identity;
 mod bound_projections;
 mod builtin_impls;
+mod defaults;
 mod derived_fields;
 mod functions;
 mod impl_matching;
@@ -65,7 +66,7 @@ pub struct DeclarationTypeResolver {
     copy_types: crate::copy_types::CopyTypes,
     inline_layouts: crate::recursive_types::InlineLayouts,
     types: HashSet<String>,
-    type_arities: HashMap<String, usize>,
+    type_parameters: HashMap<String, defaults::TypeParameters>,
     exposed_types: HashMap<String, String>,
     aliases: HashMap<String, Alias>,
     imports: HashMap<String, Vec<(String, String)>>,
@@ -125,12 +126,15 @@ impl DeclarationTypeResolver {
     /// Generic arity of a source type path before transparent alias expansion.
     pub fn type_parameter_count(&self, name: &str, module: &[String]) -> Option<usize> {
         let path = self.path(name, module, &mut HashSet::new())?;
-        self.type_arities.get(&path).copied().or_else(|| {
-            (!self.is_declared_type(&path))
-                .then(|| crate::standard_library::builtin_named_declaration(&path))
-                .flatten()
-                .map(|declaration| declaration.type_parameters.len())
-        })
+        self.type_parameters
+            .get(&path)
+            .map(|declaration| declaration.parameters.len())
+            .or_else(|| {
+                (!self.is_declared_type(&path))
+                    .then(|| crate::standard_library::builtin_named_declaration(&path))
+                    .flatten()
+                    .map(|declaration| declaration.type_parameters.len())
+            })
     }
 
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
@@ -224,9 +228,12 @@ impl DeclarationTypeResolver {
                 ..
             } = statement
             {
-                self.type_arities.insert(
+                self.type_parameters.insert(
                     crate::exports::join_path(&namespace, name),
-                    generic_parameters.len(),
+                    defaults::TypeParameters {
+                        parameters: generic_parameters.clone(),
+                        module: module.to_vec(),
+                    },
                 );
             }
             if statement
@@ -595,6 +602,13 @@ impl DeclarationTypeResolver {
                 let name = self
                     .path(name, module, &mut HashSet::new())
                     .unwrap_or_else(|| name.clone());
+                let arguments = if self.type_parameters.contains_key(&name)
+                    && !self.traits.contains_key(&name)
+                {
+                    self.complete_type_arguments(&name, arguments, None, visiting)
+                } else {
+                    arguments
+                };
                 if let Some(alias) = self.aliases.get(&name)
                     && alias.parameters.len() == arguments.len()
                     && visiting.insert(name.clone())

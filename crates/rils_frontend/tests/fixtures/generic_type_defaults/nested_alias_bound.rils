@@ -1,0 +1,4 @@
+trait Mark {}
+type Bound<T: Mark> = T;
+type Nested<T = bool> = Vec<Bound<T>>;
+fn invalid(value: Nested) {}

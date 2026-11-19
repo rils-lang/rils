@@ -130,6 +130,31 @@ let holder: Holder<i32> = Holder {
 };
 ```
 
+### 默认类型参数
+
+struct、enum、trait 和类型别名可以声明尾部默认类型参数：
+
+```rils
+struct Slot<T = i32> { value: T }
+enum Choice<T = i32, E = bool> { Value(T), Error(E) }
+type Slots<T = i32> = Vec<Slot<T>>;
+
+let number: Slot = Slot { value: 7 }; // Slot<i32>
+let text = Slot { value: "text" };   // 从字段推断 Slot<string>
+let selected = Choice::<i32>::Value(8); // Choice<i32, bool>
+```
+
+类型标注和显式类型实参可以省略有默认值的尾部参数。默认值可以引用前面的参数，
+例如 `struct Pair<T, U = Vec<T>>`；其中的类型名在声明所在模块解析，导入别名和调用处同名类型
+不会改变含义。缺少必填参数、过多实参、循环默认展开和不满足 trait 约束都会报错。
+
+未写类型实参的普通构造表达式继续由字段和上下文推断，默认值不覆盖推断结果。
+无法推断时需要补充类型标注或显式实参。类型别名路径保留别名中固定的类型与默认值。
+函数、impl、方法和关联类型的泛型列表暂不支持默认参数，const 参数也不支持默认值，
+这些写法会在解析时明确报错。trait 的默认值还可以引用 `Self`。
+
+### 泛型函数实例化
+
 泛型自由函数和模块函数支持从实参、预期返回类型推断类型参数，也支持 `make::<bool>()` 显式指定参数。显式参数按声明顺序对应，冲突和 trait 约束不满足会报错。具体类型绑定在执行函数体之前建立，因此泛型体内可以调用 `T::default()` 或 `<T as Default>::default()`：
 
 局部函数可以遮蔽模块或导入的同名函数。类型参数数量、声明顺序、参数类型和 trait 约束按实际解析到的函数检查；显式实例化的函数值也遵循相同规则。限定模块路径仍访问该模块的函数，别名和跨文件调用保留原始声明身份。

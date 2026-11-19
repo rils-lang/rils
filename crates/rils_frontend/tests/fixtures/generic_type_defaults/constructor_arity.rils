@@ -1,0 +1,2 @@
+enum Choice<T = i32> { Value(T) }
+let invalid = Choice::<i32, bool>::Value(1);

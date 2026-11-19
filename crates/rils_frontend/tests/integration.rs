@@ -22,6 +22,7 @@ mod generic_projections;
 mod generic_shared_projection;
 mod generic_supertraits;
 mod generic_trait_projections;
+mod generic_type_defaults;
 mod hash_contracts;
 mod inherited_members;
 mod layout_contracts;

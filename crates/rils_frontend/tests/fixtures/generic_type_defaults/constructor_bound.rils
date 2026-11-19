@@ -1,0 +1,5 @@
+trait Mark {}
+struct Item {}
+impl Mark for Item {}
+struct Slot<T: Mark = Item> { value: T }
+let invalid = Slot { value: true };

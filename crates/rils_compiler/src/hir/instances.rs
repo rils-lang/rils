@@ -420,10 +420,15 @@ impl<'a> FunctionLowerer<'a> {
                     Expr::GenericPath { arguments, .. } => arguments.clone(),
                     _ => Vec::new(),
                 };
-                let ty = self.signature_type(&Type::Named {
+                let raw = Type::Named {
                     name: owner.join("::"),
                     arguments,
-                });
+                };
+                let ty = if owner == ["Self"] {
+                    self.signature_type(&raw)
+                } else {
+                    self.associated_owner_type(&raw)
+                };
                 // An unparameterized owner is an inference request, not a zero-arity instance.
                 match &ty {
                     Type::Named { arguments, .. }

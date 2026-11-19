@@ -7,7 +7,7 @@ pub(super) fn generic_parameters_detail(parameters: &[GenericParameter]) -> Stri
     let parameters = parameters
         .iter()
         .map(|parameter| {
-            if parameter.bounds.is_empty() {
+            let mut detail = if parameter.bounds.is_empty() {
                 parameter.name.clone()
             } else {
                 format!(
@@ -20,7 +20,11 @@ pub(super) fn generic_parameters_detail(parameters: &[GenericParameter]) -> Stri
                         .collect::<Vec<_>>()
                         .join(" + ")
                 )
+            };
+            if let Some(default) = &parameter.default {
+                detail.push_str(&format!(" = {default}"));
             }
+            detail
         })
         .collect::<Vec<_>>()
         .join(", ");

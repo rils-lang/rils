@@ -169,7 +169,10 @@ impl Parser<'_> {
         )
     }
 
-    pub(super) fn generic_parameters(&mut self) -> Result<Vec<GenericParameter>, ParseError> {
+    pub(super) fn generic_parameters(
+        &mut self,
+        allow_defaults: bool,
+    ) -> Result<Vec<GenericParameter>, ParseError> {
         if self.take(&TokenKind::Less).is_none() {
             return Ok(Vec::new());
         }
@@ -251,7 +254,8 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::Greater, "expected `>` after generic parameters")?;
         self.generic_scopes.pop();
-        // Bounds and defaults may mention a parameter declared later in the same list.
+        // Bounds may mention later parameters. Normalize defaults as well so
+        // their forward dependencies can be diagnosed below.
         let bindings = parameters
             .iter()
             .filter(|parameter| !parameter.is_const)
@@ -281,6 +285,26 @@ impl Parser<'_> {
                     .find(|parameter| parameter.name == reference.name)
             {
                 reference.definition_span = Some(parameter.span);
+            }
+        }
+        for (index, parameter) in parameters.iter().enumerate() {
+            if let Some(default) = &parameter.default {
+                if !allow_defaults {
+                    return Err(ParseError {
+                        message: "generic defaults are only supported on structs, enums, traits and type aliases".into(),
+                        span: parameter.span,
+                    });
+                }
+                let forbidden = parameters[index..]
+                    .iter()
+                    .map(|parameter| (parameter.name.clone(), Type::Unit))
+                    .collect();
+                if default.substitute(&forbidden) != *default {
+                    return Err(ParseError {
+                        message: "generic defaults may only refer to earlier parameters".into(),
+                        span: parameter.span,
+                    });
+                }
             }
         }
         Ok(parameters)

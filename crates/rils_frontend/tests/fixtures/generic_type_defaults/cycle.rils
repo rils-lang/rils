@@ -1,0 +1,2 @@
+struct First<T = Second> { value: T }
+struct Second<T = First> { value: T }

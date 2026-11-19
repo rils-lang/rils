@@ -17,11 +17,9 @@ impl Inferencer<'_> {
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
         } else {
-            self.declaration_types.resolve(
-                &Type::Named {
-                    name: owner_path.join("::"),
-                    arguments: arguments.to_vec(),
-                },
+            self.declaration_types.constructor_type(
+                &owner_path.join("::"),
+                arguments,
                 &self.module_path,
             )
         };
@@ -59,11 +57,9 @@ impl Inferencer<'_> {
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
         } else {
-            self.declaration_types.resolve(
-                &Type::Named {
-                    name: owner_path.join("::"),
-                    arguments: explicit.to_vec(),
-                },
+            self.declaration_types.constructor_type(
+                &owner_path.join("::"),
+                explicit,
                 &self.module_path,
             )
         };
@@ -120,7 +116,7 @@ impl Inferencer<'_> {
         };
         let resolve = |segments: &[String]| {
             self.declaration_types
-                .resolve(&Type::named(segments.join("::")), &self.module_path)
+                .constructor_type(&segments.join("::"), &[], &self.module_path)
         };
         let (owner, variant) = if first == "Self" {
             let Some(owner) = self.lookup("Self").map(|binding| binding.ty.clone()) else {

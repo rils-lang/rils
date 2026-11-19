@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- struct、enum 和类型别名支持省略有默认值的尾部类型实参，与 trait 共用声明处解析及前序参数替换；未写类型实参的普通构造表达式仍由字段和上下文推断。共享前端检查参数数量、循环默认展开和具体 trait 约束，解释器、VM 与 Analyzer 使用相同结果；声明 hover 展示默认值，字段补全展示实例化后的类型。**迁移：** 函数、impl、方法与关联类型泛型列表中的默认值不再被忽略，须删除默认值并由调用处推断或显式传入；默认值只能引用之前声明的类型参数。
+
 - 标准库与宿主函数支持 `pub use` 重导出，包括跨文件别名链、模块别名和通配导出。编译器与 Analyzer 共用外部声明身份，保留原始签名、宿主重载集合及 capability；无源码的外部函数不再需要虚构源码位置。私有、循环和歧义导出继续报错，同一函数通过多条通配路径导入时不会误报重复声明。字节码 v8 与包版本不变。
   **Rust 前端集成迁移：** `ExternalModuleExport.span` 改为 `Option<Span>`，有源码时使用 `Some(span)`，无源码时使用 `None`；`ExternalModuleExport` 与 `SymbolOccurrence` 新增 `external_function` 字段，普通源码声明填 `None`，外部函数填对应的 `ExternalFunction` 身份。
 

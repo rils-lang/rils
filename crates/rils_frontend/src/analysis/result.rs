@@ -94,6 +94,7 @@ pub struct DocumentAnalysis {
     pub(super) associated_owners: HashMap<Span, Type>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_trait_members: HashMap<Type, Vec<(Type, String, Type)>>,
+    pub(super) declared_fields: HashMap<Type, Vec<(String, Type)>>,
     pub(super) bound_trait_members: HashMap<crate::ExprId, Vec<(Type, String, Type)>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
     /// All ownership errors, including non-generic bodies, for execution prechecks.
@@ -160,6 +161,7 @@ impl DocumentAnalysis {
         self.declared_trait_members
             .extend(other.declared_trait_members);
         self.bound_trait_members.extend(other.bound_trait_members);
+        self.declared_fields.extend(other.declared_fields);
         self.lexical_scopes.extend(other.lexical_scopes);
         self.diagnostics.extend(other.diagnostics);
         self.ownership_diagnostics

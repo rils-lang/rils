@@ -3,5 +3,6 @@
 mod builtin_impls;
 mod empty_record;
 mod function_type_arguments;
+mod generic_type_defaults;
 mod quote;
 mod structural_sequences;

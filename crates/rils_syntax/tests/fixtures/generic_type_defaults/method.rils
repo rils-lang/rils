@@ -1,0 +1,2 @@
+struct Slot {}
+impl Slot { fn invalid<T = i32>(value: T) -> T { value } }

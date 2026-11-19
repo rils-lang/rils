@@ -1,0 +1,15 @@
+struct Slot<T = i32> { value: T }
+impl<T> Slot<T> {
+    fn new(value: T) -> Self { Self { value: value } }
+    fn relay(value: T) -> Self { Self::new(value) }
+}
+fn nested<T>(value: T) -> bool {
+    let slot = Slot::new("nested");
+    slot.value == "nested"
+}
+type Fixed<T = i32> = Slot<T>;
+let text = Slot::new("text");
+let flag = Slot::<bool>::new(true);
+let fixed = Fixed::new(7);
+let forwarded = Slot::relay(4);
+text.value == "text" && flag.value && fixed.value == 7 && forwarded.value == 4 && nested(1)

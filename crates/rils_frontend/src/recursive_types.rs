@@ -25,6 +25,26 @@ pub(crate) struct InlineLayouts {
 }
 
 impl InlineLayouts {
+    pub(crate) fn instantiated_fields(&self, ty: &Type) -> Vec<(String, Type)> {
+        let Type::Named { name, arguments } = ty else {
+            return Vec::new();
+        };
+        let Some(declaration) = self.definitions.get(name) else {
+            return Vec::new();
+        };
+        let bindings = declaration
+            .parameters
+            .iter()
+            .cloned()
+            .zip(arguments.iter().cloned())
+            .collect();
+        declaration
+            .fields
+            .iter()
+            .map(|field| (field.label.clone(), field.ty.substitute(&bindings)))
+            .collect()
+    }
+
     pub(crate) fn extend(&mut self, next: Self) {
         self.definitions.extend(next.definitions);
     }

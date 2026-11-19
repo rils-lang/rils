@@ -93,9 +93,9 @@ impl DeclarationTypeResolver {
     pub fn type_parameter_range(&self, name: &str, module: &[String]) -> Option<(usize, usize)> {
         let path = self.path(name, module, &mut HashSet::new())?;
         let parameters = self
-            .traits
+            .type_parameters
             .get(&path)
-            .map(|trait_| trait_.parameters.as_slice())
+            .map(|declaration| declaration.parameters.as_slice())
             .or_else(|| builtin_trait_parameters(&path));
         if let Some(parameters) = parameters {
             return Some((
@@ -124,15 +124,10 @@ impl DeclarationTypeResolver {
         if arguments.len() > parameters.len() {
             return None;
         }
-        let mut result = arguments;
-        let mut bindings = HashMap::from([("Self".to_owned(), target.clone())]);
-        for (parameter, argument) in parameters.iter().zip(&result) {
-            bindings.insert(parameter.name.clone(), argument.clone());
-        }
-        for parameter in parameters.iter().skip(result.len()) {
-            let default = parameter.default.as_ref()?.substitute(&bindings);
-            bindings.insert(parameter.name.clone(), default.clone());
-            result.push(default);
+        let result =
+            self.complete_type_arguments(&name, arguments, Some(target), &mut HashSet::new());
+        if result.len() != parameters.len() {
+            return None;
         }
         Some(Type::Named {
             name,
@@ -245,7 +240,9 @@ impl DeclarationTypeResolver {
     }
 }
 
-fn builtin_trait_parameters(name: &str) -> Option<&'static [crate::ast::GenericParameter]> {
+pub(super) fn builtin_trait_parameters(
+    name: &str,
+) -> Option<&'static [crate::ast::GenericParameter]> {
     builtin_trait_contract(name).map(|contract| contract.0.as_slice())
 }
 

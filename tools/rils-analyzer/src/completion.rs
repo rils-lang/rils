@@ -58,6 +58,16 @@ impl Server {
                     })
                     .unwrap_or_default();
                 if let Some(analysis) = current_analysis {
+                    let fields = analysis.declared_fields(receiver_type);
+                    inherent_items.retain(|item| {
+                        !fields
+                            .iter()
+                            .any(|(name, _)| item["filterText"].as_str() == Some(name.as_str()))
+                    });
+                    inherent_items.extend(fields.iter().filter(|(name, _)| name.starts_with(&member_prefix)).map(|(name, ty)| {
+                        let detail = format!("field {name}: {ty}");
+                        json!({"label": detail, "filterText": name, "insertText": name, "kind": 5, "detail": detail})
+                    }));
                     // The shared signature has already substituted Self and
                     // associated types; prefer it to generated source symbols.
                     inherent_items.retain(|item| {
