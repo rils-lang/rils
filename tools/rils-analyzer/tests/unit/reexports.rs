@@ -8,9 +8,7 @@ fn workspace() -> (Server, Connection, PathBuf) {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: ["one", "two"]
             .into_iter()
             .map(|name| Project::from_file(root.join(name).join("rils.toml")).unwrap())

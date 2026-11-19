@@ -30,11 +30,13 @@ Definite semantic failures are errors; unreachable statements and match arms are
 
 Set `rils.hostManifest.path` to a verified binary `.rilhm` file, using either an absolute path or a path relative
 to the workspace folder. When the setting is empty, the Analyzer reads `[host].manifest` from `rils.toml`, then
-checks conventional names at the project and configured script roots. Reload the VS Code window after changing
-the path or replacing the manifest.
+checks conventional names at the project and configured script roots. Settings and manifest changes reload
+the affected host environments without requiring a window reload.
 
 The project convention is `.rils/manifest/**/*.rilhm`. Every fragment is verified and merged into one logical
-contract; an explicitly configured `rils.hostManifest.path` remains a single-file override.
+contract per project; an explicitly configured `rils.hostManifest.path` overrides only the project at that
+workspace folder, not nested or unrelated projects. Nested projects use their own `rils.toml`. Host names and
+signatures can differ between projects. Loose files and the shared standard library do not inherit these contracts.
 
 The Analyzer uses the contract for diagnostics and type checking. Typing a qualified module path followed by
 `::`, for example `unity_engine::math::`, lists its accessible host functions and child modules. Pressing
@@ -52,9 +54,12 @@ Unqualified completion also offers visible local variables and parameters, funct
 enum variants, macros, and language keywords. Receiver completion includes struct and enum fields alongside
 methods, with `:`, `.`, `::`, `#`, `!`, and whitespace trigger characters enabled for the Rils language.
 
-Changes to `.rils/manifest/**/*.rilhm` and `rils.toml` are watched by the extension. The Analyzer reloads the
-contract and republishes diagnostics without requiring a window reload; malformed replacements keep the previous
-valid contract and show an error notification.
+Changes to `.rilhm` and `rils.toml` inside workspace folders, plus explicitly configured external Manifest files,
+are watched by the extension. The Analyzer rediscovers manifests and republishes diagnostics. Malformed replacements
+keep that project's previous valid contract and show an error; other projects still update. Files outside the
+workspace referenced only by `rils.toml` require an explicit refresh notification or an Analyzer restart. Restart
+after adding projects or changing workspace folders/source roots. See [Analyzer host contexts](../../docs/analyzer.md#项目宿主契约)
+for the scoped LSP configuration and migration from the old global `hostManifestPaths` option.
 
 Generate the runtime manifest explicitly from a JSON tool input when needed:
 

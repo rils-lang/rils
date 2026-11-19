@@ -1,4 +1,4 @@
-use super::{HashMap, HostContract, completion_named, json, test_server};
+use super::{HostContract, completion_named, json, test_server};
 
 #[test]
 fn numeric_arithmetic_methods_are_visible_with_concrete_signatures() {
@@ -10,7 +10,7 @@ fn numeric_arithmetic_methods_are_visible_with_concrete_signatures() {
         analyzed.diagnostics
     );
     let uri = "file:///arithmetic-traits.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (line, name) in [(1, "add"), (2, "sub"), (3, "mul"), (4, "div"), (5, "rem")] {
         let items = server
             .completion(&json!({

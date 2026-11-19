@@ -26,7 +26,9 @@ type AnyError = Box<dyn Error + Send + Sync>;
 
 mod document_analysis;
 mod document_state;
+mod host_contexts;
 mod host_manifests;
+use host_contexts::HostContexts;
 mod lifecycle;
 mod server_state;
 use server_state::{Document, Server};

@@ -3,6 +3,7 @@ use super::*;
 impl Server {
     pub(super) fn completion(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        let host = self.host_for_source(document.source_id);
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
@@ -14,7 +15,7 @@ impl Server {
                 recovered = analyze_with_host_and_source_id_and_external_exports(
                     &source,
                     document.source_id,
-                    &self.host_contract,
+                    host,
                     &HashMap::new(),
                 )
                 .ok()
@@ -23,7 +24,7 @@ impl Server {
                         &document.text,
                         dot_offset,
                         document.source_id,
-                        &self.host_contract,
+                        host,
                     )
                 });
                 recovered.as_ref()
@@ -112,11 +113,10 @@ impl Server {
                 }
                 if let Type::Named { name, arguments } = receiver_type
                     && arguments.is_empty()
-                    && (name == "HostHandle" || self.host_contract.host_type(name).is_some())
+                    && (name == "HostHandle" || host.host_type(name).is_some())
                 {
                     inherent_items.extend(
-                        self
-                        .host_contract
+                        host
                         .receiver_methods(name)
                         .into_iter()
                         .filter_map(|function| {
@@ -200,12 +200,7 @@ impl Server {
             .or_else(|| completion_target(&document.text, offset))
         else {
             let recovered = analysis(document).is_none().then(|| {
-                recover_member_completion_analysis(
-                    &document.text,
-                    offset,
-                    document.source_id,
-                    &self.host_contract,
-                )
+                recover_member_completion_analysis(&document.text, offset, document.source_id, host)
             });
             return Ok(json!(unqualified_completions(
                 analysis(document).or_else(|| recovered.as_ref().and_then(Option::as_ref)),
@@ -227,7 +222,7 @@ impl Server {
             analyze_with_host_and_source_id_and_external_exports(
                 &source,
                 document.source_id,
-                &self.host_contract,
+                host,
                 &HashMap::new(),
             )
             .ok()
@@ -259,7 +254,7 @@ impl Server {
             return Ok(json!(items));
         }
         let qualifier = resolve_path_alias(&document.text, &qualifier);
-        if let Some(declaration) = self.host_contract.host_type(&qualifier)
+        if let Some(declaration) = host.host_type(&qualifier)
             && let Some(enum_definition) = &declaration.enum_definition
         {
             let items = enum_definition
@@ -331,7 +326,7 @@ impl Server {
             }
         }
 
-        for module in self.host_contract.modules() {
+        for module in host.modules() {
             let Some(remainder) = module.name.strip_prefix(&nested_prefix) else {
                 continue;
             };
@@ -346,7 +341,7 @@ impl Server {
                 }));
             }
         }
-        for declaration in self.host_contract.types() {
+        for declaration in host.types() {
             let Some(remainder) = declaration.name.strip_prefix(&nested_prefix) else {
                 continue;
             };
@@ -367,7 +362,7 @@ impl Server {
                 "sortText": format!("0_{child}")
             }));
         }
-        for function in self.host_contract.functions() {
+        for function in host.functions() {
             let Ok((module, name)) = split_qualified_name(&function.name) else {
                 continue;
             };

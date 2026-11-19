@@ -1,5 +1,4 @@
 use super::{HostContract, completion_named, json, position, test_server};
-use std::collections::HashMap;
 
 #[test]
 fn structural_sequence_completion_uses_declared_receivers() {
@@ -11,7 +10,7 @@ fn structural_sequence_completion_uses_declared_receivers() {
         analysis.diagnostics
     );
     let uri = "file:///structural-sequences.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (receiver, owned) in [("values", false), ("array", true), ("borrowed", false)] {
         let offset = text.find(&format!("{receiver}.len(")).unwrap() + receiver.len() + 1;
         let pos = position(text, offset);

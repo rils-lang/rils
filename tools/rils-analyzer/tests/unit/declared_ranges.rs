@@ -1,5 +1,4 @@
 use super::{HostContract, completion_named, json, position, test_server};
-use std::collections::HashMap;
 
 #[test]
 fn finite_native_instances_expose_inferred_members_and_signatures() {
@@ -11,7 +10,7 @@ fn finite_native_instances_expose_inferred_members_and_signatures() {
         analysis.diagnostics
     );
     let uri = "file:///declared-ranges.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let start = text.find("range.current(").unwrap();
     let pos = position(text, start + "range.".len());
     let items = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
@@ -39,7 +38,7 @@ fn finite_native_instances_expose_inferred_members_and_signatures() {
 fn source_defaults_share_trait_identity_and_associated_signatures() {
     let text = include_str!("../fixtures/declared_default_members.rils");
     let uri = "file:///declared-default-members.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (receiver, expected_default) in [("native", true), ("declared", true), ("impostor", false)]
     {
         let offset = text.find(&format!("{receiver}.next(")).unwrap() + receiver.len() + 1;

@@ -276,9 +276,11 @@ impl Server {
         };
         let manifest_path = host_path_at(self, document, offset);
         let is_explicit_manifest_symbol = manifest_path.as_deref().is_some_and(|path| {
-            self.host_contract.host_type(path).is_some()
+            self.host_for_source(document.source_id)
+                .host_type(path)
+                .is_some()
                 || path.rsplit_once("::").is_some_and(|(owner, variant)| {
-                    self.host_contract
+                    self.host_for_source(document.source_id)
                         .host_type(owner)
                         .and_then(|declaration| declaration.enum_definition.as_ref())
                         .is_some_and(|definition| definition.variants.contains_key(variant))
@@ -347,7 +349,7 @@ impl Server {
         let resolved = host_path_at(self, document, offset);
         if let Some(resolved) = resolved.as_deref()
             && let Some((owner, variant)) = resolved.rsplit_once("::")
-            && let Some(declaration) = self.host_contract.host_type(owner)
+            && let Some(declaration) = self.host_for_source(document.source_id).host_type(owner)
             && let Some(enum_definition) = &declaration.enum_definition
             && let Some(raw) = enum_definition.variants.get(variant)
         {
@@ -355,7 +357,7 @@ impl Server {
             return Some(format!("variant {owner}::{variant} = 0x{raw:x}"));
         }
         let mut types = self
-            .host_contract
+            .host_for_source(document.source_id)
             .types()
             .filter(|declaration| {
                 resolved.as_ref().map_or_else(
@@ -399,7 +401,7 @@ impl Server {
             return Some(format!("struct {type_name}"));
         }
         let functions = self
-            .host_contract
+            .host_for_source(document.source_id)
             .functions()
             .filter(|function| {
                 resolved.as_ref().map_or_else(
@@ -449,13 +451,17 @@ impl Server {
 
     fn host_type_hover_path(&self, document: &Document, offset: usize) -> Option<String> {
         let resolved = host_path_at(self, document, offset)?;
-        if self.host_contract.host_type(&resolved).is_some() {
+        if self
+            .host_for_source(document.source_id)
+            .host_type(&resolved)
+            .is_some()
+        {
             return resolved
                 .rsplit_once("::")
                 .map(|(module, _)| module.to_owned());
         }
         let (owner, variant) = resolved.rsplit_once("::")?;
-        self.host_contract
+        self.host_for_source(document.source_id)
             .host_type(owner)
             .and_then(|declaration| declaration.enum_definition.as_ref())
             .filter(|definition| definition.variants.contains_key(variant))

@@ -18,13 +18,15 @@ fn external_function_exports_share_editor_signatures_and_reference_identity() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_functions: contract.signatures(),
-        host_types: HashSet::new(),
-        host_contract: contract,
+        hosts: HostContexts::with_loose(contract.clone()),
         projects: vec![Project::from_file(root.join("rils.toml")).unwrap()],
         compilation: CompilationSession::default(),
         next_source_id: 1,
     };
+    let id = server
+        .compilation
+        .register_project(project_session_name(&server.projects[0]));
+    server.hosts.projects.insert(id, contract);
     server.load_workspace().unwrap();
     let unrelated = "file:///unrelated-external-exports.rils";
     server

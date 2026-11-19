@@ -79,9 +79,7 @@ fn standard_library_signature_bodies_do_not_publish_user_diagnostics() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: vec![
             Project::from_language_package(
                 root.join("rils.toml"),
@@ -182,9 +180,7 @@ fn workspace_projects_receive_the_standard_library_prelude_dependency() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,

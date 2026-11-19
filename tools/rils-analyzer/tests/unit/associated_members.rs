@@ -1,10 +1,10 @@
-use super::{HashMap, HostContract, completion_named, json, position, test_server};
+use super::{HostContract, completion_named, json, position, test_server};
 
 #[test]
 fn standard_entries_complete_as_variants_macros_and_module_functions() {
     let text = include_str!("../fixtures/builtin_entries.rils");
     let uri = "file:///builtin-entries.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (path, name, kind) in [
         ("core::option::Some", "Some", 20),
         ("core::option::None", "None", 20),
@@ -59,7 +59,7 @@ fn aliases_share_constant_completion_hover_and_function_signatures() {
         "{:?}",
         analyzed.diagnostics
     );
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for (path, name, expected) in [
         ("Number::MAX", "MAX", "i16"),
         ("facade::Count::BITS", "BITS", "u32"),
@@ -96,7 +96,7 @@ fn incomplete_alias_paths_recover_completion() {
     let end = text.find("Number::MAX").unwrap() + "Number::".len();
     let text = &text[..end];
     let uri = "file:///incomplete-associated-members.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let pos = position(text, end);
     let items = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
     assert!(
@@ -113,7 +113,7 @@ fn incomplete_alias_paths_recover_completion() {
 fn source_types_do_not_receive_same_named_builtin_members() {
     let text = include_str!("../fixtures/associated_members.rils");
     let uri = "file:///shadow-associated-members.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let cursor = text.find("Vec::marker").unwrap() + "Vec::".len();
     let pos = position(text, cursor);
     let items = server.completion(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();

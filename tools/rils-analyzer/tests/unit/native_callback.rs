@@ -1,10 +1,10 @@
-use super::{HashMap, HostContract, diagnostics, json, position, test_server};
+use super::{HostContract, diagnostics, json, position, test_server};
 
 #[test]
 fn native_callback_contracts_are_visible_in_diagnostics_and_completion() {
     let text = include_str!("../fixtures/native_callback.rils");
     let uri = "file:///native-callback.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let document = &server.documents[&uri];
     let errors = diagnostics(text, &document.analysis);
     assert!(

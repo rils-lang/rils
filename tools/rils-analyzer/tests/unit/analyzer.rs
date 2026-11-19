@@ -1,6 +1,6 @@
 use super::{
-    CompilationSession, Document, Project, Server, SourceId, Type, analysis, diagnostics,
-    file_uri_to_path, function_declaration, offset, path_to_file_uri, position,
+    CompilationSession, Document, HostContexts, Project, Server, SourceId, Type, analysis,
+    diagnostics, file_uri_to_path, function_declaration, offset, path_to_file_uri, position,
     project_session_name, workspace_projects,
 };
 #[path = "builtin_impls.rs"]
@@ -60,7 +60,7 @@ fn completes_and_describes_structural_native_trait_methods() {
         analyzed.diagnostics
     );
     let uri = "file:///native-trait-methods.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     for line in [4, 5] {
         let items = server
             .completion(&json!({
@@ -97,7 +97,7 @@ fn completes_and_describes_structural_native_trait_methods() {
 fn provides_signature_help_for_incomplete_user_calls() {
     let text = "fn add(left: i32, right: i32) -> i32 { left + right }\nadd(1, ";
     let uri = "file:///signature.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let help = server
         .signature_help(&json!({
@@ -126,13 +126,9 @@ fn provides_signature_help_for_host_functions() {
             "unity.math",
         )
         .unwrap();
-    let host_functions = contract
-        .functions()
-        .map(|function| (function.name.clone(), function.signature.clone()))
-        .collect::<HashMap<_, _>>();
     let text = "use unity_engine::math as math;\nmath::add(1f32, ";
     let uri = "file:///host-signature.rils".to_owned();
-    let server = test_server(&uri, text, host_functions, contract);
+    let server = test_server(&uri, text, contract);
 
     let help = server
         .signature_help(&json!({
@@ -172,10 +168,9 @@ fn provides_all_host_overloads_in_signature_help() {
             "unity.math",
         )
         .unwrap();
-    let host_functions = contract.signatures();
     let text = "unity_engine::Vector3::new(1f32, ";
     let uri = "file:///host-overloads.rils".to_owned();
-    let server = test_server(&uri, text, host_functions, contract);
+    let server = test_server(&uri, text, contract);
 
     let help = server
         .signature_help(&json!({
@@ -223,11 +218,10 @@ fn provides_overloaded_host_receiver_signatures_without_the_receiver_parameter()
             )
             .unwrap();
     }
-    let host_functions = contract.signatures();
     let text = "fn set(mut object: unity_engine::Object) { object.set_value(1i32); }";
     let cursor = text.find("set_value(").unwrap() + "set_value(".len();
     let uri = "file:///host-method-overloads.rils".to_owned();
-    let server = test_server(&uri, text, host_functions, contract);
+    let server = test_server(&uri, text, contract);
 
     let help = server
         .signature_help(&json!({
@@ -244,7 +238,7 @@ fn provides_overloaded_host_receiver_signatures_without_the_receiver_parameter()
 fn provides_signature_help_for_builtin_methods() {
     let text = "let text = \"alpha\";\ntext.replace(\"a\", ";
     let uri = "file:///builtin-signature.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let help = server
         .signature_help(&json!({
@@ -263,7 +257,7 @@ fn provides_signature_help_for_builtin_methods() {
 fn provides_generic_signature_help_for_option_map() {
     let text = "fn double(value: i32) -> usize { 2usize }\nlet value = Some(1);\nvalue.map(";
     let uri = "file:///builtin-generic-signature.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let help = server
         .signature_help(&json!({
@@ -281,7 +275,7 @@ fn provides_generic_signature_help_for_option_map() {
 fn provides_signature_help_for_integer_intrinsics() {
     let text = "let value: i32 = 1;\nvalue.checked_add(";
     let uri = "file:///integer-signature.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let help = server
         .signature_help(&json!({
@@ -296,12 +290,7 @@ fn provides_signature_help_for_integer_intrinsics() {
     assert_eq!(help["activeParameter"], 0);
 }
 
-fn test_server(
-    uri: &str,
-    text: &str,
-    host_functions: HashMap<String, FunctionSignature>,
-    host_contract: HostContract,
-) -> Server {
+fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
     let (connection, _client) = Connection::memory();
     let mut documents = HashMap::new();
     documents.insert(
@@ -317,17 +306,11 @@ fn test_server(
             ),
         },
     );
-    let host_types = host_contract
-        .types()
-        .map(|declaration| declaration.name.clone())
-        .collect();
     Server {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract,
-        host_functions,
-        host_types,
+        hosts: HostContexts::with_loose(host_contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -347,7 +330,7 @@ fn completes_manifest_enum_variants() {
         .unwrap();
     let text = "unity_engine::CameraType::";
     let uri = "file:///host-enum-completion.rils".to_owned();
-    let server = test_server(&uri, text, contract.signatures(), contract);
+    let server = test_server(&uri, text, contract);
 
     let items = server
         .completion(&json!({
@@ -369,7 +352,7 @@ fn completes_unqualified_bindings_keywords_traits_and_macros() {
     let text =
         "trait Printable {}\nfn compute(value: i32) -> i32 { let result = value; result }\npri\npu";
     let uri = "file:///unqualified-completion.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let items = server
         .completion(&json!({
             "textDocument": { "uri": uri },
@@ -400,7 +383,7 @@ fn completes_unqualified_bindings_keywords_traits_and_macros() {
     let valid_text =
         "trait Printable {}\nfn compute(value: i32) -> i32 { let result = value; result }";
     let valid_uri = "file:///valid-completion.rils".to_owned();
-    let valid_server = test_server(&valid_uri, valid_text, HashMap::new(), HostContract::new());
+    let valid_server = test_server(&valid_uri, valid_text, HostContract::new());
     let items = valid_server
         .completion(&json!({
             "textDocument": { "uri": valid_uri },
@@ -419,7 +402,7 @@ fn completes_unqualified_bindings_keywords_traits_and_macros() {
 fn completes_struct_fields_after_member_access() {
     let text = "struct Point { x: i32, y: i32 }\nfn read(point: Point) { point. }";
     let uri = "file:///field-completion.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let items = server
         .completion(&json!({
             "textDocument": { "uri": uri },
@@ -460,7 +443,7 @@ impl HideFlags {
 let flags = HideFlags::None;
 flags.is"#;
     let uri = "file:///host-flags-completion.rils".to_owned();
-    let server = test_server(&uri, text, contract.signatures(), contract);
+    let server = test_server(&uri, text, contract);
 
     let methods = server
         .completion(&json!({
@@ -510,7 +493,7 @@ fn hover_describes_host_enums_and_variants() {
         .unwrap();
     let text = "use unity_engine::HideFlags;\nlet flags = HideFlags::HideInHierarchy;";
     let uri = "file:///host-flags-hover.rils".to_owned();
-    let server = test_server(&uri, text, contract.signatures(), contract);
+    let server = test_server(&uri, text, contract);
 
     let type_offset = text.find("HideFlags").unwrap();
     let [line, character] = position(text, type_offset);
@@ -563,9 +546,7 @@ fn hover_shows_expanded_type_aliases() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -588,12 +569,7 @@ fn hover_shows_expanded_type_aliases() {
 #[test]
 fn hover_keeps_builtin_types_compact() {
     let uri = "file:///builtin-hover.rils".to_owned();
-    let server = test_server(
-        &uri,
-        "let value: u32 = 1;",
-        HashMap::new(),
-        HostContract::new(),
-    );
+    let server = test_server(&uri, "let value: u32 = 1;", HostContract::new());
 
     let hover = server
         .hover(&json!({
@@ -650,9 +626,7 @@ fn hover_describes_manifest_host_types() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: contract,
-        host_functions: HashMap::new(),
-        host_types,
+        hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -694,7 +668,7 @@ fn host_function_hover_groups_overloads_by_qualified_path() {
     }
     let text = "alpha::load(1i32);";
     let uri = "file:///qualified-host-overload-hover.rils".to_owned();
-    let server = test_server(&uri, text, contract.signatures(), contract);
+    let server = test_server(&uri, text, contract);
     let [line, character] = position(text, text.find("load").unwrap());
 
     let hover = server
@@ -943,7 +917,7 @@ fn generated_host_fixture_contract() -> HostContract {
 fn hover_shows_enum_record_field_variant_context() {
     let text = "enum Test {\n    Foo { x: i32, y: i32 },\n}";
     let uri = "file:///enum-record-field-hover.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
     let [line, character] = position(text, text.find("x:").unwrap());
 
     let hover = server
@@ -962,7 +936,7 @@ fn hover_shows_enum_record_field_variant_context() {
 fn hover_preserves_public_declaration_keywords() {
     let text = "pub struct Item;\npub enum State { Idle }\npub fn ready() -> State { State::Idle }";
     let uri = "file:///public-hover.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     for (name, detail) in [
         ("Item", "pub struct Item"),
@@ -992,7 +966,7 @@ impl Counter {
     }
 }"#;
     let uri = "file:///self-keyword.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let tokens = server
         .semantic_tokens(&json!({ "textDocument": { "uri": uri } }))
@@ -1019,7 +993,7 @@ impl Counter {
     }
 }"#;
     let uri = "file:///self-type.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let self_type_offset = text.find("-> Self").expect("Self return type") + 3;
     let self_type_position = position(text, self_type_offset);
@@ -1115,9 +1089,7 @@ fn completes_host_modules_functions_and_aliases() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: contract,
-        host_functions,
-        host_types: HashSet::new(),
+        hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -1216,9 +1188,7 @@ fn completes_inherited_methods_for_named_host_types() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: contract,
-        host_functions,
-        host_types,
+        hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -1259,9 +1229,7 @@ fn completes_integer_intrinsic_methods_and_associated_functions() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -1328,9 +1296,7 @@ fn completes_float_intrinsic_methods() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 2,
@@ -1386,9 +1352,7 @@ text."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 2,
@@ -1436,9 +1400,7 @@ text."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 3,
@@ -1465,7 +1427,7 @@ text."#;
 fn completes_members_from_the_last_valid_prefix_after_an_unrelated_parse_error() {
     let text = "let value = 1;\nlet incomplete = ;\nvalue.";
     let uri = "file:///recovered-member-completion.rils";
-    let server = test_server(uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(uri, text, HostContract::new());
     assert!(analysis(server.documents.get(uri).unwrap()).is_none());
 
     let items = server
@@ -1485,12 +1447,7 @@ fn completes_members_from_the_last_valid_prefix_after_an_unrelated_parse_error()
 #[test]
 fn completes_hash_collection_types_constructors_and_members() {
     let module_uri = "file:///hash-module.rils";
-    let module_server = test_server(
-        module_uri,
-        "std::collections::",
-        HashMap::new(),
-        HostContract::new(),
-    );
+    let module_server = test_server(module_uri, "std::collections::", HostContract::new());
     let module_items = module_server
         .completion(&json!({
             "textDocument": { "uri": module_uri },
@@ -1506,12 +1463,7 @@ fn completes_hash_collection_types_constructors_and_members() {
     );
 
     let constructor_uri = "file:///hash-constructor.rils";
-    let constructor_server = test_server(
-        constructor_uri,
-        "HashMap::",
-        HashMap::new(),
-        HostContract::new(),
-    );
+    let constructor_server = test_server(constructor_uri, "HashMap::", HostContract::new());
     let constructor_items = constructor_server
         .completion(&json!({
             "textDocument": { "uri": constructor_uri },
@@ -1527,7 +1479,7 @@ fn completes_hash_collection_types_constructors_and_members() {
 
     let member_uri = "file:///hash-members.rils";
     let member_text = "let mut map: HashMap<string, i32> = HashMap::new();\nmap.";
-    let member_server = test_server(member_uri, member_text, HashMap::new(), HostContract::new());
+    let member_server = test_server(member_uri, member_text, HostContract::new());
     let member_items = member_server
         .completion(&json!({
             "textDocument": { "uri": member_uri },
@@ -1573,9 +1525,7 @@ iterator."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 2,
@@ -1633,9 +1583,7 @@ iterator."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 2,
@@ -1695,9 +1643,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: vec![project],
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -1709,7 +1655,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     let project_analysis = server
         .compilation
-        .project_analysis(project_id, &server.host_contract)
+        .project_analysis(project_id, server.host_for_project(&server.projects[0]))
         .expect("workspace reanalysis must cache the complete project analysis");
     assert!(
         project_analysis
@@ -1860,7 +1806,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
             analysis: rils_frontend::analysis::analyze_with_source_id(
                 grouped,
                 source_id,
-                &server.host_functions,
+                &server.hosts.loose.signatures(),
             ),
         },
     );
@@ -1884,7 +1830,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
             analysis: rils_frontend::analysis::analyze_with_source_id(
                 grouped_valid,
                 source_id,
-                &server.host_functions,
+                &server.hosts.loose.signatures(),
             ),
         },
     );
@@ -1934,7 +1880,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
             analysis: rils_frontend::analysis::analyze_with_source_id(
                 grouped_alias,
                 source_id,
-                &server.host_functions,
+                &server.hosts.loose.signatures(),
             ),
         },
     );
@@ -1987,9 +1933,7 @@ fn project_exports_are_scoped_to_their_own_project() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: vec![first, second],
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2027,7 +1971,7 @@ fn project_exports_are_scoped_to_their_own_project() {
 fn enum_variant_paths_go_to_variant_declarations() {
     let text = "enum Priority {\n    Low,\n    High,\n}\nlet priority = Priority::High;\nmatch priority {\n    Priority::Low => 1,\n    Priority::High => 2,\n}";
     let uri = "file:///enum-variant.rils".to_owned();
-    let server = test_server(&uri, text, HashMap::new(), HostContract::new());
+    let server = test_server(&uri, text, HostContract::new());
 
     let definition = server
         .definition(&json!({
@@ -2095,9 +2039,7 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2218,9 +2160,7 @@ fn task_board_project_resolves_definitions_across_modules() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2253,9 +2193,7 @@ fn bundled_examples_have_no_analyzer_errors() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2307,9 +2245,7 @@ fn loads_binary_host_manifest_from_initialization_options() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2323,13 +2259,16 @@ fn loads_binary_host_manifest_from_initialization_options() {
     result.unwrap();
     assert!(
         server
-            .host_contract
+            .hosts
+            .loose
             .function("unity_engine::math::add")
             .is_some()
     );
     assert!(
         server
-            .host_functions
+            .hosts
+            .loose
+            .signatures()
             .contains_key("unity_engine::math::add")
     );
 }
@@ -2374,9 +2313,7 @@ fn discovers_and_merges_default_manifest_directory() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: vec![Project::from_root(&root).unwrap()],
         compilation: CompilationSession::default(),
         next_source_id: 1,
@@ -2384,12 +2321,14 @@ fn discovers_and_merges_default_manifest_directory() {
     server.load_host_manifests(&json!({})).unwrap();
     assert!(
         server
-            .host_functions
+            .host_for_project(&server.projects[0])
+            .signatures()
             .contains_key("unity::object::is_valid")
     );
     assert!(
         server
-            .host_functions
+            .host_for_project(&server.projects[0])
+            .signatures()
             .contains_key("unity::object::instance_id")
     );
     fs::remove_dir_all(root).unwrap();
@@ -2416,9 +2355,7 @@ fn keeps_last_valid_symbols_when_an_edit_is_temporarily_invalid() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
-        host_contract: HostContract::new(),
-        host_functions: HashMap::new(),
-        host_types: HashSet::new(),
+        hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
         next_source_id: 1,

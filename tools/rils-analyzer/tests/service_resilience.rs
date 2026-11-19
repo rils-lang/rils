@@ -1,3 +1,5 @@
+#[path = "service_resilience/project_hosts.rs"]
+mod project_hosts;
 mod support;
 use rils_frontend::{FunctionSignature, Type};
 use rils_host::{HOST_CONTRACT_ABI_VERSION, HostContract};
