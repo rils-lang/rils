@@ -26,11 +26,11 @@ impl Analyzer {
             .into_iter()
             .flatten()
             .map(|(name, definition)| {
-                let export = self
-                    .module_exports
-                    .values()
-                    .flatten()
-                    .find(|export| Some(export.span) == definition.span);
+                let export = self.module_exports.values().flatten().find(|export| {
+                    (definition.span.is_some() && export.span == definition.span)
+                        || (definition.external_function.is_some()
+                            && export.external_function == definition.external_function)
+                });
                 VisibleName {
                     name: name.clone(),
                     kind: definition.kind,

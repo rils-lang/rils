@@ -56,6 +56,26 @@ let answer = sum(20, 22);
 
 trait 默认方法中的自由名称按 trait 定义模块检查，因此可调用该模块的私有辅助函数；impl 或调用者所在模块不会获得这些私有函数的访问权限。内联模块、文件模块和项目模式共用这套规则，跨文件诊断保留实际访问位置。
 
+标准库和宿主函数同样可以公开重导出：
+
+```rust
+mod api {
+    pub use std::fs::try_exists as available;
+}
+mod facade {
+    pub use crate::api::*;
+}
+use facade::available as exists;
+let query = exists;
+query("Cargo.toml").unwrap()
+```
+
+别名链保留原声明身份。上例编译后仍导入 `std::fs::try_exists`，宿主仍须授权 `std::fs`；
+重导出不能授予额外权限。不同函数汇入同一个公开名称会报告歧义，同一个函数经过多条通配
+路径汇合则保留一个身份。私有别名、缺失目标和没有声明来源的循环重导出仍被拒绝。
+Analyzer 复用这些身份提供签名、补全及项目内引用；存在可信声明源码时可跳到原定义，
+没有源码的外部函数不生成虚构的定义位置。
+
 模块中的名义类型保留完整声明路径。例如 `model::Item` 在解释器和 VM 中拥有相同的类型身份；
 `use model::Item as LocalItem` 不改变这个身份。
 原生容器布局可以读取未导入的声明和内部私有字段类型，无需把这些名称公开给源码。

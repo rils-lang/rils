@@ -77,6 +77,7 @@ impl Analyzer {
         };
         let constant = declaration.kind == rils_builtins::BuiltinMemberKind::Constant;
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: member.clone(),
             span: member_name_span(span, member),
             definition_span: None,

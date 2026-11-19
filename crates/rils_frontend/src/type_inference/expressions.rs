@@ -150,6 +150,23 @@ impl Inferencer<'_> {
     }
 
     fn expression_inner(&mut self, expression: &Expr, id: ExprId, returns: &mut Vec<Type>) -> Type {
+        if let Some((identity, signature)) = crate::semantic::callee_span(expression)
+            .and_then(|span| self.function_bindings.external(span))
+        {
+            if let Expr::GenericPath { arguments, .. } = expression
+                && let crate::analysis::ExternalFunction::Builtin(path) = identity
+                && let Some(declaration) = rils_builtins::builtin_function(path)
+            {
+                let substitutions = declaration
+                    .type_parameters
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .zip(arguments.iter().map(|ty| self.syntax_type(ty)))
+                    .collect();
+                return signature.substitute(&substitutions);
+            }
+            return signature.clone();
+        }
         if self.sum_constructor(expression) == Some("None") {
             self.result.sum_constructors.insert(id, "None");
             return Type::Option(Box::new(Type::Unknown));

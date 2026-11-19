@@ -5,7 +5,9 @@ use crate::{
     ast::{Program, Stmt},
 };
 use std::collections::HashMap;
+mod external;
 mod resolution;
+pub use external::extend_external_functions;
 pub use resolution::{module_candidates, resolve_export, resolve_module_path, resolve_reexports};
 pub type ExportTable = HashMap<String, Vec<ExternalModuleExport>>;
 
@@ -28,7 +30,7 @@ pub fn collect_exports(
         .statements
         .iter()
         .find_map(|statement| declaration_export(statement, "", None))
-        .map(|export| export.span.source)
+        .and_then(|export| export.span.map(|span| span.source))
         .unwrap_or(crate::SourceId::UNKNOWN);
     let mut parent = String::new();
     for (index, name) in module_path.iter().enumerate() {
@@ -38,7 +40,7 @@ pub fn collect_exports(
             siblings.push(ExternalModuleExport {
                 name: name.clone(),
                 target_module: Some(target.clone()),
-                span: crate::Span::in_source(
+                span: Some(crate::Span::in_source(
                     if index + 1 == module_path.len() {
                         source
                     } else {
@@ -46,7 +48,8 @@ pub fn collect_exports(
                     },
                     0,
                     0,
-                ),
+                )),
+                external_function: None,
                 definition_id: None,
                 kind: SymbolKind::Module,
                 inferred_type: None,
@@ -64,6 +67,29 @@ pub fn collect_exports(
         include_private,
         output,
     );
+    mark_language_functions(output, program);
+}
+
+pub(crate) fn mark_language_functions(exports: &mut ExportTable, program: &Program) {
+    for (module, members) in exports {
+        for export in members {
+            if export.kind == SymbolKind::Function
+                && export.span.is_some_and(|span| {
+                    program.language_declaration_spans.iter().any(|region| {
+                        region.source == span.source
+                            && region.start <= span.start
+                            && span.end <= region.end
+                    })
+                })
+                && let Some(declaration) =
+                    rils_builtins::builtin_function(&join_path(module, &export.name))
+            {
+                export.external_function = Some(crate::analysis::ExternalFunction::Builtin(
+                    declaration.path.into(),
+                ));
+            }
+        }
+    }
 }
 
 pub fn collect_statements(
@@ -127,7 +153,8 @@ pub fn collect_statements(
                 members.push(ExternalModuleExport {
                     name: name.clone(),
                     target_module: None,
-                    span,
+                    span: Some(span),
+                    external_function: None,
                     definition_id: analysis.and_then(|analysis| analysis.def_map.resolution(span)),
                     kind: SymbolKind::Variant,
                     inferred_type: ty,
@@ -217,7 +244,8 @@ fn declaration_export(
     Some(ExternalModuleExport {
         name: name.clone(),
         target_module: (kind == SymbolKind::Module).then(|| join_path(module_path, name)),
-        span,
+        span: Some(span),
+        external_function: None,
         definition_id: analysis.and_then(|analysis| analysis.def_map.resolution(span)),
         kind,
         inferred_type: symbol

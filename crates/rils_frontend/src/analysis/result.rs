@@ -8,6 +8,14 @@ use crate::{
 
 use super::{SymbolContainer, SymbolKind, scope};
 
+/// Source-independent function identity within this analysis's declaration context.
+/// Host paths identify an overload set; signature selection happens at the call site.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ExternalFunction {
+    Builtin(String),
+    Host(String),
+}
+
 /// A public declaration exported by a module outside the document currently
 /// being analyzed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,7 +23,8 @@ pub struct ExternalModuleExport {
     /// Canonical module path for module aliases; absent for other declarations.
     pub target_module: Option<String>,
     pub name: String,
-    pub span: Span,
+    pub span: Option<Span>,
+    pub external_function: Option<ExternalFunction>,
     pub definition_id: Option<SymbolId>,
     pub kind: SymbolKind,
     pub inferred_type: Option<Type>,
@@ -38,6 +47,7 @@ pub struct SymbolOccurrence {
     pub definition_span: Option<Span>,
     pub symbol_id: Option<SymbolId>,
     pub definition_id: Option<SymbolId>,
+    pub external_function: Option<ExternalFunction>,
     pub kind: SymbolKind,
     pub is_definition: bool,
     pub inferred_type: Option<Type>,

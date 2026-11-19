@@ -11,7 +11,11 @@ pub(super) fn callee_definition(
     callee: &Expr,
     definitions: &super::DefMap,
 ) -> Option<crate::DefId> {
-    let span = match callee {
+    definitions.resolution(callee_span(callee)?)
+}
+
+pub(crate) fn callee_span(callee: &Expr) -> Option<Span> {
+    Some(match callee {
         Expr::Variable { span, .. } => *span,
         Expr::Path { segments, span } => super::member_span(*span, segments.last()?),
         Expr::GenericPath { segments, span, .. } => {
@@ -22,8 +26,7 @@ pub(super) fn callee_definition(
             name: member, span, ..
         } => super::member_span(*span, member),
         _ => return None,
-    };
-    definitions.resolution(span)
+    })
 }
 
 pub(super) fn lexical_callee_definition(
@@ -51,28 +54,50 @@ fn function_reference_span(name: &str, span: Span) -> Span {
     Span::in_source(span.source, end - member.len(), end)
 }
 
-pub(crate) struct FunctionReferences(HashMap<Span, Span>);
+pub(crate) struct FunctionReferences {
+    source: HashMap<Span, Span>,
+    external: HashMap<Span, (crate::analysis::ExternalFunction, crate::Type)>,
+}
 
 impl FunctionReferences {
     pub(crate) fn new(symbols: &[SymbolOccurrence]) -> Self {
-        Self(
-            symbols
+        Self {
+            source: symbols
                 .iter()
                 .filter_map(|symbol| {
                     (!symbol.is_definition && symbol.kind == SymbolKind::Function)
                         .then_some((symbol.span, symbol.definition_span?))
                 })
                 .collect(),
-        )
+            external: symbols
+                .iter()
+                .filter_map(|symbol| {
+                    Some((
+                        symbol.span,
+                        (
+                            symbol.external_function.clone()?,
+                            symbol.inferred_type.clone()?,
+                        ),
+                    ))
+                })
+                .collect(),
+        }
     }
 
     pub(crate) fn get(&self, name: &str, span: Span) -> Option<Span> {
         // A generic expression includes its type arguments. References use only
         // the final identifier, including for module-qualified function paths.
         let member = name.rsplit("::").next().unwrap_or(name);
-        self.0
+        self.source
             .get(&super::member_span(span, member))
-            .or_else(|| self.0.get(&function_reference_span(name, span)))
+            .or_else(|| self.source.get(&function_reference_span(name, span)))
             .copied()
+    }
+
+    pub(crate) fn external(
+        &self,
+        span: Span,
+    ) -> Option<&(crate::analysis::ExternalFunction, crate::Type)> {
+        self.external.get(&span)
     }
 }

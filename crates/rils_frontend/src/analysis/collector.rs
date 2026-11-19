@@ -225,6 +225,7 @@ impl Analyzer {
                 .and_then(|candidate| candidate.symbol_id)
         });
         self.result.symbols.push(SymbolOccurrence {
+            external_function: None,
             name: field.name.clone(),
             span: field.name_span,
             definition_span: definition.as_ref().map(|field| field.span),

@@ -17,6 +17,11 @@ impl DeclarationTypeResolver {
         definition: Option<Span>,
     ) -> Option<String> {
         let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        if definition.is_none()
+            && self.external_symbols.get(&resolved.canonical) == Some(&SymbolKind::Function)
+        {
+            return resolved.inaccessible;
+        }
         let (span, kind) = self.symbols.get(&resolved.canonical)?;
         if *kind != SymbolKind::Function || definition.is_some_and(|definition| definition != *span)
         {
@@ -81,11 +86,7 @@ impl DeclarationTypeResolver {
             }
         };
         for segment in &segments[index + 1..] {
-            if !self
-                .symbols
-                .get(&resolved.canonical)
-                .is_some_and(|(_, kind)| *kind == SymbolKind::Module)
-            {
+            if !self.is_module_path(&resolved.canonical) {
                 return None;
             }
             let owner = resolved
@@ -115,6 +116,12 @@ impl DeclarationTypeResolver {
             return Some(AccessPath {
                 inaccessible: self.private_binding(&path, caller),
                 canonical: path,
+            });
+        }
+        if self.external_symbols.contains_key(&path) {
+            return Some(AccessPath {
+                canonical: path,
+                inaccessible: None,
             });
         }
         if !visiting.insert(path.clone()) {
@@ -163,11 +170,7 @@ impl DeclarationTypeResolver {
             let Some(target) = self.access_path(target, module, module, visiting) else {
                 continue;
             };
-            if !self
-                .symbols
-                .get(&target.canonical)
-                .is_some_and(|(_, kind)| *kind == SymbolKind::Module)
-            {
+            if !self.is_module_path(&target.canonical) {
                 continue;
             }
             let target_module = target
@@ -194,5 +197,13 @@ impl DeclarationTypeResolver {
             selected = Some(candidate);
         }
         selected
+    }
+
+    fn is_module_path(&self, path: &str) -> bool {
+        self.symbols
+            .get(path)
+            .map(|(_, kind)| kind)
+            .or_else(|| self.external_symbols.get(path))
+            == Some(&SymbolKind::Module)
     }
 }

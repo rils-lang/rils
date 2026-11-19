@@ -1,0 +1,12 @@
+pub mod origin {
+    pub use std::fs as files;
+    pub use host::increment as advance;
+}
+mod relay {
+    pub use crate::origin as api;
+    pub use crate::origin::advance as next;
+}
+use relay::api::files::try_exists as exists;
+use relay::next;
+let saved = relay::api::advance;
+exists("Cargo.toml").unwrap() && next(40) == 41 && saved(41) == 42

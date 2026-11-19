@@ -53,6 +53,11 @@ pub trait CallTarget: Any {
 pub struct Callable(Rc<dyn CallTarget>);
 
 impl Callable {
+    /// Whether two imported bindings refer to the same callable allocation.
+    pub fn same_target(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn capability(&self) -> CallableKind {
         self.0.capability()
     }

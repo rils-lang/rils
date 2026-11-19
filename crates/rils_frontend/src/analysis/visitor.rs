@@ -7,6 +7,7 @@ impl Analyzer {
                 self.definition_only(&definition.name, definition.name_span, SymbolKind::Macro);
             for span in &definition.references {
                 self.result.symbols.push(SymbolOccurrence {
+                    external_function: None,
                     name: definition.name.clone(),
                     span: *span,
                     definition_span: Some(definition.name_span),
@@ -377,6 +378,7 @@ impl Analyzer {
                             let type_span = source_path_segment_span(segments, end, *span);
                             let type_name = segments[end].clone();
                             self.result.symbols.push(SymbolOccurrence {
+                                external_function: None,
                                 name: type_name.clone(),
                                 span: type_span,
                                 definition_span: None,
@@ -412,9 +414,10 @@ impl Analyzer {
                         span.end
                     };
                     self.result.symbols.push(SymbolOccurrence {
+                        external_function: export.external_function,
                         name: member.clone(),
                         span: Span::in_source(span.source, path_end - member.len(), path_end),
-                        definition_span: Some(export.span),
+                        definition_span: export.span,
                         symbol_id: None,
                         definition_id: export.definition_id,
                         kind: export.kind,
@@ -440,6 +443,7 @@ impl Analyzer {
                         })
                         .unwrap_or_else(|| "...".into());
                     self.result.symbols.push(SymbolOccurrence {
+                        external_function: None,
                         name: member.clone(),
                         span: member_name_span(*span, member),
                         definition_span: None,
@@ -466,6 +470,7 @@ impl Analyzer {
                             .is_some_and(|definition| definition.kind == SymbolKind::Trait)
                     {
                         self.result.symbols.push(SymbolOccurrence {
+                            external_function: None,
                             name: member.clone(),
                             span: member_name_span(*span, member),
                             definition_span,
@@ -492,6 +497,7 @@ impl Analyzer {
                             .cloned()
                     }) {
                         self.result.symbols.push(SymbolOccurrence {
+                            external_function: None,
                             name: member.clone(),
                             span: member_name_span(*span, member),
                             definition_span: Some(method.span),
@@ -515,6 +521,7 @@ impl Analyzer {
                 span,
                 ..
             } => self.result.symbols.push(SymbolOccurrence {
+                external_function: None,
                 name: member.clone(),
                 span: member_name_span(*span, member),
                 definition_span: self
@@ -619,6 +626,7 @@ impl Analyzer {
                             .any(|symbol| symbol.span == member_span && symbol.name == *member)
                         {
                             self.result.symbols.push(SymbolOccurrence {
+                                external_function: None,
                                 name: member.clone(),
                                 span: member_span,
                                 definition_span: None,

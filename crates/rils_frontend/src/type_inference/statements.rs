@@ -107,7 +107,11 @@ impl Inferencer<'_> {
                     let name = import.binding_name().expect("single use import");
                     let name_span = import.alias_span.unwrap_or(import.name_span);
                     let path_name = import.path.join("::");
-                    let ty = crate::standard_library::standard_variant_type(&path_name)
+                    let ty = self
+                        .function_bindings
+                        .external(name_span)
+                        .map(|(_, ty)| ty.clone())
+                        .or_else(|| crate::standard_library::standard_variant_type(&path_name))
                         .unwrap_or_else(|| {
                             self.host_functions
                                 .get(&path_name)
