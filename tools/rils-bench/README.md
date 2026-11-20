@@ -51,13 +51,15 @@ scenario for comparing `i32`, `u32`, `i64`, `u64`, and `usize` loop behavior wit
 accumulator overflow constraints.
 
 `vm-modular-loop` runs the i32 recurrence `x = (x * 17 + 11) % 1000003`, starting at 1,
-with a separate loop counter. At 10,000 iterations its result must be 79,974. This exercises
+with a separate loop counter. At 10,000 iterations its result must be 79,974;
+at 1,000,000 it must be 169,550. This exercises
 four arithmetic results and one comparison per iteration. Compilation, first-use metadata
 initialization and process startup are outside the measurement; the public bytecode call's
 verification, linking and frame setup remain included.
 
 ```console
 python tools/benchmark.py vm-modular-loop --work 10000 --warmups 3 --iterations 11
+python tools/benchmark.py vm-modular-loop --work 1000000 --warmups 3 --iterations 11
 ```
 
 Compare allocation counts as well as time. Numeric codec selection is generated from the
@@ -65,6 +67,13 @@ stdlib declarations without constructing temporary layouts; warmed arithmetic on
 numbers should not allocate per iteration. Run both `--work 1000` and `--work 10000` to
 distinguish fixed call allocations from loop-dependent allocations. Keep a separate subprocess
 benchmark when evaluating CLI startup; its total elapsed time is not pure VM execution time.
+
+Numeric operations bind their native result constructors from the stdlib family declaration.
+Exact Rust payloads use a checked direct read; composed or projected operands retain the
+general input mapping. This avoids the per-result output-plan lookup and DynamicValue
+round trip without moving checked arithmetic out of the stdlib. The VM still carries full
+Values in its registers and locals, so allocation-free arithmetic is not equivalent to
+compact typed-register execution.
 
 The 2026-11-20 Windows release check of the equivalent 10,000-step top-level script
 reduced warmed execution from 28.36 ms to 14.35 ms, allocations from 480,136 to 136,
@@ -77,6 +86,28 @@ These are machine-local observations, not cross-platform timing guarantees or CI
 The reusable function-call scenario above measured 138 allocations and 20,010 allocated bytes
 at both 1,000 and 10,000 steps after this change. Its small fixed overhead differs from the
 top-level entry API. Preserve this distinction when comparing historical measurements.
+
+The subsequent native numeric bridge check on 2026-11-20 compared against `a7d391e4`
+using identical workspace features and release profiles. The same shared target directory
+was reused; no builds or tests overlapped sampling. `vm-modular-loop` at work=1,000,000,
+warmups=2 and samples=7 was run twice with reversed executable order:
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Million-step modular loop, first pair | 1426.77 ms | 808.25 ms |
+| Million-step modular loop, reversed pair | 1392.35 ms | 816.03 ms |
+| 10,000-step modular loop | 14.01 ms | 8.05 ms |
+| Million-step top-level CLI, including startup | 1424.75 ms | 847.70 ms |
+
+The function-call workload retained 138 allocations / 20,010 allocated bytes at both
+10,000 and 1,000,000 steps. Counter-loop medians at work=100,000 fell by 31–38% across
+i32/u32/i64/u64/usize; allocation counts, bytes and peak live bytes stayed unchanged
+in every tested case. Empty-call and native-number-return controls showed no measured
+slowdown in this run. The CLI comparison used identical precompiled bytecode, one warmup
+and seven interleaved subprocess samples; every million-step execution returned 169,550.
+These results isolate this bridge change, not the cost of compact typed registers or
+future instruction optimizations. Raw JSON, source snapshots and binary hashes remain
+under ignored `target/numeric-bridge/`; the numbers are not CI thresholds.
 
 `vm-empty-call` uses the same public bytecode call path but returns its integer argument directly.
 Compare it with `vm-counter-loop` to separate verifier, exported-function lookup, Host linking,

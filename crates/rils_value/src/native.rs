@@ -97,6 +97,11 @@ impl<V: 'static> NativeType<V> {
         self.copy
     }
 
+    /// Tests the registered Rust payload without constructing a borrowed leaf.
+    pub fn is_rust_type<T: 'static>(&self) -> bool {
+        self.rust_type == TypeId::of::<T>()
+    }
+
     pub fn has_method(&self, name: &str) -> bool {
         self.methods.contains_key(name)
     }
@@ -340,7 +345,7 @@ impl<V: 'static> NativeObject<V> {
     }
 
     fn check_type<T: 'static>(&self) -> Result<(), String> {
-        if self.descriptor.rust_type == TypeId::of::<T>() {
+        if self.descriptor.is_rust_type::<T>() {
             Ok(())
         } else {
             Err(format!(

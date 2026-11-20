@@ -28,7 +28,10 @@ pub(super) fn dispatch(definition: &Definition) -> TokenStream {
     let binary = definition.family.iter().map(|mapping| {
         let primitive = &mapping.primitive;
         let kind = kind(mapping, float);
-        quote!(#kind => crate::numeric::operators::binary::<rils_stdlib::stdlib::#module::Number<#primitive>>(left, operator, right),)
+        let constructor = format_ident!("native_{primitive}");
+        quote!(#kind => crate::numeric::operators::binary::<rils_stdlib::stdlib::#module::Number<#primitive>>(
+            left, operator, right, |value| #constructor(value.0),
+        ),)
     });
     let conversion = if float {
         quote!()
