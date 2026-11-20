@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn project_cache_build_count_changes_only_when_inputs_change() {
+    let mut session = CompilationSession::default();
+    let project = session.register_project("api");
+    let text = include_str!("../fixtures/project_cache/library.rils");
+    let source = session.sources_mut().set_source("api.rils", text);
+    let module = session
+        .project_mut(project)
+        .unwrap()
+        .register("api", source);
+    let program = session.sources().parse(source).unwrap();
+    session
+        .project_syntax_mut(project)
+        .unwrap()
+        .insert_module(module, program);
+    let host = rils_host::HostContract::new();
+    let snapshot = session.analyze_project_cached(project, &host).unwrap();
+    assert_eq!(session.next_analysis_generation, 1);
+    for _ in 0..5 {
+        assert!(std::sync::Arc::ptr_eq(
+            &snapshot,
+            &session.analyze_project_cached(project, &host).unwrap()
+        ));
+        assert!(session.project_analysis(project, &host).is_some());
+    }
+    assert_eq!(session.next_analysis_generation, 1);
+    session.update_source(
+        source,
+        "api.rils",
+        include_str!("../fixtures/project_cache/library_changed.rils"),
+        ParseCapabilities::USER,
+    );
+    assert!(session.project_snapshot(project, &host).is_none());
+    let program = session.sources().parse(source).unwrap();
+    session
+        .project_syntax_mut(project)
+        .unwrap()
+        .insert_module(module, program);
+    session.analyze_project_cached(project, &host).unwrap();
+    assert_eq!(session.next_analysis_generation, 2);
+}
+
+#[test]
 fn project_rebuilds_preserve_ids_and_qualify_same_named_modules() {
     let mut session = CompilationSession::default();
     let first = session.register_project("one");

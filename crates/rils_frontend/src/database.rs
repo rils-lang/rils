@@ -6,12 +6,6 @@ use crate::{
     analysis::DocumentAnalysis, ast::Program,
 };
 
-#[derive(Clone, Debug)]
-struct ProjectAnalysisState {
-    host_contract_hash: String,
-    analysis: DocumentAnalysis,
-}
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProjectId(u32);
 
@@ -37,6 +31,7 @@ pub struct CompilationSession {
     project_syntax: BTreeMap<ProjectId, ProjectSyntax>,
     project_analyses: BTreeMap<ProjectId, ProjectAnalysisState>,
     module_histories: HashMap<ProjectId, modules::ModuleHistory>,
+    next_analysis_generation: u64,
 }
 
 impl CompilationSession {
@@ -58,43 +53,33 @@ impl CompilationSession {
         text: impl Into<String>,
         capabilities: ParseCapabilities,
     ) {
-        let previous = (
-            self.sources.revision(id),
-            self.sources.parse_capabilities(id),
-        );
+        let previous = self.sources.generation(id);
         self.sources
             .set_source_with_id_and_capabilities(id, name, text, capabilities);
-        if previous
-            == (
-                self.sources.revision(id),
-                self.sources.parse_capabilities(id),
-            )
-        {
+        if previous == self.sources.generation(id) {
             return;
         }
-        let mut affected = self
+        let affected = self
             .projects
             .iter()
             .filter_map(|(project, index)| {
-                (index.module(id).is_some() || index.entry_source() == Some(id)).then_some(*project)
+                (index.module(id).is_some()
+                    || index.entry_source() == Some(id)
+                    || self.project_syntax.get(project).is_some_and(|syntax| {
+                        syntax
+                            .roots()
+                            .chain(syntax.modules().map(|(_, program)| program))
+                            .any(|program| {
+                                program
+                                    .statements
+                                    .iter()
+                                    .any(|statement| statement.span().source == id)
+                            })
+                    }))
+                .then_some(*project)
             })
             .collect::<std::collections::HashSet<_>>();
-        loop {
-            let before = affected.len();
-            for (project, index) in &self.projects {
-                if index
-                    .dependencies()
-                    .any(|dependency| affected.contains(&dependency))
-                {
-                    affected.insert(*project);
-                }
-            }
-            if before == affected.len() {
-                break;
-            }
-        }
-        self.project_analyses
-            .retain(|project, _| !affected.contains(project));
+        self.invalidate_projects(affected);
     }
 
     pub fn register_project(&mut self, name: impl Into<String>) -> ProjectId {
@@ -127,7 +112,7 @@ impl CompilationSession {
     }
 
     pub fn project_mut(&mut self, id: ProjectId) -> Option<&mut ProjectSemanticIndex> {
-        self.project_analyses.remove(&id);
+        self.invalidate_projects(std::collections::HashSet::from([id]));
         if let Some(syntax) = self.project_syntax.get_mut(&id) {
             syntax.defaults_prepared = false;
         }
@@ -141,6 +126,7 @@ impl CompilationSession {
         id: ProjectId,
         mut semantics: ProjectSemanticIndex,
     ) -> HashMap<ModuleId, ModuleId> {
+        self.invalidate_projects(std::collections::HashSet::from([id]));
         let slot = self
             .projects
             .get_mut(&id)
@@ -156,7 +142,6 @@ impl CompilationSession {
         if let Some(syntax) = self.project_syntax.get_mut(&id) {
             syntax.defaults_prepared = false;
         }
-        self.project_analyses.remove(&id);
         mapping
     }
 
@@ -165,7 +150,7 @@ impl CompilationSession {
     }
 
     pub fn project_syntax_mut(&mut self, id: ProjectId) -> Option<&mut ProjectSyntax> {
-        self.project_analyses.remove(&id);
+        self.invalidate_projects(std::collections::HashSet::from([id]));
         self.project_syntax.get_mut(&id)
     }
 
@@ -188,35 +173,7 @@ impl CompilationSession {
                 .extend(self.sources.declaration_identities(program));
         }
         syntax.defaults_prepared = true;
-        self.project_analyses.remove(&id);
-    }
-
-    pub fn set_project_analysis(
-        &mut self,
-        id: ProjectId,
-        host: &rils_host::HostContract,
-        analysis: DocumentAnalysis,
-    ) {
-        assert!(
-            self.projects.contains_key(&id),
-            "project must be registered before storing analysis"
-        );
-        self.project_analyses.insert(
-            id,
-            ProjectAnalysisState {
-                host_contract_hash: host.contract_hash(),
-                analysis,
-            },
-        );
-    }
-
-    pub fn project_analysis(
-        &self,
-        id: ProjectId,
-        host: &rils_host::HostContract,
-    ) -> Option<&DocumentAnalysis> {
-        let state = self.project_analyses.get(&id)?;
-        (state.host_contract_hash == host.contract_hash()).then_some(&state.analysis)
+        self.invalidate_projects(std::collections::HashSet::from([id]));
     }
 
     pub fn clear_projects(&mut self) {
@@ -326,7 +283,10 @@ impl ProjectSyntax {
     }
 }
 
+mod cache;
 pub(crate) mod identities;
+use cache::ProjectAnalysisState;
+pub use cache::ProjectCacheError;
 mod modules;
 mod sources;
 pub(crate) use identities::DeclarationIdentities;

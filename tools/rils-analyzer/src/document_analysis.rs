@@ -47,6 +47,21 @@ impl Server {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        if persistent
+            && let Some(project) = self.project_for_source(source_id)
+            && let Some(index) = self.project_semantics(project)
+            && (index.module(source_id).is_some() || index.entry_source() == Some(source_id))
+            && let Some(snapshot) = self.project_snapshot(project)
+        {
+            return rils_frontend::analyze_module_with_host_and_declarations(
+                program,
+                source_id,
+                &module_path,
+                self.host_for_source(source_id),
+                external_exports,
+                snapshot.declarations(),
+            );
+        }
         let mut declarations = self
             .document_declarations(source_id, &module_path, program)
             .unwrap_or_else(|| {
@@ -110,16 +125,5 @@ impl Server {
                     .map(|(path, program)| (path.as_slice(), *program)),
             ),
         )
-    }
-
-    pub(super) fn external_exports_for_source(
-        &self,
-        source: SourceId,
-    ) -> rils_frontend::exports::ExportTable {
-        self.project_for_source(source)
-            .map(|project| {
-                project_index::collect_external_exports(self).for_project(self, project, true)
-            })
-            .unwrap_or_default()
     }
 }

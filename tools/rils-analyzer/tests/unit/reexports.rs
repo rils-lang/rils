@@ -42,6 +42,70 @@ fn declared_id(server: &Server, uri: &str, name: &str) -> rils_frontend::DefId {
 }
 
 #[test]
+fn project_cache_is_shared_by_queries_and_isolated_from_recovery_and_other_projects() {
+    use std::sync::Arc;
+    let (mut server, _client, root) = workspace();
+    server.load_workspace().unwrap();
+    let main = path_to_file_uri(&root.join("one/src/main.rils"));
+    let origin = path_to_file_uri(&root.join("one/src/origin.rils"));
+    let before = server
+        .project_snapshot(&server.projects[0])
+        .unwrap()
+        .clone();
+    let other = server
+        .project_snapshot(&server.projects[1])
+        .unwrap()
+        .clone();
+    for _ in 0..3 {
+        let items = server
+            .completion(&at(&server, &main, "calculate, Data"))
+            .unwrap();
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["filterText"] == "calculate")
+        );
+        assert!(Arc::ptr_eq(
+            &before,
+            server.project_snapshot(&server.projects[0]).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            before.visible_exports(),
+            &server.external_exports_for_source(server.documents[&main].source_id)
+        ));
+    }
+    // Recovery is an overlay; it cannot populate or mutate the shared snapshot.
+    let source = server.documents[&origin].source_id;
+    server
+        .analyze_document_text(
+            source,
+            include_str!("../fixtures/reexports/origin_reordered.rils"),
+            before.visible_exports(),
+        )
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        &before,
+        server.project_snapshot(&server.projects[0]).unwrap()
+    ));
+    server
+        .update_document(
+            origin,
+            include_str!("../fixtures/reexports/origin_reordered.rils").into(),
+        )
+        .unwrap();
+    assert!(!Arc::ptr_eq(
+        &before,
+        server.project_snapshot(&server.projects[0]).unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &other,
+        server.project_snapshot(&server.projects[1]).unwrap()
+    ));
+}
+
+#[test]
 fn stable_identities_follow_live_edits_retargeting_and_deletion_across_projects() {
     let (mut server, _client, root) = workspace();
     server.load_workspace().unwrap();

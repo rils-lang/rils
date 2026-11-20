@@ -1,5 +1,7 @@
 use crate::exports::{collect_exports, resolve_reexports};
 use std::collections::{HashMap, HashSet};
+mod snapshot;
+pub use snapshot::ProjectSemanticSnapshot;
 
 use crate::{
     ModuleGraph, ProjectSyntax, SourceId,
@@ -32,7 +34,7 @@ pub(crate) fn analyze_project_with_host_declarations_and_contract(
     host_types: &HashSet<String>,
     host_contract: Option<&rils_host::HostContract>,
 ) -> DocumentAnalysis {
-    analyze_project_with_host_declarations_and_contract_and_external_exports(
+    analyze_project_snapshot(
         syntax,
         modules,
         host_functions,
@@ -40,16 +42,17 @@ pub(crate) fn analyze_project_with_host_declarations_and_contract(
         host_contract,
         &HashMap::new(),
     )
+    .analysis
 }
 
-fn analyze_project_with_host_declarations_and_contract_and_external_exports(
+fn analyze_project_snapshot(
     syntax: &ProjectSyntax,
     modules: &ModuleGraph,
     host_functions: &HashMap<String, FunctionSignature>,
     host_types: &HashSet<String>,
     host_contract: Option<&rils_host::HostContract>,
     inherited_exports: &HashMap<String, Vec<ExternalModuleExport>>,
-) -> DocumentAnalysis {
+) -> ProjectSemanticSnapshot {
     let root = syntax.root_program();
     let mut units =
         Vec::with_capacity(syntax.modules().len() + usize::from(!root.statements.is_empty()));
@@ -159,7 +162,14 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         .filter_map(|span| result.def_map.impl_at(span))
         .collect();
     result.sort_diagnostics();
-    result
+    ProjectSemanticSnapshot::new(
+        result,
+        declaration_types,
+        &units,
+        host_functions,
+        host_types,
+        inherited_exports,
+    )
 }
 
 pub fn analyze_project_with_host(
@@ -187,12 +197,21 @@ pub fn analyze_project_with_host_and_external_exports(
     host: &rils_host::HostContract,
     external_exports: &HashMap<String, Vec<ExternalModuleExport>>,
 ) -> DocumentAnalysis {
+    project_snapshot_with_host(syntax, modules, host, external_exports).analysis
+}
+
+pub(crate) fn project_snapshot_with_host(
+    syntax: &ProjectSyntax,
+    modules: &ModuleGraph,
+    host: &rils_host::HostContract,
+    external_exports: &crate::exports::ExportTable,
+) -> ProjectSemanticSnapshot {
     let host_functions = host.signatures();
     let host_types = host
         .types()
         .map(|declaration| declaration.name.clone())
         .collect();
-    analyze_project_with_host_declarations_and_contract_and_external_exports(
+    analyze_project_snapshot(
         syntax,
         modules,
         &host_functions,

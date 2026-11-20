@@ -1,0 +1,2 @@
+use crate::app::consume;
+pub fn run() -> i32 { consume() }
