@@ -16,6 +16,7 @@ mod calls;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
 mod declaration_types;
 use callable_lookup::*;
+mod documents;
 mod expression_ids;
 mod function_references;
 pub(crate) use function_references::FunctionReferences;

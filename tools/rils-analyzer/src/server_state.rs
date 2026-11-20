@@ -4,7 +4,19 @@ use super::*;
 pub(super) struct Document {
     pub(super) source_id: SourceId,
     pub(super) text: String,
-    pub(super) analysis: Result<DocumentAnalysis, FrontendError>,
+    pub(super) analysis: Result<Arc<DocumentAnalysis>, FrontendError>,
+}
+
+impl Document {
+    /// Insert text before rebuilding project syntax. Reanalysis completes
+    /// synchronously before this temporary result can be queried or published.
+    pub(super) fn pending(source_id: SourceId, text: String) -> Self {
+        Self {
+            source_id,
+            text,
+            analysis: Ok(Arc::default()),
+        }
+    }
 }
 
 pub(super) struct Server {

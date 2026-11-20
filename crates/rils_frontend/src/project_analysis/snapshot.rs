@@ -1,11 +1,13 @@
 //! Immutable declarations and exports produced by one project analysis.
 use super::*;
 use crate::{exports::ExportTable, semantic::DeclarationTypeResolver};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug)]
 pub struct ProjectSemanticSnapshot {
     pub(super) analysis: DocumentAnalysis,
+    document_contexts: HashMap<SourceId, DocumentAnalysis>,
+    documents: OnceLock<HashMap<SourceId, Arc<DocumentAnalysis>>>,
     declarations: DeclarationTypeResolver,
     exports: Arc<ExportTable>,
     public_exports: Arc<ExportTable>,
@@ -15,6 +17,7 @@ pub struct ProjectSemanticSnapshot {
 impl ProjectSemanticSnapshot {
     pub(super) fn new(
         analysis: DocumentAnalysis,
+        documents: HashMap<SourceId, DocumentAnalysis>,
         declarations: DeclarationTypeResolver,
         units: &[(SourceId, Vec<String>, crate::ast::Program)],
         host_functions: &HashMap<String, FunctionSignature>,
@@ -48,6 +51,8 @@ impl ProjectSemanticSnapshot {
         };
         Self {
             analysis,
+            document_contexts: documents,
+            documents: OnceLock::new(),
             declarations,
             exports,
             public_exports,
@@ -57,6 +62,21 @@ impl ProjectSemanticSnapshot {
 
     pub fn analysis(&self) -> &DocumentAnalysis {
         &self.analysis
+    }
+    /// Final project semantics belonging to occurrences in this source. Parse
+    /// errors for the current text must be checked separately by the caller.
+    pub fn document(&self, source: SourceId) -> Option<&Arc<DocumentAnalysis>> {
+        // Compiler-only consumers need the aggregate and do not pay for views.
+        self.documents
+            .get_or_init(|| {
+                self.analysis
+                    .clone()
+                    .into_documents(self.document_contexts.clone())
+                    .into_iter()
+                    .map(|(source, analysis)| (source, Arc::new(analysis)))
+                    .collect()
+            })
+            .get(&source)
     }
     pub fn declarations(&self) -> &DeclarationTypeResolver {
         &self.declarations

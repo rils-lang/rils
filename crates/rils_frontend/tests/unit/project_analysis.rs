@@ -2,6 +2,44 @@ use super::*;
 use crate::{ProjectSyntax, SourceDatabase, SymbolContainer};
 
 #[test]
+fn final_document_queries_do_not_repeat_unit_analysis() {
+    let mut session = crate::CompilationSession::default();
+    let project = session.register_project("views");
+    let host = rils_host::HostContract::new();
+    let mut sources = Vec::new();
+    for (name, text) in [
+        (
+            "library",
+            include_str!("../fixtures/document_views/library.rils"),
+        ),
+        ("app", include_str!("../fixtures/document_views/app.rils")),
+    ] {
+        let source = session.sources_mut().set_source(name, text);
+        let module = session.project_mut(project).unwrap().register(name, source);
+        let program = session.sources().parse(source).unwrap();
+        session
+            .project_syntax_mut(project)
+            .unwrap()
+            .insert_module(module, program);
+        sources.push(source);
+    }
+    crate::analysis::ANALYSIS_COUNT.set(0);
+    let snapshot = session.analyze_project_cached(project, &host).unwrap();
+    assert_eq!(
+        crate::analysis::ANALYSIS_COUNT.get(),
+        4,
+        "two necessary passes for each of two modules"
+    );
+    for _ in 0..3 {
+        for source in &sources {
+            assert!(snapshot.document(*source).unwrap().first_error().is_none());
+        }
+        session.analyze_project_cached(project, &host).unwrap();
+    }
+    assert_eq!(crate::analysis::ANALYSIS_COUNT.get(), 4);
+}
+
+#[test]
 fn project_analysis_resolves_calls_across_independent_module_programs() {
     let mut sources = SourceDatabase::default();
     let api_source = sources.set_source("src/api.rils", "pub fn answer() -> i32 { 42 }");

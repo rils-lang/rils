@@ -13,7 +13,7 @@ pub struct VisibleName {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LexicalScope {
-    span: Span,
+    pub(super) span: Span,
     depth: usize,
     names: Vec<VisibleName>,
 }

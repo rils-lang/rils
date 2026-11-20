@@ -3,6 +3,7 @@ use std::{
     error::Error,
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use lsp_server::{Connection, Message, Notification, Request, Response};

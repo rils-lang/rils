@@ -578,7 +578,7 @@ impl Analyzer {
                 if let Some(name) = path.first() {
                     self.reference(
                         name,
-                        Span::new(span.start, span.start + name.len()),
+                        Span::in_source(span.source, span.start, span.start + name.len()),
                         SymbolKind::Type,
                     );
                 }

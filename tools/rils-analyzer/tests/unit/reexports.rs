@@ -42,6 +42,101 @@ fn declared_id(server: &Server, uri: &str, name: &str) -> rils_frontend::DefId {
 }
 
 #[test]
+fn documents_reuse_final_project_results_without_extra_analysis() {
+    use crate::document_analysis::DOCUMENT_ANALYSES;
+    DOCUMENT_ANALYSES.set(0);
+    let (mut server, _client, root) = workspace();
+    server.load_workspace().unwrap();
+    assert_eq!(
+        DOCUMENT_ANALYSES.get(),
+        0,
+        "loading must use project results"
+    );
+    let origin = path_to_file_uri(&root.join("one/src/origin.rils"));
+    let main = path_to_file_uri(&root.join("one/src/main.rils"));
+    let source = server.documents[&origin].source_id;
+    let unchanged = server.documents[&main].analysis.as_ref().unwrap().clone();
+    for project in &server.projects {
+        let snapshot = server.project_snapshot(project).unwrap();
+        for document in server.documents.values().filter(|document| {
+            server
+                .project_for_source(document.source_id)
+                .unwrap()
+                .root()
+                == project.root()
+        }) {
+            assert!(Arc::ptr_eq(
+                snapshot.document(document.source_id).unwrap(),
+                document.analysis.as_ref().unwrap()
+            ));
+        }
+    }
+    server
+        .update_document(
+            origin.clone(),
+            include_str!("../fixtures/reexports/origin_reordered.rils").into(),
+        )
+        .unwrap();
+    assert_eq!(
+        DOCUMENT_ANALYSES.get(),
+        0,
+        "edits must not analyze before or after the project pass"
+    );
+    assert!(!Arc::ptr_eq(
+        &unchanged,
+        server.documents[&main].analysis.as_ref().unwrap()
+    ));
+    let snapshot = server
+        .project_snapshot(&server.projects[0])
+        .unwrap()
+        .clone();
+    let document = snapshot.document(source).unwrap();
+    server
+        .analyze_document_text(
+            source,
+            include_str!("../fixtures/reexports/origin_reordered.rils"),
+            snapshot.visible_exports(),
+        )
+        .unwrap();
+    assert_eq!(
+        DOCUMENT_ANALYSES.get(),
+        1,
+        "only the temporary recovery overlay is analyzed independently"
+    );
+    assert!(Arc::ptr_eq(
+        document,
+        server.documents[&origin].analysis.as_ref().unwrap()
+    ));
+    server
+        .update_document(
+            origin.clone(),
+            include_str!("../fixtures/reexports/invalid_edit.rils").into(),
+        )
+        .unwrap();
+    assert!(
+        server.documents[&origin].analysis.is_err(),
+        "last-valid syntax cannot replace current parse errors"
+    );
+    assert_eq!(DOCUMENT_ANALYSES.get(), 1);
+    assert!(
+        server
+            .project_snapshot(&server.projects[0])
+            .unwrap()
+            .document(source)
+            .is_some(),
+        "project exports still use retained declarations"
+    );
+    server
+        .update_document(
+            origin.clone(),
+            include_str!("../fixtures/reexports/origin_reordered.rils").into(),
+        )
+        .unwrap();
+    assert!(server.documents[&origin].analysis.is_ok());
+    assert_eq!(DOCUMENT_ANALYSES.get(), 1);
+}
+
+#[test]
 fn project_cache_is_shared_by_queries_and_isolated_from_recovery_and_other_projects() {
     use std::sync::Arc;
     let (mut server, _client, root) = workspace();

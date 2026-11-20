@@ -17,7 +17,8 @@ fn analyzer_uses_inherited_signatures_and_reports_ambiguous_calls() {
                 source,
                 SourceId::new(1),
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         };
         let result = analysis(&document).unwrap();
         if ambiguous {

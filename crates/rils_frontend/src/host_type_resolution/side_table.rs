@@ -128,6 +128,39 @@ impl<'a> HostTypeResolutionView<'a> {
 }
 
 impl HostTypeResolutionResults {
+    pub(crate) fn into_documents(self) -> HashMap<SourceId, Self> {
+        let mut documents = HashMap::<SourceId, Self>::new();
+        for (id, name) in self.type_names {
+            documents
+                .entry(id.source)
+                .or_default()
+                .type_names
+                .insert(id, name);
+        }
+        for (id, path) in self.expression_paths {
+            documents
+                .entry(id.source)
+                .or_default()
+                .expression_paths
+                .insert(id, path);
+        }
+        for (id, path) in self.pattern_paths {
+            documents
+                .entry(id.source)
+                .or_default()
+                .pattern_paths
+                .insert(id, path);
+        }
+        for error in self.errors {
+            documents
+                .entry(error.span.source)
+                .or_default()
+                .errors
+                .push(error);
+        }
+        documents
+    }
+
     pub fn type_name(&self, id: TypeRefId) -> Option<&str> {
         self.type_names.get(&id).map(String::as_str)
     }

@@ -14,6 +14,29 @@ pub(crate) struct ExpressionIds {
 }
 
 impl ExpressionIds {
+    pub(super) fn into_documents(self) -> HashMap<SourceId, Self> {
+        let mut documents = HashMap::<SourceId, Self>::new();
+        for (id, span) in self.spans {
+            documents
+                .entry(id.source)
+                .or_default()
+                .spans
+                .insert(id, span);
+        }
+        for (span, ids) in self.by_span {
+            for id in ids {
+                documents
+                    .entry(id.source)
+                    .or_default()
+                    .by_span
+                    .entry(span)
+                    .or_default()
+                    .push(id);
+            }
+        }
+        documents
+    }
+
     pub(super) fn at(&self, span: Span) -> &[ExprId] {
         self.by_span.get(&span).map_or(&[], Vec::as_slice)
     }
