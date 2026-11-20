@@ -198,11 +198,11 @@ impl NativeRecordCodec {
                 }
                 Ok(value)
             }
-            (ty, value) if native_layouts::integer::layout(&ty).is_some() => {
+            (ty, value) if native_layouts::integer::supports(&ty) => {
                 native_layouts::integer::option_item(&value, &ty, layout)
                     .ok_or_else(|| format!("no integer codec for {ty}"))?
             }
-            (ty, value) if native_layouts::float::layout(&ty).is_some() => {
+            (ty, value) if native_layouts::float::supports(&ty) => {
                 native_layouts::float::option_item(&value, &ty, layout)
                     .ok_or_else(|| format!("no float codec for {ty}"))?
             }
@@ -295,11 +295,11 @@ impl NativeRecordCodec {
                 super::native_instance::validate_enum_layout(value.descriptor(), &definition)?;
                 super::native_instance::from_native(value, Rc::new(self.clone()))
             }
-            ty if native_layouts::integer::layout(&ty).is_some() => {
+            ty if native_layouts::integer::supports(&ty) => {
                 native_layouts::integer::field_value(value, &ty)
                     .ok_or_else(|| format!("no integer codec for {ty}"))?
             }
-            ty if native_layouts::float::layout(&ty).is_some() => {
+            ty if native_layouts::float::supports(&ty) => {
                 native_layouts::float::field_value(value, &ty)
                     .ok_or_else(|| format!("no float codec for {ty}"))?
             }

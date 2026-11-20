@@ -45,12 +45,19 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
                         .map(|number| crate::value::#native_constructor(number).into()),
                 ),
             },
+            quote!(#type_token),
         )
     }).collect::<Vec<_>>();
     let layout_variants = family.iter().map(|variants| &variants.0);
     let item_variants = family.iter().map(|variants| &variants.1);
     let field_value_variants = family.iter().map(|variants| &variants.2);
+    let supported_types = family.iter().map(|variants| &variants.3);
     quote! {
+        /// Select a declared codec without allocating a temporary layout.
+        pub fn supports(ty: &crate::Type) -> bool {
+            matches!(ty, #(#supported_types)|*)
+        }
+
         pub fn layout(ty: &crate::Type) -> Option<std::rc::Rc<rils_value::DynamicLayout>> {
             match ty { #(#layout_variants)* _ => None }
         }

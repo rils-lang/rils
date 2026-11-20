@@ -36,6 +36,7 @@ pub(crate) fn build(
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::IntegerLoop => vm::integer_loop(work),
+        Scenario::ModularLoop => vm::modular_loop(work),
         Scenario::NativeNumberReturns => {
             native_returns::benchmark(work, native_returns::Case::Number)
         }

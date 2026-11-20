@@ -50,6 +50,20 @@ pub(super) fn integer_loop(work: usize) -> Result<Benchmark, String> {
     )
 }
 
+pub(super) fn modular_loop(work: usize) -> Result<Benchmark, String> {
+    let count = i32::try_from(work).map_err(|_| "work does not fit in i32".to_owned())?;
+    let expected = (0..count).fold(1_i32, |x, _| (x * 17 + 11) % 1_000_003);
+    benchmark_case(
+        "vm_modular_loop.rils",
+        "run",
+        work,
+        Value::from(rils_runtime::value::native_i32(count)),
+        Value::from(rils_runtime::value::native_i32(expected)),
+        "vm-modular-loop",
+        Some("i32"),
+    )
+}
+
 pub(super) fn benchmark_case(
     case_name: &'static str,
     function: &'static str,

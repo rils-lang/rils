@@ -56,42 +56,92 @@ fn opaque_native_generic_leaf_survives_an_optional_field() {
 
 #[test]
 fn generated_number_codecs_round_trip_owned_record_payloads() {
-    let cases = [
-        (
-            Type::Integer(rils_execution::IntegerType::I8),
-            Value::from(rils_execution::value::native_i8(-8)),
-        ),
-        (
-            Type::I32,
-            Value::from(rils_execution::value::native_i32(42)),
-        ),
-        (
-            Type::USIZE,
-            Value::from(rils_execution::value::native_usize(usize::MAX)),
-        ),
-        (
-            Type::F64,
-            Value::from(rils_execution::value::native_f64(3.5)),
-        ),
-    ];
-    for (ty, value) in cases {
-        let restored = if let Some(layout) = native_layouts::integer::layout(&ty) {
-            let field = native_layouts::integer::option_item(&value, &ty, layout)
-                .unwrap()
-                .unwrap();
-            native_layouts::integer::field_value(field, &ty)
-                .unwrap()
-                .unwrap()
-        } else {
-            let layout = native_layouts::float::layout(&ty).unwrap();
-            let field = native_layouts::float::option_item(&value, &ty, layout)
-                .unwrap()
-                .unwrap();
-            native_layouts::float::field_value(field, &ty)
-                .unwrap()
-                .unwrap()
+    macro_rules! check {
+        ($rust:ty, $constructor:ident, $values:expr) => {
+            for input in $values {
+                let value = Value::from(rils_execution::value::$constructor(input));
+                let ty = Type::of_value(&value).unwrap();
+                let layout = native_layouts::integer::layout(&ty)
+                    .or_else(|| native_layouts::float::layout(&ty))
+                    .unwrap();
+                let mut codec = record_codec::NativeRecordCodec::default();
+                let encoded = codec.into_native(value, layout).unwrap();
+                assert_eq!(encoded.descriptor().rils_type(), &ty);
+                assert_eq!(
+                    encoded
+                        .with::<$rust, _>(|value| value.to_ne_bytes())
+                        .unwrap(),
+                    input.to_ne_bytes(),
+                    "encode {ty}"
+                );
+                let restored = codec.from_native(encoded).unwrap();
+                assert_eq!(Type::of_value(&restored), Some(ty.clone()));
+                assert_eq!(
+                    restored.get_cloned::<$rust>().unwrap().to_ne_bytes(),
+                    input.to_ne_bytes(),
+                    "decode {ty}"
+                );
+            }
         };
-        assert_eq!(restored, value, "round trip {ty}");
+    }
+    check!(i8, native_i8, [i8::MIN, 0, i8::MAX]);
+    check!(i16, native_i16, [i16::MIN, 0, i16::MAX]);
+    check!(i32, native_i32, [i32::MIN, 0, i32::MAX]);
+    check!(i64, native_i64, [i64::MIN, 0, i64::MAX]);
+    check!(i128, native_i128, [i128::MIN, 0, i128::MAX]);
+    check!(isize, native_isize, [isize::MIN, 0, isize::MAX]);
+    check!(u8, native_u8, [0, u8::MAX]);
+    check!(u16, native_u16, [0, u16::MAX]);
+    check!(u32, native_u32, [0, u32::MAX]);
+    check!(u64, native_u64, [0, u64::MAX]);
+    check!(u128, native_u128, [0, u128::MAX]);
+    check!(usize, native_usize, [0, usize::MAX]);
+    check!(
+        f32,
+        native_f32,
+        [
+            f32::MIN,
+            f32::MAX,
+            0.0,
+            -0.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN
+        ]
+    );
+    check!(
+        f64,
+        native_f64,
+        [
+            f64::MIN,
+            f64::MAX,
+            0.0,
+            -0.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN
+        ]
+    );
+}
+
+#[test]
+fn number_codecs_reject_mismatched_payloads_and_input_types() {
+    let mut codec = record_codec::NativeRecordCodec::default();
+    for ty in [Type::I32, Type::Float(rils_execution::FloatType::F32)] {
+        let mismatched = DynamicLayout::copy_of::<u32>(ty.clone());
+        let value = DynamicValue::from_rust(mismatched, 7_u32).unwrap();
+        assert!(
+            codec.from_native(value).is_err(),
+            "wrong Rust payload for {ty}"
+        );
+        let layout = native_layouts::integer::layout(&ty)
+            .or_else(|| native_layouts::float::layout(&ty))
+            .unwrap();
+        let value = Value::from(rils_execution::value::native_bool(true));
+        assert!(
+            codec.into_native(value, layout).is_err(),
+            "wrong input for {ty}"
+        );
     }
 }
 
