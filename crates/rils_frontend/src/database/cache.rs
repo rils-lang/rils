@@ -211,6 +211,7 @@ impl CompilationSession {
             self.projects[&id].module_graph(),
             host,
             &inherited,
+            self.projects[&id].entry_source(),
         ));
         self.projects
             .get_mut(&id)

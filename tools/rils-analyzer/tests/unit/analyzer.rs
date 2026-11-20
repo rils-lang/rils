@@ -302,7 +302,8 @@ fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
                 SourceId::UNKNOWN,
                 &host_contract,
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     Server {
@@ -538,7 +539,7 @@ fn hover_shows_expanded_type_aliases() {
         Document {
             source_id: SourceId::UNKNOWN,
             text: text.into(),
-            analysis: rils_frontend::analysis::analyze(text),
+            analysis: rils_frontend::analysis::analyze(text).map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -618,7 +619,8 @@ fn hover_describes_manifest_host_types() {
                 &HashMap::new(),
                 &host_types,
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1081,7 +1083,8 @@ fn completes_host_modules_functions_and_aliases() {
         Document {
             source_id: SourceId::UNKNOWN,
             text: text.into(),
-            analysis: rils_frontend::analysis::analyze_with_host_functions(text, &host_functions),
+            analysis: rils_frontend::analysis::analyze_with_host_functions(text, &host_functions)
+                .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1180,7 +1183,8 @@ fn completes_inherited_methods_for_named_host_types() {
                 text,
                 &host_functions,
                 &host_types,
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1221,7 +1225,7 @@ fn completes_integer_intrinsic_methods_and_associated_functions() {
         Document {
             source_id: SourceId::UNKNOWN,
             text: text.into(),
-            analysis: rils_frontend::analysis::analyze(text),
+            analysis: rils_frontend::analysis::analyze(text).map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1288,7 +1292,7 @@ fn completes_float_intrinsic_methods() {
         Document {
             source_id: SourceId::new(1),
             text: text.into(),
-            analysis: document_analysis,
+            analysis: document_analysis.map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1344,7 +1348,8 @@ text."#;
                 text,
                 SourceId::new(1),
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1392,7 +1397,8 @@ text."#;
                 expression_text,
                 SourceId::new(2),
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let expression_server = Server {
@@ -1517,7 +1523,8 @@ iterator."#;
                 text,
                 SourceId::new(1),
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1575,7 +1582,8 @@ iterator."#;
                 text,
                 SourceId::new(1),
                 &HashMap::new(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let server = Server {
@@ -1806,7 +1814,8 @@ fn completes_project_modules_public_items_and_crate_aliases() {
                 grouped,
                 source_id,
                 &server.hosts.loose.signatures(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let completion = server
@@ -1830,7 +1839,8 @@ fn completes_project_modules_public_items_and_crate_aliases() {
                 grouped_valid,
                 source_id,
                 &server.hosts.loose.signatures(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let definition = server
@@ -1880,7 +1890,8 @@ fn completes_project_modules_public_items_and_crate_aliases() {
                 grouped_alias,
                 source_id,
                 &server.hosts.loose.signatures(),
-            ),
+            )
+            .map(std::sync::Arc::new),
         },
     );
     let completion = server
@@ -2345,7 +2356,7 @@ fn parse_errors_remain_diagnostics_not_request_failures() {
     let document = Document {
         source_id: SourceId::UNKNOWN,
         text: text.into(),
-        analysis: result,
+        analysis: result.map(std::sync::Arc::new),
     };
     assert!(analysis(&document).is_none());
     assert_eq!(diagnostics(&document.text, &document.analysis).len(), 1);

@@ -145,7 +145,6 @@ impl Server {
                         )))?;
                 }
                 self.reanalyze_documents();
-                self.refresh_project_symbol_links();
                 self.publish_all_diagnostics()?;
             }
             _ => {}

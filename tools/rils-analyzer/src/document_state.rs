@@ -98,20 +98,14 @@ impl Server {
             .unwrap_or_else(|| self.parse_capabilities_for_uri(&uri));
         self.compilation
             .update_source(source_id, uri.clone(), text.clone(), capabilities);
-        let analysis = self.analyze_source(source_id, &HashMap::new());
-        self.documents.insert(
-            uri.clone(),
-            Document {
-                source_id,
-                text,
-                analysis,
-            },
-        );
+        self.documents
+            .insert(uri.clone(), Document::pending(source_id, text));
         if let Some(affected) = self.projects_affected_by_source(source_id) {
             self.reanalyze_selected_projects(Some(&affected));
-            self.refresh_project_symbol_links();
             self.publish_project_diagnostics(&affected)?;
         } else {
+            let analysis = self.analyze_source(source_id, &HashMap::new());
+            self.documents.get_mut(&uri).unwrap().analysis = analysis;
             let document = &self.documents[&uri];
             self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis))?;
         }

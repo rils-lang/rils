@@ -1,0 +1,5 @@
+use crate::library::{Record, identity, answer};
+fn main() -> i32 {
+    let record = Record { value: identity(answer()) };
+    record.value
+}

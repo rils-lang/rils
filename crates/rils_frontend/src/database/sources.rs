@@ -150,6 +150,12 @@ impl SourceDatabase {
         self.sources.get(&id).map(|entry| entry.parsed.clone())
     }
 
+    /// Borrow the cached parse, including a current-revision error, without
+    /// cloning syntax when a caller only needs to validate or inspect it.
+    pub fn parse_result(&self, id: SourceId) -> Option<Result<&Program, &FrontendError>> {
+        self.sources.get(&id).map(|entry| entry.parsed.as_ref())
+    }
+
     /// Returns the most recent successfully parsed revision when the current
     /// source revision is invalid. This is intended for editor tooling only;
     /// compilers must continue to use [`Self::parse`] and report the current

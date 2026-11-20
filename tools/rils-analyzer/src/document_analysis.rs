@@ -1,6 +1,11 @@
 //! Current document analysis and recovery share the owning project's declarations.
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static DOCUMENT_ANALYSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Server {
     /// Document results always describe the current revision. Last-valid syntax
     /// is retained separately for project exports, never for current source ranges.
@@ -8,9 +13,25 @@ impl Server {
         &self,
         source_id: SourceId,
         external_exports: &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
-    ) -> Result<DocumentAnalysis, FrontendError> {
-        let program = self.parse_source(source_id)?;
-        Ok(self.analyze_program(source_id, &program, external_exports, true))
+    ) -> Result<Arc<DocumentAnalysis>, FrontendError> {
+        let program = self
+            .compilation
+            .sources()
+            .parse_result(source_id)
+            .expect("document source is registered")
+            .map_err(Clone::clone)?;
+        if let Some(project) = self.project_for_source(source_id)
+            && let Some(snapshot) = self.project_snapshot(project)
+            && let Some(document) = snapshot.document(source_id)
+        {
+            return Ok(document.clone());
+        }
+        Ok(Arc::new(self.analyze_program(
+            source_id,
+            program,
+            external_exports,
+            true,
+        )))
     }
 
     pub(super) fn analyze_document_text(
@@ -33,6 +54,8 @@ impl Server {
         external_exports: &rils_frontend::exports::ExportTable,
         persistent: bool,
     ) -> DocumentAnalysis {
+        #[cfg(test)]
+        DOCUMENT_ANALYSES.update(|count| count + 1);
         let module_path = self
             .compilation
             .sources()
@@ -47,21 +70,6 @@ impl Server {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if persistent
-            && let Some(project) = self.project_for_source(source_id)
-            && let Some(index) = self.project_semantics(project)
-            && (index.module(source_id).is_some() || index.entry_source() == Some(source_id))
-            && let Some(snapshot) = self.project_snapshot(project)
-        {
-            return rils_frontend::analyze_module_with_host_and_declarations(
-                program,
-                source_id,
-                &module_path,
-                self.host_for_source(source_id),
-                external_exports,
-                snapshot.declarations(),
-            );
-        }
         let mut declarations = self
             .document_declarations(source_id, &module_path, program)
             .unwrap_or_else(|| {

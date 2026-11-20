@@ -87,7 +87,7 @@ pub(super) fn identifier_before(text: &str, end: usize) -> Option<&str> {
 }
 
 pub(super) fn analysis(document: &Document) -> Option<&DocumentAnalysis> {
-    document.analysis.as_ref().ok()
+    document.analysis.as_deref().ok()
 }
 
 pub(super) fn completion_target(text: &str, byte_offset: usize) -> Option<(String, String)> {
@@ -300,12 +300,13 @@ pub(super) fn signature_declaration(name: &str, signature: &FunctionSignature) -
     function_declaration(name, &signature.as_type())
 }
 
-pub(super) fn diagnostics(
+pub(super) fn diagnostics<T: std::borrow::Borrow<DocumentAnalysis>>(
     text: &str,
-    result: &Result<DocumentAnalysis, FrontendError>,
+    result: &Result<T, FrontendError>,
 ) -> Vec<Value> {
     match result {
         Ok(analysis) => analysis
+            .borrow()
             .diagnostics
             .iter()
             .map(|diagnostic| {

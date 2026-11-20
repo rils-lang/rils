@@ -219,35 +219,4 @@ impl Server {
             .projects()
             .find_map(|index| index.definition(id))
     }
-
-    pub(super) fn refresh_project_symbol_links(&mut self) {
-        let mut links = Vec::new();
-        for (uri, document) in &self.documents {
-            let Some(document_analysis) = analysis(document) else {
-                continue;
-            };
-            for (index, symbol) in document_analysis.symbols.iter().enumerate() {
-                if symbol.is_definition || symbol.definition_id.is_some() {
-                    continue;
-                }
-                if let Some(target) =
-                    self.project_symbol_id(uri, document, symbol.span.start, symbol.kind)
-                {
-                    links.push((uri.clone(), index, target));
-                }
-            }
-        }
-        for (uri, index, target) in links {
-            let Some(Ok(analysis)) = self
-                .documents
-                .get_mut(&uri)
-                .map(|document| &mut document.analysis)
-            else {
-                continue;
-            };
-            if let Some(symbol) = analysis.symbols.get_mut(index) {
-                symbol.definition_id = Some(target);
-            }
-        }
-    }
 }

@@ -41,6 +41,7 @@ pub(crate) fn analyze_project_with_host_declarations_and_contract(
         host_types,
         host_contract,
         &HashMap::new(),
+        None,
     )
     .analysis
 }
@@ -52,12 +53,13 @@ fn analyze_project_snapshot(
     host_types: &HashSet<String>,
     host_contract: Option<&rils_host::HostContract>,
     inherited_exports: &HashMap<String, Vec<ExternalModuleExport>>,
+    entry_source: Option<SourceId>,
 ) -> ProjectSemanticSnapshot {
     let root = syntax.root_program();
     let mut units =
         Vec::with_capacity(syntax.modules().len() + usize::from(!root.statements.is_empty()));
-    if !root.statements.is_empty() {
-        units.push((SourceId::UNKNOWN, Vec::new(), root));
+    if syntax.roots().len() != 0 {
+        units.push((entry_source.unwrap_or(SourceId::UNKNOWN), Vec::new(), root));
     }
     units.extend(syntax.modules().filter_map(|(id, program)| {
         let module = modules.module(id)?;
@@ -116,26 +118,37 @@ fn analyze_project_snapshot(
             .iter()
             .map(|(_, path, program)| (path.as_slice(), program)),
     ));
+    let mut documents = HashMap::new();
     for (source, path, program) in &units {
-        result.extend(
-            analyze_program_in_module_with_external_exports_and_host_types(
-                program,
-                *source,
-                host_functions,
-                host_types,
-                &resolved_exports,
-                path,
-                crate::analysis::ModuleAnalysisContext {
-                    host_contract,
-                    declaration_types: Some(&declaration_types),
-                },
-            ),
+        let analysis = analyze_program_in_module_with_external_exports_and_host_types(
+            program,
+            *source,
+            host_functions,
+            host_types,
+            &resolved_exports,
+            path,
+            crate::analysis::ModuleAnalysisContext {
+                host_contract,
+                declaration_types: Some(&declaration_types),
+            },
         );
+        for source in program
+            .statements
+            .iter()
+            .map(|statement| statement.span().source)
+            .chain([*source])
+        {
+            documents
+                .entry(source)
+                .or_insert_with(|| analysis.document_context());
+        }
+        result.extend(analysis);
     }
     let resolution_units = units
         .iter()
         .map(|(source, path, program)| (*source, path.as_slice(), program))
         .collect::<Vec<_>>();
+    result.def_map.link_project_symbols(&mut result.symbols);
     let definitions = result.def_map.clone();
     crate::semantic::resolve_project_calls(
         &resolution_units,
@@ -164,6 +177,7 @@ fn analyze_project_snapshot(
     result.sort_diagnostics();
     ProjectSemanticSnapshot::new(
         result,
+        documents,
         declaration_types,
         &units,
         host_functions,
@@ -197,7 +211,7 @@ pub fn analyze_project_with_host_and_external_exports(
     host: &rils_host::HostContract,
     external_exports: &HashMap<String, Vec<ExternalModuleExport>>,
 ) -> DocumentAnalysis {
-    project_snapshot_with_host(syntax, modules, host, external_exports).analysis
+    project_snapshot_with_host(syntax, modules, host, external_exports, None).analysis
 }
 
 pub(crate) fn project_snapshot_with_host(
@@ -205,6 +219,7 @@ pub(crate) fn project_snapshot_with_host(
     modules: &ModuleGraph,
     host: &rils_host::HostContract,
     external_exports: &crate::exports::ExportTable,
+    entry_source: Option<SourceId>,
 ) -> ProjectSemanticSnapshot {
     let host_functions = host.signatures();
     let host_types = host
@@ -218,6 +233,7 @@ pub(crate) fn project_snapshot_with_host(
         &host_types,
         Some(host),
         external_exports,
+        entry_source,
     )
 }
 

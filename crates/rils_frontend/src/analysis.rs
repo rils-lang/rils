@@ -3,6 +3,7 @@ mod collector;
 mod default_scope;
 mod derive_fields;
 mod details;
+mod documents;
 mod member_completion;
 mod result;
 mod scope;
@@ -36,6 +37,11 @@ mod imports;
 
 pub use crate::semantic::{SymbolContainer, SymbolKind};
 use imports::{ModuleExport, collect_module_exports};
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ANALYSIS_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone)]
 struct Definition {
@@ -598,6 +604,8 @@ impl Analyzer {
         inference_program: &Program,
         host_type_resolutions: &crate::HostTypeResolutionResults,
     ) -> DocumentAnalysis {
+        #[cfg(test)]
+        ANALYSIS_COUNT.update(|count| count + 1);
         self.collect_trait_members(&program.statements);
         self.collect_inherent_methods(&program.statements);
         self.collect_enum_variants(&program.statements);

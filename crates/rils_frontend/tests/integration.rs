@@ -14,6 +14,7 @@ mod conditional_traits;
 mod declaration_types;
 mod declared_calls;
 mod derive_field_registry;
+mod document_views;
 mod format_contracts;
 mod generic_callee_identity;
 mod generic_enum_inference;

@@ -213,7 +213,11 @@ fn reexports_preserve_original_identity_signature_fields_and_module_aliases() {
             symbol.span.source == main
                 && !symbol.is_definition
                 && symbol.name == "Data"
-                && symbol.span.start > generic.span.start
+                && symbol.span.start
+                    == include_str!("fixtures/reexports/main.rils")
+                        .find("value: Data")
+                        .unwrap()
+                        + "value: ".len()
         })
         .unwrap();
     assert_eq!(parameter_type.definition_id, generic.symbol_id);

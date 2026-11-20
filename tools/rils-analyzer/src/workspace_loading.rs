@@ -104,17 +104,10 @@ impl Server {
                     capabilities,
                 );
             self.workspace_documents.insert(uri.clone());
-            self.documents.insert(
-                uri,
-                Document {
-                    source_id,
-                    analysis: self.analyze_source(source_id, &HashMap::new()),
-                    text,
-                },
-            );
+            self.documents
+                .insert(uri, Document::pending(source_id, text));
         }
         self.reanalyze_documents();
-        self.refresh_project_symbol_links();
         Ok(())
     }
 }

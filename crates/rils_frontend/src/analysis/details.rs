@@ -227,7 +227,7 @@ pub(super) fn trait_detail(
 }
 
 pub(super) fn member_name_span(span: Span, name: &str) -> Span {
-    Span::new(span.end.saturating_sub(name.len()), span.end)
+    Span::in_source(span.source, span.end.saturating_sub(name.len()), span.end)
 }
 
 pub(super) fn source_path_segment_span(path: &[String], index: usize, span: Span) -> Span {
