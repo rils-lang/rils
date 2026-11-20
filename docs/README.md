@@ -7,7 +7,7 @@
 
 | 主题 | 内容 |
 | --- | --- |
-| [安装与环境包](installation.md) | 工具链安装、版本切换与源码构建 |
+| [安装与环境包](installation.md) | 工具链安装、命令行运行与步数设置、版本切换及源码构建 |
 | [语言手册](language/README.md) | 类型、所有权、函数、泛型、trait、集合、模块与 IO |
 | [可运行示例](../examples/README.md) | 按主题组织的脚本示例 |
 | [项目模型](project.md) | `rils.toml`、入口与模块加载 |

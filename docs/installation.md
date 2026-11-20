@@ -93,6 +93,26 @@ rils repl
 VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑器或自定义 LSP 客户端需要直接配置
 `rils-analyzer` 命令。
 
+### 命令行执行步数
+
+CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 100 万步上限。64 位程序的默认值
+约为 `1.84 × 10^19` 步，适用于需要持续运行的脚本和性能测试。这个设置覆盖源码、项目目录、
+字节码及 REPL。
+
+需要限额时，传入正整数 `--max-steps N`；参数可以放在子命令前后：
+
+```console
+rils --max-steps 1000000 examples/hello.rils
+rils run scripts/main.rilbc --max-steps 1000000
+rils run path/to/project --max-steps 1000000
+rils repl --max-steps 1000000
+```
+
+每次执行独立计算预算，REPL 每次输入重新计数。解释器步骤和 VM 指令的计数粒度不同，
+相同源码在两条执行路径中消耗的步数不保证一致。`0`、负数和超出平台范围的参数会被拒绝。
+调用深度仍使用默认的 1024；[Rust 嵌入 API](rust-embedding.md#执行限制与输出)的默认预算仍为
+100 万步，由宿主自行配置。需要保留旧 CLI 步数行为时，显式传入 `--max-steps 1000000`。
+
 ## 切换版本
 
 `rils-up` 使用独立版本并全局只安装一份，不属于任何 Rils toolchain。`PATH` 中的 `rils` 和

@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand};
+use std::num::NonZeroUsize;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -13,6 +14,19 @@ pub(crate) struct Cli {
 
     #[arg(value_name = "SCRIPT")]
     pub(crate) script: Option<String>,
+
+    /// Limit execution steps per invocation (default: platform maximum).
+    #[arg(long, global = true, value_name = "STEPS")]
+    pub(crate) max_steps: Option<NonZeroUsize>,
+}
+
+impl Cli {
+    pub(crate) fn execution_limits(&self) -> rils::ExecutionLimits {
+        rils::ExecutionLimits {
+            max_steps: self.max_steps.map_or(usize::MAX, NonZeroUsize::get),
+            ..rils::ExecutionLimits::default()
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]

@@ -3,6 +3,45 @@ use clap::Parser;
 use super::{Cli, CliCommand, HostManifestCommand};
 
 #[test]
+fn cli_uses_a_platform_maximum_step_budget_without_changing_host_defaults() {
+    for args in [
+        vec!["rils"],
+        vec!["rils", "repl"],
+        vec!["rils", "run", "app.rilbc"],
+    ] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        let limits = cli.execution_limits();
+        assert_eq!(limits.max_steps, usize::MAX);
+        assert_eq!(
+            limits.max_call_depth,
+            rils::ExecutionLimits::default().max_call_depth
+        );
+    }
+    assert_eq!(rils::ExecutionLimits::default().max_steps, 1_000_000);
+}
+
+#[test]
+fn execution_step_budget_is_global_and_positive() {
+    for args in [
+        vec!["rils", "--max-steps", "123", "app.rils"],
+        vec!["rils", "app.rils", "--max-steps", "123"],
+        vec!["rils", "--max-steps", "123", "run", "app.rilbc"],
+        vec!["rils", "run", "app.rilbc", "--max-steps", "123"],
+        vec!["rils", "repl", "--max-steps", "123"],
+    ] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert_eq!(cli.execution_limits().max_steps, 123);
+    }
+    let maximum = usize::MAX.to_string();
+    let cli = Cli::try_parse_from(["rils", "--max-steps", &maximum, "repl"]).unwrap();
+    assert_eq!(cli.execution_limits().max_steps, usize::MAX);
+    let overflow = (usize::MAX as u128 + 1).to_string();
+    for invalid in ["0", "-1", "abc", overflow.as_str()] {
+        assert!(Cli::try_parse_from(["rils", "--max-steps", invalid, "repl"]).is_err());
+    }
+}
+
+#[test]
 fn parses_nested_host_manifest_link_command() {
     let cli = Cli::try_parse_from([
         "rils",

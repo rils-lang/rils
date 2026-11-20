@@ -374,6 +374,9 @@ rils run scripts/main.rils
 ```
 
 `run` 可以直接执行 `.rils` 源文件，也可以执行 `.rilbc` 字节码；传入项目目录时会加载其 `rils.toml`。
+CLI 默认步数预算为平台的 `usize::MAX`，可用 `rils run scripts/main.rilbc --max-steps 1000000`
+显式限额；源码、项目目录和 REPL 使用同一选项，详见[命令行执行步数](installation.md#命令行执行步数)。
+Rust 嵌入 API 的默认预算保持不变。
 `compile` 仍不访问文件；CLI 和 `compile_file` 采用统一的项目/兼容模块加载规则，将入口和模块
 链接为一个 `.rilbc`。C# 的 `RilsRuntime.LoadBytecode(byte[])` 可直接消费 AssetBundle 或
 Addressables 中的 bytes，不要求发布包保留 `.rils` 文件布局。
