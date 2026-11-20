@@ -2,12 +2,28 @@
 use super::*;
 use crate::value::{Binding, Declaration};
 
-pub(super) fn same_function(left: &Binding, right: &Binding) -> bool {
+pub(super) fn same_binding(left: &Binding, right: &Binding) -> bool {
     match (left, right) {
         (Binding::Value(left), Binding::Value(right)) => left
             .callable()
             .zip(right.callable())
             .is_some_and(|(left, right)| left.same_target(&right)),
+        (Binding::Declaration(left), Binding::Declaration(right)) => match (left, right) {
+            (Declaration::BuiltinType(left), Declaration::BuiltinType(right)) => left == right,
+            (Declaration::StructType(left), Declaration::StructType(right)) => {
+                Rc::ptr_eq(left, right)
+            }
+            (Declaration::EnumType(left), Declaration::EnumType(right)) => Rc::ptr_eq(left, right),
+            (Declaration::TraitType(left), Declaration::TraitType(right)) => {
+                Rc::ptr_eq(left, right)
+            }
+            (Declaration::TypeAlias(left), Declaration::TypeAlias(right)) => {
+                Rc::ptr_eq(left, right)
+            }
+            (Declaration::HostType(left), Declaration::HostType(right)) => Rc::ptr_eq(left, right),
+            (Declaration::Module(left), Declaration::Module(right)) => Rc::ptr_eq(left, right),
+            _ => false,
+        },
         _ => false,
     }
 }

@@ -28,7 +28,7 @@ impl ProjectSemanticSnapshot {
         for (_, path, program) in units {
             collect_exports(program, path, Some(&analysis), &mut exports);
         }
-        crate::exports::extend_external_functions(&mut exports, host_functions, host_types);
+        crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
         resolve_reexports(
             &mut exports,
             units

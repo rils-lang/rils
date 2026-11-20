@@ -29,6 +29,7 @@ impl Analyzer {
             scope.insert(
                 name,
                 Definition {
+                    canonical_path: None,
                     external_function: None,
                     span: Some(span),
                     id,

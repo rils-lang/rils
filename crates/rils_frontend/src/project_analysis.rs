@@ -80,7 +80,7 @@ fn analyze_project_snapshot(
     for (_, path, program) in &units {
         collect_exports(program, path, None, &mut exports);
     }
-    crate::exports::extend_external_functions(&mut exports, host_functions, host_types);
+    crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
     resolve_reexports(
         &mut exports,
         units
@@ -110,7 +110,7 @@ fn analyze_project_snapshot(
         collect_exports(program, path, Some(analysis), &mut resolved_exports);
     }
 
-    crate::exports::extend_external_functions(&mut resolved_exports, host_functions, host_types);
+    crate::exports::extend_external_declarations(&mut resolved_exports, host_functions, host_types);
     let mut result = DocumentAnalysis::default();
     result.diagnostics.extend(resolve_reexports(
         &mut resolved_exports,

@@ -6,11 +6,12 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-pub fn extend_external_functions(
+pub fn extend_external_declarations(
     exports: &mut ExportTable,
     host: &HashMap<String, FunctionSignature>,
     host_types: &HashSet<String>,
 ) {
+    super::types::extend_builtin_types(exports, host_types);
     for declaration in rils_builtins::BUILTINS {
         if declaration.kind == rils_builtins::BuiltinKind::Function
             && let Some(signature) =
@@ -50,30 +51,7 @@ fn insert(
     host_types: &HashSet<String>,
 ) {
     let (module, name) = path.rsplit_once("::").unwrap_or(("", path));
-    let mut parent = String::new();
-    for segment in module.split("::").filter(|part| !part.is_empty()) {
-        let target = join_path(&parent, segment);
-        let members = exports.entry(parent.clone()).or_default();
-        // Associated host methods do not turn their nominal owner into a module.
-        if !host_types.contains(&target) && !members.iter().any(|export| export.name == segment) {
-            members.push(ExternalModuleExport {
-                canonical_path: target.clone(),
-                visibility: super::ExportVisibility::Public,
-                declaration_visibility: super::ExportVisibility::Public,
-                name: segment.into(),
-                target_module: Some(target.clone()),
-                span: None,
-                definition_id: None,
-                external_function: None,
-                kind: SymbolKind::Module,
-                inferred_type: None,
-                detail: Some(format!("module {target}")),
-                module_path: parent,
-                fields: Vec::new(),
-            });
-        }
-        parent = target;
-    }
+    ensure_module(exports, module, host_types);
     let members = exports.entry(module.into()).or_default();
     if members.iter().any(|export| export.name == name) {
         // Source declarations keep their identity, including a local name that
@@ -107,4 +85,31 @@ fn insert(
         module_path: module.into(),
         fields: Vec::new(),
     });
+}
+
+pub(super) fn ensure_module(exports: &mut ExportTable, module: &str, host_types: &HashSet<String>) {
+    let mut parent = String::new();
+    for segment in module.split("::").filter(|part| !part.is_empty()) {
+        let target = join_path(&parent, segment);
+        let members = exports.entry(parent.clone()).or_default();
+        // Associated host methods do not turn their nominal owner into a module.
+        if !host_types.contains(&target) && !members.iter().any(|export| export.name == segment) {
+            members.push(ExternalModuleExport {
+                canonical_path: target.clone(),
+                visibility: super::ExportVisibility::Public,
+                declaration_visibility: super::ExportVisibility::Public,
+                name: segment.into(),
+                target_module: Some(target.clone()),
+                span: None,
+                definition_id: None,
+                external_function: None,
+                kind: SymbolKind::Module,
+                inferred_type: None,
+                detail: Some(format!("module {target}")),
+                module_path: parent,
+                fields: Vec::new(),
+            });
+        }
+        parent = target;
+    }
 }

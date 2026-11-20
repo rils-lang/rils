@@ -113,6 +113,8 @@ fn same_declaration(left: &ExternalModuleExport, right: &ExternalModuleExport) -
         && left.target_module == right.target_module
         && if left.external_function.is_some() || right.external_function.is_some() {
             left.external_function == right.external_function
+        } else if left.span.is_none() && right.span.is_none() {
+            left.canonical_path == right.canonical_path
         } else {
             left.span == right.span
         }

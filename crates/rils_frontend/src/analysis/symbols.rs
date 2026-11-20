@@ -28,6 +28,7 @@ impl Analyzer {
         self.scopes.last_mut().expect("scope exists").insert(
             name.into(),
             Definition {
+                canonical_path: None,
                 external_function: None,
                 span: (!is_synthetic).then_some(span),
                 id: (!is_synthetic).then_some(id),
