@@ -16,8 +16,7 @@ impl Server {
         let Some(project) = self.project_for_source(document.source_id) else {
             return;
         };
-        let exports =
-            project_index::collect_external_exports(self).for_project(self, project, true);
+        let exports = self.external_exports_for_source(document.source_id);
         let current = file_uri_to_path(uri)
             .and_then(|path| project.module_for_file(&path))
             .map(|file| {

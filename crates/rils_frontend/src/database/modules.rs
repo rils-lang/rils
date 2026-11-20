@@ -76,6 +76,11 @@ impl ProjectSemanticIndex {
         );
     }
 
+    pub(crate) fn replace_def_map(&mut self, def_map: &DefMap) {
+        self.definitions.clear();
+        self.index_def_map(def_map);
+    }
+
     pub fn definition(&self, id: DefId) -> Option<&DefinitionData> {
         self.definitions.get(&id)
     }

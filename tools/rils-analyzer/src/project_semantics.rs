@@ -45,8 +45,7 @@ impl Server {
                 capabilities,
             );
         }
-        self.rebuild_project_semantics(None, selected);
-        let exports = project_index::collect_external_exports(self);
+        self.rebuild_project_semantics(selected);
         let analyses = self
             .documents
             .values()
@@ -57,10 +56,7 @@ impl Server {
                 })
             })
             .map(|document| {
-                let external_exports = self
-                    .project_for_source(document.source_id)
-                    .map(|project| exports.for_project(self, project, true))
-                    .unwrap_or_default();
+                let external_exports = self.external_exports_for_source(document.source_id);
                 (
                     document.source_id,
                     self.analyze_source(document.source_id, &external_exports),
@@ -72,14 +68,9 @@ impl Server {
                 document.analysis = analysis.clone();
             }
         }
-        self.rebuild_project_semantics(Some(&exports), selected);
     }
 
-    pub(super) fn rebuild_project_semantics(
-        &mut self,
-        inherited_exports: Option<&project_index::ProjectExportIndex>,
-        selected: Option<&HashSet<PathBuf>>,
-    ) {
+    pub(super) fn rebuild_project_semantics(&mut self, selected: Option<&HashSet<PathBuf>>) {
         if selected.is_none() {
             self.compilation.clear_projects();
         }
@@ -101,7 +92,6 @@ impl Server {
             let project_id = self
                 .compilation
                 .register_project(project_session_name(project));
-            let host = self.host_for_project(project).clone();
             let mut index = ProjectSemanticIndex::default();
             for dependency in project.language_dependencies() {
                 match dependency {
@@ -152,49 +142,44 @@ impl Server {
                 syntax.insert_module(module_ids[&module], program);
             }
             self.compilation.prepare_project(project_id);
-
-            let analysis = {
-                let semantics = self
+        }
+        // Topology is installed first; dependencies are analyzed before consumers.
+        let mut pending = self
+            .projects
+            .iter()
+            .filter(|project| selected.is_none_or(|selected| selected.contains(project.root())))
+            .collect::<Vec<_>>();
+        while !pending.is_empty() {
+            let ready = pending.iter().position(|project| {
+                let id = self
                     .compilation
-                    .project(project_id)
-                    .expect("registered project must have semantic storage");
-                let syntax = self
-                    .compilation
-                    .project_syntax(project_id)
-                    .expect("registered project must have syntax storage");
-                let language_dependency = project
-                    .language_dependencies()
-                    .any(|dependency| dependency == LanguagePackageKind::StandardLibrary);
-                if language_dependency {
-                    if let Some(exports) = inherited_exports {
-                        let language_exports = exports.dependencies_for_project(self, project);
-                        rils_frontend::analyze_project_with_host_and_external_exports(
-                            syntax,
-                            semantics.module_graph(),
-                            &host,
-                            &language_exports,
-                        )
-                    } else {
-                        rils_frontend::analyze_project_with_host(
-                            syntax,
-                            semantics.module_graph(),
-                            &host,
-                        )
-                    }
-                } else {
-                    rils_frontend::analyze_project_with_host(
-                        syntax,
-                        semantics.module_graph(),
-                        &host,
-                    )
-                }
+                    .project_id(&project_session_name(project))
+                    .unwrap();
+                self.compilation
+                    .project(id)
+                    .unwrap()
+                    .dependencies()
+                    .all(|dependency| {
+                        !pending.iter().any(|candidate| {
+                            self.compilation
+                                .project_id(&project_session_name(candidate))
+                                == Some(dependency)
+                        })
+                    })
+            });
+            let Some(ready) = ready else {
+                let _ = self.show_workspace_error("cyclic project analysis dependencies".into());
+                break;
             };
-            self.compilation
-                .project_mut(project_id)
-                .expect("registered project must have semantic storage")
-                .index_def_map(&analysis.def_map);
-            self.compilation
-                .set_project_analysis(project_id, &host, analysis);
+            let project = pending.remove(ready);
+            let id = self
+                .compilation
+                .project_id(&project_session_name(project))
+                .unwrap();
+            let host = self.host_for_project(project).clone();
+            if let Err(error) = self.compilation.analyze_project_cached(id, &host) {
+                let _ = self.show_workspace_error(error.to_string());
+            }
         }
     }
 

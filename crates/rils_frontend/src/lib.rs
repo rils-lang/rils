@@ -37,8 +37,8 @@ mod type_inference;
 pub use rils_syntax::{ast, default, format, lexer, source, token, types};
 
 pub use database::{
-    CompilationSession, ModuleData, ModuleGraph, ProjectId, ProjectModuleId, ProjectSemanticIndex,
-    ProjectSyntax, SourceDatabase,
+    CompilationSession, ModuleData, ModuleGraph, ProjectCacheError, ProjectId, ProjectModuleId,
+    ProjectSemanticIndex, ProjectSyntax, SourceDatabase,
 };
 pub use error::FrontendError;
 pub use host_analysis::{
@@ -52,8 +52,8 @@ pub use host_type_resolution::{
 pub use numeric_literals::{NumericLiteralError, concretize_numeric_literal};
 pub use parser::{parse, parse_with_capabilities};
 pub use project_analysis::{
-    analyze_project_with_host, analyze_project_with_host_and_external_exports,
-    analyze_project_with_host_declarations,
+    ProjectSemanticSnapshot, analyze_project_with_host,
+    analyze_project_with_host_and_external_exports, analyze_project_with_host_declarations,
 };
 pub use rils_builtins::{
     FLOAT_INTRINSICS, INTEGER_INTRINSICS, IntrinsicDeclaration, IntrinsicKind, TypePattern,

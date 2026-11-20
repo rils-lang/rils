@@ -8,6 +8,7 @@ struct SourceEntry {
     text: String,
     initialized: bool,
     revision: u64,
+    generation: u64,
     parsed: Result<Program, FrontendError>,
     capabilities: ParseCapabilities,
     /// The last syntax tree that parsed successfully before the current edit.
@@ -131,6 +132,11 @@ impl SourceDatabase {
         self.sources.get(&id).map(|entry| entry.revision)
     }
 
+    /// Changes for every parsed input, including initial text and parser capabilities.
+    pub(super) fn generation(&self, id: SourceId) -> Option<u64> {
+        self.sources.get(&id).map(|entry| entry.generation)
+    }
+
     pub fn parse_capabilities(&self, id: SourceId) -> Option<ParseCapabilities> {
         self.sources.get(&id).map(|entry| entry.capabilities)
     }
@@ -193,6 +199,7 @@ impl SourceDatabase {
                 text,
                 initialized,
                 revision: 0,
+                generation: 0,
                 parsed,
                 capabilities,
                 last_valid: None,
@@ -208,6 +215,10 @@ impl SourceDatabase {
         if entry.initialized && !text_changed && !capabilities_changed {
             return;
         }
+        entry.generation = entry
+            .generation
+            .checked_add(1)
+            .expect("source generation overflow");
         entry.text = text;
         if entry.initialized && text_changed {
             entry.revision = entry

@@ -11,7 +11,6 @@ mod external_function_exports;
 mod generic_type_defaults;
 mod native_callback;
 mod structural_sequences;
-use crate::project_index;
 use lsp_server::Connection;
 use rils_frontend::FunctionSignature;
 use rils_frontend::analysis::analyze_with_source_id_and_external_exports_and_host_types;
@@ -1939,9 +1938,14 @@ fn project_exports_are_scoped_to_their_own_project() {
         next_source_id: 1,
     };
     server.load_workspace().unwrap();
-    let exports = project_index::collect_external_exports(&server);
-    let first_exports = exports.for_project(&server, &server.projects[0], false);
-    let second_exports = exports.for_project(&server, &server.projects[1], false);
+    let first_exports = server
+        .project_snapshot(&server.projects[0])
+        .unwrap()
+        .exports();
+    let second_exports = server
+        .project_snapshot(&server.projects[1])
+        .unwrap()
+        .exports();
     assert!(
         first_exports
             .get("main")
