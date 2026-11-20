@@ -92,6 +92,8 @@ impl AnalysisDiagnostic {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentAnalysis {
+    /// Revisions supplying persistent declaration IDs; IDs alone are not cache keys.
+    pub source_revisions: HashMap<crate::SourceId, u64>,
     pub(super) lexical_scopes: Vec<scope::LexicalScope>,
     pub(super) associated_owners: HashMap<Span, Type>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
@@ -165,6 +167,7 @@ impl DocumentAnalysis {
         self.bound_trait_members.extend(other.bound_trait_members);
         self.declared_fields.extend(other.declared_fields);
         self.lexical_scopes.extend(other.lexical_scopes);
+        self.source_revisions.extend(other.source_revisions);
         self.diagnostics.extend(other.diagnostics);
         self.ownership_diagnostics
             .extend(other.ownership_diagnostics);

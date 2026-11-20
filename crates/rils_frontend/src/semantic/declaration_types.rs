@@ -64,6 +64,7 @@ struct Alias {
 /// Generic variables remain variables; this table never invents a layout.
 #[derive(Clone, Debug)]
 pub struct DeclarationTypeResolver {
+    pub(crate) identities: crate::database::DeclarationIdentities,
     exports: std::sync::Arc<crate::exports::ExportTable>,
     copy_types: crate::copy_types::CopyTypes,
     inline_layouts: crate::recursive_types::InlineLayouts,
@@ -87,6 +88,13 @@ pub struct DeclarationTypeResolver {
 }
 
 impl DeclarationTypeResolver {
+    /// Attach identities from a registered source snapshot. Recovery-only text
+    /// should use an ordinary resolver instead of borrowing another revision's IDs.
+    pub fn retain_source_identities(&mut self, sources: &crate::SourceDatabase, program: &Program) {
+        self.identities
+            .extend(sources.declaration_identities(program));
+    }
+
     pub(crate) fn inline_layouts(&self) -> &crate::recursive_types::InlineLayouts {
         &self.inline_layouts
     }

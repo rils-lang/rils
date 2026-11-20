@@ -192,6 +192,10 @@ impl SemanticOwnerIds {
             span.source
         };
         let next = self.next_impl_by_source.entry(source).or_insert(0);
+        assert!(
+            *next < crate::database::identities::PERSISTENT_ID_BIT,
+            "impl id overflow"
+        );
         let id = ImplId {
             source,
             local: *next,
@@ -199,6 +203,10 @@ impl SemanticOwnerIds {
         *next = next.checked_add(1).expect("impl id overflow");
         self.impls.push((span, id));
         id
+    }
+
+    pub(crate) fn record_impl(&mut self, span: Span, id: ImplId) {
+        self.impls.push((span, id));
     }
 }
 

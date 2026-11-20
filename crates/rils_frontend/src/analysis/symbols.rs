@@ -60,12 +60,23 @@ impl Analyzer {
         } else {
             span.source
         };
-        let next_symbol = self.next_symbol.entry(source).or_insert(1);
-        let id = SymbolId {
-            source,
-            local: *next_symbol,
-        };
-        *next_symbol = next_symbol.checked_add(1).expect("symbol id overflow");
+        let id = self
+            .declaration_types
+            .identities
+            .definition(span)
+            .unwrap_or_else(|| {
+                let next_symbol = self.next_symbol.entry(source).or_insert(1);
+                assert!(
+                    *next_symbol < crate::database::identities::PERSISTENT_ID_BIT,
+                    "symbol id overflow"
+                );
+                let id = SymbolId {
+                    source,
+                    local: *next_symbol,
+                };
+                *next_symbol = next_symbol.checked_add(1).expect("symbol id overflow");
+                id
+            });
         self.result.symbols.push(SymbolOccurrence {
             external_function: None,
             name: name.into(),

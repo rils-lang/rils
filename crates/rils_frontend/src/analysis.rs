@@ -621,6 +621,7 @@ impl Analyzer {
         }
         self.type_references(program);
         let mut inference_functions = self.host_functions.clone();
+        self.result.source_revisions = self.declaration_types.identities.revisions().clone();
         let declaration_types = self.declaration_types.clone();
         for (module, exports) in &self.module_exports {
             for export in exports {

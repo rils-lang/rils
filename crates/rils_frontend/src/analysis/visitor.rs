@@ -223,7 +223,11 @@ impl Analyzer {
                 span,
                 ..
             } => {
-                self.owner_ids.allocate_impl(*span, self.source_id);
+                if let Some(id) = self.declaration_types.identities.implementation(*span) {
+                    self.owner_ids.record_impl(*span, id);
+                } else {
+                    self.owner_ids.allocate_impl(*span, self.source_id);
+                }
                 let self_type = match target {
                     Type::Named { name, .. } => Some(name.clone()),
                     _ => None,

@@ -139,7 +139,7 @@ impl Server {
                         })
                     })
             });
-            self.compilation.replace_project(project_id, index);
+            let module_ids = self.compilation.replace_project(project_id, index);
             let syntax = self
                 .compilation
                 .project_syntax_mut(project_id)
@@ -149,7 +149,7 @@ impl Server {
                 syntax.push_root(program);
             }
             for (module, program) in programs {
-                syntax.insert_module(module, program);
+                syntax.insert_module(module_ids[&module], program);
             }
             self.compilation.prepare_project(project_id);
 
