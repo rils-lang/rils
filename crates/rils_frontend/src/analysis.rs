@@ -45,6 +45,7 @@ thread_local! {
 
 #[derive(Clone)]
 struct Definition {
+    canonical_path: Option<String>,
     span: Option<Span>,
     id: Option<SymbolId>,
     external_function: Option<ExternalFunction>,
@@ -383,7 +384,11 @@ impl Analyzer {
                     .collect()
             });
         }
-        crate::exports::extend_external_functions(&mut module_exports, host_functions, host_types);
+        crate::exports::extend_external_declarations(
+            &mut module_exports,
+            host_functions,
+            host_types,
+        );
         crate::exports::mark_language_functions(&mut module_exports, program);
         let export_diagnostics =
             crate::exports::resolve_reexports(&mut module_exports, [(module_path, program)]);
@@ -428,6 +433,7 @@ impl Analyzer {
             globals.insert(
                 name.into(),
                 Definition {
+                    canonical_path: None,
                     external_function: None,
                     span: None,
                     id: None,
@@ -441,6 +447,7 @@ impl Analyzer {
                 globals.insert(
                     (*name).into(),
                     Definition {
+                        canonical_path: None,
                         external_function: None,
                         span: None,
                         id: None,
@@ -460,6 +467,7 @@ impl Analyzer {
                     continue;
                 }
                 globals.entry(export.name.clone()).or_insert(Definition {
+                    canonical_path: Some(export.canonical_path.clone()),
                     external_function: export.external_function.clone(),
                     span: export.span,
                     id: export.definition_id,
@@ -483,6 +491,7 @@ impl Analyzer {
             globals.insert(
                 builtin.path.into(),
                 Definition {
+                    canonical_path: Some(builtin.path.into()),
                     external_function: None,
                     span: None,
                     id: None,
@@ -495,6 +504,7 @@ impl Analyzer {
             globals.insert(
                 name.into(),
                 Definition {
+                    canonical_path: None,
                     external_function: None,
                     span: None,
                     id: None,
@@ -510,6 +520,7 @@ impl Analyzer {
                 continue;
             };
             globals.entry(root.into()).or_insert(Definition {
+                canonical_path: None,
                 external_function: None,
                 span: None,
                 id: None,
@@ -526,6 +537,7 @@ impl Analyzer {
                 continue;
             };
             globals.entry(root.into()).or_insert(Definition {
+                canonical_path: None,
                 external_function: None,
                 span: None,
                 id: None,

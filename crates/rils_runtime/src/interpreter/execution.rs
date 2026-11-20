@@ -143,9 +143,9 @@ impl Interpreter {
                         if let Some((name, _)) = values.iter().find(|(name, value)| {
                             let scope = environment.borrow();
                             scope.contains_local(name)
-                                && !scope.binding(name).is_some_and(|existing| {
-                                    imports::same_function(&existing, value)
-                                })
+                                && !scope
+                                    .binding(name)
+                                    .is_some_and(|existing| imports::same_binding(&existing, value))
                         }) {
                             return Err(RuntimeError::new(
                                 format!("name `{name}` is already defined"),

@@ -59,6 +59,7 @@ mod native_storage_cutover;
 mod native_sum_consumers;
 mod native_sum_methods;
 mod native_trait_methods;
+mod native_type_reexports;
 mod numeric_defaults;
 mod numeric_dispatch;
 mod option_default;

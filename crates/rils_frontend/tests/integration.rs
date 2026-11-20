@@ -31,6 +31,7 @@ mod method_requirements;
 mod module_visibility;
 mod native_map_iterator;
 mod native_self_factories;
+mod native_type_reexports;
 mod ownership_diagnostics;
 mod partial_eq_constraints;
 mod prelude_scope;

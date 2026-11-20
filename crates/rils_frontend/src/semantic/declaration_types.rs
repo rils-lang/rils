@@ -185,7 +185,15 @@ impl DeclarationTypeResolver {
                     crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait
                 ) {
                     let canonical = export.canonical_path.clone();
-                    self.types.insert(canonical);
+                    // Catalog-only exports are native identities, not source declarations.
+                    // Treating them as nominal source types would prevent Option/Result and
+                    // primitive aliases from normalizing to their language representation.
+                    if export.span.is_some()
+                        || (crate::standard_library::builtin_type_name(&canonical).is_none()
+                            && crate::standard_library::builtin_trait_name(&canonical).is_none())
+                    {
+                        self.types.insert(canonical);
+                    }
                 }
             }
             // A glob can introduce several declarations under one spelling.
@@ -240,6 +248,7 @@ impl DeclarationTypeResolver {
             result.collect(&program.statements, module);
             crate::exports::collect_exports(program, module, None, &mut exports);
         }
+        crate::exports::extend_builtin_types(&mut exports, &HashSet::new());
         crate::exports::resolve_reexports(&mut exports, programs.iter().copied());
         result.extend_exports(&exports);
         result.copy_types = crate::copy_types::collect(&programs, &result);
