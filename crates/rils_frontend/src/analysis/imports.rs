@@ -163,11 +163,10 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         {
             continue;
         }
-        if !analyzer.replaces_builtin(&export.name, import.span, export.kind)
-            && analyzer
-                .scopes
-                .last()
-                .is_some_and(|scope| scope.contains_key(&export.name))
+        if analyzer
+            .scopes
+            .last()
+            .is_some_and(|scope| scope.contains_key(&export.name))
         {
             analyzer.result.diagnostics.push(AnalysisDiagnostic::error(
                 format!("`{}` is already defined in this scope", export.name),

@@ -177,10 +177,10 @@ fn iterator_item(iterator: &Type, items: &[IteratorItem]) -> Option<Type> {
 }
 
 fn qualify(module: &[String], name: &str) -> String {
-    if module.is_empty() || name.contains("::") {
+    if name.contains("::") {
         name.to_owned()
     } else {
-        format!("{}::{name}", module.join("::"))
+        crate::semantic::source_type_path(module, name)
     }
 }
 

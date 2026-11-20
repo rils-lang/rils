@@ -13,8 +13,8 @@ impl Analyzer {
         };
         let mut scope = self
             .scopes
-            .first()
-            .into_iter()
+            .iter()
+            .take(2)
             .flatten()
             .filter(|(_, definition)| definition.span.is_none())
             .map(|(name, definition)| (name.clone(), definition.clone()))

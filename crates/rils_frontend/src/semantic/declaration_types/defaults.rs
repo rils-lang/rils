@@ -48,7 +48,7 @@ impl DeclarationTypeResolver {
             // Qualify before substituting: caller arguments already have identities.
             let default = self.qualify_projections_inner(default, &bounds, module, visiting);
             let default = self.expand(&default, module, visiting);
-            let default = self.expand(&default.substitute(&bindings), &[], visiting);
+            let default = self.expand_canonical(&default.substitute(&bindings), visiting);
             visiting.remove(&key);
             bindings.insert(parameter.name.clone(), default.clone());
             arguments.push(default);
@@ -87,13 +87,17 @@ impl DeclarationTypeResolver {
     /// Validate the spelling before alias expansion, preserving alias bounds
     /// and detecting cycles even when an unused declaration has a bad default.
     pub(crate) fn type_application_error(&self, ty: &Type, module: &[String]) -> Option<String> {
-        self.application_error(ty, module, &mut HashSet::new(), &HashMap::new())
+        self.application_error(ty, Some(module), &mut HashSet::new(), &HashMap::new())
+    }
+
+    pub(crate) fn canonical_type_application_error(&self, ty: &Type) -> Option<String> {
+        self.application_error(ty, None, &mut HashSet::new(), &HashMap::new())
     }
 
     fn application_error(
         &self,
         ty: &Type,
-        module: &[String],
+        module: Option<&[String]>,
         active: &mut HashSet<String>,
         outer_bindings: &HashMap<String, Type>,
     ) -> Option<String> {
@@ -105,7 +109,7 @@ impl DeclarationTypeResolver {
         let Type::Named { name, arguments } = ty else {
             return None;
         };
-        let name = self.path(name, module, &mut HashSet::new())?;
+        let name = self.normalized_path(name, module)?;
         let declaration = self.type_parameters.get(&name)?;
         let parameters = &declaration.parameters;
         let minimum = parameters
@@ -126,7 +130,12 @@ impl DeclarationTypeResolver {
                 (
                     parameter.name.clone(),
                     self.resolve_canonical(
-                        &self.resolve(argument, module).substitute(outer_bindings),
+                        &module
+                            .map_or_else(
+                                || self.resolve_canonical(argument),
+                                |module| self.resolve(argument, module),
+                            )
+                            .substitute(outer_bindings),
                     ),
                 )
             })
@@ -144,7 +153,8 @@ impl DeclarationTypeResolver {
                     parameter.name
                 ));
             }
-            let error = self.application_error(default, &declaration.module, active, &bindings);
+            let error =
+                self.application_error(default, Some(&declaration.module), active, &bindings);
             active.remove(&key);
             if error.is_some() {
                 return error;
@@ -180,7 +190,8 @@ impl DeclarationTypeResolver {
             if active.insert(key.clone()) {
                 // Validate each alias layer before erasing its declaration and
                 // bounds. Only argument values cross into the defining module.
-                let error = self.application_error(&alias.target, &alias.module, active, &bindings);
+                let error =
+                    self.application_error(&alias.target, Some(&alias.module), active, &bindings);
                 active.remove(&key);
                 return error;
             }

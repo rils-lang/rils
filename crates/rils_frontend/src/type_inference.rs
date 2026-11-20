@@ -64,11 +64,7 @@ enum VariantDefinition {
 }
 
 fn qualified_type_name(prefix: &[String], name: &str) -> String {
-    if prefix.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{}::{name}", prefix.join("::"))
-    }
+    crate::semantic::source_type_path(prefix, name)
 }
 
 pub(crate) fn infer_with_host_functions_and_host_types(

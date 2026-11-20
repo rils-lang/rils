@@ -38,7 +38,11 @@ impl DeclarationTypeResolver {
             _ => return,
         };
         self.symbols.insert(
-            crate::exports::join_path(&module.join("::"), name),
+            if matches!(kind, SymbolKind::Type | SymbolKind::Trait) {
+                source_type_path(module, name)
+            } else {
+                crate::exports::join_path(&module.join("::"), name)
+            },
             (*span, kind),
         );
     }

@@ -68,12 +68,7 @@ impl<'a> Checker<'a> {
                 }
                 Stmt::Enum { name, variants, .. } => {
                     self.enums.insert(
-                        module
-                            .iter()
-                            .map(String::as_str)
-                            .chain([name.as_str()])
-                            .collect::<Vec<_>>()
-                            .join("::"),
+                        crate::semantic::source_type_path(module, name),
                         variants
                             .iter()
                             .map(|variant| match variant {

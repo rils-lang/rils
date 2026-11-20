@@ -1,0 +1,2 @@
+trait Default { fn required(&self) -> i32; }
+impl Default for i32 {}

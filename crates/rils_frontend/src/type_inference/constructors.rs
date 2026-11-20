@@ -12,6 +12,15 @@ pub(super) fn standard_constructor(path: &str) -> Option<&'static str> {
 }
 
 impl Inferencer<'_> {
+    pub(super) fn imported_sum_constructor(&self, path: &str) -> Option<&'static str> {
+        let canonical = self.declaration_types.variant_path(path, &self.module_path);
+        standard_constructor(
+            &canonical
+                .map(|path| path.join("::"))
+                .unwrap_or_else(|| path.to_owned()),
+        )
+    }
+
     pub(super) fn sum_constructor(&self, callee: &Expr) -> Option<&'static str> {
         match callee {
             Expr::Variable { name, .. } => self.lookup(name)?.constructor,
@@ -20,7 +29,7 @@ impl Inferencer<'_> {
                     .host_types
                     .resolved_expression_path(callee)
                     .unwrap_or(segments);
-                standard_constructor(&segments.join("::"))
+                self.imported_sum_constructor(&segments.join("::"))
             }
             _ => None,
         }

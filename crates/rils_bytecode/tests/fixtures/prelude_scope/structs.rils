@@ -1,0 +1,22 @@
+use core::option::Option as NativeOption;
+use core::result::Result as NativeResult;
+use core::collections::Vec as NativeVec;
+struct Option { value: i32 }
+struct Result { value: i32 }
+struct Vec<T> { value: T }
+impl Default for Option {
+    fn default() -> Self { Option { value: 20 } }
+}
+fn identity<T>(value: T) -> T { value }
+fn check() -> bool {
+    let left = Option::default();
+    let right = Result { value: 22 };
+    let own = Vec { value: identity(left.value + right.value) };
+    let mut native = NativeVec::<i32>::new();
+    native.push(own.value);
+    let mut copied = native.clone();
+    let option: NativeOption<i32> = Some(copied.pop().unwrap());
+    let result: NativeResult<i32, string> = Ok(option.unwrap());
+    result.unwrap() == 42
+}
+check()

@@ -27,6 +27,7 @@ mod visit;
 
 pub use declaration_types::{
     DeclarationTypeResolver, SourceMethodId, TraitObligation, requires_storage_declaration,
+    source_type_path,
 };
 pub use expression_ids::ExpressionIdentityMap;
 pub(crate) use expression_ids::{ExpressionIds, ExpressionTypes};

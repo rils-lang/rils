@@ -478,11 +478,7 @@ fn check_impl_generic_bounds(
 }
 
 fn qualified(path: &[String], name: &str) -> String {
-    if path.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{}::{name}", path.join("::"))
-    }
+    crate::semantic::source_type_path(path, name)
 }
 
 #[cfg(test)]

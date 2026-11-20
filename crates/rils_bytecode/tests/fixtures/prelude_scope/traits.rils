@@ -1,0 +1,22 @@
+use core::default::Default as NativeDefault;
+use core::clone::Clone as NativeClone;
+trait Default {
+    fn code(&self) -> i32 { 20 }
+}
+trait Clone {
+    fn value(&self) -> i32;
+}
+impl Default for i32 {}
+impl Clone for i32 {
+    fn value(&self) -> i32 { *self }
+}
+fn read<T: Default + Clone>(value: &T) -> i32 {
+    value.code() + value.value()
+}
+fn check() -> bool {
+    let zero = <i32 as NativeDefault>::default();
+    let initial = 22;
+    let value = <i32 as NativeClone>::clone(&initial);
+    read(&value) == 42 && zero == 0
+}
+check()

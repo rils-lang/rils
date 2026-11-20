@@ -91,16 +91,17 @@ impl Inferencer<'_> {
                                 }
                             }
                         }
+                        bindings.extend(
+                            self.declaration_types
+                                .imported_variants(&import.path, &self.module_path),
+                        );
                         for (name, ty) in bindings {
-                            self.scopes.last_mut().expect("scope exists").insert(
-                                name.clone(),
-                                Binding {
-                                    constructor: constructors::standard_constructor(&format!(
-                                        "{prefix}{name}"
-                                    )),
-                                    ty,
-                                },
-                            );
+                            let constructor =
+                                self.imported_sum_constructor(&format!("{prefix}{name}"));
+                            self.scopes
+                                .last_mut()
+                                .expect("scope exists")
+                                .insert(name.clone(), Binding { constructor, ty });
                         }
                         continue;
                     }
@@ -138,7 +139,7 @@ impl Inferencer<'_> {
                         name,
                         name_span,
                         Binding {
-                            constructor: constructors::standard_constructor(&path_name),
+                            constructor: self.imported_sum_constructor(&path_name),
                             ty,
                         },
                     );
@@ -292,23 +293,15 @@ impl Inferencer<'_> {
             | Stmt::Enum {
                 name, name_span, ..
             } => {
+                let ty = self.syntax_type(&Type::named(name));
                 self.scopes.last_mut().expect("scope exists").insert(
                     name.clone(),
                     Binding {
                         constructor: None,
-                        ty: Type::Named {
-                            name: name.clone(),
-                            arguments: Vec::new(),
-                        },
+                        ty: ty.clone(),
                     },
                 );
-                self.result.binding_types.insert(
-                    *name_span,
-                    Type::Named {
-                        name: name.clone(),
-                        arguments: Vec::new(),
-                    },
-                );
+                self.result.binding_types.insert(*name_span, ty);
                 Type::Unit
             }
             Stmt::TypeAlias { .. } => Type::Unit,

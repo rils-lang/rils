@@ -3,6 +3,26 @@ use super::*;
 use crate::analysis::{ExternalModuleExport, SymbolKind};
 
 impl DeclarationTypeResolver {
+    pub(crate) fn imported_variants(
+        &self,
+        path: &[String],
+        module: &[String],
+    ) -> Vec<(String, Type)> {
+        let Some(owner) = crate::exports::resolve_module_path(&self.exports, module, path) else {
+            return Vec::new();
+        };
+        self.exports[&owner]
+            .iter()
+            .filter(|export| {
+                export.kind == SymbolKind::Variant && export.visibility.visible_from(module)
+            })
+            .filter_map(|export| {
+                let ty = self.variant_value_type(&format!("{owner}::{}", export.name), module)?;
+                Some((export.name.clone(), ty))
+            })
+            .collect()
+    }
+
     pub fn variant(&self, name: &str, module: &[String]) -> Option<&ExternalModuleExport> {
         let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         let export = crate::exports::resolve_export(&self.exports, module, &path)?;

@@ -84,7 +84,7 @@ fn visit_statements(
             field.ty = resolver.resolve(&field.ty, module);
         }
         callback(
-            crate::exports::join_path(&module.join("::"), name),
+            crate::semantic::source_type_path(module, name),
             Definition {
                 parameters: parameters
                     .iter()

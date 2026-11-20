@@ -123,16 +123,16 @@ pub fn collect_statements(
             ..
         } = statement
         {
-            let owner = join_path(&path, name);
+            let owner = crate::semantic::source_type_path(module_path, name);
             let arguments = generic_parameters
                 .iter()
                 .map(|parameter| Type::Variable(parameter.name.clone()))
                 .collect::<Vec<_>>();
             let result = Type::Named {
-                name: owner.clone(),
+                name: crate::semantic::source_type_path(module_path, name),
                 arguments,
             };
-            let members = output.entry(owner.clone()).or_default();
+            let members = output.entry(join_path(&path, name)).or_default();
             for variant in variants {
                 let (name, span, ty) = match variant {
                     crate::ast::EnumVariant::Unit { name, span, .. } => {
@@ -268,7 +268,11 @@ fn declaration_export(
         .collect::<Vec<_>>();
     let visibility = ExportVisibility::from_declaration(statement.visibility().unwrap(), &module);
     Some(ExternalModuleExport {
-        canonical_path: join_path(module_path, name),
+        canonical_path: if matches!(kind, SymbolKind::Type | SymbolKind::Trait) {
+            crate::semantic::source_type_path(&module, name)
+        } else {
+            join_path(module_path, name)
+        },
         visibility: visibility.clone(),
         declaration_visibility: visibility,
         name: name.clone(),

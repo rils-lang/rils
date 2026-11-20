@@ -35,7 +35,10 @@ impl Checker<'_> {
             let actual = self.ty(expression);
             if matches!(&actual, Type::Named { .. }) && actual.is_concrete_type() {
                 // Inferred expressions already carry canonical declaration identities.
-                if let Some(message) = self.declaration_types.type_application_error(&actual, &[]) {
+                if let Some(message) = self
+                    .declaration_types
+                    .canonical_type_application_error(&actual)
+                {
                     self.generic_type_diagnostics
                         .push(AnalysisDiagnostic::error(
                             message.clone(),

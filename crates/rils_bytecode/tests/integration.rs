@@ -63,6 +63,7 @@ mod numeric_defaults;
 mod numeric_dispatch;
 mod option_default;
 mod partial_order_contracts;
+mod prelude_scope;
 mod primitive_default;
 mod project_defaults;
 mod receiver_identity;

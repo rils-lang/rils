@@ -84,13 +84,13 @@ fn trusted_signatures_and_duplicate_declarations_still_report_errors() {
 }
 
 #[test]
-fn only_trusted_declarations_can_replace_builtin_globals() {
+fn source_declarations_and_explicit_imports_shadow_prelude() {
     for source in [
         include_str!("fixtures/trusted_declarations/builtin.rils"),
         include_str!("fixtures/trusted_declarations/glob.rils"),
     ] {
         for (capabilities, duplicate) in [
-            (ParseCapabilities::USER, true),
+            (ParseCapabilities::USER, false),
             (ParseCapabilities::STANDARD_LIBRARY, false),
         ] {
             let analysis = analyze_program(&program(source, 1, capabilities));
@@ -138,7 +138,7 @@ fn merging_roots_preserves_trust_per_source() {
         ParseCapabilities::STANDARD_LIBRARY,
     ));
     syntax.push_root(program(
-        include_str!("fixtures/trusted_declarations/builtin.rils"),
+        include_str!("fixtures/trusted_declarations/host.rils"),
         2,
         ParseCapabilities::USER,
     ));

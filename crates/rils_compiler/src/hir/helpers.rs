@@ -250,7 +250,12 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     pub(super) fn type_id(&self, name: &str, span: Span) -> Result<TypeId, CompileError> {
-        self.symbol_id(self.types, name).ok_or_else(|| {
+        let resolved = self.signature_type(&Type::named(name));
+        let name = match &resolved {
+            Type::Named { name, .. } => name.as_str(),
+            _ => name,
+        };
+        self.types.get(name).copied().ok_or_else(|| {
             CompileError::unsupported(format!("unknown bytecode type `{name}`"), span)
         })
     }
@@ -530,7 +535,7 @@ impl<'a> FunctionLowerer<'a> {
         span: Span,
     ) -> Result<Vec<String>, CompileError> {
         let name = path.join("::");
-        if let Some(type_id) = self.symbol_id(self.types, &name) {
+        if let Ok(type_id) = self.type_id(&name, span) {
             return Ok(self.canonical_type_path(type_id));
         }
         self.canonical_enum_variant_path(path, span)

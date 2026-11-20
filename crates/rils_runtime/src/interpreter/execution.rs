@@ -291,12 +291,7 @@ impl Interpreter {
                 span,
                 ..
             } => {
-                let existing = environment.borrow().get_declaration(name);
-                let shadows_builtin = matches!(&existing, Some(crate::value::Declaration::StructType(definition))
-                    if definition.opaque_native
-                        && definition.fields.is_empty()
-                        && rils_builtins::builtin(name).is_some_and(|builtin| builtin.opaque_native));
-                if environment.borrow().contains_local(name) && !shadows_builtin {
+                if environment.borrow().contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,

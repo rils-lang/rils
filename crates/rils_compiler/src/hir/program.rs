@@ -136,7 +136,7 @@ impl ProgramLowerer {
                         fields,
                         ..
                     } => Some(HirTypeDefinition::Struct {
-                        name: qualified_name(&unit.module_path, name),
+                        name: rils_frontend::semantic::source_type_path(&unit.module_path, name),
                         opaque_native: rils_frontend::ast::has_compiler_internal_attribute(
                             attributes,
                         ),
@@ -149,7 +149,7 @@ impl ProgramLowerer {
                         variants,
                         ..
                     } => Some(HirTypeDefinition::Enum {
-                        name: qualified_name(&unit.module_path, name),
+                        name: rils_frontend::semantic::source_type_path(&unit.module_path, name),
                         generic_parameters: generic_parameters.clone(),
                         variants: variants.clone(),
                     }),
