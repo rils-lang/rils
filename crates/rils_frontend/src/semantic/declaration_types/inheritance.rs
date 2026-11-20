@@ -100,7 +100,7 @@ impl DeclarationTypeResolver {
             }
             let bound = self
                 .trait_instance(target, &bound)
-                .unwrap_or_else(|| self.resolve(&bound, &[]));
+                .unwrap_or_else(|| self.resolve_canonical(&bound));
             // A generic cycle can keep growing its arguments without repeating
             // an identical instance. Stop revisiting a declaration on this path.
             if let Type::Named { name, .. } = &bound

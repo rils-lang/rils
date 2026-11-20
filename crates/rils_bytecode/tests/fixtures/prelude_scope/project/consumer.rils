@@ -1,0 +1,9 @@
+use crate::{Vec, Option, NativeVec};
+pub fn check(value: Vec<i32>) -> bool {
+    let mut native = NativeVec::<Option<i32>>::new();
+    native.push(Option::Item(value.value));
+    match native.pop().unwrap() {
+        Option::Item(value) => value == 42,
+        Option::Empty => false,
+    }
+}

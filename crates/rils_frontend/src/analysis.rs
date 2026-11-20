@@ -282,8 +282,6 @@ fn append_host_type_resolution_errors(
 }
 
 struct Analyzer {
-    language_declaration_spans: Vec<Span>,
-    builtin_globals: HashMap<String, SymbolKind>,
     source_id: SourceId,
     next_symbol: HashMap<SourceId, u32>,
     scopes: Vec<HashMap<String, Definition>>,
@@ -505,11 +503,8 @@ impl Analyzer {
                 },
             );
         }
-        let builtin_globals = globals
-            .iter()
-            .filter(|(_, definition)| definition.span.is_none())
-            .map(|(name, definition)| (name.clone(), definition.kind))
-            .collect();
+        let prelude = globals;
+        let mut globals = HashMap::new();
         for name in host_functions.keys() {
             let Some(root) = name.split("::").next() else {
                 continue;
@@ -563,12 +558,10 @@ impl Analyzer {
             )
             .collect();
         let mut analyzer = Self {
-            language_declaration_spans: program.language_declaration_spans.clone(),
-            builtin_globals,
             source_id,
             next_symbol: HashMap::new(),
-            scopes: vec![globals],
-            glob_imports: vec![false],
+            scopes: vec![prelude, globals],
+            glob_imports: vec![false, false],
             module_path: module_path.to_vec(),
             definition_modules,
             module_exports,
@@ -625,7 +618,7 @@ impl Analyzer {
             .chain([self.source_id])
             .collect::<HashSet<_>>();
         for source in root_sources {
-            self.record_scope(Span::in_source(source, 0, usize::MAX));
+            self.record_root_scopes(Span::in_source(source, 0, usize::MAX));
         }
         self.type_references(program);
         let mut inference_functions = self.host_functions.clone();

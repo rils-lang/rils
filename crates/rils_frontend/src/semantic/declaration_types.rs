@@ -21,6 +21,9 @@ mod inheritance;
 mod layout_contract;
 
 mod members;
+mod names;
+mod normalization;
+pub use names::source_type_path;
 mod obligations;
 mod projections;
 mod receivers;
@@ -130,7 +133,7 @@ impl DeclarationTypeResolver {
 
     /// Whether a canonical path denotes a source type declaration.
     pub fn is_declared_type(&self, name: &str) -> bool {
-        self.types.contains(name) || self.exposed_types.contains_key(name)
+        self.types.contains(name)
     }
 
     /// Generic arity of a source type path before transparent alias expansion.
@@ -270,7 +273,7 @@ impl DeclarationTypeResolver {
             } = statement
             {
                 self.type_parameters.insert(
-                    crate::exports::join_path(&namespace, name),
+                    source_type_path(module, name),
                     defaults::TypeParameters {
                         parameters: generic_parameters.clone(),
                         module: module.to_vec(),
@@ -343,7 +346,7 @@ impl DeclarationTypeResolver {
                     bounds,
                     ..
                 } => {
-                    let name = crate::exports::join_path(&namespace, name);
+                    let name = source_type_path(module, name);
                     self.types.insert(name.clone());
                     self.traits.insert(
                         name,
@@ -384,7 +387,7 @@ impl DeclarationTypeResolver {
                         .insert(crate::exports::join_path(&namespace, name), *name_span);
                 }
                 Stmt::Struct { name, fields, .. } => {
-                    let name = crate::exports::join_path(&namespace, name);
+                    let name = source_type_path(module, name);
                     self.types.insert(name.clone());
                     self.fields.insert(
                         name,
@@ -392,8 +395,7 @@ impl DeclarationTypeResolver {
                     );
                 }
                 Stmt::Enum { name, .. } => {
-                    self.types
-                        .insert(crate::exports::join_path(&namespace, name));
+                    self.types.insert(source_type_path(module, name));
                 }
                 Stmt::TypeAlias {
                     name,
@@ -401,7 +403,7 @@ impl DeclarationTypeResolver {
                     target,
                     ..
                 } => {
-                    let name = crate::exports::join_path(&namespace, name);
+                    let name = source_type_path(module, name);
                     self.types.insert(name.clone());
                     self.aliases.insert(
                         name,
@@ -468,7 +470,7 @@ impl DeclarationTypeResolver {
     /// Normalize an already resolved type without rebinding canonical names in
     /// the consumer's lexical module. Generic substitutions retain their identity.
     pub fn resolve_canonical(&self, ty: &Type) -> Type {
-        self.resolve(ty, &[])
+        self.expand_canonical(ty, &mut HashSet::new())
     }
 
     pub(crate) fn display(&self, ty: &Type) -> String {
@@ -514,6 +516,12 @@ impl DeclarationTypeResolver {
         visiting: &mut HashSet<String>,
         namespace: DeclarationNamespace,
     ) -> Option<String> {
+        if namespace != DeclarationNamespace::Function
+            && name.starts_with("crate::")
+            && self.types.contains(name)
+        {
+            return Some(name.to_owned());
+        }
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         let candidates = crate::exports::module_candidates(module, &segments);
         let anchored = matches!(
@@ -596,155 +604,11 @@ impl DeclarationTypeResolver {
         if candidates.is_empty() && namespace == DeclarationNamespace::Type {
             crate::standard_library::builtin_type_name(name)
                 .or_else(|| crate::standard_library::builtin_trait_name(name))
-                .map(|builtin| {
-                    if name.contains("::") && self.types.contains(builtin) {
-                        name.to_owned()
-                    } else {
-                        builtin.to_owned()
-                    }
-                })
+                .map(str::to_owned)
         } else if candidates.is_empty() && namespace == DeclarationNamespace::Function {
             rils_builtins::builtin_function(name).map(|declaration| declaration.path.to_owned())
         } else {
             None
-        }
-    }
-
-    fn expand(&self, ty: &Type, module: &[String], visiting: &mut HashSet<String>) -> Type {
-        let child =
-            |ty: &Type, visiting: &mut HashSet<String>| Box::new(self.expand(ty, module, visiting));
-        let children = |types: &[Type], visiting: &mut HashSet<String>| {
-            types
-                .iter()
-                .map(|ty| self.expand(ty, module, visiting))
-                .collect()
-        };
-        match ty {
-            Type::Named { name, arguments } => {
-                let arguments: Vec<Type> = children(arguments, visiting);
-                if self.path(name, module, &mut HashSet::new()).is_none()
-                    && let Some((owner, member)) = name.rsplit_once("::")
-                {
-                    let base = self.expand(&Type::named(owner), module, visiting);
-                    if matches!(&base, Type::Named { name, .. } if self.is_declared_type(name)) {
-                        return self.expand(
-                            &Type::Associated {
-                                base: Box::new(base),
-                                trait_name: None,
-                                trait_arguments: Vec::new(),
-                                name: member.to_owned(),
-                                arguments,
-                            },
-                            module,
-                            visiting,
-                        );
-                    }
-                }
-                let name = self
-                    .path(name, module, &mut HashSet::new())
-                    .unwrap_or_else(|| name.clone());
-                let arguments = if self.type_parameters.contains_key(&name)
-                    && !self.traits.contains_key(&name)
-                {
-                    self.complete_type_arguments(&name, arguments, None, visiting)
-                } else {
-                    arguments
-                };
-                if let Some(alias) = self.aliases.get(&name)
-                    && alias.parameters.len() == arguments.len()
-                    && visiting.insert(name.clone())
-                {
-                    // Resolve the alias body at its declaration before substituting
-                    // caller arguments, which already carry their own identities.
-                    let target = self.qualify_projections_inner(
-                        &alias.target,
-                        &alias.bounds,
-                        &alias.module,
-                        visiting,
-                    );
-                    let target = self.expand(&target, &alias.module, visiting);
-                    let substitutions = alias.parameters.iter().cloned().zip(arguments).collect();
-                    let result = self.expand(&target.substitute(&substitutions), &[], visiting);
-                    visiting.remove(&name);
-                    return result;
-                }
-                if !self.is_declared_type(&name)
-                    && let Some(primitive) = crate::standard_library::builtin_type_name(&name)
-                        .and_then(|name| Type::from_builtin_name(name, &arguments))
-                {
-                    return primitive;
-                }
-                Type::Named { name, arguments }
-            }
-            Type::Option(item) => Type::Option(child(item, visiting)),
-            Type::Result(ok, error) => Type::Result(child(ok, visiting), child(error, visiting)),
-            Type::Tuple(items) => Type::Tuple(children(items, visiting)),
-            Type::Slice(item) => Type::Slice(child(item, visiting)),
-            Type::Array { element, length } => Type::Array {
-                element: child(element, visiting),
-                length: *length,
-            },
-            Type::ArrayParameter { element, length } => Type::ArrayParameter {
-                element: child(element, visiting),
-                length: length.clone(),
-            },
-            Type::Reference { mutable, inner } => Type::Reference {
-                mutable: *mutable,
-                inner: child(inner, visiting),
-            },
-            Type::Function {
-                parameters,
-                return_type,
-            } => Type::Function {
-                parameters: parameters.as_ref().map(|types| children(types, visiting)),
-                return_type: child(return_type, visiting),
-            },
-            Type::Associated {
-                base,
-                trait_name,
-                trait_arguments,
-                name,
-                arguments,
-            } => {
-                let base = self.expand(base, module, visiting);
-                let arguments = children(arguments, visiting);
-                let trait_arguments = children(trait_arguments, visiting);
-                let trait_name = trait_name.as_ref().map(|name| {
-                    self.path(name, module, &mut HashSet::new())
-                        .unwrap_or_else(|| name.clone())
-                });
-                let projection = Type::Associated {
-                    base: Box::new(base.clone()),
-                    trait_name: trait_name.clone(),
-                    trait_arguments: trait_arguments.clone(),
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                };
-                let key = format!("projection:{projection}");
-                if visiting.insert(key.clone()) {
-                    let owner = trait_name.as_ref().map(|name| {
-                        let required = Type::Named {
-                            name: name.clone(),
-                            arguments: trait_arguments.clone(),
-                        };
-                        self.trait_instance(&base, &required).unwrap_or(required)
-                    });
-                    let resolved =
-                        self.projection(&base, owner.as_ref(), name, &arguments, visiting);
-                    if let Some(resolved) = resolved {
-                        let result = self.expand(&resolved, &[], visiting);
-                        visiting.remove(&key);
-                        return result;
-                    }
-                    visiting.remove(&key);
-                }
-                projection
-            }
-            Type::BoundVariable { name, bounds } => Type::BoundVariable {
-                name: name.clone(),
-                bounds: children(bounds, visiting),
-            },
-            _ => ty.clone(),
         }
     }
 }

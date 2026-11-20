@@ -96,8 +96,9 @@ impl Default for Interpreter {
 
 impl Interpreter {
     pub fn new() -> Self {
-        let globals = Environment::global();
-        install_builtins(&globals);
+        let prelude = Environment::global();
+        install_builtins(&prelude);
+        let globals = Environment::root_with_parent(prelude);
         Self {
             globals,
             steps: 0,

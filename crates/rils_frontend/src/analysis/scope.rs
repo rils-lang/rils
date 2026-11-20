@@ -20,9 +20,19 @@ pub(super) struct LexicalScope {
 
 impl Analyzer {
     pub(super) fn record_scope(&mut self, span: Span) {
+        self.record_scope_at(span, self.scopes.len() - 1);
+    }
+
+    pub(super) fn record_root_scopes(&mut self, span: Span) {
+        for depth in 0..self.scopes.len() {
+            self.record_scope_at(span, depth);
+        }
+    }
+
+    fn record_scope_at(&mut self, span: Span, depth: usize) {
         let names = self
             .scopes
-            .last()
+            .get(depth)
             .into_iter()
             .flatten()
             .map(|(name, definition)| {
@@ -43,7 +53,7 @@ impl Analyzer {
             .collect();
         self.result.lexical_scopes.push(LexicalScope {
             span,
-            depth: self.scopes.len(),
+            depth: depth + 1,
             names,
         });
     }

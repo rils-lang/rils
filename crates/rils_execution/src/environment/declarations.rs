@@ -95,6 +95,10 @@ impl TypeDeclarations {
         self.resolver.borrow().resolve(ty, module)
     }
 
+    pub(super) fn resolve_canonical(&self, ty: &Type) -> Type {
+        self.resolver.borrow().resolve_canonical(ty)
+    }
+
     pub(super) fn is_declared_type(&self, name: &str) -> bool {
         self.resolver.borrow().is_declared_type(name)
     }

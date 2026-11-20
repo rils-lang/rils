@@ -49,12 +49,7 @@ pub(crate) fn collect(
                 ),
                 _ => return,
             };
-            let qualified = module
-                .iter()
-                .map(String::as_str)
-                .chain([name.as_str()])
-                .collect::<Vec<_>>()
-                .join("::");
+            let qualified = crate::semantic::source_type_path(module, name);
             result.define(
                 qualified,
                 parameters

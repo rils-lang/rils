@@ -1,0 +1,5 @@
+pub struct Vec<T> { value: T }
+pub enum Option<T> { Item(T), Empty }
+pub type NativeVec<T> = core::collections::Vec<T>;
+mod consumer;
+consumer::check(Vec { value: 42 })

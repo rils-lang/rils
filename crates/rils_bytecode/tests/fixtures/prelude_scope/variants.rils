@@ -1,0 +1,13 @@
+use core::option::Option as NativeOption;
+use core::option::Option::Some as NativeSome;
+enum Option<T> { Some(T), None }
+use Option::{Some, None};
+fn check() -> bool {
+    let own: Option<i32> = Some(42);
+    let empty: Option<i32> = None;
+    let native: NativeOption<i32> = NativeSome(42);
+    let value = match own { Option::Some(value) => value, Option::None => 0 };
+    let absent = match empty { Option::Some(_) => false, Option::None => true };
+    value == native.unwrap() && absent
+}
+check()

@@ -163,6 +163,7 @@ pub struct Environment {
     type_bindings: HashMap<String, Type>,
     type_bounds: HashMap<String, Vec<Type>>,
     parent: Option<EnvironmentRef>,
+    root_boundary: bool,
     module: bool,
     module_path: Vec<String>,
     declarations: Rc<TypeDeclarations>,
@@ -205,6 +206,7 @@ impl Environment {
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
             parent: None,
+            root_boundary: true,
             module: false,
             module_path: Vec::new(),
             declarations: Rc::default(),
@@ -221,6 +223,7 @@ impl Environment {
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
             parent: Some(parent),
+            root_boundary: false,
             module: false,
             module_path,
             declarations,
@@ -245,12 +248,15 @@ impl Environment {
     }
 
     pub fn qualified_type_name(&self, name: &str) -> String {
-        self.module_path
-            .iter()
-            .map(String::as_str)
-            .chain([name])
-            .collect::<Vec<_>>()
-            .join("::")
+        rils_frontend::semantic::source_type_path(&self.module_path, name)
+    }
+
+    /// User declarations have their own root while sharing fallback bindings
+    /// and the canonical declaration registry with the enclosing environment.
+    pub fn root_with_parent(parent: EnvironmentRef) -> EnvironmentRef {
+        let root = Self::child(parent);
+        root.borrow_mut().root_boundary = true;
+        root
     }
 
     pub fn set_declaration_types(
@@ -265,7 +271,7 @@ impl Environment {
     }
 
     pub fn resolve_canonical_type(&self, ty: &Type) -> Type {
-        self.declarations.resolve(ty, &[])
+        self.declarations.resolve_canonical(ty)
     }
 
     pub fn canonical_declaration(&self, name: &str) -> Option<Declaration> {
@@ -307,6 +313,9 @@ impl Environment {
     pub fn root(environment: &EnvironmentRef) -> EnvironmentRef {
         let mut current = environment.clone();
         loop {
+            if current.borrow().root_boundary {
+                return current;
+            }
             let parent = current.borrow().parent.clone();
             let Some(parent) = parent else {
                 return current;
@@ -322,12 +331,20 @@ impl Environment {
         environment: &EnvironmentRef,
         path: &[String],
     ) -> Option<EnvironmentRef> {
+        let path = if path.first().is_some_and(|part| part == "crate") {
+            &path[1..]
+        } else {
+            path
+        };
         let mut current = environment.clone();
         let prefix = loop {
             let scope = current.borrow();
             if scope.module && !scope.module_path.is_empty() && path.starts_with(&scope.module_path)
             {
                 break scope.module_path.len();
+            }
+            if scope.root_boundary {
+                break 0;
             }
             let parent = scope.parent.clone();
             drop(scope);

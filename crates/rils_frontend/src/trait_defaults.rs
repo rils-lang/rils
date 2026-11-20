@@ -52,7 +52,7 @@ fn collect_local_defaults(
                 span,
                 ..
             } => {
-                let name = crate::exports::join_path(&module.join("::"), name);
+                let name = crate::semantic::source_type_path(module, name);
                 defaults.insert(name.clone(), methods.clone());
                 local_trait_spans.insert(name, *span);
             }

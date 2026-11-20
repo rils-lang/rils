@@ -1,0 +1,8 @@
+use core::collections::Vec as NativeVec;
+use core::option::Option as NativeOption;
+use core::default::Default as NativeDefault;
+struct Vec<T> { value: T }
+enum Option<T> { Item(T), Empty }
+trait Default { fn value(&self) -> i32; }
+fn read(value: Vec<i32>) -> i32 { value.value }
+fn native() -> NativeVec<NativeOption<i32>> { NativeVec::new() }

@@ -10,6 +10,7 @@ mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
 mod native_callback;
+mod prelude_scope;
 mod structural_sequences;
 use lsp_server::Connection;
 use rils_frontend::FunctionSignature;

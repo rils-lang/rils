@@ -11,7 +11,7 @@ impl Analyzer {
                 match statement {
                     Stmt::Struct { name, fields, .. } => {
                         output
-                            .entry(crate::exports::join_path(&prefix.join("::"), name))
+                            .entry(crate::semantic::source_type_path(prefix, name))
                             .or_default()
                             .push(
                                 fields
@@ -254,15 +254,8 @@ impl Analyzer {
                 Stmt::TypeAlias {
                     name, name_span, ..
                 } => {
-                    self.type_aliases.insert(
-                        *name_span,
-                        module
-                            .iter()
-                            .map(String::as_str)
-                            .chain([name.as_str()])
-                            .collect::<Vec<_>>()
-                            .join("::"),
-                    );
+                    self.type_aliases
+                        .insert(*name_span, crate::semantic::source_type_path(module, name));
                 }
                 _ => {}
             }
@@ -362,12 +355,7 @@ impl Analyzer {
                 let Stmt::Enum { name, variants, .. } = statement else {
                     continue;
                 };
-                let owner = prefix
-                    .iter()
-                    .chain(std::iter::once(name))
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("::");
+                let owner = crate::semantic::source_type_path(prefix, name);
                 for variant in variants {
                     let (variant_name, span) = enum_variant_name_and_span(variant);
                     output.insert(

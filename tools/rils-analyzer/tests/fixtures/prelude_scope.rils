@@ -1,0 +1,9 @@
+use core::collections::Vec as NativeVec;
+struct Vec { value: i32 }
+fn read(value: Vec) -> i32 { value.value }
+fn check() -> i32 {
+    let own = Vec { value: 42 };
+    let mut native = NativeVec::<i32>::new();
+    native.push(own.value);
+    native.pop().unwrap()
+}

@@ -13,7 +13,7 @@ impl DeclarationTypeResolver {
     /// Whether a trait method has an explicit receiver and the trait has no
     /// type parameters that would need inference from the remaining arguments.
     pub fn is_nongeneric_trait_receiver(&self, required: &Type, member: &str) -> bool {
-        let Type::Named { name, arguments } = self.resolve(required, &[]) else {
+        let Type::Named { name, arguments } = self.resolve_canonical(required) else {
             return false;
         };
         if !arguments.is_empty()
@@ -113,7 +113,7 @@ impl DeclarationTypeResolver {
     /// Complete omitted trait arguments from their declaration, substituting Self
     /// and any earlier type parameters in each default.
     pub fn trait_instance(&self, target: &Type, required: &Type) -> Option<Type> {
-        let Type::Named { name, arguments } = self.resolve(required, &[]) else {
+        let Type::Named { name, arguments } = self.resolve_canonical(required) else {
             return None;
         };
         let parameters = if let Some(declaration) = self.traits.get(&name) {

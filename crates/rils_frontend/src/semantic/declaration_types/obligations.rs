@@ -128,7 +128,7 @@ impl DeclarationTypeResolver {
     }
     /// Declaration discovery only; eligibility always goes through the query.
     pub fn declares_trait(&self, owner: &str, trait_name: &str) -> bool {
-        let required = self.resolve(&Type::named(trait_name), &[]);
+        let required = self.resolve_canonical(&Type::named(trait_name));
         self.implementations.iter().any(|declaration| {
             matches!(self.resolve(&declaration.target, &declaration.module), Type::Named { name, .. } if name == owner)
                 && self.resolve(&declaration.trait_type, &declaration.module) == required
@@ -142,10 +142,10 @@ impl DeclarationTypeResolver {
     /// The returned template retains the impl's generic parameters for lookup in
     /// declaration-owned method tables.
     pub fn trait_implementation_template(&self, target: &Type, required: &Type) -> Option<Type> {
-        let target = self.resolve(target, &[]);
+        let target = self.resolve_canonical(target);
         let required = self
             .trait_instance(&target, required)
-            .unwrap_or_else(|| self.resolve(required, &[]));
+            .unwrap_or_else(|| self.resolve_canonical(required));
         let mut matches = self.implementations.iter().filter_map(|declaration| {
             self.implementation_bindings(declaration, &target, Some(&required))?;
             let declared = self.resolve(&declaration.trait_type, &declaration.module);
@@ -170,9 +170,9 @@ impl DeclarationTypeResolver {
     pub fn trait_obligation(&self, target: &Type, required: &Type) -> TraitObligation {
         let required = self
             .trait_instance(target, required)
-            .unwrap_or_else(|| self.resolve(required, &[]));
+            .unwrap_or_else(|| self.resolve_canonical(required));
         self.solve(
-            &self.resolve(target, &[]),
+            &self.resolve_canonical(target),
             &required,
             &RefCell::new(Query::default()),
         )
