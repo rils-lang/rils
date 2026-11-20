@@ -50,6 +50,34 @@ register, and frame-allocation regressions without including parse or compile ti
 scenario for comparing `i32`, `u32`, `i64`, `u64`, and `usize` loop behavior without mixing in
 accumulator overflow constraints.
 
+`vm-modular-loop` runs the i32 recurrence `x = (x * 17 + 11) % 1000003`, starting at 1,
+with a separate loop counter. At 10,000 iterations its result must be 79,974. This exercises
+four arithmetic results and one comparison per iteration. Compilation, first-use metadata
+initialization and process startup are outside the measurement; the public bytecode call's
+verification, linking and frame setup remain included.
+
+```console
+python tools/benchmark.py vm-modular-loop --work 10000 --warmups 3 --iterations 11
+```
+
+Compare allocation counts as well as time. Numeric codec selection is generated from the
+stdlib declarations without constructing temporary layouts; warmed arithmetic on inline
+numbers should not allocate per iteration. Run both `--work 1000` and `--work 10000` to
+distinguish fixed call allocations from loop-dependent allocations. Keep a separate subprocess
+benchmark when evaluating CLI startup; its total elapsed time is not pure VM execution time.
+
+The 2026-11-20 Windows release check of the equivalent 10,000-step top-level script
+reduced warmed execution from 28.36 ms to 14.35 ms, allocations from 480,136 to 136,
+and cumulative allocated bytes from 55,059,842 to 19,842. Both executions returned 79,974.
+The same original bytecode was used for both versions; 11 warmed execution samples were
+measured separately from allocation counting. Interleaved subprocess measurements (15 samples)
+fell from 60.40 ms to 46.18 ms; cold declaration initialization remains a separate optimization.
+These are machine-local observations, not cross-platform timing guarantees or CI thresholds.
+
+The reusable function-call scenario above measured 138 allocations and 20,010 allocated bytes
+at both 1,000 and 10,000 steps after this change. Its small fixed overhead differs from the
+top-level entry API. Preserve this distinction when comparing historical measurements.
+
 `vm-empty-call` uses the same public bytecode call path but returns its integer argument directly.
 Compare it with `vm-counter-loop` to separate verifier, exported-function lookup, Host linking,
 and frame setup from per-iteration execution cost.

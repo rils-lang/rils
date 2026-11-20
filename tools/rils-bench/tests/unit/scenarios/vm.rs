@@ -17,6 +17,16 @@ fn integer_loop_returns_the_expected_sum() {
 }
 
 #[test]
+fn modular_loop_matches_rust_for_empty_and_repeated_execution() {
+    for work in [0, 1, 10_000] {
+        let benchmark = super::modular_loop(work).expect("build VM modular loop");
+        benchmark.run().expect("run VM modular loop");
+        benchmark.run().expect("repeat VM modular loop");
+    }
+    assert!(super::modular_loop(i32::MAX as usize + 1).is_err());
+}
+
+#[test]
 fn counter_loop_supports_each_benchmarked_integer_type() {
     for integer_type in [
         IntegerType::I32,
