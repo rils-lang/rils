@@ -5,6 +5,8 @@
 
 ## Unreleased
 
+- CLI 的源码、项目目录、字节码及 REPL 默认步数预算从 100 万放宽为平台的 `usize::MAX`，新增 `--max-steps N` 正整数选项。需要保留旧上限时传入 `--max-steps 1000000`；嵌入 API 的默认预算及调用深度限制不变。
+
 - 消除整数、浮点算术结果及原生字段转换中用于类型判定的重复布局分配，保留标准库声明生成的转换与校验；新增 `vm-modular-loop` release 基准，分别观察循环耗时与分配量。语言语义、宿主 ABI 与字节码格式不变。
 
 - 用户根作用域的 struct、enum、类型别名、trait、函数及显式导入可遮蔽 prelude 名称；显式标准库路径保留原生类型身份。解释器、VM、字节码加载及 Analyzer 共用解析规则，真正的重复声明仍报错。用户同名枚举变体的模式匹配暂需限定路径，见 [模块与 Prelude](docs/language/08-modules-and-standard-library.md)。

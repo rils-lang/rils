@@ -5,13 +5,16 @@ use std::{
 };
 
 use clap::{CommandFactory, Parser};
-use rils::{BytecodeModule, Engine, HostContract, Project, ProjectKind, RilsLibrary};
+use rils::{
+    BytecodeModule, Engine, ExecutionLimits, HostContract, Project, ProjectKind, RilsLibrary,
+};
 
 use crate::args::{Cli, CliCommand, HostManifestCommand, LibraryCommand};
 
 pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     let cli = Cli::try_parse_from(std::iter::once("rils".to_owned()).chain(arguments))
         .unwrap_or_else(|error| error.exit());
+    let limits = cli.execution_limits();
     match (cli.command, cli.script) {
         (None, None) => print_help(),
         (None, Some(path))
@@ -19,15 +22,15 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
                 .extension()
                 .is_some_and(|extension| extension == "rilbc") =>
         {
-            run_bytecode(&path)
+            run_bytecode(&path, limits)
         }
-        (None, Some(path)) => run_source_file(&path),
-        (Some(CliCommand::Repl), None) => crate::repl::run(),
+        (None, Some(path)) => run_source_file(&path, limits),
+        (Some(CliCommand::Repl), None) => crate::repl::run(limits),
         (Some(CliCommand::Compile(command)), None) => {
             compile_file(&command.input, command.output.as_deref())
         }
         (Some(CliCommand::Verify { path }), None) => verify_bytecode(&path),
-        (Some(CliCommand::Run { path }), None) => run_path(&path),
+        (Some(CliCommand::Run { path }), None) => run_path(&path, limits),
         (Some(CliCommand::Library { command }), None) => match command {
             LibraryCommand::Compile(command) => {
                 compile_library(&command.input, command.output.as_deref())
@@ -304,7 +307,7 @@ fn verify_bytecode(path: &str) -> ExitCode {
     }
 }
 
-fn run_bytecode(path: &str) -> ExitCode {
+fn run_bytecode(path: &str, limits: ExecutionLimits) -> ExitCode {
     let module = match BytecodeModule::read_file(path) {
         Ok(module) => module,
         Err(error) => {
@@ -312,7 +315,7 @@ fn run_bytecode(path: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match module.execute() {
+    match module.execute_with_limits(limits) {
         Ok(value) => {
             if !value.is_unit() {
                 println!("{value}");
@@ -333,21 +336,21 @@ fn run_bytecode(path: &str) -> ExitCode {
     }
 }
 
-fn run_path(path: &str) -> ExitCode {
+fn run_path(path: &str, limits: ExecutionLimits) -> ExitCode {
     let path = Path::new(path);
     if path.is_dir() {
-        return run_project(path);
+        return run_project(path, limits);
     }
     if path
         .extension()
         .is_some_and(|extension| extension == "rils")
     {
-        return run_source_file(path);
+        return run_source_file(path, limits);
     }
-    run_bytecode(path.to_string_lossy().as_ref())
+    run_bytecode(path.to_string_lossy().as_ref(), limits)
 }
 
-fn run_project(directory: &Path) -> ExitCode {
+fn run_project(directory: &Path, limits: ExecutionLimits) -> ExitCode {
     let manifest = directory.join("rils.toml");
     if !manifest.is_file() {
         eprintln!(
@@ -379,10 +382,10 @@ fn run_project(directory: &Path) -> ExitCode {
         eprintln!("project `{}` has no main.rils entry point", project.name());
         return ExitCode::FAILURE;
     };
-    run_source_file(&entry)
+    run_source_file(&entry, limits)
 }
 
-fn run_source_file(path: impl AsRef<Path>) -> ExitCode {
+fn run_source_file(path: impl AsRef<Path>, limits: ExecutionLimits) -> ExitCode {
     let path = path.as_ref();
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
@@ -392,7 +395,9 @@ fn run_source_file(path: impl AsRef<Path>) -> ExitCode {
         }
     };
 
-    match Engine::new().eval_file(path) {
+    let mut engine = Engine::new();
+    engine.set_execution_limits(limits);
+    match engine.eval_file(path) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}", error.render(path.to_string_lossy().as_ref(), &source));

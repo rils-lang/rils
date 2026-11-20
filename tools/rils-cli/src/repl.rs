@@ -3,11 +3,12 @@ use std::{
     process::ExitCode,
 };
 
-use rils::Engine;
+use rils::{Engine, ExecutionLimits};
 
-pub(crate) fn run() -> ExitCode {
+pub(crate) fn run(limits: ExecutionLimits) -> ExitCode {
     println!("Rils {} — type `exit` to leave", env!("CARGO_PKG_VERSION"));
     let mut engine = Engine::new();
+    engine.set_execution_limits(limits);
     let stdin = io::stdin();
 
     loop {
