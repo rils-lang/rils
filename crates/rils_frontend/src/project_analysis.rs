@@ -72,7 +72,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
     );
     let mut exports = inherited_exports.clone();
     for (_, path, program) in &units {
-        collect_exports(program, path, None, path.is_empty(), &mut exports);
+        collect_exports(program, path, None, &mut exports);
     }
     crate::exports::extend_external_functions(&mut exports, host_functions, host_types);
     resolve_reexports(
@@ -101,13 +101,7 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         .collect::<Vec<_>>();
     let mut resolved_exports = inherited_exports.clone();
     for ((_, path, program), analysis) in units.iter().zip(&first_pass) {
-        collect_exports(
-            program,
-            path,
-            Some(analysis),
-            path.is_empty(),
-            &mut resolved_exports,
-        );
+        collect_exports(program, path, Some(analysis), &mut resolved_exports);
     }
 
     crate::exports::extend_external_functions(&mut resolved_exports, host_functions, host_types);

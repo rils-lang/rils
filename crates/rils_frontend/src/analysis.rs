@@ -15,6 +15,7 @@ pub use result::{
 };
 pub use scope::VisibleName;
 
+pub(crate) use details::enum_variant_declaration;
 use details::*;
 
 use std::collections::{HashMap, HashSet};
@@ -361,6 +362,9 @@ impl Analyzer {
                 exports
                     .iter()
                     .map(|export| ModuleExport {
+                        canonical_path: export.canonical_path.clone(),
+                        visibility: export.visibility.clone(),
+                        declaration_visibility: export.declaration_visibility.clone(),
                         name: export.name.clone(),
                         target_module: export.target_module.clone(),
                         span: export.span,

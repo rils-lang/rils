@@ -142,7 +142,7 @@ pub(super) fn enum_variant_name_and_span(variant: &EnumVariant) -> (&str, Span) 
     }
 }
 
-pub(super) fn enum_variant_declaration(enum_name: &str, variant: &EnumVariant) -> String {
+pub(crate) fn enum_variant_declaration(enum_name: &str, variant: &EnumVariant) -> String {
     format!("{enum_name}::{}", enum_variant_detail(variant))
 }
 

@@ -682,7 +682,15 @@ impl Analyzer {
                 self.pattern_variant_symbols(semantic_path.as_deref().unwrap_or(path), *span, true)
             }
             Pattern::Binding { name, span } => {
-                self.define(name, *span, SymbolKind::Variable);
+                if self
+                    .declaration_types
+                    .variant(name, &self.module_path)
+                    .is_some()
+                {
+                    self.variant_symbol_for_path(std::slice::from_ref(name), *span, true);
+                } else {
+                    self.define(name, *span, SymbolKind::Variable);
+                }
             }
             Pattern::Some { inner, .. } => self.pattern(inner),
             Pattern::Ok { inner, .. } | Pattern::Err { inner, .. } => self.pattern(inner),

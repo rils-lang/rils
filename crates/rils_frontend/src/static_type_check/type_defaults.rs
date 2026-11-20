@@ -8,16 +8,17 @@ impl Checker<'_> {
             arguments,
             span,
         } = expression
-            && matches!(self.ty(expression), Type::Named { .. })
-            && let Some((_, owner)) = segments.split_last()
+            && let Some(variant) = self
+                .declaration_types
+                .variant(&segments.join("::"), &self.module_path)
             && let Some((minimum, maximum)) = self
                 .declaration_types
-                .type_parameter_range(&owner.join("::"), &self.module_path)
+                .type_parameter_range(&variant.module_path, &[])
             && !(minimum..=maximum).contains(&arguments.len())
         {
             let message = format!(
                 "`{}` expects {minimum}..={maximum} type arguments, found {}",
-                owner.join("::"),
+                variant.module_path,
                 arguments.len()
             );
             self.generic_type_diagnostics

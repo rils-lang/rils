@@ -157,6 +157,35 @@ impl Analyzer {
         let Some((variant_name, owner_segments)) = path.split_last() else {
             return;
         };
+        if let Some(export) =
+            crate::exports::resolve_export(&self.module_exports, &self.module_path, path)
+                .filter(|export| export.kind == SymbolKind::Variant)
+                .cloned()
+        {
+            let start = if path_ends_at_variant {
+                symbol_span.end.saturating_sub(variant_name.len())
+            } else {
+                symbol_span.start
+                    + owner_segments
+                        .iter()
+                        .map(|segment| segment.len() + 2)
+                        .sum::<usize>()
+            };
+            self.result.symbols.push(SymbolOccurrence {
+                external_function: None,
+                name: variant_name.clone(),
+                span: Span::in_source(symbol_span.source, start, start + variant_name.len()),
+                definition_span: export.span,
+                symbol_id: None,
+                definition_id: export.definition_id,
+                kind: SymbolKind::Variant,
+                is_definition: false,
+                inferred_type: export.inferred_type,
+                detail: export.detail,
+                container: Some(SymbolContainer::Type(export.module_path)),
+            });
+            return;
+        }
         let enum_name = owner_segments.join("::");
         let Some(variant) = self
             .enum_variants

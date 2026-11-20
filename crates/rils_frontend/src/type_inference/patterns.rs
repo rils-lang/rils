@@ -6,6 +6,13 @@ impl Inferencer<'_> {
     pub(super) fn pattern(&mut self, pattern: &Pattern, expected: &Type, borrowed: Option<bool>) {
         match pattern {
             Pattern::Binding { name, span } => {
+                if self
+                    .declaration_types
+                    .variant(name, &self.module_path)
+                    .is_some()
+                {
+                    return;
+                }
                 self.define_binding(
                     name,
                     *span,
@@ -41,6 +48,20 @@ impl Inferencer<'_> {
                 self.pattern(inner, &ty, borrowed);
             }
             Pattern::TupleVariant { path, fields, .. } => {
+                if let Some(payload) = self.declaration_types.variant_fields(
+                    &path.join("::"),
+                    &self.module_path,
+                    expected,
+                ) {
+                    for (index, pattern) in fields.iter().enumerate() {
+                        self.pattern(
+                            pattern,
+                            payload.get(&index.to_string()).unwrap_or(&Type::Unknown),
+                            borrowed,
+                        );
+                    }
+                    return;
+                }
                 let payload = self
                     .concrete_pattern_variant(path, expected)
                     .and_then(|variant| match variant {
@@ -53,6 +74,20 @@ impl Inferencer<'_> {
                 }
             }
             Pattern::Record { path, fields, .. } => {
+                if let Some(payload) = self.declaration_types.variant_fields(
+                    &path.join("::"),
+                    &self.module_path,
+                    expected,
+                ) {
+                    for (name, pattern) in fields {
+                        self.pattern(
+                            pattern,
+                            payload.get(name).unwrap_or(&Type::Unknown),
+                            borrowed,
+                        );
+                    }
+                    return;
+                }
                 let record_fields = match self.concrete_pattern_variant(path, expected) {
                     Some(VariantDefinition::Record(fields)) => Some(fields),
                     _ => {
@@ -96,6 +131,10 @@ impl Inferencer<'_> {
         path: &[String],
         expected: &Type,
     ) -> Option<VariantDefinition> {
+        let canonical = self
+            .declaration_types
+            .variant_path(&path.join("::"), &self.module_path);
+        let path = canonical.as_deref().unwrap_or(path);
         let variant = path.last()?;
         let Type::Named { name, arguments } = expected else {
             return None;

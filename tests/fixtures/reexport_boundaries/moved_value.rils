@@ -1,0 +1,7 @@
+mod origin;
+mod api;
+use api::Data;
+let value = Data("owned");
+let first = value;
+let second = value;
+0

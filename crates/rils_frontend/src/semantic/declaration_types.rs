@@ -26,6 +26,7 @@ mod projections;
 mod receivers;
 mod symbols;
 mod traits;
+mod variants;
 mod visibility;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,7 @@ struct Alias {
 /// Generic variables remain variables; this table never invents a layout.
 #[derive(Clone, Debug)]
 pub struct DeclarationTypeResolver {
+    exports: std::sync::Arc<crate::exports::ExportTable>,
     copy_types: crate::copy_types::CopyTypes,
     inline_layouts: crate::recursive_types::InlineLayouts,
     types: HashSet<String>,
@@ -138,6 +140,21 @@ impl DeclarationTypeResolver {
     }
 
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
+        let bindings = std::sync::Arc::make_mut(&mut self.exports);
+        for (module, entries) in exports {
+            let destination = bindings.entry(module.clone()).or_default();
+            for entry in entries {
+                if let Some(existing) = destination.iter_mut().find(|existing| {
+                    existing.name == entry.name
+                        && existing.canonical_path == entry.canonical_path
+                        && existing.visibility == entry.visibility
+                }) {
+                    *existing = entry.clone();
+                } else {
+                    destination.push(entry.clone());
+                }
+            }
+        }
         for (module, declarations) in exports {
             for export in declarations {
                 if let Some(identity) = &export.external_function {
@@ -156,18 +173,34 @@ impl DeclarationTypeResolver {
                     export.kind,
                     crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait
                 ) {
-                    let original = exports
-                        .get(&export.module_path)
-                        .and_then(|values| {
-                            values.iter().find(|candidate| {
-                                candidate.span == export.span && candidate.kind == export.kind
-                            })
+                    let canonical = export.canonical_path.clone();
+                    self.types.insert(canonical);
+                }
+            }
+            // A glob can introduce several declarations under one spelling.
+            // Never pick whichever entry happened to be collected last.
+            let mut exposed = HashMap::<&str, Option<&str>>::new();
+            for export in &bindings[module] {
+                if matches!(
+                    export.kind,
+                    crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait
+                ) {
+                    exposed
+                        .entry(&export.name)
+                        .and_modify(|canonical| {
+                            if *canonical != Some(export.canonical_path.as_str()) {
+                                *canonical = None;
+                            }
                         })
-                        .unwrap_or(export);
-                    let canonical = crate::exports::join_path(&export.module_path, &original.name);
-                    self.types.insert(canonical.clone());
-                    self.exposed_types
-                        .insert(crate::exports::join_path(module, &export.name), canonical);
+                        .or_insert(Some(&export.canonical_path));
+                }
+            }
+            for (name, canonical) in exposed {
+                let path = crate::exports::join_path(module, name);
+                if let Some(canonical) = canonical {
+                    self.exposed_types.insert(path, canonical.into());
+                } else {
+                    self.exposed_types.remove(&path);
                 }
             }
         }
@@ -194,7 +227,7 @@ impl DeclarationTypeResolver {
                 ));
             }
             result.collect(&program.statements, module);
-            crate::exports::collect_exports(program, module, None, true, &mut exports);
+            crate::exports::collect_exports(program, module, None, &mut exports);
         }
         crate::exports::resolve_reexports(&mut exports, programs.iter().copied());
         result.extend_exports(&exports);

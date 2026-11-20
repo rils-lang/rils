@@ -1,0 +1,13 @@
+mod origin {
+    fn hidden() {}
+    struct Secret { value: i32 }
+    enum Hidden { Item(i32) }
+    use hidden as local;
+    pub use local as leaked;
+    pub use Secret as LeakedType;
+    pub use Hidden::Item as LeakedVariant;
+}
+mod api {
+    use crate::origin::hidden as inaccessible;
+    pub use inaccessible as leaked_again;
+}

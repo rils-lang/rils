@@ -57,6 +57,9 @@ fn insert(
         // Associated host methods do not turn their nominal owner into a module.
         if !host_types.contains(&target) && !members.iter().any(|export| export.name == segment) {
             members.push(ExternalModuleExport {
+                canonical_path: target.clone(),
+                visibility: super::ExportVisibility::Public,
+                declaration_visibility: super::ExportVisibility::Public,
                 name: segment.into(),
                 target_module: Some(target.clone()),
                 span: None,
@@ -90,6 +93,9 @@ fn insert(
             .unwrap_or_default()
     ));
     members.push(ExternalModuleExport {
+        canonical_path: path.into(),
+        visibility: super::ExportVisibility::Public,
+        declaration_visibility: super::ExportVisibility::Public,
         name: name.into(),
         target_module: None,
         span: None,

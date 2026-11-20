@@ -111,6 +111,10 @@ impl Inferencer<'_> {
                         .function_bindings
                         .external(name_span)
                         .map(|(_, ty)| ty.clone())
+                        .or_else(|| {
+                            self.declaration_types
+                                .variant_value_type(&path_name, &self.module_path)
+                        })
                         .or_else(|| crate::standard_library::standard_variant_type(&path_name))
                         .unwrap_or_else(|| {
                             self.host_functions

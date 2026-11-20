@@ -16,11 +16,13 @@ pub enum ExternalFunction {
     Host(String),
 }
 
-/// A public declaration exported by a module outside the document currently
-/// being analyzed.
+/// A module binding retaining its original declaration and access scope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalModuleExport {
-    /// Canonical module path for module aliases; absent for other declarations.
+    pub canonical_path: String,
+    pub visibility: crate::exports::ExportVisibility,
+    pub declaration_visibility: crate::exports::ExportVisibility,
+    /// Canonical member namespace for module and enum aliases.
     pub target_module: Option<String>,
     pub name: String,
     pub span: Option<Span>,

@@ -48,7 +48,7 @@ impl Server {
                 .collect::<Vec<_>>();
             item_path.insert(0, "crate".into());
             item_path.push(export.name.clone());
-            if rils_frontend::exports::resolve_export(&exports, &[], &item_path).is_none() {
+            if rils_frontend::exports::resolve_export(&exports, &current, &item_path).is_none() {
                 continue;
             }
             let kind = match export.kind {

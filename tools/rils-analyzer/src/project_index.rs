@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::Path};
 use rils_frontend::{
     analysis::ExternalModuleExport,
     ast::Program,
-    exports::{collect_exports, extend_external_functions, resolve_reexports},
+    exports::{collect_exports, extend_external_functions, public_exports, resolve_reexports},
 };
 
 use crate::{Server, path_to_file_uri};
@@ -47,14 +47,9 @@ impl ProjectExportIndex {
                 .projects
                 .iter()
                 .find(|candidate| candidate.origin() == ProjectOrigin::Language(dependency))
+                && let Some(exports) = self.by_project.get(language_project.root())
             {
-                merge_exports(
-                    &mut result,
-                    self.by_project
-                        .get(language_project.root())
-                        .into_iter()
-                        .flatten(),
-                );
+                merge_exports(&mut result, public_exports(exports).iter());
             }
         }
         result
@@ -83,7 +78,7 @@ pub(super) fn collect_external_exports(server: &Server) -> ProjectExportIndex {
                 .filter(|part| !part.is_empty())
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            collect_exports(&program, &path, analysis, false, &mut exports);
+            collect_exports(&program, &path, analysis, &mut exports);
             units.push((path, program));
         }
         if let Some(path) = project.prelude()
@@ -96,7 +91,7 @@ pub(super) fn collect_external_exports(server: &Server) -> ProjectExportIndex {
                     .get(&uri)
                     .and_then(|document| document.analysis.as_ref().ok())
             });
-            collect_exports(&program, &[], analysis, false, &mut exports);
+            collect_exports(&program, &[], analysis, &mut exports);
             units.push((Vec::new(), program));
         }
         let host = server.host_for_project(project);

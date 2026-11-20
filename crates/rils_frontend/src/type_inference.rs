@@ -97,6 +97,7 @@ struct Inferencer<'a> {
     binding_initializers: Vec<HashMap<String, (Span, ExprId)>>,
     types: HashMap<String, TypeDefinition>,
     variant_owners: HashMap<String, String>,
+    variant_references: HashSet<Span>,
     result: InferenceResult,
     expression_ids: crate::semantic::ExpressionIdentityMap,
     numeric_parents: HashMap<ExprId, ExprId>,
@@ -179,6 +180,11 @@ impl<'a> Inferencer<'a> {
             binding_initializers: vec![HashMap::new()],
             types: HashMap::new(),
             variant_owners: HashMap::new(),
+            variant_references: symbols
+                .iter()
+                .filter(|symbol| !symbol.is_definition && symbol.kind == crate::SymbolKind::Variant)
+                .map(|symbol| symbol.span)
+                .collect(),
             result: InferenceResult {
                 binding_types: HashMap::new(),
                 expression_types_by_id: HashMap::new(),
@@ -560,6 +566,20 @@ impl<'a> Inferencer<'a> {
             return member;
         }
         if let Type::Named { name, arguments } = object_type
+            && let Some(definition) = self.types.get(name)
+            && let Some(ty) = definition.fields.get(field)
+        {
+            // Exported free functions can share a field's name and take this
+            // type as their first parameter. They must not shadow real fields.
+            let substitutions = definition
+                .generic_parameters
+                .iter()
+                .cloned()
+                .zip(arguments.iter().cloned())
+                .collect();
+            return ty.substitute(&substitutions);
+        }
+        if let Type::Named { name, arguments } = object_type
             && arguments.is_empty()
             && let Some(signature) = self.host_functions.get(&format!("{name}::{field}"))
         {
@@ -610,11 +630,8 @@ impl<'a> Inferencer<'a> {
                     .cloned()
                     .zip(arguments.iter().cloned())
                     .collect::<HashMap<_, _>>();
-                let member = definition
-                    .fields
-                    .get(field)
-                    .cloned()
-                    .or_else(|| self.selected_member_type(object_type, field, true))
+                let member = self
+                    .selected_member_type(object_type, field, true)
                     .or_else(|| definition.methods.get(field).cloned())
                     .or_else(|| {
                         let candidates = crate::standard_library::builtin_trait_default_candidates(

@@ -72,7 +72,28 @@ query("Cargo.toml").unwrap()
 
 别名链保留原声明身份。上例编译后仍导入 `std::fs::try_exists`，宿主仍须授权 `std::fs`；
 重导出不能授予额外权限。不同函数汇入同一个公开名称会报告歧义，同一个函数经过多条通配
-路径汇合则保留一个身份。私有别名、缺失目标和没有声明来源的循环重导出仍被拒绝。
+路径汇合则保留一个身份。模块内部可以先用私有 `use` 为公开声明起别名，再显式 `pub use`
+该别名；私有中间绑定本身不会成为公开成员。原声明为私有时，不能通过别名公开导出它。
+缺失目标和没有声明来源的循环重导出仍被拒绝。
+
+枚举类型和三种变体均可经别名、分组及通配重导出。变体保留原 enum 身份，不变成普通函数或
+类型；单元变体可直接作为值和模式，元组变体支持调用与构造器函数值，记录变体使用字段构造：
+
+```rust
+mod model { pub enum Event { Empty, Item(i32), Record { value: i32 } } }
+mod api {
+    use crate::model::Event as LocalEvent;
+    pub use LocalEvent as Event;
+    pub use LocalEvent::{Empty, Item as Value, Record};
+}
+use api::{Event, Empty, Value, Record};
+fn score(event: Event) -> i32 {
+    match event { Empty => 0, Value(value) => value, Record { value } => value }
+}
+score(Value(42))
+```
+
+`pub(crate)`、`pub(super)` 和 `pub(self)` 仍未开放；当前源码可见性使用 `pub` 或默认私有。
 Analyzer 复用这些身份提供签名、补全及项目内引用；存在可信声明源码时可跳到原定义，
 没有源码的外部函数不生成虚构的定义位置。
 

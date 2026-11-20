@@ -164,12 +164,17 @@ impl FunctionLowerer<'_> {
                 ..
             } => (name, generic_parameters),
         };
+        let inferred = self
+            .expression_type(expression)
+            .map(|ty| self.resolved_signature_type(&ty))
+            .map(|ty| match ty {
+                Type::Function { return_type, .. } => *return_type,
+                ty => ty,
+            });
         if let Some(Type::Named {
             name: actual,
             arguments,
-        }) = self
-            .expression_type(expression)
-            .map(|ty| self.resolved_signature_type(&ty))
+        }) = inferred
             && actual == *name
             && arguments.len() == parameters.len()
         {

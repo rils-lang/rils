@@ -8,7 +8,7 @@ mod left {
 mod right {
     pub struct Item { value: String }
     use crate::left::Item as Imported;
-    type Local = Option<Imported>;
+    pub type Local = Option<Imported>;
 }
 mod consumer {
     use crate::left as source;

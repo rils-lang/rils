@@ -129,6 +129,16 @@ impl<'a> FunctionLowerer<'a> {
                     Ok(HirExpression::Local { local, span: *span })
                 } else if let Some(callable) = self.resolved_value(expression_id) {
                     self.function_value(callable.function, expression)
+                } else if self
+                    .imported_variant_path(std::slice::from_ref(name))
+                    .is_some()
+                {
+                    self.path_expression(
+                        expression,
+                        expression_id,
+                        std::slice::from_ref(name),
+                        *span,
+                    )
                 } else {
                     Err(CompileError::unsupported(
                         format!("bytecode backend cannot resolve non-local value `{name}`"),
@@ -372,6 +382,7 @@ impl<'a> FunctionLowerer<'a> {
             Expr::Call { .. } => self.call_expression(expression),
             Expr::RecordLiteral { path, fields, span } => {
                 let path = self.resolve_self_path(path);
+                let path = self.imported_variant_path(&path).unwrap_or(path);
                 let (type_id, variant) = if path.len() >= 2 {
                     let enum_name = path[..path.len() - 1].join("::");
                     if let Some(type_id) = self.types.get(&enum_name) {

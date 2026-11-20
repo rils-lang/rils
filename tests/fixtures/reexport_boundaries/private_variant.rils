@@ -1,0 +1,6 @@
+mod origin {
+    enum Secret { Data(i32) }
+    pub use Secret::Data as Leaked;
+}
+let value = origin::Leaked(42);
+0
