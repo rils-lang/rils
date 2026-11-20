@@ -29,6 +29,102 @@ fn at(server: &Server, uri: &str, needle: &str) -> Value {
     json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
 }
 
+fn declared_id(server: &Server, uri: &str, name: &str) -> rils_frontend::DefId {
+    server.documents[uri]
+        .analysis
+        .as_ref()
+        .unwrap()
+        .def_map
+        .definitions()
+        .find(|definition| definition.name == name && definition.kind == SymbolKind::Function)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn stable_identities_follow_live_edits_retargeting_and_deletion_across_projects() {
+    let (mut server, _client, root) = workspace();
+    server.load_workspace().unwrap();
+    let origin = path_to_file_uri(&root.join("one/src/origin.rils"));
+    let other = path_to_file_uri(&root.join("two/src/origin.rils"));
+    let main = path_to_file_uri(&root.join("one/src/main.rils"));
+    let api = path_to_file_uri(&root.join("one/src/api.rils"));
+    let compute = declared_id(&server, &origin, "compute");
+    let other_compute = declared_id(&server, &other, "compute");
+    assert_ne!(compute, other_compute);
+    let project = &server.projects[0];
+    let project_id = server
+        .compilation
+        .project_id(&project_session_name(project))
+        .unwrap();
+    let source = server.documents[&origin].source_id;
+    let module = server
+        .compilation
+        .resolve_module(project_id, source, "self")
+        .unwrap();
+    let original = server.documents[&origin].text.clone();
+    let revisions = [
+        include_str!("../fixtures/reexports/origin_reordered.rils"),
+        include_str!("../fixtures/reexports/invalid_edit.rils"),
+        include_str!("../fixtures/reexports/origin_reordered.rils"),
+    ];
+    for (version, text) in revisions.into_iter().enumerate() {
+        server.handle_notification(Notification::new("textDocument/didChange".into(), json!({
+            "textDocument":{"uri":origin,"version":version+1},"contentChanges":[{"text":text}]
+        }))).unwrap();
+        assert_eq!(
+            server
+                .compilation
+                .resolve_module(project_id, source, "self"),
+            Some(module)
+        );
+        assert_eq!(
+            server.project_definition_by_id(compute).unwrap().name,
+            "compute"
+        );
+        assert_eq!(declared_id(&server, &other, "compute"), other_compute);
+        if version == 1 {
+            assert!(server.documents[&origin].analysis.is_err());
+        } else {
+            assert_eq!(declared_id(&server, &origin, "compute"), compute);
+            let location = server
+                .definition(&at(&server, &main, "calculate(41)"))
+                .unwrap();
+            assert_eq!(location["uri"], origin);
+            assert_eq!(location["range"]["start"]["line"], 4);
+        }
+    }
+    server.reanalyze_documents();
+    assert_eq!(declared_id(&server, &origin, "compute"), compute);
+    assert_eq!(
+        server
+            .compilation
+            .resolve_module(project_id, source, "self"),
+        Some(module)
+    );
+    server
+        .update_document(
+            api,
+            include_str!("../fixtures/reexports/retarget.rils").into(),
+        )
+        .unwrap();
+    let replacement = declared_id(&server, &origin, "replacement");
+    let caller = server.documents[&main].analysis.as_ref().unwrap();
+    assert!(caller.symbols.iter().any(|symbol| !symbol.is_definition
+        && symbol.name == "calculate"
+        && symbol.definition_id == Some(replacement)));
+    server
+        .update_document(
+            origin.clone(),
+            include_str!("../fixtures/reexports/origin_deleted.rils").into(),
+        )
+        .unwrap();
+    assert!(server.project_definition_by_id(compute).is_none());
+    server.update_document(origin.clone(), original).unwrap();
+    assert_ne!(declared_id(&server, &origin, "compute"), compute);
+    assert!(server.project_definition_by_id(compute).is_none());
+}
+
 #[test]
 fn reexports_share_navigation_hover_completion_and_reference_identity() {
     let (mut server, _client, root) = workspace();

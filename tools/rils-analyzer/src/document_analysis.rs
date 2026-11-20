@@ -10,7 +10,7 @@ impl Server {
         external_exports: &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
     ) -> Result<DocumentAnalysis, FrontendError> {
         let program = self.parse_source(source_id)?;
-        Ok(self.analyze_program(source_id, &program, external_exports))
+        Ok(self.analyze_program(source_id, &program, external_exports, true))
     }
 
     pub(super) fn analyze_document_text(
@@ -23,7 +23,7 @@ impl Server {
         let program = self
             .parse_tokens(source_id, tokens)
             .map_err(FrontendError::Parse)?;
-        Ok(self.analyze_program(source_id, &program, external_exports))
+        Ok(self.analyze_program(source_id, &program, external_exports, false))
     }
 
     fn analyze_program(
@@ -31,6 +31,7 @@ impl Server {
         source_id: SourceId,
         program: &rils_frontend::ast::Program,
         external_exports: &rils_frontend::exports::ExportTable,
+        persistent: bool,
     ) -> DocumentAnalysis {
         let module_path = self
             .compilation
@@ -46,22 +47,24 @@ impl Server {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        if let Some(declarations) = self.document_declarations(source_id, &module_path, program) {
-            return rils_frontend::analyze_module_with_host_and_declarations(
-                program,
-                source_id,
-                &module_path,
-                self.host_for_source(source_id),
-                external_exports,
-                &declarations,
-            );
+        let mut declarations = self
+            .document_declarations(source_id, &module_path, program)
+            .unwrap_or_else(|| {
+                rils_frontend::semantic::DeclarationTypeResolver::from_programs([(
+                    module_path.as_slice(),
+                    program,
+                )])
+            });
+        if persistent {
+            declarations.retain_source_identities(self.compilation.sources(), program);
         }
-        rils_frontend::analyze_module_with_host(
+        rils_frontend::analyze_module_with_host_and_declarations(
             program,
             source_id,
             &module_path,
             self.host_for_source(source_id),
             external_exports,
+            &declarations,
         )
     }
 

@@ -65,11 +65,12 @@ fn analyze_project_with_host_declarations_and_contract_and_external_exports(
         ))
     }));
 
-    let declaration_types = crate::semantic::DeclarationTypeResolver::from_programs(
+    let mut declaration_types = crate::semantic::DeclarationTypeResolver::from_programs(
         units
             .iter()
             .map(|(_, path, program)| (path.as_slice(), program)),
     );
+    declaration_types.identities = syntax.identities.clone();
     let mut exports = inherited_exports.clone();
     for (_, path, program) in &units {
         collect_exports(program, path, None, &mut exports);

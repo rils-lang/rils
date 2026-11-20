@@ -1,0 +1,2 @@
+pub fn repeated() -> i32 { 1 }
+pub fn repeated() -> i32 { 2 }

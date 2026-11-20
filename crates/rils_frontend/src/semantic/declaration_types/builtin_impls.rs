@@ -4,6 +4,7 @@ use super::*;
 impl Default for DeclarationTypeResolver {
     fn default() -> Self {
         Self {
+            identities: crate::database::DeclarationIdentities::default(),
             exports: Default::default(),
             copy_types: Default::default(),
             inline_layouts: Default::default(),
