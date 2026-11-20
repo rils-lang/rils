@@ -38,6 +38,10 @@ impl DeclarationTypeResolver {
     /// Rejects private type paths used outside their declaring module tree.
     /// This checks source paths before transparent aliases are expanded.
     pub fn inaccessible_type_path(&self, name: &str, module: &[String]) -> Option<String> {
+        let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        if crate::exports::resolve_export(&self.exports, module, &segments).is_some() {
+            return None;
+        }
         let path = self.path(name, module, &mut HashSet::new()).or_else(|| {
             let (owner, _) = name.rsplit_once("::")?;
             self.path(owner, module, &mut HashSet::new())

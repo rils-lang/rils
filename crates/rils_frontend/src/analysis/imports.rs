@@ -146,6 +146,9 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         return;
     };
     for export in exports {
+        if !matches!(export.visibility, crate::exports::ExportVisibility::Public) {
+            continue;
+        }
         if analyzer
             .scopes
             .last()
@@ -241,6 +244,6 @@ pub(super) fn collect_module_exports(
     module_path: &[String],
 ) -> HashMap<String, Vec<ModuleExport>> {
     let mut exports = HashMap::new();
-    crate::exports::collect_statements(statements, module_path, None, false, &mut exports);
+    crate::exports::collect_statements(statements, module_path, None, &mut exports);
     exports
 }

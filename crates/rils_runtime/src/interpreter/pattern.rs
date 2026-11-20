@@ -13,6 +13,19 @@ pub(super) fn pattern_matches(
     if matches!(pattern, Pattern::Wildcard { .. }) {
         return true;
     }
+    if let Pattern::Binding { name, span } = pattern
+        && let Some(constructor) =
+            variant_constructor(std::slice::from_ref(name), environment, *span)
+    {
+        return rils_execution::value::native_instance::enum_variant(value)
+            .ok()
+            .flatten()
+            .is_some_and(|variant| {
+                Rc::ptr_eq(&constructor.type_definition, &variant.definition)
+                    && constructor.variant == variant.name()
+                    && matches!(variant.declaration(), EnumVariant::Unit { .. })
+            });
+    }
     if let Some(matches) = native_sum::matches(pattern, value, bindings, environment, false) {
         return matches;
     }
@@ -49,18 +62,17 @@ fn struct_type_matches(
     )
 }
 
-fn nominal_type_matches(
-    variant_path: &[String],
-    actual: &Rc<EnumType>,
+fn variant_constructor(
+    path: &[String],
     environment: &EnvironmentRef,
-) -> bool {
-    let Some((_, type_path)) = variant_path.split_last() else {
-        return false;
+    span: Span,
+) -> Option<Rc<VariantConstructor>> {
+    let crate::value::Binding::Value(value) =
+        execution::resolve_visible_path(path, environment, span).ok()?
+    else {
+        return None;
     };
-    matches!(
-        execution::resolve_visible_declaration(type_path, environment, Span::default()),
-        Ok(crate::value::Declaration::EnumType(expected)) if Rc::ptr_eq(&expected, actual)
-    )
+    value.as_callable::<VariantConstructor>()
 }
 
 pub(super) fn literal_value(literal: &Literal) -> Value {

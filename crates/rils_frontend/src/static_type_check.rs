@@ -199,7 +199,7 @@ impl<'a> Checker<'a> {
                     if let Some(path) = self.declaration_types.inaccessible_import_path(
                         &import.path.join("::"),
                         &self.module_path,
-                        visibility.is_public(),
+                        visibility.is_public() && import.kind == crate::ast::UseImportKind::Single,
                     ) {
                         self.visibility_error(
                             format!("import path `{path}` is private"),

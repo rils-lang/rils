@@ -54,6 +54,9 @@ impl<'a> FunctionLowerer<'a> {
         Ok(match pattern {
             Pattern::Wildcard { .. } => HirPattern::Wildcard,
             Pattern::Binding { name, .. } => {
+                if let Some(path) = self.imported_variant_path(std::slice::from_ref(name)) {
+                    return Ok(HirPattern::Path(path));
+                }
                 let local = self.mutable.len();
                 self.mutable.push(false);
                 self.scopes.last_mut().unwrap().insert(name.clone(), local);
@@ -507,6 +510,8 @@ impl<'a> FunctionLowerer<'a> {
         path: &[String],
         span: Span,
     ) -> Result<(TypeId, String), CompileError> {
+        let canonical = self.imported_variant_path(path);
+        let path = canonical.as_deref().unwrap_or(path);
         if path.len() < 2 {
             return Err(CompileError::unsupported(
                 "expected an enum variant path",
@@ -536,6 +541,9 @@ impl<'a> FunctionLowerer<'a> {
         path: &[String],
         span: Span,
     ) -> Result<Vec<String>, CompileError> {
+        if let Some(path) = self.imported_variant_path(path) {
+            return Ok(path);
+        }
         let Some((variant, type_path)) = path.split_last() else {
             return Err(CompileError::unsupported(
                 "expected an enum variant path",
@@ -553,5 +561,16 @@ impl<'a> FunctionLowerer<'a> {
             HirTypeDefinition::Struct { name, .. } | HirTypeDefinition::Enum { name, .. } => name,
         };
         name.split("::").map(str::to_owned).collect()
+    }
+
+    pub(super) fn imported_variant_path(&self, path: &[String]) -> Option<Vec<String>> {
+        let module = self
+            .namespace
+            .split("::")
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        self.declaration_types
+            .variant_path(&path.join("::"), &module)
     }
 }

@@ -39,6 +39,7 @@ pub(crate) fn analyze(
 
 #[derive(Clone)]
 struct Binding {
+    constructor: bool,
     mutable: bool,
     ty: Type,
     moved: bool,
@@ -154,6 +155,14 @@ impl<'a> Checker<'a> {
                 for import in imports {
                     if let Some(name) = import.binding_name() {
                         self.define(name, import.alias_span.unwrap_or(import.name_span), false);
+                        if self
+                            .declaration_types
+                            .variant(&import.path.join("::"), &self.module_path)
+                            .is_some()
+                            && let Some(binding) = self.lookup_mut(name)
+                        {
+                            binding.constructor = true;
+                        }
                     }
                 }
             }
@@ -423,7 +432,15 @@ impl<'a> Checker<'a> {
 
     fn pattern(&mut self, pattern: &Pattern) {
         match pattern {
-            Pattern::Binding { name, span } => self.define(name, *span, false),
+            Pattern::Binding { name, span } => {
+                if self
+                    .declaration_types
+                    .variant(name, &self.module_path)
+                    .is_none()
+                {
+                    self.define(name, *span, false);
+                }
+            }
             Pattern::Some { inner, .. }
             | Pattern::Ok { inner, .. }
             | Pattern::Err { inner, .. } => self.pattern(inner),
@@ -450,7 +467,7 @@ impl<'a> Checker<'a> {
             self.diagnostic(format!("use of moved value `{name}`"), span);
         } else if !binding.moved_places.is_empty() {
             self.diagnostic(format!("use of partially moved value `{name}`"), span);
-        } else if !self.is_copy(&binding.ty) {
+        } else if !binding.constructor && !self.is_copy(&binding.ty) {
             if self.active_borrows.contains_key(name) {
                 self.diagnostic(format!("cannot move `{name}` while it is referenced"), span);
             } else if let Some(binding) = self.lookup_mut(name) {
@@ -734,6 +751,7 @@ impl<'a> Checker<'a> {
             .insert(
                 name.into(),
                 Binding {
+                    constructor: false,
                     mutable,
                     ty,
                     moved: false,

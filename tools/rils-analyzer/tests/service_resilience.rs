@@ -2,6 +2,8 @@
 mod live_updates;
 #[path = "service_resilience/project_hosts.rs"]
 mod project_hosts;
+#[path = "service_resilience/reexport_boundaries.rs"]
+mod reexport_boundaries;
 mod support;
 use rils_frontend::{FunctionSignature, Type};
 use rils_host::{HOST_CONTRACT_ABI_VERSION, HostContract};

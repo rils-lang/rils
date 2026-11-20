@@ -175,7 +175,12 @@ impl Inferencer<'_> {
             Expr::Literal { value, .. } => literal_type(value, id),
             Expr::Variable { name, .. } => self
                 .lookup(name)
-                .map_or(Type::Unknown, |binding| binding.ty.clone()),
+                .map(|binding| binding.ty.clone())
+                .or_else(|| {
+                    self.declaration_types
+                        .variant_value_type(name, &self.module_path)
+                })
+                .unwrap_or(Type::Unknown),
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
                 let owner_arguments = match expression {
                     Expr::GenericPath { arguments, .. } => arguments.as_slice(),

@@ -32,6 +32,17 @@ impl Inferencer<'_> {
                 self.record_compatible_type(expression, &expected);
             }
             (Expr::Variable { name, .. }, _) => {
+                if self.variant_references.contains(&expression.span())
+                    && self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_some()
+                {
+                    // Specialize an imported generic constructor at this use;
+                    // another use can construct a different enum instantiation.
+                    self.record_compatible_type(expression, &expected);
+                    return;
+                }
                 let Some(index) = self
                     .scopes
                     .iter()

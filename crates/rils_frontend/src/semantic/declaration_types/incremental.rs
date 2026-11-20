@@ -3,6 +3,7 @@ use super::*;
 
 impl DeclarationTypeResolver {
     pub fn extend(&mut self, next: Self) {
+        self.extend_exports(&next.exports);
         self.copy_types.extend(next.copy_types);
         self.inline_layouts.extend(next.inline_layouts);
         self.types.extend(next.types);

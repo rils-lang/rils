@@ -36,14 +36,21 @@ impl DeclarationTypeResolver {
         module: &[String],
         reexport: bool,
     ) -> Option<String> {
+        let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        if let Some(export) = crate::exports::resolve_export(&self.exports, module, &segments) {
+            return (reexport
+                && !matches!(
+                    export.declaration_visibility,
+                    crate::exports::ExportVisibility::Public
+                ))
+            .then(|| export.canonical_path.clone());
+        }
         let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
         resolved.inaccessible.or_else(|| {
             // Access inside the declaring module does not grant permission to
             // publish a private function, including through an imported alias.
-            (reexport
-                && self.functions.contains_key(&resolved.canonical)
-                && self.private_paths.contains_key(&resolved.canonical))
-            .then_some(resolved.canonical)
+            (reexport && self.private_paths.contains_key(&resolved.canonical))
+                .then_some(resolved.canonical)
         })
     }
 

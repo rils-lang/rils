@@ -1,0 +1,13 @@
+mod origin {
+    pub fn compute(value: i32) -> i32 { value + 1 }
+    pub enum Event { Empty, Item(i32), Record { value: i32 } }
+    fn hidden() {}
+}
+pub mod api {
+    use crate::origin::compute as local;
+    use crate::origin::Event as LocalEvent;
+    pub use local as calculate;
+    pub use LocalEvent as Event;
+    pub use LocalEvent::{Empty, Item as Value, Record};
+}
+pub mod facade { pub use crate::api::*; }

@@ -1,0 +1,18 @@
+use crate::api::{Empty, Value, Record, Event, calculate};
+fn score(event: Event) -> i32 {
+    match event {
+        Empty => 0,
+        Value(value) => value,
+        Record { value } => value,
+    }
+}
+fn main() -> i32 {
+    score(Empty) + score(Value(20)) + score(Record { value: calculate(21) })
+}
+use crate::api::{Message, Payload, Named};
+fn payload(message: Message<string>) -> usize {
+    match message {
+        Payload(text) => text.len(),
+        Named { value } => value.len(),
+    }
+}

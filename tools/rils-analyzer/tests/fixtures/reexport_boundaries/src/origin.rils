@@ -1,0 +1,7 @@
+pub enum Event {
+    Empty,
+    Item(i32),
+    Record { value: i32 },
+}
+pub fn compute(value: i32) -> i32 { value + 1 }
+pub enum Message<T> { Payload(T), Named { value: T } }

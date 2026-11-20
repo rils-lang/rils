@@ -25,8 +25,9 @@ pub(super) fn matches(
     Some(
         (|| {
             let (path, fields) = fields(pattern, &variant)?;
-            if path.last()? != variant.name()
-                || !nominal_type_matches(path, &variant.definition, environment)
+            let constructor = variant_constructor(path, environment, pattern.span())?;
+            if constructor.variant != variant.name()
+                || !Rc::ptr_eq(&constructor.type_definition, &variant.definition)
             {
                 return Some(false);
             }

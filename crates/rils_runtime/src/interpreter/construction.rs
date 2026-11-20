@@ -55,64 +55,63 @@ impl Interpreter {
                 .construct_record(&ty, None, values)
                 .map_err(|message| RuntimeError::new(message, span));
         }
-        if path.len() >= 2 {
-            let variant_name = path.last().expect("record path has variant");
-            let enum_path = &path[..path.len() - 1];
-            if let Ok(crate::value::Declaration::EnumType(definition)) =
-                execution::resolve_visible_declaration(enum_path, environment, span)
-            {
-                let enum_name = &definition.name;
-                let variant = definition
-                    .variants
-                    .iter()
-                    .find(|variant| enum_variant_name(variant) == variant_name)
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            format!("enum `{enum_name}` has no variant `{variant_name}`"),
-                            span,
-                        )
-                    })?;
-                let EnumVariant::Record { fields, .. } = variant else {
-                    return Err(RuntimeError::new(
-                        format!("`{enum_name}::{variant_name}` is not a record variant"),
+        if let Ok(crate::value::Binding::Value(value)) =
+            execution::resolve_visible_path(path, environment, span)
+            && let Some(constructor) = value.as_callable::<VariantConstructor>()
+        {
+            let definition = &constructor.type_definition;
+            let variant_name = &constructor.variant;
+            let enum_name = &definition.name;
+            let variant = definition
+                .variants
+                .iter()
+                .find(|variant| enum_variant_name(variant) == variant_name)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        format!("enum `{enum_name}` has no variant `{variant_name}`"),
                         span,
-                    ));
-                };
-                let mut substitutions = generic_substitutions(&definition.generic_parameters);
-                nominal::seed_arguments(
-                    expected,
-                    &definition.name,
-                    &definition.generic_parameters,
-                    &mut substitutions,
-                );
-                infer_named_fields(fields, &values, &mut substitutions, span, variant_name)?;
-                validate_generic_bounds(
-                    &definition.generic_parameters,
-                    &substitutions,
-                    None,
-                    environment,
+                    )
+                })?;
+            let EnumVariant::Record { fields, .. } = variant else {
+                return Err(RuntimeError::new(
+                    format!("`{enum_name}::{variant_name}` is not a record variant"),
                     span,
-                )?;
-                let values = validate_named_fields(
-                    fields,
-                    values,
-                    span,
-                    variant_name,
-                    &substitutions,
-                    environment,
-                )?;
-                let ty = Type::Named {
-                    name: definition.name.clone(),
-                    arguments: generic_arguments(&definition.generic_parameters, &substitutions),
-                };
-                let context = crate::runtime_builtins::NativeOwnedContext::from_environment(
-                    &environment.borrow(),
-                );
-                return context
-                    .storage()
-                    .construct_record(&ty, Some(variant_name), values)
-                    .map_err(|message| RuntimeError::new(message, span));
-            }
+                ));
+            };
+            let mut substitutions = generic_substitutions(&definition.generic_parameters);
+            nominal::seed_arguments(
+                expected,
+                &definition.name,
+                &definition.generic_parameters,
+                &mut substitutions,
+            );
+            infer_named_fields(fields, &values, &mut substitutions, span, variant_name)?;
+            validate_generic_bounds(
+                &definition.generic_parameters,
+                &substitutions,
+                None,
+                environment,
+                span,
+            )?;
+            let values = validate_named_fields(
+                fields,
+                values,
+                span,
+                variant_name,
+                &substitutions,
+                environment,
+            )?;
+            let ty = Type::Named {
+                name: definition.name.clone(),
+                arguments: generic_arguments(&definition.generic_parameters, &substitutions),
+            };
+            let context = crate::runtime_builtins::NativeOwnedContext::from_environment(
+                &environment.borrow(),
+            );
+            return context
+                .storage()
+                .construct_record(&ty, Some(variant_name), values)
+                .map_err(|message| RuntimeError::new(message, span));
         }
         Err(RuntimeError::new(
             format!("`{}` is not a record type or variant", path.join("::")),

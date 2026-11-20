@@ -1,5 +1,5 @@
 //! Monotone re-export resolution. Aliases retain their declaration identity.
-use super::{ExportTable, join_path};
+use super::{ExportTable, ExportVisibility, join_path};
 use crate::{
     analysis::{AnalysisDiagnostic, ExternalModuleExport},
     ast::{Program, Stmt, UseImport, UseImportKind},
@@ -47,24 +47,27 @@ pub fn resolve_module_path(
     path: &[String],
 ) -> Option<String> {
     for candidate in module_candidates(prefix, path) {
-        if exports.contains_key(&candidate) {
+        if candidate.is_empty() && exports.contains_key("") {
             return Some(candidate);
         }
         let mut current = String::new();
         let mut valid = true;
         for segment in candidate.split("::").filter(|part| !part.is_empty()) {
             let direct = join_path(&current, segment);
-            if exports.contains_key(&direct) {
+            let bindings = exports
+                .get(&current)
+                .into_iter()
+                .flatten()
+                .filter(|export| export.name == segment)
+                .collect::<Vec<_>>();
+            // External tables may supply a module's members without a module binding.
+            if bindings.is_empty() && exports.contains_key(&direct) {
                 current = direct;
                 continue;
             }
-            let Some(module) = unique(
-                exports
-                    .get(&current)
-                    .into_iter()
-                    .flatten()
-                    .filter(|export| export.name == segment && export.target_module.is_some()),
-            ) else {
+            let Some(module) = unique(bindings.into_iter().filter(|export| {
+                export.visibility.visible_from(prefix) && export.target_module.is_some()
+            })) else {
                 valid = false;
                 break;
             };
@@ -92,7 +95,7 @@ fn candidates<'a>(
         .get(&module)
         .into_iter()
         .flatten()
-        .filter(|export| export.name == *name)
+        .filter(|export| export.name == *name && export.visibility.visible_from(prefix))
         .collect()
 }
 
@@ -127,6 +130,8 @@ struct Reexport<'a> {
     module: Vec<String>,
     import: &'a UseImport,
     trusted: bool,
+    visibility: ExportVisibility,
+    public: bool,
 }
 
 fn collect<'a>(
@@ -141,11 +146,13 @@ fn collect<'a>(
                 visibility,
                 imports,
                 ..
-            } if visibility.is_public() => {
+            } => {
                 for import in imports {
                     edges.push(Reexport {
                         module: prefix.to_vec(),
                         import,
+                        visibility: ExportVisibility::from_declaration(*visibility, prefix),
+                        public: visibility.is_public(),
                         trusted: program.language_declaration_spans.iter().any(|span| {
                             span.source == import.span.source
                                 && span.start <= import.span.start
@@ -172,7 +179,15 @@ fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a Extern
     if edge.import.kind == UseImportKind::Glob {
         return resolve_module_path(exports, &edge.module, &edge.import.path)
             .and_then(|path| exports.get(&path))
-            .map(|exports| exports.iter().collect())
+            .map(|exports| {
+                exports
+                    .iter()
+                    .filter(|export| {
+                        matches!(export.visibility, ExportVisibility::Public)
+                            && export.declaration_visibility.permits(&edge.visibility)
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
     }
     if edge.trusted
@@ -227,7 +242,11 @@ pub fn resolve_reexports<'a>(
         let mut additions = Vec::new();
         for edge in &edges {
             for original in imported(exports, edge) {
+                if !original.declaration_visibility.permits(&edge.visibility) {
+                    continue;
+                }
                 let mut export = original.clone();
+                export.visibility = edge.visibility.clone();
                 if let Some(name) = edge.import.binding_name() {
                     export.name = name.into();
                 }
@@ -237,10 +256,11 @@ pub fn resolve_reexports<'a>(
         let mut changed = false;
         for (module, export) in additions {
             let values = exports.entry(module).or_default();
-            if !values
-                .iter()
-                .any(|value| value.name == export.name && same_declaration(value, &export))
-            {
+            if !values.iter().any(|value| {
+                value.name == export.name
+                    && same_declaration(value, &export)
+                    && value.visibility == export.visibility
+            }) {
                 values.push(export);
                 changed = true;
             }
@@ -251,7 +271,25 @@ pub fn resolve_reexports<'a>(
     }
     let mut diagnostics = Vec::new();
     for edge in edges {
+        // Ordinary imports already receive source access diagnostics. Here they
+        // only provide lexical bindings for the public export graph.
+        if !edge.public {
+            continue;
+        }
         let imports = imported(exports, &edge);
+        if imports
+            .iter()
+            .any(|export| !export.declaration_visibility.permits(&edge.visibility))
+        {
+            diagnostics.push(AnalysisDiagnostic::error(
+                format!(
+                    "cannot publicly re-export private declaration `{}`",
+                    edge.import.path.join("::")
+                ),
+                edge.import.span,
+            ));
+            continue;
+        }
         if imports.is_empty() {
             let known_empty_module = edge.import.kind == UseImportKind::Glob
                 && resolve_module_path(exports, &edge.module, &edge.import.path).is_some();

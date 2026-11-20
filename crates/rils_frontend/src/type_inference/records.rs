@@ -4,7 +4,15 @@ use super::*;
 
 impl Inferencer<'_> {
     pub(super) fn nominal_variant_type(&self, expression: &Expr) -> Option<Type> {
+        let variable;
         let (segments, arguments) = match expression {
+            Expr::Variable { name, span } => {
+                if !self.variant_references.contains(span) {
+                    return None;
+                }
+                variable = vec![name.clone()];
+                (&variable, &[][..])
+            }
             Expr::Path { segments, .. } => (segments, &[][..]),
             Expr::GenericPath {
                 segments,
@@ -13,6 +21,10 @@ impl Inferencer<'_> {
             } => (segments, arguments.as_slice()),
             _ => return None,
         };
+        let canonical = self
+            .declaration_types
+            .variant_path(&segments.join("::"), &self.module_path);
+        let segments = canonical.as_ref().unwrap_or(segments);
         let (variant, owner_path) = segments.split_last()?;
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
@@ -44,7 +56,15 @@ impl Inferencer<'_> {
         arguments: &[Expr],
         actual: &[Type],
     ) -> Option<Type> {
+        let variable;
         let (segments, explicit) = match callee {
+            Expr::Variable { name, span } => {
+                if !self.variant_references.contains(span) {
+                    return None;
+                }
+                variable = vec![name.clone()];
+                (&variable, &[][..])
+            }
             Expr::Path { segments, .. } => (segments, &[][..]),
             Expr::GenericPath {
                 segments,
@@ -53,6 +73,10 @@ impl Inferencer<'_> {
             } => (segments, arguments.as_slice()),
             _ => return None,
         };
+        let canonical = self
+            .declaration_types
+            .variant_path(&segments.join("::"), &self.module_path);
+        let segments = canonical.as_ref().unwrap_or(segments);
         let (variant, owner_path) = segments.split_last()?;
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
@@ -107,6 +131,10 @@ impl Inferencer<'_> {
         fields: &[crate::ast::RecordField],
         returns: &mut Vec<Type>,
     ) -> Type {
+        let canonical = self
+            .declaration_types
+            .variant_path(&path.join("::"), &self.module_path);
+        let path = canonical.as_deref().unwrap_or(path);
         let actual_fields = fields
             .iter()
             .map(|field| (&field.name, self.expression(&field.value, returns)))

@@ -1,0 +1,19 @@
+mod origin;
+mod api;
+mod facade { pub use crate::api::*; }
+use facade::*;
+
+fn size(message: Message<string>) -> i32 {
+    match message {
+        Absent => 0,
+        Data(text) => { assert!(text == "hello"); 5 },
+        Named { value } => { assert!(value == "world"); 5 },
+    }
+}
+fn read(message: Message<i32>) -> i32 {
+    match message { Data(value) => value, _ => 0 }
+}
+let empty: Message<string> = Absent;
+let another: Message<i32> = Absent;
+let constructor: fn(i32) -> Message<i32> = Data;
+size(empty) + size(Data("hello")) + size(Named { value: "world" }) + read(another) + read(constructor(32))

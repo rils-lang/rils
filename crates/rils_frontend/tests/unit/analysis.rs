@@ -569,6 +569,9 @@ fn preserves_external_import_symbol_kinds() {
         "event".into(),
         vec![
             ExternalModuleExport {
+                canonical_path: "event::Event".into(),
+                visibility: crate::exports::ExportVisibility::Public,
+                declaration_visibility: crate::exports::ExportVisibility::Public,
                 target_module: None,
                 name: "Event".into(),
                 span: Some(Span::in_source(SourceId::new(2), 9, 14)),
@@ -581,6 +584,9 @@ fn preserves_external_import_symbol_kinds() {
                 fields: Vec::new(),
             },
             ExternalModuleExport {
+                canonical_path: "event::timing".into(),
+                visibility: crate::exports::ExportVisibility::Public,
+                declaration_visibility: crate::exports::ExportVisibility::Public,
                 target_module: None,
                 name: "timing".into(),
                 span: Some(Span::in_source(SourceId::new(2), 23, 29)),

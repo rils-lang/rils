@@ -7,8 +7,12 @@ use crate::{
 use std::collections::HashMap;
 mod external;
 mod resolution;
+mod surface;
+mod visibility;
 pub use external::extend_external_functions;
 pub use resolution::{module_candidates, resolve_export, resolve_module_path, resolve_reexports};
+pub use surface::public_exports;
+pub use visibility::ExportVisibility;
 pub type ExportTable = HashMap<String, Vec<ExternalModuleExport>>;
 
 pub fn join_path(parent: &str, name: &str) -> String {
@@ -23,7 +27,6 @@ pub fn collect_exports(
     program: &Program,
     module_path: &[String],
     analysis: Option<&DocumentAnalysis>,
-    include_private: bool,
     output: &mut HashMap<String, Vec<ExternalModuleExport>>,
 ) {
     let source = program
@@ -38,6 +41,9 @@ pub fn collect_exports(
         let siblings = output.entry(parent.clone()).or_default();
         if !siblings.iter().any(|export| export.name == *name) {
             siblings.push(ExternalModuleExport {
+                canonical_path: target.clone(),
+                visibility: ExportVisibility::Public,
+                declaration_visibility: ExportVisibility::Public,
                 name: name.clone(),
                 target_module: Some(target.clone()),
                 span: Some(crate::Span::in_source(
@@ -60,13 +66,7 @@ pub fn collect_exports(
         }
         parent = target;
     }
-    collect_statements(
-        &program.statements,
-        module_path,
-        analysis,
-        include_private,
-        output,
-    );
+    collect_statements(&program.statements, module_path, analysis, output);
     mark_language_functions(output, program);
 }
 
@@ -96,18 +96,21 @@ pub fn collect_statements(
     statements: &[Stmt],
     module_path: &[String],
     analysis: Option<&DocumentAnalysis>,
-    include_private: bool,
     output: &mut HashMap<String, Vec<ExternalModuleExport>>,
 ) {
     let path = module_path.join("::");
     let exports = output.entry(path.clone()).or_default();
     for statement in statements {
-        let public = statement
-            .visibility()
-            .is_some_and(|visibility| visibility.is_public());
-        if (public || include_private)
-            && let Some(export) = declaration_export(statement, &path, analysis)
-        {
+        if let Some(export) = declaration_export(statement, &path, analysis) {
+            if export.kind == SymbolKind::Module {
+                // A child file may be indexed before the parent's explicit mod.
+                // Its synthetic entry must not override the declared visibility.
+                exports.retain(|previous| {
+                    !(previous.kind == SymbolKind::Module
+                        && previous.name == export.name
+                        && previous.span.is_some_and(|span| span.start == span.end))
+                });
+            }
             exports.push(export);
         }
     }
@@ -119,7 +122,6 @@ pub fn collect_statements(
             visibility,
             ..
         } = statement
-            && (visibility.is_public() || include_private)
         {
             let owner = join_path(&path, name);
             let arguments = generic_parameters
@@ -143,7 +145,9 @@ pub fn collect_statements(
                         *span,
                         Some(Type::function(fields.clone(), result.clone())),
                     ),
-                    crate::ast::EnumVariant::Record { name, span, .. } => (name, *span, None),
+                    crate::ast::EnumVariant::Record { name, span, .. } => {
+                        (name, *span, Some(result.clone()))
+                    }
                 };
                 let span = if span.start == span.end {
                     span
@@ -151,6 +155,12 @@ pub fn collect_statements(
                     crate::Span::in_source(span.source, span.start, span.start + name.len())
                 };
                 members.push(ExternalModuleExport {
+                    canonical_path: join_path(&owner, name),
+                    visibility: ExportVisibility::from_declaration(*visibility, module_path),
+                    declaration_visibility: ExportVisibility::from_declaration(
+                        *visibility,
+                        module_path,
+                    ),
                     name: name.clone(),
                     target_module: None,
                     span: Some(span),
@@ -158,9 +168,19 @@ pub fn collect_statements(
                     definition_id: analysis.and_then(|analysis| analysis.def_map.resolution(span)),
                     kind: SymbolKind::Variant,
                     inferred_type: ty,
-                    detail: Some(format!("variant {owner}::{name}")),
+                    detail: Some(crate::analysis::enum_variant_declaration(&owner, variant)),
                     module_path: owner.clone(),
-                    fields: Vec::new(),
+                    fields: match variant {
+                        crate::ast::EnumVariant::Record { fields, .. } => fields
+                            .iter()
+                            .map(|field| ExternalTypeField {
+                                name: field.name.clone(),
+                                span: field.span,
+                                ty: field.type_annotation.clone(),
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    },
                 });
             }
         }
@@ -172,7 +192,7 @@ pub fn collect_statements(
         {
             let mut child_path = module_path.to_vec();
             child_path.push(name.clone());
-            collect_statements(children, &child_path, analysis, false, output);
+            collect_statements(children, &child_path, analysis, output);
         }
     }
 }
@@ -241,9 +261,19 @@ fn declaration_export(
             .iter()
             .find(|symbol| symbol.is_definition && symbol.span == span)
     });
+    let module = module_path
+        .split("::")
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let visibility = ExportVisibility::from_declaration(statement.visibility().unwrap(), &module);
     Some(ExternalModuleExport {
+        canonical_path: join_path(module_path, name),
+        visibility: visibility.clone(),
+        declaration_visibility: visibility,
         name: name.clone(),
-        target_module: (kind == SymbolKind::Module).then(|| join_path(module_path, name)),
+        target_module: (kind == SymbolKind::Module || matches!(statement, Stmt::Enum { .. }))
+            .then(|| join_path(module_path, name)),
         span: Some(span),
         external_function: None,
         definition_id: analysis.and_then(|analysis| analysis.def_map.resolution(span)),
