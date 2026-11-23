@@ -13,7 +13,9 @@ mod variants;
 pub(crate) use types::extend_builtin_types;
 mod visibility;
 pub use external::extend_external_declarations;
-pub use resolution::{module_candidates, resolve_export, resolve_module_path, resolve_reexports};
+pub use resolution::{
+    import_declarations, module_candidates, resolve_export, resolve_module_path, resolve_reexports,
+};
 pub use surface::public_exports;
 pub use visibility::ExportVisibility;
 pub type ExportTable = HashMap<String, Vec<ExternalModuleExport>>;

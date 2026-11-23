@@ -139,6 +139,9 @@ impl Interpreter {
                 RuntimeError::new(
                     match error {
                         AccessError::Undefined => format!("undefined variable `{name}`"),
+                        AccessError::Uninitialized => {
+                            format!("module binding `{name}` was read before initialization")
+                        }
                         AccessError::Moved => format!("use of moved value `{name}`"),
                         AccessError::Borrowed => {
                             format!("cannot move `{name}` while it is referenced")

@@ -3,6 +3,26 @@ use std::path::PathBuf;
 use rils_runtime::{Engine, Value};
 
 #[test]
+fn project_initializers_can_read_values_from_imported_modules() {
+    let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/module_initializer_order/src/main.rils");
+    let value = Engine::new().eval_file_value(entry).unwrap();
+    assert_eq!(value.get_cloned::<i32>(), Ok(42));
+}
+
+#[test]
+fn calling_a_prepared_function_does_not_run_a_later_value_initializer() {
+    let source = include_str!("fixtures/forward_value_read.rils");
+    let error = Engine::new().eval_value(source).unwrap_err();
+    let span = error.span();
+    assert_eq!(&source[span.start..span.end], "seed", "{error}");
+    assert!(
+        error.to_string().contains("before initialization"),
+        "{error}"
+    );
+}
+
+#[test]
 fn preparing_module_types_preserves_prior_value_conflicts() {
     let source = include_str!("fixtures/conflicting_forward_type.rils");
     let error = Engine::new().eval_value(source).unwrap_err();

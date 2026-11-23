@@ -441,12 +441,16 @@ impl Interpreter {
                 ));
             }
             owner_environment = module.members.clone();
-            let next = module.members.borrow().binding(segment).ok_or_else(|| {
-                RuntimeError::new(
-                    format!("module `{}` is missing member `{segment}`", module.name),
-                    span,
-                )
-            })?;
+            let next = module
+                .members
+                .borrow()
+                .local_binding(segment)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        format!("module `{}` is missing member `{segment}`", module.name),
+                        span,
+                    )
+                })?;
             base = next;
             index += 1;
         }

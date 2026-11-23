@@ -1,13 +1,146 @@
 //! Modules export bindings; enums export their declared variant constructors.
 use super::*;
 use crate::value::{Binding, Declaration};
+use rils_frontend::analysis::{ExternalFunction, ImportedDeclaration, ModuleImports, SymbolKind};
+
+pub(super) type LinkedImports = HashMap<Span, HashSet<String>>;
+
+/// Fetch the declaration selected by the frontend in its original scope. In particular,
+/// a re-export does not require executing either intermediate module.
+fn declared_binding(
+    entry: &ImportedDeclaration,
+    environment: &EnvironmentRef,
+    span: Span,
+) -> Option<Binding> {
+    if let Some(ExternalFunction::Builtin(path)) = &entry.external_function {
+        return Environment::root(environment).borrow().binding(path);
+    }
+    match entry.kind {
+        SymbolKind::Type | SymbolKind::Trait => environment
+            .borrow()
+            .canonical_declaration(&entry.canonical_path)
+            .map(Binding::Declaration),
+        SymbolKind::Variant => {
+            let (owner, name) = entry.canonical_path.rsplit_once("::")?;
+            let Declaration::EnumType(definition) =
+                environment.borrow().canonical_declaration(owner)?
+            else {
+                return None;
+            };
+            let module = owner.rsplit_once("::").map_or("", |(module, _)| module);
+            let path = module
+                .split("::")
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let scope = Environment::resolve_module_environment(environment, &path)?;
+            Some(
+                Value::from_callable(Rc::new(VariantConstructor {
+                    type_definition: definition,
+                    variant: name.into(),
+                    environment: scope,
+                }))
+                .into(),
+            )
+        }
+        SymbolKind::Function | SymbolKind::Module => {
+            let path: Vec<_> = entry
+                .canonical_path
+                .split("::")
+                .map(str::to_owned)
+                .collect();
+            let (name, owner) = path.split_last()?;
+            if let Some(value) = Environment::resolve_module_environment(environment, owner)
+                .and_then(|scope| scope.borrow().local_binding(name))
+            {
+                return Some(value);
+            }
+            // Standard modules are inherited by the script root from its prelude.
+            if entry.kind == SymbolKind::Module {
+                return resolve_visible_path(&path, &Environment::root(environment), span).ok();
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn link(
+    import: &crate::ast::UseImport,
+    environment: &EnvironmentRef,
+    resolved: &ModuleImports,
+    linked: &mut LinkedImports,
+) -> Result<Vec<String>, RuntimeError> {
+    let bindings = resolved
+        .get(&import.span)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            declared_binding(entry, environment, import.span)
+                .map(|value| (entry.name.clone(), value))
+        })
+        .collect::<Vec<_>>();
+    let names = bindings
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    bind_all(bindings, environment, import)?;
+    if !names.is_empty() {
+        linked
+            .entry(import.span)
+            .or_default()
+            .extend(names.iter().cloned());
+    }
+    Ok(names)
+}
+
+fn bind_all(
+    bindings: Vec<(String, Binding)>,
+    environment: &EnvironmentRef,
+    import: &crate::ast::UseImport,
+) -> Result<(), RuntimeError> {
+    // Check the whole import before publishing any of its bindings to a persistent Engine.
+    let mut additions = HashMap::new();
+    let mut scope = environment.borrow_mut();
+    for (name, value) in bindings {
+        if scope.contains_local(&name) || additions.contains_key(&name) {
+            let existing = additions
+                .get(&name)
+                .cloned()
+                .or_else(|| scope.binding(&name));
+            if import.kind == crate::ast::UseImportKind::Glob
+                && existing.is_some_and(|old| same_binding(&old, &value))
+            {
+                continue;
+            }
+            return Err(RuntimeError::new(
+                format!("name `{name}` is already defined"),
+                import.span,
+            ));
+        }
+        additions.insert(name, value);
+    }
+    for (name, value) in additions {
+        scope.define(name, value, false, None);
+    }
+    Ok(())
+}
 
 pub(super) fn same_binding(left: &Binding, right: &Binding) -> bool {
     match (left, right) {
         (Binding::Value(left), Binding::Value(right)) => left
             .callable()
             .zip(right.callable())
-            .is_some_and(|(left, right)| left.same_target(&right)),
+            .is_some_and(|(left, right)| {
+                left.same_target(&right)
+                    || left
+                        .downcast::<VariantConstructor>()
+                        .zip(right.downcast::<VariantConstructor>())
+                        .is_some_and(|(a, b)| {
+                            Rc::ptr_eq(&a.type_definition, &b.type_definition)
+                                && a.variant == b.variant
+                        })
+            }),
         (Binding::Declaration(left), Binding::Declaration(right)) => match (left, right) {
             (Declaration::BuiltinType(left), Declaration::BuiltinType(right)) => left == right,
             (Declaration::StructType(left), Declaration::StructType(right)) => {
@@ -42,7 +175,7 @@ pub(super) fn exports(
                 module
                     .members
                     .borrow()
-                    .binding(name)
+                    .local_binding(name)
                     .map(|value| (name.clone(), value))
                     .ok_or_else(|| {
                         RuntimeError::new(format!("module export `{name}` is unavailable"), span)
@@ -78,41 +211,28 @@ impl Interpreter {
         &self,
         imports: &[crate::ast::UseImport],
         environment: &EnvironmentRef,
-        module_scope: bool,
+        linked: Option<&LinkedImports>,
     ) -> Result<Flow, RuntimeError> {
         for import in imports {
-            if import.kind == crate::ast::UseImportKind::Glob {
-                let value = resolve(import, environment, module_scope)?;
-                let values = exports(value, environment, import.span)?;
-                if let Some((name, _)) = values.iter().find(|(name, value)| {
-                    let scope = environment.borrow();
-                    scope.contains_local(name)
-                        && !scope
-                            .binding(name)
-                            .is_some_and(|existing| same_binding(&existing, value))
-                }) {
-                    return Err(RuntimeError::new(
-                        format!("name `{name}` is already defined"),
-                        import.span,
-                    ));
-                }
-                for (name, value) in values {
-                    if environment.borrow().contains_local(&name) {
-                        continue;
-                    }
-                    environment.borrow_mut().define(name, value, false, None);
-                }
+            let prepared = linked.and_then(|items| items.get(&import.span));
+            if import
+                .binding_name()
+                .is_some_and(|name| prepared.is_some_and(|names| names.contains(name)))
+            {
                 continue;
             }
-            let value = resolve(import, environment, module_scope)?;
-            let name = import.binding_name().expect("single import").to_owned();
-            if environment.borrow().contains_local(&name) {
-                return Err(RuntimeError::new(
-                    format!("name `{name}` is already defined"),
-                    import.span,
-                ));
+            if import.kind == crate::ast::UseImportKind::Glob {
+                let value = resolve(import, environment, linked.is_some())?;
+                let values = exports(value, environment, import.span)?
+                    .into_iter()
+                    .filter(|(name, _)| !prepared.is_some_and(|names| names.contains(name)))
+                    .collect();
+                bind_all(values, environment, import)?;
+                continue;
             }
-            environment.borrow_mut().define(name, value, false, None);
+            let value = resolve(import, environment, linked.is_some())?;
+            let name = import.binding_name().expect("single import").to_owned();
+            bind_all(vec![(name, value)], environment, import)?;
         }
         Ok(Flow::Value(Value::from(
             rils_execution::value::native_unit(),

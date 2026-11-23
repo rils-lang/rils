@@ -249,6 +249,7 @@ impl ProgramLowerer {
                 &mut functions,
                 &mut types,
                 &public_symbols,
+                &analysis.module_imports,
             );
         }
         let mut host_functions = host.function_overloads();

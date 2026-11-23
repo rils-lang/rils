@@ -90,8 +90,20 @@ impl AnalysisDiagnostic {
     }
 }
 
+/// A module import after resolving visibility, aliases and re-exports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedDeclaration {
+    pub name: String,
+    pub canonical_path: String,
+    pub kind: SymbolKind,
+    pub external_function: Option<ExternalFunction>,
+}
+
+pub type ModuleImports = HashMap<Span, Vec<ImportedDeclaration>>;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentAnalysis {
+    pub module_imports: ModuleImports,
     /// Revisions supplying persistent declaration IDs; IDs alone are not cache keys.
     pub source_revisions: HashMap<crate::SourceId, u64>,
     pub(super) lexical_scopes: Vec<scope::LexicalScope>,
@@ -160,6 +172,7 @@ impl DocumentAnalysis {
     }
 
     pub(crate) fn extend(&mut self, other: Self) {
+        self.module_imports.extend(other.module_imports);
         self.associated_owners.extend(other.associated_owners);
         self.native_trait_members.extend(other.native_trait_members);
         self.declared_trait_members

@@ -3,7 +3,8 @@ use super::*;
 
 #[derive(Default)]
 pub(in crate::interpreter) struct PreparedModule {
-    children: HashMap<String, (EnvironmentRef, PreparedModule)>,
+    children: HashMap<String, (Rc<ModuleValue>, PreparedModule)>,
+    linked: imports::LinkedImports,
 }
 
 fn nominal_item(statement: &Stmt) -> Option<&str> {
@@ -59,8 +60,23 @@ impl Interpreter {
     ) -> Result<PreparedModule, RuntimeError> {
         self.prepare_aliases(statements, environment)?;
         let mut prepared = PreparedModule::default();
-        for statement in statements {
-            if nominal_item(statement).is_some() {
+        let mut positions = HashMap::new();
+        for (index, statement) in statements.iter().enumerate() {
+            if let Stmt::Let { name, .. } = statement {
+                positions.entry(name.clone()).or_insert(index);
+            }
+        }
+        let positions = Rc::new(positions);
+        for (index, statement) in statements.iter().enumerate() {
+            if matches!(statement, Stmt::Function { .. }) {
+                let scope = Environment::child(environment.clone());
+                if !positions.is_empty() {
+                    scope
+                        .borrow_mut()
+                        .require_module_bindings(positions.clone(), index);
+                }
+                self.declare_function(statement, environment, scope)?;
+            } else if nominal_item(statement).is_some() {
                 self.execute_non_expression_statement(statement, environment.clone())?;
             }
         }
@@ -80,11 +96,57 @@ impl Interpreter {
                     ));
                 }
                 let members = Environment::named_module_child(environment.clone(), name);
-                let child = self.prepare_module(body, &members)?;
-                prepared.children.insert(name.clone(), (members, child));
+                let module = Rc::new(ModuleValue {
+                    name: name.clone(),
+                    members,
+                    public: RefCell::default(),
+                });
+                let child = self.prepare_module(body, &module.members)?;
+                environment.borrow_mut().define(
+                    name.clone(),
+                    crate::value::Declaration::Module(module.clone()),
+                    false,
+                    None,
+                );
+                prepared.children.insert(name.clone(), (module, child));
             }
         }
         Ok(prepared)
+    }
+
+    pub(in crate::interpreter) fn link_module_imports(
+        statements: &[Stmt],
+        environment: &EnvironmentRef,
+        module: Option<&ModuleValue>,
+        prepared: &mut PreparedModule,
+        resolved: &rils_frontend::analysis::ModuleImports,
+    ) -> Result<(), RuntimeError> {
+        for statement in statements {
+            let public = statement.visibility().is_some_and(|v| v.is_public());
+            if let Stmt::Use { imports: items, .. } = statement {
+                for item in items {
+                    let names = imports::link(item, environment, resolved, &mut prepared.linked)?;
+                    if public && let Some(module) = module {
+                        module.public.borrow_mut().extend(names);
+                    }
+                }
+            } else if public && let Some(module) = module {
+                module
+                    .public
+                    .borrow_mut()
+                    .extend(public_names(statement, environment)?);
+            }
+            if let Stmt::Module {
+                name,
+                statements: Some(body),
+                ..
+            } = statement
+                && let Some((module, child)) = prepared.children.get_mut(name)
+            {
+                Self::link_module_imports(body, &module.members, Some(module), child, resolved)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn execute_module_item(
@@ -106,10 +168,16 @@ impl Interpreter {
             )));
         }
         match statement {
-            Stmt::Module { name, .. } => {
-                self.initialize_module(statement, environment, prepared.children.remove(name))
+            Stmt::Module { name, .. } => match prepared.children.remove(name) {
+                Some((module, child)) => self.initialize_module_body(statement, module, child),
+                None => self.initialize_module(statement, environment),
+            },
+            Stmt::Function { .. } => Ok(Flow::Value(Value::from(
+                rils_execution::value::native_unit(),
+            ))),
+            Stmt::Use { imports, .. } => {
+                self.execute_imports(imports, environment, Some(&prepared.linked))
             }
-            Stmt::Use { imports, .. } => self.execute_imports(imports, environment, true),
             _ => self.execute_statement(statement, environment.clone()),
         }
     }
@@ -118,7 +186,6 @@ impl Interpreter {
         &mut self,
         statement: &Stmt,
         environment: &EnvironmentRef,
-        prepared: Option<(EnvironmentRef, PreparedModule)>,
     ) -> Result<Flow, RuntimeError> {
         let Stmt::Module {
             name,
@@ -143,29 +210,46 @@ impl Interpreter {
                 *span,
             ));
         };
-        let (members, mut prepared) = match prepared {
-            Some(scope) => scope,
-            None => {
-                let members = Environment::named_module_child(environment.clone(), name);
-                let prepared = self.prepare_module(statements, &members)?;
-                (members, prepared)
-            }
-        };
-        self.run_statements(statements, members.clone(), Some(&mut prepared))?;
-        let mut public = std::collections::HashSet::new();
-        for statement in statements {
-            public.extend(public_names(statement, &members)?);
-        }
+        let module = Rc::new(ModuleValue {
+            name: name.clone(),
+            members: Environment::named_module_child(environment.clone(), name),
+            public: RefCell::default(),
+        });
+        let mut child = self.prepare_module(statements, &module.members)?;
+        Self::link_module_imports(
+            statements,
+            &module.members,
+            Some(&module),
+            &mut child,
+            &Default::default(),
+        )?;
         environment.borrow_mut().define(
             name.clone(),
-            crate::value::Declaration::Module(Rc::new(ModuleValue {
-                name: name.clone(),
-                members,
-                public: RefCell::new(public),
-            })),
+            crate::value::Declaration::Module(module.clone()),
             false,
             None,
         );
+        self.initialize_module_body(statement, module, child)
+    }
+
+    fn initialize_module_body(
+        &mut self,
+        statement: &Stmt,
+        module: Rc<ModuleValue>,
+        mut child: PreparedModule,
+    ) -> Result<Flow, RuntimeError> {
+        let Stmt::Module {
+            statements: Some(statements),
+            ..
+        } = statement
+        else {
+            unreachable!()
+        };
+        self.run_statements(statements, module.members.clone(), Some(&mut child))?;
+        for statement in statements {
+            let names = public_names(statement, &module.members)?;
+            module.public.borrow_mut().extend(names);
+        }
         Ok(Flow::Value(Value::from(
             rils_execution::value::native_unit(),
         )))

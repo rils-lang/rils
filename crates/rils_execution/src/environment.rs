@@ -168,9 +168,42 @@ pub struct Environment {
     module_path: Vec<String>,
     declarations: Rc<TypeDeclarations>,
     captured_by_function: bool,
+    required_bindings: Option<ModuleCaptures>,
+}
+
+struct ModuleCaptures {
+    first_let: Rc<HashMap<String, usize>>,
+    function_index: usize,
 }
 
 impl Environment {
+    /// Only a prepared module function can run before its lexical lets have executed.
+    /// Its signature scope sits immediately inside the module defining those bindings.
+    pub fn require_module_bindings(
+        &mut self,
+        first_let: Rc<HashMap<String, usize>>,
+        function_index: usize,
+    ) {
+        self.required_bindings = Some(ModuleCaptures {
+            first_let,
+            function_index,
+        });
+    }
+
+    fn binding_parent(&self, name: &str) -> Result<&EnvironmentRef, AccessError> {
+        let parent = self.parent.as_ref().ok_or(AccessError::Undefined)?;
+        if self.required_bindings.as_ref().is_some_and(|captures| {
+            captures
+                .first_let
+                .get(name)
+                .is_some_and(|index| *index < captures.function_index)
+        }) && !parent.borrow().contains_local(name)
+        {
+            return Err(AccessError::Uninitialized);
+        }
+        Ok(parent)
+    }
+
     pub fn set_type_bindings(&mut self, bindings: HashMap<String, Type>) {
         self.type_bindings = bindings;
     }
@@ -211,6 +244,7 @@ impl Environment {
             module_path: Vec::new(),
             declarations: Rc::default(),
             captured_by_function: false,
+            required_bindings: None,
         }))
     }
 
@@ -228,6 +262,7 @@ impl Environment {
             module_path,
             declarations,
             captured_by_function: false,
+            required_bindings: None,
         }))
     }
 
@@ -463,8 +498,8 @@ impl Environment {
             .get(name)
             .cloned()
             .or_else(|| {
-                self.parent
-                    .as_ref()
+                self.binding_parent(name)
+                    .ok()
                     .and_then(|parent| parent.borrow().get_declaration(name))
             })
             .or_else(|| {
@@ -474,15 +509,19 @@ impl Environment {
             })
     }
 
-    pub fn binding(&self, name: &str) -> Option<Binding> {
+    pub fn local_binding(&self, name: &str) -> Option<Binding> {
         if let Some(slot) = self.values.get(name) {
             return slot.borrow().read().ok().map(Binding::Value);
         }
-        if let Some(declaration) = self.names.get(name) {
-            return Some(declaration.clone().into());
+        self.names.get(name).cloned().map(Binding::Declaration)
+    }
+
+    pub fn binding(&self, name: &str) -> Option<Binding> {
+        if self.contains_local(name) {
+            return self.local_binding(name);
         }
-        self.parent
-            .as_ref()
+        self.binding_parent(name)
+            .ok()
             .and_then(|parent| parent.borrow().binding(name))
             .or_else(|| {
                 name.contains("::")
@@ -493,19 +532,22 @@ impl Environment {
     }
 
     pub fn take(&self, name: &str) -> Result<Value, AccessError> {
-        let slot = self.slot(name).ok_or(AccessError::Undefined)?;
+        let slot = self.resolve_slot(name)?;
         slot.borrow_mut().take()
     }
 
     pub fn slot(&self, name: &str) -> Option<StorageRef> {
-        if self.names.contains_key(name) {
-            return None;
+        self.resolve_slot(name).ok()
+    }
+
+    fn resolve_slot(&self, name: &str) -> Result<StorageRef, AccessError> {
+        if let Some(slot) = self.values.get(name) {
+            return Ok(slot.clone());
         }
-        self.values.get(name).cloned().or_else(|| {
-            self.parent
-                .as_ref()
-                .and_then(|parent| parent.borrow().slot(name))
-        })
+        if self.names.contains_key(name) {
+            return Err(AccessError::Undefined);
+        }
+        self.binding_parent(name)?.borrow().resolve_slot(name)
     }
 
     pub fn contains_local(&self, name: &str) -> bool {
@@ -519,7 +561,7 @@ impl Environment {
         if let Some(slot) = self.values.get(name) {
             return slot.borrow_mut().assign(value);
         }
-        if let Some(parent) = &self.parent {
+        if let Ok(parent) = self.binding_parent(name) {
             return parent.borrow_mut().assign(name, value);
         }
         Err(AssignError::Undefined)
@@ -559,6 +601,7 @@ impl Environment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccessError {
     Undefined,
+    Uninitialized,
     Moved,
     Borrowed,
     PartiallyMoved,
