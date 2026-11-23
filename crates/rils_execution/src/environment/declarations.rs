@@ -37,6 +37,11 @@ impl TypeDeclarations {
         self.values.borrow().get(name).cloned()
     }
 
+    pub(super) fn imported_type(&self, path: &[String], module: &[String]) -> Option<Declaration> {
+        let resolver = self.resolver.borrow();
+        self.get(resolver.imported_type_path(path, module)?)
+    }
+
     pub(super) fn definitions(&self) -> (Vec<Rc<StructType>>, Vec<Rc<EnumType>>) {
         let mut structs = Vec::new();
         let mut enums = Vec::new();

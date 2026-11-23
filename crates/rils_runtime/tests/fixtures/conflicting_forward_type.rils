@@ -1,0 +1,4 @@
+mod values {
+    let Item = 1;
+    struct Item { value: i32 }
+}

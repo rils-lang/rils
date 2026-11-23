@@ -1,0 +1,11 @@
+mod read {
+    use crate::model::Input as Local;
+    use super::Result as Output;
+
+    pub fn run() -> i32 {
+        let item = Local { value: 42 };
+        match Output::Value(item) { Output::Value(decoded) => decoded.value }
+    }
+}
+enum Result { Value(crate::model::Input) }
+pub fn answer() -> i32 { read::run() }

@@ -72,3 +72,61 @@ pub(super) fn exports(
     values.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(values)
 }
+
+impl Interpreter {
+    pub(super) fn execute_imports(
+        &self,
+        imports: &[crate::ast::UseImport],
+        environment: &EnvironmentRef,
+        module_scope: bool,
+    ) -> Result<Flow, RuntimeError> {
+        for import in imports {
+            if import.kind == crate::ast::UseImportKind::Glob {
+                let value = resolve(import, environment, module_scope)?;
+                let values = exports(value, environment, import.span)?;
+                if let Some((name, _)) = values.iter().find(|(name, value)| {
+                    let scope = environment.borrow();
+                    scope.contains_local(name)
+                        && !scope
+                            .binding(name)
+                            .is_some_and(|existing| same_binding(&existing, value))
+                }) {
+                    return Err(RuntimeError::new(
+                        format!("name `{name}` is already defined"),
+                        import.span,
+                    ));
+                }
+                for (name, value) in values {
+                    if environment.borrow().contains_local(&name) {
+                        continue;
+                    }
+                    environment.borrow_mut().define(name, value, false, None);
+                }
+                continue;
+            }
+            let value = resolve(import, environment, module_scope)?;
+            let name = import.binding_name().expect("single import").to_owned();
+            if environment.borrow().contains_local(&name) {
+                return Err(RuntimeError::new(
+                    format!("name `{name}` is already defined"),
+                    import.span,
+                ));
+            }
+            environment.borrow_mut().define(name, value, false, None);
+        }
+        Ok(Flow::Value(Value::from(
+            rils_execution::value::native_unit(),
+        )))
+    }
+}
+
+pub(super) fn resolve(
+    import: &crate::ast::UseImport,
+    environment: &EnvironmentRef,
+    module_scope: bool,
+) -> Result<Binding, RuntimeError> {
+    if module_scope && let Some(ty) = environment.borrow().imported_type(&import.path) {
+        return Ok(ty.into());
+    }
+    resolve_visible_path(&import.path, environment, import.span)
+}

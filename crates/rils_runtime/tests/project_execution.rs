@@ -3,6 +3,16 @@ use std::path::PathBuf;
 use rils_runtime::{Engine, Value};
 
 #[test]
+fn preparing_module_types_preserves_prior_value_conflicts() {
+    let source = include_str!("fixtures/conflicting_forward_type.rils");
+    let error = Engine::new().eval_value(source).unwrap_err();
+    assert!(
+        error.to_string().contains("name `Item` is already defined"),
+        "{error}"
+    );
+}
+
+#[test]
 fn eval_file_loads_external_modules() {
     let entry =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/module_tree/main.rils");
