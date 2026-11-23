@@ -5,6 +5,8 @@ use rils_execution::Value;
 mod callable_verifier;
 #[path = "../../../tests/unit/layout_validation.rs"]
 mod layout_validation;
+#[path = "../../../tests/unit/pattern_encoding.rs"]
+mod pattern_encoding;
 
 #[test]
 fn rejects_unresolved_identity_scoped_inference_types() {

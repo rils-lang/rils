@@ -13,6 +13,9 @@ pub(super) fn pattern_matches(
     if matches!(pattern, Pattern::Wildcard { .. }) {
         return true;
     }
+    if let Some(matches) = native_sum::matches(pattern, value, bindings, environment, false) {
+        return matches;
+    }
     if let Pattern::Binding { name, span } = pattern
         && let Some(constructor) =
             variant_constructor(std::slice::from_ref(name), environment, *span)
@@ -25,9 +28,6 @@ pub(super) fn pattern_matches(
                     && constructor.variant == variant.name()
                     && matches!(variant.declaration(), EnumVariant::Unit { .. })
             });
-    }
-    if let Some(matches) = native_sum::matches(pattern, value, bindings, environment, false) {
-        return matches;
     }
     if let Some(matches) = native_record::matches(pattern, value, bindings, environment, false) {
         return matches;
@@ -43,9 +43,6 @@ pub(super) fn pattern_matches(
         }
         Pattern::Literal { value: literal, .. } => {
             crate::value::equality::literal_matches(&literal_value(literal), value).unwrap_or(false)
-        }
-        Pattern::Some { .. } | Pattern::None { .. } | Pattern::Ok { .. } | Pattern::Err { .. } => {
-            false
         }
         Pattern::TupleVariant { .. } | Pattern::Record { .. } | Pattern::Path { .. } => false,
     }
@@ -67,12 +64,25 @@ fn variant_constructor(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Option<Rc<VariantConstructor>> {
-    let crate::value::Binding::Value(value) =
-        execution::resolve_visible_path(path, environment, span).ok()?
+    if let Ok(binding) = execution::resolve_visible_path(path, environment, span) {
+        return match binding {
+            crate::value::Binding::Value(value) => value.as_callable::<VariantConstructor>(),
+            _ => None,
+        };
+    }
+    let canonical = environment.borrow().resolved_variant_path(path)?;
+    let (variant, owner) = canonical.split_last()?;
+    let crate::value::Declaration::EnumType(definition) = environment
+        .borrow()
+        .canonical_declaration(&owner.join("::"))?
     else {
         return None;
     };
-    value.as_callable::<VariantConstructor>()
+    Some(Rc::new(VariantConstructor {
+        type_definition: definition,
+        variant: variant.clone(),
+        environment: environment.clone(),
+    }))
 }
 
 pub(super) fn literal_value(literal: &Literal) -> Value {

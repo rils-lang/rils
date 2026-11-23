@@ -1,0 +1,4 @@
+pub use core::option::Option::{Some as Present, None as Absent};
+pub enum Reply { Ok(i32), Err }
+pub use Reply::{Ok as Ready, Err as Missing};
+pub type Response = Reply;

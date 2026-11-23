@@ -9,6 +9,7 @@ mod external;
 mod resolution;
 mod surface;
 mod types;
+mod variants;
 pub(crate) use types::extend_builtin_types;
 mod visibility;
 pub use external::extend_external_declarations;

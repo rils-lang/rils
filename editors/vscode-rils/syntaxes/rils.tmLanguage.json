@@ -301,7 +301,7 @@
           "match": "\\(\\)"
         },
         {
-          "name": "constant.language.option.rils",
+          "name": "support.constant.enum.rils",
           "match": "\\b(?:Some|None|Ok|Err)\\b"
         },
         {

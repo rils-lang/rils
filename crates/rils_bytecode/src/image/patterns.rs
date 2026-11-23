@@ -10,18 +10,13 @@ mod native_sum;
 pub(super) fn pattern_locals_valid(pattern: &HirPattern, local_count: usize) -> bool {
     match pattern {
         HirPattern::Binding(local) => *local < local_count,
-        HirPattern::Some(inner) | HirPattern::Ok(inner) | HirPattern::Err(inner) => {
-            pattern_locals_valid(inner, local_count)
-        }
         HirPattern::TupleVariant { fields, .. } => fields
             .iter()
             .all(|pattern| pattern_locals_valid(pattern, local_count)),
         HirPattern::Record { fields, .. } => fields
             .iter()
             .all(|(_, pattern)| pattern_locals_valid(pattern, local_count)),
-        HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::None | HirPattern::Path(_) => {
-            true
-        }
+        HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::Path(_) => true,
     }
 }
 
@@ -44,7 +39,6 @@ pub(super) fn pattern_matches(pattern: &HirPattern, value: &Value) -> bool {
             rils_execution::value::equality::literal_matches(&hir_literal_value(literal), value)
                 .unwrap_or(false)
         }
-        HirPattern::Some(_) | HirPattern::None | HirPattern::Ok(_) | HirPattern::Err(_) => false,
         HirPattern::TupleVariant { .. } | HirPattern::Record { .. } | HirPattern::Path(_) => false,
     }
 }
@@ -67,11 +61,8 @@ pub(super) fn collect_pattern_bindings(
         HirPattern::Binding(local) => {
             bindings.push((*local, value.clone()));
         }
-        HirPattern::Some(_) | HirPattern::Ok(_) | HirPattern::Err(_) => {
-            return Err("sum pattern requires native storage".into());
-        }
         HirPattern::TupleVariant { .. } | HirPattern::Record { .. } => {}
-        HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::None | HirPattern::Path(_) => {}
+        HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::Path(_) => {}
     }
     Ok(())
 }

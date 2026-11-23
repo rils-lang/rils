@@ -297,6 +297,11 @@ impl Environment {
         self.declarations.resolver()
     }
 
+    pub fn resolved_variant_path(&self, path: &[String]) -> Option<Vec<String>> {
+        self.declarations
+            .variant_path(&path.join("::"), &self.module_path)
+    }
+
     pub fn copy_fields_eligible(&self, target: &Type) -> bool {
         let target = self.declarations.resolve(target, &self.module_path);
         self.declarations.copy_fields_eligible(&target)

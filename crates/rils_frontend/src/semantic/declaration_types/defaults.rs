@@ -8,6 +8,28 @@ pub(super) struct TypeParameters {
 }
 
 impl DeclarationTypeResolver {
+    /// A resolved variant owner must not be rebound through a caller's imports.
+    pub(crate) fn canonical_constructor_type(&self, name: &str, arguments: Vec<Type>) -> Type {
+        let arguments = if arguments.is_empty() && !self.aliases.contains_key(name) {
+            let count = self
+                .type_parameters
+                .get(name)
+                .map(|parameters| parameters.parameters.len())
+                .or_else(|| {
+                    crate::standard_library::builtin_named_declaration(name)
+                        .map(|declaration| declaration.type_parameters.len())
+                })
+                .unwrap_or(0);
+            vec![Type::Unknown; count]
+        } else {
+            arguments
+        };
+        self.resolve_canonical(&Type::Named {
+            name: name.into(),
+            arguments,
+        })
+    }
+
     pub(super) fn complete_type_arguments(
         &self,
         name: &str,

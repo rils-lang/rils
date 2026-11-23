@@ -147,7 +147,10 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         return;
     };
     for export in exports {
-        if !matches!(export.visibility, crate::exports::ExportVisibility::Public) {
+        if !matches!(export.visibility, crate::exports::ExportVisibility::Public)
+            && !(export.kind == SymbolKind::Variant
+                && export.visibility.visible_from(&analyzer.module_path))
+        {
             continue;
         }
         if analyzer

@@ -708,6 +708,7 @@ impl Analyzer {
             expression_types,
             self.host_contract.as_ref(),
             &self.module_path,
+            &declaration_types,
         ));
         let ownership = crate::ownership::analyze(
             program,

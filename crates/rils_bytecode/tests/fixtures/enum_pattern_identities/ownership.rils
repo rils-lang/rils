@@ -1,0 +1,23 @@
+use core::option::Option::{Some as Present, None as Absent};
+fn take(value: Option<string>) -> string {
+    match value { Present(text) => text, Absent => "empty" }
+}
+fn update() -> i32 {
+    let mut value: Option<i32> = Present(1);
+    match &mut value { Present(number) => { *number = 42; }, Absent => {} }
+    match value { Present(number) => number, Absent => 0 }
+}
+fn nested() -> bool {
+    let value: Option<Option<string>> = Present(Absent);
+    match &value { Present(Absent) => true, Present(Present(_)) => false, Absent => false }
+}
+fn from_parameter(value: &Option<string>, fallback: &string) -> &string {
+    match value { Present(text) => text, Absent => fallback }
+}
+fn borrowed_result() -> bool {
+    let value: Option<string> = Present("kept");
+    let fallback = "fallback";
+    let result = from_parameter(&value, &fallback);
+    result.len() == 4
+}
+take(Present("owned")) == "owned" && update() == 42 && nested() && borrowed_result()

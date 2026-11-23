@@ -1,0 +1,7 @@
+enum Reply { Some, None, Ok, Err }
+type Response = Reply;
+use Reply::*;
+fn inspect(value: Reply) -> i32 {
+    match value { Response::Some => 1, None => 2, Ok => 3, Err => 4 }
+}
+inspect(Some) == 1 && inspect(None) == 2 && inspect(Ok) == 3 && inspect(Err) == 4

@@ -1,0 +1,1 @@
+fn read(value: Option<i32>) -> i32 { match value { Some() => 1, None => 0 } }

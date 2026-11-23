@@ -13,6 +13,44 @@ use super::{
     record_codec::NativeRecordCodec,
 };
 
+/// Translate a resolved native enum declaration to its physical sum branch.
+/// Source spellings and aliases must be resolved before entering this boundary.
+pub fn declared_branch(owner: &str, variant: &str) -> Option<Branch> {
+    type Variants =
+        std::collections::HashMap<&'static str, std::collections::HashMap<&'static str, Branch>>;
+    static VARIANTS: std::sync::OnceLock<Variants> = std::sync::OnceLock::new();
+    VARIANTS
+        .get_or_init(|| {
+            rils_frontend::standard_library::builtin_enum_declarations()
+                .iter()
+                .filter_map(|definition| {
+                    let declaration = rils_builtins::builtin(definition.name)?;
+                    let arguments = vec![Type::Unknown; declaration.type_parameters.len()];
+                    let ty = Type::from_builtin_name(declaration.path, &arguments)?;
+                    let branches = definition
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, variant)| {
+                            let branch = match (&ty, index) {
+                                (Type::Option(_), 0) => Branch::None,
+                                (Type::Option(_), 1) => Branch::Some,
+                                (Type::Result(_, _), 0) => Branch::Ok,
+                                (Type::Result(_, _), 1) => Branch::Err,
+                                _ => return None,
+                            };
+                            Some((super::enum_variant_name(variant), branch))
+                        })
+                        .collect();
+                    Some((declaration.path, branches))
+                })
+                .collect()
+        })
+        .get(owner)?
+        .get(variant)
+        .copied()
+}
+
 pub(crate) fn codec(
     object: &DynamicObject,
     structs: &[Rc<StructType>],

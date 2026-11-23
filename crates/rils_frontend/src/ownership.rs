@@ -430,7 +430,7 @@ impl<'a> Checker<'a> {
         result
     }
 
-    fn pattern(&mut self, pattern: &Pattern) {
+    fn pattern(&mut self, pattern: &Pattern, reference_region: Option<RegionId>) {
         match pattern {
             Pattern::Binding { name, span } => {
                 if self
@@ -438,20 +438,17 @@ impl<'a> Checker<'a> {
                     .variant(name, &self.module_path)
                     .is_none()
                 {
-                    self.define(name, *span, false);
+                    self.define_with_region(name, *span, false, reference_region);
                 }
             }
-            Pattern::Some { inner, .. }
-            | Pattern::Ok { inner, .. }
-            | Pattern::Err { inner, .. } => self.pattern(inner),
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
-                    self.pattern(field);
+                    self.pattern(field, reference_region);
                 }
             }
             Pattern::Record { fields, .. } => {
                 for (_, field) in fields {
-                    self.pattern(field);
+                    self.pattern(field, reference_region);
                 }
             }
             _ => {}

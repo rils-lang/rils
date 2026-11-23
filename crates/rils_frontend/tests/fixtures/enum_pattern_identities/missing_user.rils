@@ -1,0 +1,3 @@
+enum Reply { Done, Pending }
+use Reply::{Done as Ready, Pending as Waiting};
+fn inspect(value: Reply) -> i32 { match value { Ready => 1 } }

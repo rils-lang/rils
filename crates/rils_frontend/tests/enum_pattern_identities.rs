@@ -1,0 +1,97 @@
+use rils_frontend::{
+    analysis::{SymbolKind, analyze},
+    lex, parse,
+};
+
+#[test]
+fn enum_pattern_identities_preserve_variant_navigation_and_payload_types() {
+    let source = include_str!("fixtures/enum_pattern_identities/navigation.rils");
+    let analysis = analyze(source).unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    for (usage, declaration) in [("Present(number)", "Some(i32)"), ("Absent =>", "None }")] {
+        let span = source.find(usage).unwrap();
+        let symbol = analysis
+            .symbols
+            .iter()
+            .find(|symbol| symbol.span.start == span)
+            .unwrap();
+        assert_eq!(symbol.kind, SymbolKind::Variant);
+        assert_eq!(
+            symbol.definition_span.unwrap().start,
+            source.find(declaration).unwrap()
+        );
+    }
+}
+
+#[test]
+fn enum_pattern_identities_reject_missing_branches_wrong_shapes_and_ownership_errors() {
+    for (source, message) in [
+        (
+            include_str!("fixtures/enum_pattern_identities/missing_user.rils"),
+            "missing Pending",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/missing.rils"),
+            "missing Some",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/wrong_owner.rils"),
+            "does not belong",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/wrong_shape.rils"),
+            "pattern shape",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/moved.rils"),
+            "moved value",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/escape.rils"),
+            "reference",
+        ),
+    ] {
+        let analysis = analyze(source).unwrap();
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(message)),
+            "expected {message}: {:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
+fn enum_pattern_identities_parser_keeps_uniform_syntax() {
+    let program = parse(
+        lex(include_str!(
+            "fixtures/enum_pattern_identities/wrong_shape.rils"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let rils_frontend::ast::Stmt::Function { body, .. } = &program.statements[0] else {
+        panic!("function")
+    };
+    let rils_frontend::ast::Stmt::Expr {
+        expression: rils_frontend::ast::Expr::Match { arms, .. },
+        ..
+    } = &body.statements[0]
+    else {
+        panic!("match")
+    };
+    assert!(matches!(
+        arms[0].pattern,
+        rils_frontend::ast::Pattern::TupleVariant { .. }
+    ));
+    assert!(matches!(
+        arms[1].pattern,
+        rils_frontend::ast::Pattern::Binding { .. }
+    ));
+}

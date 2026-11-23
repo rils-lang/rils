@@ -110,13 +110,12 @@ fn unique<'a>(
 
 fn same_declaration(left: &ExternalModuleExport, right: &ExternalModuleExport) -> bool {
     left.kind == right.kind
-        && left.target_module == right.target_module
         && if left.external_function.is_some() || right.external_function.is_some() {
             left.external_function == right.external_function
         } else if left.span.is_none() && right.span.is_none() {
             left.canonical_path == right.canonical_path
         } else {
-            left.span == right.span
+            left.span == right.span && left.target_module == right.target_module
         }
 }
 
@@ -185,8 +184,10 @@ fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a Extern
                 exports
                     .iter()
                     .filter(|export| {
-                        matches!(export.visibility, ExportVisibility::Public)
-                            && export.declaration_visibility.permits(&edge.visibility)
+                        (export.kind == crate::analysis::SymbolKind::Variant
+                            && export.visibility.visible_from(&edge.module))
+                            || (matches!(export.visibility, ExportVisibility::Public)
+                                && export.declaration_visibility.permits(&edge.visibility))
                     })
                     .collect()
             })

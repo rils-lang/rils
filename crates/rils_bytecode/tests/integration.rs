@@ -21,6 +21,7 @@ mod declared_function_calls;
 mod declared_ranges;
 mod derive_field_bounds;
 mod derived_debug_matrix;
+mod enum_pattern_identities;
 mod exported_callback_functions;
 mod external_function_exports;
 mod function_value_references;

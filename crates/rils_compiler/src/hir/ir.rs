@@ -323,10 +323,6 @@ pub enum HirPattern {
     Wildcard,
     Binding(LocalId),
     Literal(HirLiteral),
-    Some(Box<HirPattern>),
-    None,
-    Ok(Box<HirPattern>),
-    Err(Box<HirPattern>),
     TupleVariant {
         path: Vec<String>,
         fields: Vec<HirPattern>,

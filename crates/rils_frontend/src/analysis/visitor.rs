@@ -681,7 +681,7 @@ impl Analyzer {
             .and_then(|id| self.host_type_resolutions.pattern_path(id))
             .map(<[String]>::to_vec);
         match pattern {
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::None { .. } => {}
+            Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
             Pattern::Path { path, span } => {
                 self.pattern_variant_symbols(semantic_path.as_deref().unwrap_or(path), *span, true)
             }
@@ -696,8 +696,6 @@ impl Analyzer {
                     self.define(name, *span, SymbolKind::Variable);
                 }
             }
-            Pattern::Some { inner, .. } => self.pattern(inner),
-            Pattern::Ok { inner, .. } | Pattern::Err { inner, .. } => self.pattern(inner),
             Pattern::TupleVariant { path, fields, span } => {
                 self.pattern_variant_symbols(
                     semantic_path.as_deref().unwrap_or(path),

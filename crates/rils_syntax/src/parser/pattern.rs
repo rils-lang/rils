@@ -13,35 +13,6 @@ impl Parser<'_> {
             TokenKind::Identifier(name) if name == "_" => {
                 Ok(Pattern::Wildcard { span: token.span })
             }
-            TokenKind::Identifier(name) if name == "Some" => {
-                self.expect(&TokenKind::LeftParen, "expected `(` after `Some`")?;
-                let inner = self.pattern()?;
-                let right =
-                    self.expect(&TokenKind::RightParen, "expected `)` after Some pattern")?;
-                Ok(Pattern::Some {
-                    inner: Box::new(inner),
-                    span: token.span.merge(right.span),
-                })
-            }
-            TokenKind::Identifier(name) if name == "None" => Ok(Pattern::None { span: token.span }),
-            TokenKind::Identifier(name) if matches!(name.as_str(), "Ok" | "Err") => {
-                self.expect(&TokenKind::LeftParen, "expected `(` after Result variant")?;
-                let inner = self.pattern()?;
-                let right =
-                    self.expect(&TokenKind::RightParen, "expected `)` after Result pattern")?;
-                let span = token.span.merge(right.span);
-                if name == "Ok" {
-                    Ok(Pattern::Ok {
-                        inner: Box::new(inner),
-                        span,
-                    })
-                } else {
-                    Ok(Pattern::Err {
-                        inner: Box::new(inner),
-                        span,
-                    })
-                }
-            }
             TokenKind::Identifier(name) => self.named_pattern(name, token.span),
             TokenKind::Crate => self.named_pattern("crate".into(), token.span),
             TokenKind::Super => self.named_pattern("super".into(), token.span),

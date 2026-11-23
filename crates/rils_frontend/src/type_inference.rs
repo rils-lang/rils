@@ -811,13 +811,6 @@ fn literal_type(literal: &Literal, id: ExprId) -> Type {
     }
 }
 
-fn option_inner(ty: Option<Type>) -> Type {
-    match ty {
-        Some(Type::Option(inner)) => *inner,
-        _ => Type::Unknown,
-    }
-}
-
 fn merge_all(types: impl IntoIterator<Item = Type>) -> Type {
     types
         .into_iter()

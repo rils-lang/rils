@@ -41,7 +41,7 @@ pub(super) fn matches(
             if borrowed || value.as_reference().is_some() {
                 drop(probes);
                 for (name, pattern) in fields {
-                    if !native_record::has_binding(pattern) {
+                    if !native_record::has_binding(pattern, environment) {
                         continue;
                     }
                     let field = bind_variant_field(value, variant.index, &name).ok()?;
@@ -60,7 +60,7 @@ pub(super) fn matches(
                 .project(DynamicPathStep::Variant(variant.index))
                 .ok()?;
             for (name, pattern) in fields {
-                if !native_record::has_binding(pattern) {
+                if !native_record::has_binding(pattern, environment) {
                     continue;
                 }
                 let field = owner.field(&name).ok()?.take().ok()?;

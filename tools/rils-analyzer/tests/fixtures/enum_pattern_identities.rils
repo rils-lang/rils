@@ -1,0 +1,5 @@
+enum Reply { Some(string), None }
+use Reply::{Some as Present, None as Absent};
+fn length(value: Reply) -> usize {
+    match value { Present(text) => text.len(), Absent => 0usize }
+}

@@ -63,10 +63,6 @@ impl<'a> FunctionLowerer<'a> {
                 HirPattern::Binding(local)
             }
             Pattern::Literal { value, .. } => HirPattern::Literal(lower_literal(value)),
-            Pattern::Some { inner, .. } => HirPattern::Some(Box::new(self.pattern(inner)?)),
-            Pattern::None { .. } => HirPattern::None,
-            Pattern::Ok { inner, .. } => HirPattern::Ok(Box::new(self.pattern(inner)?)),
-            Pattern::Err { inner, .. } => HirPattern::Err(Box::new(self.pattern(inner)?)),
             Pattern::TupleVariant { path, fields, span } => HirPattern::TupleVariant {
                 path: self.canonical_enum_variant_path(path, *span)?,
                 fields: fields

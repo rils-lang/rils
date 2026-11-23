@@ -19,6 +19,13 @@ pub(crate) fn extend_builtin_types(exports: &mut ExportTable, host_types: &HashS
         }
         for name in rils_builtins::builtin_module_members(&module) {
             let path = join_path(&module, name);
+            if let Some(export) = super::variants::builtin_variant_export(&path, name) {
+                let members = exports.entry(module.clone()).or_default();
+                if !members.iter().any(|entry| entry.name == *name) {
+                    members.push(export);
+                }
+                continue;
+            }
             if !rils_builtins::builtin_module_members(&path).is_empty() {
                 pending.push(path.clone());
             }
@@ -34,6 +41,9 @@ pub(crate) fn extend_builtin_types(exports: &mut ExportTable, host_types: &HashS
                 _ => continue,
             };
             ensure_module(exports, &module, host_types);
+            if declaration.kind == BuiltinKind::Enum {
+                super::variants::extend_enum_variants(exports, &path, declaration.path);
+            }
             let members = exports.entry(module.clone()).or_default();
             if members.iter().any(|export| export.name == *name) {
                 continue;
@@ -54,7 +64,7 @@ pub(crate) fn extend_builtin_types(exports: &mut ExportTable, host_types: &HashS
                 visibility: ExportVisibility::Public,
                 declaration_visibility: ExportVisibility::Public,
                 name: (*name).into(),
-                target_module: None,
+                target_module: (declaration.kind == BuiltinKind::Enum).then_some(path),
                 span: None,
                 definition_id: None,
                 external_function: None,

@@ -14,7 +14,7 @@ Rust 的生命周期和唯一可变借用限制。
 4. [函数与闭包（含标准库与宿主函数值）](04-functions-and-closures.md)
 5. [Struct、Enum 与集合（含泛型递归布局、空集合推导、迭代器和 Cell 方法约束）](05-data-types-and-collections.md)
 6. [Impl、泛型与 Trait（含默认类型参数、算术重载、泛型父约束与关联类型投影）](06-impl-generics-and-traits.md)
-7. [模式匹配与宏](07-patterns-and-macros.md)
+7. [模式匹配与宏（含变体别名、声明身份与借用解构）](07-patterns-and-macros.md)
 8. [标准能力、模块与 IO（含声明与枚举变体重导出、Prelude 名称遮蔽、可信标准库声明包）](08-modules-and-standard-library.md)
 9. [语法摘要](09-grammar-and-roadmap.md)
 

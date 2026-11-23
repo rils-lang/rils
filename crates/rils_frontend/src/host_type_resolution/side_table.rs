@@ -655,13 +655,7 @@ impl<'a> Resolver<'a> {
                     self.results.pattern_paths.insert(id, path);
                 }
             }
-            Pattern::Some { inner, .. }
-            | Pattern::Ok { inner, .. }
-            | Pattern::Err { inner, .. } => self.resolve_pattern(inner),
-            Pattern::Wildcard { .. }
-            | Pattern::Binding { .. }
-            | Pattern::Literal { .. }
-            | Pattern::None { .. } => {}
+            Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Literal { .. } => {}
         }
         match pattern {
             Pattern::TupleVariant { fields, .. } => {

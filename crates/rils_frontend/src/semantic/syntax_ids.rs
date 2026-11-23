@@ -414,9 +414,6 @@ impl SyntaxIdentityMaps {
         self.patterns.spans.insert(id, span);
 
         match pattern {
-            Pattern::Some { inner, .. }
-            | Pattern::Ok { inner, .. }
-            | Pattern::Err { inner, .. } => self.visit_pattern(inner, fallback_source),
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
                     self.visit_pattern(field, fallback_source);
@@ -430,7 +427,6 @@ impl SyntaxIdentityMaps {
             Pattern::Wildcard { .. }
             | Pattern::Binding { .. }
             | Pattern::Literal { .. }
-            | Pattern::None { .. }
             | Pattern::Path { .. } => {}
         }
     }
