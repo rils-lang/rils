@@ -153,10 +153,10 @@ impl Analyzer {
         let Some((variant_name, owner_segments)) = path.split_last() else {
             return;
         };
-        if let Some(export) =
-            crate::exports::resolve_export(&self.module_exports, &self.module_path, path)
-                .filter(|export| export.kind == SymbolKind::Variant)
-                .cloned()
+        if let Some(export) = self
+            .declaration_types
+            .variant(&path.join("::"), &self.module_path)
+            .cloned()
         {
             let start = if path_ends_at_variant {
                 symbol_span.end.saturating_sub(variant_name.len())

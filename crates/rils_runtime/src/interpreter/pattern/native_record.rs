@@ -37,7 +37,7 @@ pub(super) fn matches(
             if borrowed || value.as_reference().is_some() {
                 drop(probes);
                 for (name, pattern) in fields {
-                    if !has_binding(pattern) {
+                    if !has_binding(pattern, environment) {
                         continue;
                     }
                     let field = bind_field(value, name).ok()?;
@@ -53,7 +53,7 @@ pub(super) fn matches(
             };
             let owner = NativeInstancePlace::new(object.clone()).ok()?;
             for (name, pattern) in fields {
-                if !has_binding(pattern) {
+                if !has_binding(pattern, environment) {
                     continue;
                 }
                 let field = owner.field(name).ok()?.take().ok()?;
@@ -67,14 +67,17 @@ pub(super) fn matches(
     )
 }
 
-pub(super) fn has_binding(pattern: &Pattern) -> bool {
+pub(super) fn has_binding(pattern: &Pattern, environment: &EnvironmentRef) -> bool {
     match pattern {
-        Pattern::Binding { .. } => true,
-        Pattern::Some { inner, .. } | Pattern::Ok { inner, .. } | Pattern::Err { inner, .. } => {
-            has_binding(inner)
+        Pattern::Binding { name, span } => {
+            variant_constructor(std::slice::from_ref(name), environment, *span).is_none()
         }
-        Pattern::Record { fields, .. } => fields.iter().any(|(_, pattern)| has_binding(pattern)),
-        Pattern::TupleVariant { fields, .. } => fields.iter().any(has_binding),
+        Pattern::Record { fields, .. } => fields
+            .iter()
+            .any(|(_, pattern)| has_binding(pattern, environment)),
+        Pattern::TupleVariant { fields, .. } => fields
+            .iter()
+            .any(|pattern| has_binding(pattern, environment)),
         _ => false,
     }
 }

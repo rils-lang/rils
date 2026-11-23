@@ -317,6 +317,7 @@ impl Checker<'_> {
             }
             Expr::Match { value, arms, .. } => {
                 let value = self.expression(value);
+                let pattern_region = value.reference_region;
                 self.discard(value);
                 let base = self.snapshot();
                 let mut reference_region = None;
@@ -325,7 +326,7 @@ impl Checker<'_> {
                 for arm in arms {
                     self.restore(base.clone());
                     self.push_scope();
-                    self.pattern(&arm.pattern);
+                    self.pattern(&arm.pattern, pattern_region);
                     let value = self.expression(&arm.expression);
                     reference_region = match (reference_region, value.reference_region) {
                         (None, region) | (region, None) => region,

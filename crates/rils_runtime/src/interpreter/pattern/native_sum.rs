@@ -1,8 +1,5 @@
 use super::*;
-use rils_execution::value::{
-    borrowed_sum::{self, Branch},
-    sum,
-};
+use rils_execution::value::{borrowed_sum, sum};
 
 pub(super) fn matches(
     pattern: &Pattern,
@@ -11,13 +8,16 @@ pub(super) fn matches(
     environment: &EnvironmentRef,
     borrowed: bool,
 ) -> Option<bool> {
-    let (expected, inner) = match pattern {
-        Pattern::Some { inner, .. } => (Branch::Some, Some(inner)),
-        Pattern::None { .. } => (Branch::None, None),
-        Pattern::Ok { inner, .. } => (Branch::Ok, Some(inner)),
-        Pattern::Err { inner, .. } => (Branch::Err, Some(inner)),
+    let (path, inner) = match pattern {
+        Pattern::TupleVariant { path, fields, .. } if fields.len() == 1 => {
+            (path.as_slice(), Some(&fields[0]))
+        }
+        Pattern::Path { path, .. } => (path.as_slice(), None),
+        Pattern::Binding { name, .. } => (std::slice::from_ref(name), None),
         _ => return None,
     };
+    let constructor = variant_constructor(path, environment, pattern.span())?;
+    let expected = sum::declared_branch(&constructor.type_definition.name, &constructor.variant)?;
     let actual = match sum::branch(value) {
         Ok(Some(branch)) => branch,
         Ok(None) => return None,
@@ -38,7 +38,7 @@ pub(super) fn matches(
         if borrowed || value.as_reference().is_some() {
             drop(probes);
             drop(child);
-            if !native_record::has_binding(pattern) {
+            if !native_record::has_binding(pattern, environment) {
                 return true;
             }
             let child = if value.as_reference().is_some() {
@@ -51,7 +51,7 @@ pub(super) fn matches(
         }
         drop(probes);
         drop(child);
-        if !native_record::has_binding(pattern) {
+        if !native_record::has_binding(pattern, environment) {
             return true;
         }
         sum::bind_payload(value, actual)

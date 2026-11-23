@@ -5,13 +5,17 @@ use rils_execution::value::{
 };
 
 fn parts(pattern: &HirPattern) -> Option<(Branch, Option<&HirPattern>)> {
-    match pattern {
-        HirPattern::Some(inner) => Some((Branch::Some, Some(inner))),
-        HirPattern::None => Some((Branch::None, None)),
-        HirPattern::Ok(inner) => Some((Branch::Ok, Some(inner))),
-        HirPattern::Err(inner) => Some((Branch::Err, Some(inner))),
-        _ => None,
-    }
+    let (path, inner) = match pattern {
+        HirPattern::TupleVariant { path, fields } if fields.len() == 1 => (path, Some(&fields[0])),
+        HirPattern::Path(path) => (path, None),
+        _ => return None,
+    };
+    let (variant, owner) = path.split_last()?;
+    let branch = match owner {
+        [owner] => sum::declared_branch(owner, variant),
+        _ => sum::declared_branch(&owner.join("::"), variant),
+    }?;
+    (inner.is_none() == (branch == Branch::None)).then_some((branch, inner))
 }
 
 pub(super) fn matches(pattern: &HirPattern, value: &Value) -> Option<bool> {

@@ -420,21 +420,6 @@ pub enum Pattern {
         value: Literal,
         span: Span,
     },
-    Some {
-        inner: Box<Pattern>,
-        span: Span,
-    },
-    None {
-        span: Span,
-    },
-    Ok {
-        inner: Box<Pattern>,
-        span: Span,
-    },
-    Err {
-        inner: Box<Pattern>,
-        span: Span,
-    },
     TupleVariant {
         path: Vec<String>,
         fields: Vec<Pattern>,
@@ -457,10 +442,6 @@ impl Pattern {
             Self::Wildcard { span }
             | Self::Binding { span, .. }
             | Self::Literal { span, .. }
-            | Self::Some { span, .. }
-            | Self::None { span }
-            | Self::Ok { span, .. }
-            | Self::Err { span, .. }
             | Self::TupleVariant { span, .. }
             | Self::Record { span, .. }
             | Self::Path { span, .. } => *span,

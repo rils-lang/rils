@@ -1,0 +1,16 @@
+enum Option { Some(i32, i32), None, Ok { value: i32 }, Err }
+use Option::{Some, None, Ok, Err};
+fn inspect(value: Option) -> i32 {
+    match value {
+        Some(left, right) => left + right,
+        None => 0,
+        Ok { value } => value,
+        Err => -1,
+    }
+}
+inspect(Some(20, 22)) == 42 && inspect(None) == 0
+    && inspect(Ok { value: 7 }) == 7 && inspect(Err) == -1
+    && match core::option::Option::Some(5) {
+        core::option::Option::Some(value) => value == 5,
+        core::option::Option::None => false,
+    }

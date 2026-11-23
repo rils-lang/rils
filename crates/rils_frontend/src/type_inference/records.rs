@@ -21,6 +21,11 @@ impl Inferencer<'_> {
             } => (segments, arguments.as_slice()),
             _ => return None,
         };
+        let constructor_type = self.declaration_types.variant_constructor_type(
+            &segments.join("::"),
+            arguments,
+            &self.module_path,
+        );
         let canonical = self
             .declaration_types
             .variant_path(&segments.join("::"), &self.module_path);
@@ -28,6 +33,8 @@ impl Inferencer<'_> {
         let (variant, owner_path) = segments.split_last()?;
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
+        } else if let Some(ty) = constructor_type {
+            ty
         } else {
             self.declaration_types.constructor_type(
                 &owner_path.join("::"),
@@ -73,6 +80,11 @@ impl Inferencer<'_> {
             } => (segments, arguments.as_slice()),
             _ => return None,
         };
+        let constructor_type = self.declaration_types.variant_constructor_type(
+            &segments.join("::"),
+            explicit,
+            &self.module_path,
+        );
         let canonical = self
             .declaration_types
             .variant_path(&segments.join("::"), &self.module_path);
@@ -80,6 +92,8 @@ impl Inferencer<'_> {
         let (variant, owner_path) = segments.split_last()?;
         let owner = if owner_path == ["Self"] {
             self.lookup("Self")?.ty.clone()
+        } else if let Some(ty) = constructor_type {
+            ty
         } else {
             self.declaration_types.constructor_type(
                 &owner_path.join("::"),

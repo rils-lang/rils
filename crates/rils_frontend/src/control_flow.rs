@@ -1,3 +1,5 @@
+mod patterns;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::{
@@ -13,13 +15,23 @@ pub(crate) fn analyze(
     expression_types: ExpressionTypes<'_>,
     host_contract: Option<&rils_host::HostContract>,
     module: &[String],
+    declarations: &crate::semantic::DeclarationTypeResolver,
 ) -> Vec<AnalysisDiagnostic> {
-    Checker::new(program, expression_types, host_contract, module).run(program)
+    Checker::new(
+        program,
+        expression_types,
+        host_contract,
+        module,
+        declarations,
+    )
+    .run(program)
 }
 
 struct Checker<'a> {
     expression_types: ExpressionTypes<'a>,
     enums: HashMap<String, Vec<String>>,
+    declarations: &'a crate::semantic::DeclarationTypeResolver,
+    module: Vec<String>,
     diagnostics: Vec<AnalysisDiagnostic>,
 }
 
@@ -29,9 +41,12 @@ impl<'a> Checker<'a> {
         expression_types: ExpressionTypes<'a>,
         host_contract: Option<&rils_host::HostContract>,
         module: &[String],
+        declarations: &'a crate::semantic::DeclarationTypeResolver,
     ) -> Self {
         let mut checker = Self {
             expression_types,
+            declarations,
+            module: module.to_vec(),
             enums: HashMap::new(),
             diagnostics: Vec::new(),
         };
@@ -104,10 +119,13 @@ impl<'a> Checker<'a> {
     fn statement(&mut self, statement: &Stmt) -> bool {
         match statement {
             Stmt::Module {
+                name,
                 statements: Some(statements),
                 ..
             } => {
+                self.module.push(name.clone());
                 self.statements(statements);
+                self.module.pop();
                 true
             }
             Stmt::Function {
@@ -297,12 +315,17 @@ impl<'a> Checker<'a> {
             .get(value)
             .cloned()
             .unwrap_or(Type::Unknown);
-        let domain = match_domain(&ty, &self.enums);
+        let mut ty = &ty;
+        while let Type::Reference { inner, .. } = ty {
+            ty = inner;
+        }
+        let domain = self.match_domain(ty, 0);
         let mut covered = HashSet::new();
         let mut catch_all = false;
 
         for arm in arms {
-            let coverage = pattern_coverage(&arm.pattern, &ty, &self.enums);
+            self.check_pattern(&arm.pattern, ty);
+            let coverage = self.pattern_coverage(&arm.pattern, ty);
             let domain_already_covered = domain
                 .as_ref()
                 .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
@@ -316,7 +339,7 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             }
-            if coverage.is_empty() && is_irrefutable(&arm.pattern) {
+            if coverage.is_empty() && self.is_irrefutable(&arm.pattern) {
                 catch_all = true;
             } else {
                 covered.extend(coverage);
@@ -383,99 +406,6 @@ fn expression_can_produce_unit(expression: &Expr) -> bool {
     }
 }
 
-fn match_domain(ty: &Type, enums: &HashMap<String, Vec<String>>) -> Option<Vec<String>> {
-    match ty {
-        Type::Bool => Some(vec!["true".into(), "false".into()]),
-        Type::Option(inner) => Some(
-            variant_domain("Some", inner, enums)
-                .into_iter()
-                .chain(["None".into()])
-                .collect(),
-        ),
-        Type::Result(ok, error) => Some(
-            variant_domain("Ok", ok, enums)
-                .into_iter()
-                .chain(variant_domain("Err", error, enums))
-                .collect(),
-        ),
-        Type::Named { name, .. } => enums.get(name).cloned(),
-        _ => None,
-    }
-}
-
-fn variant_domain(prefix: &str, inner: &Type, enums: &HashMap<String, Vec<String>>) -> Vec<String> {
-    match_domain(inner, enums).map_or_else(
-        || vec![prefix.into()],
-        |domain| {
-            domain
-                .into_iter()
-                .map(|key| format!("{prefix}({key})"))
-                .collect()
-        },
-    )
-}
-
-fn pattern_coverage(
-    pattern: &Pattern,
-    ty: &Type,
-    enums: &HashMap<String, Vec<String>>,
-) -> Vec<String> {
-    match pattern {
-        Pattern::Literal {
-            value: Literal::Bool(value),
-            ..
-        } if matches!(ty, Type::Bool) => vec![value.to_string()],
-        Pattern::Literal { value, .. } => literal_key(value).into_iter().collect(),
-        Pattern::Some { inner, .. } => {
-            let Type::Option(inner_type) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Some", inner_type, enums);
-            }
-            pattern_coverage(inner, inner_type, enums)
-                .into_iter()
-                .map(|key| format!("Some({key})"))
-                .collect()
-        }
-        Pattern::None { .. } if matches!(ty, Type::Option(_)) => vec!["None".into()],
-        Pattern::Ok { inner, .. } => {
-            let Type::Result(ok_type, _) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Ok", ok_type, enums);
-            }
-            pattern_coverage(inner, ok_type, enums)
-                .into_iter()
-                .map(|key| format!("Ok({key})"))
-                .collect()
-        }
-        Pattern::Err { inner, .. } => {
-            let Type::Result(_, error_type) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Err", error_type, enums);
-            }
-            pattern_coverage(inner, error_type, enums)
-                .into_iter()
-                .map(|key| format!("Err({key})"))
-                .collect()
-        }
-        Pattern::TupleVariant { path, fields, .. } if fields.iter().all(is_irrefutable) => {
-            path.last().cloned().into_iter().collect()
-        }
-        Pattern::Record { path, fields, .. }
-            if fields.iter().all(|(_, pattern)| is_irrefutable(pattern)) =>
-        {
-            path.last().cloned().into_iter().collect()
-        }
-        Pattern::Path { path, .. } => path.last().cloned().into_iter().collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn literal_key(literal: &Literal) -> Option<String> {
     match literal {
         Literal::Unit => Some("literal:()".into()),
@@ -537,10 +467,6 @@ fn expression_contains_break(expression: &Expr) -> bool {
         Expr::Block(block) => block_contains_break(block),
         _ => false,
     }
-}
-
-fn is_irrefutable(pattern: &Pattern) -> bool {
-    matches!(pattern, Pattern::Wildcard { .. } | Pattern::Binding { .. })
 }
 
 fn statement_span(statement: &Stmt) -> Span {

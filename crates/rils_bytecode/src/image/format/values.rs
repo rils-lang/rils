@@ -169,19 +169,6 @@ pub(super) fn write_pattern(writer: &mut Writer, pattern: &HirPattern, depth: us
             writer.u8(2);
             write_literal(writer, literal)?;
         }
-        HirPattern::Some(inner) => {
-            writer.u8(3);
-            write_pattern(writer, inner, next)?;
-        }
-        HirPattern::None => writer.u8(4),
-        HirPattern::Ok(inner) => {
-            writer.u8(5);
-            write_pattern(writer, inner, next)?;
-        }
-        HirPattern::Err(inner) => {
-            writer.u8(6);
-            write_pattern(writer, inner, next)?;
-        }
         HirPattern::TupleVariant { path, fields } => {
             writer.u8(7);
             writer.collection(path, |writer, value| writer.string(value))?;
@@ -212,10 +199,6 @@ pub(super) fn read_pattern(reader: &mut Reader<'_>) -> Result<HirPattern> {
         0 => Ok(HirPattern::Wildcard),
         1 => Ok(HirPattern::Binding(reader.index()?)),
         2 => Ok(HirPattern::Literal(read_literal(reader)?)),
-        3 => Ok(HirPattern::Some(Box::new(read_pattern(reader)?))),
-        4 => Ok(HirPattern::None),
-        5 => Ok(HirPattern::Ok(Box::new(read_pattern(reader)?))),
-        6 => Ok(HirPattern::Err(Box::new(read_pattern(reader)?))),
         7 => Ok(HirPattern::TupleVariant {
             path: reader.collection(Reader::string)?,
             fields: reader.collection(read_pattern)?,

@@ -27,6 +27,24 @@ fn value_or_zero(value: Option<i32>) -> i32 {
 - Struct 模式，例如 `Point { x, y }`
 - Enum unit、tuple 和 record variant 模式
 
+`Some`、`None`、`Ok`、`Err` 是 prelude 引入的枚举变体，不是模式关键字。
+简写、`use` 别名、跨模块重导出和限定路径使用同一套声明解析；透明类型别名也可用于变体路径。
+显式导入的用户变体可以遮蔽同名 prelude 变体，字段类型与数量按实际声明检查：
+
+```rust
+enum Reply { Some(i32, i32), None }
+use Reply::{Some, None};
+let reply = Some(20, 22);
+match reply {
+    Some(left, right) => left + right,
+    None => 0,
+}
+```
+
+此时仍可用 `core::option::Option::Some(value)` 匹配标准库的变体。
+导入的无字段变体（例如 `use Reply::None as Empty` 后的 `Empty`）只匹配该变体，
+不会变成捕获任意值的变量绑定；未覆盖的分支仍会收到穷尽性诊断。
+
 变量绑定只存在于对应分支：
 
 ```rust

@@ -15,6 +15,7 @@ mod declaration_types;
 mod declared_calls;
 mod derive_field_registry;
 mod document_views;
+mod enum_pattern_identities;
 mod format_contracts;
 mod generic_callee_identity;
 mod generic_enum_inference;

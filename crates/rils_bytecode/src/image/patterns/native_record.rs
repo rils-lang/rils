@@ -57,9 +57,6 @@ pub(super) fn collect(
 pub(super) fn has_binding(pattern: &HirPattern) -> bool {
     match pattern {
         HirPattern::Binding(_) => true,
-        HirPattern::Some(inner) | HirPattern::Ok(inner) | HirPattern::Err(inner) => {
-            has_binding(inner)
-        }
         HirPattern::Record { fields, .. } => fields.iter().any(|(_, pattern)| has_binding(pattern)),
         HirPattern::TupleVariant { fields, .. } => fields.iter().any(has_binding),
         _ => false,

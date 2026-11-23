@@ -1,0 +1,17 @@
+use core::option::Option::{Some as Present, None as Absent};
+use core::result::Result::{Ok as Success, Err as Failure};
+type Maybe<T> = core::option::Option<T>;
+fn alias_pattern(value: Maybe<i32>) -> i32 {
+    match value { Maybe::Some(number) => number, Maybe::None => 0 }
+}
+fn inspect(value: Option<Result<bool, i32>>) -> i32 {
+    match value {
+        Present(Success(true)) => 1,
+        core::option::Option::Some(core::result::Result::Ok(false)) => 2,
+        Some(Failure(_)) => 3,
+        Absent => 4,
+    }
+}
+inspect(Some(Ok(true))) == 1 && inspect(Present(Success(false))) == 2
+    && inspect(Some(Err(7))) == 3 && inspect(None) == 4
+    && alias_pattern(Some(42)) == 42 && alias_pattern(None) == 0

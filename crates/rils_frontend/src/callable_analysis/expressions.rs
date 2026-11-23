@@ -252,13 +252,6 @@ impl Checker<'_> {
                     self.bind(id, facts.clone(), state);
                 }
             }
-            Pattern::Some { inner, .. }
-            | Pattern::Ok { inner, .. }
-            | Pattern::Err { inner, .. } => self.pattern(
-                inner,
-                facts.fields.get("0").unwrap_or(&Facts::default()),
-                state,
-            ),
             Pattern::TupleVariant { fields, .. } => {
                 for (i, pattern) in fields.iter().enumerate() {
                     self.pattern(

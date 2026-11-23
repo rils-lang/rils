@@ -1,0 +1,7 @@
+mod api;
+mod relay;
+use relay::{Item, Empty, Ready, Missing, Reply};
+fn read(value: Option<Reply>) -> i32 {
+    match value { Item(Ready(number)) => number, Item(api::Response::Err) => 0, Empty => -1 }
+}
+read(Item(Ready(42))) == 42 && read(Item(Missing)) == 0 && read(Empty) == -1

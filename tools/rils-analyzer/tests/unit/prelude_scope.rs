@@ -1,6 +1,43 @@
 use super::{HostContract, json, position, test_server};
 
 #[test]
+fn enum_pattern_identities_preserve_alias_navigation_and_payload_completion() {
+    let text = include_str!("../fixtures/enum_pattern_identities.rils");
+    let uri = "file:///enum-pattern-identities.rils".to_owned();
+    let server = test_server(&uri, text, HostContract::new());
+    let analysis = server.documents[&uri].analysis.as_ref().unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let at = |offset| {
+        let [line, character] = position(text, offset);
+        json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
+    };
+    for (usage, declaration) in [("Present(text)", "Some(string)"), ("Absent =>", "None }")] {
+        let definition = server.definition(&at(text.find(usage).unwrap())).unwrap();
+        let [line, character] = position(text, text.find(declaration).unwrap());
+        assert_eq!(definition["uri"], uri);
+        assert_eq!(
+            definition["range"]["start"],
+            json!({"line": line, "character": character})
+        );
+    }
+    let completion = server
+        .completion(&at(text.find("text.len").unwrap() + "text.".len()))
+        .unwrap();
+    assert!(
+        completion
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["filterText"] == "len"),
+        "{completion}"
+    );
+}
+
+#[test]
 fn native_type_reexports_preserve_native_completion_and_source_navigation() {
     let text = include_str!("../fixtures/native_type_reexports.rils");
     let uri = "file:///native-type-reexports.rils".to_owned();

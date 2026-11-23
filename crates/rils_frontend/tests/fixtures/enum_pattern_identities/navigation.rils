@@ -1,0 +1,5 @@
+enum Reply { Some(i32), None }
+use Reply::{Some as Present, None as Absent};
+fn read(value: Reply) -> i32 {
+    match value { Present(number) => number, Absent => 0 }
+}

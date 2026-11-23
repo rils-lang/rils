@@ -76,6 +76,10 @@ impl TypeDeclarations {
         self.resolver.borrow().clone()
     }
 
+    pub(super) fn variant_path(&self, name: &str, module: &[String]) -> Option<Vec<String>> {
+        self.resolver.borrow().variant_path(name, module)
+    }
+
     pub(super) fn copy_fields_eligible(&self, ty: &Type) -> bool {
         self.resolver.borrow().copy_fields_eligible(ty)
     }

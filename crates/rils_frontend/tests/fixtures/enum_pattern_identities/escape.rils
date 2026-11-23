@@ -1,0 +1,5 @@
+use core::option::Option::Some as Present;
+fn read(fallback: &string) -> &string {
+    let value: Option<string> = Present("local");
+    match &value { Present(text) => { return text; }, None => { return fallback; } }
+}

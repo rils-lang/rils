@@ -30,23 +30,6 @@ impl Inferencer<'_> {
                 );
                 self.type_hint(*span, expected.clone(), ": ");
             }
-            Pattern::Some { inner, .. } => {
-                self.pattern(inner, &option_inner(Some(expected.clone())), borrowed);
-            }
-            Pattern::Ok { inner, .. } => {
-                let ty = match expected {
-                    Type::Result(ok, _) => (**ok).clone(),
-                    _ => Type::Unknown,
-                };
-                self.pattern(inner, &ty, borrowed);
-            }
-            Pattern::Err { inner, .. } => {
-                let ty = match expected {
-                    Type::Result(_, error) => (**error).clone(),
-                    _ => Type::Unknown,
-                };
-                self.pattern(inner, &ty, borrowed);
-            }
             Pattern::TupleVariant { path, fields, .. } => {
                 if let Some(payload) = self.declaration_types.variant_fields(
                     &path.join("::"),
@@ -119,10 +102,7 @@ impl Inferencer<'_> {
                     self.pattern(pattern, &field_type, borrowed);
                 }
             }
-            Pattern::Wildcard { .. }
-            | Pattern::Literal { .. }
-            | Pattern::None { .. }
-            | Pattern::Path { .. } => {}
+            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
         }
     }
 

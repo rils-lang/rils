@@ -1,0 +1,2 @@
+use core::option::Option::None as Empty;
+fn read(value: Option<i32>) -> i32 { match value { Empty => 0 } }
