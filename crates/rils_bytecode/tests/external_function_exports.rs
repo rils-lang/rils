@@ -62,6 +62,17 @@ fn external_function_exports_keep_identity_across_files_and_globs() {
 }
 
 #[test]
+fn external_functions_are_visible_before_their_module_imports() {
+    let (contract, mut engine, host) = hosts();
+    let source = include_str!("fixtures/external_function_exports/forward.rils");
+    assert_eq!(
+        engine.eval_value(source).unwrap().get_cloned::<bool>(),
+        Ok(true)
+    );
+    check(compile_with_host(source, &contract).unwrap(), &host);
+}
+
+#[test]
 fn external_function_exports_follow_module_and_member_aliases() {
     let (contract, mut engine, host) = hosts();
     let source = include_str!("fixtures/external_function_exports/aliases.rils");
