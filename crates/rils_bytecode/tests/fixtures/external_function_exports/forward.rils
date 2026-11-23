@@ -1,0 +1,11 @@
+let found = exists("Cargo.toml").unwrap();
+let query = try_exists;
+let number = next(40);
+let add_one = increment;
+
+use std::fs::try_exists as exists;
+use std::fs::*;
+use host::increment as next;
+use host::*;
+
+found && query("Cargo.toml").unwrap() && add_one(number) == 42
