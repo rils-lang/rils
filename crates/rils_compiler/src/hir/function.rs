@@ -47,11 +47,23 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    pub(super) fn lower_entry(mut self, statements: &[&Stmt]) -> Result<HirFunction, CompileError> {
-        let statements = statements
-            .iter()
-            .map(|statement| self.statement(statement))
-            .collect::<Result<Vec<_>, _>>()?;
+    pub(super) fn lower_entry<'p>(
+        mut self,
+        initializers: impl IntoIterator<Item = (&'p str, &'p Program)>,
+    ) -> Result<HirFunction, CompileError> {
+        let mut statements = Vec::new();
+        for (namespace, program) in initializers {
+            if namespace.is_empty() {
+                self.initializer_statements(&program.statements, &mut statements)?;
+            } else if let Some(first) = program.statements.first() {
+                self.module_initializer(
+                    namespace.to_owned(),
+                    &program.statements,
+                    first.span(),
+                    &mut statements,
+                )?;
+            }
+        }
         Ok(HirFunction {
             capability: rils_frontend::semantic::CallableKind::Shared,
             parameter_capabilities: Vec::new(),
@@ -66,6 +78,61 @@ impl<'a> FunctionLowerer<'a> {
             statements,
             span: Span::default(),
         })
+    }
+
+    fn initializer_statements(
+        &mut self,
+        statements: &[Stmt],
+        output: &mut Vec<HirStatement>,
+    ) -> Result<(), CompileError> {
+        for statement in statements {
+            match statement {
+                Stmt::Module {
+                    name,
+                    statements,
+                    span,
+                    ..
+                } => {
+                    let body = statements.as_ref().ok_or_else(|| {
+                        CompileError::unsupported(
+                            format!(
+                                "external module `{name}` has not been loaded; use compile_file"
+                            ),
+                            *span,
+                        )
+                    })?;
+                    let namespace = rils_frontend::exports::join_path(&self.namespace, name);
+                    self.module_initializer(namespace, body, *span, output)?;
+                }
+                item if is_compile_time_declaration(item) => {}
+                item => output.push(self.statement(item)?),
+            }
+        }
+        Ok(())
+    }
+
+    fn module_initializer(
+        &mut self,
+        namespace: String,
+        body: &[Stmt],
+        span: Span,
+        output: &mut Vec<HirStatement>,
+    ) -> Result<(), CompileError> {
+        let parent = std::mem::replace(&mut self.namespace, namespace);
+        self.scopes.push(HashMap::new());
+        let mut statements = Vec::new();
+        self.initializer_statements(body, &mut statements)?;
+        self.scopes.pop();
+        self.namespace = parent;
+        // A module declaration evaluates to unit even when its body ends in a value.
+        if !statements.is_empty() || !output.is_empty() {
+            output.push(HirStatement::Expression {
+                expression: HirExpression::Block { statements, span },
+                terminated: true,
+                span,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn lower_function(

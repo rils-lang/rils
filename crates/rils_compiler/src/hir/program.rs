@@ -12,7 +12,7 @@ pub(crate) fn lower_with_host(
         program,
         source: SourceId::UNKNOWN,
     }];
-    ProgramLowerer::new(&units, host, analysis)?.lower(&units, sources, entry)
+    ProgramLowerer::new(&units, host, analysis)?.lower(&units, [("", program)], sources, entry)
 }
 
 pub(crate) fn lower_project_with_host(
@@ -40,7 +40,21 @@ pub(crate) fn lower_project_with_host(
             source: module.source.unwrap_or(SourceId::UNKNOWN),
         })
     }));
-    ProgramLowerer::new(&units, host, analysis)?.lower(&units, sources, entry)
+    let mut initializers = vec![("", &root)];
+    for (id, program) in syntax.modules_in_initialization_order(modules) {
+        let module = modules.module(id).ok_or_else(|| {
+            CompileError::new(
+                "project module is missing from the module graph",
+                program
+                    .statements
+                    .first()
+                    .map(Stmt::span)
+                    .unwrap_or_default(),
+            )
+        })?;
+        initializers.push((&module.path, program));
+    }
+    ProgramLowerer::new(&units, host, analysis)?.lower(&units, initializers, sources, entry)
 }
 
 struct ProgramUnit<'a> {
@@ -297,9 +311,10 @@ impl ProgramLowerer {
         })
     }
 
-    fn lower(
+    fn lower<'a>(
         self,
         units: &[ProgramUnit<'_>],
+        initializers: impl IntoIterator<Item = (&'a str, &'a Program)>,
         sources: Vec<SourceFile>,
         entry: Option<rils_frontend::DefId>,
     ) -> Result<HirProgram, CompileError> {
@@ -356,12 +371,6 @@ impl ProgramLowerer {
             functions: Rc::new(RefCell::new(Vec::new())),
         };
         let mut lowered = Vec::with_capacity(self.functions.len() + 1);
-        let entry_statements = units
-            .iter()
-            .filter(|unit| unit.module_path.is_empty())
-            .flat_map(|unit| &unit.program.statements)
-            .filter(|statement| !is_compile_time_declaration(statement))
-            .collect::<Vec<_>>();
         let mut entry_function = FunctionLowerer::new(
             &self.functions,
             &self.types,
@@ -377,7 +386,7 @@ impl ProgramLowerer {
             &self.trait_callables,
             generated.clone(),
         )
-        .lower_entry(&entry_statements)?;
+        .lower_entry(initializers)?;
         if let Some(entry) = entry {
             let function = self
                 .resolved_definitions

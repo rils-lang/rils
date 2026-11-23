@@ -1,0 +1,15 @@
+let n = 1;
+println!("root {}", n);
+mod outer {
+    let n = local();
+    println!("outer {}", n);
+    mod inner {
+        let n = 3;
+        println!("inner {}", n);
+        99
+    }
+    println!("outer {}", n);
+    fn local() -> i32 { 2 }
+}
+println!("root {}", n);
+42

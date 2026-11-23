@@ -1,0 +1,4 @@
+use crate::z_provider::value;
+
+println!("consumer {}", value());
+pub fn answer() -> i32 { value() }

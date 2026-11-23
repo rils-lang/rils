@@ -3,10 +3,7 @@ use std::collections::{HashMap, HashSet};
 use rils_frontend::{ModuleGraph, ModuleId, ProjectSyntax};
 
 use super::{Environment, Interpreter, ModuleValue, Rc, RefCell, RuntimeError, execution};
-use crate::{
-    ast::{Program, Stmt},
-    source::Span,
-};
+use crate::source::Span;
 
 impl Interpreter {
     pub(super) fn initialize_project_modules(
@@ -59,7 +56,7 @@ impl Interpreter {
             let prepared = self.prepare_module(&program.statements, &globals)?;
             bodies.push((program, globals, None, prepared));
         }
-        for (id, program) in initialization_order(syntax, graph) {
+        for (id, program) in syntax.modules_in_initialization_order(graph) {
             let module = modules.get(&id).ok_or_else(|| {
                 RuntimeError::new("project module has no runtime environment", Span::default())
             })?;
@@ -91,43 +88,4 @@ impl Interpreter {
         }
         Ok(modules)
     }
-}
-
-/// Initialize dependencies first. On a back edge the dependency's declarations
-/// are already linked, while reading a pending value still fails at its use.
-fn initialization_order<'a>(
-    syntax: &'a ProjectSyntax,
-    graph: &ModuleGraph,
-) -> Vec<(ModuleId, &'a Program)> {
-    let mut visited = HashSet::new();
-    let mut order = Vec::with_capacity(syntax.modules().len());
-    for (module, program) in syntax.modules() {
-        let mut stack = vec![(module, program, false)];
-        while let Some((module, program, expanded)) = stack.pop() {
-            if expanded {
-                order.push((module, program));
-                continue;
-            }
-            if !visited.insert(module) {
-                continue;
-            }
-            stack.push((module, program, true));
-            for statement in program.statements.iter().rev() {
-                let Stmt::Use { imports, .. } = statement else {
-                    continue;
-                };
-                for import in imports.iter().rev() {
-                    let dependency = (1..=import.path.len())
-                        .rev()
-                        .find_map(|len| graph.resolve(module, &import.path[..len].join("::")));
-                    if let Some(dependency) = dependency
-                        && let Some(body) = syntax.module(dependency.id)
-                    {
-                        stack.push((dependency.id, body, false));
-                    }
-                }
-            }
-        }
-    }
-    order
 }

@@ -790,7 +790,6 @@ pub(super) fn is_compile_time_declaration(statement: &Stmt) -> bool {
             | Stmt::Impl { .. }
             | Stmt::TypeAlias { .. }
             | Stmt::Trait { .. }
-            | Stmt::Module { .. }
             | Stmt::Use { .. }
     )
 }
