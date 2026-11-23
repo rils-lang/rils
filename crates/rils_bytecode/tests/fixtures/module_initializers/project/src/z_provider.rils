@@ -1,0 +1,4 @@
+use crate::consumer::answer;
+
+println!("provider");
+pub fn value() -> i32 { 42 }

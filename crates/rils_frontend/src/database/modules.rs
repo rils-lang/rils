@@ -1,5 +1,7 @@
 //! Project module topology and semantic definitions.
 use super::*;
+use crate::ast::Stmt;
+use std::collections::HashSet;
 mod history;
 pub(crate) use history::ModuleHistory;
 
@@ -101,6 +103,47 @@ impl ProjectSemanticIndex {
 
     pub fn dependencies(&self) -> impl ExactSizeIterator<Item = ProjectId> + '_ {
         self.dependencies.iter().copied()
+    }
+}
+
+impl ProjectSyntax {
+    /// Visit dependencies of top-level imports before their consumers. A cycle
+    /// uses the declarations already linked by both execution backends.
+    pub fn modules_in_initialization_order(
+        &self,
+        graph: &ModuleGraph,
+    ) -> Vec<(ModuleId, &Program)> {
+        let mut visited = HashSet::new();
+        let mut order = Vec::with_capacity(self.modules().len());
+        for (module, program) in self.modules() {
+            let mut stack = vec![(module, program, false)];
+            while let Some((module, program, expanded)) = stack.pop() {
+                if expanded {
+                    order.push((module, program));
+                    continue;
+                }
+                if !visited.insert(module) {
+                    continue;
+                }
+                stack.push((module, program, true));
+                for statement in program.statements.iter().rev() {
+                    let Stmt::Use { imports, .. } = statement else {
+                        continue;
+                    };
+                    for import in imports.iter().rev() {
+                        let dependency = (1..=import.path.len())
+                            .rev()
+                            .find_map(|len| graph.resolve(module, &import.path[..len].join("::")));
+                        if let Some(dependency) = dependency
+                            && let Some(body) = self.module(dependency.id)
+                        {
+                            stack.push((dependency.id, body, false));
+                        }
+                    }
+                }
+            }
+        }
+        order
     }
 }
 

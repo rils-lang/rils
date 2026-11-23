@@ -1,0 +1,8 @@
+use crate::consumer::answer;
+use crate::z_provider::value;
+
+println!("entry module");
+fn main() -> i32 {
+    println!("main");
+    answer()
+}
