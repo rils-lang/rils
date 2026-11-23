@@ -64,6 +64,35 @@ fn private_functions_are_rejected_before_execution_or_bytecode_emission() {
 }
 
 #[test]
+fn forward_function_imports_agree_before_and_after_loading() {
+    let source = include_str!("fixtures/module_visibility/forward_functions.rils");
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        rils_runtime::eval_value(source).unwrap(),
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn forward_globs_reject_conflicting_function_identities() {
+    let source = include_str!("fixtures/module_visibility/ambiguous_forward_glob.rils");
+    for error in [
+        compile(source).err().expect("conflict").to_string(),
+        rils_runtime::eval_value(source).unwrap_err().to_string(),
+    ] {
+        assert!(
+            error.contains("read")
+                && (error.contains("ambiguous") || error.contains("already defined")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn legal_function_paths_and_default_bodies_agree_in_every_backend() {
     let source = include_str!("fixtures/module_visibility/legal.rils");
     let interpreted = rils_runtime::eval_value(source).unwrap();

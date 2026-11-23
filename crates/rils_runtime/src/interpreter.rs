@@ -316,7 +316,7 @@ impl Interpreter {
                 crate::SourceId::UNKNOWN,
             ));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
-        let result = self.execute_inner(program);
+        let result = self.execute_inner(program, &analysis.module_imports);
         self.semantic_expression_ids = None;
         self.typeck_results = None;
         result
@@ -380,7 +380,8 @@ impl Interpreter {
             self.steps = 0;
             self.pending_return = None;
             self.pending_loop_flow = None;
-            let modules = self.initialize_project_modules(syntax, graph)?;
+            let modules =
+                self.initialize_project_modules(syntax, graph, &analysis.module_imports)?;
             let definition = analysis.def_map.definition(entry).ok_or_else(|| {
                 RuntimeError::new("project entry definition is missing", Span::default())
             })?;
@@ -407,12 +408,17 @@ impl Interpreter {
         result
     }
 
-    fn execute_inner(&mut self, program: &Program) -> Result<Value, RuntimeError> {
+    fn execute_inner(
+        &mut self,
+        program: &Program,
+        imports: &rils_frontend::analysis::ModuleImports,
+    ) -> Result<Value, RuntimeError> {
         self.steps = 0;
         self.pending_return = None;
         self.pending_loop_flow = None;
         let globals = self.globals.clone();
         let mut prepared = self.prepare_module(&program.statements, &globals)?;
+        Self::link_module_imports(&program.statements, &globals, None, &mut prepared, imports)?;
         match self.run_statements(&program.statements, globals, Some(&mut prepared))? {
             Flow::Value(value) => Ok(value),
             Flow::Return(_) => Err(RuntimeError::new(

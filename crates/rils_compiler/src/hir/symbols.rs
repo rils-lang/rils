@@ -242,25 +242,21 @@ pub(super) fn collect_use_aliases(
     functions: &mut HashMap<String, FunctionId>,
     types: &mut HashMap<String, TypeId>,
     public_symbols: &HashSet<String>,
+    resolved: &rils_frontend::analysis::ModuleImports,
 ) {
     for statement in statements {
         match statement {
             Stmt::Use { imports, .. } => {
                 for import in imports {
                     let candidates = use_resolution_candidates(prefix, &import.path);
+                    for export in resolved.get(&import.span).into_iter().flatten() {
+                        if export.kind == rils_frontend::analysis::SymbolKind::Function
+                            && let Some(id) = functions.get(&export.canonical_path).copied()
+                        {
+                            functions.insert(qualified_name(prefix, &export.name), id);
+                        }
+                    }
                     if import.kind == crate::ast::UseImportKind::Glob {
-                        let function_members = functions
-                            .iter()
-                            .filter_map(|(name, id)| {
-                                if !public_symbols.contains(name) {
-                                    return None;
-                                }
-                                let member = candidates
-                                    .iter()
-                                    .find_map(|candidate| immediate_path_member(name, candidate))?;
-                                Some((member.to_owned(), *id))
-                            })
-                            .collect::<Vec<_>>();
                         let type_members = types
                             .iter()
                             .filter_map(|(name, id)| {
@@ -273,9 +269,6 @@ pub(super) fn collect_use_aliases(
                                 Some((member.to_owned(), *id))
                             })
                             .collect::<Vec<_>>();
-                        for (name, id) in function_members {
-                            functions.insert(qualified_name(prefix, &name), id);
-                        }
                         for (name, id) in type_members {
                             types.insert(qualified_name(prefix, &name), id);
                         }
@@ -312,13 +305,6 @@ pub(super) fn collect_use_aliases(
                     let alias = import.binding_name().expect("single import");
                     if let Some(id) = candidates
                         .iter()
-                        .find_map(|candidate| functions.get(candidate))
-                        .copied()
-                    {
-                        functions.insert(qualified_name(prefix, alias), id);
-                    }
-                    if let Some(id) = candidates
-                        .iter()
                         .find_map(|candidate| types.get(candidate))
                         .copied()
                     {
@@ -345,7 +331,14 @@ pub(super) fn collect_use_aliases(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_use_aliases(module_statements, prefix, functions, types, public_symbols);
+                collect_use_aliases(
+                    module_statements,
+                    prefix,
+                    functions,
+                    types,
+                    public_symbols,
+                    resolved,
+                );
                 prefix.pop();
             }
             _ => {}

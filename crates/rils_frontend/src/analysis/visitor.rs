@@ -29,6 +29,56 @@ impl Analyzer {
         }
     }
 
+    /// Forward module declarations are visible below ordinary lexical bindings.
+    /// Keep this scope separate so visiting the actual declaration still detects duplicates.
+    pub(super) fn module_statements(&mut self, statements: &[Stmt]) {
+        for statement in statements {
+            if let Stmt::Use { imports, .. } = statement {
+                for import in imports {
+                    let targets = crate::exports::import_declarations(
+                        &self.module_exports,
+                        &self.module_path,
+                        import,
+                    )
+                    .into_iter()
+                    .map(|entry| ImportedDeclaration {
+                        name: import.binding_name().unwrap_or(&entry.name).into(),
+                        canonical_path: entry.canonical_path.clone(),
+                        kind: entry.kind,
+                        external_function: entry.external_function.clone(),
+                    })
+                    .collect();
+                    self.result.module_imports.insert(import.span, targets);
+                }
+            }
+        }
+        let mut forward = HashMap::new();
+        if let Some(entries) = self.module_exports.get(&self.module_path.join("::")) {
+            for entry in entries.iter().filter(|entry| {
+                entry.span.is_some()
+                    && matches!(entry.kind, SymbolKind::Function | SymbolKind::Module)
+            }) {
+                forward.insert(
+                    entry.name.clone(),
+                    Definition {
+                        span: entry.span,
+                        id: entry.definition_id,
+                        canonical_path: Some(entry.canonical_path.clone()),
+                        external_function: entry.external_function.clone(),
+                        kind: entry.kind,
+                        container: Some(SymbolContainer::Module(entry.module_path.clone())),
+                    },
+                );
+            }
+        }
+        let index = self.scopes.len() - 1;
+        self.scopes.insert(index, forward);
+        self.glob_imports.insert(index, false);
+        self.statements(statements);
+        self.scopes.remove(index);
+        self.glob_imports.remove(index);
+    }
+
     pub(super) fn statement(&mut self, statement: &Stmt) {
         let first_symbol = self.result.symbols.len();
         let is_public = statement
@@ -45,7 +95,7 @@ impl Analyzer {
                 self.define(name, *name_span, SymbolKind::Module);
                 if let Some(statements) = statements {
                     self.module_path.push(name.clone());
-                    self.with_scope(*span, |analyzer| analyzer.statements(statements));
+                    self.with_scope(*span, |analyzer| analyzer.module_statements(statements));
                     self.module_path.pop();
                 }
             }

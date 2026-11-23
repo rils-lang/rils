@@ -623,7 +623,9 @@ fn new_local_storage(function: &BytecodeFunction) -> Vec<StorageRef> {
 
 fn access_error(error: AccessError, span: Span) -> BytecodeError {
     let message = match error {
-        AccessError::Undefined | AccessError::Moved => "use of moved or uninitialized local",
+        AccessError::Undefined | AccessError::Uninitialized | AccessError::Moved => {
+            "use of moved or uninitialized local"
+        }
         AccessError::Borrowed => "cannot move local while it is referenced",
         AccessError::PartiallyMoved => "use of partially moved local",
     };

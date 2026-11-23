@@ -127,6 +127,29 @@ pub fn resolve_export<'a>(
     unique(candidates(exports, prefix, path).into_iter())
 }
 
+/// Visible declarations introduced by an ordinary or wildcard import.
+pub fn import_declarations<'a>(
+    table: &'a ExportTable,
+    module: &[String],
+    import: &UseImport,
+) -> Vec<&'a ExternalModuleExport> {
+    if import.kind == UseImportKind::Single {
+        return resolve_export(table, module, &import.path)
+            .into_iter()
+            .collect();
+    }
+    resolve_module_path(table, module, &import.path)
+        .and_then(|owner| table.get(&owner))
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry.visibility == ExportVisibility::Public
+                || entry.kind == crate::analysis::SymbolKind::Variant
+                    && entry.visibility.visible_from(module)
+        })
+        .collect()
+}
+
 struct Reexport<'a> {
     module: Vec<String>,
     import: &'a UseImport,
@@ -178,20 +201,13 @@ fn collect<'a>(
 
 fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a ExternalModuleExport> {
     if edge.import.kind == UseImportKind::Glob {
-        return resolve_module_path(exports, &edge.module, &edge.import.path)
-            .and_then(|path| exports.get(&path))
-            .map(|exports| {
-                exports
-                    .iter()
-                    .filter(|export| {
-                        (export.kind == crate::analysis::SymbolKind::Variant
-                            && export.visibility.visible_from(&edge.module))
-                            || (matches!(export.visibility, ExportVisibility::Public)
-                                && export.declaration_visibility.permits(&edge.visibility))
-                    })
-                    .collect()
+        return import_declarations(exports, &edge.module, edge.import)
+            .into_iter()
+            .filter(|entry| {
+                entry.kind == crate::analysis::SymbolKind::Variant
+                    || entry.declaration_visibility.permits(&edge.visibility)
             })
-            .unwrap_or_default();
+            .collect();
     }
     if edge.trusted
         && let Some((owner, variant)) = rils_builtins::builtin_variant(&edge.import.path.join("::"))

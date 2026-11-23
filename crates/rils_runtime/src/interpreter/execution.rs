@@ -1,3 +1,4 @@
+mod functions;
 mod imports;
 mod preparation;
 use super::*;
@@ -83,8 +84,8 @@ impl Interpreter {
         environment: EnvironmentRef,
     ) -> Result<Flow, RuntimeError> {
         match statement {
-            Stmt::Module { .. } => self.initialize_module(statement, &environment, None),
-            Stmt::Use { imports, .. } => self.execute_imports(imports, &environment, false),
+            Stmt::Module { .. } => self.initialize_module(statement, &environment),
+            Stmt::Use { imports, .. } => self.execute_imports(imports, &environment, None),
             Stmt::Let {
                 name,
                 mutable,
@@ -137,63 +138,11 @@ impl Interpreter {
                     rils_execution::value::native_unit(),
                 )))
             }
-            Stmt::Function {
-                name,
-                generic_parameters,
-                parameters,
-                return_type,
-                body,
-                ..
-            } => {
-                if environment.borrow().has_visible_reference() {
-                    return Err(RuntimeError::new(
-                        "functions cannot capture local references",
-                        body.span,
-                    ));
-                }
-                let signature_environment = Environment::child(environment.clone());
-                signature_environment
-                    .borrow_mut()
-                    .set_generic_bounds(generic_parameters);
-                let mut parameters = parameters.clone();
-                for parameter in &mut parameters {
-                    if let Some(annotation) = &parameter.type_annotation {
-                        parameter.type_annotation = Some(expand_source_type(
-                            annotation,
-                            &signature_environment,
-                            parameter.span,
-                        )?);
-                    }
-                }
-                let return_type = return_type
-                    .as_ref()
-                    .map(|ty| expand_source_type(ty, &signature_environment, body.span))
-                    .transpose()?;
-                let function_body = body.clone();
-                let semantic_expression_ids = self
-                    .semantic_expression_ids
-                    .as_ref()
-                    .map(|ids| ids.for_cloned_block(body, &function_body));
-                let function = Value::from_callable(Rc::new(UserFunction {
-                    invocation: Default::default(),
-                    owner_type: None,
-                    owner_parameter_count: 0,
-                    name: name.clone(),
-                    generic_parameters: generic_parameters.clone(),
-                    parameters,
-                    return_type,
-                    body: function_body,
-                    closure: signature_environment,
-                    semantic_expression_ids,
-                    typeck_results: self.typeck_results.clone(),
-                }));
-                let mut environment = environment.borrow_mut();
-                environment.mark_captured_by_function();
-                environment.define(name.clone(), function, false, None);
-                Ok(Flow::Value(Value::from(
-                    rils_execution::value::native_unit(),
-                )))
-            }
+            Stmt::Function { .. } => self.declare_function(
+                statement,
+                &environment,
+                Environment::child(environment.clone()),
+            ),
             Stmt::Struct {
                 name,
                 attributes,
@@ -623,12 +572,16 @@ pub(super) fn resolve_visible_path(
                 span,
             ));
         }
-        value = module.members.borrow().binding(segment).ok_or_else(|| {
-            RuntimeError::new(
-                format!("module `{}` is missing member `{segment}`", module.name),
-                span,
-            )
-        })?;
+        value = module
+            .members
+            .borrow()
+            .local_binding(segment)
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    format!("module `{}` is missing member `{segment}`", module.name),
+                    span,
+                )
+            })?;
         owner_environment = module.members.clone();
     }
     Ok(value)

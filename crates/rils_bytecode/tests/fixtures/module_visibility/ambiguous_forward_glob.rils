@@ -1,0 +1,7 @@
+mod bridge {
+    pub use crate::left::*;
+    pub use crate::right::*;
+}
+mod left { pub fn read() -> i32 { 1 } }
+mod right { pub fn read() -> i32 { 2 } }
+bridge::read()

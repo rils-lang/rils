@@ -3498,15 +3498,19 @@ fn project_module_initialization_and_enum_identity_match_between_backends() {
 }
 
 #[test]
-fn project_module_initialization_reports_import_cycles() {
+fn project_module_function_import_cycle_agrees_in_all_backends() {
     let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/project_module_cycle/src/main.rils");
 
-    let error = Engine::new().eval_file_value(&entry).unwrap_err();
-
-    let message = error.to_string();
-    assert!(message.contains("project module import cycle"));
-    assert!(message.contains("a -> b -> a"));
+    let compiled = compile_file(&entry).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        Engine::new().eval_file_value(&entry).unwrap(),
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(1));
+    }
 }
 
 #[test]

@@ -12,7 +12,8 @@ mod types;
 mod visitor;
 pub use result::{
     AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, ExternalFunction,
-    ExternalModuleExport, ExternalTypeField, InlayTypeHint, SymbolOccurrence,
+    ExternalModuleExport, ExternalTypeField, ImportedDeclaration, InlayTypeHint, ModuleImports,
+    SymbolOccurrence,
 };
 pub use scope::VisibleName;
 
@@ -622,7 +623,7 @@ impl Analyzer {
             .diagnostics
             .extend(self.result.layout_diagnostics.iter().cloned());
         self.macros(program);
-        self.statements(&program.statements);
+        self.module_statements(&program.statements);
         let root_sources = program
             .statements
             .iter()
