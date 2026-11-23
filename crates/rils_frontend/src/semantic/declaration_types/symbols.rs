@@ -3,6 +3,13 @@ use super::*;
 use crate::{Span, analysis::SymbolKind};
 
 impl DeclarationTypeResolver {
+    /// Identity of a visible type or trait import, retaining transparent aliases.
+    pub fn imported_type_path(&self, path: &[String], module: &[String]) -> Option<&str> {
+        let export = crate::exports::resolve_export(&self.exports, module, path)?;
+        matches!(export.kind, SymbolKind::Type | SymbolKind::Trait)
+            .then_some(export.canonical_path.as_str())
+    }
+
     /// Resolve a type spelling without expanding a transparent alias.
     pub fn type_path_symbol(&self, name: &str, module: &[String]) -> Option<(Span, SymbolKind)> {
         let path = self.path(name, module, &mut HashSet::new());

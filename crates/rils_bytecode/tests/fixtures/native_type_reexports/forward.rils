@@ -1,0 +1,22 @@
+mod outer {
+    pub mod reader {
+        use super::Option as Local;
+        use super::Read as Measure;
+        use core::option::Option as Native;
+
+        impl Measure for Local {
+            fn read(&self) -> i32 { self.value }
+        }
+
+        pub fn answer() -> i32 {
+            let wrapped: Native<Local> = Some(Local { value: 42 });
+            let local = wrapped.unwrap();
+            local.read()
+        }
+    }
+    pub struct Option { value: i32 }
+    trait Read {
+        fn read(&self) -> i32;
+    }
+}
+outer::reader::answer() == 42

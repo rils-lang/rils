@@ -278,6 +278,10 @@ impl Environment {
         self.declarations.get(name)
     }
 
+    pub fn imported_type(&self, path: &[String]) -> Option<Declaration> {
+        self.declarations.imported_type(path, &self.module_path)
+    }
+
     pub fn is_declared_type(&self, name: &str) -> bool {
         self.declarations.is_declared_type(name)
     }

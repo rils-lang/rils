@@ -380,74 +380,7 @@ impl Interpreter {
             self.steps = 0;
             self.pending_return = None;
             self.pending_loop_flow = None;
-            let mut environments = HashMap::new();
-            for module in graph.modules() {
-                if module.path.is_empty() {
-                    environments.insert(module.id, self.globals.clone());
-                    continue;
-                }
-                let parent = module
-                    .parent
-                    .and_then(|parent| environments.get(&parent))
-                    .cloned()
-                    .ok_or_else(|| {
-                        RuntimeError::new(
-                            format!("module `{}` has no initialized parent", module.path),
-                            Span::default(),
-                        )
-                    })?;
-                let name = module
-                    .path
-                    .rsplit("::")
-                    .next()
-                    .expect("non-root module has a name")
-                    .to_owned();
-                let members = Environment::named_module_child(parent.clone(), &name);
-                parent.borrow_mut().define(
-                    name.clone(),
-                    crate::value::Declaration::Module(Rc::new(ModuleValue {
-                        name,
-                        members: members.clone(),
-                        public: RefCell::new(HashSet::new()),
-                    })),
-                    false,
-                    None,
-                );
-                environments.insert(module.id, members);
-            }
-
-            for program in syntax.roots() {
-                self.execute_statements(&program.statements, self.globals.clone())?;
-            }
-            for module in project::module_initialization_order(syntax, graph)? {
-                let program = syntax
-                    .module(module)
-                    .expect("initialization order only contains syntax modules");
-                let environment = environments.get(&module).cloned().ok_or_else(|| {
-                    RuntimeError::new("project module has no runtime environment", Span::default())
-                })?;
-                self.execute_statements(&program.statements, environment.clone())?;
-                let mut public = HashSet::new();
-                for statement in &program.statements {
-                    public.extend(execution::public_names(statement, &environment)?);
-                }
-                let module_data = graph.module(module).expect("syntax module is in graph");
-                let parent = module_data
-                    .parent
-                    .and_then(|parent| environments.get(&parent))
-                    .expect("module parent environment exists");
-                let name = module_data
-                    .path
-                    .rsplit("::")
-                    .next()
-                    .expect("module has a name");
-                if let Some(crate::value::Declaration::Module(module)) =
-                    parent.borrow().get_declaration(name)
-                {
-                    *module.public.borrow_mut() = public;
-                }
-            }
-
+            let modules = self.initialize_project_modules(syntax, graph)?;
             let definition = analysis.def_map.definition(entry).ok_or_else(|| {
                 RuntimeError::new("project entry definition is missing", Span::default())
             })?;
@@ -457,8 +390,8 @@ impl Interpreter {
             };
             let environment = graph
                 .module_by_path(module_path)
-                .and_then(|module| environments.get(&module.id))
-                .cloned()
+                .and_then(|module| modules.get(&module.id))
+                .map(|module| module.members.clone())
                 .unwrap_or_else(|| self.globals.clone());
             let main = environment.borrow().get(&definition.name).ok_or_else(|| {
                 RuntimeError::new("project entry function is not initialized", definition.span)
@@ -479,7 +412,8 @@ impl Interpreter {
         self.pending_return = None;
         self.pending_loop_flow = None;
         let globals = self.globals.clone();
-        match self.execute_statements(&program.statements, globals)? {
+        let mut prepared = self.prepare_module(&program.statements, &globals)?;
+        match self.run_statements(&program.statements, globals, Some(&mut prepared))? {
             Flow::Value(value) => Ok(value),
             Flow::Return(_) => Err(RuntimeError::new(
                 "`return` can only be used inside a function",

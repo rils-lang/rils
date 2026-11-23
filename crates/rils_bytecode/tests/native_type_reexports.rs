@@ -13,6 +13,11 @@ fn check(source: &str) {
 }
 
 #[test]
+fn child_imports_the_later_parent_type_in_both_backends() {
+    check(include_str!("fixtures/native_type_reexports/forward.rils"));
+}
+
+#[test]
 fn native_type_reexports_keep_alias_chains_and_source_shadowing() {
     check(include_str!("fixtures/native_type_reexports/aliases.rils"));
 }
@@ -45,15 +50,18 @@ fn native_type_reexports_reject_different_declarations_with_the_same_alias() {
 
 #[test]
 fn native_type_reexports_cross_files_in_both_backends() {
-    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/native_type_reexports/project/main.rils");
-    let compiled = rils_bytecode::compile_file(&entry).unwrap();
-    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
-    for value in [
-        rils_runtime::Engine::new().eval_file_value(&entry).unwrap(),
-        compiled.execute_value().unwrap(),
-        loaded.execute_value().unwrap(),
-    ] {
-        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native_type_reexports");
+    for path in ["project/main.rils", "forward_project/src/main.rils"] {
+        let entry = root.join(path);
+        let compiled = rils_bytecode::compile_file(&entry).unwrap();
+        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+        for value in [
+            rils_runtime::Engine::new().eval_file_value(&entry).unwrap(),
+            compiled.execute_value().unwrap(),
+            loaded.execute_value().unwrap(),
+        ] {
+            assert_eq!(value.get_cloned::<bool>(), Ok(true), "{path}");
+        }
     }
 }

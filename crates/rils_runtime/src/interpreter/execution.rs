@@ -1,5 +1,7 @@
 mod imports;
+mod preparation;
 use super::*;
+pub(super) use preparation::PreparedModule;
 
 mod implementations;
 
@@ -9,38 +11,24 @@ impl Interpreter {
         statements: &[Stmt],
         environment: EnvironmentRef,
     ) -> Result<Flow, RuntimeError> {
-        for statement in statements {
-            if let Stmt::TypeAlias {
-                name,
-                generic_parameters,
-                target,
-                span,
-                ..
-            } = statement
-            {
-                if environment.borrow().contains_local(name) {
-                    return Err(RuntimeError::new(
-                        format!("name `{name}` is already defined"),
-                        *span,
-                    ));
-                }
-                let declaration_name = environment.borrow().qualified_type_name(name);
-                environment.borrow_mut().define(
-                    name.clone(),
-                    crate::value::Declaration::TypeAlias(Rc::new(TypeAliasType {
-                        name: declaration_name,
-                        generic_parameters: generic_parameters.clone(),
-                        target: target.clone(),
-                    })),
-                    false,
-                    None,
-                );
-            }
-        }
+        self.prepare_aliases(statements, &environment)?;
+        self.run_statements(statements, environment, None)
+    }
+
+    pub(super) fn run_statements(
+        &mut self,
+        statements: &[Stmt],
+        environment: EnvironmentRef,
+        mut prepared: Option<&mut PreparedModule>,
+    ) -> Result<Flow, RuntimeError> {
         let mut result = Value::from(rils_execution::value::native_unit());
         for statement in statements {
             self.tick(statement_span(statement))?;
-            match self.execute_statement(statement, environment.clone())? {
+            let flow = match prepared.as_deref_mut() {
+                Some(module) => self.execute_module_item(statement, &environment, module)?,
+                None => self.execute_statement(statement, environment.clone())?,
+            };
+            match flow {
                 Flow::Value(value) => result = value,
                 flow @ (Flow::Return(_) | Flow::Break(_) | Flow::Continue) => return Ok(flow),
             }
@@ -95,85 +83,8 @@ impl Interpreter {
         environment: EnvironmentRef,
     ) -> Result<Flow, RuntimeError> {
         match statement {
-            Stmt::Module {
-                name,
-                statements,
-                span,
-                ..
-            } => {
-                if environment.borrow().contains_local(name) {
-                    return Err(RuntimeError::new(
-                        format!("name `{name}` is already defined"),
-                        *span,
-                    ));
-                }
-                let Some(statements) = statements else {
-                    return Err(RuntimeError::new(
-                        format!(
-                            "external module `{name}` has not been loaded; use Engine::eval_file or an inline module"
-                        ),
-                        *span,
-                    ));
-                };
-                let members = Environment::named_module_child(environment.clone(), name);
-                self.execute_statements(statements, members.clone())?;
-                let mut public = std::collections::HashSet::new();
-                for statement in statements {
-                    public.extend(public_names(statement, &members)?);
-                }
-                environment.borrow_mut().define(
-                    name.clone(),
-                    crate::value::Declaration::Module(Rc::new(ModuleValue {
-                        name: name.clone(),
-                        members,
-                        public: RefCell::new(public),
-                    })),
-                    false,
-                    None,
-                );
-                Ok(Flow::Value(Value::from(
-                    rils_execution::value::native_unit(),
-                )))
-            }
-            Stmt::Use { imports, .. } => {
-                for import in imports {
-                    if import.kind == crate::ast::UseImportKind::Glob {
-                        let value = resolve_visible_path(&import.path, &environment, import.span)?;
-                        let values = imports::exports(value, &environment, import.span)?;
-                        if let Some((name, _)) = values.iter().find(|(name, value)| {
-                            let scope = environment.borrow();
-                            scope.contains_local(name)
-                                && !scope
-                                    .binding(name)
-                                    .is_some_and(|existing| imports::same_binding(&existing, value))
-                        }) {
-                            return Err(RuntimeError::new(
-                                format!("name `{name}` is already defined"),
-                                import.span,
-                            ));
-                        }
-                        for (name, value) in values {
-                            if environment.borrow().contains_local(&name) {
-                                continue;
-                            }
-                            environment.borrow_mut().define(name, value, false, None);
-                        }
-                        continue;
-                    }
-                    let value = resolve_visible_path(&import.path, &environment, import.span)?;
-                    let name = import.binding_name().expect("single import").to_owned();
-                    if environment.borrow().contains_local(&name) {
-                        return Err(RuntimeError::new(
-                            format!("name `{name}` is already defined"),
-                            import.span,
-                        ));
-                    }
-                    environment.borrow_mut().define(name, value, false, None);
-                }
-                Ok(Flow::Value(Value::from(
-                    rils_execution::value::native_unit(),
-                )))
-            }
+            Stmt::Module { .. } => self.initialize_module(statement, &environment, None),
+            Stmt::Use { imports, .. } => self.execute_imports(imports, &environment, false),
             Stmt::Let {
                 name,
                 mutable,
@@ -652,7 +563,7 @@ pub(super) fn public_names(
                 if let Some(name) = import.binding_name() {
                     names.push(name.to_owned());
                 } else {
-                    let value = resolve_visible_path(&import.path, environment, import.span)?;
+                    let value = imports::resolve(import, environment, true)?;
                     names.extend(
                         imports::exports(value, environment, import.span)?
                             .into_iter()
