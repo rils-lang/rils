@@ -21,6 +21,7 @@ mod inheritance;
 mod layout_contract;
 
 mod members;
+mod method_hover;
 mod names;
 mod normalization;
 pub use names::source_type_path;

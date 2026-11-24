@@ -58,7 +58,7 @@ impl DeclarationTypeResolver {
         let (parameters, bounds) = if let Some(declaration) = self.traits.get(&name) {
             (&declaration.parameters, &declaration.bounds)
         } else if let Some(contract) = super::traits::builtin_trait_contract(&name) {
-            (&contract.0, &contract.1)
+            (&contract.parameters, &contract.bounds)
         } else {
             return Vec::new();
         };

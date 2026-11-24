@@ -243,14 +243,12 @@ impl DeclarationTypeResolver {
 pub(super) fn builtin_trait_parameters(
     name: &str,
 ) -> Option<&'static [crate::ast::GenericParameter]> {
-    builtin_trait_contract(name).map(|contract| contract.0.as_slice())
+    builtin_trait_contract(name).map(|contract| contract.parameters.as_slice())
 }
 
-pub(super) fn builtin_trait_contract(
-    name: &str,
-) -> Option<&'static (Vec<crate::ast::GenericParameter>, Vec<Type>)> {
-    type Contract = (Vec<crate::ast::GenericParameter>, Vec<Type>);
-    static CONTRACTS: std::sync::OnceLock<HashMap<String, Contract>> = std::sync::OnceLock::new();
+pub(super) fn builtin_trait_contract(name: &str) -> Option<&'static TraitDeclaration> {
+    static CONTRACTS: std::sync::OnceLock<HashMap<String, TraitDeclaration>> =
+        std::sync::OnceLock::new();
     let contracts = CONTRACTS.get_or_init(|| {
         rils_builtins::BUILTINS
             .iter()
@@ -270,8 +268,15 @@ pub(super) fn builtin_trait_contract(
                             crate::ast::Stmt::Trait {
                                 generic_parameters,
                                 bounds,
+                                methods,
+                                associated_types,
                                 ..
-                            } => Some((generic_parameters, bounds)),
+                            } => Some(TraitDeclaration {
+                                parameters: generic_parameters,
+                                bounds,
+                                methods,
+                                associated_types,
+                            }),
                             _ => None,
                         })?;
                 Some((builtin.path.to_owned(), contract))

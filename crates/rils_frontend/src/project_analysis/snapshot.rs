@@ -74,7 +74,12 @@ impl ProjectSemanticSnapshot {
                     .clone()
                     .into_documents(self.document_contexts.clone())
                     .into_iter()
-                    .map(|(source, analysis)| (source, Arc::new(analysis)))
+                    .map(|(source, mut analysis)| {
+                        if !source.is_generated() {
+                            analysis.prepare_method_hovers(&self.declarations);
+                        }
+                        (source, Arc::new(analysis))
+                    })
                     .collect()
             })
             .get(&source)

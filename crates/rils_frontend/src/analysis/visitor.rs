@@ -623,16 +623,23 @@ impl Analyzer {
                         container: None,
                     });
                 }
-                if let [trait_name, member] = segments.as_slice() {
-                    let definition_span = self
-                        .trait_members
-                        .get(&(trait_name.clone(), member.clone()))
-                        .copied();
-                    if definition_span.is_some()
-                        || self
-                            .lookup(trait_name)
-                            .is_some_and(|definition| definition.kind == SymbolKind::Trait)
-                    {
+                if let Some((member, owner)) =
+                    segments.split_last().filter(|(_, owner)| !owner.is_empty())
+                {
+                    let trait_name = owner.join("::");
+                    let arguments = match expression {
+                        Expr::GenericPath { arguments, .. } => arguments.clone(),
+                        _ => Vec::new(),
+                    };
+                    if let Some((kind, definition_span)) = self.record_trait_path(
+                        *span,
+                        Type::Named {
+                            name: trait_name.clone(),
+                            arguments,
+                        },
+                        None,
+                        member,
+                    ) {
                         self.result.symbols.push(SymbolOccurrence {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
@@ -641,7 +648,7 @@ impl Analyzer {
                             definition_span,
                             symbol_id: None,
                             definition_id: None,
-                            kind: SymbolKind::Method,
+                            kind,
                             is_definition: false,
                             inferred_type: None,
                             detail: None,
@@ -682,27 +689,39 @@ impl Analyzer {
                 }
             }
             Expr::QualifiedPath {
+                target,
                 trait_name,
+                trait_arguments,
                 member,
                 span,
                 ..
-            } => self.result.symbols.push(SymbolOccurrence {
-                is_derive_generated: self.inside_derive,
-                external_function: None,
-                name: member.clone(),
-                span: member_name_span(*span, member),
-                definition_span: self
-                    .trait_members
-                    .get(&(trait_name.clone(), member.clone()))
-                    .copied(),
-                symbol_id: None,
-                definition_id: None,
-                kind: SymbolKind::Method,
-                is_definition: false,
-                inferred_type: None,
-                detail: None,
-                container: None,
-            }),
+            } => {
+                let (kind, definition_span) = self
+                    .record_trait_path(
+                        *span,
+                        Type::Named {
+                            name: trait_name.clone(),
+                            arguments: trait_arguments.clone(),
+                        },
+                        Some(target),
+                        member,
+                    )
+                    .unwrap_or((SymbolKind::Method, None));
+                self.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: self.inside_derive,
+                    external_function: None,
+                    name: member.clone(),
+                    span: member_name_span(*span, member),
+                    definition_span,
+                    symbol_id: None,
+                    definition_id: None,
+                    kind,
+                    is_definition: false,
+                    inferred_type: None,
+                    detail: None,
+                    container: None,
+                });
+            }
             Expr::Member { object, name, span } => {
                 self.expression(object);
                 if let Some(receiver) = self.expression_ids.get(object) {
@@ -815,6 +834,7 @@ impl Analyzer {
                         }
                     }
                 }
+                self.record_method_call(expression, callee, arguments);
                 for argument in arguments {
                     self.expression(argument);
                 }

@@ -89,6 +89,11 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
         json!({"capabilities": {}}),
         json!({"capabilities": {}, "rootUri": uri(&project)}),
     ] {
+        let ticket_path = if initialization.get("rootUri").is_some() {
+            "crate::main::Ticket"
+        } else {
+            "crate::Ticket"
+        };
         let mut client = Client::start(initialization, None);
         open(&mut client, &path, &text);
         let document = json!({"textDocument":{"uri":uri(&path)}});
@@ -114,7 +119,7 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
             ("C: IntoIterator", "IntoIterator", "trait IntoIterator", 6),
             ("I: Steps", "Steps", "trait Iterator", 6),
             ("I: core::iter::Iterator", "Iterator", "trait Iterator", 6),
-            ("T: Sum<i32>", "Sum", "trait Add<Rhs>", 6),
+            ("T: Sum<i32>", "Sum", "trait Add<Rhs = Self>", 6),
             ("impl Iterator", "Iterator", "trait Iterator", 6),
             ("for Ticket", "Ticket", "struct Ticket", 3),
             ("value: Iterator", "Iterator", "struct Iterator", 3),
@@ -141,12 +146,25 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
             assert!(value.contains(signature), "{context}: {value}");
             if kind == 6 {
                 let name = signature
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap()
+                    .trim_start_matches("trait ")
                     .split('<')
                     .next()
                     .unwrap();
+                match name {
+                    "Iterator" => assert!(
+                        value.contains("type Item;") && value.contains("fn next(&mut self)"),
+                        "{value}"
+                    ),
+                    "IntoIterator" => assert!(
+                        value.contains("type IntoIter;") && value.contains("fn into_iter(self)"),
+                        "{value}"
+                    ),
+                    "Add" => assert!(
+                        value.contains("type Output;") && value.contains("fn add(self, rhs: Rhs)"),
+                        "{value}"
+                    ),
+                    _ => unreachable!(),
+                }
                 let documentation = rils_builtins::builtin(name).unwrap().documentation.trim();
                 assert!(
                     value.ends_with(&format!("\n```\n\n{documentation}")),
@@ -154,6 +172,68 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
                 );
             }
         }
+        let mut method = |context: &str, name: &str| {
+            let params = at(&path, &text, context, context.rfind(name).unwrap() + 1);
+            let hover = client.request("textDocument/hover", params);
+            hover["result"]["contents"]["value"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{context}: {hover}"))
+                .to_owned()
+        };
+        let option = method("item.clone()", "clone");
+        for context in [
+            "Clone::clone(&item)",
+            "<Option<i32> as Clone>::clone(&item)",
+            "Duplicate::clone(&item)",
+        ] {
+            assert_eq!(method(context, "clone"), option, "{context}");
+        }
+        assert!(option.contains("core::option::Option") && option.contains("impl<T> Clone for Option<T>\nfn clone(&self) -> Self\nwhere\n    T: Clone,\n\nT = i32"), "{option}");
+        let pair = method("pair.clone()", "clone");
+        assert!(
+            pair.contains("impl<T, E> Clone for Result<T, E>")
+                && pair.contains("    T: Clone,\n    E: Clone,\n\nT = i32, E = bool"),
+            "{pair}"
+        );
+        let derived = method("Clone::clone(&ticket)", "clone");
+        assert_eq!(method("ticket.clone()", "clone"), derived);
+        assert!(
+            derived.contains(ticket_path)
+                && derived.contains("impl Clone for Ticket\nfn clone(&self) -> Self"),
+            "{derived}"
+        );
+        let source = method("envelope.inspect()", "inspect");
+        assert_eq!(method("Inspect::inspect(&envelope)", "inspect"), source);
+        assert!(source.contains("impl<T> Inspect for Envelope<T>\nfn inspect(&self) -> i32\nwhere\n    T: Clone,\n\nT = i32"), "{source}");
+        let bound = method("value.clone()", "clone");
+        assert!(
+            bound.contains("core::clone::Clone")
+                && bound.contains("fn clone(&self) -> Self\n\nSelf = T")
+                && !bound.contains("impl "),
+            "{bound}"
+        );
+        let inherent = method("meter.inspect()", "inspect");
+        let generic = method("meter.echo(true)", "echo");
+        let array = method("array.into_iter()", "into_iter");
+        assert!(
+            array.contains("impl<T, const N: usize> IntoIterator for [T; N]")
+                && array.contains("T = i32, N = 2"),
+            "{array}"
+        );
+        assert!(
+            generic.contains("impl Echo for Meter\nfn echo<U>(&self, item: U) -> U")
+                && generic.contains("U = bool"),
+            "{generic}"
+        );
+        assert!(
+            inherent.contains("bool") && !inherent.contains("impl Inspect"),
+            "{inherent}"
+        );
+        let qualified = method("Inspect::inspect(&meter)", "inspect");
+        assert!(
+            qualified.contains("impl Inspect for Meter\nfn inspect(&self) -> i32"),
+            "{qualified}"
+        );
         for context in ["struct Ticket", "enum Mode"] {
             let params = at(&path, &text, context, 1);
             let declaration_line = params["position"]["line"].as_u64().unwrap();
@@ -193,6 +273,22 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
                 .any(|d| d["severity"] == 1),
             "{:?}",
             diagnostics(&client, &path)
+        );
+        let editing = text.replace("Clone::clone(&item)", "Clone::clone");
+        change(&mut client, &path, &editing, 2);
+        let hover = client.request(
+            "textDocument/hover",
+            at(
+                &path,
+                &editing,
+                "direct = Clone::clone",
+                "direct = Clone::".len(),
+            ),
+        );
+        let value = hover["result"]["contents"]["value"].as_str().unwrap();
+        assert!(
+            value.contains("fn clone(&self) -> Self") && !value.contains("impl "),
+            "{value}"
         );
         client.shutdown();
     }

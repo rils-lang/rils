@@ -7,7 +7,9 @@ pub(super) fn generic_parameters_detail(parameters: &[GenericParameter]) -> Stri
     let parameters = parameters
         .iter()
         .map(|parameter| {
-            let mut detail = if parameter.bounds.is_empty() {
+            let mut detail = if parameter.is_const {
+                format!("const {}: usize", parameter.name)
+            } else if parameter.bounds.is_empty() {
                 parameter.name.clone()
             } else {
                 format!(
@@ -46,6 +48,9 @@ pub(super) fn parameter_detail(parameter: &Parameter) -> String {
     } else {
         parameter.name.clone()
     };
+    if parameter.name == "self" {
+        return name;
+    }
     parameter
         .type_annotation
         .as_ref()
@@ -169,7 +174,7 @@ pub(super) fn associated_type_detail(associated: &AssociatedType) -> String {
     format!("type {}{generic_parameters}{value}", associated.name)
 }
 
-pub(super) fn trait_method_detail(method: &TraitMethod) -> String {
+pub(crate) fn trait_method_detail(method: &TraitMethod) -> String {
     function_detail(
         &method.name,
         &method.generic_parameters,
@@ -187,7 +192,7 @@ pub(super) fn impl_method_detail(method: &ImplMethod) -> String {
     )
 }
 
-pub(super) fn trait_detail(
+pub(crate) fn trait_detail(
     name: &str,
     generic_parameters: &[GenericParameter],
     bounds: &[Type],

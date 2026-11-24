@@ -222,7 +222,7 @@ impl DeclarationTypeResolver {
     }
 }
 
-fn type_children(ty: &Type) -> Vec<&Type> {
+pub(super) fn type_children(ty: &Type) -> Vec<&Type> {
     match ty {
         Type::Named { arguments, .. } | Type::Tuple(arguments) => arguments.iter().collect(),
         Type::Option(inner)

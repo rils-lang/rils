@@ -6,7 +6,21 @@ Rils Analyzer 通过 LSP 提供诊断、补全、Hover、定义跳转、引用�
 
 悬停在宏调用上可以看到宏名，标准库宏还会显示声明中的说明。内建类型直接显示类型名与文档，类型别名则显示 `type` 声明。悬停顶部的所属模块或类型使用 Rils 代码高亮。
 
-标准库 trait 在泛型约束、`impl` 和导入处使用 trait 高亮。比如悬停在 `I: Iterator` 或它的导入别名上，会看到 `trait Iterator` 和标准库文档。给结构体或枚举添加 `#[derive(...)]` 后，高亮、大纲和悬停仍对应手写声明及其字段和变体。
+标准库 trait 在泛型约束、`impl` 和导入处使用 trait 高亮。悬停在 `I: Iterator` 或其导入别名上，可以看到关联类型 `Item`、`next` 等方法的签名，以及标准库文档。给结构体或枚举添加 `#[derive(...)]` 后，高亮、大纲和悬停仍对应手写声明及其字段和变体。
+
+对于 `let item: Option<i32> = Some(42);`，悬停在 `item.clone()`、`Clone::clone(&item)` 或 `<Option<i32> as Clone>::clone(&item)` 的方法名上，会看到相同的实现信息：
+
+```rust
+core::option::Option
+impl<T> Clone for Option<T>
+fn clone(&self) -> Self
+where
+    T: Clone,
+
+T = i32
+```
+
+手写和派生的 trait 实现也按调用处的类型展示。方法自身的泛型实参和关联返回类型推导完成后也会显示，例如 `Vec<Task>` 的 `into_iter()` 返回 `Iter<Task>`。在 `fn duplicate<T: Clone>(value: T) -> T` 内，`value.clone()` 显示 `Clone` 的方法签名与 `Self = T`；具体实现取决于调用方传入的类型。
 
 ## 工作区分析
 

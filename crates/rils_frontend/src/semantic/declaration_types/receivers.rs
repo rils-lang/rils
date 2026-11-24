@@ -21,6 +21,24 @@ pub(super) fn source_receiver(parameters: &[crate::ast::Parameter]) -> Option<Re
 }
 
 impl DeclarationTypeResolver {
+    /// Recover Self from the first argument of a trait-qualified call. An
+    /// owned receiver can itself be a reference and keeps that reference.
+    pub(crate) fn trait_call_self<'a>(
+        &self,
+        required: &Type,
+        member: &str,
+        argument: &'a Type,
+    ) -> Option<&'a Type> {
+        Some(
+            match (self.trait_receiver_mode(required, member)?, argument) {
+                (ReceiverMode::Shared | ReceiverMode::Mutable, Type::Reference { inner, .. }) => {
+                    inner
+                }
+                _ => argument,
+            },
+        )
+    }
+
     pub fn trait_receiver_mode(&self, required: &Type, member: &str) -> Option<ReceiverMode> {
         let Type::Named { name, .. } = required else {
             return None;
