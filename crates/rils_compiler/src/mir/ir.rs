@@ -105,7 +105,12 @@ pub enum MirInstruction {
         local: LocalId,
         source: Register,
     },
+    BindModuleLocal {
+        local: LocalId,
+        slot: usize,
+    },
     InitLocal {
+        module_slot: Option<usize>,
         local: LocalId,
         source: Register,
         type_annotation: Option<Type>,

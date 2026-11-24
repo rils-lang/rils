@@ -9,8 +9,19 @@ impl FunctionLowerer<'_> {
         segments: &[String],
         span: Span,
     ) -> Result<HirExpression, CompileError> {
+        if let Expr::Path { .. } = expression
+            && segments.len() > 1
+            && let Some(name) = segments.last()
+            && let Some(local) = self.module_local(Span::in_source(
+                span.source,
+                span.end.saturating_sub(name.len()),
+                span.end,
+            ))
+        {
+            return Ok(HirExpression::Local { local, span });
+        }
         if let [name] = segments
-            && let Some(local) = self.lookup(name)
+            && let Some(local) = self.value_local(name, span)
         {
             return Ok(HirExpression::Local { local, span });
         }

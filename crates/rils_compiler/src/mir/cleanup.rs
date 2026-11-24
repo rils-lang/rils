@@ -8,7 +8,7 @@ pub(super) enum ScopeCleanup {
     Register(Register),
 }
 
-impl Builder {
+impl Builder<'_> {
     pub(super) fn clean_scope_value(&mut self, cleanup: ScopeCleanup, span: Span) {
         match cleanup {
             ScopeCleanup::Local(local) => self.emit(MirInstruction::DropLocal { local }, span),

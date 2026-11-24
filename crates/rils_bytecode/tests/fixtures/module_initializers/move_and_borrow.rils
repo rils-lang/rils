@@ -1,0 +1,16 @@
+mod data {
+    let mut values = Vec::<i32>::new();
+    pub fn fill() {
+        let view = &mut values;
+        view.push(41);
+        values.push(1);
+    }
+    pub fn take() -> Vec<i32> { values }
+    pub fn reset() { values = Vec::<i32>::new(); }
+    pub fn last() -> i32 { values[1usize] }
+}
+data::fill();
+let first = data::take();
+data::reset();
+data::fill();
+first[0usize] + data::last()

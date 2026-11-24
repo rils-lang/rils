@@ -8,14 +8,18 @@ mod native_record;
 mod native_sum;
 
 pub(super) fn pattern_locals_valid(pattern: &HirPattern, local_count: usize) -> bool {
+    pattern_locals_satisfy(pattern, &|local| local < local_count)
+}
+
+pub(super) fn pattern_locals_satisfy(pattern: &HirPattern, valid: &impl Fn(usize) -> bool) -> bool {
     match pattern {
-        HirPattern::Binding(local) => *local < local_count,
+        HirPattern::Binding(local) => valid(*local),
         HirPattern::TupleVariant { fields, .. } => fields
             .iter()
-            .all(|pattern| pattern_locals_valid(pattern, local_count)),
+            .all(|pattern| pattern_locals_satisfy(pattern, valid)),
         HirPattern::Record { fields, .. } => fields
             .iter()
-            .all(|(_, pattern)| pattern_locals_valid(pattern, local_count)),
+            .all(|(_, pattern)| pattern_locals_satisfy(pattern, valid)),
         HirPattern::Wildcard | HirPattern::Literal(_) | HirPattern::Path(_) => true,
     }
 }

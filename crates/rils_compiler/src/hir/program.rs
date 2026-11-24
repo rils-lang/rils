@@ -343,7 +343,10 @@ impl ProgramLowerer {
             );
         }
         declarations.sort_by_key(|(id, _)| *id);
+        let module_bindings =
+            module_bindings::ModuleBindings::new(&self.declaration_types, &self.def_map);
         let generated = GeneratedFunctions {
+            module_bindings: Rc::new(RefCell::new(module_bindings)),
             concrete_types: Rc::new(RefCell::new(HashSet::new())),
             callbacks: Rc::new(RefCell::new(HashSet::new())),
             trait_instances: Rc::new(RefCell::new(HashSet::new())),
@@ -481,6 +484,7 @@ impl ProgramLowerer {
         lowered.extend(generated_functions.drain(..));
         let lowered = function_ids::compact(lowered, &mut iterators, &mut trait_implementations)?;
         Ok(HirProgram {
+            module_slots: std::mem::take(&mut generated.module_bindings.borrow_mut().slots),
             sources,
             functions: lowered,
             types: self.type_definitions,

@@ -135,24 +135,7 @@ impl Interpreter {
                 self.evaluate_sequence(expression, environment)
             }
             Expr::Try { .. } => self.evaluate_control(expression, environment),
-            Expr::Variable { name, span } => environment.borrow().take(name).map_err(|error| {
-                RuntimeError::new(
-                    match error {
-                        AccessError::Undefined => format!("undefined variable `{name}`"),
-                        AccessError::Uninitialized => {
-                            format!("module binding `{name}` was read before initialization")
-                        }
-                        AccessError::Moved => format!("use of moved value `{name}`"),
-                        AccessError::Borrowed => {
-                            format!("cannot move `{name}` while it is referenced")
-                        }
-                        AccessError::PartiallyMoved => {
-                            format!("use of partially moved value `{name}`")
-                        }
-                    },
-                    *span,
-                )
-            }),
+            Expr::Variable { name, span } => take_variable(&environment, name, *span),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
                 let concrete_owner = if let Expr::GenericPath { arguments, .. } = expression
                     && let Some((member, owner)) = segments.split_last()
@@ -433,6 +416,25 @@ impl Interpreter {
             slot, mutable,
         ))))
     }
+}
+
+pub(super) fn take_variable(
+    environment: &EnvironmentRef,
+    name: &str,
+    span: Span,
+) -> Result<Value, RuntimeError> {
+    environment.borrow().take(name).map_err(|error| {
+        let message = match error {
+            AccessError::Undefined => format!("undefined variable `{name}`"),
+            AccessError::Uninitialized => {
+                format!("module binding `{name}` was read before initialization")
+            }
+            AccessError::Moved => format!("use of moved value `{name}`"),
+            AccessError::Borrowed => format!("cannot move `{name}` while it is referenced"),
+            AccessError::PartiallyMoved => format!("use of partially moved value `{name}`"),
+        };
+        RuntimeError::new(message, span)
+    })
 }
 
 pub(super) fn assignment_error(error: AssignError, subject: &str, span: Span) -> RuntimeError {

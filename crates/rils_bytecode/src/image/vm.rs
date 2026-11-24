@@ -33,6 +33,7 @@ enum ReturnAction {
 }
 
 pub(super) struct VirtualMachine<'a> {
+    module_slots: Option<Rc<Vec<Option<StorageRef>>>>,
     pub(super) module: &'a BytecodeModule,
     pub(super) imports: Vec<host::HostBinding>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
@@ -195,21 +196,6 @@ impl<'a> VirtualMachine<'a> {
                         .borrow_mut()
                         .assign(value)
                         .map_err(|error| assign_error(error, instruction.span))?;
-                }
-                Instruction::InitLocal {
-                    local,
-                    source,
-                    type_annotation,
-                } => {
-                    let mut value = self.take_register(source, instruction.span)?;
-                    if let Some(expected) = type_annotation {
-                        value = self
-                            .native_context
-                            .storage()
-                            .apply_declared(value, &expected)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    }
-                    self.frame().locals[local].borrow_mut().initialize(value);
                 }
                 Instruction::DropLocal { local } => {
                     self.frame().locals[local].borrow_mut().clear();
@@ -659,6 +645,8 @@ impl<'a> VirtualMachine<'a> {
                 | Instruction::BuildOptionSome { .. }
                 | Instruction::BuildResultOk { .. }
                 | Instruction::BuildResultErr { .. }
+                | Instruction::BindModuleLocal { .. }
+                | Instruction::InitLocal { .. }
                 | Instruction::ApplyStorage { .. }) => {
                     self.execute_storage(operation, instruction.span)?
                 }

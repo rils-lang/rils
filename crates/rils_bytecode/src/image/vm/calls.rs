@@ -325,6 +325,7 @@ impl VirtualMachine<'_> {
         }
         let active_depth = self.frames.len() - usize::from(self.root_is_module_entry);
         let mut nested = VirtualMachine {
+            module_slots: self.module_slots.clone(),
             module: self.module,
             imports: self.imports.clone(),
             host_value_formatter: self.host_value_formatter.clone(),

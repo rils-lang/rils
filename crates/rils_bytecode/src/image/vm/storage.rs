@@ -9,6 +9,48 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<(), BytecodeError> {
         match instruction {
+            Instruction::BindModuleLocal { local, slot } => {
+                let storage = self
+                    .module_slots
+                    .as_ref()
+                    .and_then(|slots| slots.get(slot))
+                    .and_then(Option::as_ref)
+                    .ok_or_else(|| {
+                        BytecodeError::new("module binding accessed before initialization", span)
+                    })?
+                    .clone();
+                self.frame_mut().locals[local] = storage;
+            }
+            Instruction::InitLocal {
+                local,
+                source,
+                type_annotation,
+                module_slot,
+            } => {
+                let mut value = self.take_register(source, span)?;
+                if let Some(expected) = type_annotation {
+                    value = self
+                        .native_context
+                        .storage()
+                        .apply_declared(value, &expected)
+                        .map_err(|message| BytecodeError::new(message, span))?;
+                }
+                if let Some(slot) = module_slot {
+                    let storage = self.frame().locals[local].clone();
+                    let slots = Rc::make_mut(self.module_slots.get_or_insert_with(Rc::default));
+                    if slot >= slots.len() {
+                        slots.resize_with(slot + 1, || None);
+                    }
+                    if slots[slot].is_some() {
+                        return Err(BytecodeError::new(
+                            "module binding already initialized",
+                            span,
+                        ));
+                    }
+                    slots[slot] = Some(storage);
+                }
+                self.frame().locals[local].borrow_mut().initialize(value);
+            }
             Instruction::ApplyStorage {
                 destination,
                 source,

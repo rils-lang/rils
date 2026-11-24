@@ -2,6 +2,7 @@ use super::*;
 
 mod construction;
 mod copy;
+mod module_bindings;
 
 impl BytecodeModule {
     pub(super) fn verify(&self) -> Result<(), BytecodeError> {
@@ -93,8 +94,9 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        for function in &self.functions {
-            self.verify_function(function)?;
+        let module_slots = module_bindings::declarations(&self.functions[self.entry])?;
+        for (index, function) in self.functions.iter().enumerate() {
+            self.verify_function(function, index == self.entry, &module_slots)?;
         }
         for methods in self.iterators.values() {
             if methods
@@ -192,7 +194,12 @@ impl BytecodeModule {
         Ok(())
     }
 
-    fn verify_function(&self, function: &BytecodeFunction) -> Result<(), BytecodeError> {
+    fn verify_function(
+        &self,
+        function: &BytecodeFunction,
+        is_entry: bool,
+        module_slots: &HashMap<usize, bool>,
+    ) -> Result<(), BytecodeError> {
         if !self.valid_span(function.span)
             || function
                 .instructions
@@ -215,6 +222,7 @@ impl BytecodeModule {
                 function.span,
             ));
         }
+        let reserved = module_bindings::reserved_locals(function, module_slots)?;
         let mut has_return = false;
         if function
             .parameter_capabilities
@@ -368,12 +376,26 @@ impl BytecodeModule {
                         ));
                     }
                 }
+                Instruction::BindModuleLocal { local, slot } => {
+                    if *local >= function.local_count
+                        || *local < function.parameter_count + function.capture_count
+                        || module_slots.get(slot) != function.local_mutability.get(*local)
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid module slot access",
+                            instruction.span,
+                        ));
+                    }
+                }
                 Instruction::InitLocal {
                     local,
                     source,
                     type_annotation,
+                    module_slot,
                 } => {
                     if *local >= function.local_count
+                        || (module_slot.is_some() && !is_entry)
+                        || (module_slot.is_none() && reserved.contains(local))
                         || invalid_register(*source)
                         || type_annotation
                             .as_ref()
@@ -401,7 +423,7 @@ impl BytecodeModule {
                     }
                 }
                 Instruction::DropLocal { local } => {
-                    if *local >= function.local_count {
+                    if *local >= function.local_count || reserved.contains(local) {
                         return Err(BytecodeError::new("invalid local drop", instruction.span));
                     }
                 }
@@ -793,7 +815,9 @@ impl BytecodeModule {
                 }
                 Instruction::BindPattern { source, pattern } => {
                     if invalid_register(*source)
-                        || !pattern_locals_valid(pattern, function.local_count)
+                        || !pattern_locals_satisfy(pattern, &|local| {
+                            local < function.local_count && !reserved.contains(&local)
+                        })
                     {
                         return Err(BytecodeError::new(
                             "invalid pattern binding operands",

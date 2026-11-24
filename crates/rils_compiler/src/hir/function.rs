@@ -44,6 +44,7 @@ impl<'a> FunctionLowerer<'a> {
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
             captured: HashSet::new(),
+            module_locals: HashMap::new(),
         }
     }
 
@@ -65,6 +66,7 @@ impl<'a> FunctionLowerer<'a> {
             }
         }
         Ok(HirFunction {
+            module_locals: self.module_locals,
             capability: rils_frontend::semantic::CallableKind::Shared,
             parameter_capabilities: Vec::new(),
             name: "<script>".into(),
@@ -186,6 +188,7 @@ impl<'a> FunctionLowerer<'a> {
             .parameters(declaration.body.span)
             .map_or_else(|| vec![None; declaration.parameters.len()], <[_]>::to_vec);
         Ok(HirFunction {
+            module_locals: self.module_locals,
             capability: self
                 .typeck_results
                 .callable_capabilities
@@ -219,6 +222,7 @@ impl<'a> FunctionLowerer<'a> {
         match statement {
             Stmt::Let {
                 name,
+                name_span,
                 mutable,
                 type_annotation,
                 initializer,
@@ -237,6 +241,7 @@ impl<'a> FunctionLowerer<'a> {
                 self.mutable.push(*mutable);
                 self.scopes.last_mut().unwrap().insert(name.clone(), local);
                 Ok(HirStatement::Let {
+                    definition: self.def_map.resolution(*name_span),
                     local,
                     initializer,
                     type_annotation,

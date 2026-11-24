@@ -5,6 +5,8 @@ mod aggregate;
 mod conditional_copy;
 mod construction;
 mod copy;
+#[path = "../../tests/unit/module_bindings.rs"]
+mod module_bindings;
 mod returns;
 #[path = "../../tests/unit/shared_reference_permissions.rs"]
 mod shared_reference_permissions;

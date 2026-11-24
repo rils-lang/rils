@@ -31,6 +31,7 @@ impl FunctionLowerer<'_> {
         self.generated.functions.borrow_mut().push((
             function,
             HirFunction {
+                module_locals: HashMap::new(),
                 capability: rils_frontend::semantic::CallableKind::Shared,
                 parameter_capabilities,
                 name,

@@ -1,0 +1,7 @@
+let before = choose(false);
+let early = choose(true);
+let state = 42;
+pub fn choose(read: bool) -> i32 {
+    if read { state } else { 0 }
+}
+before + early

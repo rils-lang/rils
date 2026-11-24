@@ -10,13 +10,31 @@ struct AccessPath {
 }
 
 impl DeclarationTypeResolver {
-    pub(crate) fn module_let(&self, name: &str, module: &[String]) -> Option<(&str, &[String])> {
+    /// Source declarations eligible for per-execution module storage.
+    pub fn module_let_declarations(&self) -> impl Iterator<Item = (Span, bool)> + '_ {
+        self.module_lets
+            .values()
+            .map(|decl| (decl.span, decl.mutable))
+    }
+
+    pub(crate) fn module_let(
+        &self,
+        name: &str,
+        module: &[String],
+    ) -> Option<(&str, &[String], Span)> {
         if self.module_lets.is_empty() {
             return None;
         }
         let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
-        let (path, owner) = self.module_lets.get_key_value(&resolved.canonical)?;
-        Some((path, owner))
+        let (path, decl) = self.module_lets.get_key_value(&resolved.canonical)?;
+        Some((path, &decl.owner, decl.span))
+    }
+
+    /// The defining binding itself, used for owned reads of qualified source paths.
+    pub fn direct_module_let(&self, path: &str, module: &[String]) -> Option<Span> {
+        let (canonical, owner, span) = self.module_let(path, module)?;
+        (owner == module && canonical.rsplit("::").next() == path.rsplit("::").next())
+            .then_some(span)
     }
 
     /// Module variables have exact-module visibility, including through import aliases.
@@ -26,7 +44,7 @@ impl DeclarationTypeResolver {
         module: &[String],
         caller: &[String],
     ) -> Option<String> {
-        let (path, owner) = self.module_let(name, module)?;
+        let (path, owner, _) = self.module_let(name, module)?;
         (owner != caller).then(|| path.to_owned())
     }
 
@@ -61,7 +79,7 @@ impl DeclarationTypeResolver {
             if self
                 .module_lets
                 .get(&export.canonical_path)
-                .is_some_and(|owner| reexport || owner != module)
+                .is_some_and(|decl| reexport || decl.owner != module)
             {
                 return Some(export.canonical_path.clone());
             }
@@ -80,7 +98,7 @@ impl DeclarationTypeResolver {
                 || self
                     .module_lets
                     .get(&resolved.canonical)
-                    .is_some_and(|owner| reexport || owner != module))
+                    .is_some_and(|decl| reexport || decl.owner != module))
             .then_some(resolved.canonical)
         })
     }
@@ -156,9 +174,9 @@ impl DeclarationTypeResolver {
                 canonical: path,
             });
         }
-        if let Some(owner) = self.module_lets.get(&path) {
+        if let Some(decl) = self.module_lets.get(&path) {
             return Some(AccessPath {
-                inaccessible: (owner != caller).then(|| path.clone()),
+                inaccessible: (decl.owner != caller).then(|| path.clone()),
                 canonical: path,
             });
         }

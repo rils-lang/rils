@@ -199,12 +199,23 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*local, "local")?;
             writer.index(*source, "source")?;
         }
+        Instruction::BindModuleLocal { local, slot } => {
+            writer.u8(50);
+            writer.index(*local, "local")?;
+            writer.index(*slot, "module slot")?;
+        }
         Instruction::InitLocal {
             local,
             source,
             type_annotation,
+            module_slot,
         } => {
-            writer.u8(9);
+            if let Some(slot) = module_slot {
+                writer.u8(49);
+                writer.index(*slot, "module slot")?;
+            } else {
+                writer.u8(9);
+            }
             writer.index(*local, "local")?;
             writer.index(*source, "source")?;
             writer.bool(type_annotation.is_some());
@@ -588,7 +599,16 @@ pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruc
             local: reader.index()?,
             source: reader.index()?,
         },
-        9 => Instruction::InitLocal {
+        50 => Instruction::BindModuleLocal {
+            local: reader.index()?,
+            slot: reader.index()?,
+        },
+        tag @ (9 | 49) => Instruction::InitLocal {
+            module_slot: if tag == 49 {
+                Some(reader.index()?)
+            } else {
+                None
+            },
             local: reader.index()?,
             source: reader.index()?,
             type_annotation: if reader.bool()? {

@@ -391,6 +391,22 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        if segments.len() > 1
+            && environment
+                .borrow()
+                .is_direct_module_let(&segments.join("::"))
+        {
+            let name = segments.last().expect("qualified path");
+            let owner = Environment::current_module(environment)
+                .unwrap_or_else(|| Environment::root(environment));
+            if !owner.borrow().contains_local(name) {
+                return Err(RuntimeError::new(
+                    format!("module binding `{name}` was read before initialization"),
+                    span,
+                ));
+            }
+            return super::evaluation::take_variable(&owner, name, span);
+        }
         let caller = environment.clone();
         let (environment, segments) = anchored_environment(segments, environment, span)?;
         if let [owner, member] = segments
