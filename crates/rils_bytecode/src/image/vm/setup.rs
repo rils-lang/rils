@@ -25,7 +25,7 @@ impl<'a> VirtualMachine<'a> {
         validate_copy_types(module, &native_context)?;
         let entry = &module.functions[module.entry];
         Ok(Self {
-            module_slots: None,
+            module_slots: module.initial_slots(&native_context)?,
             module,
             imports,
             host_value_formatter,
@@ -87,7 +87,7 @@ impl<'a> VirtualMachine<'a> {
             local.borrow_mut().initialize(argument);
         }
         Ok(Self {
-            module_slots: None,
+            module_slots: module.initial_slots(&native_context)?,
             module,
             imports,
             host_value_formatter,

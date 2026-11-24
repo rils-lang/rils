@@ -483,7 +483,9 @@ impl ProgramLowerer {
         generated_functions.sort_by_key(|(id, _)| *id);
         lowered.extend(generated_functions.drain(..));
         let lowered = function_ids::compact(lowered, &mut iterators, &mut trait_implementations)?;
+        let data = std::mem::take(&mut generated.module_bindings.borrow_mut().data);
         Ok(HirProgram {
+            data,
             module_slots: std::mem::take(&mut generated.module_bindings.borrow_mut().slots),
             sources,
             functions: lowered,

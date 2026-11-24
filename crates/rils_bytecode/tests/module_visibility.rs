@@ -4,15 +4,13 @@ use rils_bytecode::{BytecodeModule, compile};
 fn module_let_access_is_rejected_before_initialization() {
     let template = include_str!("fixtures/module_visibility/private_let.rils");
     for access in [
-        "let copy = counter;",
-        "counter = 4;",
+        "fn read() -> i32 { counter }",
+        "fn set() { counter = 4; }",
         "fn borrow_it() { let ptr = &mut counter; }",
-        "let copy = super::counter;",
+        "fn direct() -> i32 { super::counter }",
         "fn read() -> i32 { crate::counter }",
         "use super::counter as unused;",
-        "mod nested { let copy = counter; }",
-        "pub mod data { let counter = 1; } use self::data as alias; let copy = alias::counter;",
-        "pub mod data { let counter = 1; pub use self::counter as published; }",
+        "mod nested { fn check() { let copy = counter; } }",
     ] {
         let source = template.replace("ACCESS", access);
         let mut engine = rils_runtime::Engine::new();

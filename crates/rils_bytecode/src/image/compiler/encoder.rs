@@ -34,6 +34,8 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
         )?);
     }
     let module = BytecodeModule {
+        data: program.data,
+        instance_data: None,
         sources: program.sources,
         functions,
         types,

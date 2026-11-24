@@ -22,6 +22,7 @@ pub enum HirProjection {
 }
 
 pub struct HirProgram {
+    pub data: Vec<rils_frontend::constant_data::DataSlot>,
     pub module_slots: HashMap<rils_frontend::DefId, usize>,
     pub sources: Vec<SourceFile>,
     pub functions: Vec<HirFunction>,
@@ -337,24 +338,4 @@ pub enum HirPattern {
     Path(Vec<String>),
 }
 
-#[derive(Clone)]
-pub enum HirLiteral {
-    Unit,
-    Bool(bool),
-    I8(i8),
-    I16(i16),
-    I32(i32),
-    I64(i64),
-    I128(i128),
-    Isize(isize),
-    U8(u8),
-    U16(u16),
-    U32(u32),
-    U64(u64),
-    U128(u128),
-    Usize(usize),
-    F32(f32),
-    F64(f64),
-    Char(char),
-    String(String),
-}
+pub use rils_frontend::constant_data::Scalar as HirLiteral;

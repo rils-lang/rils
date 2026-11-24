@@ -1,0 +1,4 @@
+pub static mut COUNT: i32 = BASE;
+pub const LABELS: (string, string) = ("left", "right");
+pub static TITLE: string = "module";
+const BASE: i32 = 40;

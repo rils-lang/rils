@@ -65,3 +65,19 @@ fn uncaptured_top_level_lets_keep_the_ordinary_local_encoding() {
         )));
     }
 }
+
+#[test]
+fn verifier_checks_static_data_before_loading() {
+    let module =
+        compile("const DATA: (i32, bool) = (1, true); pub fn read() -> i32 { DATA.0 }").unwrap();
+    for case in 0..3 {
+        let mut invalid = module.clone();
+        match case {
+            0 => invalid.data[0].ty = Type::I32,
+            1 => invalid.data[0].mutable = true,
+            _ => invalid.data.clear(),
+        }
+        assert!(invalid.verify().is_err(), "accepted case {case}");
+        assert!(invalid.to_bytes().is_err(), "serialized case {case}");
+    }
+}

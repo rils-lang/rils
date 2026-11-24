@@ -15,7 +15,11 @@ fn fixture(path: &str) -> PathBuf {
 
 #[test]
 fn module_functions_share_owned_storage_for_one_execution() {
-    for path in ["private_state.rils", "move_and_borrow.rils"] {
+    for path in [
+        "private_state.rils",
+        "move_and_borrow.rils",
+        "modules/main.rils",
+    ] {
         let entry = fixture(path);
         assert_eq!(
             Engine::new()
@@ -70,17 +74,15 @@ fn module_initialization_is_checked_at_the_access_even_for_host_calls() {
 }
 
 #[test]
-fn a_qualified_non_copy_read_moves_the_module_binding() {
+fn a_qualified_non_copy_static_requires_an_explicit_clone() {
     let source = include_str!("fixtures/module_initializers/moved_binding.rils");
-    let error = Engine::new().eval_value(source).unwrap_err();
-    assert!(error.to_string().contains("moved"), "{error}");
-    let module = compile(source).unwrap();
-    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
-    for image in [&module, &loaded] {
-        let error = image.execute_value().unwrap_err();
+    for message in [
+        Engine::new().eval_value(source).unwrap_err().to_string(),
+        compile(source).err().unwrap().message,
+    ] {
         assert!(
-            error.message.contains("moved") || error.message.contains("uninitialized"),
-            "{error}"
+            message.contains("cannot move") && message.contains("static"),
+            "{message}"
         );
     }
 }
@@ -125,8 +127,9 @@ fn explicit_file_entries_run_once_in_source_order_on_each_execution() {
 #[test]
 fn source_compilation_runs_inline_modules_and_reports_unloaded_modules() {
     let inline = include_str!("fixtures/module_initializers/failure/dependency.rils");
-    let interpreted = Engine::new().eval_value(inline).unwrap_err();
-    let error = compile(inline).unwrap().execute_value().unwrap_err();
+    let source = format!("{inline}\ncheck()");
+    let interpreted = Engine::new().eval_value(&source).unwrap_err();
+    let error = compile(&source).unwrap().execute_value().unwrap_err();
     assert!(error.message.contains("assertion failed"), "{error}");
     assert_eq!(
         error.span.start..error.span.end,
@@ -277,4 +280,77 @@ fn library_packaging_excludes_sibling_scripts() {
         .err()
         .expect("script cannot be bundled as a library");
     assert!(error.message.contains("script"), "{error}");
+}
+
+#[test]
+fn declared_data_is_available_before_entry_and_isolated_by_instance() {
+    let source = include_str!("fixtures/module_initializers/static_data.rils");
+    let interpreted = Engine::new().eval_value(source).unwrap();
+    assert_eq!(interpreted.get_cloned::<i32>(), Ok(42));
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for image in [module, loaded] {
+        assert_eq!(image.execute_value().unwrap().get_cloned::<i32>(), Ok(42));
+        let a = image.instantiate();
+        let b = image.instantiate();
+        for (instance, expected) in [(&a, 41), (&a, 42), (&b, 41)] {
+            assert_eq!(
+                instance
+                    .call_value("tick", vec![])
+                    .unwrap()
+                    .get_cloned::<i32>(),
+                Ok(expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn data_initializers_are_checked_even_when_unused() {
+    for (source, message) in [
+        ("const A: i32 = B; const B: i32 = A;", "cycle"),
+        ("static S: i32 = 1; const C: i32 = S;", "cannot read static"),
+        ("static S: i32 = 1 + 2;", "constant initializer"),
+        ("const C: u8 = 256;", "outside"),
+        ("const C: bool = 1;", "declared type"),
+    ] {
+        let compiled = compile(source).err().expect("invalid constant compiled");
+        assert!(compiled.message.contains(message), "{compiled}");
+        let error = Engine::new().eval_value(source).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn data_places_respect_visibility_ownership_and_mutability() {
+    for (source, message) in [
+        ("mod m { static N: i32 = 1; } m::N", "private"),
+        ("mod m { pub const N: i32 = 1; } m::N = 2;", "immutable"),
+        (
+            "mod m { pub static N: [i32; 1] = [0]; } fn check() { let p = &mut m::N[0usize]; }",
+            "immutable",
+        ),
+        (
+            r#"mod m { pub static S: (string, i32) = ("x", 0); } let s = m::S.0;"#,
+            "cannot move",
+        ),
+        (
+            "static mut N: i32 = 0; fn leak() -> &mut i32 { &mut N }",
+            "cannot be returned",
+        ),
+        (
+            "const A: i32 = 1; fn f(){ const B: i32 = A; }",
+            "module scope",
+        ),
+        ("mod m { let x = 1; }", "declarations only"),
+        (r#"mod m { println!("hello"); }"#, "declarations only"),
+    ] {
+        let interpreted = Engine::new().eval_value(source).unwrap_err();
+        let compiled = compile(source).err().expect("invalid data place compiled");
+        assert!(
+            interpreted.to_string().contains(message),
+            "{source}: {interpreted}"
+        );
+        assert!(compiled.message.contains(message), "{source}: {compiled}");
+    }
 }

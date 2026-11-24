@@ -5,10 +5,13 @@ impl<'a> FunctionLowerer<'a> {
         &mut self,
         expression: &Expr,
     ) -> Result<HirExpression, CompileError> {
-        fn is_place(expression: &Expr) -> bool {
+        fn is_place(lowerer: &FunctionLowerer, expression: &Expr) -> bool {
             match expression {
                 Expr::Variable { name, .. } => name != "None",
-                Expr::Member { object, .. } | Expr::Index { object, .. } => is_place(object),
+                Expr::Path { segments, span } => lowerer.data_path_local(segments, *span),
+                Expr::Member { object, .. } | Expr::Index { object, .. } => {
+                    is_place(lowerer, object)
+                }
                 _ => false,
             }
         }
@@ -24,7 +27,7 @@ impl<'a> FunctionLowerer<'a> {
                 span: expression.span(),
             });
         }
-        if is_place(expression) {
+        if is_place(self, expression) {
             self.method_receiver(expression, ReceiverMode::Reference { mutable: false })
         } else {
             self.expression(expression)
@@ -85,6 +88,17 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn place(&mut self, expression: &Expr) -> Result<HirPlace, CompileError> {
         match expression {
+            Expr::Path { segments, span } => {
+                let name = segments.last().unwrap();
+                let member = Span::in_source(span.source, span.end - name.len(), span.end);
+                let local = self
+                    .module_local(member)
+                    .ok_or_else(|| CompileError::new("expected a static place", *span))?;
+                Ok(HirPlace {
+                    local,
+                    projections: Vec::new(),
+                })
+            }
             Expr::Variable { name, span } => Ok(HirPlace {
                 local: self.value_local(name, *span).ok_or_else(|| {
                     CompileError::unsupported(format!("unknown local `{name}`"), *span)
@@ -218,6 +232,13 @@ impl<'a> FunctionLowerer<'a> {
         mutable: bool,
     ) -> Result<HirExpression, CompileError> {
         match expression {
+            Expr::Path { segments, span } if self.data_path_local(segments, *span) => {
+                Ok(HirExpression::BorrowLocal {
+                    local: self.place(expression)?.local,
+                    mutable,
+                    span: *span,
+                })
+            }
             Expr::Variable { name, span } => Ok(HirExpression::BorrowLocal {
                 local: self.value_local(name, *span).ok_or_else(|| {
                     CompileError::unsupported(format!("unknown local `{name}`"), *span)

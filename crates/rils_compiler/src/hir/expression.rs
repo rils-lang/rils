@@ -218,13 +218,11 @@ impl<'a> FunctionLowerer<'a> {
                 value,
                 span,
             } => match target.as_ref() {
-                Expr::Variable { name, .. } => {
-                    let local = self.value_local(name, target.span()).ok_or_else(|| {
-                        CompileError::unsupported(format!("unknown local `{name}`"), target.span())
-                    })?;
+                Expr::Variable { .. } | Expr::Path { .. } => {
+                    let local = self.place(target)?.local;
                     if !self.mutable[local] {
                         return Err(CompileError::unsupported(
-                            format!("cannot assign to immutable local `{name}`"),
+                            "cannot assign to immutable local",
                             *span,
                         ));
                     }
@@ -284,10 +282,8 @@ impl<'a> FunctionLowerer<'a> {
                 target,
                 span,
             } => match target.as_ref() {
-                Expr::Variable { name, .. } => {
-                    let local = self.value_local(name, target.span()).ok_or_else(|| {
-                        CompileError::unsupported(format!("unknown local `{name}`"), target.span())
-                    })?;
+                Expr::Variable { .. } | Expr::Path { .. } => {
+                    let local = self.place(target)?.local;
                     Ok(HirExpression::BorrowLocal {
                         local,
                         mutable: *mutable,

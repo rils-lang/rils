@@ -1,5 +1,5 @@
 mod counter {
-    let mut n = 0;
+    static mut n: i32 = 0;
     pub fn advance() -> i32 { n = n + 1; n }
     pub fn read() -> i32 { n }
     pub fn shadow(n: i32) -> i32 { n }
@@ -7,7 +7,7 @@ mod counter {
     pub fn add(delta: i32) -> i32 { n = n + delta; n }
 }
 mod other {
-    let n = 40;
+    const n: i32 = 40;
     pub fn read() -> i32 { n }
 }
 let first = counter::advance();

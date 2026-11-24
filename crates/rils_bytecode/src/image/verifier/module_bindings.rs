@@ -3,8 +3,21 @@ use super::*;
 
 pub(super) fn declarations(
     entry: &BytecodeFunction,
+    data: &[rils_frontend::constant_data::DataSlot],
 ) -> Result<HashMap<usize, bool>, BytecodeError> {
     let mut slots = HashMap::new();
+    for (slot, item) in data.iter().enumerate() {
+        if (item.constant && item.mutable)
+            || !rils_frontend::constant_data::supports_type(&item.ty)
+            || !item.value.matches_type(&item.ty)
+        {
+            return Err(BytecodeError::new(
+                "invalid static data declaration",
+                Span::default(),
+            ));
+        }
+        slots.insert(slot, item.mutable);
+    }
     let mut locals = HashSet::new();
     for op in &entry.instructions {
         if let Instruction::InitLocal {
@@ -16,7 +29,7 @@ pub(super) fn declarations(
             let Some(&mutable) = entry.local_mutability.get(local) else {
                 return Err(BytecodeError::new("invalid module binding local", op.span));
             };
-            if slot >= entry.local_count
+            if slot >= entry.local_count.saturating_add(data.len())
                 || slots.insert(slot, mutable).is_some()
                 || !locals.insert(local)
             {
