@@ -4,6 +4,38 @@ use rils_frontend::{
 };
 
 #[test]
+fn constant_patterns_keep_declaration_identity_and_literal_coverage() {
+    let source = include_str!("fixtures/enum_pattern_identities/constants.rils");
+    let analysis = analyze(source).unwrap();
+    let declaration = source.find("YES: bool").unwrap();
+    for usage in ["Active)", "YES =>"] {
+        let start = source.find(usage).unwrap();
+        let symbol = analysis
+            .symbols
+            .iter()
+            .find(|symbol| symbol.span.start == start)
+            .unwrap();
+        assert!(!symbol.is_definition);
+        assert_eq!(symbol.kind, SymbolKind::Variable);
+        let target = analysis.def_map.definition_at(symbol.span).unwrap();
+        assert_eq!(target.span.start, declaration);
+    }
+    let diagnostics = &analysis.diagnostics;
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for (message, text) in [
+        ("unreachable match arm", "Some(true)"),
+        ("missing false", "value"),
+    ] {
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains(message) && &source[d.span.start..d.span.end] == text),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn enum_pattern_identities_preserve_variant_navigation_and_payload_types() {
     let source = include_str!("fixtures/enum_pattern_identities/navigation.rils");
     let analysis = analyze(source).unwrap();

@@ -74,7 +74,7 @@ pub(crate) fn infer_with_host_functions_and_host_types(
     host_type_resolutions: &crate::HostTypeResolutionResults,
     host_contract: Option<&rils_host::HostContract>,
     declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
-    symbols: &[crate::analysis::SymbolOccurrence],
+    analysis: &crate::analysis::DocumentAnalysis,
 ) -> InferenceResult {
     Inferencer::new(
         program,
@@ -83,12 +83,13 @@ pub(crate) fn infer_with_host_functions_and_host_types(
         host_type_resolutions,
         host_contract,
         declarations,
-        symbols,
+        analysis,
     )
     .run(program)
 }
 
 struct Inferencer<'a> {
+    patterns: &'a crate::TypeckResults,
     scopes: Vec<HashMap<String, Binding>>,
     binding_initializers: Vec<HashMap<String, (Span, ExprId)>>,
     types: HashMap<String, TypeDefinition>,
@@ -113,7 +114,7 @@ impl<'a> Inferencer<'a> {
         host_type_resolutions: &'a crate::HostTypeResolutionResults,
         host_contract: Option<&rils_host::HostContract>,
         declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
-        symbols: &[crate::analysis::SymbolOccurrence],
+        analysis: &'a crate::analysis::DocumentAnalysis,
     ) -> Self {
         let mut globals = HashMap::new();
         for definition in rils_builtins::STANDARD_NATIVE_MACROS {
@@ -172,11 +173,13 @@ impl<'a> Inferencer<'a> {
 
         let expression_ids = crate::semantic::ExpressionIdentityMap::allocate(program, source);
         let mut inferencer = Self {
+            patterns: &analysis.typeck_results,
             scopes: vec![globals],
             binding_initializers: vec![HashMap::new()],
             types: HashMap::new(),
             variant_owners: HashMap::new(),
-            variant_references: symbols
+            variant_references: analysis
+                .symbols
                 .iter()
                 .filter(|symbol| !symbol.is_definition && symbol.kind == crate::SymbolKind::Variant)
                 .map(|symbol| symbol.span)
@@ -195,7 +198,7 @@ impl<'a> Inferencer<'a> {
             host_functions: host_functions.clone(),
             declaration_types: declarations.0.clone(),
             module_path: declarations.1.to_vec(),
-            function_bindings: crate::semantic::FunctionReferences::new(symbols),
+            function_bindings: crate::semantic::FunctionReferences::new(&analysis.symbols),
             host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
         };
         inferencer.collect_host_type_definitions(host_contract);

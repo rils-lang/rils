@@ -425,7 +425,8 @@ impl<'a> FunctionLowerer<'a> {
                 for arm in arms {
                     let first_local = self.mutable.len();
                     self.scopes.push(HashMap::new());
-                    let pattern = self.pattern(&arm.pattern)?;
+                    let pattern =
+                        self.pattern(self.typeck_results.arm_pattern(self.expression_ids, arm))?;
                     let expression = self.expression(&arm.expression)?;
                     self.scopes.pop();
                     let mut statements = vec![HirStatement::Expression {

@@ -14,6 +14,139 @@ fn fixture(path: &str) -> PathBuf {
 }
 
 #[test]
+fn scalar_constant_patterns_compare_the_value() {
+    let source = include_str!("fixtures/module_initializers/constant_pattern.rils");
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        Engine::new().eval_value(source).unwrap(),
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn scalar_constant_patterns_resolve_across_files() {
+    let entry = fixture("constant_patterns/main.rils");
+    let compiled = compile_file(&entry).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        Engine::new().eval_file_value(&entry).unwrap(),
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn scalar_constant_patterns_retain_their_type_and_value() {
+    for (ty, yes, no) in [
+        ("bool", "true", "false"),
+        ("char", "'a'", "'b'"),
+        ("string", "\"ready\"", "\"later\""),
+        ("i8", "1i8", "2i8"),
+        ("i16", "7i16", "8i16"),
+        ("i32", "7i32", "8i32"),
+        ("i64", "7i64", "8i64"),
+        ("i128", "7i128", "8i128"),
+        ("isize", "7isize", "8isize"),
+        ("u8", "7u8", "8u8"),
+        ("u16", "7u16", "8u16"),
+        ("u32", "7u32", "8u32"),
+        ("u64", "7u64", "8u64"),
+        ("u128", "7u128", "8u128"),
+        ("usize", "7usize", "8usize"),
+        ("f32", "1.5f32", "2.5f32"),
+        ("f64", "1.5f64", "2.5f64"),
+    ] {
+        let source = format!(
+            "const K: {ty} = {yes}; fn hit(v: {ty}) -> bool {{ match v {{ K => true, _ => false }} }} hit({yes}) && !hit({no})"
+        );
+        let compiled = compile(&source).unwrap_or_else(|e| panic!("{ty}: {e}"));
+        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+        for value in [
+            Engine::new().eval_value(&source).unwrap(),
+            loaded.execute_value().unwrap(),
+        ] {
+            assert_eq!(value.get_cloned::<bool>(), Ok(true), "{ty}");
+        }
+    }
+    let source = "const K: () = (); match () { K => true, _ => false }";
+    assert_eq!(
+        Engine::new()
+            .eval_value(source)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+    assert_eq!(
+        compile(source)
+            .unwrap()
+            .execute_value()
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+}
+
+#[test]
+fn retained_functions_and_new_evaluations_resolve_constant_patterns() {
+    let mut engine = Engine::new();
+    engine
+        .eval_value(
+            "const K: i32 = 1; fn hit(v: i32) -> bool { match v { K => true, _ => false } }",
+        )
+        .unwrap();
+    for source in ["hit(1) && !hit(2)", "match 2i32 { K => false, _ => true }"] {
+        assert_eq!(
+            engine.eval_value(source).unwrap().get_cloned::<bool>(),
+            Ok(true),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn scalar_constant_patterns_reject_invalid_data_even_in_unselected_arms() {
+    for (declaration, pattern, expected) in [
+        (
+            "const ITEM: (i32, i32) = (1, 2);",
+            "ITEM",
+            "requires a scalar",
+        ),
+        (
+            "const ITEM: [i32; 2] = [1, 2];",
+            "ITEM",
+            "requires a scalar",
+        ),
+        ("static ITEM: i32 = 1;", "ITEM", "static `ITEM`"),
+        ("static mut ITEM: i32 = 1;", "ITEM", "static `ITEM`"),
+        (
+            "mod hidden { const ITEM: i32 = 1; }",
+            "hidden::ITEM",
+            "private",
+        ),
+    ] {
+        let source =
+            format!("{declaration} match 0i32 {{ 0i32 => true, {pattern} => false, _ => true }}");
+        let interpreted = Engine::new().eval_value(&source).unwrap_err();
+        let compiled = compile(&source)
+            .err()
+            .expect("invalid constant pattern compiled");
+        for (message, span) in [
+            (interpreted.to_string(), interpreted.span()),
+            (compiled.message, compiled.span),
+        ] {
+            assert!(message.contains(expected), "{source}: {message}");
+            assert_eq!(&source[span.start..span.end], pattern);
+        }
+    }
+}
+
+#[test]
 fn module_functions_share_owned_storage_for_one_execution() {
     for path in [
         "private_state.rils",

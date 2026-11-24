@@ -61,6 +61,13 @@ impl DeclarationTypeResolver {
         self.data.items()
     }
 
+    pub(crate) fn canonical_data(
+        &self,
+        path: &str,
+    ) -> Option<(&str, &crate::constant_data::DataItem)> {
+        self.data.get(path)
+    }
+
     pub(super) fn evaluate_data(&mut self) {
         let results = self.data.evaluate(self);
         self.data.apply(results);

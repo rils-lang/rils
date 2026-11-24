@@ -29,6 +29,29 @@ pub enum Scalar {
     String(String),
 }
 impl Scalar {
+    pub(crate) fn to_literal(&self) -> Literal {
+        match self {
+            Self::Unit => Literal::Unit,
+            Self::Bool(value) => Literal::Bool(*value),
+            Self::I8(value) => Literal::I8(*value),
+            Self::I16(value) => Literal::I16(*value),
+            Self::I32(value) => Literal::I32(*value),
+            Self::I64(value) => Literal::I64(*value),
+            Self::I128(value) => Literal::I128(*value),
+            Self::Isize(value) => Literal::Isize(*value),
+            Self::U8(value) => Literal::U8(*value),
+            Self::U16(value) => Literal::U16(*value),
+            Self::U32(value) => Literal::U32(*value),
+            Self::U64(value) => Literal::U64(*value),
+            Self::U128(value) => Literal::U128(*value),
+            Self::Usize(value) => Literal::Usize(*value),
+            Self::Char(value) => Literal::Char(*value),
+            Self::String(value) => Literal::String(value.clone()),
+            Self::F32(value) => Literal::F32(*value),
+            Self::F64(value) => Literal::F64(*value),
+        }
+    }
+
     pub fn from_literal(literal: &Literal) -> Option<Self> {
         Some(match literal {
             Literal::Unit => Self::Unit,

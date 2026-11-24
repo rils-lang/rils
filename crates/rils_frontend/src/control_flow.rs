@@ -324,8 +324,9 @@ impl<'a> Checker<'a> {
         let mut catch_all = false;
 
         for arm in arms {
-            self.check_pattern(&arm.pattern, ty);
-            let coverage = self.pattern_coverage(&arm.pattern, ty);
+            let pattern = self.expression_types.arm_pattern(arm);
+            self.check_pattern(pattern, ty);
+            let coverage = self.pattern_coverage(pattern, ty);
             let domain_already_covered = domain
                 .as_ref()
                 .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
@@ -339,7 +340,7 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             }
-            if coverage.is_empty() && self.is_irrefutable(&arm.pattern) {
+            if coverage.is_empty() && self.is_irrefutable(pattern) {
                 catch_all = true;
             } else {
                 covered.extend(coverage);

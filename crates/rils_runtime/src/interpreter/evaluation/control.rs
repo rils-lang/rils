@@ -161,7 +161,12 @@ impl Interpreter {
                 for arm in arms {
                     self.tick(arm.pattern.span())?;
                     let mut bindings = Vec::new();
-                    if pattern_matches(&arm.pattern, &value, &mut bindings, &environment) {
+                    let pattern = self
+                        .typeck_results
+                        .as_ref()
+                        .zip(self.semantic_expression_ids.as_ref())
+                        .map_or(&arm.pattern, |(types, ids)| types.arm_pattern(ids, arm));
+                    if pattern_matches(pattern, &value, &mut bindings, &environment) {
                         let branch_environment = Environment::child(environment.clone());
                         for (name, value) in bindings {
                             branch_environment

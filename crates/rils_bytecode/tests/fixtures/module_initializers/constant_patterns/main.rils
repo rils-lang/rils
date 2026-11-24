@@ -1,0 +1,13 @@
+mod codes;
+mod public_api;
+use public_api::READY as imported;
+
+fn from_alias(status: char) -> bool {
+    match status { imported => true, _ => false }
+}
+fn from_path(status: char) -> bool {
+    match status { crate::codes::READY => true, _ => false }
+}
+fn main() -> bool {
+    from_alias('R') && !from_alias('X') && from_path('R') && !from_path('X')
+}

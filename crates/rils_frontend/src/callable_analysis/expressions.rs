@@ -185,7 +185,11 @@ impl Checker<'_> {
                 let mut facts = Vec::new();
                 for arm in arms {
                     let mut branch = state.clone();
-                    self.pattern(&arm.pattern, &value, &mut branch);
+                    self.pattern(
+                        self.types.arm_pattern(&self.registry.expressions, arm),
+                        &value,
+                        &mut branch,
+                    );
                     let result = self.expression(&arm.expression, access, &mut branch);
                     if !branch.unreachable {
                         facts.push(result);
