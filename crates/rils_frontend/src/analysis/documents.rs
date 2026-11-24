@@ -3,6 +3,13 @@
 use super::*;
 
 impl DocumentAnalysis {
+    /// Project and standalone editors expose only occurrences spelled in their document.
+    pub fn retain_document_occurrences(&mut self, source: SourceId) {
+        self.symbols
+            .retain(|symbol| symbol.span.source == source && !symbol.is_derive_generated);
+        self.inlay_hints.retain(|hint| hint.span.source == source);
+    }
+
     pub(crate) fn document_context(&self) -> Self {
         Self {
             native_trait_members: self.native_trait_members.clone(),
@@ -50,7 +57,17 @@ impl DocumentAnalysis {
         distribute_vec!(data_diagnostics, diagnostic => diagnostic.span.source);
         distribute_vec!(layout_diagnostics, diagnostic => diagnostic.span.source);
         distribute_map!(generic_shared_projections, body => body.0.source);
-        distribute_vec!(symbols, symbol => symbol.span.source);
+        for symbol in self
+            .symbols
+            .into_iter()
+            .filter(|symbol| !symbol.is_derive_generated)
+        {
+            documents
+                .entry(symbol.span.source)
+                .or_default()
+                .symbols
+                .push(symbol);
+        }
         distribute_vec!(inlay_hints, hint => hint.span.source);
         distribute_vec!(verified_trait_impls, id => id.source);
         distribute_vec!(verified_trait_impl_spans, span => span.source);

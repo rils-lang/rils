@@ -58,7 +58,7 @@ impl DeclarationTypeResolver {
                         .iter()
                         .map(|ty| self.resolve(ty, &implementation.module))
                         .collect(),
-                    derived: implementation.derived,
+                    derived: implementation.derive_origin.is_some(),
                 }
             })
             .collect();

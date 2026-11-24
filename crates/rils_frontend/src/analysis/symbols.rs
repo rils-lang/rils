@@ -49,6 +49,7 @@ impl Analyzer {
             .declaration_types
             .identities
             .definition(span)
+            .filter(|_| !self.inside_derive)
             .unwrap_or_else(|| {
                 let next_symbol = self.next_symbol.entry(source).or_insert(1);
                 assert!(
@@ -63,6 +64,7 @@ impl Analyzer {
                 id
             });
         self.result.symbols.push(SymbolOccurrence {
+            is_derive_generated: self.inside_derive,
             external_function: None,
             name: name.into(),
             span,
@@ -120,12 +122,14 @@ impl Analyzer {
         }
         if let Some((_, definition)) = binding {
             let definition = definition.clone();
+            let native_trait = definition.native_trait_type();
             let export = self.module_exports.values().flatten().find(|export| {
                 (definition.span.is_some() && export.span == definition.span)
                     || (definition.external_function.is_some()
                         && export.external_function == definition.external_function)
             });
             self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
                 external_function: definition.external_function,
                 name: name.into(),
                 span,
@@ -134,7 +138,9 @@ impl Analyzer {
                 definition_id: definition.id,
                 kind: definition.kind,
                 is_definition: false,
-                inferred_type: export.and_then(|export| export.inferred_type.clone()),
+                inferred_type: export
+                    .and_then(|export| export.inferred_type.clone())
+                    .or(native_trait),
                 detail: export.and_then(|export| export.detail.clone()),
                 container: definition.container,
             });
@@ -146,6 +152,7 @@ impl Analyzer {
                 ));
             }
             self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
                 external_function: None,
                 name: name.into(),
                 span,
@@ -167,6 +174,7 @@ impl Analyzer {
             .get(name)
             .and_then(|methods| (methods.len() == 1).then(|| methods[0].clone()));
         self.result.symbols.push(SymbolOccurrence {
+            is_derive_generated: self.inside_derive,
             external_function: None,
             name: name.into(),
             span: member_name_span(span, name),
@@ -208,6 +216,7 @@ impl Analyzer {
                         .sum::<usize>()
             };
             self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
                 external_function: None,
                 name: variant_name.clone(),
                 span: Span::in_source(symbol_span.source, start, start + variant_name.len()),
@@ -245,6 +254,7 @@ impl Analyzer {
             Span::in_source(symbol_span.source, start, start + variant_name.len())
         };
         self.result.symbols.push(SymbolOccurrence {
+            is_derive_generated: self.inside_derive,
             external_function: None,
             name: variant_name.clone(),
             span: variant_span,
@@ -282,6 +292,7 @@ impl Analyzer {
                 self.reference(type_name, type_span, SymbolKind::Type);
             } else {
                 self.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: self.inside_derive,
                     external_function: None,
                     name: type_name.clone(),
                     span: type_span,

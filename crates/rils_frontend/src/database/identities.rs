@@ -93,9 +93,12 @@ impl DeclarationRegistry {
                     .implementations
                     .insert(entry.span, ImplId { source, local });
             } else {
+                // The source declaration precedes its expansions. A generated
+                // method can reuse the type's name as its diagnostic anchor.
                 snapshot
                     .definitions
-                    .insert(entry.span, DefId { source, local });
+                    .entry(entry.span)
+                    .or_insert(DefId { source, local });
             }
         }
         DeclarationIdentities(Arc::new(snapshot))

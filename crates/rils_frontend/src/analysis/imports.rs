@@ -30,6 +30,7 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
                 analyzer.reference(segment, *segment_span, SymbolKind::Module);
             } else {
                 analyzer.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: analyzer.inside_derive,
                     external_function: is_imported_item
                         .then(|| {
                             exported

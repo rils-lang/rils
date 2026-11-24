@@ -1,0 +1,30 @@
+use core::iter::Iterator as Steps;
+use core::ops::Add as Sum;
+
+#[derive(Clone, Debug)]
+struct Ticket { number: i32 }
+
+#[derive(Clone, Debug)]
+enum Mode {
+    Idle,
+    Busy(i32),
+}
+
+fn iter<I: Iterator>(items: I) {}
+fn into<C: IntoIterator>(items: C) {}
+fn alias<I: Steps>(items: I) {}
+fn qualified<I: core::iter::Iterator>(items: I) {}
+fn add_bound<T: Sum<i32>>(value: T) {}
+
+impl Iterator for Ticket {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}
+
+mod local {
+    pub struct Iterator { count: i32 }
+    fn peek(value: Iterator) -> i32 { value.count }
+    fn generic<IntoIterator>(value: IntoIterator) {}
+}
+
+fn main() {}

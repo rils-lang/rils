@@ -55,6 +55,16 @@ struct Definition {
     container: Option<SymbolContainer>,
 }
 
+impl Definition {
+    /// Native traits have no source span. Their catalog path survives import aliases.
+    fn native_trait_type(&self) -> Option<Type> {
+        if self.kind != SymbolKind::Trait || self.span.is_some() {
+            return None;
+        }
+        self.canonical_path.as_deref().map(Type::named)
+    }
+}
+
 #[derive(Clone)]
 struct InherentMethod {
     owner: String,
@@ -304,6 +314,8 @@ struct Analyzer {
     host_contract: Option<rils_host::HostContract>,
     declaration_types: crate::semantic::DeclarationTypeResolver,
     self_types: Vec<Option<String>>,
+    derived_origins: HashSet<Span>,
+    inside_derive: bool,
     self_type_references: HashMap<Span, String>,
     type_aliases: HashMap<Span, String>,
     host_functions: HashMap<String, FunctionSignature>,
@@ -591,6 +603,8 @@ impl Analyzer {
             host_type_resolutions: host_type_resolutions.clone(),
             host_contract: host_contract.cloned(),
             self_types: vec![None],
+            derived_origins: declaration_types.derived_source_origins(),
+            inside_derive: false,
             self_type_references: collect_self_type_references(program),
             type_aliases: HashMap::new(),
             declaration_types,
@@ -805,10 +819,7 @@ impl Analyzer {
             }
         }
         self.result.sort_diagnostics();
-        let definition_ids = self
-            .result
-            .symbols
-            .iter()
+        let definition_ids = SymbolOccurrence::source_last(&self.result.symbols)
             .filter_map(|symbol| {
                 symbol
                     .is_definition
@@ -829,7 +840,9 @@ impl Analyzer {
                     symbol.inferred_type = Some(inferred_type.clone());
                 }
             }
-            if let Some(ty) = &symbol.inferred_type {
+            if let Some(ty) = &symbol.inferred_type
+                && !(symbol.kind == SymbolKind::Trait && symbol.definition_span.is_none())
+            {
                 let module = match &symbol.container {
                     Some(SymbolContainer::Module(module)) => module
                         .split("::")

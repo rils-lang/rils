@@ -53,19 +53,16 @@ impl Analyzer {
                     definition.name == resolved_name
                         && matches!(definition.kind, SymbolKind::Type | SymbolKind::Trait)
                 });
-            let resolved = reference
-                .definition_span
-                .or_else(|| {
-                    imported
-                        .as_ref()
-                        .and_then(|definition| definition.definition_span)
-                })
-                .or_else(|| {
-                    self.declaration_types
-                        .type_path_symbol(resolved_name, &module)
-                        .filter(|(_, kind)| matches!(kind, SymbolKind::Type | SymbolKind::Trait))
-                        .map(|(span, _)| span)
-                });
+            let (resolved, kind) = if let Some(span) = reference.definition_span {
+                (Some(span), SymbolKind::Type)
+            } else if let Some(binding) = &imported {
+                (binding.definition_span, binding.kind)
+            } else {
+                self.declaration_types
+                    .type_path_symbol(resolved_name, &module)
+                    .filter(|(_, kind)| matches!(kind, SymbolKind::Type | SymbolKind::Trait))
+                    .map_or((None, SymbolKind::Type), |(span, kind)| (Some(span), kind))
+            };
             let definition_id = imported
                 .as_ref()
                 .filter(|definition| definition.definition_span == resolved)
@@ -92,15 +89,21 @@ impl Analyzer {
                 ));
             }
             self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
                 external_function: None,
                 name: reference.name.clone(),
                 span: reference.span,
                 definition_span: resolved,
                 symbol_id: None,
                 definition_id,
-                kind: SymbolKind::Type,
+                kind,
                 is_definition: false,
-                inferred_type: None,
+                inferred_type: imported
+                    .as_ref()
+                    .filter(|binding| {
+                        kind == SymbolKind::Trait && binding.definition_span == resolved
+                    })
+                    .and_then(|binding| binding.inferred_type.clone()),
                 detail: self
                     .type_alias_detail(&reference.name, &reference.arguments, resolved)
                     .or_else(|| {
@@ -284,6 +287,7 @@ impl Analyzer {
             ));
         }
         self.result.symbols.push(SymbolOccurrence {
+            is_derive_generated: self.inside_derive,
             external_function: None,
             name: reference.name.clone(),
             span: reference.span,
@@ -317,7 +321,9 @@ impl Analyzer {
                     SymbolKind::Type
                 }),
             is_definition: false,
-            inferred_type: None,
+            inferred_type: export
+                .as_ref()
+                .and_then(|export| export.inferred_type.clone()),
             detail: export.as_ref().and_then(|export| export.detail.clone()),
             container: export.map(|export| SymbolContainer::Module(export.module_path)),
         });
