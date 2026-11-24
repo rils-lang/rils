@@ -17,6 +17,9 @@ impl DeclarationTypeResolver {
             self.globs.entry(module).or_default().extend(globs);
         }
         self.private_paths.extend(next.private_paths);
+        self.module_lets
+            .retain(|path, _| !next.symbols.contains_key(path));
+        self.module_lets.extend(next.module_lets);
         self.functions.extend(next.functions);
         self.function_definitions.extend(next.function_definitions);
         self.traits.extend(next.traits);

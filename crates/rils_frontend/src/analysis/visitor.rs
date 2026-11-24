@@ -81,7 +81,9 @@ impl Analyzer {
         let index = self.scopes.len() - 1;
         self.scopes.insert(index, forward);
         self.glob_imports.insert(index, false);
+        let enclosing = std::mem::replace(&mut self.module_scope_start, index);
         self.statements(statements);
+        self.module_scope_start = enclosing;
         self.scopes.remove(index);
         self.glob_imports.remove(index);
     }
@@ -420,6 +422,14 @@ impl Analyzer {
                 }
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
+                if let Some(path) = self.declaration_types.inaccessible_module_let(
+                    &segments.join("::"),
+                    &self.module_path,
+                    &self.module_path,
+                ) {
+                    self.private_let_error(&path, *span);
+                    return;
+                }
                 let semantic_segments = self
                     .expression_ids
                     .get(expression)

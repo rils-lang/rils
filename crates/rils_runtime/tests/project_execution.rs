@@ -3,6 +3,48 @@ use std::path::PathBuf;
 use rils_runtime::{Engine, Value};
 
 #[test]
+fn retained_module_functions_cannot_acquire_a_later_parent_binding() {
+    let mut engine = Engine::new();
+    engine
+        .eval_value(
+            "mod child { pub fn read() -> i32 { future } pub fn path() -> i32 { crate::future } }",
+        )
+        .unwrap();
+    engine.eval_value("let future = 42;").unwrap();
+    for expr in [
+        "child::read()",
+        "child::path()",
+        "mod other { let n = future; }",
+    ] {
+        let error = engine.eval_value(expr).unwrap_err();
+        assert!(error.to_string().contains("future"), "{expr}: {error}");
+    }
+    assert_eq!(
+        engine
+            .eval_value("fn read() -> i32 { future } read()")
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+}
+
+#[test]
+fn a_retained_engine_checks_the_current_kind_of_a_rebound_name() {
+    let mut engine = Engine::new();
+    engine.eval_value("pub fn current() -> i32 { 1 }").unwrap();
+    engine.eval_value("let current = 2;").unwrap();
+    let error = engine
+        .eval_value("mod reader { use crate::current as value; }")
+        .unwrap_err();
+    assert!(error.to_string().contains("private"), "{error}");
+    engine.eval_value("pub fn current() -> i32 { 3 }").unwrap();
+    let value = engine
+        .eval_value("mod reader { pub fn read() -> i32 { crate::current() } } reader::read()")
+        .unwrap();
+    assert_eq!(value.get_cloned::<i32>(), Ok(3));
+}
+
+#[test]
 fn project_initializers_can_read_values_from_imported_modules() {
     let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/module_initializer_order/src/main.rils");

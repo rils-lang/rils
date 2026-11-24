@@ -192,6 +192,14 @@ impl Environment {
 
     fn binding_parent(&self, name: &str) -> Result<&EnvironmentRef, AccessError> {
         let parent = self.parent.as_ref().ok_or(AccessError::Undefined)?;
+        if self.module
+            && self
+                .declarations
+                .inaccessible_module_let(name, &parent.borrow().module_path, &self.module_path)
+                .is_some()
+        {
+            return Err(AccessError::Undefined);
+        }
         if self.required_bindings.as_ref().is_some_and(|captures| {
             captures
                 .first_let
@@ -284,6 +292,12 @@ impl Environment {
 
     pub fn qualified_type_name(&self, name: &str) -> String {
         rils_frontend::semantic::source_type_path(&self.module_path, name)
+    }
+
+    /// A retained function may resolve a path introduced by a later Engine evaluation.
+    pub fn inaccessible_module_let(&self, path: &str) -> Option<String> {
+        self.declarations
+            .inaccessible_module_let(path, &self.module_path, &self.module_path)
     }
 
     /// User declarations have their own root while sharing fallback bindings

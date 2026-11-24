@@ -1,0 +1,5 @@
+let mut counter = 3;
+println!("initializer ran");
+mod child {
+    ACCESS
+}

@@ -15,6 +15,7 @@ pub struct VisibleName {
 pub(super) struct LexicalScope {
     pub(super) span: Span,
     depth: usize,
+    module: Vec<String>,
     names: Vec<VisibleName>,
 }
 
@@ -54,6 +55,7 @@ impl Analyzer {
         self.result.lexical_scopes.push(LexicalScope {
             span,
             depth: depth + 1,
+            module: self.module_path.clone(),
             names,
         });
     }
@@ -71,14 +73,16 @@ impl DocumentAnalysis {
             })
             .collect::<Vec<_>>();
         scopes.sort_by_key(|scope| std::cmp::Reverse(scope.depth));
+        let module = scopes.first().map(|scope| &scope.module);
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for scope in scopes {
             for name in &scope.names {
                 if matches!(name.kind, SymbolKind::Variable | SymbolKind::Parameter)
-                    && name
-                        .definition_span
-                        .is_some_and(|span| span.source == source && span.end > offset)
+                    && (Some(&scope.module) != module
+                        || name
+                            .definition_span
+                            .is_some_and(|span| span.source == source && span.end > offset))
                 {
                     continue;
                 }

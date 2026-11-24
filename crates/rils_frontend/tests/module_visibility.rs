@@ -1,6 +1,42 @@
 use rils_frontend::{ModuleGraph, ProjectSyntax, SourceDatabase, analyze_project_with_host};
 
 #[test]
+fn completion_and_navigation_respect_module_let_scope() {
+    let source = include_str!("fixtures/module_visibility/let_scopes.rils");
+    let program = rils_frontend::parse(rils_frontend::lex(source).unwrap()).unwrap();
+    let analysis = rils_frontend::analysis::analyze_program(&program);
+    assert!(
+        analysis.first_error().is_none(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let visible = |offset| analysis.visible_names(rils_frontend::SourceId::UNKNOWN, offset);
+    let before = visible(source.find("= helper()").unwrap());
+    assert!(before.iter().any(|name| name.name == "helper"));
+    assert!(!before.iter().any(|name| name.name == "counter"));
+    assert!(!before.iter().any(|name| name.name == "local_alias"));
+    for (occurrence, definition) in [
+        ("{ counter }", "counter = 10"),
+        ("let after = counter", "counter = 20"),
+        ("i32 { counter }\n    let before", "counter: i32"),
+    ] {
+        let start = source.find(occurrence).unwrap() + occurrence.find("counter").unwrap();
+        let expected = source.find(definition).unwrap();
+        let name = visible(start)
+            .into_iter()
+            .find(|name| name.name == "counter")
+            .unwrap();
+        assert_eq!(name.definition_span.unwrap().start, expected);
+        let reference = analysis
+            .symbols
+            .iter()
+            .find(|s| !s.is_definition && s.span.start == start && s.name == "counter")
+            .unwrap();
+        assert_eq!(reference.definition_span.unwrap().start, expected);
+    }
+}
+
+#[test]
 fn private_function_diagnostics_keep_the_calling_files_source_identity() {
     let mut sources = SourceDatabase::default();
     let mut modules = ModuleGraph::default();

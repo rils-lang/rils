@@ -78,6 +78,7 @@ pub struct DeclarationTypeResolver {
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
+    module_lets: HashMap<String, Vec<String>>,
     functions: HashMap<String, crate::Span>,
     function_definitions: HashMap<crate::Span, GenericFunctionDeclaration>,
     traits: HashMap<String, traits::TraitDeclaration>,
@@ -308,6 +309,10 @@ impl DeclarationTypeResolver {
                 }
             }
             match statement {
+                Stmt::Let { name, .. } => {
+                    self.module_lets
+                        .insert(crate::exports::join_path(&namespace, name), module.to_vec());
+                }
                 Stmt::Impl {
                     target,
                     trait_name: Some(trait_name),

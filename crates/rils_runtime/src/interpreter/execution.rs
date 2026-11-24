@@ -602,6 +602,15 @@ pub(super) fn anchored_environment<'a>(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<(EnvironmentRef, &'a [String]), RuntimeError> {
+    if let Some(binding) = environment
+        .borrow()
+        .inaccessible_module_let(&path.join("::"))
+    {
+        return Err(RuntimeError::new(
+            format!("module binding `{binding}` is private to its defining module"),
+            span,
+        ));
+    }
     let mut target = environment.clone();
     let mut index = 0;
     while let Some(segment) = path.get(index) {

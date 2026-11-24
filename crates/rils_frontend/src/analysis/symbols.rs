@@ -78,8 +78,43 @@ impl Analyzer {
         id
     }
 
+    pub(super) fn private_let_error(&mut self, path: &str, span: Span) {
+        let error = AnalysisDiagnostic::error(
+            format!("module binding `{path}` is private to its defining module"),
+            span,
+        );
+        self.result.visibility_diagnostics.push(error.clone());
+        self.result.diagnostics.push(error);
+    }
+
     pub(super) fn reference(&mut self, name: &str, span: Span, fallback_kind: SymbolKind) {
-        if let Some(definition) = self.lookup(name).cloned() {
+        let binding = self
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(depth, scope)| scope.get(name).map(|definition| (depth, definition)));
+        if binding.is_none_or(|(depth, _)| depth < self.module_scope_start) {
+            if binding.is_some_and(|(_, definition)| {
+                matches!(
+                    definition.kind,
+                    SymbolKind::Variable | SymbolKind::Parameter
+                )
+            }) {
+                self.private_let_error(name, span);
+                return;
+            }
+            if let Some(path) = self.declaration_types.inaccessible_module_let(
+                name,
+                &self.module_path,
+                &self.module_path,
+            ) {
+                self.private_let_error(&path, span);
+                return;
+            }
+        }
+        if let Some((_, definition)) = binding {
+            let definition = definition.clone();
             let export = self.module_exports.values().flatten().find(|export| {
                 (definition.span.is_some() && export.span == definition.span)
                     || (definition.external_function.is_some()
