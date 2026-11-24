@@ -13,6 +13,17 @@ pub enum StructuralSequence {
 }
 
 impl StructuralSequence {
+    /// Language-level Self in a declaration, before substituting its parameters.
+    pub fn type_pattern(self) -> Type {
+        match self {
+            Self::Array { element, length } => Type::ArrayParameter {
+                element: Box::new(Type::Variable(element.into())),
+                length: length.into(),
+            },
+            Self::Slice { element } => Type::Slice(Box::new(Type::Variable(element.into()))),
+        }
+    }
+
     /// Match the language type, independently of the backing storage.
     pub fn argument(self, ty: &Type) -> Option<&Type> {
         match (self, ty) {

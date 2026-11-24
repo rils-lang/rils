@@ -176,6 +176,33 @@ pub fn native_implements_with(
 }
 
 impl BuiltinDeclaration {
+    /// Module that declares this name, independently of its prelude re-exports.
+    pub fn declaring_module(&self) -> Option<&'static str> {
+        if self.kind == BuiltinKind::Primitive {
+            return None;
+        }
+        if self.kind == BuiltinKind::Trait {
+            return crate::native_definitions::TRAIT_EXPORTS
+                .iter()
+                .find_map(|&(module, name)| (name == self.path).then_some(module));
+        }
+        self.path
+            .rsplit_once("::")
+            .map(|(module, _)| module)
+            .or_else(|| {
+                self.members
+                    .iter()
+                    .filter_map(|member| member.native_symbol)
+                    .find_map(|symbol| {
+                        symbol
+                            .rsplit_once("::")?
+                            .0
+                            .rsplit_once("::")
+                            .map(|(module, _)| module)
+                    })
+            })
+    }
+
     pub fn member(&self, name: &str) -> Option<&BuiltinMember> {
         self.members.iter().find(|member| member.name == name)
     }
@@ -256,17 +283,7 @@ pub fn builtin_module_members(path: &str) -> &'static [&'static str] {
                 {
                     members.entry(module).or_default().push(name);
                 } else if matches!(declaration.kind, BuiltinKind::Struct | BuiltinKind::Enum)
-                    && let Some(module) = declaration
-                        .members
-                        .iter()
-                        .filter_map(|member| member.native_symbol)
-                        .find_map(|symbol| {
-                            symbol
-                                .rsplit_once("::")?
-                                .0
-                                .rsplit_once("::")
-                                .map(|(module, _)| module)
-                        })
+                    && let Some(module) = declaration.declaring_module()
                 {
                     members.entry(module).or_default().push(
                         declaration

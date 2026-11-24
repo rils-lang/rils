@@ -551,6 +551,7 @@ Left::value(&both);
 `Type::method(receiver, ...)` 可调用固有方法或唯一的 trait 方法；多个 trait 同名时必须指定 trait。
 固有方法始终优先于同名 trait 方法。类型路径和 UFCS 不执行接收器自动借用，因此 `&self` 和
 `&mut self` 方法需要显式传入引用。
+用户定义的 trait 也可以写成 `let result = Left::value(&both);`。当接收类型和 trait 实例已确定时，`result` 的类型由该方法的返回类型推导。
 `Iterator::next(&mut iterator)`、`Clone::clone(&value)` 等 trait 路径调用可在解释器和字节码 VM 中使用；
 标准库原生方法按 trait 导出符号分派，脚本类型则调用其对应的 trait impl。
 标准库默认方法同样支持 trait 路径、导入别名和 UFCS，例如

@@ -44,6 +44,7 @@ impl DocumentAnalysis {
         distribute_vec!(lexical_scopes, scope => scope.span.source);
         distribute_map!(module_imports, span => span.source);
         distribute_map!(associated_owners, span => span.source);
+        distribute_map!(method_sites, span => span.source);
         distribute_map!(bound_trait_members, id => id.source);
         distribute_vec!(diagnostics, diagnostic => diagnostic.span.source);
         distribute_vec!(ownership_diagnostics, diagnostic => diagnostic.span.source);

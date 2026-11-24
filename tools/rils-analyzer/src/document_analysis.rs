@@ -105,6 +105,8 @@ impl Server {
             &declarations,
         );
         analysis.retain_document_occurrences(source_id);
+        declarations.extend_host_contract(self.host_for_source(source_id));
+        analysis.prepare_method_hovers(&declarations);
         analysis.diagnostics.extend(role_error);
         analysis
     }

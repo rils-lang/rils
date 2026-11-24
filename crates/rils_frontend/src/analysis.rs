@@ -5,6 +5,7 @@ mod derive_fields;
 mod details;
 mod documents;
 mod member_completion;
+mod method_hover;
 mod patterns;
 mod result;
 mod scope;
@@ -20,6 +21,8 @@ pub use scope::VisibleName;
 
 pub(crate) use details::enum_variant_declaration;
 use details::*;
+pub(crate) use details::{trait_detail, trait_method_detail};
+pub use method_hover::MethodHover;
 
 use std::collections::{HashMap, HashSet};
 
@@ -303,7 +306,6 @@ struct Analyzer {
     module_path: Vec<String>,
     definition_modules: HashMap<Span, String>,
     module_exports: HashMap<String, Vec<ModuleExport>>,
-    trait_members: HashMap<(String, String), Span>,
     inherent_methods: HashMap<String, Vec<InherentMethod>>,
     enum_variants: HashMap<(String, String), EnumVariantSymbol>,
     struct_fields: HashMap<String, Vec<HashMap<String, StructFieldSymbol>>>,
@@ -593,7 +595,6 @@ impl Analyzer {
             module_path: module_path.to_vec(),
             definition_modules,
             module_exports,
-            trait_members: HashMap::new(),
             inherent_methods: HashMap::new(),
             enum_variants: HashMap::new(),
             struct_fields,
@@ -629,7 +630,6 @@ impl Analyzer {
     ) -> DocumentAnalysis {
         #[cfg(test)]
         ANALYSIS_COUNT.update(|count| count + 1);
-        self.collect_trait_members(&program.statements);
         self.collect_inherent_methods(&program.statements);
         self.collect_enum_variants(&program.statements);
         self.collect_struct_fields(&program.statements);

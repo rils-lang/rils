@@ -263,37 +263,6 @@ impl Analyzer {
         }
     }
 
-    pub(super) fn collect_trait_members(&mut self, statements: &[Stmt]) {
-        for statement in statements {
-            if let Stmt::Module {
-                statements: Some(statements),
-                ..
-            } = statement
-            {
-                self.collect_trait_members(statements);
-                continue;
-            }
-            if let Stmt::Trait {
-                name,
-                associated_types,
-                methods,
-                ..
-            } = statement
-            {
-                for associated in associated_types {
-                    self.trait_members.insert(
-                        (name.clone(), associated.name.clone()),
-                        associated.name_span,
-                    );
-                }
-                for method in methods {
-                    self.trait_members
-                        .insert((name.clone(), method.name.clone()), method.name_span);
-                }
-            }
-        }
-    }
-
     pub(super) fn collect_inherent_methods(&mut self, statements: &[Stmt]) {
         for statement in statements {
             if let Stmt::Module {

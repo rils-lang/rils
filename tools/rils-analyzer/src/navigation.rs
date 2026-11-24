@@ -273,6 +273,12 @@ impl Server {
         let Some(symbol) = symbol else {
             return Ok(Value::Null);
         };
+        if let Some(method) = analysis.method_hover(symbol.span) {
+            return Ok(json!({
+                "contents": hover_contents(Some(method.owner.clone()), &method.detail, method.documentation),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
         let manifest_path = host_path_at(self, document, offset);
         let is_explicit_manifest_symbol = manifest_path.as_deref().is_some_and(|path| {
             self.host_for_source(document.source_id)
@@ -326,18 +332,19 @@ impl Server {
         } else {
             None
         };
-        let detail = if let Some(host_detail) = host_detail {
+        let detail = if symbol.kind == SymbolKind::Trait
+            && let Some(declaration) = declaration
+        {
+            rils_frontend::semantic::DeclarationTypeResolver::builtin_trait_detail(declaration.path)
+                .unwrap_or_else(|| format!("trait {}", declaration.path))
+        } else if let Some(host_detail) = host_detail {
             host_detail
         } else if symbol.kind == SymbolKind::Macro {
             format!("macro {}!", symbol.name)
         } else if let Some(declaration) = declaration {
-            let name = if symbol.kind == SymbolKind::Trait {
-                format!("trait {}", declaration.path)
-            } else {
-                symbol.name.clone()
-            };
+            let name = &symbol.name;
             if declaration.type_parameters.is_empty() {
-                name
+                name.clone()
             } else {
                 format!("{name}<{}>", declaration.type_parameters.join(", "))
             }

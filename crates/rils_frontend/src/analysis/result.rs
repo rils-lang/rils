@@ -121,6 +121,8 @@ pub struct DocumentAnalysis {
     pub source_revisions: HashMap<crate::SourceId, u64>,
     pub(super) lexical_scopes: Vec<scope::LexicalScope>,
     pub(super) associated_owners: HashMap<Span, Type>,
+    pub(super) method_sites: HashMap<Span, super::method_hover::MethodSite>,
+    pub(super) method_hovers: HashMap<Span, super::MethodHover>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_trait_members: HashMap<Type, Vec<(Type, String, Type)>>,
     pub(super) declared_fields: HashMap<Type, Vec<(String, Type)>>,
@@ -193,6 +195,7 @@ impl DocumentAnalysis {
     pub(crate) fn extend(&mut self, other: Self) {
         self.module_imports.extend(other.module_imports);
         self.associated_owners.extend(other.associated_owners);
+        self.method_sites.extend(other.method_sites);
         self.native_trait_members.extend(other.native_trait_members);
         self.declared_trait_members
             .extend(other.declared_trait_members);

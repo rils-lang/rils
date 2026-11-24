@@ -126,27 +126,35 @@ impl Inferencer<'_> {
         };
         let (method, owner) = segments.split_last()?;
         let owner = owner.join("::");
-        if self
+        let required = self
+            .declaration_types
+            .resolve(&Type::named(&owner), &self.module_path);
+        let Type::Named { name, .. } = &required else {
+            return None;
+        };
+        let target =
+            self.declaration_types
+                .trait_call_self(&required, method, arguments.first()?)?;
+        if let Some((_, kind)) = self
             .declaration_types
             .type_path_symbol(&owner, &self.module_path)
-            .is_some()
         {
-            return None;
+            if kind != crate::analysis::SymbolKind::Trait {
+                return None;
+            }
+            let required = self.declaration_types.trait_instance(target, &required)?;
+            if self.declaration_types.trait_obligation(target, &required)
+                != crate::semantic::TraitObligation::Satisfied
+            {
+                return None;
+            }
+            return self
+                .declaration_types
+                .trait_member_type(&required, target, method);
         }
-        let Type::Named { name, .. } = self
-            .declaration_types
-            .resolve(&Type::named(&owner), &self.module_path)
-        else {
-            return None;
-        };
         let declaration =
-            rils_builtins::builtin(crate::standard_library::builtin_trait_name(&name)?)?;
+            rils_builtins::builtin(crate::standard_library::builtin_trait_name(name)?)?;
         let receiver_mode = declaration.member(method)?.receiver?;
-        let actual = arguments.first()?;
-        let target = match actual {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            ty => ty,
-        };
         let Type::Function {
             parameters: Some(mut parameters),
             return_type,

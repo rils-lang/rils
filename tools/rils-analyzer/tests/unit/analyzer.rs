@@ -2187,9 +2187,13 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
             "position": { "line": 27, "character": 35 }
         }))
         .unwrap();
-    assert_eq!(
-        hover["contents"]["value"].as_str(),
-        Some("```rils\nfn into_iter() -> Iter<Task>\n```")
+    let value = hover["contents"]["value"].as_str().unwrap();
+    assert!(
+        value.contains("impl<T> IntoIterator for Vec<T>")
+            && value.contains("fn into_iter(self)")
+            && value.contains("T = domain::Task")
+            && value.contains("<Self as IntoIterator>::IntoIter = Iter<Task>"),
+        "{value}"
     );
 }
 
