@@ -8,6 +8,7 @@ impl Analyzer {
                 .map(|span| self.definition_only(&definition.name, span, SymbolKind::Macro));
             for span in &definition.references {
                 self.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: self.inside_derive,
                     external_function: None,
                     name: definition.name.clone(),
                     span: *span,
@@ -307,6 +308,8 @@ impl Analyzer {
                 span,
                 ..
             } => {
+                let enclosing_derive = self.inside_derive;
+                self.inside_derive |= self.derived_origins.contains(span);
                 if let Some(id) = self.declaration_types.identities.implementation(*span) {
                     self.owner_ids.record_impl(*span, id);
                 } else {
@@ -392,6 +395,7 @@ impl Analyzer {
                         );
                     }
                 });
+                self.inside_derive = enclosing_derive;
             }
             Stmt::While {
                 condition, body, ..
@@ -473,6 +477,7 @@ impl Analyzer {
                 {
                     let name = segments.last().unwrap();
                     self.result.symbols.push(SymbolOccurrence {
+                        is_derive_generated: self.inside_derive,
                         name: name.clone(),
                         span: member_name_span(*span, name),
                         definition_span: Some(item.span),
@@ -500,6 +505,7 @@ impl Analyzer {
                         && path.rsplit("::").next() == Some(name)
                     {
                         self.result.symbols.push(SymbolOccurrence {
+                            is_derive_generated: self.inside_derive,
                             name: name.clone(),
                             span: member_name_span(*span, name),
                             definition_span: Some(definition_span),
@@ -533,6 +539,7 @@ impl Analyzer {
                             let type_span = source_path_segment_span(segments, end, *span);
                             let type_name = segments[end].clone();
                             self.result.symbols.push(SymbolOccurrence {
+                                is_derive_generated: self.inside_derive,
                                 external_function: None,
                                 name: type_name.clone(),
                                 span: type_span,
@@ -569,6 +576,7 @@ impl Analyzer {
                         span.end
                     };
                     self.result.symbols.push(SymbolOccurrence {
+                        is_derive_generated: self.inside_derive,
                         external_function: export.external_function,
                         name: member.clone(),
                         span: Span::in_source(span.source, path_end - member.len(), path_end),
@@ -598,6 +606,7 @@ impl Analyzer {
                         })
                         .unwrap_or_else(|| "...".into());
                     self.result.symbols.push(SymbolOccurrence {
+                        is_derive_generated: self.inside_derive,
                         external_function: None,
                         name: member.clone(),
                         span: member_name_span(*span, member),
@@ -625,6 +634,7 @@ impl Analyzer {
                             .is_some_and(|definition| definition.kind == SymbolKind::Trait)
                     {
                         self.result.symbols.push(SymbolOccurrence {
+                            is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
                             span: member_name_span(*span, member),
@@ -652,6 +662,7 @@ impl Analyzer {
                             .cloned()
                     }) {
                         self.result.symbols.push(SymbolOccurrence {
+                            is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
                             span: member_name_span(*span, member),
@@ -676,6 +687,7 @@ impl Analyzer {
                 span,
                 ..
             } => self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
                 external_function: None,
                 name: member.clone(),
                 span: member_name_span(*span, member),
@@ -787,6 +799,7 @@ impl Analyzer {
                             .any(|symbol| symbol.span == member_span && symbol.name == *member)
                         {
                             self.result.symbols.push(SymbolOccurrence {
+                                is_derive_generated: self.inside_derive,
                                 external_function: None,
                                 name: member.clone(),
                                 span: member_span,

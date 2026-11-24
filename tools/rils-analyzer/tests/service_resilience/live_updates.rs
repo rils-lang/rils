@@ -81,6 +81,124 @@ fn diagnostics(client: &Client, path: &Path) -> Value {
 }
 
 #[test]
+fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
+    let project = fixture("trait_derive_symbols");
+    let path = project.join("src/main.rils");
+    let text = fs::read_to_string(&path).unwrap();
+    for initialization in [
+        json!({"capabilities": {}}),
+        json!({"capabilities": {}, "rootUri": uri(&project)}),
+    ] {
+        let mut client = Client::start(initialization, None);
+        open(&mut client, &path, &text);
+        let document = json!({"textDocument":{"uri":uri(&path)}});
+        let response = client.request("textDocument/semanticTokens/full", document.clone());
+        let mut tokens = Vec::new();
+        let (mut line, mut column) = (0, 0);
+        for token in response["result"]["data"]
+            .as_array()
+            .unwrap()
+            .chunks_exact(5)
+        {
+            let delta = token[0].as_u64().unwrap();
+            line += delta;
+            column = if delta == 0 { column } else { 0 } + token[1].as_u64().unwrap();
+            let length = token[2].as_u64().unwrap();
+            tokens.push((line, column, length, token[3].as_u64().unwrap()));
+        }
+
+        for (context, word, signature, kind) in [
+            ("Iterator as Steps", "Iterator", "trait Iterator", 6),
+            ("as Steps", "Steps", "trait Iterator", 6),
+            ("I: Iterator", "Iterator", "trait Iterator", 6),
+            ("C: IntoIterator", "IntoIterator", "trait IntoIterator", 6),
+            ("I: Steps", "Steps", "trait Iterator", 6),
+            ("I: core::iter::Iterator", "Iterator", "trait Iterator", 6),
+            ("T: Sum<i32>", "Sum", "trait Add<Rhs>", 6),
+            ("impl Iterator", "Iterator", "trait Iterator", 6),
+            ("for Ticket", "Ticket", "struct Ticket", 3),
+            ("value: Iterator", "Iterator", "struct Iterator", 3),
+            (
+                "value: IntoIterator",
+                "IntoIterator",
+                "type IntoIterator",
+                3,
+            ),
+        ] {
+            let params = at(&path, &text, context, context.find(word).unwrap());
+            let position = &params["position"];
+            assert!(
+                tokens.contains(&(
+                    position["line"].as_u64().unwrap(),
+                    position["character"].as_u64().unwrap(),
+                    word.len() as u64,
+                    kind
+                )),
+                "{context}: {tokens:?}"
+            );
+            let hover = client.request("textDocument/hover", params);
+            let value = hover["result"]["contents"]["value"].as_str().unwrap();
+            assert!(value.contains(signature), "{context}: {value}");
+            if kind == 6 {
+                let name = signature
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .split('<')
+                    .next()
+                    .unwrap();
+                let documentation = rils_builtins::builtin(name).unwrap().documentation.trim();
+                assert!(
+                    value.ends_with(&format!("\n```\n\n{documentation}")),
+                    "{value}"
+                );
+            }
+        }
+        for context in ["struct Ticket", "enum Mode"] {
+            let params = at(&path, &text, context, 1);
+            let declaration_line = params["position"]["line"].as_u64().unwrap();
+            let name_start = context.find(' ').unwrap() as u64 + 1;
+            assert!(
+                tokens
+                    .iter()
+                    .all(|&(line, start, _, _)| line != declaration_line || start >= name_start)
+            );
+            let hover = client.request("textDocument/hover", params);
+            assert!(hover["result"].is_null(), "{hover}");
+        }
+        // The generated Debug method borrows Ticket's name span. It must not
+        // replace the type's identity in the definition or outline either.
+        let target = client.request("textDocument/definition", at(&path, &text, "for Ticket", 4));
+        assert_eq!(
+            target["result"]["range"]["start"],
+            at(&path, &text, "struct Ticket", 7)["position"]
+        );
+        let outline = client.request("textDocument/documentSymbol", document);
+        let names: Vec<_> = outline["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["name"].as_str())
+            .collect();
+        assert!(names.contains(&"number") && names.contains(&"Idle") && names.contains(&"next"));
+        assert!(
+            !names.contains(&"fmt") && !names.contains(&"clone"),
+            "{names:?}"
+        );
+        assert!(
+            !diagnostics(&client, &path)
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["severity"] == 1),
+            "{:?}",
+            diagnostics(&client, &path)
+        );
+        client.shutdown();
+    }
+}
+
+#[test]
 fn live_updates_keep_cross_file_targets_signatures_references_and_diagnostics_current() {
     let mut client = start();
     let main = fixture("reexports/one/src/main.rils");

@@ -44,6 +44,8 @@ pub struct ExternalTypeField {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SymbolOccurrence {
+    /// Its span is a diagnostic anchor supplied by a derive, not a token in the source.
+    pub(crate) is_derive_generated: bool,
     pub name: String,
     pub span: Span,
     pub definition_span: Option<Span>,
@@ -55,6 +57,17 @@ pub struct SymbolOccurrence {
     pub inferred_type: Option<Type>,
     pub detail: Option<String>,
     pub container: Option<SymbolContainer>,
+}
+
+impl SymbolOccurrence {
+    /// A source token takes precedence over an expansion using it as an anchor
+    /// in indexes keyed by span.
+    pub(crate) fn source_last(symbols: &[Self]) -> impl Iterator<Item = &Self> {
+        symbols
+            .iter()
+            .filter(|s| s.is_derive_generated)
+            .chain(symbols.iter().filter(|s| !s.is_derive_generated))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

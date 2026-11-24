@@ -85,7 +85,7 @@ impl DefMap {
         owners: SemanticOwnerIds,
     ) -> Self {
         let mut result = Self::default();
-        for symbol in symbols {
+        for symbol in SymbolOccurrence::source_last(symbols) {
             if let Some(identity) = &symbol.external_function {
                 result
                     .external_functions

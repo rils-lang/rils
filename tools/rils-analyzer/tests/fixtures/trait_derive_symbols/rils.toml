@@ -1,0 +1,3 @@
+[project]
+name = "trait_derive_symbols"
+src = "src"

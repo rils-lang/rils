@@ -285,52 +285,61 @@ impl Server {
                         .is_some_and(|definition| definition.variants.contains_key(variant))
                 })
         });
-        let host_detail = (is_explicit_manifest_symbol
-            || (!symbol.is_definition
-                && (symbol
-                    .detail
-                    .as_deref()
-                    .is_some_and(|detail| detail.starts_with("host "))
-                    || (symbol.definition_span.is_none()
-                        && symbol.symbol_id.is_none()
-                        && symbol.definition_id.is_none()))))
+        let host_detail = (symbol.kind != SymbolKind::Trait
+            && (is_explicit_manifest_symbol
+                || (!symbol.is_definition
+                    && (symbol
+                        .detail
+                        .as_deref()
+                        .is_some_and(|detail| detail.starts_with("host "))
+                        || (symbol.definition_span.is_none()
+                            && symbol.symbol_id.is_none()
+                            && symbol.definition_id.is_none())))))
         .then(|| self.host_symbol_detail(document, offset, &symbol.name))
         .flatten();
         let is_host_symbol = host_detail.is_some();
-        let declaration =
-            if symbol.definition_span.is_none() && !symbol.is_definition && !is_host_symbol {
-                match symbol.kind {
-                    SymbolKind::Type => symbol
-                        .inferred_type
-                        .as_ref()
-                        .and_then(rils_frontend::standard_library::builtin_type_arguments)
-                        .map(|(declaration, _)| declaration)
-                        .or_else(|| {
-                            rils_frontend::standard_library::builtin_type_name(&symbol.name)
-                                .and_then(rils_builtins::builtin)
-                        }),
-                    SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
-                        .iter()
-                        .find(|definition| definition.name == symbol.name)
-                        .and_then(|definition| rils_builtins::macro_function(definition.target)),
-                    _ => None,
+        let declaration = if symbol.definition_span.is_none() && !is_host_symbol {
+            match symbol.kind {
+                SymbolKind::Trait => {
+                    let name = match &symbol.inferred_type {
+                        Some(Type::Named { name, .. }) => name,
+                        _ => &symbol.name,
+                    };
+                    rils_frontend::standard_library::builtin_trait_name(name)
+                        .and_then(rils_builtins::builtin)
                 }
-            } else {
-                None
-            };
+                SymbolKind::Type if !symbol.is_definition => symbol
+                    .inferred_type
+                    .as_ref()
+                    .and_then(rils_frontend::standard_library::builtin_type_arguments)
+                    .map(|(declaration, _)| declaration)
+                    .or_else(|| {
+                        rils_frontend::standard_library::builtin_type_name(&symbol.name)
+                            .and_then(rils_builtins::builtin)
+                    }),
+                SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
+                    .iter()
+                    .find(|definition| definition.name == symbol.name)
+                    .and_then(|definition| rils_builtins::macro_function(definition.target)),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let detail = if let Some(host_detail) = host_detail {
             host_detail
         } else if symbol.kind == SymbolKind::Macro {
             format!("macro {}!", symbol.name)
         } else if let Some(declaration) = declaration {
-            if declaration.type_parameters.is_empty() {
-                symbol.name.clone()
+            let name = if symbol.kind == SymbolKind::Trait {
+                format!("trait {}", declaration.path)
             } else {
-                format!(
-                    "{}<{}>",
-                    symbol.name,
-                    declaration.type_parameters.join(", ")
-                )
+                symbol.name.clone()
+            };
+            if declaration.type_parameters.is_empty() {
+                name
+            } else {
+                format!("{name}<{}>", declaration.type_parameters.join(", "))
             }
         } else {
             match (&symbol.detail, &symbol.inferred_type) {

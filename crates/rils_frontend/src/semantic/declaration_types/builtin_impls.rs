@@ -42,7 +42,7 @@ impl Default for DeclarationTypeResolver {
                         .map(|method| method.name.clone())
                         .collect(),
                     field_traits: Vec::new(),
-                    derived: false,
+                    derive_origin: None,
                     module: implementation.module.clone(),
                 })
                 .collect(),

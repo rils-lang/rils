@@ -104,14 +104,7 @@ impl Server {
             external_exports,
             &declarations,
         );
-        // Lowering also produces declarations in synthetic source files. Their
-        // byte offsets do not belong to this document.
-        analysis
-            .symbols
-            .retain(|symbol| symbol.span.source == source_id);
-        analysis
-            .inlay_hints
-            .retain(|hint| hint.span.source == source_id);
+        analysis.retain_document_occurrences(source_id);
         analysis.diagnostics.extend(role_error);
         analysis
     }

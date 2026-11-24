@@ -131,6 +131,7 @@ impl Analyzer {
             item?
         };
         self.result.symbols.push(SymbolOccurrence {
+            is_derive_generated: self.inside_derive,
             name: name.clone(),
             span: member_name_span(span, name),
             definition_span: Some(item.span),

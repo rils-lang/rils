@@ -22,7 +22,9 @@ pub(super) struct LexicalScope {
 
 impl Analyzer {
     pub(super) fn record_scope(&mut self, span: Span) {
-        self.record_scope_at(span, self.scopes.len() - 1);
+        if !self.inside_derive {
+            self.record_scope_at(span, self.scopes.len() - 1);
+        }
     }
 
     pub(super) fn record_root_scopes(&mut self, span: Span) {
@@ -49,7 +51,9 @@ impl Analyzer {
                     kind: definition.kind,
                     definition_span: definition.span,
                     definition_id: definition.id,
-                    inferred_type: export.and_then(|export| export.inferred_type.clone()),
+                    inferred_type: export
+                        .and_then(|export| export.inferred_type.clone())
+                        .or_else(|| definition.native_trait_type()),
                     detail: export.and_then(|export| export.detail.clone()),
                 }
             })

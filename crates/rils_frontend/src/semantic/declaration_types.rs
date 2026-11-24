@@ -389,9 +389,10 @@ impl DeclarationTypeResolver {
                             field_traits: derived_fields::for_implementation(
                                 statements, target, trait_name, *span,
                             ),
-                            derived: derived_fields::is_derived(
+                            derive_origin: derived_fields::is_derived(
                                 statements, target, trait_name, *span,
-                            ),
+                            )
+                            .then_some(*span),
                             module: module.to_vec(),
                         });
                 }
