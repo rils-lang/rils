@@ -422,13 +422,33 @@ impl Analyzer {
                 }
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
-                if let Some(path) = self.declaration_types.inaccessible_module_let(
-                    &segments.join("::"),
-                    &self.module_path,
-                    &self.module_path,
-                ) {
-                    self.private_let_error(&path, *span);
-                    return;
+                if let Some((path, owner, definition_span)) = self
+                    .declaration_types
+                    .module_let(&segments.join("::"), &self.module_path)
+                {
+                    if owner != self.module_path {
+                        let path = path.to_owned();
+                        self.private_let_error(&path, *span);
+                        return;
+                    }
+                    if let Expr::Path { .. } = expression
+                        && let Some(name) = segments.last()
+                        && path.rsplit("::").next() == Some(name)
+                    {
+                        self.result.symbols.push(SymbolOccurrence {
+                            name: name.clone(),
+                            span: member_name_span(*span, name),
+                            definition_span: Some(definition_span),
+                            kind: SymbolKind::Variable,
+                            is_definition: false,
+                            symbol_id: None,
+                            definition_id: None,
+                            external_function: None,
+                            inferred_type: None,
+                            detail: None,
+                            container: Some(SymbolContainer::Module(owner.join("::"))),
+                        });
+                    }
                 }
                 let semantic_segments = self
                     .expression_ids

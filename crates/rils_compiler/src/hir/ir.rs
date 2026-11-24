@@ -22,6 +22,7 @@ pub enum HirProjection {
 }
 
 pub struct HirProgram {
+    pub module_slots: HashMap<rils_frontend::DefId, usize>,
     pub sources: Vec<SourceFile>,
     pub functions: Vec<HirFunction>,
     pub types: Vec<HirTypeDefinition>,
@@ -60,6 +61,7 @@ pub enum HirTypeDefinition {
 }
 
 pub struct HirFunction {
+    pub module_locals: HashMap<usize, LocalId>,
     pub capability: rils_frontend::semantic::CallableKind,
     pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     pub name: String,
@@ -82,6 +84,7 @@ pub enum HirStatement {
         span: Span,
     },
     Let {
+        definition: Option<rils_frontend::DefId>,
         local: LocalId,
         initializer: HirExpression,
         type_annotation: Option<Type>,

@@ -16,6 +16,13 @@ pub(super) struct TypeDeclarations {
 }
 
 impl TypeDeclarations {
+    pub(super) fn is_direct_module_let(&self, path: &str, module: &[String]) -> bool {
+        self.resolver
+            .borrow()
+            .direct_module_let(path, module)
+            .is_some()
+    }
+
     pub(super) fn inaccessible_module_let(
         &self,
         name: &str,

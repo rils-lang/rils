@@ -300,6 +300,11 @@ impl Environment {
             .inaccessible_module_let(path, &self.module_path, &self.module_path)
     }
 
+    pub fn is_direct_module_let(&self, path: &str) -> bool {
+        self.declarations
+            .is_direct_module_let(path, &self.module_path)
+    }
+
     /// User declarations have their own root while sharing fallback bindings
     /// and the canonical declaration registry with the enclosing environment.
     pub fn root_with_parent(parent: EnvironmentRef) -> EnvironmentRef {

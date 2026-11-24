@@ -86,7 +86,7 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn place(&mut self, expression: &Expr) -> Result<HirPlace, CompileError> {
         match expression {
             Expr::Variable { name, span } => Ok(HirPlace {
-                local: self.lookup(name).ok_or_else(|| {
+                local: self.value_local(name, *span).ok_or_else(|| {
                     CompileError::unsupported(format!("unknown local `{name}`"), *span)
                 })?,
                 projections: Vec::new(),
@@ -219,7 +219,7 @@ impl<'a> FunctionLowerer<'a> {
     ) -> Result<HirExpression, CompileError> {
         match expression {
             Expr::Variable { name, span } => Ok(HirExpression::BorrowLocal {
-                local: self.lookup(name).ok_or_else(|| {
+                local: self.value_local(name, *span).ok_or_else(|| {
                     CompileError::unsupported(format!("unknown local `{name}`"), *span)
                 })?,
                 mutable,

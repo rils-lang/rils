@@ -167,6 +167,7 @@ fn verified_bytecode_rejects_cyclic_reference_projection() {
             // is structurally valid even though the source language forbids it.
             SpannedInstruction {
                 instruction: Instruction::InitLocal {
+                    module_slot: None,
                     local: item,
                     source: register,
                     type_annotation: None,

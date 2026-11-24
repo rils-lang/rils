@@ -191,8 +191,9 @@ fn encode_function(
                     MirInstruction::StoreLocal { local, source } => {
                         Instruction::StoreLocal { local, source }
                     }
-                    MirInstruction::InitLocal { local, source, type_annotation } => {
-                        Instruction::InitLocal { local, source, type_annotation }
+                    MirInstruction::BindModuleLocal { local, slot } => Instruction::BindModuleLocal { local, slot },
+                    MirInstruction::InitLocal { local, source, type_annotation, module_slot } => {
+                        Instruction::InitLocal { local, source, type_annotation, module_slot }
                     }
                     MirInstruction::DropLocal { local } => Instruction::DropLocal { local },
                     MirInstruction::BorrowLocal {

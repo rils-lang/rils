@@ -28,6 +28,7 @@ mod instance_traits;
 mod instances;
 mod ir;
 mod literals;
+mod module_bindings;
 mod native_values;
 mod paths;
 mod program;
@@ -151,6 +152,7 @@ fn collect_host_use_aliases(
 
 #[derive(Clone)]
 struct GeneratedFunctions<'a> {
+    module_bindings: Rc<RefCell<module_bindings::ModuleBindings>>,
     concrete_types: Rc<RefCell<HashSet<Type>>>,
     trait_instances: Rc<RefCell<HashSet<(Type, Type)>>>,
     callbacks: Rc<RefCell<instance_traits::CallbackRequirements>>,
@@ -189,4 +191,5 @@ struct FunctionLowerer<'a> {
     type_bindings: HashMap<String, Type>,
     type_bounds: HashMap<String, Vec<Type>>,
     captured: HashSet<LocalId>,
+    module_locals: HashMap<usize, LocalId>,
 }

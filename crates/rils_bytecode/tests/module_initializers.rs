@@ -14,6 +14,78 @@ fn fixture(path: &str) -> PathBuf {
 }
 
 #[test]
+fn module_functions_share_owned_storage_for_one_execution() {
+    for path in ["private_state.rils", "move_and_borrow.rils"] {
+        let entry = fixture(path);
+        assert_eq!(
+            Engine::new()
+                .eval_file_value(&entry)
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(42),
+            "{path}"
+        );
+        let module = compile_file(&entry).unwrap();
+        let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+        for image in [&module, &loaded, &loaded] {
+            assert_eq!(
+                image.execute_value().unwrap().get_cloned::<i32>(),
+                Ok(42),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn module_initialization_is_checked_at_the_access_even_for_host_calls() {
+    let source = include_str!("fixtures/module_initializers/late_binding.rils");
+    let interpreted = Engine::new().eval_value(source).unwrap_err();
+    assert!(
+        interpreted.to_string().contains("before initialization"),
+        "{interpreted}"
+    );
+    let at = interpreted.span();
+    assert_eq!(&source[at.start..at.end], "state");
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for image in [&module, &loaded] {
+        let flag =
+            |value| rils_execution::value::Value::from(rils_execution::value::native_bool(value));
+        assert_eq!(
+            image
+                .call_value("choose", vec![flag(false)])
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(0)
+        );
+        for error in [
+            image.execute_value().unwrap_err(),
+            image.call_value("choose", vec![flag(true)]).unwrap_err(),
+        ] {
+            assert!(error.message.contains("before initialization"), "{error}");
+            assert_eq!((error.span.start, error.span.end), (at.start, at.end));
+        }
+    }
+}
+
+#[test]
+fn a_qualified_non_copy_read_moves_the_module_binding() {
+    let source = include_str!("fixtures/module_initializers/moved_binding.rils");
+    let error = Engine::new().eval_value(source).unwrap_err();
+    assert!(error.to_string().contains("moved"), "{error}");
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for image in [&module, &loaded] {
+        let error = image.execute_value().unwrap_err();
+        assert!(
+            error.message.contains("moved") || error.message.contains("uninitialized"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn initializers_run_once_in_order_on_each_execution() {
     for (path, expected) in [
         (

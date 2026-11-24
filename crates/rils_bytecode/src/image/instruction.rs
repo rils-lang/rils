@@ -49,7 +49,12 @@ pub(super) enum Instruction {
         local: usize,
         source: usize,
     },
+    BindModuleLocal {
+        local: usize,
+        slot: usize,
+    },
     InitLocal {
+        module_slot: Option<usize>,
         local: usize,
         source: usize,
         type_annotation: Option<Type>,

@@ -20,7 +20,9 @@ pub(crate) fn lower(program: HirProgram) -> Result<MirProgram, CompileError> {
     let functions = program
         .functions
         .into_iter()
-        .map(|function| Builder::new(function.local_count).function(function))
+        .map(|function| {
+            Builder::new(&program.module_slots, function.local_count).function(function)
+        })
         .collect::<Result<_, _>>()?;
     Ok(MirProgram {
         sources: program.sources,
@@ -39,7 +41,9 @@ struct LoopContext {
     cleanup_depth: usize,
 }
 
-struct Builder {
+struct Builder<'a> {
+    module_slots: &'a std::collections::HashMap<rils_frontend::DefId, usize>,
+    module_aliases: std::collections::HashMap<LocalId, usize>,
     blocks: Vec<BasicBlock>,
     current: BlockId,
     constants: Vec<HirLiteral>,
@@ -49,9 +53,14 @@ struct Builder {
     scope_cleanups: Vec<Vec<ScopeCleanup>>,
 }
 
-impl Builder {
-    fn new(local_count: usize) -> Self {
+impl<'a> Builder<'a> {
+    fn new(
+        module_slots: &'a std::collections::HashMap<rils_frontend::DefId, usize>,
+        local_count: usize,
+    ) -> Self {
         Self {
+            module_slots,
+            module_aliases: Default::default(),
             blocks: vec![BasicBlock {
                 instructions: Vec::new(),
                 terminator: None,
@@ -66,6 +75,11 @@ impl Builder {
     }
 
     fn function(mut self, function: HirFunction) -> Result<MirFunction, CompileError> {
+        self.module_aliases = function
+            .module_locals
+            .into_iter()
+            .map(|(slot, local)| (local, slot))
+            .collect();
         for (parameter, annotation) in function.parameter_types.iter().enumerate() {
             let Some(annotation) = annotation else {
                 continue;
@@ -89,6 +103,7 @@ impl Builder {
             );
             self.emit(
                 MirInstruction::InitLocal {
+                    module_slot: None,
                     local,
                     source,
                     type_annotation: Some(annotation.clone()),
@@ -161,6 +176,7 @@ impl Builder {
                 );
                 self.emit(
                     MirInstruction::InitLocal {
+                        module_slot: None,
                         local: *local,
                         source: destination,
                         type_annotation: None,
@@ -170,6 +186,7 @@ impl Builder {
                 Ok(self.unit(*span))
             }
             HirStatement::Let {
+                definition,
                 local,
                 initializer,
                 type_annotation,
@@ -178,6 +195,7 @@ impl Builder {
                 let value = self.expression(initializer)?;
                 self.emit(
                     MirInstruction::InitLocal {
+                        module_slot: definition.and_then(|id| self.module_slots.get(&id).copied()),
                         local: *local,
                         source: value,
                         type_annotation: type_annotation.clone(),
@@ -904,6 +922,26 @@ impl Builder {
 
     fn emit(&mut self, instruction: MirInstruction, span: Span) {
         if self.is_open() {
+            // Link at the access, so an untaken branch may mention a later initializer.
+            let root = match &instruction {
+                MirInstruction::TakeLocal { local, .. }
+                | MirInstruction::StoreLocal { local, .. }
+                | MirInstruction::BorrowLocal { local, .. } => Some(*local),
+                MirInstruction::TakePlace { place, .. }
+                | MirInstruction::StorePlace { place, .. }
+                | MirInstruction::BorrowPlace { place, .. } => Some(place.local),
+                _ => None,
+            };
+            if let Some(local) = root
+                && let Some(&slot) = self.module_aliases.get(&local)
+            {
+                self.blocks[self.current]
+                    .instructions
+                    .push(SpannedInstruction {
+                        instruction: MirInstruction::BindModuleLocal { local, slot },
+                        span,
+                    });
+            }
             self.blocks[self.current]
                 .instructions
                 .push(SpannedInstruction { instruction, span });

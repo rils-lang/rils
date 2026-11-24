@@ -179,7 +179,7 @@ impl FunctionLowerer<'_> {
         }
         if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = callee.as_ref() {
             if let [name] = segments.as_slice()
-                && self.lookup(name).is_some()
+                && self.value_local(name, callee.span()).is_some()
             {
                 return Ok(HirExpression::CallValue {
                     callee: Box::new(self.expression(callee)?),
@@ -457,13 +457,13 @@ impl FunctionLowerer<'_> {
             ));
         }
         if let Expr::Variable { name, .. } = callee.as_ref()
-            && self.lookup(name).is_none()
+            && self.value_local(name, callee.span()).is_none()
             && let Some(callable) = self.resolved_definition(expression_id)
         {
             return self.direct_function_call(callable.function, expression, callee, arguments);
         }
         if let Expr::Variable { name, .. } = callee.as_ref()
-            && self.lookup(name).is_none()
+            && self.value_local(name, callee.span()).is_none()
             && let Some(host_name) = self.resolved_host(expression_id)
             && let Some(function) = self.host_function(host_name, arguments, *span)?
         {

@@ -408,9 +408,9 @@ impl BytecodeModule {
     /// Calls a named bytecode function without executing the module entry point.
     ///
     /// This is intended for embedding hosts that keep a compiled module and invoke
-    /// stateless script entry points repeatedly. Functions with captured values are
-    /// rejected because their closure environment only exists while another
-    /// bytecode invocation is running.
+    /// stateless script entry points repeatedly. Functions requiring a lexical closure
+    /// environment cannot be invoked by name. A read or write of a module binding reports
+    /// an initialization error at the access because this entry skips initializers.
     pub fn call(
         &self,
         name: &str,

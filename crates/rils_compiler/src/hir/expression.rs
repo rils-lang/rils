@@ -125,7 +125,7 @@ impl<'a> FunctionLowerer<'a> {
                 span: *span,
             }),
             Expr::Variable { name, span } => {
-                if let Some(local) = self.lookup(name) {
+                if let Some(local) = self.value_local(name, *span) {
                     Ok(HirExpression::Local { local, span: *span })
                 } else if let Some(callable) = self.resolved_value(expression_id) {
                     self.function_value(callable.function, expression)
@@ -219,7 +219,7 @@ impl<'a> FunctionLowerer<'a> {
                 span,
             } => match target.as_ref() {
                 Expr::Variable { name, .. } => {
-                    let local = self.lookup(name).ok_or_else(|| {
+                    let local = self.value_local(name, target.span()).ok_or_else(|| {
                         CompileError::unsupported(format!("unknown local `{name}`"), target.span())
                     })?;
                     if !self.mutable[local] {
@@ -285,7 +285,7 @@ impl<'a> FunctionLowerer<'a> {
                 span,
             } => match target.as_ref() {
                 Expr::Variable { name, .. } => {
-                    let local = self.lookup(name).ok_or_else(|| {
+                    let local = self.value_local(name, target.span()).ok_or_else(|| {
                         CompileError::unsupported(format!("unknown local `{name}`"), target.span())
                     })?;
                     Ok(HirExpression::BorrowLocal {

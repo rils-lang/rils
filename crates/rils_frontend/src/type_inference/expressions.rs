@@ -213,6 +213,14 @@ impl Inferencer<'_> {
                         .resolve_canonical(&declaration.signature.substitute(&substitutions));
                 }
                 let path = segments.join("::");
+                if matches!(expression, Expr::Path { .. })
+                    && let Some(definition) = self
+                        .declaration_types
+                        .direct_module_let(&path, &self.module_path)
+                    && let Some(ty) = self.result.binding_types.get(&definition)
+                {
+                    return ty.clone();
+                }
                 let function_path = self
                     .declaration_types
                     .function_path(&path, &self.module_path);

@@ -1,6 +1,6 @@
 use super::*;
 
-impl Builder {
+impl Builder<'_> {
     pub(super) fn logical_expression(
         &mut self,
         left: &HirExpression,
@@ -270,6 +270,7 @@ impl Builder {
         self.current = body_block;
         self.emit(
             MirInstruction::InitLocal {
+                module_slot: None,
                 local: binding,
                 source: item,
                 type_annotation: None,

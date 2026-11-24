@@ -56,6 +56,13 @@ pub fn requires_storage_declaration(ty: &Type) -> bool {
 }
 
 #[derive(Clone, Debug)]
+struct ModuleLet {
+    owner: Vec<String>,
+    span: crate::Span,
+    mutable: bool,
+}
+
+#[derive(Clone, Debug)]
 struct Alias {
     parameters: Vec<String>,
     bounds: HashMap<String, Vec<Type>>,
@@ -78,7 +85,7 @@ pub struct DeclarationTypeResolver {
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
-    module_lets: HashMap<String, Vec<String>>,
+    module_lets: HashMap<String, ModuleLet>,
     functions: HashMap<String, crate::Span>,
     function_definitions: HashMap<crate::Span, GenericFunctionDeclaration>,
     traits: HashMap<String, traits::TraitDeclaration>,
@@ -309,9 +316,20 @@ impl DeclarationTypeResolver {
                 }
             }
             match statement {
-                Stmt::Let { name, .. } => {
-                    self.module_lets
-                        .insert(crate::exports::join_path(&namespace, name), module.to_vec());
+                Stmt::Let {
+                    name,
+                    name_span,
+                    mutable,
+                    ..
+                } => {
+                    self.module_lets.insert(
+                        crate::exports::join_path(&namespace, name),
+                        ModuleLet {
+                            owner: module.to_vec(),
+                            span: *name_span,
+                            mutable: *mutable,
+                        },
+                    );
                 }
                 Stmt::Impl {
                     target,
