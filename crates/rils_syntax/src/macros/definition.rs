@@ -48,7 +48,7 @@ pub(super) fn collect_definitions(
             }
             symbols.push(MacroSymbol {
                 name,
-                name_span,
+                name_span: Some(name_span),
                 references: Vec::new(),
             });
             continue;

@@ -109,6 +109,15 @@ pub(crate) fn expand(
             .unwrap_or_default();
     }
 
+    for declaration in native_macros {
+        if let Some(spans) = references.get(declaration.name) {
+            macros.push(MacroSymbol {
+                name: declaration.name.to_owned(),
+                name_span: None,
+                references: spans.clone(),
+            });
+        }
+    }
     let mut stack = Vec::new();
     let expanded = expand_sequence(&tokens, &definitions, &mut stack)?;
     Ok(MacroExpansion {

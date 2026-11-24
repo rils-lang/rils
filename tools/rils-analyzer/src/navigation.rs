@@ -266,15 +266,8 @@ impl Server {
         if symbol.is_none()
             && let Some(detail) = self.host_symbol_detail(document, offset, "")
         {
-            let context = self
-                .host_type_hover_path(document, offset)
-                .map(|path| format!("`{path}`\n\n"))
-                .unwrap_or_default();
             return Ok(json!({
-                "contents": {
-                    "kind": "markdown",
-                    "value": format!("{context}```rils\n{detail}\n```")
-                }
+                "contents": hover_contents(self.host_type_hover_path(document, offset), &detail, "")
             }));
         }
         let Some(symbol) = symbol else {
@@ -304,8 +297,41 @@ impl Server {
         .then(|| self.host_symbol_detail(document, offset, &symbol.name))
         .flatten();
         let is_host_symbol = host_detail.is_some();
+        let declaration =
+            if symbol.definition_span.is_none() && !symbol.is_definition && !is_host_symbol {
+                match symbol.kind {
+                    SymbolKind::Type => symbol
+                        .inferred_type
+                        .as_ref()
+                        .and_then(rils_frontend::standard_library::builtin_type_arguments)
+                        .map(|(declaration, _)| declaration)
+                        .or_else(|| {
+                            rils_frontend::standard_library::builtin_type_name(&symbol.name)
+                                .and_then(rils_builtins::builtin)
+                        }),
+                    SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
+                        .iter()
+                        .find(|definition| definition.name == symbol.name)
+                        .and_then(|definition| rils_builtins::macro_function(definition.target)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
         let detail = if let Some(host_detail) = host_detail {
             host_detail
+        } else if symbol.kind == SymbolKind::Macro {
+            format!("macro {}!", symbol.name)
+        } else if let Some(declaration) = declaration {
+            if declaration.type_parameters.is_empty() {
+                symbol.name.clone()
+            } else {
+                format!(
+                    "{}<{}>",
+                    symbol.name,
+                    declaration.type_parameters.join(", ")
+                )
+            }
         } else {
             match (&symbol.detail, &symbol.inferred_type) {
                 (Some(detail), _) if symbol.kind == SymbolKind::Field => {
@@ -331,18 +357,12 @@ impl Server {
         };
         let context = if is_host_symbol {
             self.host_type_hover_path(document, offset)
-                .map(|path| format!("`{path}`\n\n"))
-                .unwrap_or_default()
         } else {
             self.hover_path(&uri, symbol)
-                .map(|path| format!("`{path}`\n\n"))
-                .unwrap_or_default()
         };
+        let documentation = declaration.map_or("", |item| item.documentation.trim());
         Ok(json!({
-            "contents": {
-                "kind": "markdown",
-                "value": format!("{context}```rils\n{detail}\n```")
-            },
+            "contents": hover_contents(context, &detail, documentation),
             "range": range(&document.text, symbol.span)
         }))
     }
@@ -529,6 +549,18 @@ impl Server {
             format!("crate::{module}")
         })
     }
+}
+
+fn hover_contents(context: Option<String>, declaration: &str, documentation: &str) -> Value {
+    let mut blocks = Vec::new();
+    if let Some(context) = context {
+        blocks.push(format!("```rils\n{context}\n```"));
+    }
+    blocks.push(format!("```rils\n{declaration}\n```"));
+    if !documentation.is_empty() {
+        blocks.push(documentation.to_owned());
+    }
+    json!({ "kind": "markdown", "value": blocks.join("\n\n") })
 }
 
 fn imported_path_at(server: &Server, document: &Document, offset: usize) -> Option<String> {

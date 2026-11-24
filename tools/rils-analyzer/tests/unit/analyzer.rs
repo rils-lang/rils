@@ -34,7 +34,7 @@ mod unary_traits;
 
 #[test]
 fn positions_use_utf16_characters() {
-    let source = "let 名字 = \"😀\";\n名字";
+    let source = "let 鍚嶅瓧 = \"馃榾\";\n鍚嶅瓧";
     for byte_offset in [0, 4, 10, source.len()] {
         let position = position(source, byte_offset);
         assert_eq!(offset(source, position[0], position[1]), byte_offset);
@@ -507,7 +507,7 @@ fn hover_describes_host_enums_and_variants() {
     assert_eq!(
         hover["contents"]["value"].as_str(),
         Some(
-            "`unity_engine`\n\n```rils\n// host enum: i32, implements BitFlags\nenum HideFlags {\n    HideInHierarchy,\n    None,\n}\n```"
+            "```rils\nunity_engine\n```\n\n```rils\n// host enum: i32, implements BitFlags\nenum HideFlags {\n    HideInHierarchy,\n    None,\n}\n```"
         )
     );
 
@@ -521,7 +521,9 @@ fn hover_describes_host_enums_and_variants() {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("`unity_engine::HideFlags`\n\n```rils\nvariant HideFlags::HideInHierarchy = 0x1\n```")
+        Some(
+            "```rils\nunity_engine::HideFlags\n```\n\n```rils\nvariant HideFlags::HideInHierarchy = 0x1\n```"
+        )
     );
 }
 
@@ -563,8 +565,29 @@ fn hover_shows_expanded_type_aliases() {
         hover
             .pointer("/contents/value")
             .and_then(|value| value.as_str()),
-        Some("`crate`\n\n```rils\ntype IntBox = Wrapper<i32>\n```")
+        Some("```rils\ncrate\n```\n\n```rils\ntype IntBox = Wrapper<i32>\n```")
     );
+}
+
+#[test]
+fn hover_identifies_source_macro_declarations_and_invocations() {
+    let source = include_str!("../../../../examples/macros.rils");
+    let uri = "file:///macros.rils";
+    let server = test_server(uri, source, HostContract::new());
+    for offset in [
+        source.find("choose_larger").unwrap(),
+        source.find("choose_larger!").unwrap(),
+    ] {
+        let [line, character] = position(source, offset + 1);
+        let hover = server.hover(&json!({"textDocument":{"uri":uri}, "position":{ "line":line, "character":character }})).unwrap();
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("macro choose_larger!"),
+            "{hover}"
+        );
+    }
 }
 
 #[test]
@@ -580,7 +603,13 @@ fn hover_keeps_builtin_types_compact() {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("```rils\ntype u32\n```")
+        Some(
+            format!(
+                "```rils\nu32\n```\n\n{}",
+                rils_builtins::builtin("u32").unwrap().documentation.trim()
+            )
+            .as_str()
+        )
     );
 }
 
@@ -930,7 +959,7 @@ fn hover_shows_enum_record_field_variant_context() {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("`Test::Foo`\n\n```rils\nx: i32\n```")
+        Some("```rils\nTest::Foo\n```\n\n```rils\nx: i32\n```")
     );
 }
 
@@ -954,7 +983,7 @@ fn hover_preserves_public_declaration_keywords() {
             .unwrap();
         assert_eq!(
             hover["contents"]["value"].as_str(),
-            Some(format!("`crate`\n\n```rils\n{detail}\n```").as_str())
+            Some(format!("```rils\ncrate\n```\n\n```rils\n{detail}\n```").as_str())
         );
     }
 }
@@ -1007,7 +1036,7 @@ impl Counter {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("`crate`\n\n```rils\nstruct Counter {\n    value: i32,\n}\n```")
+        Some("```rils\ncrate\n```\n\n```rils\nstruct Counter {\n    value: i32,\n}\n```")
     );
     let definition = server
         .definition(&json!({
@@ -1030,7 +1059,7 @@ impl Counter {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("`Counter`\n\n```rils\nfn new(value: i32) -> Self\n```")
+        Some("```rils\nCounter\n```\n\n```rils\nfn new(value: i32) -> Self\n```")
     );
     let definition = server
         .definition(&json!({
@@ -1707,7 +1736,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
             .unwrap();
         assert_eq!(
             hover["contents"]["value"].as_str(),
-            Some("`crate::math`\n\n```rils\npub struct Sum {\n    value: i32,\n}\n```")
+            Some("```rils\ncrate::math\n```\n\n```rils\npub struct Sum {\n    value: i32,\n}\n```")
         );
     }
 
@@ -1723,7 +1752,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(
         hover["contents"]["value"].as_str(),
-        Some("`crate::math`\n\n```rils\npub fn sum(left: i32, right: i32) -> Sum\n```")
+        Some("```rils\ncrate::math\n```\n\n```rils\npub fn sum(left: i32, right: i32) -> Sum\n```")
     );
     let use_hover = server
         .hover(&json!({
@@ -1754,7 +1783,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(
         field_hover["contents"]["value"].as_str(),
-        Some("`crate::math::Sum`\n\n```rils\nvalue: i32\n```")
+        Some("```rils\ncrate::math::Sum\n```\n\n```rils\nvalue: i32\n```")
     );
     let field_definition = server
         .definition(&json!({
@@ -2013,7 +2042,7 @@ fn enum_variant_paths_go_to_variant_declarations() {
         .unwrap();
     assert_eq!(
         pattern_type_hover["contents"]["value"].as_str(),
-        Some("`crate`\n\n```rils\nenum Priority {\n    Low,\n    High,\n}\n```")
+        Some("```rils\ncrate\n```\n\n```rils\nenum Priority {\n    Low,\n    High,\n}\n```")
     );
     let pattern_type_definition = server
         .definition(&json!({
@@ -2037,7 +2066,7 @@ fn enum_variant_paths_go_to_variant_declarations() {
         .unwrap();
     assert_eq!(
         variant_hover["contents"]["value"].as_str(),
-        Some("`Priority`\n\n```rils\nPriority::Low\n```")
+        Some("```rils\nPriority\n```\n\n```rils\nPriority::Low\n```")
     );
 }
 
@@ -2102,7 +2131,9 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         .unwrap();
     assert_eq!(
         board_hover["contents"]["value"].as_str(),
-        Some("`crate::kanban`\n\n```rils\npub struct Board {\n    tasks: Vec<Task>,\n}\n```")
+        Some(
+            "```rils\ncrate::kanban\n```\n\n```rils\npub struct Board {\n    tasks: Vec<Task>,\n}\n```"
+        )
     );
 
     for (line, character, expected) in [(18, 31, "Vec<Task>"), (37, 13, "i32")] {
@@ -2116,7 +2147,7 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
             hover["contents"]["value"].as_str(),
             Some(
                 format!(
-                    "`crate::kanban::{}`\n\n```rils\n{}: {expected}\n```",
+                    "```rils\ncrate::kanban::{}\n```\n\n```rils\n{}: {expected}\n```",
                     if line == 18 { "Board" } else { "Summary" },
                     if line == 18 { "tasks" } else { "active" },
                 )
