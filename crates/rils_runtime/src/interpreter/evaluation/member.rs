@@ -77,15 +77,17 @@ impl Interpreter {
                 return self.resolve_member(receiver, name, span);
             }
         }
-        if matches!(
-            object,
-            Expr::Member { .. }
-                | Expr::Index { .. }
-                | Expr::Unary {
-                    operator: UnaryOp::Dereference,
-                    ..
-                }
-        ) {
+        if matches!(object,Expr::Path{segments,..} if environment.borrow().data_owner(&segments.join("::")).is_some())
+            || matches!(
+                object,
+                Expr::Member { .. }
+                    | Expr::Index { .. }
+                    | Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        ..
+                    }
+            )
+        {
             let place = self.resolve_place(object, &environment, span)?;
             if let Some(owner) = place.native_owner(span)? {
                 let layout = owner

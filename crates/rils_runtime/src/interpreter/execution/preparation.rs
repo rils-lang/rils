@@ -62,7 +62,27 @@ impl Interpreter {
         let mut prepared = PreparedModule::default();
         let mut positions = HashMap::new();
         for (index, statement) in statements.iter().enumerate() {
-            if let Stmt::Let { name, .. } = statement {
+            if let Stmt::Let {
+                kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
+                name,
+                name_span,
+                ..
+            } = statement
+            {
+                let scope = environment.borrow();
+                if scope.contains_local(name) {
+                    return Err(RuntimeError::new(
+                        format!("name `{name}` is already defined"),
+                        *name_span,
+                    ));
+                }
+                let context = crate::runtime_builtins::NativeOwnedContext::from_environment(&scope);
+                let slot = scope
+                    .module_data_slot(name, &context)
+                    .map_err(|msg| RuntimeError::new(msg, *name_span))?;
+                drop(scope);
+                environment.borrow_mut().define_slot(name.clone(), slot);
+            } else if let Stmt::Let { name, .. } = statement {
                 positions.entry(name.clone()).or_insert(index);
             }
         }
@@ -172,7 +192,11 @@ impl Interpreter {
                 Some((module, child)) => self.initialize_module_body(statement, module, child),
                 None => self.initialize_module(statement, environment),
             },
-            Stmt::Function { .. } => Ok(Flow::Value(Value::from(
+            Stmt::Let {
+                kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
+                ..
+            }
+            | Stmt::Function { .. } => Ok(Flow::Value(Value::from(
                 rils_execution::value::native_unit(),
             ))),
             Stmt::Use { imports, .. } => {

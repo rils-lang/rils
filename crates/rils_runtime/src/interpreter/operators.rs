@@ -6,10 +6,16 @@ impl Interpreter {
         expression: &Expr,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
-        fn is_place(expression: &Expr) -> bool {
+        fn is_place(expression: &Expr, environment: &EnvironmentRef) -> bool {
             match expression {
                 Expr::Variable { name, .. } => name != "None",
-                Expr::Member { object, .. } | Expr::Index { object, .. } => is_place(object),
+                Expr::Path { segments, .. } => environment
+                    .borrow()
+                    .data_owner(&segments.join("::"))
+                    .is_some(),
+                Expr::Member { object, .. } | Expr::Index { object, .. } => {
+                    is_place(object, environment)
+                }
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     ..
@@ -17,7 +23,7 @@ impl Interpreter {
                 _ => false,
             }
         }
-        if is_place(expression) {
+        if is_place(expression, &environment) {
             self.resolve_place(expression, &environment, expression.span())?
                 .borrow(false, expression.span())
         } else {

@@ -299,6 +299,7 @@ impl Interpreter {
         if let Some(error) = analysis
             .impl_coherence_diagnostics
             .first()
+            .or_else(|| analysis.data_diagnostics.first())
             .or_else(|| analysis.ownership_diagnostics.first())
             .or_else(|| analysis.visibility_diagnostics.first())
             .or_else(|| analysis.generic_type_diagnostics.first())

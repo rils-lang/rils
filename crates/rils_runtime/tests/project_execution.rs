@@ -14,7 +14,7 @@ fn retained_module_functions_cannot_acquire_a_later_parent_binding() {
     for expr in [
         "child::read()",
         "child::path()",
-        "mod other { let n = future; }",
+        "mod other { fn read() -> i32 { future } } other::read()",
     ] {
         let error = engine.eval_value(expr).unwrap_err();
         assert!(error.to_string().contains("future"), "{expr}: {error}");
@@ -57,14 +57,14 @@ fn project_entry_cannot_import_a_file_with_executable_initializers() {
 }
 
 #[test]
-fn calling_a_prepared_function_does_not_run_a_later_value_initializer() {
+fn a_prepared_function_can_read_its_modules_static_before_the_module_statement() {
     let source = include_str!("fixtures/forward_value_read.rils");
-    let error = Engine::new().eval_value(source).unwrap_err();
-    let span = error.span();
-    assert_eq!(&source[span.start..span.end], "seed", "{error}");
-    assert!(
-        error.to_string().contains("before initialization"),
-        "{error}"
+    assert_eq!(
+        Engine::new()
+            .eval_value(source)
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
     );
 }
 
@@ -115,4 +115,16 @@ fn function_privacy_survives_incremental_engine_evaluation() {
         .eval_value(include_str!("fixtures/function_visibility/public.rils"))
         .unwrap();
     assert_eq!(result.get_cloned::<i32>(), Ok(42));
+}
+
+#[test]
+fn a_retained_engine_can_reference_previous_constants_and_mutate_a_static() {
+    let mut engine = Engine::new();
+    engine.eval_value("const START: u8 = 40;").unwrap();
+    engine.eval_value("static mut COUNT: u8 = START;").unwrap();
+    engine.eval_value("COUNT = COUNT + 2u8;").unwrap();
+    assert_eq!(
+        engine.eval_value("COUNT").unwrap().get_cloned::<u8>(),
+        Ok(42)
+    );
 }

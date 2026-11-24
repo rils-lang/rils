@@ -430,6 +430,9 @@ pub(super) fn take_variable(
                 format!("module binding `{name}` was read before initialization")
             }
             AccessError::Moved => format!("use of moved value `{name}`"),
+            AccessError::StaticMove => {
+                format!("cannot move a non-Copy value out of static `{name}`")
+            }
             AccessError::Borrowed => format!("cannot move `{name}` while it is referenced"),
             AccessError::PartiallyMoved => format!("use of partially moved value `{name}`"),
         };

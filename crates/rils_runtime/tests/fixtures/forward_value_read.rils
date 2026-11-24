@@ -1,7 +1,7 @@
 let seed = -1;
 let result = model::read();
 mod model {
-    let seed = 42;
+    static seed: i32 = 42;
     pub fn read() -> i32 { seed }
 }
 result

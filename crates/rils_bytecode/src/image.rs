@@ -633,6 +633,7 @@ fn access_error(error: AccessError, span: Span) -> BytecodeError {
         AccessError::Undefined | AccessError::Uninitialized | AccessError::Moved => {
             "use of moved or uninitialized local"
         }
+        AccessError::StaticMove => "cannot move a non-Copy value out of a static",
         AccessError::Borrowed => "cannot move local while it is referenced",
         AccessError::PartiallyMoved => "use of partially moved local",
     };

@@ -71,6 +71,40 @@ pub(super) fn link(
     resolved: &ModuleImports,
     linked: &mut LinkedImports,
 ) -> Result<Vec<String>, RuntimeError> {
+    let mut data_slots = HashMap::new();
+    for entry in resolved
+        .get(&import.span)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.kind == SymbolKind::Variable)
+    {
+        let path = entry
+            .canonical_path
+            .split("::")
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (name, owner) = path.split_last().unwrap();
+        let slot = Environment::resolve_module_environment(environment, owner)
+            .and_then(|scope| scope.borrow().slot(name))
+            .ok_or_else(|| RuntimeError::new("missing imported data", import.span))?;
+        let scope = environment.borrow();
+        let existing = data_slots.get(&entry.name).cloned().or_else(|| {
+            scope
+                .contains_local(&entry.name)
+                .then(|| scope.slot(&entry.name))
+                .flatten()
+        });
+        if (scope.contains_local(&entry.name) || existing.is_some())
+            && !(import.kind == crate::ast::UseImportKind::Glob
+                && existing.is_some_and(|old| Rc::ptr_eq(&old, &slot)))
+        {
+            return Err(RuntimeError::new(
+                format!("name `{}` is already defined", entry.name),
+                import.span,
+            ));
+        }
+        data_slots.insert(entry.name.clone(), slot);
+    }
     let bindings = resolved
         .get(&import.span)
         .into_iter()
@@ -80,11 +114,22 @@ pub(super) fn link(
                 .map(|value| (entry.name.clone(), value))
         })
         .collect::<Vec<_>>();
-    let names = bindings
+    let mut names = bindings
         .iter()
         .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
+    if let Some(name) = names.iter().find(|name| data_slots.contains_key(*name)) {
+        return Err(RuntimeError::new(
+            format!("name `{name}` is already defined"),
+            import.span,
+        ));
+    }
+    names.extend(data_slots.keys().cloned());
     bind_all(bindings, environment, import)?;
+    for (name, slot) in data_slots {
+        environment.borrow_mut().define_slot(name, slot);
+    }
+
     if !names.is_empty() {
         linked
             .entry(import.span)

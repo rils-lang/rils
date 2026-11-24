@@ -500,7 +500,8 @@ pub(super) fn public_names(
         return Ok(Vec::new());
     }
     Ok(match statement {
-        Stmt::Function { name, .. }
+        Stmt::Let { name, .. }
+        | Stmt::Function { name, .. }
         | Stmt::Struct { name, .. }
         | Stmt::Enum { name, .. }
         | Stmt::TypeAlias { name, .. }

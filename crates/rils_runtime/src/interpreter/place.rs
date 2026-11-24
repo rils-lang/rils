@@ -357,6 +357,16 @@ impl Interpreter {
         span: Span,
     ) -> Result<Place, RuntimeError> {
         match expression {
+            Expr::Path { segments, .. } => {
+                let path = segments.join("::");
+                let (owner, name) = environment.borrow().data_owner(&path).ok_or_else(|| {
+                    RuntimeError::new(format!("expected a static place, found `{path}`"), span)
+                })?;
+                let slot = Environment::resolve_module_environment(environment, &owner)
+                    .and_then(|scope| scope.borrow().slot(&name))
+                    .ok_or_else(|| RuntimeError::new("missing static storage", span))?;
+                Ok(Place::Storage { slot, name })
+            }
             Expr::Variable { name, .. } => {
                 let slot = environment.borrow().slot(name).ok_or_else(|| {
                     RuntimeError::new(format!("undefined variable `{name}`"), span)

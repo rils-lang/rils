@@ -12,12 +12,20 @@ use declarations::TypeDeclarations;
 pub type EnvironmentRef = Rc<RefCell<Environment>>;
 pub type StorageRef = Rc<RefCell<StorageSlot>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageOrigin {
+    Local,
+    Constant,
+    Static,
+}
+
 pub struct StorageSlot {
     value: Option<Value>,
     mutable: bool,
     type_annotation: Option<Type>,
     native_declaration: Option<crate::value::storage::NativeDeclaration>,
     references: usize,
+    origin: StorageOrigin,
 }
 
 impl StorageSlot {
@@ -28,7 +36,20 @@ impl StorageSlot {
             type_annotation: None,
             native_declaration: None,
             references: 0,
+            origin: StorageOrigin::Local,
         }
+    }
+
+    pub fn from_module_value(value: Value, mutable: bool, constant: bool, ty: Type) -> Self {
+        let mut slot = Self::uninitialized(mutable);
+        slot.initialize(value);
+        slot.origin = if constant {
+            StorageOrigin::Constant
+        } else {
+            StorageOrigin::Static
+        };
+        slot.type_annotation = Some(ty);
+        slot
     }
 
     pub fn initialize(&mut self, value: Value) {
@@ -50,7 +71,14 @@ impl StorageSlot {
     }
 
     pub fn read(&self) -> Result<Value, AccessError> {
-        self.value.clone().ok_or(AccessError::Moved)
+        let value = self.value.as_ref().ok_or(AccessError::Moved)?;
+        Ok(if self.origin == StorageOrigin::Constant {
+            value
+                .clone_owned()
+                .expect("constant data can be duplicated")
+        } else {
+            value.clone()
+        })
     }
 
     /// Inspect the stored value without cloning its handle or payload.
@@ -58,6 +86,14 @@ impl StorageSlot {
         &self,
         callback: impl FnOnce(&Value) -> Result<R, String>,
     ) -> Result<R, String> {
+        if self.origin == StorageOrigin::Constant {
+            let value = self
+                .value
+                .as_ref()
+                .ok_or("constant has no value")?
+                .clone_owned()?;
+            return callback(&value);
+        }
         callback(
             self.value
                 .as_ref()
@@ -81,10 +117,13 @@ impl StorageSlot {
         if value.is_partially_moved() {
             return Err(AccessError::PartiallyMoved);
         }
-        if value.is_copy() {
+        if self.origin == StorageOrigin::Constant || value.is_copy() {
             return Ok(value
                 .clone_owned()
                 .expect("Copy values can always be duplicated"));
+        }
+        if self.origin == StorageOrigin::Static {
+            return Err(AccessError::StaticMove);
         }
         if self.references > 0 {
             return Err(AccessError::Borrowed);
@@ -501,8 +540,27 @@ impl Environment {
                 mutable,
                 type_annotation,
                 references: 0,
+                origin: StorageOrigin::Local,
             })),
         );
+    }
+
+    pub fn define_slot(&mut self, name: String, slot: StorageRef) {
+        self.names.remove(&name);
+        self.values.insert(name, slot);
+    }
+
+    pub fn module_data_slot(
+        &self,
+        name: &str,
+        context: &crate::runtime_builtins::NativeOwnedContext,
+    ) -> Result<StorageRef, String> {
+        self.declarations
+            .module_data_slot(name, &self.module_path, context)
+    }
+
+    pub fn data_owner(&self, path: &str) -> Option<(Vec<String>, String)> {
+        self.declarations.data_owner(path, &self.module_path)
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -619,6 +677,7 @@ impl Environment {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccessError {
+    StaticMove,
     Undefined,
     Uninitialized,
     Moved,
