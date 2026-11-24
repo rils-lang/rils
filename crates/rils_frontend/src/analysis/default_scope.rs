@@ -39,11 +39,13 @@ impl Analyzer {
             );
         }
         let scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+        let enclosing = std::mem::replace(&mut self.module_scope_start, 0);
         let globs = std::mem::replace(&mut self.glob_imports, vec![false]);
         let saved = std::mem::replace(&mut self.module_path, module.to_vec());
         action(self);
         self.module_path = saved;
         self.scopes = scopes;
+        self.module_scope_start = enclosing;
         self.glob_imports = globs;
     }
 }

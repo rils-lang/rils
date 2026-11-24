@@ -1,6 +1,78 @@
 use rils_bytecode::{BytecodeModule, compile};
 
 #[test]
+fn module_let_access_is_rejected_before_initialization() {
+    let template = include_str!("fixtures/module_visibility/private_let.rils");
+    for access in [
+        "let copy = counter;",
+        "counter = 4;",
+        "fn borrow_it() { let ptr = &mut counter; }",
+        "let copy = super::counter;",
+        "fn read() -> i32 { crate::counter }",
+        "use super::counter as unused;",
+        "mod nested { let copy = counter; }",
+        "pub mod data { let counter = 1; } use self::data as alias; let copy = alias::counter;",
+        "pub mod data { let counter = 1; pub use self::counter as published; }",
+    ] {
+        let source = template.replace("ACCESS", access);
+        let mut engine = rils_runtime::Engine::new();
+        engine.set_output_handler(|_, _| panic!("ran initializer before checking privacy"));
+        let interpreted = engine.eval_value(&source).unwrap_err();
+        let compiled = compile(&source).err().expect("accepted private binding");
+        for (message, span) in [
+            (interpreted.to_string(), interpreted.span()),
+            (compiled.message, compiled.span),
+        ] {
+            assert!(
+                message.contains("private") && message.contains("counter"),
+                "{access}: {message}"
+            );
+            assert!(
+                source[span.start..span.end].contains("counter"),
+                "{access}: {span:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn module_let_shadowing_agrees_across_backends() {
+    let source = include_str!("fixtures/module_visibility/local_lets.rils");
+    let module = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        rils_runtime::eval_value(source).unwrap(),
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn file_module_let_access_points_to_child() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/module_visibility/files/private_let/main.rils");
+    let compiled = rils_bytecode::compile_file(&path)
+        .err()
+        .expect("accepted private binding");
+    let interpreted = rils_runtime::Engine::new()
+        .eval_file_value(path)
+        .unwrap_err();
+    for (message, span) in [
+        (compiled.message, compiled.span),
+        (interpreted.to_string(), interpreted.span()),
+    ] {
+        assert!(message.contains("private"), "{message}");
+        assert_eq!(
+            &include_str!("fixtures/module_visibility/files/private_let/child.rils")
+                [span.start..span.end],
+            "counter"
+        );
+    }
+}
+
+#[test]
 fn private_functions_are_rejected_before_execution_or_bytecode_emission() {
     for (name, source) in [
         (

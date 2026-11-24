@@ -1,0 +1,19 @@
+let counter = 10;
+mod api {
+    pub fn answer() -> i32 { 42 }
+    let counter = 20;
+    assert!(counter == 20);
+}
+mod child {
+    use crate::api::*;
+    fn plus_one(counter: i32) -> i32 { counter + 1 }
+    let mut counter = 1;
+    { counter = plus_one(counter); }
+    assert!(counter == 2 && answer() == 42);
+}
+mod functions {
+    fn counter() -> i32 { 5 }
+    pub fn read() -> i32 { counter() }
+}
+assert!(functions::read() == 5);
+counter == 10

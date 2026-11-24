@@ -10,6 +10,26 @@ struct AccessPath {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn module_let(&self, name: &str, module: &[String]) -> Option<(&str, &[String])> {
+        if self.module_lets.is_empty() {
+            return None;
+        }
+        let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        let (path, owner) = self.module_lets.get_key_value(&resolved.canonical)?;
+        Some((path, owner))
+    }
+
+    /// Module variables have exact-module visibility, including through import aliases.
+    pub fn inaccessible_module_let(
+        &self,
+        name: &str,
+        module: &[String],
+        caller: &[String],
+    ) -> Option<String> {
+        let (path, owner) = self.module_let(name, module)?;
+        (owner != caller).then(|| path.to_owned())
+    }
+
     pub fn inaccessible_function_path(
         &self,
         name: &str,
@@ -38,6 +58,13 @@ impl DeclarationTypeResolver {
     ) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         if let Some(export) = crate::exports::resolve_export(&self.exports, module, &segments) {
+            if self
+                .module_lets
+                .get(&export.canonical_path)
+                .is_some_and(|owner| reexport || owner != module)
+            {
+                return Some(export.canonical_path.clone());
+            }
             return (reexport
                 && !matches!(
                     export.declaration_visibility,
@@ -48,9 +75,13 @@ impl DeclarationTypeResolver {
         let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
         resolved.inaccessible.or_else(|| {
             // Access inside the declaring module does not grant permission to
-            // publish a private function, including through an imported alias.
-            (reexport && self.private_paths.contains_key(&resolved.canonical))
-                .then_some(resolved.canonical)
+            // publish a private declaration, including through an imported alias.
+            (reexport && self.private_paths.contains_key(&resolved.canonical)
+                || self
+                    .module_lets
+                    .get(&resolved.canonical)
+                    .is_some_and(|owner| reexport || owner != module))
+            .then_some(resolved.canonical)
         })
     }
 
@@ -125,6 +156,12 @@ impl DeclarationTypeResolver {
                 canonical: path,
             });
         }
+        if let Some(owner) = self.module_lets.get(&path) {
+            return Some(AccessPath {
+                inaccessible: (owner != caller).then(|| path.clone()),
+                canonical: path,
+            });
+        }
         if self.external_symbols.contains_key(&path) {
             return Some(AccessPath {
                 canonical: path,
@@ -189,6 +226,9 @@ impl DeclarationTypeResolver {
             else {
                 continue;
             };
+            if self.module_lets.contains_key(&candidate.canonical) {
+                continue;
+            }
             // A glob imports exports, even when used inside the target's tree.
             let binding = crate::exports::join_path(&target.canonical, name);
             candidate.inaccessible = target

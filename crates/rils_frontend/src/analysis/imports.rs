@@ -74,7 +74,14 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
         let name_span = import.alias_span.unwrap_or(import.name_span);
         let kind = exported.as_ref().map_or_else(
             || {
-                if rils_builtins::builtin_variant(&import.path.join("::")).is_some() {
+                let path = import.path.join("::");
+                if analyzer
+                    .declaration_types
+                    .module_let(&path, &analyzer.module_path)
+                    .is_some()
+                {
+                    SymbolKind::Variable
+                } else if rils_builtins::builtin_variant(&path).is_some() {
                     SymbolKind::Variant
                 } else if name.chars().next().is_some_and(char::is_uppercase) {
                     SymbolKind::Type

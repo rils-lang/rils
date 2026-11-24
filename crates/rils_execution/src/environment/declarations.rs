@@ -16,6 +16,17 @@ pub(super) struct TypeDeclarations {
 }
 
 impl TypeDeclarations {
+    pub(super) fn inaccessible_module_let(
+        &self,
+        name: &str,
+        module: &[String],
+        caller: &[String],
+    ) -> Option<String> {
+        self.resolver
+            .borrow()
+            .inaccessible_module_let(name, module, caller)
+    }
+
     pub(super) fn register(&self, value: &Declaration) {
         let (name, declaration) = match value {
             Declaration::StructType(value) => (&value.name, Declaration::StructType(value.clone())),
