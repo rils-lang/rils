@@ -1,211 +1,178 @@
-//! Match coverage follows resolved variants, including imported unit variants.
+//! Resolve each constructor and its concrete fields before testing coverage.
+use super::coverage::{Constructor, Cover, Form};
 use super::*;
 use crate::analysis::ExternalModuleExport;
 
-fn variant_name(variant: &ExternalModuleExport) -> &str {
-    variant
-        .canonical_path
-        .rsplit("::")
-        .next()
-        .expect("variant name")
+fn referent(mut ty: &Type) -> &Type {
+    while let Type::Reference { inner, .. } = ty {
+        ty = inner;
+    }
+    ty
 }
 
 impl Checker<'_> {
-    pub(super) fn is_irrefutable(&self, pattern: &Pattern) -> bool {
-        match pattern {
-            Pattern::Wildcard { .. } => true,
-            Pattern::Binding { name, .. } => {
-                self.declarations.variant(name, &self.module).is_none()
-            }
-            _ => false,
-        }
+    fn variant_constructor(
+        &self,
+        variant: &ExternalModuleExport,
+        ty: &Type,
+    ) -> Option<Constructor> {
+        let fields = self.declarations.resolved_variant_fields(variant, ty)?;
+        let name = variant.canonical_path.rsplit("::").next()?.to_owned();
+        let tuple = matches!(variant.inferred_type, Some(Type::Function { .. }));
+        let form = if tuple {
+            Form::Tuple
+        } else if fields.is_empty() {
+            Form::Unit
+        } else {
+            Form::Record
+        };
+        Some(Constructor { name, form, fields })
     }
 
-    fn pattern_variant(&self, pattern: &Pattern) -> Option<&ExternalModuleExport> {
-        let name = match pattern {
+    pub(super) fn constructors(&self, ty: &Type) -> Option<Vec<Constructor>> {
+        let ty = referent(ty);
+        if matches!(ty, Type::Unit) {
+            return Some(vec![Constructor::unit("()".into())]);
+        }
+        if matches!(ty, Type::Bool) {
+            return Some(
+                ["true", "false"]
+                    .map(|name| Constructor::unit(name.into()))
+                    .into(),
+            );
+        }
+        if let Type::Named { name, .. } = ty
+            && let Some(fields) = self.declarations.record_fields(ty)
+        {
+            return Some(vec![Constructor {
+                name: name.clone(),
+                form: Form::Record,
+                fields,
+            }]);
+        }
+        let variants = self.declarations.enum_variants(ty);
+        if !variants.is_empty() {
+            return variants
+                .into_iter()
+                .map(|variant| self.variant_constructor(variant, ty))
+                .collect();
+        }
+        let Type::Named { name, .. } = ty else {
+            return None;
+        };
+        self.enums
+            .get(name)
+            .map(|names| names.iter().cloned().map(Constructor::unit).collect())
+    }
+
+    pub(super) fn coverage_pattern(&mut self, pattern: &Pattern, ty: &Type) -> Option<Cover> {
+        let ty = referent(ty);
+        let path = match pattern {
+            Pattern::Wildcard { .. } => return Some(Cover::Any),
+            Pattern::Literal { value, .. } => {
+                let name = match value {
+                    Literal::Unit if matches!(ty, Type::Unit) => "()".into(),
+                    Literal::Bool(b) if matches!(ty, Type::Bool) => b.to_string(),
+                    _ => literal_key(value)?,
+                };
+                return Some(Cover::Case(Constructor::unit(name), vec![]));
+            }
             Pattern::Binding { name, .. } => name.clone(),
             Pattern::Path { path, .. }
             | Pattern::TupleVariant { path, .. }
             | Pattern::Record { path, .. } => path.join("::"),
-            _ => return None,
         };
-        self.declarations.variant(&name, &self.module)
-    }
-
-    pub(super) fn match_domain(&self, ty: &Type, depth: usize) -> Option<Vec<String>> {
-        if matches!(ty, Type::Bool) {
-            return Some(vec!["true".into(), "false".into()]);
-        }
-        // Recursive payloads have no finite domain. Keep the outer variant and
-        // require an irrefutable payload instead of expanding without a bound.
-        if depth > 16 {
-            return None;
-        }
-        let variants = self.declarations.enum_variants(ty);
-        if variants.is_empty() {
-            return match ty {
-                Type::Named { name, .. } => self.enums.get(name).cloned(),
-                _ => None,
-            };
-        }
-        let mut domain = Vec::new();
-        for variant in variants {
-            let name = variant_name(variant);
-            let fields = self.declarations.resolved_variant_fields(variant, ty)?;
-            if fields.len() == 1
-                && let Some(inner) = fields.get("0")
-            {
-                domain.extend(self.variant_domain(name, inner, depth + 1));
-            } else {
-                domain.push(name.into());
-            }
-            if domain.len() > 256 {
+        let variant = self.declarations.variant(&path, &self.module);
+        let ctor = if let Some(variant) = variant {
+            let Some(ctor) = self.variant_constructor(variant, ty) else {
+                if !matches!(
+                    ty,
+                    Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                ) {
+                    self.diagnostics.push(AnalysisDiagnostic::error(
+                        format!(
+                            "variant `{}` does not belong to matched type `{ty}`",
+                            variant.canonical_path
+                        ),
+                        pattern.span(),
+                    ));
+                }
                 return None;
+            };
+            ctor
+        } else {
+            match pattern {
+                Pattern::Binding { .. } => return Some(Cover::Any),
+                Pattern::Record { .. } => {
+                    let Type::Named { name, .. } = ty else {
+                        return None;
+                    };
+                    let owner = self.declarations.constructor_type(&path, &[], &self.module);
+                    if !matches!(owner, Type::Named { name: owner, .. } if owner == *name) {
+                        return None;
+                    }
+                    Constructor {
+                        name: name.clone(),
+                        form: Form::Record,
+                        fields: self.declarations.record_fields(ty)?,
+                    }
+                }
+                // Host enum paths have already been resolved by the host type table.
+                Pattern::Path { path, .. } if self.declarations.enum_variants(ty).is_empty() => {
+                    let Type::Named { name, .. } = ty else {
+                        return None;
+                    };
+                    let variant = path.last()?;
+                    self.enums
+                        .get(name)?
+                        .contains(variant)
+                        .then(|| Constructor::unit(variant.clone()))?
+                }
+                _ => return None,
             }
-        }
-        Some(domain)
+        };
+        let Some(children) = ctor.pattern_fields(pattern) else {
+            let kind = if variant.is_some() {
+                "variant"
+            } else {
+                "struct"
+            };
+            self.diagnostics.push(AnalysisDiagnostic::error(
+                format!("pattern shape does not match {kind} `{path}`"),
+                pattern.span(),
+            ));
+            return None;
+        };
+        let fields = children
+            .into_iter()
+            .zip(&ctor.fields)
+            .map(|(child, (_, ty))| self.coverage_pattern(child, ty))
+            .collect::<Option<_>>()?;
+        Some(Cover::Case(ctor, fields))
     }
+}
 
-    fn variant_domain(&self, name: &str, inner: &Type, depth: usize) -> Vec<String> {
-        self.match_domain(inner, depth).map_or_else(
-            || vec![name.into()],
-            |domain| {
-                domain
-                    .into_iter()
-                    .map(|key| format!("{name}({key})"))
+impl Constructor {
+    fn pattern_fields<'p>(&self, pattern: &'p Pattern) -> Option<Vec<&'p Pattern>> {
+        match pattern {
+            Pattern::Binding { .. } | Pattern::Path { .. } if self.form == Form::Unit => {
+                Some(Vec::new())
+            }
+            Pattern::TupleVariant { fields, .. }
+                if self.form == Form::Tuple && fields.len() == self.fields.len() =>
+            {
+                Some(fields.iter().collect())
+            }
+            Pattern::Record { fields, .. }
+                if self.form != Form::Tuple && fields.len() == self.fields.len() =>
+            {
+                let named: HashMap<_, _> = fields.iter().map(|(name, p)| (name, p)).collect();
+                self.fields
+                    .iter()
+                    .map(|(name, _)| named.get(name).copied())
                     .collect()
-            },
-        )
-    }
-
-    pub(super) fn pattern_coverage(&self, pattern: &Pattern, ty: &Type) -> Vec<String> {
-        if let Pattern::Literal { value, .. } = pattern {
-            if let Literal::Bool(value) = value
-                && matches!(ty, Type::Bool)
-            {
-                return vec![value.to_string()];
             }
-            return literal_key(value).into_iter().collect();
-        }
-        if let Some(variant) = self.pattern_variant(pattern) {
-            let Some(fields) = self.declarations.resolved_variant_fields(variant, ty) else {
-                return Vec::new();
-            };
-            let name = variant_name(variant);
-            return match pattern {
-                Pattern::Binding { .. } | Pattern::Path { .. } if fields.is_empty() => {
-                    vec![name.into()]
-                }
-                Pattern::TupleVariant {
-                    fields: patterns, ..
-                } if patterns.len() == fields.len() => {
-                    if let [inner] = patterns.as_slice()
-                        && let Some(inner_type) = fields.get("0")
-                    {
-                        if self.is_irrefutable(inner) {
-                            return self.variant_domain(name, inner_type, 1);
-                        }
-                        return self
-                            .pattern_coverage(inner, inner_type)
-                            .into_iter()
-                            .map(|key| format!("{name}({key})"))
-                            .collect();
-                    }
-                    if patterns.iter().all(|pattern| self.is_irrefutable(pattern)) {
-                        vec![name.into()]
-                    } else {
-                        Vec::new()
-                    }
-                }
-                Pattern::Record {
-                    fields: patterns, ..
-                } if patterns.len() == fields.len()
-                    && patterns.iter().all(|(name, pattern)| {
-                        fields.contains_key(name) && self.is_irrefutable(pattern)
-                    }) =>
-                {
-                    vec![name.into()]
-                }
-                _ => Vec::new(),
-            };
-        }
-        // Host enum paths already have portable identities in the host table.
-        match pattern {
-            Pattern::Path { path, .. }
-                if self.declarations.enum_variants(ty).is_empty()
-                    && matches!(ty, Type::Named { name, .. } if self.enums.contains_key(name)) =>
-            {
-                path.last().cloned().into_iter().collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    pub(super) fn check_pattern(&mut self, pattern: &Pattern, ty: &Type) {
-        if matches!(
-            ty,
-            Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
-        ) {
-            return;
-        }
-        let Some(variant) = self.pattern_variant(pattern).cloned() else {
-            return;
-        };
-        let Some(fields) = self.declarations.resolved_variant_fields(&variant, ty) else {
-            self.diagnostics.push(AnalysisDiagnostic::error(
-                format!(
-                    "variant `{}` does not belong to matched type `{ty}`",
-                    variant.canonical_path
-                ),
-                pattern.span(),
-            ));
-            return;
-        };
-        let tuple = matches!(variant.inferred_type, Some(Type::Function { .. }));
-        let valid = match pattern {
-            Pattern::Binding { .. } | Pattern::Path { .. } => !tuple && fields.is_empty(),
-            Pattern::TupleVariant {
-                fields: patterns, ..
-            } => tuple && patterns.len() == fields.len(),
-            Pattern::Record {
-                fields: patterns, ..
-            } => {
-                !tuple
-                    && patterns.len() == fields.len()
-                    && patterns.iter().all(|(name, _)| fields.contains_key(name))
-            }
-            _ => true,
-        };
-        if !valid {
-            self.diagnostics.push(AnalysisDiagnostic::error(
-                format!(
-                    "pattern shape does not match variant `{}`",
-                    variant.canonical_path
-                ),
-                pattern.span(),
-            ));
-            return;
-        }
-        match pattern {
-            Pattern::TupleVariant {
-                fields: patterns, ..
-            } => {
-                for (index, pattern) in patterns.iter().enumerate() {
-                    if let Some(ty) = fields.get(&index.to_string()) {
-                        self.check_pattern(pattern, ty);
-                    }
-                }
-            }
-            Pattern::Record {
-                fields: patterns, ..
-            } => {
-                for (name, pattern) in patterns {
-                    if let Some(ty) = fields.get(name) {
-                        self.check_pattern(pattern, ty);
-                    }
-                }
-            }
-            _ => {}
+            _ => None,
         }
     }
 }

@@ -215,6 +215,15 @@ impl DeclarationTypeResolver {
         matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.contains(field)))
     }
 
+    pub(crate) fn record_fields(&self, ty: &Type) -> Option<Vec<(String, Type)>> {
+        let Type::Named { name, .. } = ty else {
+            return None;
+        };
+        self.fields
+            .contains_key(name)
+            .then(|| self.inline_layouts.instantiated_fields(ty))
+    }
+
     /// Inherent methods take precedence over trait methods with the same name.
     pub fn has_inherent_method(&self, target: &Type, member: &str) -> bool {
         self.inherent_methods.iter().any(|implementation| {
