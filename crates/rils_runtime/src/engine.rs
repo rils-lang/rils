@@ -276,20 +276,9 @@ fn execute_project(
             diagnostic.span,
         ));
     }
-    let source = semantics.entry_source().expect("executable project entry");
-    let module = semantics.module(source).expect("entry module identity");
-    let entry = analysis
-        .def_map
-        .definitions()
-        .find(|definition| {
-            definition.name == "main"
-                && definition.span.source == source
-                && definition.kind == rils_frontend::semantic::SymbolKind::Function
-                && definition.container
-                    == Some(rils_frontend::SymbolContainer::Module(module.path.clone()))
-        })
-        .map(|definition| definition.id)
-        .expect("validated main definition");
+    let entry = rils_frontend::source_file::project_entry(semantics, syntax, analysis)
+        .map_err(|e| RuntimeError::new(e.message, e.span))?
+        .ok_or_else(|| RuntimeError::new("no execution entry was selected", Span::default()))?;
     interpreter.execute_project_with_analysis(syntax, semantics.module_graph(), analysis, entry)
 }
 

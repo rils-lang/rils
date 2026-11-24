@@ -88,6 +88,14 @@ impl ProjectSources {
             .push_root(program);
     }
 
+    pub fn mark_script(&mut self, module_path: &str, path: &Path) {
+        let project = self.project_id();
+        self.session
+            .project_syntax_mut(project)
+            .expect("registered project")
+            .mark_script(module_path, path.to_string_lossy().into_owned());
+    }
+
     pub fn set_module_program(&mut self, source: SourceId, program: Program) {
         let project = self.project_id();
         let module = self

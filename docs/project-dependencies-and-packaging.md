@@ -33,7 +33,7 @@ prelude = "src/prelude.rils"
 
 项目默认根据源码布局判断模式：
 
-- 源码根目录存在 `main.rils` 时，按可执行项目处理，并要求零参数 `fn main()`；
+- 源码根目录存在 `main.rils` 时，该文件提供默认执行入口，可以是 script，也可以是自行声明零参数 `fn main()` 的 lib；
 - 没有 `main.rils` 时，按库项目处理，不要求 `main`；
 - `[lib]` 可以显式声明库项目，并配置库的 prelude。
 

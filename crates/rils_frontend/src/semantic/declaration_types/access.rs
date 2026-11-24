@@ -10,6 +10,29 @@ struct AccessPath {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn script_access(
+        &self,
+        module: &[String],
+        path: &[String],
+        span: Span,
+    ) -> Option<crate::analysis::AnalysisDiagnostic> {
+        let candidate = self.file_modules.script_at_path(module, path, span)?;
+        // An explicit module or type alias in this scope can shadow a sibling script.
+        for end in (1..=path.len()).rev() {
+            if let Some(export) =
+                crate::exports::resolve_export(&self.exports, module, &path[..end])
+            {
+                let canonical: Vec<_> = export
+                    .canonical_path
+                    .split("::")
+                    .map(str::to_owned)
+                    .collect();
+                return self.file_modules.script_at_path(&[], &canonical, span);
+            }
+        }
+        Some(candidate)
+    }
+
     /// Source declarations eligible for per-execution module storage.
     pub fn module_let_declarations(&self) -> impl Iterator<Item = (Span, bool)> + '_ {
         self.module_lets

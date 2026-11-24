@@ -26,7 +26,7 @@ pub fn compile_file(path: impl AsRef<Path>) -> Result<BytecodeModule, CompileErr
     let path = path.as_ref();
     let project = rils_driver::discover_entry_project(path).map_err(project_error)?;
     let host = load_project_host(&project)?;
-    compile_project_file_with_host(path, &project, &host, project.requires_entry())
+    compile_project_file_with_host(path, &project, &host, FileTarget::File)
 }
 
 /// Loads and compiles a Rils module tree using declarations supplied by a host contract.
@@ -36,7 +36,7 @@ pub fn compile_file_with_host(
 ) -> Result<BytecodeModule, CompileError> {
     let path = path.as_ref();
     let project = rils_driver::discover_entry_project(path).map_err(project_error)?;
-    compile_project_file_with_host(path, &project, host, project.requires_entry())
+    compile_project_file_with_host(path, &project, host, FileTarget::File)
 }
 
 /// Compiles a configured library project into a verified `.rilslib` artifact.
@@ -60,10 +60,11 @@ pub fn compile_library(path: impl AsRef<Path>) -> Result<RilsLibrary, CompileErr
     let requested_source = path.is_file()
         && path
             .extension()
-            .is_some_and(|extension| extension == "rils")
-        && project.module_for_file(path).is_some();
+            .is_some_and(|extension| extension == "rils");
     let entry = if requested_source {
         path.to_path_buf()
+    } else if let Some(prelude) = project.prelude() {
+        prelude.to_path_buf()
     } else {
         project
             .modules()
@@ -81,7 +82,13 @@ pub fn compile_library(path: impl AsRef<Path>) -> Result<RilsLibrary, CompileErr
                 )
             })?
     };
-    let module = compile_file(entry)?;
+    let host = load_project_host(&project)?;
+    let target = if requested_source {
+        FileTarget::LibraryFile
+    } else {
+        FileTarget::LibraryProject
+    };
+    let module = compile_project_file_with_host(&entry, &project, &host, target)?;
     RilsLibrary::new(project.name(), module)
         .map_err(|error| CompileError::new(error.to_string(), Span::default()))
 }
@@ -121,11 +128,18 @@ fn load_project_host(project: &Project) -> Result<HostContract, CompileError> {
     Ok(host.unwrap_or_default())
 }
 
+#[derive(PartialEq, Eq)]
+enum FileTarget {
+    File,
+    LibraryFile,
+    LibraryProject,
+}
+
 fn compile_project_file_with_host(
     path: &Path,
     project: &Project,
     host: &HostContract,
-    require_entry: bool,
+    target: FileTarget,
 ) -> Result<BytecodeModule, CompileError> {
     let mut sources = ProjectSources::default();
     sources.register_project(project);
@@ -137,23 +151,50 @@ fn compile_project_file_with_host(
             )
         })?;
         let source_id = sources.register_source(path, &source);
-        if require_entry && project.manifest_path().is_some() {
-            sources.set_entry_source(source_id);
-        }
         let mut program = sources
             .parse(source_id, STANDARD_NATIVE_MACROS)
             .map_err(|error| CompileError::new(error.to_string(), error.span()))?;
+        if target == FileTarget::LibraryFile
+            && rils_frontend::source_file::kind(&program)
+                == rils_frontend::source_file::FileKind::Script
+        {
+            return Err(CompileError::new(
+                "a script cannot be compiled as a library",
+                program.statements.first().unwrap().span(),
+            ));
+        }
+        let executable =
+            target == FileTarget::File && rils_frontend::source_file::has_entry(&program);
+        if executable && project.manifest_path().is_some() {
+            sources.set_entry_source(source_id);
+        }
         rils_driver::load_file_modules(
             &mut program,
             path,
             project,
             STANDARD_NATIVE_MACROS,
             &mut sources,
-            require_entry,
+            executable,
         )
         .map_err(|error| CompileError::new(error.to_string(), error.span()))?;
+        if target == FileTarget::LibraryProject
+            && let Some(syntax) = sources.session().project_syntax(sources.project_id())
+            && syntax.modules().len() == 0
+            && syntax.roots().len() == 0
+        {
+            return Err(CompileError::new(
+                "library project contains only scripts",
+                Span::in_source(source_id, 0, 0),
+            ));
+        }
         sources.analyze_project(host);
-        image::compile_program_with_host_and_session(host, sources.session(), sources.project_id())
+        let mut image = image::compile_program_with_host_and_session(
+            host,
+            sources.session(),
+            sources.project_id(),
+        )?;
+        image.executable = executable;
+        Ok(image)
     })();
     result.map_err(|error| locate_compile_error(error, &sources))
 }

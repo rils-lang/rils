@@ -65,11 +65,12 @@ fn compiles_verifies_and_runs_a_bytecode_module() {
 }
 
 #[test]
-fn displays_help_without_arguments() {
+fn displays_help_on_request() {
     let cli = env!("CARGO_BIN_EXE_rils");
     let help = Command::new(cli)
+        .arg("--help")
         .output()
-        .expect("run rils without arguments");
+        .expect("run rils --help");
     assert!(
         help.status.success(),
         "help failed: {}",
@@ -143,4 +144,34 @@ fn runs_all_bundled_examples() {
     }
 
     fs::remove_dir_all(&working_directory).expect("remove example working directory");
+}
+
+#[test]
+fn default_and_explicit_files_select_independent_entries() {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_entries");
+    let cli = env!("CARGO_BIN_EXE_rils");
+    for (args, expected) in [
+        (vec![], "default"),
+        (vec!["run"], "default"),
+        (vec!["run", "other.rils"], "other"),
+    ] {
+        let output = Command::new(cli)
+            .args(args)
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+    }
+    let output = Command::new(cli)
+        .current_dir(directory.join("without_main"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("main.rils"));
 }

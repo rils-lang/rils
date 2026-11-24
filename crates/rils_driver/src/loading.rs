@@ -6,8 +6,9 @@ use std::{
 
 use rils_frontend::{
     Span,
-    ast::{Program, Stmt, Visibility},
+    ast::{Program, Stmt},
     macros::NativeMacroDefinition,
+    source_file::{self, FileKind},
 };
 use rils_project::{Project, ProjectError};
 
@@ -24,17 +25,21 @@ fn load_external_modules(
     base: &Path,
     native_macros: &[NativeMacroDefinition],
     loading: &mut HashSet<PathBuf>,
+    generated: &mut Vec<rils_frontend::SourceFile>,
     sources: &mut ProjectSources,
 ) -> Result<(), DriverError> {
     for statement in statements {
         let Stmt::Module {
-            name, statements, ..
+            name,
+            statements,
+            name_span,
+            ..
         } = statement
         else {
             continue;
         };
         if let Some(statements) = statements {
-            load_external_modules(statements, base, native_macros, loading, sources)?;
+            load_external_modules(statements, base, native_macros, loading, generated, sources)?;
             continue;
         }
 
@@ -63,13 +68,21 @@ fn load_external_modules(
         let source = fs::read_to_string(&path).map_err(|error| load_error(&path, error))?;
         let source_id = sources.register_source(&path, &source);
         let mut module = sources.parse(source_id, native_macros)?;
+        if source_file::kind(&module) == FileKind::Script {
+            return Err(DriverError::message(
+                format!("cannot import script `{}` as a module", path.display()),
+                *name_span,
+            ));
+        }
         load_external_modules(
             &mut module.statements,
             path.parent().unwrap_or(base),
             native_macros,
             loading,
+            generated,
             sources,
         )?;
+        generated.extend(module.generated_sources);
         loading.remove(&canonical);
         *statements = Some(module.statements);
     }
@@ -95,8 +108,14 @@ pub fn load_file_modules(
             base,
             native_macros,
             &mut loading,
+            &mut program.generated_sources,
             sources,
         )?;
+        if require_entry {
+            let source = sources.source_id(entry_path).expect("registered entry");
+            source_file::prepare_entry(program, source, true)
+                .map_err(|error| DriverError::message(error.message, error.span))?;
+        }
         sources.push_root_program(program.clone());
         return Ok(());
     }
@@ -118,22 +137,23 @@ pub fn load_file_modules(
             project.manifest_path().unwrap().display()
         )));
     }
-    let entry_statements = if require_entry {
-        prepare_project_entry(std::mem::take(&mut program.statements))?
-    } else {
-        reject_external_module_declarations(&program.statements)?;
-        std::mem::take(&mut program.statements)
-    };
     let mut entry_program = program.clone();
-    entry_program.statements = entry_statements;
+    let entry_kind = source_file::kind(program);
+    reject_external_module_declarations(&program.statements)?;
+    if require_entry {
+        let source = entry_source.expect("registered entry");
+        source_file::prepare_entry(&mut entry_program, source, false)
+            .map_err(|error| DriverError::message(error.message, error.span))?;
+    }
     if entry_is_prelude {
+        validate_prelude(program, entry_path)?;
         sources.push_root_program(entry_program.clone());
     } else if let Some(prelude_path) = project.prelude() {
         let source =
             fs::read_to_string(prelude_path).map_err(|error| load_error(prelude_path, error))?;
         let source_id = sources.register_source(prelude_path, &source);
         let prelude = sources.parse(source_id, native_macros)?;
-        reject_external_module_declarations(&prelude.statements)?;
+        validate_prelude(&prelude, prelude_path)?;
         sources.push_root_program(prelude);
     }
     for dependency in project.dependencies() {
@@ -144,7 +164,7 @@ pub fn load_file_modules(
             fs::read_to_string(prelude_path).map_err(|error| load_error(prelude_path, error))?;
         let source_id = sources.register_source(prelude_path, &source);
         let prelude = sources.parse(source_id, native_macros)?;
-        reject_external_module_declarations(&prelude.statements)?;
+        validate_prelude(&prelude, prelude_path)?;
         sources.push_root_program(prelude);
     }
     for file in project.modules() {
@@ -152,12 +172,22 @@ pub fn load_file_modules(
             .source_id(&file.path)
             .expect("project modules were registered before loading");
         let module_program = if entry_source == Some(file_source) {
+            if entry_kind == FileKind::Script {
+                sources.mark_script(&file.module_path, &file.path);
+                if !require_entry {
+                    continue;
+                }
+            }
             entry_program.clone()
         } else {
             let source =
                 fs::read_to_string(&file.path).map_err(|error| load_error(&file.path, error))?;
             let source_id = sources.register_source(&file.path, &source);
             let program = sources.parse(source_id, native_macros)?;
+            if source_file::kind(&program) == FileKind::Script {
+                sources.mark_script(&file.module_path, &file.path);
+                continue;
+            }
             reject_external_module_declarations(&program.statements)?;
             program
         };
@@ -166,43 +196,14 @@ pub fn load_file_modules(
     Ok(())
 }
 
-fn prepare_project_entry(statements: Vec<Stmt>) -> Result<Vec<Stmt>, DriverError> {
-    reject_external_module_declarations(&statements)?;
-    let mut found = false;
-    let mut prepared = Vec::with_capacity(statements.len());
-    for mut statement in statements {
-        match &statement {
-            Stmt::Function {
-                name,
-                parameters,
-                span,
-                ..
-            } if name == "main" => {
-                if found {
-                    return Err(DriverError::message(
-                        "project entry contains more than one `fn main()`",
-                        *span,
-                    ));
-                }
-                if !parameters.is_empty() {
-                    return Err(DriverError::message(
-                        "project entry `fn main()` must not have parameters",
-                        *span,
-                    ));
-                }
-                found = true;
-                statement.set_visibility(Visibility::Public);
-                prepared.push(statement);
-            }
-            _ => prepared.push(statement),
-        }
-    }
-    if !found {
-        return Err(message(
-            "a rils.toml project entry must define a zero-parameter `fn main()`".into(),
+fn validate_prelude(program: &Program, path: &Path) -> Result<(), DriverError> {
+    if source_file::kind(program) == FileKind::Script {
+        return Err(DriverError::message(
+            format!("cannot import script `{}` as a prelude", path.display()),
+            program.statements.first().unwrap().span(),
         ));
     }
-    Ok(prepared)
+    reject_external_module_declarations(&program.statements)
 }
 
 fn reject_external_module_declarations(statements: &[Stmt]) -> Result<(), DriverError> {

@@ -15,6 +15,7 @@ impl Default for DeclarationTypeResolver {
             imports: Default::default(),
             globs: Default::default(),
             private_paths: Default::default(),
+            file_modules: Default::default(),
             module_lets: Default::default(),
             functions: Default::default(),
             function_definitions: Default::default(),

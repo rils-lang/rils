@@ -86,6 +86,7 @@ pub struct DeclarationTypeResolver {
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
     module_lets: HashMap<String, ModuleLet>,
+    pub(crate) file_modules: std::sync::Arc<crate::source_file::FileModules>,
     functions: HashMap<String, crate::Span>,
     function_definitions: HashMap<crate::Span, GenericFunctionDeclaration>,
     traits: HashMap<String, traits::TraitDeclaration>,

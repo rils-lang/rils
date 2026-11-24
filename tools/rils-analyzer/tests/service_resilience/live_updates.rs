@@ -287,3 +287,37 @@ fn live_updates_reopen_loose_documents_without_reusing_a_different_source_identi
     );
     client.shutdown();
 }
+
+#[test]
+fn turning_a_library_into_a_script_invalidates_its_imports() {
+    let mut client = start();
+    let origin = fixture("reexports/one/src/origin.rils");
+    let api = fixture("reexports/one/src/api.rils");
+    let original = fs::read_to_string(&origin).unwrap();
+    open(&mut client, &api, &fs::read_to_string(&api).unwrap());
+    open(&mut client, &origin, &original);
+    change(
+        &mut client,
+        &origin,
+        &format!("{original}\nlet local = 1;"),
+        2,
+    );
+    client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument":{"uri":uri(&api)}}),
+    );
+    assert!(
+        diagnostics(&client, &api)
+            .to_string()
+            .contains("cannot import script"),
+        "{}",
+        diagnostics(&client, &api)
+    );
+    change(&mut client, &origin, &original, 3);
+    client.request(
+        "textDocument/documentSymbol",
+        json!({"textDocument":{"uri":uri(&api)}}),
+    );
+    assert_eq!(diagnostics(&client, &api), json!([]));
+    client.shutdown();
+}

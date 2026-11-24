@@ -24,4 +24,3 @@ fn main() -> i32 {
     assert!(borrowed(&record) == 22);
     score(Empty) + score(Value(20)) + score(Record { value: calculate(21) })
 }
-main()

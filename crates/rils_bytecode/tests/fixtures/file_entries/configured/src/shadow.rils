@@ -1,0 +1,2 @@
+use crate::library as other;
+other::answer(40)
