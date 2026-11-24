@@ -35,7 +35,14 @@ pub unsafe extern "C" fn rils_instance_create(
                     Span::default(),
                 );
             }
+            let template = state.modules.get(module).expect("validated module");
+            let bound_module = std::rc::Rc::new(Module {
+                runtime,
+                bytecode: template.bytecode.instantiate(),
+                source_name: template.source_name.clone(),
+            });
             let instance = state.instances.insert(Instance {
+                bound_module,
                 runtime,
                 module,
                 script_values: Vec::new(),
@@ -121,7 +128,7 @@ pub unsafe extern "C" fn rils_instance_execute(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {
@@ -211,7 +218,7 @@ pub unsafe extern "C" fn rils_instance_call(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {

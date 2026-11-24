@@ -41,7 +41,7 @@ pub unsafe extern "C" fn rils_script_value_create_default(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {
@@ -201,7 +201,7 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((
                 runtime_value.max_steps,
                 runtime_value.host.clone(),
