@@ -1,0 +1,6 @@
+mod counter;
+use counter::{apply, Change};
+
+pub fn tick(enabled: bool) -> i32 {
+    apply(Change::Add(enabled, 1))
+}

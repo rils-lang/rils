@@ -97,3 +97,9 @@ C# 低层 P/Invoke 已由 `python tools/generate-csharp-bindings.py` 从头文�
 最小调用示例和复制说明见
 [`tools/rils-capi/csharp/README.md`](../../tools/rils-capi/csharp/README.md)。端到端冒烟项目会加载真实
 Windows DLL，覆盖函数调用、128 位整数、Unicode scalar、编译诊断和父子句柄级联释放。
+其中的多文件计数器用例在删除编译用的源码目录后，将字节码加载到新 runtime，检查同一实例连续调用的结果和不同实例的静态量隔离。
+运行上面的构建命令后，可在仓库根目录执行此项验证。
+
+```console
+dotnet run --project tools/rils-capi/csharp/Rils.CSharp.SmokeTests --configuration Release
+```
