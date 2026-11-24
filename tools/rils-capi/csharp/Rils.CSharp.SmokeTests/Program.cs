@@ -39,6 +39,19 @@ using (var runtime = new RilsRuntime())
     Equal(41, second.Call("tick").AsI32(), "independent instance static");
 }
 
+byte[] counterImage = CompileCounterFixture();
+using (var player = new RilsRuntime())
+{
+    player.AllowStandardLibrary();
+    using var counter = player.LoadBytecode(counterImage);
+    using var first = counter.CreateInstance();
+    using var second = counter.CreateInstance();
+    Equal(41, first.Call("tick", true).AsI32(), "loaded library initial static");
+    Equal(42, first.Call("tick", true).AsI32(), "loaded library persistent static");
+    Equal(41, second.Call("tick", true).AsI32(), "loaded library independent instance");
+    Equal(42, first.Call("tick", false).AsI32(), "disabled change preserves first instance");
+}
+
 ulong stableHostId = RilsHostStableId.FromCanonicalName(
     "UnityEngine.CoreModule:UnityEngine.Time.get_deltaTime():System.Single");
 Equal(
@@ -468,3 +481,25 @@ Equal(true, childModule.IsDisposed, "module cascade disposal");
 Equal(true, childInstance.IsDisposed, "instance cascade disposal");
 
 Console.WriteLine("Rils.CSharp managed smoke tests passed.");
+
+static byte[] CompileCounterFixture()
+{
+    string fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "BytecodeCounter");
+    string sources = Path.Combine(Path.GetTempPath(), $"rils-counter-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(sources);
+    try
+    {
+        foreach (string file in Directory.EnumerateFiles(fixture, "*.rils"))
+        {
+            File.Copy(file, Path.Combine(sources, Path.GetFileName(file)));
+        }
+        using var compiler = new RilsRuntime();
+        compiler.AllowStandardLibrary();
+        using var module = compiler.CompileFile(Path.Combine(sources, "lib.rils"));
+        return module.GetBytecode();
+    }
+    finally
+    {
+        Directory.Delete(sources, recursive: true);
+    }
+}

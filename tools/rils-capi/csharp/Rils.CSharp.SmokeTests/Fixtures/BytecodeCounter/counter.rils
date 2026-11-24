@@ -1,0 +1,12 @@
+pub enum Change { Add(bool, i32) }
+
+static mut COUNT: i32 = START;
+const START: i32 = 40;
+
+pub fn apply(change: Change) -> i32 {
+    match change {
+        Change::Add(true, amount) => { COUNT = COUNT + amount; }
+        Change::Add(false, _) => {}
+    }
+    COUNT
+}
