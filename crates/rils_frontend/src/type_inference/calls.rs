@@ -12,7 +12,7 @@ impl Inferencer<'_> {
             .get(name)
             .is_some_and(|definition| definition.implemented_traits.contains(trait_name));
         if self.declaration_types.is_declared_type(name) {
-            return source_impl;
+            return source_impl || self.declaration_types.implements_trait(target, trait_name);
         }
         source_impl
             || crate::standard_library::builtin_owner_name(target)
@@ -207,6 +207,61 @@ impl Inferencer<'_> {
                 .get(&(owner.to_owned(), name.clone()))
                 .map(|ty| ty.substitute(&substitutions))
         }))
+    }
+
+    pub(super) fn constrained_member_call_type(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Type],
+    ) -> Option<Type> {
+        let Expr::Member { object, name, .. } = callee else {
+            return None;
+        };
+        let receiver = self
+            .result
+            .expression_types_by_id
+            .get(&self.expression_ids.id(object))?
+            .clone();
+        let target = self
+            .declaration_types
+            .member_target(&receiver, name)
+            .clone();
+        let mut candidates = self
+            .declaration_types
+            .member_call_candidates(&target, name, arguments);
+        if candidates.is_empty() {
+            let fixed_target = self.resolve_type(&target);
+            let fixed_arguments = arguments
+                .iter()
+                .map(|ty| self.resolve_type(ty))
+                .collect::<Vec<_>>();
+            if fixed_target != target || fixed_arguments != arguments {
+                candidates = self.declaration_types.member_call_candidates(
+                    &fixed_target,
+                    name,
+                    &fixed_arguments,
+                );
+                if candidates.len() == 1 {
+                    self.unify(&target, &fixed_target);
+                }
+            }
+        }
+        let [
+            (
+                _,
+                Type::Function {
+                    parameters: Some(parameters),
+                    return_type,
+                },
+            ),
+        ] = candidates.as_slice()
+        else {
+            return None;
+        };
+        Some(Type::function(
+            parameters.get(1..)?.to_vec(),
+            (**return_type).clone(),
+        ))
     }
 
     pub(super) fn partial_member_call_type(

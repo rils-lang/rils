@@ -88,16 +88,22 @@ fn low_level_native_trait_methods_supply_evidence_without_a_cursor_type_name() {
         let captured_drops = drops.clone();
         let mut engine = Engine::new();
         engine
-            .register_module_function("host", "cursor", 0, 0, move |_| {
-                NativeObject::new(
-                    descriptor.clone(),
-                    HostCursor {
-                        position: 0,
-                        drops: captured_drops.clone(),
-                    },
-                )
-                .map(Value::Native)
-            })
+            .register_module_typed_function(
+                "host",
+                "cursor",
+                vec![],
+                Type::named("HostCursor"),
+                move |_| {
+                    NativeObject::new(
+                        descriptor.clone(),
+                        HostCursor {
+                            position: 0,
+                            drops: captured_drops.clone(),
+                        },
+                    )
+                    .map(Value::Native)
+                },
+            )
             .unwrap();
         assert_eq!(
             engine.eval_value(source).unwrap(),

@@ -131,9 +131,12 @@ impl Interpreter {
                         .apply_declared(value, expected)
                         .map_err(|message| RuntimeError::new(message, *span))?;
                 }
-                environment
-                    .borrow_mut()
-                    .define(name.clone(), value, *mutable, type_annotation);
+                environment.borrow_mut().define(
+                    name.clone(),
+                    value,
+                    *mutable,
+                    contextual_type.cloned(),
+                );
                 Ok(Flow::Value(Value::from(
                     rils_execution::value::native_unit(),
                 )))

@@ -3,16 +3,17 @@ use super::*;
 impl Analyzer {
     pub(super) fn macros(&mut self, program: &Program) {
         for definition in &program.macros {
-            let definition_id =
-                self.definition_only(&definition.name, definition.name_span, SymbolKind::Macro);
+            let definition_id = definition
+                .name_span
+                .map(|span| self.definition_only(&definition.name, span, SymbolKind::Macro));
             for span in &definition.references {
                 self.result.symbols.push(SymbolOccurrence {
                     external_function: None,
                     name: definition.name.clone(),
                     span: *span,
-                    definition_span: Some(definition.name_span),
+                    definition_span: definition.name_span,
                     symbol_id: None,
-                    definition_id: Some(definition_id),
+                    definition_id,
                     kind: SymbolKind::Macro,
                     is_definition: false,
                     inferred_type: None,

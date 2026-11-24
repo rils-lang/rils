@@ -206,3 +206,70 @@ fn discovered_bad_manifest_and_unreadable_source_leave_other_files_available() {
     );
     client.shutdown();
 }
+
+#[test]
+fn loose_script_exposes_source_tokens_and_hover_types() {
+    let mut client = Client::start(json!({"capabilities": {}}), None);
+    let uri = "file:///fallible_pipeline.rils";
+    let source = include_str!("../../../examples/fallible_pipeline.rils");
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": uri, "languageId": "rils", "version": 1, "text": source
+        }}),
+    );
+    let location = |needle: &str, extra: usize| {
+        let prefix = &source[..source.find(needle).unwrap() + extra];
+        json!({"line": prefix.bytes().filter(|byte| *byte == b'\n').count(),
+            "character": prefix.rsplit('\n').next().unwrap().len()})
+    };
+    let mut hover = |needle, extra: usize| {
+        client.request(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": uri}, "position": location(needle, extra)
+            }),
+        )["result"]
+            .clone()
+    };
+    assert!(hover("struct Request", 1).is_null());
+    assert_eq!(
+        hover("let value = match", 4)["contents"]["value"],
+        "```rils\nlet value: i32\n```"
+    );
+    assert!(
+        hover("assert!(", 6)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("macro assert!")
+    );
+    assert!(
+        hover("payload: i32", 9)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("```rils\ni32\n```")
+    );
+
+    let document = json!({"textDocument": {"uri":uri}});
+    let outline = client.request("textDocument/documentSymbol", document.clone());
+    assert!(!outline["result"].to_string().contains("#script_entry"));
+    let tokens = client.request("textDocument/semanticTokens/full", document);
+    let mut line = 0;
+    let mut character = 0;
+    let mut at_macro = Vec::new();
+    let macro_line = location("assert!(", 0)["line"].as_u64().unwrap();
+    for token in tokens["result"]["data"].as_array().unwrap().chunks_exact(5) {
+        let delta = token[0].as_u64().unwrap();
+        line += delta;
+        character = if delta == 0 { character } else { 0 } + token[1].as_u64().unwrap();
+        assert!(
+            line != 0 || character >= 7,
+            "a generated symbol covers the struct keyword"
+        );
+        if line == macro_line && character == 0 {
+            at_macro.push((token[2].as_u64().unwrap(), token[3].as_u64().unwrap()));
+        }
+    }
+    assert_eq!(at_macro, [(6, 12)]);
+    client.shutdown();
+}

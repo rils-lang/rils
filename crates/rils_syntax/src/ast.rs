@@ -22,7 +22,8 @@ pub struct Program {
 #[derive(Clone, Debug)]
 pub struct MacroSymbol {
     pub name: String,
-    pub name_span: Span,
+    /// Native macro declarations have no definition in this source file.
+    pub name_span: Option<Span>,
     pub references: Vec<Span>,
 }
 

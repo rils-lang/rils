@@ -23,7 +23,10 @@ fn distinct_user_types_do_not_match_formatting_trait_signatures() {
         ("&mut Output", "&mut other::Formatter"),
         ("Result<(), Error>", "Result<(), other::Formatter>"),
     ] {
-        let source = fixture.replace(old, new);
+        // Keep the body valid for both receiver types so the diagnostic tests the trait signature.
+        let source = fixture
+            .replace("formatter.write_str(\"label\")", "Ok(())")
+            .replace(old, new);
         let error = eval_value(&source).expect_err("different declarations must not match");
         assert!(
             error.to_string().contains("does not match"),

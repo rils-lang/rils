@@ -494,7 +494,7 @@ pub(super) fn semantic_token_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Variable => 0,
         SymbolKind::Parameter => 1,
         SymbolKind::Function => 2,
-        SymbolKind::Macro => 2,
+        SymbolKind::Macro => 12,
         SymbolKind::Type => 3,
         SymbolKind::Trait => 6,
         SymbolKind::Field => 7,

@@ -21,7 +21,7 @@ pub(super) fn start() -> Result<(), AnyError> {
                 "tokenTypes": [
                     "variable", "parameter", "function", "type", "class",
                     "enum", "interface", "property", "method", "enumMember", "namespace",
-                    "keyword"
+                    "keyword", "macro"
                 ],
                 "tokenModifiers": ["declaration"]
             },

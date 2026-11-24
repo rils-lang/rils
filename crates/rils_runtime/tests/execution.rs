@@ -470,7 +470,7 @@ fn enforces_configured_execution_limits() {
     let error = engine
         .eval_value(
             r#"
-            fn recurse() {
+            fn recurse() -> () {
                 recurse()
             }
             recurse()

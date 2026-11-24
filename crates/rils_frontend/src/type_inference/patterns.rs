@@ -50,6 +50,7 @@ impl Inferencer<'_> {
                         },
                     },
                 );
+                self.track_inferred_binding(name, *span, *span, None);
                 self.type_hint(*span, expected.clone(), ": ");
             }
             Pattern::TupleVariant { path, fields, .. } => {

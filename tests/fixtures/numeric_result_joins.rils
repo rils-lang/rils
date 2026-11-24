@@ -1,0 +1,17 @@
+fn pick(flag: bool) {
+    if flag { return 41u8; }
+    42
+}
+
+fn extract(input: Option<u8>) -> u8 {
+    let item = match input { Some(item) => item, None => { return 0; } };
+    item
+}
+
+let narrow = match pick(false) {
+    0 => 0,
+    42 => 42u8,
+    _ => 2,
+};
+let zeros = match true { true => [0.0], false => [0.0f32] };
+extract(Some(narrow)) == 42u8 && zeros[0] == 0.0f32

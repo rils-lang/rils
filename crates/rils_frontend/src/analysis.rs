@@ -716,13 +716,20 @@ impl Analyzer {
             &inference.expression_types_by_id,
             &self.result.typeck_results,
         );
-        self.result.diagnostics.extend(crate::control_flow::analyze(
+        let control_flow = crate::control_flow::analyze(
             program,
             expression_types,
             self.host_contract.as_ref(),
             &self.module_path,
             &declaration_types,
-        ));
+        );
+        self.result.checked_type_diagnostics.extend(
+            control_flow
+                .iter()
+                .filter(|error| error.severity == DiagnosticSeverity::Error)
+                .cloned(),
+        );
+        self.result.diagnostics.extend(control_flow);
         let ownership = crate::ownership::analyze(
             program,
             &inference.binding_types,
@@ -783,6 +790,20 @@ impl Analyzer {
             &declaration_types,
             &self.module_path,
         ));
+        for (initializer, diagnostic) in inference.inference_diagnostics {
+            let cause = self.result.diagnostics.iter().find(|error| {
+                error.severity == DiagnosticSeverity::Error
+                    && error.span.source == initializer.source
+                    && error.span.start >= initializer.start
+                    && error.span.end <= initializer.end
+            });
+            if let Some(cause) = cause {
+                self.result.checked_type_diagnostics.push(cause.clone());
+            } else {
+                self.result.diagnostics.push(diagnostic.clone());
+                self.result.checked_type_diagnostics.push(diagnostic);
+            }
+        }
         self.result.sort_diagnostics();
         let definition_ids = self
             .result

@@ -1081,7 +1081,9 @@ fn integer_ranges_work_with_for_loops() {
 
     let error = eval_value("for value in 0..2.5 {}").unwrap_err();
     assert!(
-        error.to_string().contains("unsupported native instance"),
+        error
+            .to_string()
+            .contains("range bounds do not match a declared native instance"),
         "{error}"
     );
 }
@@ -3279,7 +3281,7 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
     let mut engine = Engine::new();
     let counter_type = engine.register_native_type("host", "Counter").unwrap();
     counter_type
-        .register_method("next", 0, 0, |arguments| {
+        .register_typed_method("next", vec![], Type::I32, |arguments| {
             let counter = arguments[0]
                 .host_payload::<std::cell::Cell<i32>>()
                 .ok_or_else(|| "invalid Counter receiver".to_string())?;
@@ -3290,13 +3292,19 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
         .unwrap();
     let constructor_type = counter_type.clone();
     engine
-        .register_module_function("host", "counter", 1, 1, move |arguments| {
-            let initial = arguments[0]
-                .get_cloned::<i32>()
-                .ok()
-                .ok_or("counter expects i32")?;
-            Ok(constructor_type.value(std::cell::Cell::new(initial)))
-        })
+        .register_module_typed_function(
+            "host",
+            "counter",
+            vec![Type::I32],
+            Type::named("host::Counter"),
+            move |arguments| {
+                let initial = arguments[0]
+                    .get_cloned::<i32>()
+                    .ok()
+                    .ok_or("counter expects i32")?;
+                Ok(constructor_type.value(std::cell::Cell::new(initial)))
+            },
+        )
         .unwrap();
 
     assert_eq!(
@@ -3304,9 +3312,10 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
             .eval_value(
                 r#"
                     use host::Counter;
-                    let counter: Counter = host::counter(40);
+                    let counter = host::counter(40);
                     counter.next();
-                    counter.next()
+                    let count = counter.next();
+                    count
                 "#,
             )
             .unwrap(),
