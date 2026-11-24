@@ -149,6 +149,14 @@ impl Inferencer<'_> {
         ty
     }
 
+    pub(super) fn require_value_type(&mut self, expression: &Expr, subject: &'static str) {
+        self.value_expressions.push((
+            self.expression_ids.id(expression),
+            expression.span(),
+            subject,
+        ));
+    }
+
     fn expression_inner(&mut self, expression: &Expr, id: ExprId, returns: &mut Vec<Type>) -> Type {
         if let Some((identity, signature)) = crate::semantic::callee_span(expression)
             .and_then(|span| self.function_bindings.external(span))
@@ -178,6 +186,16 @@ impl Inferencer<'_> {
                 .map(|binding| binding.ty.clone())
                 .or_else(|| {
                     self.declaration_types
+                        .session_binding_type(name, &self.module_path)
+                        .cloned()
+                })
+                .or_else(|| {
+                    self.declaration_types
+                        .function(name, &self.module_path)
+                        .map(|function| function.signature)
+                })
+                .or_else(|| {
+                    self.declaration_types
                         .data_path(name, &self.module_path)
                         .map(|(_, item)| item.ty.clone())
                 })
@@ -195,17 +213,11 @@ impl Inferencer<'_> {
                     .host_types
                     .resolved_expression_path(expression)
                     .unwrap_or(segments);
-                let source_function = matches!(expression, Expr::GenericPath { .. })
-                    .then(|| {
-                        let name = segments.join("::");
-                        match self.function_bindings.get(&name, expression.span()) {
-                            Some(definition) => {
-                                self.declaration_types.function_by_definition(definition)
-                            }
-                            None => self.declaration_types.function(&name, &self.module_path),
-                        }
-                    })
-                    .flatten();
+                let path = segments.join("::");
+                let source_function = match self.function_bindings.get(&path, expression.span()) {
+                    Some(definition) => self.declaration_types.function_by_definition(definition),
+                    None => self.declaration_types.function(&path, &self.module_path),
+                };
                 if let Some(declaration) = source_function {
                     let substitutions = declaration
                         .parameters
@@ -217,7 +229,6 @@ impl Inferencer<'_> {
                         .declaration_types
                         .resolve_canonical(&declaration.signature.substitute(&substitutions));
                 }
-                let path = segments.join("::");
                 if let Some((_, item)) = self.declaration_types.data_path(&path, &self.module_path)
                 {
                     return item.ty.clone();
@@ -295,26 +306,8 @@ impl Inferencer<'_> {
                     })
                     .or_else(|| self.nominal_variant_type(expression))
                     .or_else(|| {
-                        segments
-                            .first()
-                            .and_then(|name| {
-                                if name == "Self" {
-                                    self.lookup("Self").map(|binding| binding.ty.clone())
-                                } else {
-                                    self.types.contains_key(name).then(|| Type::Named {
-                                        name: name.clone(),
-                                        arguments: Vec::new(),
-                                    })
-                                }
-                            })
-                            .or_else(|| {
-                                segments.last().and_then(|variant| {
-                                    self.variant_owners.get(variant).map(|owner| Type::Named {
-                                        name: owner.clone(),
-                                        arguments: Vec::new(),
-                                    })
-                                })
-                            })
+                        self.declaration_types
+                            .variant_value_type(&path, &self.module_path)
                     })
                     .unwrap_or(Type::Unknown)
             }
@@ -387,7 +380,28 @@ impl Inferencer<'_> {
             }
             Expr::Member { object, name, .. } => {
                 let object_type = self.expression(object, returns);
-                self.field_type(&object_type, name)
+                let member = self.field_type(&object_type, name);
+                if member == Type::Unknown {
+                    let resolved = self.resolve_type(&object_type);
+                    let mut owner = &resolved;
+                    while let Type::Reference { inner, .. } = owner {
+                        owner = inner;
+                    }
+                    if matches!(owner, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                        || crate::standard_library::builtin_owner_name(owner).is_some()
+                        || matches!(owner, Type::Tuple(_))
+                    {
+                        self.require_value_type(expression, "member");
+                    }
+                    if resolved != object_type {
+                        let member = self.field_type(&resolved, name);
+                        if member != Type::Unknown {
+                            self.unify(&object_type, &resolved);
+                            return member;
+                        }
+                    }
+                }
+                member
             }
             Expr::Index { object, index, .. } => {
                 let object = self.expression(object, returns);
@@ -414,16 +428,12 @@ impl Inferencer<'_> {
             Expr::Array {
                 elements, repeat, ..
             } => {
-                let mut element_type: Option<Type> = None;
-                for element in elements {
-                    let actual = self.expression(element, returns);
-                    element_type = Some(if let Some(current) = element_type {
-                        self.merge_inferred_types(&current, &actual)
-                            .unwrap_or(Type::Unknown)
-                    } else {
-                        actual
-                    });
-                }
+                let element_types: Vec<_> = elements
+                    .iter()
+                    .map(|element| self.expression(element, returns))
+                    .collect();
+                let element_type = (!element_types.is_empty())
+                    .then(|| self.join_values(element_types, expression.span(), "array element"));
                 let length = repeat
                     .as_ref()
                     .and_then(|repeat| match repeat.as_ref() {
@@ -449,6 +459,7 @@ impl Inferencer<'_> {
                 if let Some(element_type) = &element_type {
                     for element in elements {
                         self.apply_expected_type(element, element_type);
+                        self.require_value_type(element, "array element");
                     }
                 }
                 Type::Array {
@@ -571,8 +582,9 @@ impl Inferencer<'_> {
             Expr::Range { start, end, .. } => {
                 let start = self.expression(start, returns);
                 let end = self.expression(end, returns);
-                self.unify(&start, &end);
-                let item = merge_types(&start, &end).unwrap_or(start);
+                let item = self
+                    .merge_inferred_types(&start, &end)
+                    .unwrap_or(Type::Unknown);
                 crate::standard_library::syntax_constructor_type("range", &[item.clone(), item])
                     .unwrap_or(Type::Unknown)
             }
@@ -586,6 +598,11 @@ impl Inferencer<'_> {
                     .collect::<Vec<_>>();
                 let callee_type = self
                     .partial_member_call_type(callee, &argument_types, id)
+                    .or_else(|| {
+                        (callee_type == Type::Unknown)
+                            .then(|| self.constrained_member_call_type(callee, &argument_types))
+                            .flatten()
+                    })
                     .or_else(|| self.trait_call_type(callee, &argument_types))
                     .or_else(|| self.builtin_receiver_call_type(callee, &argument_types))
                     .unwrap_or(callee_type);
@@ -665,12 +682,30 @@ impl Inferencer<'_> {
                 let else_type = else_branch
                     .as_ref()
                     .map_or(Type::Unit, |branch| self.expression(branch, returns));
-                let merged = self
-                    .merge_inferred_types(&then_type, &else_type)
-                    .unwrap_or(Type::Unknown);
+                let merged = if crate::control_flow::block_diverges(then_branch) {
+                    else_type
+                } else if else_branch
+                    .as_deref()
+                    .is_some_and(crate::control_flow::expression_diverges)
+                {
+                    then_type
+                } else if else_branch.is_some() {
+                    self.join_values([then_type, else_type], expression.span(), "if branch")
+                } else {
+                    self.merge_inferred_types(&then_type, &else_type)
+                        .unwrap_or(Type::Unknown)
+                };
                 self.apply_expected_block_tail(then_branch, &merged);
                 if let Some(branch) = else_branch {
                     self.apply_expected_type(branch, &merged);
+                    if let Some(Stmt::Expr {
+                        expression,
+                        terminated: false,
+                    }) = then_branch.statements.last()
+                    {
+                        self.require_value_type(expression, "if branch");
+                    }
+                    self.require_value_type(branch, "else branch");
                 }
                 merged
             }
@@ -678,14 +713,21 @@ impl Inferencer<'_> {
                 let value_type = self.expression(value, returns);
                 let mut arm_types = Vec::new();
                 for arm in arms {
-                    arm_types.push(self.with_scope_value(|inferencer| {
+                    let ty = self.with_scope_value(|inferencer| {
                         inferencer.infer_arm_pattern(arm, &value_type);
                         inferencer.expression(&arm.expression, returns)
-                    }));
+                    });
+                    if !crate::control_flow::expression_diverges(&arm.expression) {
+                        arm_types.push(ty);
+                    }
                 }
-                let merged = merge_all(arm_types);
+                let merged = self.join_values(arm_types, expression.span(), "match arm");
                 for arm in arms {
+                    if crate::control_flow::expression_diverges(&arm.expression) {
+                        continue;
+                    }
                     self.apply_expected_type(&arm.expression, &merged);
+                    self.require_value_type(&arm.expression, "match arm");
                 }
                 merged
             }

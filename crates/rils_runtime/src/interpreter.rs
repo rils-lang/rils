@@ -306,6 +306,7 @@ impl Interpreter {
             .or_else(|| analysis.generic_type_diagnostics.first())
             .or_else(|| analysis.callable_diagnostics.first())
             .or_else(|| analysis.layout_diagnostics.first())
+            .or_else(|| analysis.checked_type_diagnostics.first())
         {
             return Err(RuntimeError::new(error.message.clone(), error.span));
         }

@@ -34,6 +34,7 @@ pub(crate) struct RawTypeHint {
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
     pub resolved_patterns: HashMap<ExprId, std::sync::Arc<Pattern>>,
+    pub inference_diagnostics: Vec<(Span, crate::analysis::AnalysisDiagnostic)>,
     pub pattern_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
     pub bound_receivers: HashMap<ExprId, Type>,
@@ -94,10 +95,11 @@ pub(crate) fn infer_with_host_functions_and_host_types(
 struct Inferencer<'a> {
     patterns: &'a crate::TypeckResults,
     pending_patterns: Vec<scalar_patterns::PendingPattern>,
+    value_bindings: Vec<(String, Span, Span)>,
+    value_expressions: Vec<(ExprId, Span, &'static str)>,
     scopes: Vec<HashMap<String, Binding>>,
-    binding_initializers: Vec<HashMap<String, (Span, ExprId)>>,
+    inferred_bindings: Vec<HashMap<String, (Span, Option<ExprId>)>>,
     types: HashMap<String, TypeDefinition>,
-    variant_owners: HashMap<String, String>,
     variant_references: HashSet<Span>,
     result: InferenceResult,
     expression_ids: crate::semantic::ExpressionIdentityMap,
@@ -179,10 +181,11 @@ impl<'a> Inferencer<'a> {
         let mut inferencer = Self {
             patterns: &analysis.typeck_results,
             pending_patterns: Vec::new(),
+            value_bindings: Vec::new(),
+            value_expressions: Vec::new(),
             scopes: vec![globals],
-            binding_initializers: vec![HashMap::new()],
+            inferred_bindings: vec![HashMap::new()],
             types: HashMap::new(),
-            variant_owners: HashMap::new(),
             variant_references: analysis
                 .symbols
                 .iter()
@@ -222,10 +225,6 @@ impl<'a> Inferencer<'a> {
             );
             if host_enum.flags {
                 definition.implemented_traits.insert("BitFlags".into());
-            }
-            for variant in host_enum.variants.keys() {
-                self.variant_owners
-                    .insert(variant.clone(), declaration.name.clone());
             }
             self.types.insert(declaration.name.clone(), definition);
         }
@@ -302,6 +301,28 @@ impl<'a> Inferencer<'a> {
         for index in 0..self.result.hints.len() {
             let ty = self.result.hints[index].ty.clone();
             self.result.hints[index].ty = self.resolve_type(&ty);
+        }
+        for (name, span, initializer) in &self.value_bindings {
+            let ty = &self.result.binding_types[span];
+            if !ty.is_type_witness() {
+                let message =
+                    format!("cannot infer the type of binding `{name}` (inferred `{ty}`)");
+                let error = crate::analysis::AnalysisDiagnostic::error(message, *span);
+                self.result
+                    .inference_diagnostics
+                    .push((*initializer, error));
+            }
+        }
+        for (id, span, subject) in std::mem::take(&mut self.value_expressions) {
+            if !self.result.expression_types_by_id[&id].is_type_witness() {
+                self.result.inference_diagnostics.push((
+                    span,
+                    crate::analysis::AnalysisDiagnostic::error(
+                        format!("cannot infer the type of {subject}"),
+                        span,
+                    ),
+                ));
+            }
         }
         self.finish_scalar_patterns();
         self.result.expression_ids = self.expression_ids;
@@ -393,8 +414,6 @@ impl<'a> Inferencer<'a> {
                             ),
                         };
                         definition.variants.insert(variant_name.clone(), payload);
-                        self.variant_owners
-                            .insert(variant_name.clone(), qualified_type_name(prefix, name));
                     }
                     let qualified = qualified_type_name(prefix, name);
                     self.types.insert(qualified, definition.clone());
@@ -520,6 +539,19 @@ impl<'a> Inferencer<'a> {
         if let Some(member) = self.bound_member_type(object_type, field) {
             return member;
         }
+        if let Type::Named { name, .. } = object_type
+            && !self
+                .types
+                .get(name)
+                .is_some_and(|definition| definition.fields.contains_key(field))
+            && let Some(ty) = self
+                .declaration_types
+                .record_fields(object_type)
+                .and_then(|fields| fields.into_iter().find(|(name, _)| name == field))
+                .map(|(_, ty)| ty)
+        {
+            return ty;
+        }
         if !self.declaration_types.has_field(object_type, field)
             && let Some(member) = self.selected_member_type(object_type, field, true)
         {
@@ -630,23 +662,19 @@ impl<'a> Inferencer<'a> {
                     .collect::<HashMap<_, _>>();
                 let member = self
                     .selected_member_type(object_type, field, true)
-                    .or_else(|| definition.methods.get(field).cloned())
-                    .or_else(|| {
-                        let candidates = crate::standard_library::builtin_trait_default_candidates(
-                            field,
-                            |trait_name| self.has_declared_trait(object_type, trait_name),
-                        );
-                        let [(trait_name, _)] = candidates.as_slice() else {
-                            return None;
-                        };
-                        crate::standard_library::builtin_trait_member_type(
-                            trait_name,
-                            object_type,
-                            field,
-                        )
-                        .map(|ty| self.syntax_type(&ty))
-                    });
+                    .or_else(|| definition.methods.get(field).cloned());
                 member.map(|member| member.substitute(&substitutions))
+            })
+            .or_else(|| {
+                let candidates = crate::standard_library::builtin_trait_default_candidates(
+                    field,
+                    |trait_name| self.has_declared_trait(object_type, trait_name),
+                );
+                let [(trait_name, _)] = candidates.as_slice() else {
+                    return None;
+                };
+                crate::standard_library::builtin_trait_member_type(trait_name, object_type, field)
+                    .map(|ty| self.syntax_type(&ty))
             })
             .or_else(|| self.blanket_member_type(object_type, field))
             .or_else(|| self.native_trait_member_type(object_type, field))
@@ -654,14 +682,28 @@ impl<'a> Inferencer<'a> {
     }
 
     fn iterable_item_type(&self, iterable_type: &Type) -> Type {
+        let bound = match iterable_type {
+            Type::Variable(name) => self
+                .lookup(name)
+                .map(|binding| &binding.ty)
+                .unwrap_or(iterable_type),
+            _ => iterable_type,
+        };
         let projected = self.declaration_types.resolve_canonical(&Type::Associated {
-            base: Box::new(iterable_type.clone()),
+            base: Box::new(bound.clone()),
             trait_name: Some("core::iter::IntoIterator".into()),
             trait_arguments: Vec::new(),
             name: "Item".into(),
             arguments: Vec::new(),
         });
         if !matches!(projected, Type::Associated { .. }) {
+            return projected;
+        }
+        if matches!(bound, Type::BoundVariable { .. })
+            && self
+                .declaration_types
+                .implements_trait(bound, "core::iter::IntoIterator")
+        {
             return projected;
         }
         match iterable_type {
@@ -673,7 +715,7 @@ impl<'a> Inferencer<'a> {
     }
 
     fn define_binding(&mut self, name: &str, span: Span, binding: Binding) {
-        self.binding_initializers
+        self.inferred_bindings
             .last_mut()
             .expect("scope exists")
             .remove(name);
@@ -682,6 +724,20 @@ impl<'a> Inferencer<'a> {
             .last_mut()
             .expect("scope exists")
             .insert(name.into(), binding);
+    }
+
+    fn track_inferred_binding(
+        &mut self,
+        name: &str,
+        span: Span,
+        origin: Span,
+        initializer: Option<ExprId>,
+    ) {
+        self.value_bindings.push((name.to_owned(), span, origin));
+        self.inferred_bindings
+            .last_mut()
+            .expect("scope exists")
+            .insert(name.to_owned(), (span, initializer));
     }
 
     fn type_hint(&mut self, span: Span, ty: Type, prefix: &'static str) {
@@ -701,10 +757,10 @@ impl<'a> Inferencer<'a> {
 
     fn with_scope_value<T>(&mut self, action: impl FnOnce(&mut Self) -> T) -> T {
         self.scopes.push(HashMap::new());
-        self.binding_initializers.push(HashMap::new());
+        self.inferred_bindings.push(HashMap::new());
         let result = action(self);
         self.scopes.pop();
-        self.binding_initializers.pop();
+        self.inferred_bindings.pop();
         result
     }
 }
@@ -810,23 +866,6 @@ fn literal_type(literal: &Literal, id: ExprId) -> Type {
         Literal::Integer(_) => Type::IntegerInference(id),
         Literal::Float(_) => Type::FloatInference(id),
         Literal::String(_) => Type::String,
-    }
-}
-
-fn merge_all(types: impl IntoIterator<Item = Type>) -> Type {
-    types
-        .into_iter()
-        .reduce(|left, right| merge_types(&left, &right).unwrap_or(Type::Unknown))
-        .unwrap_or(Type::Unit)
-}
-
-fn inferred_return(explicit_returns: Vec<Type>, tail: Type) -> Type {
-    if explicit_returns.is_empty() {
-        tail
-    } else if tail == Type::Unit {
-        merge_all(explicit_returns)
-    } else {
-        merge_all(explicit_returns.into_iter().chain([tail]))
     }
 }
 

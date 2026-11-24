@@ -343,6 +343,35 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// A branch that exits its enclosing control flow contributes no result to a type join.
+pub(crate) fn block_diverges(block: &Block) -> bool {
+    block.statements.iter().any(|statement| match statement {
+        Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => true,
+        Stmt::Loop { body, .. } => !block_contains_break(body),
+        Stmt::Expr { expression, .. }
+        | Stmt::Let {
+            initializer: expression,
+            ..
+        } => expression_diverges(expression),
+        _ => false,
+    })
+}
+
+pub(crate) fn expression_diverges(expression: &Expr) -> bool {
+    match expression {
+        Expr::Block(block) => block_diverges(block),
+        Expr::If {
+            then_branch,
+            else_branch: Some(branch),
+            ..
+        } => block_diverges(then_branch) && expression_diverges(branch),
+        Expr::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| expression_diverges(&arm.expression))
+        }
+        _ => false,
+    }
+}
+
 fn block_can_produce_unit(block: &Block) -> bool {
     let Some(last) = block.statements.last() else {
         return true;

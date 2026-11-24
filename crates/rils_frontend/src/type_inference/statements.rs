@@ -172,14 +172,16 @@ impl Inferencer<'_> {
                     },
                 );
                 if type_annotation.is_none() {
-                    self.binding_initializers
-                        .last_mut()
-                        .expect("scope exists")
-                        .insert(
-                            name.clone(),
-                            (*name_span, self.expression_ids.id(initializer)),
-                        );
+                    self.track_inferred_binding(
+                        name,
+                        *name_span,
+                        initializer.span(),
+                        Some(self.expression_ids.id(initializer)),
+                    );
                     self.type_hint(*name_span, ty, ": ");
+                } else if !ty.is_type_witness() {
+                    self.value_bindings
+                        .push((name.clone(), *name_span, initializer.span()));
                 }
                 Type::Unit
             }
@@ -260,15 +262,34 @@ impl Inferencer<'_> {
                                 ty,
                             },
                         );
+                        if parameter.type_annotation.is_none() {
+                            inferencer.track_inferred_binding(
+                                &parameter.name,
+                                parameter.span,
+                                parameter.span,
+                                None,
+                            );
+                        }
                     }
                     let mut explicit_returns = Vec::new();
                     let tail = inferencer.block_contents(body, &mut explicit_returns);
-                    let resolved = declared_return
-                        .clone()
-                        .unwrap_or_else(|| inferred_return(explicit_returns, tail));
+                    let resolved = declared_return.clone().unwrap_or_else(|| {
+                        inferencer.inferred_return(explicit_returns, tail, body.span)
+                    });
                     inferencer.apply_function_return_type(body, &resolved);
                     resolved
                 });
+                let parameter_types = parameters
+                    .iter()
+                    .zip(parameter_types)
+                    .map(|(parameter, ty)| {
+                        if parameter.type_annotation.is_none() {
+                            self.result.binding_types[&parameter.span].clone()
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect();
                 let signature = Type::function(parameter_types, resolved.clone());
                 self.result
                     .binding_types
@@ -358,11 +379,6 @@ impl Inferencer<'_> {
                                 ty: target.clone(),
                             },
                         );
-                        let parameter_types = method
-                            .parameters
-                            .iter()
-                            .map(|parameter| inferencer.impl_parameter_type(parameter, &target))
-                            .collect::<Vec<_>>();
                         for parameter in &method.parameters {
                             let ty = inferencer.impl_parameter_type(parameter, &target);
                             inferencer.define_binding(
@@ -373,6 +389,14 @@ impl Inferencer<'_> {
                                     ty,
                                 },
                             );
+                            if parameter.name != "self" && parameter.type_annotation.is_none() {
+                                inferencer.track_inferred_binding(
+                                    &parameter.name,
+                                    parameter.span,
+                                    parameter.span,
+                                    None,
+                                );
+                            }
                         }
                         let mut method_returns = Vec::new();
                         let tail = inferencer.block_contents(&method.body, &mut method_returns);
@@ -380,8 +404,17 @@ impl Inferencer<'_> {
                             .return_type
                             .as_ref()
                             .map(|ty| resolve_impl_self(&inferencer.syntax_type(ty), &target))
-                            .unwrap_or_else(|| inferred_return(method_returns, tail));
+                            .unwrap_or_else(|| {
+                                inferencer.inferred_return(method_returns, tail, method.body.span)
+                            });
                         inferencer.apply_function_return_type(&method.body, &resolved);
+                        let parameter_types = method
+                            .parameters
+                            .iter()
+                            .map(|parameter| {
+                                inferencer.result.binding_types[&parameter.span].clone()
+                            })
+                            .collect();
                         inferencer.result.binding_types.insert(
                             method.name_span,
                             Type::function(parameter_types, resolved.clone()),
@@ -441,6 +474,24 @@ impl Inferencer<'_> {
             } => {
                 let iterable_type = self.expression(iterable, returns);
                 let item_type = self.iterable_item_type(&iterable_type);
+                if item_type == Type::Unknown {
+                    let ty = self.resolve_type(&iterable_type);
+                    if ty.is_concrete_type()
+                        && crate::standard_library::builtin_owner_name(&ty).is_some()
+                        && !self
+                            .declaration_types
+                            .implements_trait(&ty, "core::iter::IntoIterator")
+                    {
+                        let span = iterable.span();
+                        let error = crate::analysis::AnalysisDiagnostic::error(
+                            format!(
+                                "type `{ty}` does not implement `core::iter::IntoIterator::into_iter`"
+                            ),
+                            span,
+                        );
+                        self.result.inference_diagnostics.push((span, error));
+                    }
+                }
                 self.with_scope_value(|inferencer| {
                     inferencer.define_binding(
                         binding,
@@ -449,6 +500,12 @@ impl Inferencer<'_> {
                             constructor: None,
                             ty: item_type.clone(),
                         },
+                    );
+                    inferencer.track_inferred_binding(
+                        binding,
+                        *binding_span,
+                        iterable.span(),
+                        None,
                     );
                     inferencer.type_hint(*binding_span, item_type, ": ");
                     inferencer.block_contents(body, returns);

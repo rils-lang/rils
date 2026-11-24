@@ -57,6 +57,7 @@ pub fn requires_storage_declaration(ty: &Type) -> bool {
 
 #[derive(Clone, Debug)]
 struct ModuleLet {
+    session_type: Option<Type>,
     owner: Vec<String>,
     span: crate::Span,
     mutable: bool,
@@ -348,6 +349,7 @@ impl DeclarationTypeResolver {
                     self.module_lets.insert(
                         crate::exports::join_path(&namespace, name),
                         ModuleLet {
+                            session_type: None,
                             owner: module.to_vec(),
                             span: *name_span,
                             mutable: *mutable,

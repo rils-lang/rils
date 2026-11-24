@@ -29,6 +29,13 @@ impl Inferencer<'_> {
                 let left = self.numeric_root(*left);
                 let right = self.numeric_root(*right);
                 if left != right {
+                    if let (Some(a), Some(b)) = (
+                        self.numeric_fixed.get(&left),
+                        self.numeric_fixed.get(&right),
+                    ) && a != b
+                    {
+                        return;
+                    }
                     let fixed = self
                         .numeric_fixed
                         .remove(&left)
@@ -109,6 +116,51 @@ impl Inferencer<'_> {
             &self.resolve_numeric_type(left, false),
             &self.resolve_numeric_type(right, false),
         )
+    }
+
+    pub(super) fn merge_all(&mut self, types: impl IntoIterator<Item = Type>) -> Option<Type> {
+        let mut types = types.into_iter();
+        let Some(first) = types.next() else {
+            return Some(Type::Unit);
+        };
+        types.try_fold(first, |left, right| {
+            self.merge_inferred_types(&left, &right)
+        })
+    }
+
+    pub(super) fn join_values(
+        &mut self,
+        types: impl IntoIterator<Item = Type>,
+        span: Span,
+        subject: &str,
+    ) -> Type {
+        self.merge_all(types).unwrap_or_else(|| {
+            let error = crate::analysis::AnalysisDiagnostic::error(
+                format!("incompatible {subject} types"),
+                span,
+            );
+            self.result.inference_diagnostics.push((span, error));
+            Type::Unknown
+        })
+    }
+
+    pub(super) fn inferred_return(&mut self, explicit: Vec<Type>, tail: Type, body: Span) -> Type {
+        let ty = if explicit.is_empty() {
+            tail
+        } else if tail == Type::Unit {
+            self.merge_all(explicit).unwrap_or(Type::Unknown)
+        } else {
+            self.merge_all(explicit.into_iter().chain([tail]))
+                .unwrap_or(Type::Unknown)
+        };
+        if !self.resolve_type(&ty).is_type_witness() {
+            let error = crate::analysis::AnalysisDiagnostic::error(
+                "cannot infer the function return type; check the return expressions or add a return type",
+                body,
+            );
+            self.result.inference_diagnostics.push((body, error));
+        }
+        ty
     }
 
     pub(super) fn resolve_type(&mut self, ty: &Type) -> Type {

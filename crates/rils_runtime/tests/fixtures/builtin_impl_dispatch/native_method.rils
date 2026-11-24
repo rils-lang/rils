@@ -1,7 +1,7 @@
 fn check() -> i32 {
     let mut original = host::cursor();
-    let first = original.next().unwrap();
-    let mut converted = original.into_iter();
+    let first: i32 = original.next().unwrap();
+    let mut converted: HostCursor = original.into_iter();
     first + converted.next().unwrap()
 }
 check()

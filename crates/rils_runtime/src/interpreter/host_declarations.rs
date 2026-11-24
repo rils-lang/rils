@@ -15,6 +15,9 @@ impl Interpreter {
             .map(|definition| definition.name.clone())
             .collect();
         let mut declarations = environment.declaration_types();
+        for (name, ty) in environment.local_binding_types() {
+            declarations.set_session_binding_type(name, ty);
+        }
         declarations.extend(
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );

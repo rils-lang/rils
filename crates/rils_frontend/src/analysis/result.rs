@@ -119,6 +119,8 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    /// Unresolved value types and control-flow errors that block evaluation of a snippet.
+    pub checked_type_diagnostics: Vec<AnalysisDiagnostic>,
     pub pattern_diagnostics: Vec<AnalysisDiagnostic>,
     /// Callable contracts and linear invocation, shared by all execution backends.
     pub callable_diagnostics: Vec<AnalysisDiagnostic>,
@@ -146,6 +148,7 @@ impl DocumentAnalysis {
             &mut self.diagnostics,
             &mut self.ownership_diagnostics,
             &mut self.pattern_diagnostics,
+            &mut self.checked_type_diagnostics,
             &mut self.visibility_diagnostics,
             &mut self.impl_coherence_diagnostics,
         ] {
@@ -196,6 +199,8 @@ impl DocumentAnalysis {
             .extend(other.visibility_diagnostics);
         self.data_diagnostics.extend(other.data_diagnostics);
         self.pattern_diagnostics.extend(other.pattern_diagnostics);
+        self.checked_type_diagnostics
+            .extend(other.checked_type_diagnostics);
         self.layout_diagnostics.extend(other.layout_diagnostics);
         self.impl_coherence_diagnostics
             .extend(other.impl_coherence_diagnostics);

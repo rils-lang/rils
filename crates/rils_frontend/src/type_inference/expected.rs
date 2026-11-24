@@ -22,6 +22,7 @@ impl Inferencer<'_> {
             self.apply_expected_call(expression, callee, arguments, &expected);
         }
         match (expression, &expected) {
+            (Expr::Literal { .. }, _) => self.record_compatible_type(expression, &expected),
             (
                 Expr::Path { .. }
                 | Expr::GenericPath { .. }
@@ -54,7 +55,7 @@ impl Inferencer<'_> {
                 if matches!(
                     (&actual, &expected),
                     (Type::Function { .. }, Type::Function { .. })
-                ) && !self.binding_initializers[index].contains_key(name)
+                ) && !self.inferred_bindings[index].contains_key(name)
                     && (matches!(
                         &actual,
                         Type::Function {
@@ -80,13 +81,14 @@ impl Inferencer<'_> {
                     .expect("resolved binding")
                     .ty = ty.clone();
                 self.record_compatible_type(expression, &ty);
-                if let Some((span, initializer)) =
-                    self.binding_initializers[index].get(name).copied()
+                if let Some((span, initializer)) = self.inferred_bindings[index].get(name).copied()
                 {
                     self.result.binding_types.insert(span, ty.clone());
-                    self.result
-                        .expression_types_by_id
-                        .insert(initializer, ty.clone());
+                    if let Some(initializer) = initializer {
+                        self.result
+                            .expression_types_by_id
+                            .insert(initializer, ty.clone());
+                    }
                     for hint in &mut self.result.hints {
                         if hint.span == span {
                             hint.ty = ty.clone();
@@ -248,7 +250,20 @@ impl Inferencer<'_> {
                 };
                 self.record_compatible_type(expression, &expected);
             }
-            (Expr::Block(block), _) => self.apply_expected_block_tail(block, &expected),
+            (Expr::Block(block), _) => {
+                self.apply_expected_block_tail(block, &expected);
+                if let Some(Stmt::Expr {
+                    expression: tail,
+                    terminated: false,
+                }) = block.statements.last()
+                {
+                    let tail_type =
+                        self.result.expression_types_by_id[&self.expression_ids.id(tail)].clone();
+                    self.result
+                        .expression_types_by_id
+                        .insert(self.expression_ids.id(expression), tail_type);
+                }
+            }
             (
                 Expr::If {
                     then_branch,
@@ -261,11 +276,13 @@ impl Inferencer<'_> {
                 if let Some(else_branch) = else_branch {
                     self.apply_expected_type(else_branch, &expected);
                 }
+                self.record_compatible_type(expression, &expected);
             }
             (Expr::Match { arms, .. }, _) => {
                 for arm in arms {
                     self.apply_expected_type(&arm.expression, &expected);
                 }
+                self.record_compatible_type(expression, &expected);
             }
             _ => {}
         }

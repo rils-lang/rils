@@ -2,6 +2,20 @@
 use super::*;
 
 impl DeclarationTypeResolver {
+    /// Restore the checked types of live root bindings for the next evaluation.
+    pub fn set_session_binding_type(&mut self, name: &str, ty: Type) {
+        if let Some(binding) = self.module_lets.get_mut(name) {
+            binding.session_type = Some(ty);
+        }
+    }
+
+    pub(crate) fn session_binding_type(&self, name: &str, module: &[String]) -> Option<&Type> {
+        self.module_lets
+            .get(&crate::exports::join_path(&module.join("::"), name))?
+            .session_type
+            .as_ref()
+    }
+
     pub fn extend(&mut self, next: Self) {
         self.extend_exports(&next.exports);
         self.copy_types.extend(next.copy_types);

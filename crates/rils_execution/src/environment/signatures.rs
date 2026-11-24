@@ -4,6 +4,13 @@ use crate::FunctionSignature;
 use std::collections::HashSet;
 
 impl Environment {
+    pub fn local_binding_types(&self) -> impl Iterator<Item = (&str, Type)> {
+        self.values.iter().filter_map(|(name, slot)| {
+            let ty = slot.borrow().type_annotation.clone()?;
+            Some((name.as_str(), ty))
+        })
+    }
+
     pub fn host_function_signatures(&self) -> HashMap<String, FunctionSignature> {
         fn collect(
             environment: &Environment,
@@ -45,6 +52,16 @@ impl Environment {
         }
         let mut signatures = HashMap::new();
         collect(self, "", &mut HashSet::new(), &mut signatures);
+        for owner in self.visible_host_definitions() {
+            for (name, method) in owner.methods.borrow().iter() {
+                if let Some(mut signature) = method.signature.clone() {
+                    if let Some(parameters) = &mut signature.parameters {
+                        parameters.insert(0, Type::named(&owner.name));
+                    }
+                    signatures.insert(format!("{}::{name}", owner.name), signature);
+                }
+            }
+        }
         signatures
     }
 }

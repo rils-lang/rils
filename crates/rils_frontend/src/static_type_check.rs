@@ -663,6 +663,8 @@ impl<'a> Checker<'a> {
                         expression: then_value,
                         terminated: false,
                     }) = then_branch.statements.last()
+                        && !crate::control_flow::block_diverges(then_branch)
+                        && !crate::control_flow::expression_diverges(else_branch)
                     {
                         self.expect(
                             &self.ty(then_value),
@@ -678,6 +680,9 @@ impl<'a> Checker<'a> {
                 let mut first = None;
                 for arm in arms {
                     self.expression(&arm.expression);
+                    if crate::control_flow::expression_diverges(&arm.expression) {
+                        continue;
+                    }
                     if let Some(expected) = &first {
                         self.expect(
                             expected,
