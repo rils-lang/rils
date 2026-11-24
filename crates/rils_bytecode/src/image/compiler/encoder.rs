@@ -64,6 +64,7 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
             })
             .collect(),
         entry: program.entry,
+        executable: true,
     };
     module
         .verify()

@@ -86,7 +86,7 @@ fn a_qualified_non_copy_read_moves_the_module_binding() {
 }
 
 #[test]
-fn initializers_run_once_in_order_on_each_execution() {
+fn explicit_file_entries_run_once_in_source_order_on_each_execution() {
     for (path, expected) in [
         (
             "inline.rils",
@@ -94,7 +94,7 @@ fn initializers_run_once_in_order_on_each_execution() {
         ),
         (
             "project/src/main.rils",
-            &["provider", "consumer 42", "entry module", "main"][..],
+            &["main", "provider", "consumer 42"][..],
         ),
     ] {
         let entry = fixture(path);
@@ -172,4 +172,109 @@ fn failed_initializer_reports_its_source_in_all_backends() {
                 .any(|file| file.id == span.source && file.name.ends_with("dependency.rils"))
         );
     }
+}
+
+#[test]
+fn file_entries_select_only_the_requested_body() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_entries");
+    for (path, expected) in [
+        ("configured/src/main.rils", 42),
+        ("configured/src/other.rils", 99),
+        ("configured/src/shadow.rils", 42),
+        ("configured/src/library.rils", 7),
+        ("standalone/lib_main.rils", 42),
+    ] {
+        let entry = fixtures.join(path);
+        assert_eq!(
+            Engine::new()
+                .eval_file_value(&entry)
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(expected),
+            "{path}"
+        );
+        let module = compile_file(&entry).unwrap();
+        let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+        for image in [&module, &loaded] {
+            assert_eq!(
+                image.execute_value().unwrap().get_cloned::<i32>(),
+                Ok(expected),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_file_entries_report_the_source_of_the_violation() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_entries");
+    for (path, message) in [
+        ("configured/src/invalid_import.rils", "other.rils"),
+        ("configured/src/invalid_glob.rils", "other.rils"),
+        ("configured/src/invalid_path.rils", "other.rils"),
+        ("configured/src/mixed.rils", "top-level executable"),
+        ("configured/src/capture.rils", "local"),
+        ("standalone/illegal.rils", "worker.rils"),
+    ] {
+        let entry = fixtures.join(path);
+        let interpreted = Engine::new().eval_file_value(&entry).unwrap_err();
+        let compiled = compile_file(&entry).err().expect(path);
+        assert!(
+            interpreted.to_string().contains(message),
+            "{path}: {interpreted}"
+        );
+        assert!(compiled.message.contains(message), "{path}: {compiled}");
+        assert_eq!(interpreted.span(), compiled.span, "{path}");
+        assert!(compiled.span.end > compiled.span.start, "{path}");
+    }
+}
+
+#[test]
+fn library_assets_can_compile_without_an_execution_entry() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/file_entries/standalone/no_main.rils");
+    assert!(
+        Engine::new()
+            .eval_file_value(&file)
+            .unwrap_err()
+            .to_string()
+            .contains("fn main()")
+    );
+    let module = compile_file(file).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for image in [&module, &loaded] {
+        assert!(
+            image
+                .execute_value()
+                .unwrap_err()
+                .message
+                .contains("fn main()")
+        );
+        assert_eq!(
+            image
+                .call_value("answer", vec![])
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(42)
+        );
+    }
+}
+
+#[test]
+fn library_packaging_excludes_sibling_scripts() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_entries/library");
+    let library = rils_bytecode::compile_library(&project).unwrap();
+    assert_eq!(
+        library
+            .module()
+            .call_value("api::answer", vec![])
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    assert!(library.module().execute_value().is_err());
+    let error = rils_bytecode::compile_library(project.join("src/a_script.rils"))
+        .err()
+        .expect("script cannot be bundled as a library");
+    assert!(error.message.contains("script"), "{error}");
 }

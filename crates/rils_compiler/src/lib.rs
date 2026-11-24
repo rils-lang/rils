@@ -270,32 +270,8 @@ pub fn compile_program_with_host_and_session(
         }
         analysis
     };
-    let entry = (|| {
-        let source = semantics.entry_source()?;
-        let module = semantics.module(source)?;
-        Some((source, module.path.clone()))
-    })();
-    let entry = entry
-        .map(|(source, module_path)| {
-            analysis
-                .def_map
-                .definitions()
-                .find(|definition| {
-                    definition.name == "main"
-                        && definition.span.source == source
-                        && definition.kind == rils_frontend::semantic::SymbolKind::Function
-                        && definition.container
-                            == Some(rils_frontend::SymbolContainer::Module(module_path.clone()))
-                })
-                .map(|definition| definition.id)
-                .ok_or_else(|| {
-                    CompileError::new(
-                        "project entry definition was not preserved during analysis",
-                        Span::default(),
-                    )
-                })
-        })
-        .transpose()?;
+    let entry = rils_frontend::source_file::project_entry(semantics, &syntax, &analysis)
+        .map_err(|e| CompileError::new(e.message, e.span))?;
     let mut sources = session.sources().source_files();
     sources.extend(syntax.root_program().generated_sources);
     sources.extend(

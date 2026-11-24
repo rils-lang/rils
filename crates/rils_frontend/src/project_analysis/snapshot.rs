@@ -25,15 +25,16 @@ impl ProjectSemanticSnapshot {
         inherited: &ExportTable,
     ) -> Self {
         let mut exports = ExportTable::new();
-        for (_, path, program) in units {
+        let libraries = units
+            .iter()
+            .filter(|(_, path, _)| !declarations.file_modules.is_script(path));
+        for (_, path, program) in libraries.clone() {
             collect_exports(program, path, Some(&analysis), &mut exports);
         }
         crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
         resolve_reexports(
             &mut exports,
-            units
-                .iter()
-                .map(|(_, path, program)| (path.as_slice(), program)),
+            libraries.map(|(_, path, program)| (path.as_slice(), program)),
         );
         let public_exports = Arc::new(crate::exports::public_exports(&exports));
         let exports = Arc::new(exports);

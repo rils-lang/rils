@@ -109,6 +109,9 @@ impl BytecodeModule {
 
         let mut module = Writer::default();
         module.index(self.entry, "entry function")?;
+        if !self.executable {
+            module.bool(false);
+        }
         let mut imports = Writer::default();
         imports.collection(&self.imports, write_import)?;
         let mut native_imports = Writer::default();
@@ -151,6 +154,7 @@ impl BytecodeModule {
         let sections = decode_container(bytes)?;
         let mut module_reader = section_reader(&sections, SECTION_MODULE, "module")?;
         let entry = module_reader.index()?;
+        let executable = module_reader.remaining() == 0 || module_reader.bool()?;
         module_reader.finish()?;
 
         let mut imports_reader = section_reader(&sections, SECTION_IMPORTS, "imports")?;
@@ -229,6 +233,7 @@ impl BytecodeModule {
             iterators,
             trait_implementations,
             entry,
+            executable,
         };
         module.verify().map_err(|error| {
             BytecodeFormatError::new(format!("bytecode verification failed: {}", error.message))

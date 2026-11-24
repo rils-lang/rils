@@ -222,12 +222,33 @@ impl CompilationSession {
 #[derive(Clone, Debug, Default)]
 pub struct ProjectSyntax {
     pub(crate) identities: DeclarationIdentities,
+    pub(crate) scripts: BTreeMap<String, String>,
+    pub(crate) file_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
     defaults_prepared: bool,
     roots: Vec<Program>,
     modules: BTreeMap<ModuleId, Program>,
 }
 
 impl ProjectSyntax {
+    pub fn insert_script_file(
+        &mut self,
+        module: ModuleId,
+        path: &str,
+        file: String,
+        source: SourceId,
+        mut program: Program,
+    ) {
+        self.mark_script(path, file);
+        if let Err(error) = crate::source_file::prepare_entry(&mut program, source, false) {
+            self.file_diagnostics.push(error);
+        }
+        self.insert_module(module, program);
+    }
+
+    pub fn mark_script(&mut self, module: &str, file: String) {
+        self.scripts.insert(module.to_owned(), file);
+    }
+
     pub fn push_root(&mut self, program: Program) {
         self.defaults_prepared = false;
         self.roots.push(program);

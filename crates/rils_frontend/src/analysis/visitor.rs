@@ -422,6 +422,13 @@ impl Analyzer {
                 }
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
+                if let Some(error) =
+                    self.declaration_types
+                        .script_access(&self.module_path, segments, *span)
+                {
+                    self.result.diagnostics.push(error);
+                    return;
+                }
                 if let Some((path, owner, definition_span)) = self
                     .declaration_types
                     .module_let(&segments.join("::"), &self.module_path)
@@ -656,6 +663,12 @@ impl Analyzer {
             }
             Expr::Try { operand, .. } => self.expression(operand),
             Expr::RecordLiteral { path, fields, span } => {
+                if let Some(error) =
+                    self.declaration_types
+                        .script_access(&self.module_path, path, *span)
+                {
+                    self.result.diagnostics.push(error);
+                }
                 let semantic_path = self
                     .expression_ids
                     .get(expression)
@@ -767,6 +780,15 @@ impl Analyzer {
             .get(pattern)
             .and_then(|id| self.host_type_resolutions.pattern_path(id))
             .map(<[String]>::to_vec);
+        if let Pattern::Path { path, span }
+        | Pattern::TupleVariant { path, span, .. }
+        | Pattern::Record { path, span, .. } = pattern
+            && let Some(error) =
+                self.declaration_types
+                    .script_access(&self.module_path, path, *span)
+        {
+            self.result.diagnostics.push(error);
+        }
         match pattern {
             Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
             Pattern::Path { path, span } => {

@@ -41,6 +41,7 @@ pub use database::{
     ProjectSemanticIndex, ProjectSyntax, SourceDatabase,
 };
 pub use error::FrontendError;
+pub mod source_file;
 pub use host_analysis::{
     analyze_module_with_host, analyze_module_with_host_and_declarations,
     analyze_program_with_host_and_source_id_and_external_exports, analyze_with_host,

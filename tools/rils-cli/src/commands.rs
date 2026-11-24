@@ -4,10 +4,8 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{CommandFactory, Parser};
-use rils::{
-    BytecodeModule, Engine, ExecutionLimits, HostContract, Project, ProjectKind, RilsLibrary,
-};
+use clap::Parser;
+use rils::{BytecodeModule, Engine, ExecutionLimits, HostContract, Project, RilsLibrary};
 
 use crate::args::{Cli, CliCommand, HostManifestCommand, LibraryCommand};
 
@@ -16,7 +14,7 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
         .unwrap_or_else(|error| error.exit());
     let limits = cli.execution_limits();
     match (cli.command, cli.script) {
-        (None, None) => print_help(),
+        (None, None) => run_project(Path::new("."), limits),
         (None, Some(path))
             if Path::new(&path)
                 .extension()
@@ -24,7 +22,7 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
         {
             run_bytecode(&path, limits)
         }
-        (None, Some(path)) => run_source_file(&path, limits),
+        (None, Some(path)) => run_path(&path, limits),
         (Some(CliCommand::Repl), None) => crate::repl::run(limits),
         (Some(CliCommand::Compile(command)), None) => {
             compile_file(&command.input, command.output.as_deref())
@@ -48,11 +46,6 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
         },
         (_, Some(_)) => unreachable!("clap does not allow a command and script together"),
     }
-}
-
-fn print_help() -> ExitCode {
-    print!("{}", Cli::command().render_help());
-    ExitCode::SUCCESS
 }
 
 fn compile_library(input: &str, output: Option<&str>) -> ExitCode {
@@ -353,8 +346,12 @@ fn run_path(path: &str, limits: ExecutionLimits) -> ExitCode {
 fn run_project(directory: &Path, limits: ExecutionLimits) -> ExitCode {
     let manifest = directory.join("rils.toml");
     if !manifest.is_file() {
+        let main = directory.join("main.rils");
+        if main.is_file() {
+            return run_source_file(main, limits);
+        }
         eprintln!(
-            "`{}` is not a Rils project directory: missing rils.toml",
+            "no main.rils entry point in `{}`; specify an entry file",
             directory.display()
         );
         return ExitCode::FAILURE;
@@ -366,13 +363,6 @@ fn run_project(directory: &Path, limits: ExecutionLimits) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if project.kind() != ProjectKind::Bin {
-        eprintln!(
-            "project `{}` is a library and cannot be run",
-            project.name()
-        );
-        return ExitCode::FAILURE;
-    }
     let Some(entry) = project
         .source_roots()
         .iter()

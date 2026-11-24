@@ -63,6 +63,7 @@ pub struct BytecodeModule {
     iterators: HashMap<String, BytecodeIteratorMethods>,
     trait_implementations: Vec<BytecodeTraitImplementation>,
     entry: usize,
+    pub(crate) executable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +395,12 @@ impl BytecodeModule {
         limits: crate::ExecutionLimits,
     ) -> Result<Value, BytecodeError> {
         self.verify()?;
+        if !self.executable {
+            return Err(BytecodeError::new(
+                "a library without an execution entry cannot run; select a script or a library with `fn main()`",
+                Span::default(),
+            ));
+        }
         let imports = self.link(host)?;
         VirtualMachine::new(
             self,

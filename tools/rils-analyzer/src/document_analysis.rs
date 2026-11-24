@@ -70,6 +70,21 @@ impl Server {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let mut scoped;
+        let mut role_error = None;
+        let program = if rils_frontend::source_file::kind(program)
+            == rils_frontend::source_file::FileKind::Script
+            && self
+                .project_for_source(source_id)
+                .is_none_or(|project| project.origin() == ProjectOrigin::Workspace)
+        {
+            scoped = program.clone();
+            role_error =
+                rils_frontend::source_file::prepare_entry(&mut scoped, source_id, false).err();
+            &scoped
+        } else {
+            program
+        };
         let mut declarations = self
             .document_declarations(source_id, &module_path, program)
             .unwrap_or_else(|| {
@@ -81,14 +96,16 @@ impl Server {
         if persistent {
             declarations.retain_source_identities(self.compilation.sources(), program);
         }
-        rils_frontend::analyze_module_with_host_and_declarations(
+        let mut analysis = rils_frontend::analyze_module_with_host_and_declarations(
             program,
             source_id,
             &module_path,
             self.host_for_source(source_id),
             external_exports,
             &declarations,
-        )
+        );
+        analysis.diagnostics.extend(role_error);
+        analysis
     }
 
     fn document_declarations(

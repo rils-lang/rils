@@ -45,11 +45,15 @@ fn a_retained_engine_checks_the_current_kind_of_a_rebound_name() {
 }
 
 #[test]
-fn project_initializers_can_read_values_from_imported_modules() {
+fn project_entry_cannot_import_a_file_with_executable_initializers() {
     let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/module_initializer_order/src/main.rils");
-    let value = Engine::new().eval_file_value(entry).unwrap();
-    assert_eq!(value.get_cloned::<i32>(), Ok(42));
+    let error = Engine::new().eval_file_value(entry).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot import script"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("consumer.rils"), "{error}");
 }
 
 #[test]

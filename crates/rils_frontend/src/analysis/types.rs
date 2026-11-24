@@ -6,6 +6,13 @@ impl Analyzer {
             let module = module_at(&program.statements, &self.module_path, reference.span)
                 .unwrap_or_else(|| self.module_path.clone());
             if !reference.is_qualifier
+                && let Some(error) =
+                    self.declaration_types
+                        .script_access(&module, &reference.path, reference.span)
+            {
+                self.result.diagnostics.push(error);
+            }
+            if !reference.is_qualifier
                 && reference.definition_span.is_none()
                 && let Some((minimum, expected)) = self
                     .declaration_types

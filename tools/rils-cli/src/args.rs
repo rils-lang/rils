@@ -38,6 +38,7 @@ pub(crate) enum CliCommand {
         path: String,
     },
     Run {
+        #[arg(default_value = ".")]
         path: String,
     },
     Library {

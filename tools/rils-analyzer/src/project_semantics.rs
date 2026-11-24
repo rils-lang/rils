@@ -103,6 +103,7 @@ impl Server {
                 }
             }
             let mut programs = Vec::new();
+            let mut scripts = Vec::new();
             for file in project.modules() {
                 if let Some(document) = self.documents.get(&path_to_file_uri(&file.path)) {
                     let module = index.register(&file.module_path, document.source_id);
@@ -113,6 +114,13 @@ impl Server {
                                 .last_valid_parse(document.source_id)
                         })
                     {
+                        if project.origin() == ProjectOrigin::Workspace
+                            && rils_frontend::source_file::kind(&program)
+                                == rils_frontend::source_file::FileKind::Script
+                        {
+                            scripts.push((module, file, document.source_id, program));
+                            continue;
+                        }
                         programs.push((module, program));
                     }
                 }
@@ -137,6 +145,15 @@ impl Server {
             *syntax = Default::default();
             if let Some(program) = prelude_program {
                 syntax.push_root(program);
+            }
+            for (module, file, source, program) in scripts {
+                syntax.insert_script_file(
+                    module_ids[&module],
+                    &file.module_path,
+                    file.path.display().to_string(),
+                    source,
+                    program,
+                );
             }
             for (module, program) in programs {
                 syntax.insert_module(module_ids[&module], program);

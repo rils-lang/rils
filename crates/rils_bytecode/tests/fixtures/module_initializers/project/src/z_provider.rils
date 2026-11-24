@@ -1,5 +1,1 @@
-use crate::consumer::answer;
-
-println!("provider");
-let seed = 42;
-pub fn value() -> i32 { seed }
+pub fn value() -> i32 { println!("provider"); 42 }

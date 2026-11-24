@@ -12,6 +12,14 @@ pub(super) type ModuleExport = super::ExternalModuleExport;
 
 pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
     for import in imports {
+        if let Some(error) = analyzer.declaration_types.script_access(
+            &analyzer.module_path,
+            &import.path,
+            import.span,
+        ) {
+            analyzer.result.diagnostics.push(error);
+            continue;
+        }
         let exported = imported_export(analyzer, import);
         for (index, (segment, segment_span)) in
             import.path.iter().zip(&import.path_spans).enumerate()

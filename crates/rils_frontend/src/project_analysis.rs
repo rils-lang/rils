@@ -76,6 +76,12 @@ fn analyze_project_snapshot(
             .map(|(_, path, program)| (path.as_slice(), program)),
     );
     declaration_types.identities = syntax.identities.clone();
+    if !syntax.scripts.is_empty() {
+        declaration_types.file_modules = std::sync::Arc::new(crate::source_file::FileModules::new(
+            modules,
+            &syntax.scripts,
+        ));
+    }
     let mut exports = inherited_exports.clone();
     for (_, path, program) in &units {
         collect_exports(program, path, None, &mut exports);
@@ -112,6 +118,9 @@ fn analyze_project_snapshot(
 
     crate::exports::extend_external_declarations(&mut resolved_exports, host_functions, host_types);
     let mut result = DocumentAnalysis::default();
+    result
+        .diagnostics
+        .extend_from_slice(&syntax.file_diagnostics);
     result.diagnostics.extend(resolve_reexports(
         &mut resolved_exports,
         units

@@ -1,5 +1,6 @@
 use crate::z_provider::value;
-
-println!("consumer {}", value());
-let initial = value();
-pub fn answer() -> i32 { initial }
+pub fn answer() -> i32 {
+    let initial = value();
+    println!("consumer {}", initial);
+    initial
+}

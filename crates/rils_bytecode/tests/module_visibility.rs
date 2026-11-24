@@ -50,7 +50,7 @@ fn module_let_shadowing_agrees_across_backends() {
 }
 
 #[test]
-fn file_module_let_access_points_to_child() {
+fn file_module_with_executable_statements_is_rejected_at_mod() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/module_visibility/files/private_let/main.rils");
     let compiled = rils_bytecode::compile_file(&path)
@@ -63,11 +63,14 @@ fn file_module_let_access_points_to_child() {
         (compiled.message, compiled.span),
         (interpreted.to_string(), interpreted.span()),
     ] {
-        assert!(message.contains("private"), "{message}");
+        assert!(
+            message.contains("cannot import script") && message.contains("child.rils"),
+            "{message}"
+        );
         assert_eq!(
-            &include_str!("fixtures/module_visibility/files/private_let/child.rils")
+            &include_str!("fixtures/module_visibility/files/private_let/main.rils")
                 [span.start..span.end],
-            "counter"
+            "child"
         );
     }
 }
