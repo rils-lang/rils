@@ -1,0 +1,19 @@
+mod api;
+mod config;
+
+trait Increment { fn increment(&mut self); }
+impl Increment for i32 {
+    fn increment(&mut self) { *self = *self + 1; }
+}
+
+fn main() -> i32 {
+    api::COUNT.increment();
+    let count = &mut api::COUNT;
+    *count = *count + 1;
+    let first = api::LABELS.0;
+    let second = api::LABELS.0;
+    assert!(first == second);
+    let title = config::TITLE.clone();
+    assert!(config::TITLE == title);
+    api::COUNT
+}

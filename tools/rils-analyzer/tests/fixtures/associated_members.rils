@@ -13,5 +13,5 @@ let sum = Number::add(1i16, 2i16);
 mod shadow {
     struct Vec {}
     impl Vec { fn marker() -> i32 { 1 } }
-    let value = Vec::marker();
+    fn check() { let value = Vec::marker(); }
 }

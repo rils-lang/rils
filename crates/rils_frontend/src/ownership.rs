@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 mod deferred_permissions;
 mod expressions;
+mod module_data;
 mod receivers;
 mod reference_permissions;
 pub use deferred_permissions::{
@@ -39,6 +40,7 @@ pub(crate) fn analyze(
 
 #[derive(Clone)]
 struct Binding {
+    module_data: bool,
     constructor: bool,
     mutable: bool,
     ty: Type,
@@ -145,7 +147,9 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 self.module_path.push(name.clone());
+                let enclosing = self.snapshot();
                 self.statements(statements);
+                self.restore(enclosing);
                 self.module_path.pop();
             }
             Stmt::Module {
@@ -154,7 +158,16 @@ impl<'a> Checker<'a> {
             Stmt::Use { imports, .. } => {
                 for import in imports {
                     if let Some(name) = import.binding_name() {
-                        self.define(name, import.alias_span.unwrap_or(import.name_span), false);
+                        let data = self
+                            .declaration_types
+                            .data_path(&import.path.join("::"), &self.module_path)
+                            .map(|(_, item)| item.mutable);
+                        self.define(
+                            name,
+                            import.alias_span.unwrap_or(import.name_span),
+                            data.unwrap_or(false),
+                        );
+                        self.lookup_mut(name).unwrap().module_data = data.is_some();
                         if self
                             .declaration_types
                             .variant(&import.path.join("::"), &self.module_path)
@@ -170,10 +183,16 @@ impl<'a> Checker<'a> {
                 name,
                 name_span,
                 mutable,
+                kind,
                 type_annotation: _,
                 initializer,
                 span,
             } => {
+                if *kind != crate::ast::BindingKind::Local {
+                    self.define(name, *name_span, *mutable);
+                    self.lookup_mut(name).unwrap().module_data = true;
+                    return;
+                }
                 let value = self.expression(initializer);
                 if self.scopes.len() == 1 && value.contains_reference() {
                     self.diagnostic("references cannot be stored in global bindings", *span);
@@ -456,6 +475,9 @@ impl<'a> Checker<'a> {
     }
 
     fn take_variable(&mut self, name: &str, expression: &Expr) -> ExpressionValue {
+        if self.check_data_move(expression) {
+            return self.typed_value(expression);
+        }
         let span = expression.span();
         let Some(binding) = self.lookup(name).cloned() else {
             return self.typed_value(expression);
@@ -499,6 +521,9 @@ impl<'a> Checker<'a> {
     }
 
     fn borrow_place(&mut self, target: &Expr, mutable: bool, span: Span) -> ExpressionValue {
+        if let Some(value) = self.borrow_data(target, mutable, span) {
+            return value;
+        }
         let Some((root, interior)) = place_root(target) else {
             return self.typed_value(target);
         };
@@ -565,6 +590,9 @@ impl<'a> Checker<'a> {
     }
 
     fn move_place(&mut self, expression: &Expr) {
+        if self.check_data_move(expression) {
+            return;
+        }
         let Some((root, place)) = place_key(expression) else {
             return;
         };
@@ -584,6 +612,9 @@ impl<'a> Checker<'a> {
     }
 
     fn assign_place(&mut self, target: &Expr, reference_region: Option<RegionId>, span: Span) {
+        if self.assign_data(target, reference_region, span) {
+            return;
+        }
         match target {
             Expr::Variable { name, .. } => {
                 let scope_index = self.binding_scope(name);
@@ -748,6 +779,7 @@ impl<'a> Checker<'a> {
             .insert(
                 name.into(),
                 Binding {
+                    module_data: false,
                     constructor: false,
                     mutable,
                     ty,

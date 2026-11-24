@@ -106,6 +106,10 @@ impl<'a> FunctionLowerer<'a> {
                     let namespace = rils_frontend::exports::join_path(&self.namespace, name);
                     self.module_initializer(namespace, body, *span, output)?;
                 }
+                Stmt::Let {
+                    kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
+                    ..
+                } => {}
                 item if is_compile_time_declaration(item) => {}
                 item => output.push(self.statement(item)?),
             }

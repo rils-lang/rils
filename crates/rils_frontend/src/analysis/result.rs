@@ -126,6 +126,7 @@ pub struct DocumentAnalysis {
     /// Implementation uniqueness and orphan rules required before dispatch.
     pub impl_coherence_diagnostics: Vec<AnalysisDiagnostic>,
     /// Invalid storage declarations must be rejected even when never constructed.
+    pub data_diagnostics: Vec<AnalysisDiagnostic>,
     pub layout_diagnostics: Vec<AnalysisDiagnostic>,
     /// Source-owned projections requiring a concrete generic instantiation.
     pub generic_shared_projections: HashMap<crate::BodyId, Vec<crate::SharedProjectionConstraint>>,
@@ -191,6 +192,7 @@ impl DocumentAnalysis {
         self.callable_diagnostics.extend(other.callable_diagnostics);
         self.visibility_diagnostics
             .extend(other.visibility_diagnostics);
+        self.data_diagnostics.extend(other.data_diagnostics);
         self.layout_diagnostics.extend(other.layout_diagnostics);
         self.impl_coherence_diagnostics
             .extend(other.impl_coherence_diagnostics);

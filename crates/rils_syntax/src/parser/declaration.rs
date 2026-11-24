@@ -12,7 +12,11 @@ impl Parser<'_> {
             )?;
             let mut statements = Vec::new();
             while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
-                statements.push(self.statement()?);
+                let statement = self.statement()?;
+                if !statement.is_module_item() {
+                    return Err(ParseError{ message:"inline modules accept declarations only; use const or static for data and move executable statements into a function".into(),span:statement.span()});
+                }
+                statements.push(statement);
             }
             let end = self.expect(&TokenKind::RightBrace, "expected `}` after module")?;
             (Some(statements), end.span)
@@ -125,13 +129,19 @@ impl Parser<'_> {
         }
     }
 
-    pub(super) fn let_statement(&mut self) -> Result<Stmt, ParseError> {
+    pub(super) fn binding_statement(&mut self, kind: BindingKind) -> Result<Stmt, ParseError> {
         let start = self.previous().span;
-        let mutable = self.take(&TokenKind::Mut).is_some();
-        let (name, name_span) = self.expect_identifier("expected variable name after `let`")?;
+        let mutable =
+            !matches!(kind, BindingKind::Const(_)) && self.take(&TokenKind::Mut).is_some();
+        let (name, name_span) = self.expect_identifier("expected binding name")?;
         let type_annotation = if self.take(&TokenKind::Colon).is_some() {
             let ty = self.type_annotation()?;
             Some(ty)
+        } else if kind != BindingKind::Local {
+            return Err(ParseError {
+                message: "a constant or static declaration needs an explicit type".into(),
+                span: name_span,
+            });
         } else {
             None
         };
@@ -144,6 +154,7 @@ impl Parser<'_> {
             )?
             .span;
         Ok(Stmt::Let {
+            kind,
             name,
             name_span,
             mutable,

@@ -18,7 +18,7 @@ fn completion_and_navigation_respect_module_let_scope() {
     for (occurrence, definition) in [
         ("{ counter }", "counter = 10"),
         ("let after = counter", "counter = 20"),
-        ("i32 { counter }\n    let before", "counter: i32"),
+        ("i32 { counter }\n    fn check", "counter: i32"),
     ] {
         let start = source.find(occurrence).unwrap() + occurrence.find("counter").unwrap();
         let expected = source.find(definition).unwrap();
@@ -81,4 +81,27 @@ fn private_glob_candidates_do_not_replace_lexical_values_or_local_functions() {
         "{:?}",
         analysis.diagnostics
     );
+}
+
+#[test]
+fn constant_completion_and_navigation_include_forward_data_declarations() {
+    let source = "fn read() -> i32 { COUNT } const COUNT: i32 = 42;";
+    let analysis = rils_frontend::analysis::analyze(source).unwrap();
+    assert!(
+        analysis.first_error().is_none(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let occurrence = source.find("COUNT").unwrap();
+    let declaration = source.rfind("COUNT").unwrap();
+    let names = analysis.visible_names(rils_frontend::SourceId::UNKNOWN, occurrence);
+    let visible = names.iter().find(|name| name.name == "COUNT").unwrap();
+    assert_eq!(visible.definition_span.unwrap().start, declaration);
+    assert_eq!(visible.detail.as_deref(), Some("const COUNT: i32"));
+    let reference = analysis
+        .symbols
+        .iter()
+        .find(|s| s.span.start == occurrence && !s.is_definition)
+        .unwrap();
+    assert_eq!(reference.definition_span.unwrap().start, declaration);
 }

@@ -53,8 +53,12 @@ pub use rils_host::{
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
 
+type ModuleSlots = Rc<Vec<Option<StorageRef>>>;
+
 #[derive(Clone)]
 pub struct BytecodeModule {
+    data: Vec<rils_frontend::constant_data::DataSlot>,
+    instance_data: Option<Rc<std::cell::OnceCell<ModuleSlots>>>,
     sources: Vec<SourceFile>,
     functions: Vec<BytecodeFunction>,
     types: Vec<RuntimeType>,
@@ -130,6 +134,46 @@ struct BytecodeFunction {
 }
 
 impl BytecodeModule {
+    /// Creates independent static storage shared by calls through this instance.
+    pub fn instantiate(&self) -> Self {
+        let mut instance = self.clone();
+        instance.instance_data = Some(Rc::default());
+        instance
+    }
+    fn initial_slots(
+        &self,
+        context: &crate::runtime_builtins::NativeOwnedContext,
+    ) -> Result<Option<ModuleSlots>, BytecodeError> {
+        if self.data.is_empty() {
+            return Ok(None);
+        }
+        if let Some(existing) = self.instance_data.as_ref().and_then(|cell| cell.get()) {
+            return Ok(Some(existing.clone()));
+        }
+        let slots = self
+            .data
+            .iter()
+            .map(|item| {
+                let value =
+                    rils_execution::constant_data::materialize(&item.value, &item.ty, context)
+                        .map_err(|message| BytecodeError::new(message, Span::default()))?;
+                Ok(Some(Rc::new(RefCell::new(
+                    rils_execution::environment::StorageSlot::from_module_value(
+                        value,
+                        item.mutable,
+                        item.constant,
+                        item.ty.clone(),
+                    ),
+                ))))
+            })
+            .collect::<Result<Vec<_>, BytecodeError>>()?;
+        let slots = Rc::new(slots);
+        if let Some(cell) = &self.instance_data {
+            let _ = cell.set(slots.clone());
+        }
+        Ok(Some(slots))
+    }
+
     pub fn sources(&self) -> &[SourceFile] {
         &self.sources
     }
@@ -633,6 +677,7 @@ fn access_error(error: AccessError, span: Span) -> BytecodeError {
         AccessError::Undefined | AccessError::Uninitialized | AccessError::Moved => {
             "use of moved or uninitialized local"
         }
+        AccessError::StaticMove => "cannot move a non-Copy value out of a static",
         AccessError::Borrowed => "cannot move local while it is referenced",
         AccessError::PartiallyMoved => "use of partially moved local",
     };

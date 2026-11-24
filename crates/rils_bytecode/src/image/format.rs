@@ -7,6 +7,7 @@ use std::{
 };
 
 mod container;
+mod data;
 mod error;
 mod instruction;
 mod io;
@@ -109,8 +110,11 @@ impl BytecodeModule {
 
         let mut module = Writer::default();
         module.index(self.entry, "entry function")?;
-        if !self.executable {
-            module.bool(false);
+        if !self.executable || !self.data.is_empty() {
+            module.bool(self.executable);
+            if !self.data.is_empty() {
+                module.collection(&self.data, data::write_slot)?;
+            }
         }
         let mut imports = Writer::default();
         imports.collection(&self.imports, write_import)?;
@@ -155,6 +159,15 @@ impl BytecodeModule {
         let mut module_reader = section_reader(&sections, SECTION_MODULE, "module")?;
         let entry = module_reader.index()?;
         let executable = module_reader.remaining() == 0 || module_reader.bool()?;
+        let data = if module_reader.remaining() == 0 {
+            vec![]
+        } else {
+            module_reader.collection_limited(
+                data::read_slot,
+                MAX_LOCALS_PER_FUNCTION,
+                "module data",
+            )?
+        };
         module_reader.finish()?;
 
         let mut imports_reader = section_reader(&sections, SECTION_IMPORTS, "imports")?;
@@ -233,6 +246,8 @@ impl BytecodeModule {
             iterators,
             trait_implementations,
             entry,
+            data,
+            instance_data: None,
             executable,
         };
         module.verify().map_err(|error| {

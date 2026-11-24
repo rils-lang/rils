@@ -3,7 +3,9 @@ use self::counter as local_alias;
 fn helper() -> i32 { counter }
 mod child {
     fn parameter(counter: i32) -> i32 { counter }
-    let before = helper();
-    let counter = 20;
-    let after = counter;
+    fn check() {
+        let before = helper();
+        let counter = 20;
+        let after = counter;
+    }
 }

@@ -94,7 +94,7 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        let module_slots = module_bindings::declarations(&self.functions[self.entry])?;
+        let module_slots = module_bindings::declarations(&self.functions[self.entry], &self.data)?;
         for (index, function) in self.functions.iter().enumerate() {
             self.verify_function(function, index == self.entry, &module_slots)?;
         }

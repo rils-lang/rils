@@ -34,7 +34,10 @@ impl Analyzer {
     pub(super) fn module_statements(&mut self, statements: &[Stmt]) {
         let mut forward = HashMap::new();
         let mut bind_forward = |name: &str, entry: &ModuleExport| {
-            if matches!(entry.kind, SymbolKind::Function | SymbolKind::Module) {
+            if matches!(
+                entry.kind,
+                SymbolKind::Function | SymbolKind::Module | SymbolKind::Variable
+            ) {
                 forward.insert(
                     name.to_owned(),
                     Definition {
@@ -113,10 +116,31 @@ impl Analyzer {
                 name,
                 name_span,
                 initializer,
+                kind,
+                mutable,
+                type_annotation,
                 ..
             } => {
+                if let Some((_, item)) = self.declaration_types.data_path(name, &self.module_path)
+                    && item.span == *name_span
+                    && let Err(error) = &item.value
+                {
+                    self.result.data_diagnostics.push(error.clone());
+                    self.result.diagnostics.push(error.clone());
+                }
                 self.expression(initializer);
                 self.define(name, *name_span, SymbolKind::Variable);
+                if let Some(ty) = type_annotation
+                    && *kind != crate::ast::BindingKind::Local
+                {
+                    let keyword = match kind {
+                        crate::ast::BindingKind::Const(_) => "const",
+                        _ if *mutable => "static mut",
+                        _ => "static",
+                    };
+                    self.set_last_container(SymbolContainer::Module(self.module_path.join("::")));
+                    self.set_last_detail(format!("{keyword} {name}: {ty}"));
+                }
             }
             Stmt::Function {
                 attributes,
@@ -428,6 +452,38 @@ impl Analyzer {
                 {
                     self.result.diagnostics.push(error);
                     return;
+                }
+                let path = segments.join("::");
+                if let Some(inaccessible) = self
+                    .declaration_types
+                    .inaccessible_data(&path, &self.module_path)
+                {
+                    let diagnostic = AnalysisDiagnostic::error(
+                        format!("data item `{inaccessible}` is private"),
+                        *span,
+                    );
+                    self.result.visibility_diagnostics.push(diagnostic.clone());
+                    self.result.diagnostics.push(diagnostic);
+                    return;
+                }
+                if let Some((_, item)) = self.declaration_types.data_path(&path, &self.module_path)
+                    && imports::path_export(&self.module_exports, &self.module_path, segments)
+                        .is_none()
+                {
+                    let name = segments.last().unwrap();
+                    self.result.symbols.push(SymbolOccurrence {
+                        name: name.clone(),
+                        span: member_name_span(*span, name),
+                        definition_span: Some(item.span),
+                        kind: SymbolKind::Variable,
+                        is_definition: false,
+                        symbol_id: None,
+                        definition_id: None,
+                        external_function: None,
+                        inferred_type: Some(item.ty.clone()),
+                        detail: None,
+                        container: Some(SymbolContainer::Module(item.owner.join("::"))),
+                    });
                 }
                 if let Some((path, owner, definition_span)) = self
                     .declaration_types

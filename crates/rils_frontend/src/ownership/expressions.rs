@@ -2,7 +2,7 @@ use super::*;
 
 impl Checker<'_> {
     fn comparison_operand(&mut self, expression: &Expr) -> ExpressionValue {
-        if place_root(expression).is_none() {
+        if place_root(expression).is_none() && self.data_place(expression).is_none() {
             return self.expression(expression);
         }
         self.comparison_indices(expression);
@@ -28,10 +28,13 @@ impl Checker<'_> {
 
     pub(super) fn expression(&mut self, expression: &Expr) -> ExpressionValue {
         match expression {
-            Expr::Literal { .. }
-            | Expr::Path { .. }
-            | Expr::GenericPath { .. }
-            | Expr::QualifiedPath { .. } => self.typed_value(expression),
+            Expr::Path { .. } => {
+                self.check_data_move(expression);
+                self.typed_value(expression)
+            }
+            Expr::Literal { .. } | Expr::GenericPath { .. } | Expr::QualifiedPath { .. } => {
+                self.typed_value(expression)
+            }
             Expr::Variable { name, .. } => self.take_variable(name, expression),
             Expr::Member { object, name, span }
                 if matches!(

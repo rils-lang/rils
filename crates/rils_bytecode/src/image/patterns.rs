@@ -1,7 +1,4 @@
-use crate::{
-    hir::{HirLiteral, HirPattern},
-    value::Value,
-};
+use crate::{hir::HirPattern, value::Value};
 
 mod native_enum;
 mod native_record;
@@ -71,30 +68,7 @@ pub(super) fn collect_pattern_bindings(
     Ok(())
 }
 
-fn hir_literal_value(literal: &HirLiteral) -> Value {
-    match literal {
-        HirLiteral::Unit => Value::from(rils_execution::value::native_unit()),
-        HirLiteral::Bool(value) => Value::from(rils_execution::value::native_bool(*value)),
-        HirLiteral::I8(value) => Value::from(crate::numeric::native_i8(*value)),
-        HirLiteral::I16(value) => Value::from(crate::numeric::native_i16(*value)),
-        HirLiteral::I32(value) => Value::from(crate::numeric::native_i32(*value)),
-        HirLiteral::I64(value) => Value::from(crate::numeric::native_i64(*value)),
-        HirLiteral::I128(value) => Value::from(crate::numeric::native_i128(*value)),
-        HirLiteral::Isize(value) => Value::from(crate::numeric::native_isize(*value)),
-        HirLiteral::U8(value) => Value::from(crate::numeric::native_u8(*value)),
-        HirLiteral::U16(value) => Value::from(crate::numeric::native_u16(*value)),
-        HirLiteral::U32(value) => Value::from(crate::numeric::native_u32(*value)),
-        HirLiteral::U64(value) => Value::from(crate::numeric::native_u64(*value)),
-        HirLiteral::U128(value) => Value::from(crate::numeric::native_u128(*value)),
-        HirLiteral::Usize(value) => Value::from(crate::numeric::native_usize(*value)),
-        HirLiteral::F32(value) => Value::from(rils_execution::value::native_f32(*value)),
-        HirLiteral::F64(value) => Value::from(rils_execution::value::native_f64(*value)),
-        HirLiteral::Char(value) => Value::from(rils_execution::value::native_char(*value)),
-        HirLiteral::String(value) => {
-            Value::from(rils_execution::value::native_string(value.clone()))
-        }
-    }
-}
+use rils_execution::constant_data::scalar_value as hir_literal_value;
 
 fn pattern_variant(path: &[String]) -> Option<(&[String], &str)> {
     let (variant, type_path) = path.split_last()?;

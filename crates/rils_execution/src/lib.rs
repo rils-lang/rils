@@ -1,5 +1,6 @@
 //! Shared dynamic values, storage, builtins, and execution services for Rils backends.
 
+pub mod constant_data;
 pub mod declaration;
 pub mod environment;
 pub mod formatting;

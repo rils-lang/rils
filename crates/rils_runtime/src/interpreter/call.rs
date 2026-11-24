@@ -391,6 +391,11 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        if let Some((owner, name)) = environment.borrow().data_owner(&segments.join("::"))
+            && let Some(scope) = Environment::resolve_module_environment(environment, &owner)
+        {
+            return super::evaluation::take_variable(&scope, &name, span);
+        }
         if segments.len() > 1
             && environment
                 .borrow()

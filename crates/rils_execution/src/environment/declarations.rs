@@ -16,6 +16,37 @@ pub(super) struct TypeDeclarations {
 }
 
 impl TypeDeclarations {
+    pub(super) fn module_data_slot(
+        &self,
+        name: &str,
+        module: &[String],
+        context: &crate::runtime_builtins::NativeOwnedContext,
+    ) -> Result<super::StorageRef, String> {
+        let resolver = self.resolver.borrow();
+        let (_, item) = resolver
+            .data_path(name, module)
+            .ok_or_else(|| format!("missing module data `{name}`"))?;
+        let data = item.value.as_ref().map_err(|e| e.message.clone())?;
+        let value = crate::constant_data::materialize(data, &item.ty, context)?;
+        let slot = super::StorageSlot::from_module_value(
+            value,
+            item.mutable,
+            matches!(item.kind, rils_frontend::ast::BindingKind::Const(_)),
+            item.ty.clone(),
+        );
+        Ok(Rc::new(RefCell::new(slot)))
+    }
+
+    pub(super) fn data_owner(
+        &self,
+        path: &str,
+        module: &[String],
+    ) -> Option<(Vec<String>, String)> {
+        let resolver = self.resolver.borrow();
+        let (canonical, item) = resolver.data_path(path, module)?;
+        Some((item.owner.clone(), canonical.rsplit("::").next()?.into()))
+    }
+
     pub(super) fn is_direct_module_let(&self, path: &str, module: &[String]) -> bool {
         self.resolver
             .borrow()

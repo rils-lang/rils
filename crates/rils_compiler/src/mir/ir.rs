@@ -24,6 +24,7 @@ pub enum MirProjection {
 }
 
 pub struct MirProgram {
+    pub data: Vec<rils_frontend::constant_data::DataSlot>,
     pub sources: Vec<SourceFile>,
     pub functions: Vec<MirFunction>,
     pub types: Vec<HirTypeDefinition>,

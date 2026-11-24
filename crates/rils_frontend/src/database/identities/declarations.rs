@@ -67,6 +67,19 @@ fn statements(statements: &[Stmt], owner: &Key, result: &mut Vec<Declaration>) {
                     self::statements(children, &owner, result);
                 }
             }
+            Stmt::Let {
+                kind,
+                name,
+                name_span,
+                ..
+            } if *kind != crate::ast::BindingKind::Local => {
+                let key = if matches!(kind, crate::ast::BindingKind::Const(_)) {
+                    "const"
+                } else {
+                    "static"
+                };
+                add(result, owner, key, name, *name_span);
+            }
             Stmt::Function {
                 name, name_span, ..
             } => {

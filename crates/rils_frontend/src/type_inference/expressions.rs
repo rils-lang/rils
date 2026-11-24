@@ -178,6 +178,11 @@ impl Inferencer<'_> {
                 .map(|binding| binding.ty.clone())
                 .or_else(|| {
                     self.declaration_types
+                        .data_path(name, &self.module_path)
+                        .map(|(_, item)| item.ty.clone())
+                })
+                .or_else(|| {
+                    self.declaration_types
                         .variant_value_type(name, &self.module_path)
                 })
                 .unwrap_or(Type::Unknown),
@@ -213,6 +218,10 @@ impl Inferencer<'_> {
                         .resolve_canonical(&declaration.signature.substitute(&substitutions));
                 }
                 let path = segments.join("::");
+                if let Some((_, item)) = self.declaration_types.data_path(&path, &self.module_path)
+                {
+                    return item.ty.clone();
+                }
                 if matches!(expression, Expr::Path { .. })
                     && let Some(definition) = self
                         .declaration_types

@@ -28,6 +28,9 @@ fn assert_initializers(source: &str, expected: impl Fn(&str) -> Type) {
         {
             statements.extend(children);
         }
+        if let Stmt::Function { body, .. } = statement {
+            statements.extend(&body.statements);
+        }
         let Stmt::Let {
             name, initializer, ..
         } = statement

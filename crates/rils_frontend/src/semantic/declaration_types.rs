@@ -85,6 +85,7 @@ pub struct DeclarationTypeResolver {
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
     private_paths: HashMap<String, Vec<String>>,
+    data: crate::constant_data::DataDeclarations,
     module_lets: HashMap<String, ModuleLet>,
     pub(crate) file_modules: std::sync::Arc<crate::source_file::FileModules>,
     functions: HashMap<String, crate::Span>,
@@ -260,6 +261,7 @@ impl DeclarationTypeResolver {
         crate::exports::extend_builtin_types(&mut exports, &HashSet::new());
         crate::exports::resolve_reexports(&mut exports, programs.iter().copied());
         result.extend_exports(&exports);
+        result.evaluate_data();
         result.copy_types = crate::copy_types::collect(&programs, &result);
         result.inline_layouts = crate::recursive_types::collect(&programs, &result);
         result
@@ -303,7 +305,8 @@ impl DeclarationTypeResolver {
                 .is_some_and(|visibility| !visibility.is_public())
             {
                 let name = match statement {
-                    Stmt::Struct { name, .. }
+                    Stmt::Let { name, .. }
+                    | Stmt::Struct { name, .. }
                     | Stmt::Enum { name, .. }
                     | Stmt::Trait { name, .. }
                     | Stmt::TypeAlias { name, .. }
@@ -317,6 +320,25 @@ impl DeclarationTypeResolver {
                 }
             }
             match statement {
+                Stmt::Let {
+                    kind,
+                    name,
+                    name_span,
+                    mutable,
+                    type_annotation: Some(ty),
+                    initializer,
+                    ..
+                } if *kind != crate::ast::BindingKind::Local => {
+                    self.data.insert(
+                        crate::exports::join_path(&namespace, name),
+                        module,
+                        *name_span,
+                        *kind,
+                        *mutable,
+                        ty,
+                        initializer,
+                    );
+                }
                 Stmt::Let {
                     name,
                     name_span,

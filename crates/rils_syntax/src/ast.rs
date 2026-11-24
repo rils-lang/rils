@@ -193,6 +193,13 @@ pub enum VisibilityScope {
     Crate,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingKind {
+    Local,
+    Const(Visibility),
+    Static(Visibility),
+}
+
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Module {
@@ -208,6 +215,7 @@ pub enum Stmt {
         span: Span,
     },
     Let {
+        kind: BindingKind,
         name: String,
         name_span: Span,
         mutable: bool,
@@ -305,6 +313,23 @@ pub enum Stmt {
 }
 
 impl Stmt {
+    pub fn is_module_item(&self) -> bool {
+        matches!(
+            self,
+            Stmt::Let {
+                kind: BindingKind::Const(_) | BindingKind::Static(_),
+                ..
+            } | Stmt::Module { .. }
+                | Stmt::Use { .. }
+                | Stmt::Function { .. }
+                | Stmt::Struct { .. }
+                | Stmt::Enum { .. }
+                | Stmt::TypeAlias { .. }
+                | Stmt::Impl { .. }
+                | Stmt::Trait { .. }
+        )
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Self::Module { span, .. }
@@ -328,7 +353,11 @@ impl Stmt {
 
     pub fn visibility(&self) -> Option<Visibility> {
         match self {
-            Self::Module { visibility, .. }
+            Self::Let {
+                kind: BindingKind::Const(visibility) | BindingKind::Static(visibility),
+                ..
+            }
+            | Self::Module { visibility, .. }
             | Self::Use { visibility, .. }
             | Self::Function { visibility, .. }
             | Self::Struct { visibility, .. }
@@ -341,7 +370,11 @@ impl Stmt {
 
     pub fn set_visibility(&mut self, value: Visibility) -> bool {
         let visibility = match self {
-            Self::Module { visibility, .. }
+            Self::Let {
+                kind: BindingKind::Const(visibility) | BindingKind::Static(visibility),
+                ..
+            }
+            | Self::Module { visibility, .. }
             | Self::Use { visibility, .. }
             | Self::Function { visibility, .. }
             | Self::Struct { visibility, .. }

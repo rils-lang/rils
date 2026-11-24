@@ -50,6 +50,7 @@ pub(crate) fn module_source_name(module: &Module, span: Span) -> &str {
 
 #[derive(Clone)]
 pub(crate) struct Instance {
+    pub(crate) bound_module: std::rc::Rc<Module>,
     pub(crate) runtime: Handle,
     pub(crate) module: Handle,
     pub(crate) script_values: Vec<Handle>,

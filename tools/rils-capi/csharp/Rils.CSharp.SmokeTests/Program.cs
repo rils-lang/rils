@@ -25,6 +25,20 @@ using (var runtime = new RilsRuntime())
     Equal((" done", true), output[1], "managed println callback");
 }
 
+using (var runtime = new RilsRuntime())
+{
+    runtime.AllowStandardLibrary();
+    using var module = runtime.Compile(
+        "static mut COUNT: i32 = START; const START: i32 = 40; " +
+        "pub fn tick() -> i32 { COUNT = COUNT + 1; COUNT } assert!(false);",
+        "instance-statics.rils");
+    using var first = module.CreateInstance();
+    using var second = module.CreateInstance();
+    Equal(41, first.Call("tick").AsI32(), "static before entry");
+    Equal(42, first.Call("tick").AsI32(), "persistent instance static");
+    Equal(41, second.Call("tick").AsI32(), "independent instance static");
+}
+
 ulong stableHostId = RilsHostStableId.FromCanonicalName(
     "UnityEngine.CoreModule:UnityEngine.Time.get_deltaTime():System.Single");
 Equal(

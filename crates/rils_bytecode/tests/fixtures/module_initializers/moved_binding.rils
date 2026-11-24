@@ -1,7 +1,5 @@
 mod data {
-    let values = Vec::<i32>::new();
-    pub fn take() -> Vec<i32> { self::values }
-    pub fn size() -> usize { values.len() }
+    static NAME: string = "Rils";
+    pub fn take() -> string { self::NAME }
 }
-let owned = data::take();
-data::size()
+data::take()

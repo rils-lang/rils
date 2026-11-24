@@ -1,4 +1,4 @@
 mod values {
-    let Item = 1;
+    const Item: i32 = 1;
     struct Item { value: i32 }
 }

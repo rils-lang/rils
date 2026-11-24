@@ -18,6 +18,9 @@ fn assert_initializers(source: &str, expected: &[(&str, Type)]) {
         {
             statements.extend(children);
         }
+        if let Stmt::Function { body, .. } = statements[index] {
+            statements.extend(&body.statements);
+        }
         index += 1;
     }
     for (binding, expected) in expected {

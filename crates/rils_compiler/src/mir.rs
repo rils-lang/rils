@@ -25,6 +25,7 @@ pub(crate) fn lower(program: HirProgram) -> Result<MirProgram, CompileError> {
         })
         .collect::<Result<_, _>>()?;
     Ok(MirProgram {
+        data: program.data,
         sources: program.sources,
         functions,
         types: program.types,
