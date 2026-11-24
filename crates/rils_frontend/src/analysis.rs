@@ -688,6 +688,14 @@ impl Analyzer {
             (&declaration_types, &self.module_path),
             &self.result,
         );
+        self.result
+            .typeck_results
+            .resolved_patterns
+            .extend(inference.resolved_patterns);
+        self.result
+            .diagnostics
+            .extend(inference.pattern_diagnostics.iter().cloned());
+        self.result.pattern_diagnostics = inference.pattern_diagnostics;
         self.result.bound_trait_members.extend(
             inference
                 .bound_receivers

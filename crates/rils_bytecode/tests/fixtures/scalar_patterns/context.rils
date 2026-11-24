@@ -1,0 +1,29 @@
+type Byte = u8;
+struct Record<T> { number: T }
+enum Reply<T> { Pair(T, i64), Data { number: T } }
+const ONE: u8 = 1;
+
+fn direct(value: Byte) -> bool { match value { 1 => true, _ => false } }
+fn wide(value: i64) -> bool { match value { 4294967296 => true, _ => false } }
+fn nested(value: &Option<Record<Byte>>) -> bool {
+    match value { Some(Record { number: 255 }) => true, _ => false }
+}
+fn fields(value: Reply<u8>) -> bool {
+    match value {
+        Reply::Pair(ONE, -2) => true,
+        Reply::Data { number: 3 } => true,
+        _ => false,
+    }
+}
+fn inferred() -> bool {
+    let n = 255;
+    let hit = match n { 255 => true, _ => false };
+    let byte: u8 = n;
+    hit && byte == 255u8 && match 1 { ONE => true, _ => false }
+}
+let record: Option<Record<u8>> = Some(Record { number: 255u8 });
+inferred() && direct(1) && !direct(2) && wide(4294967296i64)
+    && match 1.5f32 { 1.5 => true, _ => false }
+    && nested(&record)
+    && fields(Reply::Pair(1u8, -2i64)) && !fields(Reply::Pair(2u8, -2i64))
+    && fields(Reply::Data { number: 3u8 })

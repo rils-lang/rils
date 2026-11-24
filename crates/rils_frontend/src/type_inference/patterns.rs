@@ -3,7 +3,29 @@
 use super::*;
 
 impl Inferencer<'_> {
-    pub(super) fn pattern(&mut self, pattern: &Pattern, expected: &Type, borrowed: Option<bool>) {
+    pub(super) fn pattern(
+        &mut self,
+        pattern: &Pattern,
+        expected: &Type,
+        borrowed: Option<bool>,
+        scalar_types: &mut Vec<Type>,
+    ) {
+        // Structural and literal patterns inspect the referent. A binding keeps
+        // its lexical reference, including references carried by a generic field.
+        if let Type::Reference { mutable, inner } = expected
+            && matches!(
+                pattern,
+                Pattern::TupleVariant { .. } | Pattern::Record { .. } | Pattern::Literal { .. }
+            )
+        {
+            self.pattern(
+                pattern,
+                inner,
+                Some(*mutable && borrowed.unwrap_or(true)),
+                scalar_types,
+            );
+            return;
+        }
         match pattern {
             Pattern::Binding { name, span } => {
                 if self
@@ -31,86 +53,62 @@ impl Inferencer<'_> {
                 self.type_hint(*span, expected.clone(), ": ");
             }
             Pattern::TupleVariant { path, fields, .. } => {
-                if let Some(payload) = self.declaration_types.variant_fields(
-                    &path.join("::"),
-                    &self.module_path,
-                    expected,
-                ) {
-                    for (index, pattern) in fields.iter().enumerate() {
-                        self.pattern(
-                            pattern,
-                            payload.get(&index.to_string()).unwrap_or(&Type::Unknown),
-                            borrowed,
-                        );
-                    }
-                    return;
-                }
                 let payload = self
-                    .concrete_pattern_variant(path, expected)
-                    .and_then(|variant| match variant {
-                        VariantDefinition::Tuple(fields) => Some(fields),
-                        _ => None,
-                    })
+                    .pattern_variant_fields(path, expected)
                     .unwrap_or_default();
-                for (field, ty) in fields.iter().zip(payload.iter()) {
-                    self.pattern(field, ty, borrowed);
+                for (index, field) in fields.iter().enumerate() {
+                    self.pattern(
+                        field,
+                        payload.get(&index.to_string()).unwrap_or(&Type::Unknown),
+                        borrowed,
+                        scalar_types,
+                    );
                 }
             }
             Pattern::Record { path, fields, .. } => {
-                if let Some(payload) = self.declaration_types.variant_fields(
-                    &path.join("::"),
-                    &self.module_path,
-                    expected,
-                ) {
-                    for (name, pattern) in fields {
-                        self.pattern(
-                            pattern,
-                            payload.get(name).unwrap_or(&Type::Unknown),
-                            borrowed,
-                        );
-                    }
-                    return;
-                }
-                let record_fields = match self.concrete_pattern_variant(path, expected) {
-                    Some(VariantDefinition::Record(fields)) => Some(fields),
-                    _ => {
-                        if let Type::Named { name, arguments } = expected {
-                            self.types.get(name).map(|definition| {
-                                let substitutions = definition
-                                    .generic_parameters
-                                    .iter()
-                                    .cloned()
-                                    .zip(arguments.iter().cloned())
-                                    .collect();
-                                definition
-                                    .fields
-                                    .iter()
-                                    .map(|(name, ty)| (name.clone(), ty.substitute(&substitutions)))
-                                    .collect()
-                            })
-                        } else {
-                            None
-                        }
-                    }
-                };
-                for (name, pattern) in fields {
-                    let field_type = record_fields
-                        .as_ref()
-                        .and_then(|fields| fields.get(name))
-                        .cloned()
-                        .unwrap_or(Type::Unknown);
-                    self.pattern(pattern, &field_type, borrowed);
+                let payload = self
+                    .pattern_variant_fields(path, expected)
+                    .unwrap_or_else(|| {
+                        self.declaration_types
+                            .inline_layouts()
+                            .instantiated_fields(expected)
+                            .into_iter()
+                            .collect()
+                    });
+                for (name, field) in fields {
+                    self.pattern(
+                        field,
+                        payload.get(name).unwrap_or(&Type::Unknown),
+                        borrowed,
+                        scalar_types,
+                    );
                 }
             }
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+            Pattern::Literal { value, .. } => {
+                if matches!(
+                    expected,
+                    Type::IntegerInference(_) | Type::FloatInference(_)
+                ) && let Some(scalar) = crate::constant_data::Scalar::from_literal(value)
+                {
+                    self.unify(expected, &scalar.ty());
+                }
+                scalar_types.push(expected.clone());
+            }
+            Pattern::Wildcard { .. } | Pattern::Path { .. } => {}
         }
     }
 
-    fn concrete_pattern_variant(
+    fn pattern_variant_fields(
         &self,
         path: &[String],
         expected: &Type,
-    ) -> Option<VariantDefinition> {
+    ) -> Option<HashMap<String, Type>> {
+        if let Some(fields) =
+            self.declaration_types
+                .variant_fields(&path.join("::"), &self.module_path, expected)
+        {
+            return Some(fields);
+        }
         let canonical = self
             .declaration_types
             .variant_path(&path.join("::"), &self.module_path);
@@ -126,20 +124,17 @@ impl Inferencer<'_> {
             .cloned()
             .zip(arguments.iter().cloned())
             .collect();
-        match definition.variants.get(variant)? {
-            VariantDefinition::Unit => Some(VariantDefinition::Unit),
-            VariantDefinition::Tuple(fields) => Some(VariantDefinition::Tuple(
-                fields
-                    .iter()
-                    .map(|ty| ty.substitute(&substitutions))
-                    .collect(),
-            )),
-            VariantDefinition::Record(fields) => Some(VariantDefinition::Record(
-                fields
-                    .iter()
-                    .map(|(name, ty)| (name.clone(), ty.substitute(&substitutions)))
-                    .collect(),
-            )),
-        }
+        Some(match definition.variants.get(variant)? {
+            VariantDefinition::Unit => HashMap::new(),
+            VariantDefinition::Tuple(fields) => fields
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| (i.to_string(), ty.substitute(&substitutions)))
+                .collect(),
+            VariantDefinition::Record(fields) => fields
+                .iter()
+                .map(|(name, ty)| (name.clone(), ty.substitute(&substitutions)))
+                .collect(),
+        })
     }
 }

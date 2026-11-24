@@ -679,19 +679,7 @@ impl Inferencer<'_> {
                 let mut arm_types = Vec::new();
                 for arm in arms {
                     arm_types.push(self.with_scope_value(|inferencer| {
-                        inferencer.pattern(
-                            inferencer
-                                .patterns
-                                .arm_pattern(&inferencer.expression_ids, arm),
-                            match &value_type {
-                                Type::Reference { inner, .. } => inner,
-                                ty => ty,
-                            },
-                            match &value_type {
-                                Type::Reference { mutable, .. } => Some(*mutable),
-                                _ => None,
-                            },
-                        );
+                        inferencer.infer_arm_pattern(arm, &value_type);
                         inferencer.expression(&arm.expression, returns)
                     }));
                 }

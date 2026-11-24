@@ -300,6 +300,7 @@ impl Interpreter {
             .impl_coherence_diagnostics
             .first()
             .or_else(|| analysis.data_diagnostics.first())
+            .or_else(|| analysis.pattern_diagnostics.first())
             .or_else(|| analysis.ownership_diagnostics.first())
             .or_else(|| analysis.visibility_diagnostics.first())
             .or_else(|| analysis.generic_type_diagnostics.first())

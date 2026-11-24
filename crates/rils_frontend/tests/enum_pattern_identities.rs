@@ -4,6 +4,24 @@ use rils_frontend::{
 };
 
 #[test]
+fn scalar_patterns_use_the_matched_type_for_coverage() {
+    let source = include_str!("fixtures/enum_pattern_identities/numeric_context.rils");
+    let analysis = analyze(source).unwrap();
+    let warnings: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .map(|d| {
+            assert_eq!(d.message, "unreachable match arm");
+            &source[d.span.start..d.span.end]
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Some(Code)", "Some(1u8)", "16777217.0f32", "0.0f32"]
+    );
+}
+
+#[test]
 fn constant_patterns_keep_declaration_identity_and_literal_coverage() {
     let source = include_str!("fixtures/enum_pattern_identities/constants.rils");
     let analysis = analyze(source).unwrap();

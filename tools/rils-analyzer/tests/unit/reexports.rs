@@ -313,7 +313,9 @@ fn constant_pattern_alias_navigates_to_its_source_and_tracks_edits() {
         definition["range"]["start"],
         at(&server, &origin, "ENABLED:")["position"]
     );
-    server.update_document(origin, with_flag(false)).unwrap();
+    server
+        .update_document(origin.clone(), with_flag(false))
+        .unwrap();
     let diagnostics = &server.documents[&main]
         .analysis
         .as_ref()
@@ -325,6 +327,20 @@ fn constant_pattern_alias_navigates_to_its_source_and_tracks_edits() {
             .any(|d| d.message.contains("missing true")),
         "{diagnostics:?}"
     );
+    server
+        .update_document(origin, format!("{original}\npub const ENABLED: u8 = 1;\n"))
+        .unwrap();
+    let document = &server.documents[&main];
+    let error = document
+        .analysis
+        .as_ref()
+        .unwrap()
+        .pattern_diagnostics
+        .first()
+        .unwrap();
+    assert_eq!(error.span.source, document.source_id);
+    assert_eq!(&document.text[error.span.start..error.span.end], "On");
+    assert!(error.message.contains("expected `bool`"), "{error:?}");
 }
 
 #[test]

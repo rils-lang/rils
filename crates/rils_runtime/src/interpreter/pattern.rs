@@ -42,7 +42,10 @@ pub(super) fn pattern_matches(
             true
         }
         Pattern::Literal { value: literal, .. } => {
-            crate::value::equality::literal_matches(&literal_value(literal), value).unwrap_or(false)
+            rils_frontend::constant_data::Scalar::from_literal(literal).is_some_and(|scalar| {
+                let literal = rils_execution::constant_data::scalar_value(&scalar);
+                crate::value::equality::literal_matches(&literal, value).unwrap_or(false)
+            })
         }
         Pattern::TupleVariant { .. } | Pattern::Record { .. } | Pattern::Path { .. } => false,
     }
@@ -83,33 +86,6 @@ fn variant_constructor(
         variant: variant.clone(),
         environment: environment.clone(),
     }))
-}
-
-pub(super) fn literal_value(literal: &Literal) -> Value {
-    match literal {
-        Literal::Unit => Value::from(rils_execution::value::native_unit()),
-        Literal::Bool(value) => Value::from(rils_execution::value::native_bool(*value)),
-        Literal::I8(value) => Value::from(crate::numeric::native_i8(*value)),
-        Literal::I16(value) => Value::from(crate::numeric::native_i16(*value)),
-        Literal::I32(value) => Value::from(crate::numeric::native_i32(*value)),
-        Literal::I64(value) => Value::from(crate::numeric::native_i64(*value)),
-        Literal::I128(value) => Value::from(crate::numeric::native_i128(*value)),
-        Literal::Isize(value) => Value::from(crate::numeric::native_isize(*value)),
-        Literal::U8(value) => Value::from(crate::numeric::native_u8(*value)),
-        Literal::U16(value) => Value::from(crate::numeric::native_u16(*value)),
-        Literal::U32(value) => Value::from(crate::numeric::native_u32(*value)),
-        Literal::U64(value) => Value::from(crate::numeric::native_u64(*value)),
-        Literal::U128(value) => Value::from(crate::numeric::native_u128(*value)),
-        Literal::Usize(value) => Value::from(crate::numeric::native_usize(*value)),
-        Literal::F32(value) => Value::from(rils_execution::value::native_f32(*value)),
-        Literal::F64(value) => Value::from(rils_execution::value::native_f64(*value)),
-        Literal::Char(value) => Value::from(rils_execution::value::native_char(*value)),
-        Literal::Integer(value) => Value::from(crate::numeric::native_i32(
-            i32::try_from(*value).expect("unresolved integer pattern must fit the i32 default"),
-        )),
-        Literal::Float(value) => Value::from(rils_execution::value::native_f64(*value)),
-        Literal::String(value) => Value::from(rils_execution::value::native_string(value.clone())),
-    }
 }
 
 pub(super) fn statement_span(statement: &Stmt) -> Span {

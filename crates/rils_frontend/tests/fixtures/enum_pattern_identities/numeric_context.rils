@@ -1,0 +1,8 @@
+const BYTE: u8 = 1;
+use crate::BYTE as Code;
+fn nested(value: Option<u8>) -> i32 {
+    match value { Some(1) => 1, Some(Code) => 2, Some(1u8) => 3, _ => 4 }
+}
+fn rounded(value: f32) -> i32 {
+    match value { 16777216.0 => 1, 16777217.0f32 => 2, -0.0 => 3, 0.0f32 => 4, _ => 5 }
+}

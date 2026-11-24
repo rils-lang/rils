@@ -119,6 +119,7 @@ pub struct DocumentAnalysis {
     /// the concrete arguments a dynamic interpreter happens to receive.
     pub generic_ownership_diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
+    pub pattern_diagnostics: Vec<AnalysisDiagnostic>,
     /// Callable contracts and linear invocation, shared by all execution backends.
     pub callable_diagnostics: Vec<AnalysisDiagnostic>,
     /// Source access restrictions required before evaluating any statements.
@@ -144,6 +145,7 @@ impl DocumentAnalysis {
         for diagnostics in [
             &mut self.diagnostics,
             &mut self.ownership_diagnostics,
+            &mut self.pattern_diagnostics,
             &mut self.visibility_diagnostics,
             &mut self.impl_coherence_diagnostics,
         ] {
@@ -193,6 +195,7 @@ impl DocumentAnalysis {
         self.visibility_diagnostics
             .extend(other.visibility_diagnostics);
         self.data_diagnostics.extend(other.data_diagnostics);
+        self.pattern_diagnostics.extend(other.pattern_diagnostics);
         self.layout_diagnostics.extend(other.layout_diagnostics);
         self.impl_coherence_diagnostics
             .extend(other.impl_coherence_diagnostics);

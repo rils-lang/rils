@@ -423,11 +423,17 @@ fn literal_key(literal: &Literal) -> Option<String> {
         Literal::U64(value) => Some(format!("literal:u64:{value}")),
         Literal::U128(value) => Some(format!("literal:u128:{value}")),
         Literal::Usize(value) => Some(format!("literal:usize:{value}")),
-        Literal::F32(value) => Some(format!("literal:f32:{:08x}", value.to_bits())),
-        Literal::F64(value) => Some(format!("literal:f64:{:016x}", value.to_bits())),
+        // Literal equality treats both signs of zero alike.
+        Literal::F32(value) => {
+            let bits = if *value == 0.0 { 0 } else { value.to_bits() };
+            Some(format!("literal:f32:{bits:08x}"))
+        }
+        Literal::F64(value) => {
+            let bits = if *value == 0.0 { 0 } else { value.to_bits() };
+            Some(format!("literal:f64:{bits:016x}"))
+        }
         Literal::Char(value) => Some(format!("literal:char:{value:?}")),
-        Literal::Integer(value) => Some(format!("literal:integer:{value}")),
-        Literal::Float(value) => Some(format!("literal:f64:{:016x}", value.to_bits())),
+        Literal::Integer(_) | Literal::Float(_) => None,
         Literal::String(value) => Some(format!("literal:{value:?}")),
     }
 }

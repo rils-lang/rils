@@ -1,0 +1,5 @@
+type Wide = i64;
+pub struct Packet<T> { code: T, number: Wide }
+pub fn packet(code: u8) -> Packet<u8> {
+    Packet { code: code, number: 4294967296i64 }
+}

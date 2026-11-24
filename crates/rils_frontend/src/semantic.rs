@@ -254,8 +254,8 @@ pub enum ResolvedCall {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeckResults {
     // An arm's expression ID also identifies its pattern in cloned function bodies.
-    // Only arms containing a resolved constant need an alternative to the source pattern.
-    pub(crate) constant_patterns: HashMap<ExprId, std::sync::Arc<crate::ast::Pattern>>,
+    // Only arms with resolved constants or contextual literals need a replacement pattern.
+    pub(crate) resolved_patterns: HashMap<ExprId, std::sync::Arc<crate::ast::Pattern>>,
     pub callable_capabilities: CallableCapabilities,
     pub(crate) function_signatures: HashMap<Span, Type>,
     expression_ids: ExpressionIds,
@@ -295,12 +295,12 @@ impl TypeckResults {
         identities: &ExpressionIdentityMap,
         arm: &'a crate::ast::MatchArm,
     ) -> &'a crate::ast::Pattern {
-        if self.constant_patterns.is_empty() {
+        if self.resolved_patterns.is_empty() {
             return &arm.pattern;
         }
         identities
             .get(&arm.expression)
-            .and_then(|id| self.constant_patterns.get(&id))
+            .and_then(|id| self.resolved_patterns.get(&id))
             .map_or(&arm.pattern, std::sync::Arc::as_ref)
     }
 
@@ -361,7 +361,7 @@ impl TypeckResults {
         self.callable_capabilities
             .extend(other.callable_capabilities);
         self.function_signatures.extend(other.function_signatures);
-        self.constant_patterns.extend(other.constant_patterns);
+        self.resolved_patterns.extend(other.resolved_patterns);
         self.expression_ids.extend(other.expression_ids);
         self.expression_types.extend(other.expression_types);
         self.resolved_calls.extend(other.resolved_calls);
