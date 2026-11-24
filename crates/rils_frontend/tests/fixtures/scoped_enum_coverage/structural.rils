@@ -1,0 +1,20 @@
+struct Packet { code: u8 }
+enum Pair { Both(bool, bool), Empty }
+
+fn missing_first(value: Pair) -> i32 {
+    match value { Pair::Both(true, _) => 1, Pair::Empty => 0 }
+}
+fn missing_combination(value: Pair) -> i32 {
+    match value { Pair::Both(true, _) => 1, Pair::Both(_, false) => 2, Pair::Empty => 0 }
+}
+fn missing_code(value: Option<Packet>) -> i32 {
+    match value { Some(Packet { code: 7 }) => 1, None => 0 }
+}
+fn redundant(value: Pair) -> i32 {
+    match value {
+        Pair::Both(_, true) => 1,
+        Pair::Both(_, false) => 2,
+        Pair::Both(true, _) => 3,
+        Pair::Empty => 0,
+    }
+}

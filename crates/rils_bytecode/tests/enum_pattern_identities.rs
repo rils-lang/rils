@@ -4,6 +4,10 @@ use rils_bytecode::{BytecodeModule, compile};
 fn enum_pattern_identities_match_in_both_backends_and_after_loading() {
     for (name, source) in [
         (
+            "structured",
+            include_str!("fixtures/enum_pattern_identities/structured.rils"),
+        ),
+        (
             "unit",
             include_str!("fixtures/enum_pattern_identities/unit.rils"),
         ),

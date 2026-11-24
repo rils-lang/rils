@@ -1,0 +1,28 @@
+struct Packet<T> { code: T }
+enum Event { Both(bool, bool), Named { ready: bool, code: u8 }, Empty }
+
+fn code(value: Option<Packet<u8>>) -> u8 {
+    match value { Some(Packet { code }) => code, None => 0u8 }
+}
+
+fn marked(value: Option<()>) -> bool {
+    match value { Some(()) => true, None => false }
+}
+
+fn classify(value: Event) -> i32 {
+    match &value {
+        Event::Both(true, _) => 1,
+        Event::Both(false, _) => 2,
+        Event::Named { code: _, ready: true } => 3,
+        Event::Named { ready: false, code: _ } => 4,
+        Event::Empty => 5,
+    }
+}
+
+code(Some(Packet { code: 7u8 })) == 7u8 && code(None) == 0u8
+    && classify(Event::Both(true, false)) == 1
+    && classify(Event::Both(false, true)) == 2
+    && classify(Event::Named { ready: true, code: 0u8 }) == 3
+    && classify(Event::Named { ready: false, code: 1u8 }) == 4
+    && classify(Event::Empty) == 5
+    && marked(Some(())) && !marked(None)

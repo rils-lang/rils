@@ -131,7 +131,11 @@ impl DeclarationTypeResolver {
         expected: &Type,
     ) -> Option<HashMap<String, Type>> {
         let variant = self.variant(name, module)?;
-        self.resolved_variant_fields(variant, expected)
+        Some(
+            self.resolved_variant_fields(variant, expected)?
+                .into_iter()
+                .collect(),
+        )
     }
 
     pub(crate) fn enum_variants(&self, ty: &Type) -> Vec<&ExternalModuleExport> {
@@ -153,11 +157,12 @@ impl DeclarationTypeResolver {
         variants
     }
 
+    /// Keep declaration order for positional patterns and diagnostic witnesses.
     pub(crate) fn resolved_variant_fields(
         &self,
         variant: &ExternalModuleExport,
         expected: &Type,
-    ) -> Option<HashMap<String, Type>> {
+    ) -> Option<Vec<(String, Type)>> {
         let (bindings, field_module) = if let Some((owner, arguments)) =
             crate::standard_library::builtin_type_arguments(expected)
                 .filter(|(owner, _)| owner.path == variant.module_path)

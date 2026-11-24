@@ -1,6 +1,7 @@
+mod coverage;
 mod patterns;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{
     analysis::AnalysisDiagnostic,
@@ -315,55 +316,30 @@ impl<'a> Checker<'a> {
             .get(value)
             .cloned()
             .unwrap_or(Type::Unknown);
-        let mut ty = &ty;
-        while let Type::Reference { inner, .. } = ty {
-            ty = inner;
-        }
-        let domain = self.match_domain(ty, 0);
-        let mut covered = HashSet::new();
-        let mut catch_all = false;
-
+        let mut coverage = coverage::MatchCoverage::default();
         for arm in arms {
             let pattern = self.expression_types.arm_pattern(arm);
-            self.check_pattern(pattern, ty);
-            let coverage = self.pattern_coverage(pattern, ty);
-            let domain_already_covered = domain
-                .as_ref()
-                .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
-            let unreachable = catch_all
-                || domain_already_covered
-                || (!coverage.is_empty() && coverage.iter().all(|key| covered.contains(key)));
-            if unreachable {
+            let Some(pattern) = self.coverage_pattern(pattern, &ty) else {
+                continue;
+            };
+            if !coverage.insert(self, pattern, &ty) {
                 self.diagnostics.push(AnalysisDiagnostic::warning(
                     "unreachable match arm",
                     arm.pattern.span(),
                 ));
-                continue;
-            }
-            if coverage.is_empty() && self.is_irrefutable(pattern) {
-                catch_all = true;
-            } else {
-                covered.extend(coverage);
             }
         }
 
-        let exhaustive = catch_all
-            || domain
-                .as_ref()
-                .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
-        if !exhaustive && let Some(domain) = domain {
-            let missing = domain
-                .into_iter()
-                .filter(|key| !covered.contains(key))
-                .collect::<Vec<_>>();
-            if !missing.is_empty() {
-                self.diagnostics.push(AnalysisDiagnostic::error(
-                    format!("non-exhaustive match; missing {}", missing.join(", ")),
-                    value.span(),
-                ));
+        if let Some(missing) = coverage.missing(self, &ty) {
+            if missing.is_empty() {
+                return true;
             }
+            self.diagnostics.push(AnalysisDiagnostic::error(
+                format!("non-exhaustive match; missing {}", missing.join(", ")),
+                value.span(),
+            ));
         }
-        exhaustive
+        false
     }
 }
 
