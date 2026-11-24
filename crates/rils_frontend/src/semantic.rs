@@ -253,6 +253,9 @@ pub enum ResolvedCall {
 /// inferred types and resolved callees instead of repeating name lookup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeckResults {
+    // An arm's expression ID also identifies its pattern in cloned function bodies.
+    // Only arms containing a resolved constant need an alternative to the source pattern.
+    pub(crate) constant_patterns: HashMap<ExprId, std::sync::Arc<crate::ast::Pattern>>,
     pub callable_capabilities: CallableCapabilities,
     pub(crate) function_signatures: HashMap<Span, Type>,
     expression_ids: ExpressionIds,
@@ -262,18 +265,13 @@ pub struct TypeckResults {
 }
 
 impl TypeckResults {
-    pub(crate) fn from_expression_types(
+    pub(crate) fn set_expression_types(
+        &mut self,
         expression_ids: ExpressionIds,
         expression_types: HashMap<ExprId, Type>,
-    ) -> Self {
-        Self {
-            callable_capabilities: CallableCapabilities::default(),
-            function_signatures: HashMap::new(),
-            expression_ids,
-            expression_types,
-            resolved_calls: HashMap::new(),
-            resolved_values: HashMap::new(),
-        }
+    ) {
+        self.expression_ids = expression_ids;
+        self.expression_types = expression_types;
     }
 
     /// Returns every expression whose syntax range is `span`, in AST visit order.
@@ -290,6 +288,20 @@ impl TypeckResults {
 
     pub fn expression_type(&self, id: ExprId) -> Option<&Type> {
         self.expression_types.get(&id)
+    }
+
+    pub fn arm_pattern<'a>(
+        &'a self,
+        identities: &ExpressionIdentityMap,
+        arm: &'a crate::ast::MatchArm,
+    ) -> &'a crate::ast::Pattern {
+        if self.constant_patterns.is_empty() {
+            return &arm.pattern;
+        }
+        identities
+            .get(&arm.expression)
+            .and_then(|id| self.constant_patterns.get(&id))
+            .map_or(&arm.pattern, std::sync::Arc::as_ref)
     }
 
     /// Inferred declaration signature keyed by the immutable source body.
@@ -349,6 +361,7 @@ impl TypeckResults {
         self.callable_capabilities
             .extend(other.callable_capabilities);
         self.function_signatures.extend(other.function_signatures);
+        self.constant_patterns.extend(other.constant_patterns);
         self.expression_ids.extend(other.expression_ids);
         self.expression_types.extend(other.expression_types);
         self.resolved_calls.extend(other.resolved_calls);

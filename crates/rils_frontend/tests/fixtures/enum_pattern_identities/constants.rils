@@ -1,0 +1,13 @@
+mod flags { pub const YES: bool = true; }
+use flags::YES as Active;
+fn check(value: Option<bool>) -> i32 {
+    match value {
+        Some(Active) => 1,
+        Some(true) => 2,
+        Some(false) => 3,
+        None => 4,
+    }
+}
+fn incomplete(value: bool) -> bool {
+    match value { flags::YES => true }
+}

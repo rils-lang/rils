@@ -329,7 +329,7 @@ impl Checker<'_> {
                 for arm in arms {
                     self.restore(base.clone());
                     self.push_scope();
-                    self.pattern(&arm.pattern, pattern_region);
+                    self.pattern(self.expression_types.arm_pattern(arm), pattern_region);
                     let value = self.expression(&arm.expression);
                     reference_region = match (reference_region, value.reference_region) {
                         (None, region) | (region, None) => region,

@@ -1,0 +1,1 @@
+pub const READY: char = 'R';

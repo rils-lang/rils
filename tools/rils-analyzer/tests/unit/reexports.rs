@@ -285,6 +285,49 @@ fn stable_identities_follow_live_edits_retargeting_and_deletion_across_projects(
 }
 
 #[test]
+fn constant_pattern_alias_navigates_to_its_source_and_tracks_edits() {
+    let (mut server, _client, root) = workspace();
+    server.load_workspace().unwrap();
+    let origin = path_to_file_uri(&root.join("one/src/origin.rils"));
+    let main = path_to_file_uri(&root.join("one/src/main.rils"));
+    let original = server.documents[&origin].text.clone();
+    let with_flag = |value| format!("{original}\npub const ENABLED: bool = {value};\n");
+    server
+        .update_document(origin.clone(), with_flag(true))
+        .unwrap();
+    server
+        .update_document(
+            main.clone(),
+            include_str!("../fixtures/reexports/constant_pattern.rils").into(),
+        )
+        .unwrap();
+    let diagnostics = &server.documents[&main]
+        .analysis
+        .as_ref()
+        .unwrap()
+        .diagnostics;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let definition = server.definition(&at(&server, &main, "On =>")).unwrap();
+    assert_eq!(definition["uri"], origin);
+    assert_eq!(
+        definition["range"]["start"],
+        at(&server, &origin, "ENABLED:")["position"]
+    );
+    server.update_document(origin, with_flag(false)).unwrap();
+    let diagnostics = &server.documents[&main]
+        .analysis
+        .as_ref()
+        .unwrap()
+        .diagnostics;
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("missing true")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn reexports_share_navigation_hover_completion_and_reference_identity() {
     let (mut server, _client, root) = workspace();
     server.load_workspace().unwrap();

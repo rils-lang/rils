@@ -21,6 +21,7 @@ fn value_or_zero(value: Option<i32>) -> i32 {
 - `Ok(pattern)` 与 `Err(pattern)`
 - `_` 通配模式
 - 标识符绑定
+- 标量常量模式，例如 `OK`、`codes::OK` 或通过 `use` 导入的别名
 - `()`、布尔、整数、浮点数和字符串字面量
 - 括号模式
 - 嵌套模式，例如 `Some(Some(value))`
@@ -44,6 +45,17 @@ match reply {
 此时仍可用 `core::option::Option::Some(value)` 匹配标准库的变体。
 导入的无字段变体（例如 `use Reply::None as Empty` 后的 `Empty`）只匹配该变体，
 不会变成捕获任意值的变量绑定；未覆盖的分支仍会收到穷尽性诊断。
+
+模式名解析到可见的 `const` 时，可以按常量值匹配 `()`、布尔、字符、整数、浮点数和字符串。下面的 `classify(2)` 返回 `false`。
+
+```rust
+const OK: i32 = 1;
+fn classify(code: i32) -> bool {
+    match code { OK => true, _ => false }
+}
+```
+
+短名遵循词法作用域。若局部变量或参数遮蔽了常量，同名标识符模式会创建分支绑定。要匹配被遮蔽的常量，可以写 `crate::OK`。常量别名和字面量按相同的值参与重复分支与穷尽性检查。元组和数组常量，以及 `static` 和 `static mut`，用于模式时会报错。
 
 变量绑定只存在于对应分支：
 

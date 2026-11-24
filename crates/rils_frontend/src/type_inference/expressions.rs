@@ -680,7 +680,9 @@ impl Inferencer<'_> {
                 for arm in arms {
                     arm_types.push(self.with_scope_value(|inferencer| {
                         inferencer.pattern(
-                            &arm.pattern,
+                            inferencer
+                                .patterns
+                                .arm_pattern(&inferencer.expression_ids, arm),
                             match &value_type {
                                 Type::Reference { inner, .. } => inner,
                                 ty => ty,

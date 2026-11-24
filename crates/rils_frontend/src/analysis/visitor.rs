@@ -821,66 +821,19 @@ impl Analyzer {
                 self.expression(value);
                 for arm in arms {
                     self.with_scope(arm.expression.span(), |analyzer| {
-                        analyzer.pattern(&arm.pattern);
+                        if let Some(pattern) = analyzer.pattern(&arm.pattern) {
+                            let id = analyzer.expression_ids.id(&arm.expression);
+                            analyzer
+                                .result
+                                .typeck_results
+                                .constant_patterns
+                                .insert(id, pattern.into());
+                        }
                         analyzer.expression(&arm.expression);
                     });
                 }
             }
             Expr::Block(block) => self.block(block),
-        }
-    }
-
-    pub(super) fn pattern(&mut self, pattern: &Pattern) {
-        let semantic_path = self
-            .pattern_ids
-            .get(pattern)
-            .and_then(|id| self.host_type_resolutions.pattern_path(id))
-            .map(<[String]>::to_vec);
-        if let Pattern::Path { path, span }
-        | Pattern::TupleVariant { path, span, .. }
-        | Pattern::Record { path, span, .. } = pattern
-            && let Some(error) =
-                self.declaration_types
-                    .script_access(&self.module_path, path, *span)
-        {
-            self.result.diagnostics.push(error);
-        }
-        match pattern {
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
-            Pattern::Path { path, span } => {
-                self.pattern_variant_symbols(semantic_path.as_deref().unwrap_or(path), *span, true)
-            }
-            Pattern::Binding { name, span } => {
-                if self
-                    .declaration_types
-                    .variant(name, &self.module_path)
-                    .is_some()
-                {
-                    self.variant_symbol_for_path(std::slice::from_ref(name), *span, true);
-                } else {
-                    self.define(name, *span, SymbolKind::Variable);
-                }
-            }
-            Pattern::TupleVariant { path, fields, span } => {
-                self.pattern_variant_symbols(
-                    semantic_path.as_deref().unwrap_or(path),
-                    *span,
-                    false,
-                );
-                for field in fields {
-                    self.pattern(field);
-                }
-            }
-            Pattern::Record { path, fields, span } => {
-                self.pattern_variant_symbols(
-                    semantic_path.as_deref().unwrap_or(path),
-                    *span,
-                    false,
-                );
-                for (_, pattern) in fields {
-                    self.pattern(pattern);
-                }
-            }
         }
     }
 

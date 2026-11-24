@@ -5,6 +5,7 @@ mod derive_fields;
 mod details;
 mod documents;
 mod member_completion;
+mod patterns;
 mod result;
 mod scope;
 mod symbols;
@@ -685,7 +686,7 @@ impl Analyzer {
             host_type_resolutions,
             self.host_contract.as_ref(),
             (&declaration_types, &self.module_path),
-            &self.result.symbols,
+            &self.result,
         );
         self.result.bound_trait_members.extend(
             inference
@@ -701,11 +702,12 @@ impl Analyzer {
         // identities live in side tables and must not be written back into syntax.
         let checker_expression_ids =
             crate::semantic::ExpressionIdentityMap::allocate(program, self.source_id);
+        self.enrich_member_symbols(&inference.expression_types_by_id);
         let expression_types = crate::semantic::ExpressionTypes::new(
             &checker_expression_ids,
             &inference.expression_types_by_id,
+            &self.result.typeck_results,
         );
-        self.enrich_member_symbols(&inference.expression_types_by_id);
         self.result.diagnostics.extend(crate::control_flow::analyze(
             program,
             expression_types,
@@ -868,7 +870,8 @@ impl Analyzer {
                 .into_iter()
                 .filter_map(|span| def_map.impl_at(span))
                 .collect();
-        let mut typeck_results = crate::semantic::TypeckResults::from_expression_types(
+        let typeck_results = &mut self.result.typeck_results;
+        typeck_results.set_expression_types(
             inference.expression_ids.into_ids(),
             inference.expression_types_by_id,
         );
@@ -880,12 +883,11 @@ impl Analyzer {
             self.source_id,
             &def_map,
             &self.host_functions,
-            &mut typeck_results,
+            typeck_results,
             (&declaration_types, &self.module_path),
             host_type_resolutions,
         );
         self.result.def_map = def_map;
-        self.result.typeck_results = typeck_results;
         crate::callable_analysis::refresh(
             &[(self.source_id, &self.module_path, program)],
             &declaration_types,
