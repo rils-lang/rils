@@ -19,6 +19,8 @@ impl DeclarationTypeResolver {
         self.private_paths.extend(next.private_paths);
         self.module_lets
             .retain(|path, _| !next.symbols.contains_key(path));
+        let reevaluate_data = !self.data.is_empty() && !next.data.is_empty();
+        self.data.extend(next.data);
         self.module_lets.extend(next.module_lets);
         self.functions.extend(next.functions);
         self.function_definitions.extend(next.function_definitions);
@@ -36,5 +38,8 @@ impl DeclarationTypeResolver {
         self.host_types.extend(next.host_types);
         self.host_flags.extend(next.host_flags);
         self.symbols.extend(next.symbols);
+        if reevaluate_data {
+            self.evaluate_data();
+        }
     }
 }

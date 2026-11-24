@@ -25,7 +25,7 @@ manifest_dirs = [".rils/manifest"]
 
 ## 入口与路径
 
-源码沿用 `.rils` 后缀。文件最外层只有函数、类型、trait、impl、模块或导入等声明时是 **lib**。含有顶层 `let`、表达式或控制流的文件是 **script**。
+源码沿用 `.rils` 后缀。文件最外层只有函数、类型、trait、impl、模块、导入或 `const`、`static` 等数据声明时是 **lib**。含有顶层 `let`、表达式或控制流的文件是 **script**。
 
 | 操作 | 入口选择 |
 | --- | --- |

@@ -13,22 +13,8 @@ pub enum FileKind {
 
 const SCRIPT_ENTRY: &str = "#script_entry";
 
-fn is_item(statement: &Stmt) -> bool {
-    matches!(
-        statement,
-        Stmt::Module { .. }
-            | Stmt::Use { .. }
-            | Stmt::Function { .. }
-            | Stmt::Struct { .. }
-            | Stmt::Enum { .. }
-            | Stmt::TypeAlias { .. }
-            | Stmt::Impl { .. }
-            | Stmt::Trait { .. }
-    )
-}
-
 pub fn kind(program: &Program) -> FileKind {
-    if program.statements.iter().all(is_item) {
+    if program.statements.iter().all(Stmt::is_module_item) {
         FileKind::Library
     } else {
         FileKind::Script
@@ -86,7 +72,7 @@ pub fn prepare_entry(
     if script {
         let (items, statements): (Vec<_>, Vec<_>) = std::mem::take(&mut program.statements)
             .into_iter()
-            .partition(is_item);
+            .partition(Stmt::is_module_item);
         program.statements = items;
         let body = Block {
             span: statements

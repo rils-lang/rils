@@ -40,13 +40,13 @@ impl Checker<'_> {
                 Expr::Variable { name, .. } => self.take_variable(name, object),
                 _ => self.expression(object),
             }),
-            Some(mode @ (ReceiverMode::Shared | ReceiverMode::Mutable)) => {
-                Some(if place_root(object).is_some() {
+            Some(mode @ (ReceiverMode::Shared | ReceiverMode::Mutable)) => Some(
+                if place_root(object).is_some() || self.data_place(object).is_some() {
                     self.borrow_place(object, mode == ReceiverMode::Mutable, object.span())
                 } else {
                     self.expression(object)
-                })
-            }
+                },
+            ),
             None => {
                 let callee = Expr::Member {
                     object: Box::new(object.clone()),

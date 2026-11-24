@@ -208,6 +208,19 @@ fn declaration_export(
     analysis: Option<&DocumentAnalysis>,
 ) -> Option<ExternalModuleExport> {
     let (name, span, kind, inferred_type, fields) = match statement {
+        Stmt::Let {
+            kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
+            name,
+            name_span,
+            type_annotation,
+            ..
+        } => (
+            name,
+            *name_span,
+            SymbolKind::Variable,
+            type_annotation.clone(),
+            Vec::new(),
+        ),
         Stmt::Function {
             name,
             name_span,

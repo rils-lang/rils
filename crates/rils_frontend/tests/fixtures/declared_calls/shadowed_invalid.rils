@@ -2,6 +2,8 @@ mod application {
     fn is_ok() -> string { "ready" }
     fn clone(value: bool) -> bool { value }
 
-    is_ok(1i32);
-    clone(2i32);
+    fn check() {
+        is_ok(1i32);
+        clone(2i32);
+    }
 }

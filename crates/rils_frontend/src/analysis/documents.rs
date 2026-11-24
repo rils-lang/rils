@@ -45,6 +45,7 @@ impl DocumentAnalysis {
         distribute_vec!(callable_diagnostics, diagnostic => diagnostic.span.source);
         distribute_vec!(visibility_diagnostics, diagnostic => diagnostic.span.source);
         distribute_vec!(impl_coherence_diagnostics, diagnostic => diagnostic.span.source);
+        distribute_vec!(data_diagnostics, diagnostic => diagnostic.span.source);
         distribute_vec!(layout_diagnostics, diagnostic => diagnostic.span.source);
         distribute_map!(generic_shared_projections, body => body.0.source);
         distribute_vec!(symbols, symbol => symbol.span.source);

@@ -6,10 +6,12 @@ mod application {
     fn is_some() -> string { "user some" }
     fn is_none() -> i32 { 7i32 }
 
-    let ok = is_ok();
-    let error = is_err(1i32, 2i32);
-    let copied = clone(true, false);
-    let type_name = type_of();
-    let some = is_some();
-    let none = is_none();
+    fn check() {
+        let ok = is_ok();
+        let error = is_err(1i32, 2i32);
+        let copied = clone(true, false);
+        let type_name = type_of();
+        let some = is_some();
+        let none = is_none();
+    }
 }

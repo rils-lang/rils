@@ -16,11 +16,13 @@ mod model {
 }
 mod consumer {
     use crate::model::{Vec, VecDeque, BinaryHeap, HashMap, BTreeMap, HashSet, BTreeSet};
-    let vector = Vec::new();
-    let deque = VecDeque::new();
-    let heap = BinaryHeap::new();
-    let hash_map = HashMap::new();
-    let tree_map = BTreeMap::new();
-    let hash_set = HashSet::new();
-    let tree_set = BTreeSet::new();
+    fn check() {
+        let vector = Vec::new();
+        let deque = VecDeque::new();
+        let heap = BinaryHeap::new();
+        let hash_map = HashMap::new();
+        let tree_map = BTreeMap::new();
+        let hash_set = HashSet::new();
+        let tree_set = BTreeSet::new();
+    }
 }

@@ -95,12 +95,17 @@ impl Analyzer {
             .rev()
             .find_map(|(depth, scope)| scope.get(name).map(|definition| (depth, definition)));
         if binding.is_none_or(|(depth, _)| depth < self.module_scope_start) {
-            if binding.is_some_and(|(_, definition)| {
-                matches!(
-                    definition.kind,
-                    SymbolKind::Variable | SymbolKind::Parameter
-                )
-            }) {
+            if self
+                .declaration_types
+                .data_path(name, &self.module_path)
+                .is_none()
+                && binding.is_some_and(|(_, definition)| {
+                    matches!(
+                        definition.kind,
+                        SymbolKind::Variable | SymbolKind::Parameter
+                    )
+                })
+            {
                 self.private_let_error(name, span);
                 return;
             }

@@ -12,7 +12,8 @@ impl Parser<'_> {
             let span = expression.span().merge(value.span());
             if matches!(
                 &expression,
-                Expr::Variable { .. }
+                Expr::Path { .. }
+                    | Expr::Variable { .. }
                     | Expr::Member { .. }
                     | Expr::Index { .. }
                     | Expr::Unary {

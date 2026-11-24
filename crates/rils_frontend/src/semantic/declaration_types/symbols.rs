@@ -24,6 +24,12 @@ impl DeclarationTypeResolver {
 
     pub(super) fn collect_symbol(&mut self, statement: &Stmt, module: &[String]) {
         let (name, span, kind) = match statement {
+            Stmt::Let {
+                kind: crate::ast::BindingKind::Static(_) | crate::ast::BindingKind::Const(_),
+                name,
+                name_span,
+                ..
+            } => (name, name_span, SymbolKind::Variable),
             Stmt::Function {
                 name, name_span, ..
             } => (name, name_span, SymbolKind::Function),

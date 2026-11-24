@@ -8,9 +8,10 @@ mod type_annotation;
 use crate::cursor::TokenStream;
 use crate::{
     ast::{
-        AssociatedType, Attribute, BinaryOp, Block, EnumVariant, Expr, GenericParameter,
-        ImplMethod, Literal, LogicalOp, MacroSymbol, MatchArm, NamedField, Parameter, Pattern,
-        Program, Stmt, TraitMethod, TypeReference, UnaryOp, UseImport, UseImportKind, Visibility,
+        AssociatedType, Attribute, BinaryOp, BindingKind, Block, EnumVariant, Expr,
+        GenericParameter, ImplMethod, Literal, LogicalOp, MacroSymbol, MatchArm, NamedField,
+        Parameter, Pattern, Program, Stmt, TraitMethod, TypeReference, UnaryOp, UseImport,
+        UseImportKind, Visibility,
     },
     source::Span,
     token::{Token, TokenKind},
@@ -277,6 +278,8 @@ impl<'a> Parser<'a> {
             && matches!(
                 self.peek().kind,
                 TokenKind::Pub
+                    | TokenKind::Const
+                    | TokenKind::Static
                     | TokenKind::Mod
                     | TokenKind::Use
                     | TokenKind::Struct
@@ -321,7 +324,13 @@ impl<'a> Parser<'a> {
             return self.use_statement(token.span);
         }
         if self.take(&TokenKind::Let).is_some() {
-            return self.let_statement();
+            return self.binding_statement(BindingKind::Local);
+        }
+        if self.take(&TokenKind::Const).is_some() {
+            return self.binding_statement(BindingKind::Const(Visibility::Private));
+        }
+        if self.take(&TokenKind::Static).is_some() {
+            return self.binding_statement(BindingKind::Static(Visibility::Private));
         }
         if let Some(token) = self.take(&TokenKind::Fn) {
             return self.function_statement(token.span);

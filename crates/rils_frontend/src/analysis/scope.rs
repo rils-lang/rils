@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleName {
+    module_data: bool,
     pub name: String,
     pub kind: SymbolKind,
     pub definition_span: Option<Span>,
@@ -43,6 +44,7 @@ impl Analyzer {
                             && export.external_function == definition.external_function)
                 });
                 VisibleName {
+                    module_data: export.is_some_and(|e| e.kind == SymbolKind::Variable),
                     name: name.clone(),
                     kind: definition.kind,
                     definition_span: definition.span,
@@ -78,7 +80,8 @@ impl DocumentAnalysis {
         let mut result = Vec::new();
         for scope in scopes {
             for name in &scope.names {
-                if matches!(name.kind, SymbolKind::Variable | SymbolKind::Parameter)
+                if !name.module_data
+                    && matches!(name.kind, SymbolKind::Variable | SymbolKind::Parameter)
                     && (Some(&scope.module) != module
                         || name
                             .definition_span

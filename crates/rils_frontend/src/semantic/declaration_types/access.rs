@@ -33,6 +33,39 @@ impl DeclarationTypeResolver {
         Some(candidate)
     }
 
+    pub fn data_path(
+        &self,
+        name: &str,
+        module: &[String],
+    ) -> Option<(&str, &crate::constant_data::DataItem)> {
+        if self.data.is_empty() {
+            return None;
+        }
+        let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        if resolved.inaccessible.is_some() {
+            return None;
+        }
+        self.data.get(&resolved.canonical)
+    }
+
+    pub fn inaccessible_data(&self, name: &str, module: &[String]) -> Option<String> {
+        if self.data.is_empty() {
+            return None;
+        }
+        let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
+        self.data.get(&resolved.canonical)?;
+        resolved.inaccessible
+    }
+
+    pub fn data_items(&self) -> impl Iterator<Item = (&String, &crate::constant_data::DataItem)> {
+        self.data.items()
+    }
+
+    pub(super) fn evaluate_data(&mut self) {
+        let results = self.data.evaluate(self);
+        self.data.apply(results);
+    }
+
     /// Source declarations eligible for per-execution module storage.
     pub fn module_let_declarations(&self) -> impl Iterator<Item = (Span, bool)> + '_ {
         self.module_lets
