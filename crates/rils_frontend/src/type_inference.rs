@@ -1,5 +1,6 @@
 mod patterns;
 mod records;
+mod scalar_patterns;
 
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +33,8 @@ pub(crate) struct RawTypeHint {
 #[derive(Default)]
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
+    pub resolved_patterns: HashMap<ExprId, std::sync::Arc<Pattern>>,
+    pub pattern_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
     pub bound_receivers: HashMap<ExprId, Type>,
     pub sum_constructors: HashMap<ExprId, &'static str>,
@@ -90,6 +93,7 @@ pub(crate) fn infer_with_host_functions_and_host_types(
 
 struct Inferencer<'a> {
     patterns: &'a crate::TypeckResults,
+    pending_patterns: Vec<scalar_patterns::PendingPattern>,
     scopes: Vec<HashMap<String, Binding>>,
     binding_initializers: Vec<HashMap<String, (Span, ExprId)>>,
     types: HashMap<String, TypeDefinition>,
@@ -174,6 +178,7 @@ impl<'a> Inferencer<'a> {
         let expression_ids = crate::semantic::ExpressionIdentityMap::allocate(program, source);
         let mut inferencer = Self {
             patterns: &analysis.typeck_results,
+            pending_patterns: Vec::new(),
             scopes: vec![globals],
             binding_initializers: vec![HashMap::new()],
             types: HashMap::new(),
@@ -184,14 +189,7 @@ impl<'a> Inferencer<'a> {
                 .filter(|symbol| !symbol.is_definition && symbol.kind == crate::SymbolKind::Variant)
                 .map(|symbol| symbol.span)
                 .collect(),
-            result: InferenceResult {
-                binding_types: HashMap::new(),
-                expression_types_by_id: HashMap::new(),
-                bound_receivers: HashMap::new(),
-                sum_constructors: HashMap::new(),
-                hints: Vec::new(),
-                expression_ids: crate::semantic::ExpressionIdentityMap::default(),
-            },
+            result: InferenceResult::default(),
             expression_ids,
             numeric_parents: HashMap::new(),
             numeric_fixed: HashMap::new(),
@@ -305,6 +303,7 @@ impl<'a> Inferencer<'a> {
             let ty = self.result.hints[index].ty.clone();
             self.result.hints[index].ty = self.resolve_type(&ty);
         }
+        self.finish_scalar_patterns();
         self.result.expression_ids = self.expression_ids;
         self.result
     }

@@ -65,7 +65,11 @@ impl<'a> FunctionLowerer<'a> {
                 self.scopes.last_mut().unwrap().insert(name.clone(), local);
                 HirPattern::Binding(local)
             }
-            Pattern::Literal { value, .. } => HirPattern::Literal(lower_literal(value)),
+            Pattern::Literal { value, span } => {
+                HirPattern::Literal(HirLiteral::from_literal(value).ok_or_else(|| {
+                    CompileError::new("numeric pattern has no resolved type", *span)
+                })?)
+            }
             Pattern::TupleVariant { path, fields, span } => HirPattern::TupleVariant {
                 path: self.canonical_enum_variant_path(path, *span)?,
                 fields: fields

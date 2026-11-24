@@ -73,6 +73,7 @@ mod receiver_identity;
 mod recursive_layouts;
 mod reference_projection;
 mod runtime_native_fields;
+mod scalar_patterns;
 mod sequence_search_contracts;
 mod shared_clone_permissions;
 mod slot_projection;

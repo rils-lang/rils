@@ -1,11 +1,5 @@
 use super::*;
 
-pub(super) fn lower_literal(value: &Literal) -> HirLiteral {
-    let value = rils_frontend::concretize_numeric_literal(value, None, Span::default())
-        .expect("pattern literal was checked");
-    HirLiteral::from_literal(&value).expect("numeric literals are concrete")
-}
-
 pub(super) fn lower_expression_literal(
     value: &Literal,
     inferred: &Type,

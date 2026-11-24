@@ -1,0 +1,87 @@
+//! Finish literal patterns after numeric inference has seen the whole body.
+use super::*;
+use crate::{analysis::AnalysisDiagnostic, ast::MatchArm};
+
+pub(super) struct PendingPattern {
+    arm: ExprId,
+    pattern: Pattern,
+    // The pattern binder records one expected type per literal, in field order.
+    scalar_types: Vec<Type>,
+}
+
+impl Inferencer<'_> {
+    pub(super) fn infer_arm_pattern(&mut self, arm: &MatchArm, matched: &Type) {
+        let pattern = self.patterns.arm_pattern(&self.expression_ids, arm);
+        let (expected, borrowed) = match matched {
+            Type::Reference { mutable, inner } => (inner.as_ref(), Some(*mutable)),
+            ty => (ty, None),
+        };
+        let mut scalar_types = Vec::new();
+        self.pattern(pattern, expected, borrowed, &mut scalar_types);
+        if !scalar_types.is_empty() {
+            self.pending_patterns.push(PendingPattern {
+                arm: self.expression_ids.id(&arm.expression),
+                pattern: pattern.clone(),
+                scalar_types,
+            });
+        }
+    }
+
+    pub(super) fn finish_scalar_patterns(&mut self) {
+        for PendingPattern {
+            arm,
+            mut pattern,
+            scalar_types,
+        } in std::mem::take(&mut self.pending_patterns)
+        {
+            let mut types = scalar_types.into_iter();
+            let mut changed = false;
+            visit_literals(&mut pattern, &mut |value, span| {
+                let expected =
+                    self.resolve_type(&types.next().expect("one type per pattern literal"));
+                match crate::concretize_numeric_literal(value, Some(&expected), span) {
+                    Ok(concrete) => {
+                        let actual = literal_type(&concrete, arm);
+                        if expected != Type::Unknown && actual != expected {
+                            self.result
+                                .pattern_diagnostics
+                                .push(AnalysisDiagnostic::error(
+                                    format!("pattern has type `{actual}`, expected `{expected}`"),
+                                    span,
+                                ));
+                        }
+                        if matches!(value, Literal::Integer(_) | Literal::Float(_)) {
+                            *value = concrete;
+                            changed = true;
+                        }
+                    }
+                    Err(error) => self
+                        .result
+                        .pattern_diagnostics
+                        .push(AnalysisDiagnostic::error(error.message, span)),
+                }
+            });
+            debug_assert!(types.next().is_none());
+            if changed {
+                self.result.resolved_patterns.insert(arm, pattern.into());
+            }
+        }
+    }
+}
+
+fn visit_literals(pattern: &mut Pattern, visit: &mut impl FnMut(&mut Literal, Span)) {
+    match pattern {
+        Pattern::Literal { value, span } => visit(value, *span),
+        Pattern::TupleVariant { fields, .. } => {
+            for field in fields {
+                visit_literals(field, visit);
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for (_, field) in fields {
+                visit_literals(field, visit);
+            }
+        }
+        Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Path { .. } => {}
+    }
+}

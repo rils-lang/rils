@@ -826,7 +826,7 @@ impl Analyzer {
                             analyzer
                                 .result
                                 .typeck_results
-                                .constant_patterns
+                                .resolved_patterns
                                 .insert(id, pattern.into());
                         }
                         analyzer.expression(&arm.expression);

@@ -144,6 +144,7 @@ VM 寄存器布局、指令调度、冷启动和集合算法等性能工作保�
 - 完善泛型 trait 身份：普通泛型 trait 实例可作为 bound 使用，同一类型对同一 trait 的不同类型实参可分别实现，限定关联类型与 trait UFCS 路径保留并校验实参，coherence 和方法表按实例身份区分。
 - 条件 trait impl、条件 Copy、具体 receiver 的同名成员和泛型函数/方法/别名中的关联投影已接入共享查询；父 trait 方法、关联函数和显式嵌套投影已接入共享继承查询。继续完善泛型聚合字段、关联项约束推导和未限定的链式投影，并设计用户 blanket impl 和更精确的重叠检查。标准库 `Iterator -> IntoIterator` 的 blanket 关系保持声明驱动。
 - 增加结构化数值转换错误类型和更完整的浮点转换入口。
+- 评估有符号最小值在普通负号表达式中的推导。向 `i8` 参数传入 `-128` 时，正操作数 `128` 会先触发越界诊断，目前可写 `i8::MIN`。调整时需要保留用户定义的 `Neg` 语义。
 - 评估 HashMap/HashSet 的借用查询与索引 place，遵守 Rils 引用不能逃逸的规则。
 - 将 VecDeque 和 BinaryHeap 接入借用迭代器，补齐 `iter_mut()`；让 `take/skip/enumerate/map/filter` 等适配器在调用 `next()` 时再计算元素。目前拥有型数组、Vec、VecDeque 和 BinaryHeap 已按需取值，字符串迭代也按需生成元素；默认适配器仍会预先收集结果。
 - 补充常用字符串解析、格式化和 Unicode 操作，但不引入隐式深拷贝。

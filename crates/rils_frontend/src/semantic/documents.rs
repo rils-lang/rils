@@ -44,7 +44,7 @@ impl TypeckResults {
     pub(crate) fn into_documents(self) -> HashMap<SourceId, Self> {
         let mut documents = HashMap::<SourceId, Self>::new();
         distribute!(self, documents, function_signatures, span => span.source);
-        distribute!(self, documents, constant_patterns, id => id.source);
+        distribute!(self, documents, resolved_patterns, id => id.source);
         distribute!(self, documents, expression_types, id => id.source);
         distribute!(self, documents, resolved_calls, id => id.source);
         distribute!(self, documents, resolved_values, id => id.source);
