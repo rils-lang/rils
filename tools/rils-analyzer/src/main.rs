@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 type AnyError = Box<dyn Error + Send + Sync>;
 
+use rils_frontend::semantic::DeclarationTypeResolver;
+
 mod document_analysis;
 mod document_state;
 mod edit_recovery;

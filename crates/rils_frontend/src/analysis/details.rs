@@ -164,7 +164,7 @@ pub(super) fn enum_detail(
     format!("enum {name}{generic_parameters} {{\n{variants}\n}}")
 }
 
-pub(super) fn associated_type_detail(associated: &AssociatedType) -> String {
+pub(crate) fn associated_type_detail(associated: &AssociatedType) -> String {
     let generic_parameters = generic_parameters_detail(&associated.generic_parameters);
     let value = associated
         .value

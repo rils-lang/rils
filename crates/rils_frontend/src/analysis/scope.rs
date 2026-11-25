@@ -68,6 +68,17 @@ impl Analyzer {
 }
 
 impl DocumentAnalysis {
+    /// Module owning the innermost scope at the query site, including inline modules.
+    pub fn lexical_module(&self, source: SourceId, offset: usize) -> Option<&[String]> {
+        self.lexical_scopes
+            .iter()
+            .filter(|scope| {
+                scope.span.source == source && scope.span.start <= offset && offset < scope.span.end
+            })
+            .max_by_key(|scope| scope.depth)
+            .map(|scope| scope.module.as_slice())
+    }
+
     /// Visible bindings, with inner scopes taking precedence and later locals excluded.
     /// Definition identities are retained through aliases and glob imports.
     pub fn visible_names(&self, source: SourceId, offset: usize) -> Vec<VisibleName> {
