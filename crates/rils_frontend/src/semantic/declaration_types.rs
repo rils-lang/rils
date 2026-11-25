@@ -12,6 +12,7 @@ mod associated_owner;
 mod bound_identity;
 mod bound_projections;
 mod builtin_impls;
+mod completion;
 mod defaults;
 mod derived_fields;
 mod functions;

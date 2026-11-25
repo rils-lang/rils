@@ -1,11 +1,53 @@
 use super::*;
+mod record;
 
 impl Server {
     pub(super) fn completion(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
         let host = self.host_for_source(document.source_id);
         let exports = self.external_exports_for_source(document.source_id);
-        let editor_analysis = self.editor_analysis(document);
+        let prefix = completion_prefix(&document.text, offset);
+        let current = self.editor_analysis(document);
+        let tokens = document.tokens();
+        let slot = tokens.and_then(|tokens| record::RecordSlot::at(tokens, offset, &prefix));
+        let repaired = if current.is_none() {
+            tokens.and_then(|tokens| record::recover(self, document, tokens, offset, slot.as_ref()))
+        } else {
+            None
+        };
+        let editor_analysis = current.or_else(|| repaired.as_ref().map(|view| &view.analysis));
+        let declarations = || {
+            repaired
+                .as_ref()
+                .map(|view| &view.declarations)
+                .or_else(|| self.completion_declarations(document))
+        };
+        let file_module = self.document_module(document.source_id);
+        let module_at = |at| {
+            editor_analysis
+                .and_then(|analysis| analysis.lexical_module(document.source_id, at))
+                .unwrap_or(&file_module)
+        };
+        if let Some(slot) = slot
+            && let Some(fields) = declarations().and_then(|decls| {
+                decls.constructor_fields(&slot.owner, module_at(slot.owner_offset))
+            })
+        {
+            let items = fields
+                .into_iter()
+                .filter(|(name, _)| name.starts_with(&prefix) && !slot.used.contains(name))
+                .map(|(name, ty)| {
+                    declared_completion(&name, SymbolKind::Field, &format!("field {name}: {ty}"))
+                })
+                .collect::<Vec<_>>();
+            return Ok(json!(items));
+        }
+        if matches!(
+            params["context"]["triggerCharacter"].as_str(),
+            Some("{" | ",")
+        ) {
+            return Ok(json!([]));
+        }
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
@@ -207,18 +249,33 @@ impl Server {
                     document.source_id,
                 )
             });
-            return Ok(json!(unqualified_completions(
+            let items = unqualified_completions(
                 editor_analysis.or_else(|| recovered.as_ref().and_then(Option::as_ref)),
                 document.source_id,
                 &document.text,
                 offset,
-            )));
+            );
+            // An automatic list opened after `= ` can outlive this parse error.
+            // Ask the client to query again as the user types the expression.
+            if prefix.is_empty()
+                && document.analysis.is_err()
+                && params["context"]["triggerKind"] == 2
+            {
+                return Ok(json!({"isIncomplete": true, "items": items}));
+            }
+            return Ok(json!(items));
         };
-        let owner_end = offset - member_prefix.len() - 2;
+        let owner_end = offset.saturating_sub(member_prefix.len() + 2);
+        let mut declared_items = declarations()
+            .into_iter()
+            .flat_map(|decls| decls.path_completions(&qualifier, module_at(owner_end)))
+            .filter(|(name, _, _)| name.starts_with(&member_prefix))
+            .map(|(name, kind, detail)| declared_completion(&name, kind, &detail))
+            .collect::<Vec<_>>();
         let resolved = editor_analysis.and_then(|analysis| {
             analysis.builtin_associated_owner_at(document.source_id, owner_end)
         });
-        let recovered = if resolved.is_none() {
+        let recovered = if resolved.is_none() && declared_items.is_empty() {
             let mut source = document.text.clone();
             source.insert_str(offset, "__rils_completion");
             if offset == document.text.len() {
@@ -238,20 +295,24 @@ impl Server {
             && let Some((declaration, _)) =
                 rils_frontend::standard_library::builtin_type_arguments(owner)
         {
-            let items = declaration
-                .members
-                .iter()
-                .filter(|member| {
-                    matches!(
-                        member.kind,
-                        rils_builtins::BuiltinMemberKind::Constant
-                            | rils_builtins::BuiltinMemberKind::AssociatedFunction
-                            | rils_builtins::BuiltinMemberKind::Method
-                    ) && member.name.starts_with(&member_prefix)
-                })
-                .map(|member| builtin_member_completion(owner, member))
-                .collect::<Vec<_>>();
-            return Ok(json!(items));
+            declared_items.extend(
+                declaration
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        matches!(
+                            member.kind,
+                            rils_builtins::BuiltinMemberKind::Constant
+                                | rils_builtins::BuiltinMemberKind::AssociatedFunction
+                                | rils_builtins::BuiltinMemberKind::Method
+                        ) && member.name.starts_with(&member_prefix)
+                    })
+                    .map(|member| builtin_member_completion(owner, member)),
+            );
+            return Ok(json!(declared_items));
+        }
+        if !declared_items.is_empty() {
+            return Ok(json!(declared_items));
         }
         let qualifier = resolve_path_alias(&document.text, &qualifier);
         if let Some(declaration) = host.host_type(&qualifier)
@@ -490,6 +551,11 @@ fn completion_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Variant => 20,
         SymbolKind::Module => 9,
     }
+}
+
+fn declared_completion(name: &str, kind: SymbolKind, detail: &str) -> Value {
+    json!({"label": name, "filterText": name, "insertText": name,
+           "kind": completion_kind(kind), "detail": detail})
 }
 
 fn inherent_method_completions(

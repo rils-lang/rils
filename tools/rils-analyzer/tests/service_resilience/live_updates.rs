@@ -97,6 +97,8 @@ fn decoded_tokens(response: &Value) -> Vec<(u64, u64, u64, u64)> {
     tokens
 }
 
+#[path = "live_updates/constructor_completion.rs"]
+mod constructor_completion;
 #[path = "live_updates/unfinished_edits.rs"]
 mod unfinished_edits;
 

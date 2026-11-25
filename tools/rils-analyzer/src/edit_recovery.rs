@@ -5,6 +5,7 @@ use rils_frontend::token::{Token, TokenKind as K};
 pub(super) struct RecoveredDocument {
     pub(super) analysis: DocumentAnalysis,
     pub(super) tokens: Vec<Token>,
+    pub(super) declarations: DeclarationTypeResolver,
 }
 
 impl Server {
@@ -23,15 +24,23 @@ impl Server {
             return None;
         };
         document
+            .editor
             .recovered
             .get_or_init(|| self.recover_document(document).map(Box::new))
             .as_deref()
     }
 
     fn recover_document(&self, document: &Document) -> Option<RecoveredDocument> {
+        self.analyze_editor_tokens(document, document.tokens()?)
+    }
+
+    pub(super) fn analyze_editor_tokens(
+        &self,
+        document: &Document,
+        original: &[Token],
+    ) -> Option<RecoveredDocument> {
         let source = document.source_id;
-        let original = lex_with_source_id(&document.text, source).ok()?;
-        let tokens = close_unfinished_calls(&document.text, &original);
+        let tokens = close_unfinished_calls(&document.text, original);
         let capabilities = self
             .compilation
             .sources()
@@ -45,11 +54,15 @@ impl Server {
         )
         .ok()?;
         let exports = self.external_exports_for_source(source);
-        let mut analysis = self.analyze_program(source, &program, &exports, false);
+        let (mut analysis, declarations) = self.analyze_program(source, &program, &exports, false);
         analysis
             .symbols
             .retain(|s| !s.name.is_empty() && s.span.start < s.span.end);
-        Some(RecoveredDocument { analysis, tokens })
+        Some(RecoveredDocument {
+            analysis,
+            tokens,
+            declarations,
+        })
     }
 }
 
@@ -98,6 +111,7 @@ fn missing_operand(previous: &K, next: Option<&K>) -> bool {
     matches!(
         previous,
         K::Dot
+            | K::Colon
             | K::ColonColon
             | K::Equal
             | K::Plus
