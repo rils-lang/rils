@@ -1,6 +1,40 @@
 use super::*;
 
 impl Checker<'_> {
+    /// Visit the inputs of a path once, without moving its intermediate fields.
+    /// A computed owner may consume values or carry a reference into the result.
+    pub(super) fn projection_inputs(&mut self, expression: &Expr) -> ExpressionValue {
+        match expression {
+            Expr::Member { object, .. } => self.projection_inputs(object),
+            Expr::Index { object, index, .. } => {
+                let owner = self.projection_inputs(object);
+                let index = self.expression(index);
+                self.discard(index);
+                owner
+            }
+            Expr::Unary {
+                operator: UnaryOp::Dereference,
+                operand,
+                ..
+            } => self.projection_inputs(operand),
+            Expr::Variable { .. } | Expr::Path { .. } => ExpressionValue::default(),
+            root => self.expression(root),
+        }
+    }
+
+    fn projected_value(&mut self, expression: &Expr) -> ExpressionValue {
+        let owner = self.projection_inputs(expression);
+        if self
+            .expression_types
+            .get(expression)
+            .is_some_and(Type::contains_reference)
+        {
+            owner
+        } else {
+            self.discard(owner);
+            self.typed_value(expression)
+        }
+    }
     fn comparison_operand(&mut self, expression: &Expr) -> ExpressionValue {
         if place_root(expression).is_none() && self.data_place(expression).is_none() {
             return self.expression(expression);
@@ -51,7 +85,7 @@ impl Checker<'_> {
                         );
                         ExpressionValue::default()
                     }
-                    None => self.typed_value(expression),
+                    None => self.projected_value(expression),
                 }
             }
             Expr::Member { .. } => {
@@ -62,13 +96,11 @@ impl Checker<'_> {
                 {
                     self.move_place(expression);
                 }
-                self.typed_value(expression)
+                self.projected_value(expression)
             }
-            Expr::Index { object, index, .. } => {
+            Expr::Index { object, .. } => {
                 self.check_shared_reference_extraction(expression);
                 self.read_place(object);
-                let index = self.expression(index);
-                self.discard(index);
                 if let Some(ty) = self.expression_types.get(expression)
                     && !self.is_copy(ty)
                 {
@@ -77,7 +109,7 @@ impl Checker<'_> {
                         expression.span(),
                     );
                 }
-                self.typed_value(expression)
+                self.projected_value(expression)
             }
             Expr::Tuple { elements, .. } | Expr::Array { elements, .. } => {
                 let mut values = elements

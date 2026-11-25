@@ -11,6 +11,8 @@
 `is_some/is_none/is_ok/is_err` 只读取标签，不要求负载实现 Clone。
 用户 struct/enum 的 Copy 仍须显式实现，字段均为 Copy 不会自动赋予该能力。
 
+函数返回的结构体可以直接读取字段，例如 `make().item.number` 或 `make().pair.1`。每条访问链只执行一次 `make()`。读取拥有型结构体的 Copy 字段会复制字段值，读取非 Copy 字段会将其移出。数组索引仍遵循元素的 Copy 限制。
+
 通过引用取出值（包括 `*reference`）只允许 Copy 类型。字符串、集合和 RefCell 内的非 Copy 负载不会因为被借用而隐式克隆；观察时使用借用方法，需要独立副本时显式调用 `.clone()`，修改字段时通过可变引用写回。
 
 `Some` 和 `None` 必须能确定完整的元素类型，构造失败不会回退为无类型的值。

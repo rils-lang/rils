@@ -2,7 +2,7 @@ use crate::{
     ast::{LogicalOp, UnaryOp},
     bytecode::CompileError,
     hir::{
-        HirExpression, HirFunction, HirLiteral, HirMatchArm, HirPlace, HirProgram, HirProjection,
+        HirExpression, HirFunction, HirLiteral, HirMatchArm, HirProgram, HirProjection,
         HirStatement, LocalId,
     },
     source::Span,
@@ -11,6 +11,7 @@ use crate::{
 mod cleanup;
 mod control_flow;
 mod ir;
+mod places;
 
 use cleanup::ScopeCleanup;
 
@@ -75,7 +76,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn function(mut self, function: HirFunction) -> Result<MirFunction, CompileError> {
+    fn function(mut self, mut function: HirFunction) -> Result<MirFunction, CompileError> {
         self.module_aliases = function
             .module_locals
             .into_iter()
@@ -116,6 +117,7 @@ impl<'a> Builder<'a> {
         if self.is_open() {
             self.terminate(MirTerminator::Return(result), function.span);
         }
+        function.local_mutability.resize(self.local_count, false);
         Ok(MirFunction {
             capability: function.capability,
             parameter_capabilities: function.parameter_capabilities,
@@ -280,24 +282,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn place(&mut self, place: &HirPlace) -> Result<MirPlace, CompileError> {
-        let mut projections = Vec::with_capacity(place.projections.len());
-        for projection in &place.projections {
-            projections.push(match projection {
-                HirProjection::Field(field) => MirProjection::Field(field.clone()),
-                HirProjection::RecordField { type_id, index } => MirProjection::RecordField {
-                    type_id: *type_id,
-                    index: *index,
-                },
-                HirProjection::Index(index) => MirProjection::Index(self.expression(index)?),
-            });
-        }
-        Ok(MirPlace {
-            local: place.local,
-            projections,
-        })
-    }
-
     fn dereference_operand(
         &mut self,
         expression: &HirExpression,
@@ -417,11 +401,17 @@ impl<'a> Builder<'a> {
                 Ok(destination)
             }
             HirExpression::Place { place, span } => {
-                let place = self.place(place)?;
+                let place = self.place(place.local, &place.projections)?;
                 let destination = self.register();
                 self.emit(MirInstruction::TakePlace { destination, place }, *span);
                 Ok(destination)
             }
+            HirExpression::ProjectTemporary {
+                owner,
+                projections,
+                borrow,
+                span,
+            } => self.project_temporary(owner, projections, *borrow, *span),
             HirExpression::Assign { local, value, span } => {
                 let value = self.expression(value)?;
                 self.emit(
@@ -434,7 +424,7 @@ impl<'a> Builder<'a> {
                 Ok(self.unit(*span))
             }
             HirExpression::AssignPlace { place, value, span } => {
-                let place = self.place(place)?;
+                let place = self.place(place.local, &place.projections)?;
                 let source = self.expression(value)?;
                 self.emit(MirInstruction::StorePlace { place, source }, *span);
                 Ok(self.unit(*span))
@@ -476,7 +466,7 @@ impl<'a> Builder<'a> {
                 mutable,
                 span,
             } => {
-                let place = self.place(place)?;
+                let place = self.place(place.local, &place.projections)?;
                 let destination = self.register();
                 self.emit(
                     MirInstruction::BorrowPlace {

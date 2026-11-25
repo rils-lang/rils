@@ -1,0 +1,22 @@
+struct Item { number: i32 }
+struct Packet { item: Item, pair: (i32, string), values: [i32; 2] }
+
+fn make(calls: &mut i32) -> Packet {
+    *calls = *calls + 1;
+    Packet { item: Item { number: 7 }, pair: (3, "payload"), values: [5, 11] }
+}
+fn index(calls: &mut i32) -> usize {
+    *calls = *calls * 10;
+    1usize
+}
+fn take(item: Item) -> i32 { item.number }
+fn check() -> i32 {
+    let mut calls = 0;
+    let copied = make(&mut calls).item.number;
+    let moved = take(make(&mut calls).item);
+    let text = make(&mut calls).pair.1;
+    let element = make(&mut calls).values[index(&mut calls)];
+    assert!(calls == 40 && text == "payload");
+    copied + moved + element + 17
+}
+check()

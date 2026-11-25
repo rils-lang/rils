@@ -90,108 +90,6 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
-    pub(super) fn place(&mut self, expression: &Expr) -> Result<HirPlace, CompileError> {
-        match expression {
-            Expr::Path { segments, span } => {
-                let name = segments.last().unwrap();
-                let member = Span::in_source(span.source, span.end - name.len(), span.end);
-                let local = self
-                    .module_local(member)
-                    .ok_or_else(|| CompileError::new("expected a static place", *span))?;
-                Ok(HirPlace {
-                    local,
-                    projections: Vec::new(),
-                })
-            }
-            Expr::Variable { name, span } => Ok(HirPlace {
-                local: self.value_local(name, *span).ok_or_else(|| {
-                    CompileError::unsupported(format!("unknown local `{name}`"), *span)
-                })?,
-                projections: Vec::new(),
-            }),
-            Expr::Member { object, name, span } => {
-                let mut place = self.place(object)?;
-                place.projections.push(match name.parse::<usize>() {
-                    Ok(index) => HirProjection::Index(Box::new(HirExpression::Literal {
-                        value: HirLiteral::Usize(index),
-                        span: *span,
-                    })),
-                    Err(_) => self.record_field_projection(object, name, *span)?,
-                });
-                Ok(place)
-            }
-            Expr::Index { object, index, .. } => {
-                let mut place = self.place(object)?;
-                place
-                    .projections
-                    .push(HirProjection::Index(Box::new(self.expression(index)?)));
-                Ok(place)
-            }
-            Expr::Unary {
-                operator: UnaryOp::Dereference,
-                operand,
-                ..
-            } => self.place(operand),
-            _ => Err(CompileError::unsupported(
-                "place must be rooted in a local value",
-                expression.span(),
-            )),
-        }
-    }
-
-    fn record_field_projection(
-        &self,
-        object: &Expr,
-        name: &str,
-        span: Span,
-    ) -> Result<HirProjection, CompileError> {
-        let mut ty = self.expression_type(object).ok_or_else(|| {
-            CompileError::unsupported("field receiver has no resolved type", span)
-        })?;
-        while let Type::Reference { inner, .. } = &ty {
-            ty = inner.as_ref().clone();
-        }
-        if matches!(
-            ty,
-            Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
-        ) {
-            // Existing generic paths can erase a receiver type after static
-            // checking. Keep symbolic access until inference preserves it.
-            return Ok(HirProjection::Field(name.to_owned()));
-        }
-        let Type::Named {
-            name: type_name, ..
-        } = ty
-        else {
-            return Err(CompileError::unsupported(
-                format!("cannot resolve field `{name}` on {ty}"),
-                span,
-            ));
-        };
-        let Some(type_id) = self.types.get(&type_name).copied() else {
-            // Host and standard-library records are not in this module's
-            // type table; retain their symbolic field access.
-            return Ok(HirProjection::Field(name.to_owned()));
-        };
-        let Some(HirTypeDefinition::Struct { fields, .. }) = self.type_definitions.get(type_id)
-        else {
-            return Err(CompileError::unsupported(
-                format!("type `{type_name}` is not a record"),
-                span,
-            ));
-        };
-        let index = fields
-            .iter()
-            .position(|field| field.name == name)
-            .ok_or_else(|| {
-                CompileError::unsupported(
-                    format!("struct `{type_name}` has no field `{name}`"),
-                    span,
-                )
-            })?;
-        Ok(HirProjection::RecordField { type_id, index })
-    }
-
     pub(super) fn method_receiver(
         &mut self,
         expression: &Expr,
@@ -250,11 +148,9 @@ impl<'a> FunctionLowerer<'a> {
                 mutable,
                 span: *span,
             }),
-            Expr::Member { .. } | Expr::Index { .. } => Ok(HirExpression::BorrowPlace {
-                place: self.place(expression)?,
-                mutable,
-                span: expression.span(),
-            }),
+            Expr::Member { .. } | Expr::Index { .. } => {
+                self.projected_operand(expression, Some(mutable))
+            }
             _ => Ok(HirExpression::BorrowTemporary {
                 value: Box::new(self.expression(expression)?),
                 mutable,

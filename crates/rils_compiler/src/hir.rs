@@ -31,6 +31,7 @@ mod literals;
 mod module_bindings;
 mod native_values;
 mod paths;
+mod places;
 mod program;
 mod signatures;
 mod symbols;

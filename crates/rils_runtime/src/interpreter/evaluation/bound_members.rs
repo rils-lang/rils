@@ -154,29 +154,7 @@ impl Interpreter {
             Some(ReceiverMode::Mutable) => true,
             _ => return self.evaluate(object, environment.clone()),
         };
-        if matches!(object,Expr::Path{segments,..} if environment.borrow().data_owner(&segments.join("::")).is_some())
-            || matches!(
-                object,
-                Expr::Variable { .. }
-                    | Expr::Member { .. }
-                    | Expr::Index { .. }
-                    | Expr::Unary {
-                        operator: UnaryOp::Dereference,
-                        ..
-                    }
-            )
-        {
-            return self
-                .resolve_place(object, environment, span)?
-                .borrow(mutable, span);
-        }
-        let value = self.evaluate(object, environment.clone())?;
-        let storage = Rc::new(RefCell::new(
-            crate::environment::StorageSlot::uninitialized(mutable),
-        ));
-        storage.borrow_mut().initialize(value);
-        Ok(Value::from_reference(Rc::new(ReferenceValue::new_storage(
-            storage, mutable,
-        ))))
+        self.value_place(object, environment, span)?
+            .borrow(mutable, span)
     }
 }

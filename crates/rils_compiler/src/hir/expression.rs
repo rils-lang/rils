@@ -204,14 +204,11 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
-            Expr::Index { span, .. } | Expr::Member { span, .. } => {
+            Expr::Index { .. } | Expr::Member { .. } => {
                 if let Some(value) = self.builtin_impl_value(expression)? {
                     return Ok(value);
                 }
-                Ok(HirExpression::Place {
-                    place: self.place(expression)?,
-                    span: *span,
-                })
+                self.projected_operand(expression, None)
             }
             Expr::Assign {
                 target,

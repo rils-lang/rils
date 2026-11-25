@@ -188,7 +188,7 @@ impl Interpreter {
                 self.evaluate_member(object, name, *span, environment)
             }
             Expr::Index { span, .. } => {
-                let place = self.resolve_place(expression, &environment, *span)?;
+                let place = self.value_place(expression, &environment, *span)?;
                 place.read(*span)
             }
             Expr::RecordLiteral { path, fields, span } => {
