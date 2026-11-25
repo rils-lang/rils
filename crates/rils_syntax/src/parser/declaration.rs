@@ -3,8 +3,8 @@ use super::*;
 impl Parser<'_> {
     pub(super) fn module_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let (name, name_span) = self.expect_identifier("expected module name after `mod`")?;
-        let (statements, end) = if let Some(end) = self.take(&TokenKind::Semicolon) {
-            (None, end.span)
+        let (statements, end) = if let Some(end) = self.declaration_terminator() {
+            (None, end)
         } else {
             self.expect(
                 &TokenKind::LeftBrace,
@@ -33,11 +33,11 @@ impl Parser<'_> {
     pub(super) fn use_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let mut imports = Vec::new();
         self.use_tree(Vec::new(), Vec::new(), &mut imports)?;
-        let end = self.expect(&TokenKind::Semicolon, "expected `;` after use item")?;
+        let end = self.statement_end("expected `;` after use item")?;
         Ok(Stmt::Use {
             visibility: Visibility::Private,
             imports,
-            span: start.merge(end.span),
+            span: start.merge(end),
         })
     }
 
@@ -147,12 +147,7 @@ impl Parser<'_> {
         };
         self.expect(&TokenKind::Equal, "expected `=` after variable name")?;
         let initializer = self.expression()?;
-        let end = self
-            .expect(
-                &TokenKind::Semicolon,
-                "expected `;` after variable declaration",
-            )?
-            .span;
+        let end = self.statement_end("expected `;` after variable declaration")?;
         Ok(Stmt::Let {
             kind,
             name,
@@ -252,8 +247,8 @@ impl Parser<'_> {
         let (name, name_span) = self.expect_identifier("expected struct name")?;
         let generic_parameters = self.generic_parameters(true)?;
         self.generic_scopes.push(generic_parameters.clone());
-        let (fields, end) = if let Some(semicolon) = self.take(&TokenKind::Semicolon) {
-            (Vec::new(), semicolon.span)
+        let (fields, end) = if let Some(end) = self.declaration_terminator() {
+            (Vec::new(), end)
         } else {
             self.named_fields("expected `{` or `;` after struct name")?
         };
@@ -538,7 +533,7 @@ impl Parser<'_> {
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::Equal, "expected `=` in type alias")?;
         let target = self.type_annotation()?;
-        let end = self.expect(&TokenKind::Semicolon, "type alias must end with `;`")?;
+        let end = self.statement_end("type alias must end with `;`")?;
         self.generic_scopes.pop();
         Ok(Stmt::TypeAlias {
             visibility: Visibility::Private,
@@ -546,7 +541,7 @@ impl Parser<'_> {
             name_span,
             generic_parameters,
             target,
-            span: start.merge(end.span),
+            span: start.merge(end),
         })
     }
 
@@ -568,17 +563,14 @@ impl Parser<'_> {
         } else {
             None
         };
-        let end = self.expect(
-            &TokenKind::Semicolon,
-            "associated type declaration must end with `;`",
-        )?;
+        let end = self.statement_end("associated type declaration must end with `;`")?;
         self.generic_scopes.pop();
         Ok(AssociatedType {
             name,
             name_span,
             generic_parameters,
             value,
-            span: start.merge(end.span),
+            span: start.merge(end),
         })
     }
 
@@ -627,11 +619,8 @@ impl Parser<'_> {
             let end = body.span;
             (Some(body), end)
         } else {
-            let end = self.expect(
-                &TokenKind::Semicolon,
-                "trait methods without defaults must end with `;`",
-            )?;
-            (None, end.span)
+            let end = self.statement_end("trait methods without defaults must end with `;`")?;
+            (None, end)
         };
         self.generic_scopes.pop();
         Ok(TraitMethod {
@@ -764,15 +753,25 @@ impl Parser<'_> {
         })
     }
 
-    pub(super) fn return_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
-        let value = if self.check(&TokenKind::Semicolon) || self.check(&TokenKind::RightBrace) {
-            None
+    fn jump_value(&mut self) -> Result<Option<Expr>, ParseError> {
+        if self.check(&TokenKind::Semicolon)
+            || self.check(&TokenKind::RightBrace)
+            || self.editor_source.is_some() && (self.is_at_end() || self.starts_statement_only())
+        {
+            Ok(None)
         } else {
-            Some(self.expression()?)
-        };
+            self.expression().map(Some)
+        }
+    }
+
+    pub(super) fn return_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
+        let value = self.jump_value()?;
         let end = if let Some(token) = self.take(&TokenKind::Semicolon) {
             token.span
-        } else if self.check(&TokenKind::RightBrace) || self.is_at_end() {
+        } else if self.check(&TokenKind::RightBrace)
+            || self.is_at_end()
+            || self.editor_statement_end().is_some()
+        {
             value.as_ref().map_or(start, Expr::span)
         } else {
             return Err(self.error_here("expected `;` after return value"));
@@ -790,14 +789,13 @@ impl Parser<'_> {
                 span: start,
             });
         }
-        let value = if self.check(&TokenKind::Semicolon) || self.check(&TokenKind::RightBrace) {
-            None
-        } else {
-            Some(self.expression()?)
-        };
+        let value = self.jump_value()?;
         let end = if let Some(token) = self.take(&TokenKind::Semicolon) {
             token.span
-        } else if self.check(&TokenKind::RightBrace) || self.is_at_end() {
+        } else if self.check(&TokenKind::RightBrace)
+            || self.is_at_end()
+            || self.editor_statement_end().is_some()
+        {
             value.as_ref().map_or(start, Expr::span)
         } else {
             return Err(self.error_here("expected `;` after break value"));
@@ -815,9 +813,7 @@ impl Parser<'_> {
                 span: start,
             });
         }
-        let end = self
-            .expect(&TokenKind::Semicolon, "expected `;` after `continue`")?
-            .span;
+        let end = self.statement_end("expected `;` after `continue`")?;
         Ok(Stmt::Continue {
             span: start.merge(end),
         })
@@ -831,10 +827,10 @@ impl Parser<'_> {
             expression,
             Expr::If { .. } | Expr::Match { .. } | Expr::Block(_)
         );
-        if !terminated && !at_boundary && !is_block_like {
+        if !terminated && !at_boundary && !is_block_like && self.editor_statement_end().is_none() {
             return Err(self.error_here("expected `;` after expression"));
         }
-        if !terminated && !at_boundary && is_block_like {
+        if !terminated && !at_boundary {
             terminated = true;
         }
         Ok(Stmt::Expr {

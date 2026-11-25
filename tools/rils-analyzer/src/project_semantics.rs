@@ -66,6 +66,7 @@ impl Server {
         for document in self.documents.values_mut() {
             if let Some(analysis) = analyses.get(&document.source_id) {
                 document.analysis = analysis.clone();
+                document.recovered.take();
             }
         }
     }

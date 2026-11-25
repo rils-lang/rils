@@ -80,6 +80,26 @@ fn diagnostics(client: &Client, path: &Path) -> Value {
         .clone()
 }
 
+fn decoded_tokens(response: &Value) -> Vec<(u64, u64, u64, u64)> {
+    let mut tokens = Vec::new();
+    let (mut line, mut column) = (0, 0);
+    for token in response["result"]["data"]
+        .as_array()
+        .unwrap()
+        .chunks_exact(5)
+    {
+        let delta = token[0].as_u64().unwrap();
+        line += delta;
+        column = if delta == 0 { column } else { 0 } + token[1].as_u64().unwrap();
+        let length = token[2].as_u64().unwrap();
+        tokens.push((line, column, length, token[3].as_u64().unwrap()));
+    }
+    tokens
+}
+
+#[path = "live_updates/unfinished_edits.rs"]
+mod unfinished_edits;
+
 #[test]
 fn selected_method_drives_signatures_and_definition_locations() {
     let project = fixture("trait_derive_symbols");
@@ -221,19 +241,7 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
         open(&mut client, &path, &text);
         let document = json!({"textDocument":{"uri":uri(&path)}});
         let response = client.request("textDocument/semanticTokens/full", document.clone());
-        let mut tokens = Vec::new();
-        let (mut line, mut column) = (0, 0);
-        for token in response["result"]["data"]
-            .as_array()
-            .unwrap()
-            .chunks_exact(5)
-        {
-            let delta = token[0].as_u64().unwrap();
-            line += delta;
-            column = if delta == 0 { column } else { 0 } + token[1].as_u64().unwrap();
-            let length = token[2].as_u64().unwrap();
-            tokens.push((line, column, length, token[3].as_u64().unwrap()));
-        }
+        let tokens = decoded_tokens(&response);
 
         for (context, word, signature, kind) in [
             ("Iterator as Steps", "Iterator", "trait Iterator", 6),
@@ -552,14 +560,32 @@ fn live_updates_recover_imported_signatures_and_fields_without_old_source_ranges
         "textDocument/semanticTokens/full",
         json!({"textDocument":{"uri":uri(&main)}}),
     );
-    assert_eq!(tokens["result"]["data"], json!([]));
+    assert!(
+        decoded_tokens(&tokens).contains(&(1, 0, "calculate".len() as u64, 2)),
+        "{tokens}"
+    );
+    let original = fs::read_to_string(&origin).unwrap();
+    open(&mut client, &origin, &original);
+    let new_type = original.replace(
+        "compute(value: i32) -> i32 { value + 1 }",
+        "compute(value: bool) -> bool { value }",
+    );
+    change(&mut client, &origin, &new_type, 2);
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, signature, "calculate(", 10),
+    );
+    assert_eq!(
+        help["result"]["signatures"][0]["label"], "fn calculate(bool) -> bool",
+        "{help}"
+    );
     change(&mut client, &main, &main_text, 4);
-    open(&mut client, &origin, &fs::read_to_string(&origin).unwrap());
+    change(&mut client, &origin, &original, 3);
     change(
         &mut client,
         &origin,
         include_str!("../fixtures/live_updates/origin_invalid.rils"),
-        2,
+        4,
     );
     // Last-valid declarations keep dependent type checks useful; their old spans
     // cannot be presented as locations in the new, invalid revision.
@@ -567,7 +593,7 @@ fn live_updates_recover_imported_signatures_and_fields_without_old_source_ranges
     assert!(diagnostics(&client, &main).as_array().unwrap().is_empty());
     assert!(!diagnostics(&client, &origin).as_array().unwrap().is_empty());
     let restored = format!("\n{}", fs::read_to_string(&origin).unwrap());
-    change(&mut client, &origin, &restored, 3);
+    change(&mut client, &origin, &restored, 5);
     let target = definition(&mut client, &main, &main_text);
     assert_eq!(target["uri"], uri(&origin));
     assert_eq!(target["range"]["start"]["line"], 1);

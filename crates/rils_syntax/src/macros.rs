@@ -91,6 +91,7 @@ pub(crate) struct MacroExpansion {
 pub(crate) fn expand(
     tokens: Vec<Token>,
     native_macros: &[NativeMacroDefinition],
+    editor: bool,
 ) -> Result<MacroExpansion, ParseError> {
     let input_stream = TokenStream::new(tokens.clone()).map_err(|span| ParseError {
         message: "expected closing delimiter".into(),
@@ -119,7 +120,7 @@ pub(crate) fn expand(
         }
     }
     let mut stack = Vec::new();
-    let expanded = expand_sequence(&tokens, &definitions, &mut stack)?;
+    let expanded = expand_sequence(&tokens, &definitions, &mut stack, editor)?;
     Ok(MacroExpansion {
         tokens: expanded.to_tokens(),
         macros,

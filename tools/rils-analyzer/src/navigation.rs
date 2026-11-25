@@ -267,7 +267,7 @@ impl Server {
 
     pub(super) fn hover(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
-        let Some(analysis) = analysis(document) else {
+        let Some(analysis) = self.editor_analysis(document) else {
             return Ok(Value::Null);
         };
         let symbol = analysis

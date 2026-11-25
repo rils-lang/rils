@@ -1,0 +1,10 @@
+fn keep(value: i32) -> i32 { value }
+
+fn main() {
+    let before = 17i32;
+    Clone::clone(&before);
+    keep(before);
+    "🪻"; let after = keep(
+        before
+    );
+}

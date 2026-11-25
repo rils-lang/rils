@@ -5,10 +5,11 @@ impl Server {
         let (uri, document, offset) = self.document_and_offset(params)?;
         let host = self.host_for_source(document.source_id);
         let exports = self.external_exports_for_source(document.source_id);
+        let editor_analysis = self.editor_analysis(document);
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
-            let current_analysis = if let Some(analysis) = analysis(document) {
+            let current_analysis = if let Some(analysis) = editor_analysis {
                 Some(analysis)
             } else {
                 let mut source = document.text.clone();
@@ -197,7 +198,7 @@ impl Server {
         let Some((qualifier, member_prefix)) = use_tree_completion_target(&document.text, offset)
             .or_else(|| completion_target(&document.text, offset))
         else {
-            let recovered = analysis(document).is_none().then(|| {
+            let recovered = editor_analysis.is_none().then(|| {
                 recover_member_completion_analysis(
                     self,
                     &exports,
@@ -207,14 +208,14 @@ impl Server {
                 )
             });
             return Ok(json!(unqualified_completions(
-                analysis(document).or_else(|| recovered.as_ref().and_then(Option::as_ref)),
+                editor_analysis.or_else(|| recovered.as_ref().and_then(Option::as_ref)),
                 document.source_id,
                 &document.text,
                 offset,
             )));
         };
         let owner_end = offset - member_prefix.len() - 2;
-        let resolved = analysis(document).and_then(|analysis| {
+        let resolved = editor_analysis.and_then(|analysis| {
             analysis.builtin_associated_owner_at(document.source_id, owner_end)
         });
         let recovered = if resolved.is_none() {

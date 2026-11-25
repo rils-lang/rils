@@ -1,6 +1,62 @@
 use super::*;
 
 impl Parser<'_> {
+    // Only statement productions may synthesize this punctuation. Semicolons
+    // inside array types and repeat expressions retain their grammatical role.
+    pub(super) fn editor_statement_end(&self) -> Option<Span> {
+        let (source, text) = self.editor_source?;
+        let previous = self.previous().span;
+        let next = self.peek();
+        if previous.source != source || next.span.source != source {
+            return None;
+        }
+        let boundary = self.is_at_end()
+            || next.kind == TokenKind::RightBrace
+            || self.starts_statement_only()
+            || text
+                .get(previous.end..next.span.start)
+                .is_some_and(|gap| gap.contains('\n'));
+        boundary.then(|| Span::in_source(source, previous.end, previous.end))
+    }
+
+    pub(super) fn starts_statement_only(&self) -> bool {
+        matches!(
+            self.peek().kind,
+            TokenKind::Let
+                | TokenKind::Const
+                | TokenKind::Static
+                | TokenKind::Return
+                | TokenKind::Break
+                | TokenKind::Continue
+                | TokenKind::Use
+                | TokenKind::Pub
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Impl
+                | TokenKind::Trait
+                | TokenKind::Type
+                | TokenKind::Mod
+                | TokenKind::Fn
+        )
+    }
+
+    pub(super) fn declaration_terminator(&mut self) -> Option<Span> {
+        // A brace on the following line belongs to this declaration.
+        if self.check(&TokenKind::LeftBrace) {
+            return None;
+        }
+        self.take(&TokenKind::Semicolon)
+            .map(|token| token.span)
+            .or_else(|| self.editor_statement_end())
+    }
+
+    pub(super) fn statement_end(&mut self, message: &str) -> Result<Span, ParseError> {
+        self.take(&TokenKind::Semicolon)
+            .map(|token| token.span)
+            .or_else(|| self.editor_statement_end())
+            .ok_or_else(|| self.error_here(message))
+    }
+
     pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
         let condition = self.expression()?;
         let then_branch = self.block("expected `{` after `if` condition")?;
