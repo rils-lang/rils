@@ -196,6 +196,12 @@ impl<'a> Checker<'a> {
                 let value = self.expression(initializer);
                 if self.scopes.len() == 1 && value.contains_reference() {
                     self.diagnostic("references cannot be stored in global bindings", *span);
+                } else if value.reference_region.is_some_and(|region| {
+                    !self
+                        .regions
+                        .outlives(region, self.scopes.last().expect("scope exists").region)
+                }) {
+                    self.diagnostic("reference cannot outlive its source in this binding", *span);
                 }
                 if value.contains_reference()
                     && self

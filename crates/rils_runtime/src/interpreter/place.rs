@@ -27,6 +27,14 @@ pub(super) enum Place {
 }
 
 impl Place {
+    pub(super) fn temporary(value: Value, mutable: bool) -> Self {
+        let mut slot = crate::environment::StorageSlot::uninitialized(mutable);
+        slot.initialize(value);
+        Self::Storage {
+            slot: Rc::new(RefCell::new(slot)),
+            name: "temporary value".into(),
+        }
+    }
     fn native_source(&self) -> Option<crate::environment::StorageRef> {
         match self {
             Self::Storage { slot, .. } => Some(slot.clone()),
@@ -356,12 +364,43 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Place, RuntimeError> {
+        self.resolve_place_inner(expression, environment, span, false)
+    }
+
+    /// A read or implicit receiver can project a computed owner. Explicit
+    /// borrows and assignments still require a source place.
+    pub(super) fn value_place(
+        &mut self,
+        expression: &Expr,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Place, RuntimeError> {
+        self.resolve_place_inner(expression, environment, span, true)
+    }
+
+    fn resolve_place_inner(
+        &mut self,
+        expression: &Expr,
+        environment: &EnvironmentRef,
+        span: Span,
+        allow_temporary: bool,
+    ) -> Result<Place, RuntimeError> {
         match expression {
             Expr::Path { segments, .. } => {
                 let path = segments.join("::");
-                let (owner, name) = environment.borrow().data_owner(&path).ok_or_else(|| {
-                    RuntimeError::new(format!("expected a static place, found `{path}`"), span)
-                })?;
+                let data = environment.borrow().data_owner(&path);
+                let Some((owner, name)) = data else {
+                    if allow_temporary {
+                        return Ok(Place::temporary(
+                            self.evaluate(expression, environment.clone())?,
+                            true,
+                        ));
+                    }
+                    return Err(RuntimeError::new(
+                        format!("expected a static place, found `{path}`"),
+                        span,
+                    ));
+                };
                 let slot = Environment::resolve_module_environment(environment, &owner)
                     .and_then(|scope| scope.borrow().slot(&name))
                     .ok_or_else(|| RuntimeError::new("missing static storage", span))?;
@@ -409,7 +448,7 @@ impl Interpreter {
                 Ok(Place::Reference { reference })
             }
             Expr::Member { object, name, .. } => {
-                let owner = self.resolve_place(object, environment, span)?;
+                let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
                 let mutable = owner.is_mutable();
                 let owner_name = owner.description();
                 if let Some(place) = owner.native_owner(span)? {
@@ -464,7 +503,7 @@ impl Interpreter {
                 ))
             }
             Expr::Index { object, index, .. } => {
-                let owner = self.resolve_place(object, environment, span)?;
+                let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
                 let mutable = owner.is_mutable();
                 let owner_name = owner.description();
                 let index = self.evaluate(index, environment.clone())?;
@@ -549,6 +588,10 @@ impl Interpreter {
                     )),
                 }
             }
+            _ if allow_temporary => Ok(Place::temporary(
+                self.evaluate(expression, environment.clone())?,
+                true,
+            )),
             _ => Err(RuntimeError::new(
                 "expression does not refer to an assignable place",
                 span,

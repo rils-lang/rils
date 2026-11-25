@@ -88,7 +88,7 @@ impl Interpreter {
                     }
             )
         {
-            let place = self.resolve_place(object, &environment, span)?;
+            let place = self.value_place(object, &environment, span)?;
             if let Some(owner) = place.native_owner(span)? {
                 let layout = owner
                     .with_view(|view| view.layout())

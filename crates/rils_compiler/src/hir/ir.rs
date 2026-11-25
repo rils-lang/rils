@@ -165,6 +165,12 @@ pub enum HirExpression {
         place: HirPlace,
         span: Span,
     },
+    ProjectTemporary {
+        owner: Box<HirExpression>,
+        projections: Vec<HirProjection>,
+        borrow: Option<bool>,
+        span: Span,
+    },
     Assign {
         local: LocalId,
         value: Box<HirExpression>,

@@ -43,6 +43,14 @@ impl Checker<'_> {
             Some(mode @ (ReceiverMode::Shared | ReceiverMode::Mutable)) => Some(
                 if place_root(object).is_some() || self.data_place(object).is_some() {
                     self.borrow_place(object, mode == ReceiverMode::Mutable, object.span())
+                } else if matches!(object, Expr::Member { .. } | Expr::Index { .. }) {
+                    let mut owner = self.projection_inputs(object);
+                    if !self.projects_through_reference(object) || owner.reference_region.is_none()
+                    {
+                        let scope = self.scopes.last().expect("scope exists").region;
+                        owner.reference_region = Some(self.regions.child(scope));
+                    }
+                    owner
                 } else {
                     self.expression(object)
                 },
@@ -57,6 +65,25 @@ impl Checker<'_> {
                 self.discard(value);
                 None
             }
+        }
+    }
+
+    fn projects_through_reference(&self, expression: &Expr) -> bool {
+        if matches!(
+            self.expression_types.get(expression),
+            Some(Type::Reference { .. })
+        ) {
+            return true;
+        }
+        match expression {
+            Expr::Member { object, .. } | Expr::Index { object, .. } => {
+                self.projects_through_reference(object)
+            }
+            Expr::Unary {
+                operator: UnaryOp::Dereference,
+                ..
+            } => true,
+            _ => false,
         }
     }
 }

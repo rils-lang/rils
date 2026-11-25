@@ -1,0 +1,7 @@
+struct Item { number: i32 }
+struct Packet { item: Item }
+impl Item { fn number_ref(&self) -> &i32 { &self.number } }
+fn escape() -> &i32 {
+    Packet { item: Item { number: 42 } }.item.number_ref()
+}
+escape()

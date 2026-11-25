@@ -74,8 +74,8 @@ impl Remap<'_> {
         }
         Ok(())
     }
-    fn place(&self, place: &mut HirPlace) -> Result<(), CompileError> {
-        for projection in &mut place.projections {
+    fn projections(&self, projections: &mut [HirProjection]) -> Result<(), CompileError> {
+        for projection in projections {
             if let HirProjection::Index(index) = projection {
                 self.expression(index)?;
             }
@@ -116,9 +116,17 @@ impl Remap<'_> {
             | ResultOk { value, .. }
             | ResultErr { value, .. } => self.expression(value)?,
             Reborrow { reference, .. } => self.expression(reference)?,
-            Place { place, .. } | BorrowPlace { place, .. } => self.place(place)?,
+            ProjectTemporary {
+                owner, projections, ..
+            } => {
+                self.expression(owner)?;
+                self.projections(projections)?;
+            }
+            Place { place, .. } | BorrowPlace { place, .. } => {
+                self.projections(&mut place.projections)?
+            }
             AssignPlace { place, value, .. } => {
-                self.place(place)?;
+                self.projections(&mut place.projections)?;
                 self.expression(value)?;
             }
             AssignDereference {

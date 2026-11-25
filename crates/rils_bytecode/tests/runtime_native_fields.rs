@@ -6,6 +6,14 @@ use rils_runtime::eval_value;
 fn native_reference_and_callable_fields_work_in_all_backends() {
     for (name, source) in [
         (
+            "temporary_projection",
+            include_str!("fixtures/runtime_native_fields/temporary_projection.rils"),
+        ),
+        (
+            "temporary_projection_borrows",
+            include_str!("fixtures/runtime_native_fields/temporary_projection_borrows.rils"),
+        ),
+        (
             "optional_aliases",
             include_str!("fixtures/runtime_native_fields/optional_aliases.rils"),
         ),
@@ -74,6 +82,14 @@ fn composed_native_references_do_not_escape_or_allow_source_moves() {
             include_str!("fixtures/runtime_native_fields/local_escape.rils"),
         ),
         (
+            "temporary_projection_escape",
+            include_str!("fixtures/runtime_native_fields/temporary_projection_escape.rils"),
+        ),
+        (
+            "temporary_receiver_escape",
+            include_str!("fixtures/runtime_native_fields/temporary_receiver_escape.rils"),
+        ),
+        (
             "source_move",
             include_str!("fixtures/runtime_native_fields/source_move.rils"),
         ),
@@ -102,5 +118,18 @@ fn composed_native_references_do_not_escape_or_allow_source_moves() {
             }
             Err(error) => check_error(error.to_string()),
         }
+    }
+}
+
+#[test]
+fn temporary_projection_checks_moves_in_its_owner_expression() {
+    let source = include_str!("fixtures/runtime_native_fields/temporary_projection_move.rils");
+    let interpreted = eval_value(source).unwrap_err().to_string();
+    let compiled = compile(source)
+        .err()
+        .expect("reusing the moved argument must fail")
+        .to_string();
+    for error in [interpreted, compiled] {
+        assert!(error.contains("moved value `item`"), "{error}");
     }
 }
