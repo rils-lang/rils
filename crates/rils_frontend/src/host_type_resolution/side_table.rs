@@ -114,7 +114,7 @@ impl<'a> HostTypeResolutionView<'a> {
         }
     }
 
-    pub fn resolved_expression_path(&self, expression: &Expr) -> Option<&[String]> {
+    pub fn resolved_expression_path(&self, expression: &Expr) -> Option<&'a [String]> {
         self.expression_ids
             .get(expression)
             .and_then(|id| self.results.expression_path(id))

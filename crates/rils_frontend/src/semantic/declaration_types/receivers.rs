@@ -2,6 +2,12 @@
 use super::*;
 use rils_builtins::ReceiverMode;
 
+pub(crate) struct SourceMethodInstance {
+    pub definition: crate::Span,
+    pub bindings: HashMap<String, Type>,
+    pub missing_bounds: Vec<(Type, Type)>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct InherentImplementation {
     pub parameters: Vec<crate::ast::GenericParameter>,
@@ -11,7 +17,7 @@ pub(super) struct InherentImplementation {
 }
 
 impl InherentImplementation {
-    pub(super) fn matching_method(
+    fn method_bindings(
         &self,
         declarations: &DeclarationTypeResolver,
         target: &Type,
@@ -28,29 +34,94 @@ impl InherentImplementation {
             return None;
         }
         let method = self.methods.get(member)?;
-        let mut bindings = HashMap::new();
-        crate::types::infer_generic_arguments(
-            &declarations.resolve(&self.target, &self.module),
-            target,
-            &mut bindings,
-        )
-        .ok()?;
-        // A concrete receiver must already meet the impl bounds. Bare constructor
-        // paths can still carry type parameters to be inferred by the call.
-        for parameter in &self.parameters {
-            if let Some(actual) = bindings.get(&parameter.name)
-                && actual.is_concrete_type()
-                && parameter.bounds.iter().any(|bound| {
-                    let bound = declarations
-                        .resolve(bound, &self.module)
-                        .substitute(&bindings);
-                    declarations.trait_obligation(actual, &bound) != TraitObligation::Satisfied
-                })
-            {
-                return None;
-            }
+        let mut matcher = super::impl_matching::ImplMatcher::new(&self.parameters);
+        if !matcher.matches(&declarations.resolve(&self.target, &self.module), target)
+            || self
+                .parameters
+                .iter()
+                .any(|p| !p.bounds.is_empty() && !matcher.bindings.contains_key(&p.name))
+        {
+            return None;
         }
-        Some((method, bindings))
+        Some((method, matcher.bindings))
+    }
+
+    fn requirements<'a>(
+        &'a self,
+        declarations: &'a DeclarationTypeResolver,
+        bindings: &'a HashMap<String, Type>,
+    ) -> impl Iterator<Item = (&'a Type, Type)> {
+        self.parameters.iter().flat_map(move |parameter| {
+            parameter.bounds.iter().map(move |bound| {
+                (
+                    &bindings[&parameter.name],
+                    declarations
+                        .resolve(bound, &self.module)
+                        .substitute(bindings),
+                )
+            })
+        })
+    }
+
+    pub(super) fn matching_method(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        target: &Type,
+        member: &str,
+    ) -> Option<(
+        &super::method_signature::InherentMethod,
+        HashMap<String, Type>,
+    )> {
+        let (method, bindings) = self.method_bindings(declarations, target, member)?;
+        let eligible = self
+            .requirements(declarations, &bindings)
+            .all(|(actual, bound)| {
+                declarations.trait_obligation(actual, &bound) == TraitObligation::Satisfied
+            });
+        eligible.then_some((method, bindings))
+    }
+}
+
+impl DeclarationTypeResolver {
+    /// A unique declaration can provide a signature before an omitted owner
+    /// argument is known. Its obligations must be checked after inference.
+    pub(crate) fn inherent_method_template(
+        &self,
+        target: &Type,
+        member: &str,
+    ) -> Option<SourceMethodInstance> {
+        let mut candidates = self.inherent_methods.iter().filter_map(|decl| {
+            decl.methods.get(member)?;
+            let (method, bindings) = decl.method_bindings(self, target, member).or_else(|| {
+                // A bare owner can name a concrete specialization such as Wrap<i32>.
+                // Only the omitted arguments may be inferred in this direction.
+                let pattern = self.resolve(&decl.target, &decl.module);
+                let mut inferred = HashMap::new();
+                crate::types::infer_generic_arguments(target, &pattern, &mut inferred).ok()?;
+                inferred.retain(|name, ty| name.starts_with('#') && ty.is_concrete_type());
+                if inferred.is_empty() {
+                    return None;
+                }
+                decl.method_bindings(self, &target.substitute(&inferred), member)
+            })?;
+            Some((method.definition, decl, bindings))
+        });
+        let (span, decl, bindings) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let missing = decl
+            .requirements(self, &bindings)
+            .filter(|(actual, required)| {
+                self.trait_obligation(actual, required) != TraitObligation::Satisfied
+            })
+            .map(|(actual, bound)| (actual.clone(), bound))
+            .collect();
+        Some(SourceMethodInstance {
+            definition: span,
+            bindings,
+            missing_bounds: missing,
+        })
     }
 }
 

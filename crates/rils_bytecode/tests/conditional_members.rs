@@ -26,6 +26,7 @@ fn conditional_candidates_choose_signature_and_body_in_every_backend() {
         include_str!("fixtures/generic_bindings/conditional_field_members.rils"),
         include_str!("fixtures/generic_bindings/member_inherent.rils"),
         include_str!("fixtures/generic_bindings/member_qualified.rils"),
+        include_str!("fixtures/generic_bindings/inherent_bounds.rils"),
     ] {
         let interpreted = rils_runtime::eval_value(source).unwrap();
         let module = compile(source).unwrap();
@@ -37,6 +38,75 @@ fn conditional_candidates_choose_signature_and_body_in_every_backend() {
         ] {
             assert_eq!(value.get_cloned::<bool>(), Ok(true));
         }
+    }
+}
+
+#[test]
+fn unused_bodies_must_prove_inherent_impl_bounds() {
+    let template = include_str!("fixtures/generic_bindings/inherent_bound_missing.rils");
+    for body in [
+        "item.copy_only();",
+        "let method = item.copy_only;",
+        "Wrap::<U>::new(value);",
+        "Wrap::<U>::copy_only(&item);",
+        "Wrap::new(value);",
+        "let empty: Option<Wrap<U>> = Wrap::empty();",
+        "let factory: fn(U) -> Wrap<U> = Wrap::new;",
+    ] {
+        let source = template.replace("item.copy_only();", body);
+        for error in [
+            rils_runtime::eval_value(&source)
+                .expect_err(body)
+                .to_string(),
+            compile(&source).err().expect(body).to_string(),
+        ] {
+            assert!(
+                error.contains("`U` does not implement required trait `Copy`"),
+                "{body}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn inherent_bounds_use_the_entire_receiver_in_its_own_scope() {
+    let template = include_str!("fixtures/generic_bindings/inherent_bound_missing.rils");
+    for (parameters, receiver, missing) in [
+        ("U, V: Copy", "U", "U"),
+        ("U: Clone", "U", "U"),
+        ("U", "(U, bool)", "(U, bool)"),
+        ("U", "string", "string"),
+    ] {
+        let source = template.replace(
+            "unused<U>(item: Wrap<U>",
+            &format!("unused<{parameters}>(item: Wrap<{receiver}>"),
+        );
+        let expected = format!("`{missing}` does not implement required trait `Copy`");
+        for error in [
+            rils_runtime::eval_value(&source)
+                .expect_err(&source)
+                .to_string(),
+            compile(&source).err().expect(&source).to_string(),
+        ] {
+            assert!(error.contains(&expected), "{error}");
+        }
+    }
+    let conflict = template
+        .replace(
+            "fn unused<U>(item: Wrap<U>, value: U)",
+            "fn unused<A, B: Copy>(left: A, right: B)",
+        )
+        .replace("item.copy_only();", "Wrap::pair(left, right);");
+    for error in [
+        rils_runtime::eval_value(&conflict)
+            .expect_err(&conflict)
+            .to_string(),
+        compile(&conflict).err().expect(&conflict).to_string(),
+    ] {
+        assert!(
+            error.contains("cannot infer consistent owner type arguments for method `pair`"),
+            "{error}"
+        );
     }
 }
 

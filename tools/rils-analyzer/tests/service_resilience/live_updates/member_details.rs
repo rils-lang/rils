@@ -156,5 +156,25 @@ fn unresolved_method_calls_report_the_member_and_receiver() {
     let items = completion["result"].as_array().unwrap();
     assert!(items.iter().any(|item| item["filterText"] == "item"));
     assert!(!items.iter().any(|item| item["filterText"] == "only_int"));
+    for (receiver, allowed) in [("yes", true), ("no", false)] {
+        let needle = format!("{receiver}.copy_only");
+        let site = at(&path, &text, &needle, receiver.len() + 1);
+        let completion = client.request("textDocument/completion", site.clone());
+        let items = completion["result"].as_array().unwrap();
+        assert_eq!(
+            items.iter().any(|item| item["filterText"] == "copy_only"),
+            allowed,
+            "{completion}"
+        );
+        assert!(!items.iter().any(|item| item["filterText"] == "only_int"));
+        let hover = client.request("textDocument/hover", site);
+        let detail = hover["result"]["contents"]["value"].as_str().unwrap();
+        let expected = if allowed {
+            "where\n    T: Copy,\n\nT = U"
+        } else {
+            "`U` does not implement required trait `Copy`"
+        };
+        assert!(detail.contains(expected), "{receiver}: {detail}");
+    }
     client.shutdown();
 }
