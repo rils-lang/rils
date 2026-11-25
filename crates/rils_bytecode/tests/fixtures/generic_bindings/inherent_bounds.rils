@@ -1,0 +1,25 @@
+trait Mark {}
+trait Derived: Mark {}
+impl Mark for i32 {}
+impl Derived for i32 {}
+
+struct Wrap<T> { value: T }
+impl<A: Mark> Wrap<A> {
+    fn marked(&self) -> i32 { 7 }
+    fn new(value: A) -> Self { Wrap { value: value } }
+}
+impl Wrap<i32> { fn fixed() -> Self { Wrap { value: 42i32 } } }
+impl<T: Copy> Wrap<T> {
+    fn copy_only(&self) -> i32 { 9 }
+    fn empty() -> Option<Self> { None }
+}
+
+fn read<U: Derived>(item: Wrap<U>) -> i32 { item.marked() }
+fn build<U: Mark>(value: U) -> Wrap<U> { Wrap::new(value) }
+fn explicit<U: Mark>(value: U) -> Wrap<U> { Wrap::<U>::new(value) }
+fn empty<U: Copy>() -> Option<Wrap<U>> { Wrap::empty() }
+fn copied<U: Copy>(item: Wrap<U>) -> i32 { item.copy_only() }
+fn copied_pair<U: Copy>(item: Wrap<(U, bool)>) -> i32 { item.copy_only() }
+let fixed = Wrap::fixed();
+let pair = Wrap { value: (0i32, false) };
+read(build(42i32)) + read(explicit(0i32)) + copied(Wrap { value: true }) + copied_pair(pair) == 32 && empty::<i32>().is_none() && fixed.value == 42

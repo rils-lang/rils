@@ -2,23 +2,65 @@
 use super::{HashMap, Type, bound_identity};
 use crate::ast::GenericParameter;
 
+/// Parameters on the right belong to the caller and must keep their identity,
+/// even when several occurrences constrain the same omitted owner parameter.
+pub(crate) fn associated_signature_bindings(
+    template: &Type,
+    actual: &Type,
+) -> Option<HashMap<String, Type>> {
+    let Type::Function {
+        parameters: Some(formal),
+        return_type,
+    } = template
+    else {
+        return None;
+    };
+    let Type::Function {
+        parameters: Some(arguments),
+        return_type: result,
+    } = actual
+    else {
+        return None;
+    };
+    let mut matcher = ImplMatcher {
+        parameters: None,
+        bindings: HashMap::new(),
+    };
+    if formal.len() != arguments.len()
+        || !formal
+            .iter()
+            .zip(arguments)
+            .all(|(expected, actual)| matcher.argument_matches(expected, actual))
+    {
+        return None;
+    }
+    if result.is_type_witness() && !matcher.matches(return_type, result) {
+        return None;
+    }
+    Some(matcher.bindings)
+}
+
 pub(super) struct ImplMatcher<'a> {
-    parameters: &'a [GenericParameter],
+    // A standalone declaration signature binds its own variables. An impl
+    // pattern binds only parameters declared on that impl.
+    parameters: Option<&'a [GenericParameter]>,
     pub bindings: HashMap<String, Type>,
 }
 
 impl<'a> ImplMatcher<'a> {
     pub fn new(parameters: &'a [GenericParameter]) -> Self {
         Self {
-            parameters,
+            parameters: Some(parameters),
             bindings: HashMap::new(),
         }
     }
 
     fn parameter(&self, name: &str, is_const: bool) -> bool {
-        self.parameters
-            .iter()
-            .any(|parameter| parameter.name == name && parameter.is_const == is_const)
+        self.parameters.is_none_or(|parameters| {
+            parameters
+                .iter()
+                .any(|parameter| parameter.name == name && parameter.is_const == is_const)
+        })
     }
 
     fn bind(&mut self, name: &str, actual: &Type) -> bool {

@@ -14,6 +14,7 @@ use crate::{
     types::{FunctionSignature, Type, merge_types},
 };
 
+mod associated_methods;
 mod calls;
 mod constructors;
 mod expected;
@@ -94,6 +95,7 @@ pub(crate) fn infer_with_host_functions_and_host_types(
 }
 
 struct Inferencer<'a> {
+    pending_inherent_bounds: HashMap<ExprId, associated_methods::PendingInherentBounds>,
     patterns: &'a crate::TypeckResults,
     pending_patterns: Vec<scalar_patterns::PendingPattern>,
     value_bindings: Vec<(String, Span, Span)>,
@@ -181,6 +183,7 @@ impl<'a> Inferencer<'a> {
 
         let expression_ids = crate::semantic::ExpressionIdentityMap::allocate(program, source);
         let mut inferencer = Self {
+            pending_inherent_bounds: HashMap::new(),
             patterns: &analysis.typeck_results,
             pending_patterns: Vec::new(),
             value_bindings: Vec::new(),
@@ -305,6 +308,7 @@ impl<'a> Inferencer<'a> {
             let ty = self.result.hints[index].ty.clone();
             self.result.hints[index].ty = self.resolve_type(&ty);
         }
+        self.check_pending_inherent_bounds();
         self.result
             .inference_diagnostics
             .extend(std::mem::take(&mut self.unresolved).into_values());
@@ -622,7 +626,7 @@ impl<'a> Inferencer<'a> {
             }
             .as_type();
         }
-        let Type::Named { name, arguments } = object_type else {
+        let Type::Named { name, .. } = object_type else {
             return self
                 .native_trait_member_type(object_type, field)
                 .unwrap_or(Type::Unknown);
@@ -630,20 +634,15 @@ impl<'a> Inferencer<'a> {
         self.types
             .get(name)
             .and_then(|definition| {
-                let substitutions = definition
-                    .generic_parameters
-                    .iter()
-                    .cloned()
-                    .zip(arguments.iter().cloned())
-                    .collect::<HashMap<_, _>>();
-                let member = self
-                    .selected_member_type(object_type, field, true)
-                    .or_else(|| {
-                        self.declaration_types
-                            .source_method_span(object_type, field)
-                            .and_then(|span| definition.methods.get(&span).cloned())
-                    });
-                member.map(|member| member.substitute(&substitutions))
+                let instance = self
+                    .declaration_types
+                    .source_method_instance(object_type, field)?;
+                Some(
+                    definition
+                        .methods
+                        .get(&instance.definition)?
+                        .substitute(&instance.bindings),
+                )
             })
             .or_else(|| {
                 let candidates = crate::standard_library::builtin_trait_default_candidates(

@@ -11,7 +11,7 @@ use rils_builtins::ReceiverMode;
 #[derive(Clone, Debug)]
 pub(super) struct InherentMethod {
     pub receiver: Option<ReceiverMode>,
-    definition: Span,
+    pub(super) definition: Span,
     signature: Type,
     generics: Vec<String>,
     detail: String,
@@ -58,12 +58,28 @@ impl DeclarationTypeResolver {
     }
     /// Resolve a stored source signature by its declaration, including the impl target.
     pub(crate) fn source_method_span(&self, target: &Type, name: &str) -> Option<Span> {
+        self.source_method_instance(target, name)
+            .map(|method| method.definition)
+    }
+
+    pub(crate) fn source_method_instance(
+        &self,
+        target: &Type,
+        name: &str,
+    ) -> Option<receivers::SourceMethodInstance> {
         let mut inherent = self
             .inherent_methods
             .iter()
             .filter_map(|decl| decl.matching_method(self, target, name));
-        if let Some((method, _)) = inherent.next() {
-            return inherent.next().is_none().then_some(method.definition);
+        if let Some((method, bindings)) = inherent.next() {
+            return inherent
+                .next()
+                .is_none()
+                .then_some(receivers::SourceMethodInstance {
+                    definition: method.definition,
+                    bindings,
+                    missing_bounds: Vec::new(),
+                });
         }
         let candidates = self.member_candidates(target, name)?;
         let mut eligible = candidates
@@ -74,7 +90,11 @@ impl DeclarationTypeResolver {
             return None;
         }
         let declaration = self.source_trait_implementation(target, required)?;
-        Some(declaration.method_locations.get(name)?.1)
+        Some(receivers::SourceMethodInstance {
+            definition: declaration.method_locations.get(name)?.1,
+            bindings: self.implementation_bindings(declaration, target, Some(required))?,
+            missing_bounds: Vec::new(),
+        })
     }
 
     pub(super) fn trait_call_signature(

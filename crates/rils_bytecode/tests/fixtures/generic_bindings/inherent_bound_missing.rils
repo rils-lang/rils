@@ -1,0 +1,11 @@
+struct Wrap<T> { value: T }
+impl<T: Copy> Wrap<T> {
+    fn copy_only(&self) -> i32 { 7 }
+    fn new(value: T) -> Self { Wrap { value: value } }
+    fn pair(left: T, right: T) -> Self { Wrap { value: left } }
+    fn empty() -> Option<Self> { None }
+}
+fn unused<U>(item: Wrap<U>, value: U) {
+    item.copy_only();
+}
+true

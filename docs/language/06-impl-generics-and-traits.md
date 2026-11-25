@@ -4,6 +4,16 @@
 
 泛型函数体中的点号调用也会在声明处检查。例如 `fn items<I: Iterator>(it: I) { it.collect_vec(); }` 可以调用约束提供的默认方法。若省去 `I: Iterator` 中的约束，`it.collect_vec()` 会在方法名处报错，即使没有调用 `items`。
 
+固有方法也遵循所属 `impl` 的约束。下面的 `read` 可以调用 `copied`，去掉 `U: Copy` 中的约束就会在 `item.copied()` 处报错。通过类型路径调用或取方法值时同样检查。省略关联函数的类型实参时，实参和预期返回类型都可以参与推导。
+
+```rils
+struct Wrap<T> { value: T }
+impl<T: Copy> Wrap<T> {
+    fn copied(&self) -> T { self.value }
+}
+fn read<U: Copy>(item: Wrap<U>) -> U { item.copied() }
+```
+
 标准库比较契约包括 `PartialEq<Rhs = Self>`、`Eq`、`PartialOrd<Rhs = Self>`、`Ord` 和 `Ordering`；算术契约包括 `Add/Sub/Mul/Div/Rem<Rhs = Self>`。`Eq` 要求 `PartialEq`。算术 trait 的关联类型 `Output` 可以不同于两侧操作数，显式投影可写作 `<T as Add<U>>::Output`。trait 方法默认实现可使用 trait 类型参数。用户类型可以实现这些 trait；结构体和枚举也可派生 `PartialEq`，其字段必须满足相应约束。有序集合与堆检查方法要求的 `Ord` 并调用对应实现，哈希集合调用 `Hash` 和 `PartialEq`，复制操作还检查 `Clone`。泛型比较和算术需要声明相应约束。全部整数与浮点的算术 trait、字符串的 `Add` 支持方法调用和 UFCS，执行与运算符相同的标准库实现。
 
 ```rils

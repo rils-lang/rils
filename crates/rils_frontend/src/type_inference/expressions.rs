@@ -37,63 +37,6 @@ impl Inferencer<'_> {
         Some((name, arguments))
     }
 
-    fn declared_associated_function_type(
-        &self,
-        segments: &[String],
-        arguments: &[Type],
-    ) -> Option<Type> {
-        let member = segments.last()?;
-        let mut owner = self.associated_owner(segments, arguments)?;
-        if let Type::Named { name, arguments } = &mut owner
-            && arguments.is_empty()
-            && let Some(definition) = self.types.get(name)
-        {
-            arguments.extend(
-                definition
-                    .generic_parameters
-                    .iter()
-                    .cloned()
-                    .map(Type::Variable),
-            );
-        }
-        let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
-        if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
-            return Some(signature);
-        }
-        if !trait_owner
-            && let Some(signature) = self.builtin_impl_function_type(&owner, None, member, false)
-        {
-            return Some(signature);
-        }
-        let span = self.declaration_types.source_method_span(&owner, member)?;
-        let Type::Named { name, arguments } = owner else {
-            return None;
-        };
-        if !self.declaration_types.is_declared_type(&name) {
-            return None;
-        }
-        let definition = self.types.get(&name)?;
-        let substitutions = definition
-            .generic_parameters
-            .iter()
-            .cloned()
-            .zip(arguments)
-            .collect();
-        let method = definition.methods.get(&span)?.substitute(&substitutions);
-        if let Some(receiver) = definition.method_receivers.get(&span)
-            && let Type::Function {
-                parameters: Some(parameters),
-                return_type,
-            } = method
-        {
-            let mut parameters = parameters;
-            parameters.insert(0, receiver.substitute(&substitutions));
-            Some(Type::function(parameters, *return_type))
-        } else {
-            Some(method)
-        }
-    }
-
     fn builtin_associated_function_type(
         &self,
         segments: &[String],
@@ -157,6 +100,15 @@ impl Inferencer<'_> {
         let id = self.expression_ids.id(expression);
         let ty = self.expression_inner(expression, id, returns);
         let ty = self.declaration_types.resolve_canonical(&ty);
+        // Member selection and the editor retain the caller's evidence even
+        // when a parameter occurs inside a nominal receiver.
+        let ty = match &ty {
+            Type::Named { arguments, .. } if !arguments.is_empty() => {
+                self.with_parameter_bounds(&ty)
+            }
+            Type::Reference { .. } => self.with_parameter_bounds(&ty),
+            _ => ty,
+        };
         if ty == Type::Unknown {
             self.record_unresolved_path(id, expression);
         }
@@ -303,7 +255,14 @@ impl Inferencer<'_> {
                     .get(function_path.as_deref().unwrap_or(&path))
                     .cloned()
                     .map(|signature| signature.as_type())
-                    .or_else(|| self.declared_associated_function_type(segments, owner_arguments))
+                    .or_else(|| {
+                        self.declared_associated_function_type(
+                            id,
+                            expression.span(),
+                            segments,
+                            owner_arguments,
+                        )
+                    })
                     .or_else(|| self.builtin_associated_function_type(segments, owner_arguments))
                     .or_else(|| crate::standard_library::standard_variant_type(&path))
                     .or_else(|| {
@@ -616,6 +575,19 @@ impl Inferencer<'_> {
                     .iter()
                     .map(|argument| self.expression(argument, returns))
                     .collect::<Vec<_>>();
+                if let Some(pending) = self
+                    .pending_inherent_bounds
+                    .get_mut(&self.expression_ids.id(callee))
+                {
+                    pending.call = Some((
+                        id,
+                        arguments
+                            .iter()
+                            .zip(&argument_types)
+                            .map(|(arg, ty)| (self.expression_ids.id(arg), ty.clone()))
+                            .collect(),
+                    ));
+                }
                 let callee_type = self
                     .partial_member_call_type(callee, &argument_types, id)
                     .or_else(|| {

@@ -20,11 +20,34 @@ impl Inferencer<'_> {
             _ => return,
         };
         let span = expression.span();
+        let owner = match expression {
+            Expr::Path { segments, .. } => self.associated_owner(segments, &[]),
+            Expr::GenericPath {
+                segments,
+                arguments,
+                ..
+            } => self.associated_owner(segments, arguments),
+            _ => None,
+        };
+        let reason = owner
+            .map(|owner| self.missing_inherent_bound(&self.with_parameter_bounds(&owner), member))
+            .unwrap_or_default();
         let error = crate::analysis::AnalysisDiagnostic::error(
-            format!("cannot resolve value path `{path}`"),
+            format!("cannot resolve value path `{path}`{reason}"),
             crate::analysis::member_name_span(span, member),
         );
         self.unresolved.insert(id, (span, error));
+    }
+
+    fn missing_inherent_bound(&self, target: &Type, name: &str) -> String {
+        let target = self.declaration_types.member_target(target, name);
+        self.declaration_types
+            .inherent_method_template(target, name)
+            .and_then(|instance| instance.missing_bounds.into_iter().next())
+            .map(|(actual, required)| {
+                format!(": `{actual}` does not implement required trait `{required}`")
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn unresolved_member(
@@ -34,8 +57,9 @@ impl Inferencer<'_> {
         name: &str,
         receiver: &Type,
     ) {
+        let reason = self.missing_inherent_bound(receiver, name);
         let error = crate::analysis::AnalysisDiagnostic::error(
-            format!("cannot resolve member `{name}` on `{receiver}`"),
+            format!("cannot resolve member `{name}` on `{receiver}`{reason}"),
             crate::analysis::member_name_span(span, name),
         );
         self.unresolved.insert(id, (span, error));
