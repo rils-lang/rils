@@ -1,0 +1,5 @@
+pub trait Read { fn read(&self) -> i32; }
+pub struct Reading { value: i32 }
+impl Read for Reading {
+    fn read(&self) -> i32 { self.value }
+}

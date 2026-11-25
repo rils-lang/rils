@@ -1,6 +1,6 @@
 //! Describe a trait selection using the same contracts and impl matcher as type checking.
 use super::*;
-use crate::analysis::{MethodHover, trait_detail, trait_method_detail};
+use crate::analysis::{MethodHover, SelectedMethod, trait_detail, trait_method_detail};
 use crate::{Span, SymbolKind};
 
 impl DeclarationTypeResolver {
@@ -74,7 +74,7 @@ impl DeclarationTypeResolver {
         Some(required.clone())
     }
 
-    pub(crate) fn trait_method_hover(
+    pub(crate) fn select_method_at_call(
         &self,
         target: Option<&Type>,
         required: Option<&Type>,
@@ -82,7 +82,15 @@ impl DeclarationTypeResolver {
         arguments: &[Type],
         result: Option<&Type>,
         bounds: &[(Type, String, Type)],
-    ) -> Option<MethodHover> {
+    ) -> Option<SelectedMethod> {
+        let target = target.filter(|ty| ty.is_type_witness());
+        let dot = required.is_none();
+        if dot
+            && let Some(target) = target
+            && let Some(selection) = self.inherent_call(target, member, arguments, result)
+        {
+            return Some(selection);
+        }
         let required = match required {
             Some(required) => required.clone(),
             None => self.dot_method_trait(target?, member, arguments, bounds)?,
@@ -98,34 +106,86 @@ impl DeclarationTypeResolver {
             .and_then(|decl| decl.member(member))
             .map_or("", |method| method.documentation.trim());
         let signature = trait_method_detail(method);
-        let mut hover = MethodHover {
-            owner: builtin_trait.map_or_else(|| required.to_string(), builtin_path),
-            detail: signature.clone(),
-            documentation,
+        let self_parameter = Type::Variable("Self".into());
+        let self_type = target.unwrap_or(&self_parameter);
+        let required = self
+            .trait_instance(self_type, &required)
+            .unwrap_or(required);
+        let source_trait = builtin_trait.is_none();
+        let (call, inferred) =
+            self.trait_call_signature(method, &required, self_type, dot, arguments, result)?;
+        let mut selection = SelectedMethod {
+            self_type: target.cloned(),
+            trait_type: Some(required.clone()),
+            hover: MethodHover {
+                owner: builtin_trait.map_or_else(|| required.to_string(), builtin_path),
+                detail: signature.clone(),
+                documentation,
+            },
+            definition: source_trait.then_some(method.name_span),
+            signature: call,
         };
-        let Some(target) = target.filter(|ty| **ty != Type::Unknown) else {
-            return Some(hover);
-        };
-        let required = self.trait_instance(target, &required).unwrap_or(required);
-        if self.trait_obligation(target, &required) != TraitObligation::Satisfied {
-            if bounds
+        if let Some(target) = target {
+            if self.trait_obligation(target, &required) == TraitObligation::Satisfied {
+                self.describe_method_impl(&mut selection, target, &required, member, &signature)?;
+            } else if bounds
                 .iter()
                 .any(|(bound, name, _)| name == member && *bound == required)
             {
-                hover
+                selection
+                    .hover
                     .detail
                     .push_str(&format!("\n\nSelf = {}", self.display(target)));
             }
-            return Some(hover);
         }
+        let mut bindings: Vec<_> = method
+            .generic_parameters
+            .iter()
+            .map(|p| &p.name)
+            .filter_map(|name| {
+                inferred
+                    .get(name)
+                    .map(|ty| format!("{name} = {}", self.display(ty)))
+            })
+            .collect();
+        if let Some((declared, actual)) = method.return_type.as_ref().zip(result)
+            && actual.is_concrete_type()
+            && contains_projection(declared)
+        {
+            bindings.push(format!("{declared} = {}", self.display(actual)));
+        }
+        if !bindings.is_empty() {
+            selection
+                .hover
+                .detail
+                .push_str(&format!("\n\n{}", bindings.join(", ")));
+        }
+        Some(selection)
+    }
+
+    fn describe_method_impl(
+        &self,
+        selection: &mut SelectedMethod,
+        target: &Type,
+        required: &Type,
+        member: &str,
+        signature: &str,
+    ) -> Option<()> {
+        let hover = &mut selection.hover;
         hover.owner = self.method_owner_path(target);
         let mut matches = self.implementations.iter().filter_map(|decl| {
-            let bindings = self.implementation_bindings(decl, target, Some(&required))?;
+            let bindings = self.implementation_bindings(decl, target, Some(required))?;
             Some((decl, bindings))
         });
         if let Some((decl, bindings)) = matches.next() {
             if matches.next().is_some() {
                 return None;
+            }
+            if decl.derive_origin.is_none()
+                && let Some((_, span)) = decl.method_locations.get(member)
+                && !span.source.is_generated()
+            {
+                selection.definition = Some(*span);
             }
             let params = decl
                 .parameters
@@ -141,10 +201,10 @@ impl DeclarationTypeResolver {
                 params,
                 &decl.trait_type.to_string(),
                 &decl.target.to_string(),
-                &signature,
+                signature,
             );
         } else if let Some((implementation, bindings)) =
-            self.builtin_trait_implementation(target, &required)
+            self.builtin_trait_implementation(target, required)
         {
             let owner = rils_builtins::builtin(implementation.type_name)?;
             let mut params: Vec<_> = owner
@@ -206,61 +266,16 @@ impl DeclarationTypeResolver {
                 params,
                 &trait_type.to_string(),
                 &template.to_string(),
-                &signature,
+                signature,
             );
         } else {
             // Structural capabilities and generic bounds need not own a named impl.
             hover.detail = format!("{signature}\n\nSelf = {}", self.display(target));
         }
-        let bindings = self.method_call_bindings(method, arguments, result);
-        if !bindings.is_empty() {
-            hover
-                .detail
-                .push_str(&format!("\n\n{}", bindings.join(", ")));
-        }
-        Some(hover)
+        Some(())
     }
 
-    fn method_call_bindings(
-        &self,
-        method: &crate::ast::TraitMethod,
-        arguments: &[Type],
-        result: Option<&Type>,
-    ) -> Vec<String> {
-        let mut bindings = Vec::new();
-        if !method.generic_parameters.is_empty() {
-            let parameters = method.parameters.iter().filter(|p| p.name != "self");
-            let mut inferred = HashMap::new();
-            let inputs = parameters
-                .zip(arguments)
-                .filter_map(|(p, ty)| Some((p.type_annotation.as_ref()?, ty)));
-            let output = method.return_type.as_ref().zip(result);
-            if inputs
-                .chain(output)
-                .filter(|(_, ty)| ty.is_type_witness())
-                .all(|(pattern, actual)| {
-                    crate::types::infer_generic_arguments(pattern, actual, &mut inferred).is_ok()
-                })
-            {
-                for parameter in &method.generic_parameters {
-                    if let Some(ty) = inferred.get(&parameter.name)
-                        && ty.is_type_witness()
-                    {
-                        bindings.push(format!("{} = {}", parameter.name, self.display(ty)));
-                    }
-                }
-            }
-        }
-        if let Some((declared, actual)) = method.return_type.as_ref().zip(result)
-            && actual.is_concrete_type()
-            && contains_projection(declared)
-        {
-            bindings.push(format!("{declared} = {}", self.display(actual)));
-        }
-        bindings
-    }
-
-    fn method_owner_path(&self, target: &Type) -> String {
+    pub(super) fn method_owner_path(&self, target: &Type) -> String {
         if let Type::Named { name, .. } = target
             && self.is_declared_type(name)
         {

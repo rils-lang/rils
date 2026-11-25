@@ -140,6 +140,16 @@ impl DeclarationTypeResolver {
     }
 
     pub fn trait_member_type(&self, required: &Type, target: &Type, member: &str) -> Option<Type> {
+        self.instantiated_trait_member(required, target, member, &HashMap::new())
+    }
+
+    pub(super) fn instantiated_trait_member(
+        &self,
+        required: &Type,
+        target: &Type,
+        member: &str,
+        method_bindings: &HashMap<String, Type>,
+    ) -> Option<Type> {
         let Type::Named {
             name: trait_name,
             arguments,
@@ -168,6 +178,7 @@ impl DeclarationTypeResolver {
                     .map(|p| p.name.clone())
                     .zip(arguments.iter().cloned()),
             );
+            bindings.extend(method_bindings.clone());
             return Some(Type::function(
                 method
                     .parameters
@@ -225,12 +236,15 @@ impl DeclarationTypeResolver {
             .copied()
             .zip(arguments)
             .collect::<HashMap<_, _>>();
-        generics.extend(
-            method
-                .type_parameters
-                .iter()
-                .map(|name| (*name, Type::Variable((*name).into()))),
-        );
+        generics.extend(method.type_parameters.iter().map(|name| {
+            (
+                *name,
+                method_bindings
+                    .get(*name)
+                    .cloned()
+                    .unwrap_or_else(|| Type::Variable((*name).into())),
+            )
+        }));
         let resolve =
             |pattern| crate::standard_library::resolve_member_pattern(pattern, target, &generics);
         Some(self.resolve_canonical(&Type::function(

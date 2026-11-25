@@ -28,6 +28,7 @@ impl Inspect for Meter { fn inspect(&self) -> i32 { self.value } }
 impl Meter { fn inspect(&self) -> bool { true } }
 trait Echo { fn echo<U>(&self, item: U) -> U; }
 impl Echo for Meter { fn echo<U>(&self, item: U) -> U { item } }
+fn from_bound<T: Echo>(value: T) -> bool { value.echo(true) }
 
 impl Iterator for Ticket {
     type Item = i32;
@@ -55,6 +56,7 @@ fn main() {
     let inherent = meter.inspect();
     let via_trait = Inspect::inspect(&meter);
     let echoed = meter.echo(true);
+    let explicit = Echo::echo(&meter, true);
     let array = [1i32, 2i32];
     let iterator = array.into_iter();
     let ticket = Ticket { number: 7 };

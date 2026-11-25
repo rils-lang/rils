@@ -122,7 +122,7 @@ pub struct DocumentAnalysis {
     pub(super) lexical_scopes: Vec<scope::LexicalScope>,
     pub(super) associated_owners: HashMap<Span, Type>,
     pub(super) method_sites: HashMap<Span, super::method_hover::MethodSite>,
-    pub(super) method_hovers: HashMap<Span, super::MethodHover>,
+    pub(super) selected_methods: HashMap<Span, super::SelectedMethod>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_trait_members: HashMap<Type, Vec<(Type, String, Type)>>,
     pub(super) declared_fields: HashMap<Type, Vec<(String, Type)>>,

@@ -14,7 +14,17 @@ impl Server {
             recovered = recover_analysis(self, document, offset);
             recovered.as_ref()
         };
-        let signatures = if let Some(signatures) = self.host_signatures_at_call(
+        let selected = context.callee.and_then(|(start, end)| {
+            let span = Span::in_source(document.source_id, start, end);
+            let method = current_analysis?.selected_method(span)?;
+            Some((
+                document.text.get(start..end)?.to_owned(),
+                method.signature.clone(),
+            ))
+        });
+        let signatures = if let Some(method) = selected {
+            vec![method]
+        } else if let Some(signatures) = self.host_signatures_at_call(
             current_analysis,
             document.source_id,
             &document.text,
@@ -175,16 +185,17 @@ fn semantic_signature_at_call(
             rils_frontend::standard_library::standard_variant_type(name)?,
         ),
         rils_frontend::ResolvedCall::Definition(definition) => {
-            if let Some((name, receiver)) = member_call_receiver(analysis, source, text, open)
-                && let Some((_, _, signature)) = analysis
-                    .declared_trait_members(receiver)
-                    .iter()
-                    .find(|(_, member, _)| *member == name)
-            {
-                return function_signature(name, signature.clone());
-            }
             let definition = analysis.def_map.definition(*definition)?;
-            function_signature(definition.name.clone(), definition.inferred_type.clone()?)
+            let (name, mut signature) =
+                function_signature(definition.name.clone(), definition.inferred_type.clone()?)?;
+            if definition.kind == SymbolKind::Method
+                && member_call_receiver(analysis, source, text, open).is_some()
+                && let Some(parameters) = &mut signature.parameters
+                && !parameters.is_empty()
+            {
+                parameters.remove(0);
+            }
+            Some((name, signature))
         }
         rils_frontend::ResolvedCall::BuiltinImpl {
             implementation,
@@ -381,16 +392,21 @@ fn function_signature(name: String, member_type: Type) -> Option<(String, Functi
 struct CallContext {
     open: usize,
     argument: usize,
+    callee: Option<(usize, usize)>,
 }
 
 fn call_context(text: &str, offset: usize) -> Option<CallContext> {
     let tokens = lex(&text[..floor_char_boundary(text, offset.min(text.len()))]).ok()?;
     let mut stack = Vec::<Delimiter>::new();
+    let mut identifier = None;
     for token in tokens {
+        let previous = identifier.take();
         match token.kind {
+            TokenKind::Identifier(_) => identifier = Some((token.span.start, token.span.end)),
             TokenKind::LeftParen => stack.push(Delimiter::Call(CallContext {
                 open: token.span.start,
                 argument: 0,
+                callee: previous,
             })),
             TokenKind::LeftBracket => stack.push(Delimiter::Bracket),
             TokenKind::LeftBrace => stack.push(Delimiter::Brace),
@@ -426,8 +442,16 @@ fn recover_analysis(
     offset: usize,
 ) -> Option<DocumentAnalysis> {
     let exports = server.external_exports_for_source(document.source_id);
-    for insertion in ["1i32)", "1i32);", "()", "());"] {
-        let mut source = document.text.clone();
+    // Close the current call first. An invented numeric argument would falsely
+    // specialize an unfinished method and could even select a different impl.
+    let mut prefix = document.text.clone();
+    if let Some(last) = lex(prefix.get(..offset)?).ok()?.last()
+        && last.kind == TokenKind::Comma
+    {
+        prefix.replace_range(last.span.start..last.span.end, " ");
+    }
+    for insertion in [")", ");", "))", "));"] {
+        let mut source = prefix.clone();
         source.insert_str(offset, insertion);
         if let Ok(analysis) = server.analyze_document_text(document.source_id, &source, &exports) {
             return Some(analysis);

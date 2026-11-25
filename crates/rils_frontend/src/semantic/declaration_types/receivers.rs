@@ -5,8 +5,30 @@ use rils_builtins::ReceiverMode;
 #[derive(Clone, Debug)]
 pub(super) struct InherentImplementation {
     pub target: Type,
-    pub methods: HashMap<String, Option<ReceiverMode>>,
+    pub methods: HashMap<String, super::method_signature::InherentMethod>,
     pub module: Vec<String>,
+}
+
+impl InherentImplementation {
+    pub(super) fn matching_method(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        target: &Type,
+        member: &str,
+    ) -> Option<(
+        &super::method_signature::InherentMethod,
+        HashMap<String, Type>,
+    )> {
+        let method = self.methods.get(member)?;
+        let mut bindings = HashMap::new();
+        crate::types::infer_generic_arguments(
+            &declarations.resolve(&self.target, &self.module),
+            target,
+            &mut bindings,
+        )
+        .ok()?;
+        Some((method, bindings))
+    }
 }
 
 pub(super) fn source_receiver(parameters: &[crate::ast::Parameter]) -> Option<ReceiverMode> {
@@ -67,18 +89,12 @@ impl DeclarationTypeResolver {
         if self.has_field(target, member) {
             return None;
         }
-        if self.has_inherent_method(target, member) {
-            let mut methods = self.inherent_methods.iter().filter_map(|implementation| {
-                let mode = implementation.methods.get(member)?;
-                crate::types::infer_generic_arguments(
-                    &self.resolve(&implementation.target, &implementation.module),
-                    target,
-                    &mut HashMap::new(),
-                )
-                .ok()?;
-                Some(*mode)
-            });
-            let mode = methods.next()?;
+        let mut methods = self.inherent_methods.iter().filter_map(|implementation| {
+            implementation
+                .matching_method(self, target, member)
+                .map(|(method, _)| method.receiver)
+        });
+        if let Some(mode) = methods.next() {
             return methods.next().is_none().then_some(mode).flatten();
         }
         if let Some((_, mode)) = self.builtin_impl_method(receiver, None, member) {

@@ -18,7 +18,7 @@ pub(super) struct ImplementationDeclaration {
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub associated_types: Vec<crate::ast::AssociatedType>,
     pub methods: Vec<String>,
-    pub method_locations: HashMap<String, SourceMethodId>,
+    pub method_locations: HashMap<String, (SourceMethodId, crate::Span)>,
     pub field_traits: Vec<Type>,
     pub derive_origin: Option<crate::Span>,
     pub module: Vec<String>,
@@ -66,6 +66,21 @@ impl DeclarationTypeResolver {
         target: &Type,
         required: &Type,
     ) -> Option<HashMap<String, SourceMethodId>> {
+        let declaration = self.source_trait_implementation(target, required)?;
+        Some(
+            declaration
+                .method_locations
+                .iter()
+                .map(|(name, (id, _))| (name.clone(), id.clone()))
+                .collect(),
+        )
+    }
+
+    fn source_trait_implementation(
+        &self,
+        target: &Type,
+        required: &Type,
+    ) -> Option<&ImplementationDeclaration> {
         let target = self.resolve_canonical(target);
         let required = self.trait_instance(&target, required)?;
         let mut matches = self.implementations.iter().filter(|declaration| {
@@ -75,10 +90,7 @@ impl DeclarationTypeResolver {
                     .is_some()
         });
         let declaration = matches.next()?;
-        matches
-            .next()
-            .is_none()
-            .then(|| declaration.method_locations.clone())
+        matches.next().is_none().then_some(declaration)
     }
 
     pub fn source_trait_method(
@@ -87,9 +99,11 @@ impl DeclarationTypeResolver {
         required: &Type,
         member: &str,
     ) -> Option<SourceMethodId> {
-        self.source_trait_methods(target, required)?
+        let declaration = self.source_trait_implementation(target, required)?;
+        declaration
+            .method_locations
             .get(member)
-            .cloned()
+            .map(|(id, _)| id.clone())
     }
 
     pub fn overlaps_builtin_impl(&self, target: &Type, required: &Type) -> bool {

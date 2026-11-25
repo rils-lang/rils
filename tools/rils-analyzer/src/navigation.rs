@@ -17,6 +17,17 @@ impl Server {
                 .project_definition(&uri, document, offset)
                 .unwrap_or(Value::Null));
         };
+        if let Some(method) = current_analysis.selected_method(symbol.span) {
+            let target = method.definition.and_then(|span| {
+                let uri = self.document_uri_for_source(span.source)?;
+                let target = self.documents.get(uri)?;
+                target
+                    .analysis
+                    .is_ok()
+                    .then(|| json!({ "uri": uri, "range": range(&target.text, span) }))
+            });
+            return Ok(target.unwrap_or(Value::Null));
+        }
         if let Some(definition) = self.project_definition(&uri, document, offset) {
             return Ok(definition);
         }

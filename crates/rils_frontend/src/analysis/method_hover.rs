@@ -9,6 +9,17 @@ pub struct MethodHover {
     pub documentation: &'static str,
 }
 
+/// Editor queries at this method token share one declaration selection. The
+/// signature lists only arguments written by the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedMethod {
+    pub self_type: Option<Type>,
+    pub trait_type: Option<Type>,
+    pub hover: MethodHover,
+    pub definition: Option<Span>,
+    pub signature: FunctionSignature,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MethodSite {
     call: Option<ExprId>,
@@ -99,7 +110,7 @@ impl Analyzer {
 }
 
 impl DocumentAnalysis {
-    /// Materialize hover cards only when projecting analysis into an editor document.
+    /// Materialize method selections only when projecting analysis into an editor document.
     pub fn prepare_method_hovers(&mut self, declarations: &DeclarationTypeResolver) {
         let sites = std::mem::take(&mut self.method_sites);
         for symbol in &mut self.symbols {
@@ -133,7 +144,7 @@ impl DocumentAnalysis {
             let bounds = site
                 .receiver
                 .and_then(|id| self.bound_trait_members.get(&id));
-            let Some(hover) = declarations.trait_method_hover(
+            let Some(selection) = declarations.select_method_at_call(
                 target,
                 required,
                 &symbol.name,
@@ -145,11 +156,21 @@ impl DocumentAnalysis {
                 continue;
             };
             symbol.kind = SymbolKind::Method;
-            self.method_hovers.insert(symbol.span, hover);
+            if symbol.definition_span != selection.definition {
+                symbol.definition_span = selection.definition;
+                symbol.definition_id = selection
+                    .definition
+                    .and_then(|span| self.def_map.resolution(span));
+            }
+            self.selected_methods.insert(symbol.span, selection);
         }
     }
 
     pub fn method_hover(&self, span: Span) -> Option<&MethodHover> {
-        self.method_hovers.get(&span)
+        self.selected_method(span).map(|selection| &selection.hover)
+    }
+
+    pub fn selected_method(&self, span: Span) -> Option<&SelectedMethod> {
+        self.selected_methods.get(&span)
     }
 }

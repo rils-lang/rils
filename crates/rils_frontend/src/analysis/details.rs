@@ -183,7 +183,7 @@ pub(crate) fn trait_method_detail(method: &TraitMethod) -> String {
     )
 }
 
-pub(super) fn impl_method_detail(method: &ImplMethod) -> String {
+pub(crate) fn impl_method_detail(method: &ImplMethod) -> String {
     function_detail(
         &method.name,
         &method.generic_parameters,
