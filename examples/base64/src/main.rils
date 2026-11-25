@@ -1,0 +1,26 @@
+use crate::codec::{Padding, decode, encode, standard, url_safe, with_alphabet};
+
+fn main() -> string {
+    // The same four-byte attachment is carried in a data URL, a download path,
+    // and a device protocol whose alphabet starts with the decimal digits.
+    let attachment = Vec::from([251u8, 255u8, 0u8, 250u8]);
+    let data_url = standard();
+    let url = url_safe();
+    let device = with_alphabet(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.~", Padding::Required
+    ).unwrap();
+
+    let data = encode(&data_url, &attachment);
+    let token = encode(&url, &attachment);
+    let packet = encode(&device, &attachment);
+    println!("data:application/octet-stream;base64,{}", data);
+    println!("/attachments/{}", token);
+    println!("device payload: {}", packet);
+
+    assert!(data == "+/8A+g==" && token == "-_8A-g" && packet == ".~y0.W==");
+    assert!(decode(&data_url, data).unwrap() == attachment);
+    assert!(decode(&device, packet).unwrap() == attachment);
+    assert!(decode(&url, token.clone()).unwrap() == attachment);
+    crate::vectors::check(&data_url, &url);
+    token
+}

@@ -1,0 +1,43 @@
+use crate::codec::{Base64, Padding, decode, encode, with_alphabet};
+
+pub fn check(padded: &Base64, compact: &Base64) {
+    // Each extra letter changes the final group. Check against known text so
+    // that matching mistakes in the encoder and decoder cannot hide each other.
+    for vector in [
+        ("", "", ""),
+        ("f", "Zg==", "Zg"),
+        ("fo", "Zm8=", "Zm8"),
+        ("foo", "Zm9v", "Zm9v"),
+        ("foob", "Zm9vYg==", "Zm9vYg"),
+        ("fooba", "Zm9vYmE=", "Zm9vYmE"),
+        ("foobar", "Zm9vYmFy", "Zm9vYmFy"),
+    ] {
+        let bytes = vector.0.bytes().collect_vec();
+        assert!(encode(padded, &bytes) == vector.1);
+        assert!(encode(compact, &bytes) == vector.2);
+        assert!(decode(padded, vector.1).unwrap() == bytes);
+        assert!(decode(compact, vector.2).unwrap() == bytes);
+    }
+
+    for invalid in [
+        "A", "Zg", "Zg=", "Zg===", "Z=g=", "Zg==AA", "Zm9v=",
+        "Zh==", "Zm9=", "-_8=", " Zg==", "é",
+    ] {
+        assert!(decode(padded, invalid).is_err());
+    }
+    for invalid in ["A", "Zg==", "Zh", "Zm9", "+/8"] {
+        assert!(decode(compact, invalid).is_err());
+    }
+
+    let prefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let url_padded = with_alphabet(prefix.clone() + "-_", Padding::Required).unwrap();
+    let raw = [251u8, 255u8];
+    assert!(encode(&url_padded, &raw) == "-_8=");
+    assert!(decode(&url_padded, "-_8=").unwrap() == Vec::from(raw));
+
+    assert!(with_alphabet("short", Padding::Required).is_err());
+    assert!(with_alphabet("A".repeat(64), Padding::Required).is_err());
+    for ending in ["+=", "+ ", "é"] {
+        assert!(with_alphabet(prefix.clone() + ending, Padding::Omitted).is_err());
+    }
+}

@@ -1,0 +1,124 @@
+const PAD: u8 = 61; // ASCII '='
+const INVALID: u8 = 64;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Padding {
+    Required,
+    Omitted,
+}
+
+pub struct Base64 {
+    symbols: Vec<string>,
+    digits: [u8; 128],
+    padding: Padding,
+}
+
+pub fn standard() -> Base64 {
+    with_alphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", Padding::Required).unwrap()
+}
+
+pub fn url_safe() -> Base64 {
+    with_alphabet("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", Padding::Omitted).unwrap()
+}
+
+/// Each position in the alphabet represents one six-bit value.
+pub fn with_alphabet(alphabet: string, padding: Padding) -> Result<Base64, string> {
+    if alphabet.len() != 64usize {
+        return Err("expected 64 ASCII bytes in the alphabet");
+    }
+    let mut digits = [INVALID; 128];
+    let mut index = 0u8;
+    for byte in alphabet.bytes() {
+        if byte < 33 || byte > 126 || byte == PAD {
+            return Err("alphabet symbols must be printable ASCII excluding space and '='");
+        }
+        if digits[byte as usize] != INVALID {
+            return Err("duplicate alphabet symbol");
+        }
+        digits[byte as usize] = index;
+        index = index + 1u8;
+    }
+    let mut symbols: Vec<string> = Vec::new();
+    for symbol in alphabet.split("") {
+        if !symbol.is_empty() {
+            symbols.push(symbol);
+        }
+    }
+    Ok(Base64 { symbols: symbols, digits: digits, padding: padding })
+}
+
+fn symbol(codec: &Base64, digit: u8) -> string {
+    codec.symbols[digit as usize].clone()
+}
+
+/// Encode raw bytes, including values that cannot appear in UTF-8 text.
+pub fn encode(codec: &Base64, input: &[u8]) -> string {
+    let mut output = "";
+    let mut offset = 0usize;
+    while offset < input.len() {
+        let remaining = input.len() - offset;
+        let a = input[offset];
+        let b = if remaining > 1 { input[offset + 1] } else { 0u8 };
+        let c = if remaining > 2 { input[offset + 2] } else { 0u8 };
+
+        // Three bytes split into four digits of six bits each.
+        output = output + symbol(codec, a / 4u8) + symbol(codec, a % 4u8 * 16u8 + b / 16u8);
+        if remaining > 1 {
+            output = output + symbol(codec, b % 16u8 * 4u8 + c / 64u8);
+        }
+        if remaining > 2 {
+            output = output + symbol(codec, c % 64u8);
+        }
+        offset = offset + 3;
+    }
+    if codec.padding == Padding::Required {
+        while output.len() % 4usize != 0usize {
+            output = output + "=";
+        }
+    }
+    output
+}
+
+/// Accept only the canonical spelling for this alphabet and padding policy.
+pub fn decode(codec: &Base64, text: string) -> Result<Vec<u8>, string> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut count = 0usize;
+    let mut previous = 0u8;
+    let mut pads = 0usize;
+    for byte in text.bytes() {
+        if byte == PAD {
+            pads = pads + 1;
+            if codec.padding == Padding::Omitted || pads > 2 {
+                return Err("unexpected Base64 padding");
+            }
+        } else {
+            if pads > 0 {
+                return Err("data after Base64 padding");
+            }
+            if byte >= 128 || codec.digits[byte as usize] == INVALID {
+                return Err("symbol outside the Base64 alphabet");
+            }
+            let digit = codec.digits[byte as usize];
+            match count % 4usize {
+                1 => bytes.push(previous * 4u8 + digit / 16u8),
+                2 => bytes.push(previous % 16u8 * 16u8 + digit / 4u8),
+                3 => bytes.push(previous % 4u8 * 64u8 + digit),
+                _ => (),
+            }
+            previous = digit;
+            count = count + 1;
+        }
+    }
+
+    let tail: usize = count % 4usize;
+    if tail == 1 {
+        return Err("a single trailing Base64 digit cannot encode a byte");
+    }
+    if codec.padding == Padding::Required && pads != (4usize - tail) % 4usize {
+        return Err("incorrect Base64 padding length");
+    }
+    if (tail == 2usize && previous % 16u8 != 0u8) || (tail == 3usize && previous % 4u8 != 0u8) {
+        return Err("nonzero unused bits in final Base64 digit");
+    }
+    Ok(bytes)
+}
