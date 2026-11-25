@@ -9,6 +9,7 @@ use crate::{
 };
 
 mod builtin_requirements;
+mod constructors;
 mod generics;
 mod operators;
 mod type_defaults;
@@ -442,6 +443,7 @@ impl<'a> Checker<'a> {
                 for field in fields {
                     self.expression(&field.value);
                 }
+                self.check_variant_record(&qualified, fields, &self.ty(expression));
             }
             Expr::Assign {
                 target,
@@ -539,6 +541,9 @@ impl<'a> Checker<'a> {
                 self.check_builtin_requirements(callee, Some((arguments, self.ty(expression))));
                 for argument in arguments {
                     self.expression(argument);
+                }
+                if self.check_variant_call(callee, arguments, &self.ty(expression), *span) {
+                    return;
                 }
                 if arguments.is_empty()
                     && !span.source.is_generated()

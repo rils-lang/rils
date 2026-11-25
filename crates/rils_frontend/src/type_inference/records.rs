@@ -3,54 +3,61 @@
 use super::*;
 
 impl Inferencer<'_> {
-    pub(super) fn nominal_variant_type(&self, expression: &Expr) -> Option<Type> {
-        let variable;
-        let (segments, arguments) = match expression {
-            Expr::Variable { name, span } => {
-                if !self.variant_references.contains(span) {
-                    return None;
-                }
-                variable = vec![name.clone()];
-                (&variable, &[][..])
+    /// Resolve the variant's name independently of the spelled owner's type arguments.
+    fn variant_owner(&self, path: &[String], explicit: &[Type]) -> Option<(Type, String)> {
+        let name = path.join("::");
+        if let Some(variant) = self.declaration_types.variant(&name, &self.module_path) {
+            let owner = self.declaration_types.variant_owner_type(
+                variant,
+                &name,
+                explicit,
+                &self.module_path,
+            );
+            let (_, member) = variant.canonical_path.rsplit_once("::")?;
+            return Some((owner, member.to_owned()));
+        }
+        let (variant, owner) = path.split_last()?;
+        let ty = if owner == ["Self"] {
+            self.lookup("Self")?.ty.clone()
+        } else {
+            self.declaration_types
+                .constructor_type(&owner.join("::"), explicit, &self.module_path)
+        };
+        let Type::Named { name, .. } = &ty else {
+            return None;
+        };
+        self.types.get(name)?.variants.get(variant)?;
+        Some((ty, variant.clone()))
+    }
+
+    fn expression_variant(&self, expression: &Expr) -> Option<(Type, String)> {
+        match expression {
+            Expr::Variable { name, span } if self.variant_references.contains(span) => {
+                self.variant_owner(std::slice::from_ref(name), &[])
             }
-            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::Path { segments, .. } => self.variant_owner(segments, &[]),
             Expr::GenericPath {
                 segments,
                 arguments,
                 ..
-            } => (segments, arguments.as_slice()),
-            _ => return None,
-        };
-        let constructor_type = self.declaration_types.variant_constructor_type(
-            &segments.join("::"),
-            arguments,
-            &self.module_path,
-        );
-        let canonical = self
-            .declaration_types
-            .variant_path(&segments.join("::"), &self.module_path);
-        let segments = canonical.as_ref().unwrap_or(segments);
-        let (variant, owner_path) = segments.split_last()?;
-        let owner = if owner_path == ["Self"] {
-            self.lookup("Self")?.ty.clone()
-        } else if let Some(ty) = constructor_type {
-            ty
-        } else {
-            self.declaration_types.constructor_type(
-                &owner_path.join("::"),
-                arguments,
-                &self.module_path,
-            )
-        };
-        let Type::Named {
-            name,
-            mut arguments,
-        } = owner
+            } => self.variant_owner(segments, arguments),
+            _ => None,
+        }
+    }
+
+    pub(super) fn nominal_variant_type(&self, expression: &Expr) -> Option<Type> {
+        let (
+            Type::Named {
+                name,
+                mut arguments,
+            },
+            variant,
+        ) = self.expression_variant(expression)?
         else {
             return None;
         };
         let definition = self.types.get(&name)?;
-        definition.variants.get(variant)?;
+        definition.variants.get(&variant)?;
         if arguments.is_empty() {
             arguments.resize(definition.generic_parameters.len(), Type::Unknown);
         }
@@ -63,53 +70,18 @@ impl Inferencer<'_> {
         arguments: &[Expr],
         actual: &[Type],
     ) -> Option<Type> {
-        let variable;
-        let (segments, explicit) = match callee {
-            Expr::Variable { name, span } => {
-                if !self.variant_references.contains(span) {
-                    return None;
-                }
-                variable = vec![name.clone()];
-                (&variable, &[][..])
-            }
-            Expr::Path { segments, .. } => (segments, &[][..]),
-            Expr::GenericPath {
-                segments,
-                arguments,
-                ..
-            } => (segments, arguments.as_slice()),
-            _ => return None,
-        };
-        let constructor_type = self.declaration_types.variant_constructor_type(
-            &segments.join("::"),
-            explicit,
-            &self.module_path,
-        );
-        let canonical = self
-            .declaration_types
-            .variant_path(&segments.join("::"), &self.module_path);
-        let segments = canonical.as_ref().unwrap_or(segments);
-        let (variant, owner_path) = segments.split_last()?;
-        let owner = if owner_path == ["Self"] {
-            self.lookup("Self")?.ty.clone()
-        } else if let Some(ty) = constructor_type {
-            ty
-        } else {
-            self.declaration_types.constructor_type(
-                &owner_path.join("::"),
-                explicit,
-                &self.module_path,
-            )
-        };
-        let Type::Named {
-            name,
-            arguments: type_arguments,
-        } = owner
+        let (
+            Type::Named {
+                name,
+                arguments: type_arguments,
+            },
+            variant,
+        ) = self.expression_variant(callee)?
         else {
             return None;
         };
         let definition = self.types.get(&name)?.clone();
-        let VariantDefinition::Tuple(fields) = definition.variants.get(variant)? else {
+        let VariantDefinition::Tuple(fields) = definition.variants.get(&variant)? else {
             return None;
         };
         let mut substitutions = definition
@@ -145,35 +117,23 @@ impl Inferencer<'_> {
         fields: &[crate::ast::RecordField],
         returns: &mut Vec<Type>,
     ) -> Type {
-        let canonical = self
-            .declaration_types
-            .variant_path(&path.join("::"), &self.module_path);
-        let path = canonical.as_deref().unwrap_or(path);
         let actual_fields = fields
             .iter()
             .map(|field| (&field.name, self.expression(&field.value, returns)))
             .collect::<Vec<_>>();
-        let Some(first) = path.first() else {
-            return Type::Unknown;
-        };
-        let resolve = |segments: &[String]| {
-            self.declaration_types
-                .constructor_type(&segments.join("::"), &[], &self.module_path)
-        };
-        let (owner, variant) = if first == "Self" {
-            let Some(owner) = self.lookup("Self").map(|binding| binding.ty.clone()) else {
+        let (owner, variant) = if let Some((owner, name)) = self.variant_owner(path, &[]) {
+            (owner, Some(name))
+        } else if path == ["Self"] {
+            let Some(owner) = self.lookup("Self") else {
                 return Type::Unknown;
             };
-            (owner, path.get(1))
+            (owner.ty.clone(), None)
         } else {
-            let full = resolve(path);
-            if matches!(&full, Type::Named { name, .. } if self.types.contains_key(name)) {
-                (full, None)
-            } else if path.len() > 1 {
-                (resolve(&path[..path.len() - 1]), path.last())
-            } else {
-                (full, None)
-            }
+            (
+                self.declaration_types
+                    .constructor_type(&path.join("::"), &[], &self.module_path),
+                None,
+            )
         };
         let Type::Named { name, arguments } = owner else {
             return Type::Unknown;
@@ -182,6 +142,7 @@ impl Inferencer<'_> {
             return Type::Named { name, arguments };
         };
         let declared_fields = variant
+            .as_ref()
             .and_then(|name| definition.variants.get(name))
             .and_then(|variant| match variant {
                 VariantDefinition::Record(fields) => Some(fields),

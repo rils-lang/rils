@@ -55,10 +55,7 @@ impl Interpreter {
                 .construct_record(&ty, None, values)
                 .map_err(|message| RuntimeError::new(message, span));
         }
-        if let Ok(crate::value::Binding::Value(value)) =
-            execution::resolve_visible_path(path, environment, span)
-            && let Some(constructor) = value.as_callable::<VariantConstructor>()
-        {
+        if let Some(constructor) = nominal::variant_constructor(path, environment, span) {
             let definition = &constructor.type_definition;
             let variant_name = &constructor.variant;
             let enum_name = &definition.name;

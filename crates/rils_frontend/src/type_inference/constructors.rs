@@ -12,6 +12,27 @@ pub(super) fn standard_constructor(path: &str) -> Option<&'static str> {
 }
 
 impl Inferencer<'_> {
+    /// Keep both branches of a specialized native sum, including the inactive branch.
+    pub(super) fn sum_instance_type(&self, callee: &Expr, inferred: Type) -> Type {
+        let (segments, arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::GenericPath {
+                segments,
+                arguments,
+                ..
+            } => (segments, arguments.as_slice()),
+            _ => return inferred,
+        };
+        let Some(declared) = self.declaration_types.variant_constructor_type(
+            &segments.join("::"),
+            arguments,
+            &self.module_path,
+        ) else {
+            return inferred;
+        };
+        merge_types(&declared, &inferred).unwrap_or(declared)
+    }
+
     pub(super) fn imported_sum_constructor(&self, path: &str) -> Option<&'static str> {
         let canonical = self.declaration_types.variant_path(path, &self.module_path);
         standard_constructor(

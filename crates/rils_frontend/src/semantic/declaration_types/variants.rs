@@ -88,40 +88,71 @@ impl DeclarationTypeResolver {
         module: &[String],
     ) -> Option<Type> {
         let variant = self.variant(name, module)?;
+        Some(self.variant_owner_type(variant, name, arguments, module))
+    }
+
+    pub(crate) fn variant_owner_type(
+        &self,
+        variant: &ExternalModuleExport,
+        name: &str,
+        arguments: &[Type],
+        module: &[String],
+    ) -> Type {
         if let Some((owner, _)) = name.rsplit_once("::")
             && let Some(canonical) = self.path(owner, module, &mut HashSet::new())
             && self.aliases.contains_key(&canonical)
         {
-            return Some(self.constructor_type(owner, arguments, module));
+            if arguments.is_empty()
+                && let Some((required, _)) = self.type_parameter_range(owner, module)
+            {
+                return self.constructor_type(owner, &vec![Type::Unknown; required], module);
+            }
+            return self.constructor_type(owner, arguments, module);
         }
-        Some(
-            self.canonical_constructor_type(
-                &variant.module_path,
-                arguments
-                    .iter()
-                    .map(|ty| self.resolve(ty, module))
-                    .collect(),
-            ),
+        self.canonical_constructor_type(
+            &variant.module_path,
+            arguments
+                .iter()
+                .map(|ty| self.resolve(ty, module))
+                .collect(),
         )
     }
 
     pub fn variant_value_type(&self, name: &str, module: &[String]) -> Option<Type> {
+        self.variant_expression_type(name, &[], module)
+    }
+
+    /// A tuple variant is a function whose parameters and result share the
+    /// type arguments of the owner as spelled at this use site.
+    pub(crate) fn variant_expression_type(
+        &self,
+        name: &str,
+        arguments: &[Type],
+        module: &[String],
+    ) -> Option<Type> {
         let variant = self.variant(name, module)?;
-        let owner = variant
+        let defining_module = variant
             .module_path
             .rsplit_once("::")
             .map(|(module, _)| module)
             .unwrap_or("");
-        Some(
-            self.resolve(
-                variant.inferred_type.as_ref()?,
-                &owner
-                    .split("::")
-                    .filter(|part| !part.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>(),
-            ),
-        )
+        let signature = self.resolve(
+            variant.inferred_type.as_ref()?,
+            &defining_module
+                .split("::")
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        );
+        let owner = self.variant_owner_type(variant, name, arguments, module);
+        let Type::Function { return_type, .. } = &signature else {
+            return Some(owner);
+        };
+        let mut bindings = HashMap::new();
+        crate::types::infer_generic_arguments(return_type, &owner, &mut bindings).ok()?;
+        // An open parameter still connects the payload and return type.
+        bindings.retain(|_, ty| *ty != Type::Unknown);
+        Some(signature.substitute(&bindings))
     }
 
     pub(crate) fn variant_fields(

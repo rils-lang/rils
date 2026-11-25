@@ -1,6 +1,36 @@
 use rils::{Value, compile, eval_value};
 
 #[test]
+fn enum_alias_constructors_check_payloads_before_execution() {
+    let source = include_str!("fixtures/enum_alias_constructor.rils");
+    let expected = Value::from(rils::value::native_i32(42));
+    assert_eq!(eval_value(source).unwrap(), expected);
+    assert_eq!(compile(source).unwrap().execute_value().unwrap(), expected);
+    let (declarations, _) = source.split_once("let make").unwrap();
+    for bad in [
+        r#"IntReading::Value("")"#,
+        r#"IntReading::Named { value: "" }"#,
+    ] {
+        // Even an uncalled body must be checked by both entry points.
+        let invalid = format!("{declarations}\nfn unused() {{ let bad = {bad}; }}\n42");
+        let compiled = compile(&invalid)
+            .err()
+            .expect("invalid constructor payload");
+        assert!(
+            compiled.message.contains("expects `i32`, found `string`"),
+            "{compiled}"
+        );
+        assert_eq!(&invalid[compiled.span.start..compiled.span.end], "\"\"");
+        assert!(
+            eval_value(&invalid)
+                .unwrap_err()
+                .to_string()
+                .contains("expects `i32`, found `string`")
+        );
+    }
+}
+
+#[test]
 fn enum_constructor_values_move_payloads_in_all_backends() {
     let source = include_str!("fixtures/enum_constructor_value.rils");
     let expected = Value::from(rils::value::native_bool(true));

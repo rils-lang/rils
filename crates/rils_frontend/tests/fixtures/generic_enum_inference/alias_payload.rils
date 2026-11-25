@@ -1,0 +1,22 @@
+mod model {
+    pub enum Reading<T> { Value(T), Named { value: T }, Missing }
+    pub type IntReading = Reading<i32>;
+}
+use model::IntReading;
+type Chained = IntReading;
+let direct = IntReading::Value("");
+let explicit = model::Reading::<i32>::Value("explicit");
+let named = Chained::Named { value: "named" };
+let make = IntReading::Value;
+let indirect = make("indirect");
+let valid = Chained::Value(42);
+let inferred = model::Reading::Value("inferred");
+
+enum Event<T, U> { Pair(T, U) }
+type NumberEvent<U> = Event<i32, U>;
+let mixed = NumberEvent::Pair("fixed", true);
+let inferred_event = NumberEvent::Pair(1, true);
+type IntResult = Result<i32, string>;
+let native = IntResult::Ok("native");
+let complete = IntResult::Ok(42);
+let explicit_event = NumberEvent::<bool>::Pair(42, true);
