@@ -1,5 +1,6 @@
 mod patterns;
 mod records;
+mod resolution;
 mod scalar_patterns;
 
 use std::collections::{HashMap, HashSet};
@@ -54,8 +55,8 @@ struct TypeDefinition {
     generic_parameters: Vec<String>,
     fields: HashMap<String, Type>,
     variants: HashMap<String, VariantDefinition>,
-    methods: HashMap<String, Type>,
-    method_receivers: HashMap<String, Type>,
+    methods: HashMap<Span, Type>,
+    method_receivers: HashMap<Span, Type>,
     implemented_traits: HashSet<String>,
     associated_types: HashMap<(String, String), Type>,
 }
@@ -97,6 +98,7 @@ struct Inferencer<'a> {
     pending_patterns: Vec<scalar_patterns::PendingPattern>,
     value_bindings: Vec<(String, Span, Span)>,
     value_expressions: Vec<(ExprId, Span, &'static str)>,
+    unresolved: std::collections::BTreeMap<ExprId, (Span, crate::analysis::AnalysisDiagnostic)>,
     scopes: Vec<HashMap<String, Binding>>,
     inferred_bindings: Vec<HashMap<String, (Span, Option<ExprId>)>>,
     types: HashMap<String, TypeDefinition>,
@@ -183,6 +185,7 @@ impl<'a> Inferencer<'a> {
             pending_patterns: Vec::new(),
             value_bindings: Vec::new(),
             value_expressions: Vec::new(),
+            unresolved: Default::default(),
             scopes: vec![globals],
             inferred_bindings: vec![HashMap::new()],
             types: HashMap::new(),
@@ -302,6 +305,18 @@ impl<'a> Inferencer<'a> {
             let ty = self.result.hints[index].ty.clone();
             self.result.hints[index].ty = self.resolve_type(&ty);
         }
+        self.result
+            .inference_diagnostics
+            .extend(std::mem::take(&mut self.unresolved).into_values());
+        for (id, span, subject) in std::mem::take(&mut self.value_expressions) {
+            if !self.result.expression_types_by_id[&id].is_type_witness() {
+                let diagnostic = crate::analysis::AnalysisDiagnostic::error(
+                    format!("cannot infer the type of {subject}"),
+                    span,
+                );
+                self.result.inference_diagnostics.push((span, diagnostic));
+            }
+        }
         for (name, span, initializer) in &self.value_bindings {
             let ty = &self.result.binding_types[span];
             if !ty.is_type_witness() {
@@ -311,17 +326,6 @@ impl<'a> Inferencer<'a> {
                 self.result
                     .inference_diagnostics
                     .push((*initializer, error));
-            }
-        }
-        for (id, span, subject) in std::mem::take(&mut self.value_expressions) {
-            if !self.result.expression_types_by_id[&id].is_type_witness() {
-                self.result.inference_diagnostics.push((
-                    span,
-                    crate::analysis::AnalysisDiagnostic::error(
-                        format!("cannot infer the type of {subject}"),
-                        span,
-                    ),
-                ));
             }
         }
         self.finish_scalar_patterns();
@@ -373,8 +377,7 @@ impl<'a> Inferencer<'a> {
                         associated_types: HashMap::new(),
                     };
                     let qualified = qualified_type_name(prefix, name);
-                    self.types.insert(qualified, definition.clone());
-                    self.types.entry(name.clone()).or_insert(definition);
+                    self.types.insert(qualified, definition);
                 }
                 Stmt::Enum {
                     name,
@@ -416,8 +419,7 @@ impl<'a> Inferencer<'a> {
                         definition.variants.insert(variant_name.clone(), payload);
                     }
                     let qualified = qualified_type_name(prefix, name);
-                    self.types.insert(qualified, definition.clone());
-                    self.types.entry(name.clone()).or_insert(definition);
+                    self.types.insert(qualified, definition);
                 }
                 Stmt::Impl {
                     target,
@@ -514,13 +516,11 @@ impl<'a> Inferencer<'a> {
                                 .as_ref()
                                 .map_or(Type::Unknown, signature_type),
                         );
-                        if trait_name.is_none() || !definition.methods.contains_key(&method.name) {
-                            definition.methods.insert(method.name.clone(), function);
-                            if let Some(receiver) = receiver {
-                                definition
-                                    .method_receivers
-                                    .insert(method.name.clone(), receiver);
-                            }
+                        definition.methods.insert(method.name_span, function);
+                        if let Some(receiver) = receiver {
+                            definition
+                                .method_receivers
+                                .insert(method.name_span, receiver);
                         }
                     }
                 }
@@ -622,30 +622,6 @@ impl<'a> Inferencer<'a> {
             }
             .as_type();
         }
-        // Manifest functions use module paths for their names (for example
-        // `unity_engine::game_object::transform`) while the receiver type is
-        // carried as the first signature parameter.
-        if let Type::Named { name, arguments } = object_type
-            && arguments.is_empty()
-            && let Some(signature) =
-                self.host_functions
-                    .iter()
-                    .find_map(|(qualified, signature)| {
-                        let member = qualified.rsplit("::").next()?;
-                        let parameters = signature.parameters.as_ref()?;
-                        (member == field && parameters.first() == Some(&Type::named(name)))
-                            .then_some(signature)
-                    })
-        {
-            return match signature.parameters.as_ref() {
-                Some(parameters) => FunctionSignature::fixed(
-                    parameters.iter().skip(1).cloned().collect(),
-                    signature.return_type.clone(),
-                ),
-                None => FunctionSignature::variadic(signature.return_type.clone()),
-            }
-            .as_type();
-        }
         let Type::Named { name, arguments } = object_type else {
             return self
                 .native_trait_member_type(object_type, field)
@@ -662,7 +638,11 @@ impl<'a> Inferencer<'a> {
                     .collect::<HashMap<_, _>>();
                 let member = self
                     .selected_member_type(object_type, field, true)
-                    .or_else(|| definition.methods.get(field).cloned());
+                    .or_else(|| {
+                        self.declaration_types
+                            .source_method_span(object_type, field)
+                            .and_then(|span| definition.methods.get(&span).cloned())
+                    });
                 member.map(|member| member.substitute(&substitutions))
             })
             .or_else(|| {
@@ -763,21 +743,6 @@ impl<'a> Inferencer<'a> {
         self.inferred_bindings.pop();
         result
     }
-}
-
-fn snake_case(name: &str) -> String {
-    let mut output = String::with_capacity(name.len());
-    for (index, character) in name.chars().enumerate() {
-        if character.is_uppercase() {
-            if index != 0 {
-                output.push('_');
-            }
-            output.extend(character.to_lowercase());
-        } else {
-            output.push(character);
-        }
-    }
-    output
 }
 
 fn resolve_impl_self(ty: &Type, target: &Type) -> Type {

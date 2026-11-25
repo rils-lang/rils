@@ -3,51 +3,65 @@ use super::*;
 use crate::ast::{GenericParameter, Stmt};
 use std::sync::OnceLock;
 
-fn contracts() -> &'static HashMap<&'static str, Vec<GenericParameter>> {
-    static CONTRACTS: OnceLock<HashMap<&'static str, Vec<GenericParameter>>> = OnceLock::new();
-    CONTRACTS.get_or_init(|| {
-        let mut result = HashMap::new();
-        for owner in rils_builtins::BUILTINS {
-            let Some(source) = owner.source else { continue };
-            let program = crate::parser::parse_builtin_declarations(
-                crate::lex(source).expect("generated method source must lex"),
-            )
-            .expect("generated method source must parse");
-            for statement in program.statements {
-                let Stmt::Impl {
-                    generic_parameters,
-                    methods,
-                    trait_name,
-                    ..
-                } = statement
-                else {
-                    continue;
-                };
-                for method in methods {
-                    let Some(symbol) = owner
-                        .members
-                        .iter()
-                        .find(|member| {
-                            member.name == method.name && member.trait_name == trait_name.as_deref()
-                        })
-                        .and_then(|member| member.native_symbol)
+pub(crate) struct MethodContract {
+    pub owner_parameters: Vec<GenericParameter>,
+    pub target: Type,
+    pub signature: String,
+    method_parameters: Vec<GenericParameter>,
+}
+
+pub(crate) fn method_contract(
+    member: &rils_builtins::BuiltinMember,
+) -> Option<&'static MethodContract> {
+    let symbol = member.native_symbol?;
+    static CONTRACTS: OnceLock<HashMap<&'static str, MethodContract>> = OnceLock::new();
+    CONTRACTS
+        .get_or_init(|| {
+            let mut result = HashMap::new();
+            for owner in rils_builtins::BUILTINS {
+                let Some(source) = owner.source else { continue };
+                let program = crate::parser::parse_builtin_declarations(
+                    crate::lex(source).expect("generated method source must lex"),
+                )
+                .expect("generated method source must parse");
+                for statement in program.statements {
+                    let Stmt::Impl {
+                        generic_parameters,
+                        methods,
+                        trait_name,
+                        target,
+                        ..
+                    } = statement
                     else {
                         continue;
                     };
-                    let parameters = generic_parameters
-                        .iter()
-                        .cloned()
-                        .chain(method.generic_parameters)
-                        .filter(|parameter| !parameter.bounds.is_empty())
-                        .collect::<Vec<_>>();
-                    if !parameters.is_empty() {
-                        result.insert(symbol, parameters);
+                    for method in methods {
+                        let Some(symbol) = owner
+                            .members
+                            .iter()
+                            .find(|member| {
+                                member.name == method.name
+                                    && member.trait_name == trait_name.as_deref()
+                            })
+                            .and_then(|member| member.native_symbol)
+                        else {
+                            continue;
+                        };
+                        result.insert(
+                            symbol,
+                            MethodContract {
+                                owner_parameters: generic_parameters.clone(),
+                                target: target.clone(),
+                                signature: crate::analysis::impl_method_detail(&method),
+                                method_parameters: method.generic_parameters,
+                            },
+                        );
                     }
                 }
             }
-        }
-        result
-    })
+            result
+        })
+        .get(symbol)
 }
 
 /// Instantiate a declaration's requirements with receiver and call-site types.
@@ -58,12 +72,18 @@ pub fn builtin_method_requirements(
     actual_signature: &Type,
     bound_receiver: bool,
 ) -> Vec<(Type, Type)> {
-    let Some(parameters) = member
-        .native_symbol
-        .and_then(|symbol| contracts().get(symbol))
-    else {
+    let Some(contract) = method_contract(member) else {
         return Vec::new();
     };
+    let mut parameters = contract
+        .owner_parameters
+        .iter()
+        .chain(&contract.method_parameters)
+        .filter(|p| !p.bounds.is_empty())
+        .peekable();
+    if parameters.peek().is_none() {
+        return Vec::new();
+    }
     let Some((owner, _, bindings)) = builtin_owner(object) else {
         return Vec::new();
     };
@@ -119,7 +139,6 @@ pub fn builtin_method_requirements(
         );
     }
     parameters
-        .iter()
         .flat_map(|parameter| {
             let actual = bindings
                 .get(&parameter.name)

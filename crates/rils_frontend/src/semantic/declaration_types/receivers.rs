@@ -4,6 +4,7 @@ use rils_builtins::ReceiverMode;
 
 #[derive(Clone, Debug)]
 pub(super) struct InherentImplementation {
+    pub parameters: Vec<crate::ast::GenericParameter>,
     pub target: Type,
     pub methods: HashMap<String, super::method_signature::InherentMethod>,
     pub module: Vec<String>,
@@ -19,6 +20,13 @@ impl InherentImplementation {
         &super::method_signature::InherentMethod,
         HashMap<String, Type>,
     )> {
+        // An inference hole can unify with any type. It does not identify an impl owner.
+        if matches!(
+            target,
+            Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+        ) {
+            return None;
+        }
         let method = self.methods.get(member)?;
         let mut bindings = HashMap::new();
         crate::types::infer_generic_arguments(
@@ -27,6 +35,21 @@ impl InherentImplementation {
             &mut bindings,
         )
         .ok()?;
+        // A concrete receiver must already meet the impl bounds. Bare constructor
+        // paths can still carry type parameters to be inferred by the call.
+        for parameter in &self.parameters {
+            if let Some(actual) = bindings.get(&parameter.name)
+                && actual.is_concrete_type()
+                && parameter.bounds.iter().any(|bound| {
+                    let bound = declarations
+                        .resolve(bound, &self.module)
+                        .substitute(&bindings);
+                    declarations.trait_obligation(actual, &bound) != TraitObligation::Satisfied
+                })
+            {
+                return None;
+            }
+        }
         Some((method, bindings))
     }
 }

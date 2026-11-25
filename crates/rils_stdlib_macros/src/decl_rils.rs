@@ -23,6 +23,20 @@ pub(crate) mod structure;
 pub(crate) mod trait_definition;
 pub(crate) mod trait_impls;
 
+fn parameter_names(signature: &syn::Signature) -> Vec<String> {
+    signature
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            syn::FnArg::Receiver(_) => None,
+            syn::FnArg::Typed(argument) => Some(match argument.pat.as_ref() {
+                syn::Pat::Ident(name) => name.ident.to_string(),
+                _ => "_".to_owned(),
+            }),
+        })
+        .collect()
+}
+
 struct DefinitionInput {
     path: Path,
     item: ItemMod,

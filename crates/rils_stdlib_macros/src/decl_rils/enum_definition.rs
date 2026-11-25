@@ -312,6 +312,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
             let requirements = &definition.callback_requirements[&method.sig.ident.to_string()];
             let documentation = requirements.documentation(documentation(&method.attrs));
             let parameter_capabilities = requirements.tokens();
+            let names = super::parameter_names(&method.sig);
             let id_path = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
             if !supports_direct_bridge(&definition.item, method) {
                 return Err(Error::new_spanned(
@@ -360,6 +361,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
                     trait_name: None,
                     signature: Some(crate::BuiltinSignature {
                         parameter_capabilities: #parameter_capabilities,
+                        parameter_names: &[#(#names),*],
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: false,

@@ -62,7 +62,7 @@ impl Drop for HostCursor {
 }
 
 #[test]
-fn low_level_native_trait_methods_supply_evidence_without_a_cursor_type_name() {
+fn runtime_only_methods_cannot_establish_a_source_trait_implementation() {
     use rils_execution::value::{NativeObject, NativeType, storage::TypedStorageContext};
 
     for source in [
@@ -105,10 +105,20 @@ fn low_level_native_trait_methods_supply_evidence_without_a_cursor_type_name() {
                 },
             )
             .unwrap();
-        assert_eq!(
-            engine.eval_value(source).unwrap(),
-            Value::from(rils_execution::value::native_i32(3)),
+        let error = engine.eval_value(source).unwrap_err().to_string();
+        let expected = if source.contains(".next(") {
+            "cannot resolve member"
+        } else {
+            "does not implement"
+        };
+        assert!(
+            error.contains(expected) && error.contains("HostCursor"),
+            "{error}"
         );
-        assert_eq!(drops.get(), 1, "source payload must move and drop once");
+        assert_eq!(
+            drops.get(),
+            0,
+            "static rejection must precede the host call"
+        );
     }
 }

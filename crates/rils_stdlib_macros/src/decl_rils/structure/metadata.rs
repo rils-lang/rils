@@ -129,6 +129,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                         0,
                     )
                 };
+            let names = crate::decl_rils::parameter_names(&method.sig);
             let parameters = method
                 .sig
                 .inputs
@@ -180,6 +181,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     kind: #kind,
                     signature: Some(crate::BuiltinSignature {
                         parameter_capabilities: &[],
+                        parameter_names: &[#(#names),*],
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: false,

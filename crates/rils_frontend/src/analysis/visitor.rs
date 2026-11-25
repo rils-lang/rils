@@ -85,12 +85,10 @@ impl Analyzer {
         }
         let index = self.scopes.len() - 1;
         self.scopes.insert(index, forward);
-        self.glob_imports.insert(index, false);
         let enclosing = std::mem::replace(&mut self.module_scope_start, index);
         self.statements(statements);
         self.module_scope_start = enclosing;
         self.scopes.remove(index);
-        self.glob_imports.remove(index);
     }
 
     pub(super) fn statement(&mut self, statement: &Stmt) {
@@ -194,10 +192,7 @@ impl Analyzer {
                 }
                 for field in fields {
                     self.definition_only(&field.name, field.span, SymbolKind::Field);
-                    self.set_last_detail(format!(
-                        "field {}: {}",
-                        field.name, field.type_annotation
-                    ));
+                    self.set_last_detail(field_detail(&field.name, &field.type_annotation));
                     self.set_last_container(SymbolContainer::Type(name.clone()));
                     if let Some(symbol) = self.result.symbols.last_mut() {
                         symbol.inferred_type = Some(field.type_annotation.clone());
@@ -227,10 +222,7 @@ impl Analyzer {
                     if let EnumVariant::Record { fields, .. } = variant {
                         for field in fields {
                             self.definition_only(&field.name, field.span, SymbolKind::Field);
-                            self.set_last_detail(format!(
-                                "field {}: {}",
-                                field.name, field.type_annotation
-                            ));
+                            self.set_last_detail(field_detail(&field.name, &field.type_annotation));
                             self.set_last_container(SymbolContainer::Type(format!(
                                 "{name}::{variant_name}"
                             )));
@@ -447,7 +439,7 @@ impl Analyzer {
             Expr::Literal { .. } => {}
             Expr::Variable { name, span } => {
                 if !name.starts_with("#rils_native_") {
-                    self.reference(name, *span, SymbolKind::Variable);
+                    self.reference(name, *span);
                 }
             }
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
@@ -560,7 +552,6 @@ impl Analyzer {
                     self.reference(
                         name,
                         Span::in_source(span.source, span.start, span.start + name.len()),
-                        SymbolKind::Type,
                     );
                 }
                 if segments.len() > 1
@@ -696,17 +687,17 @@ impl Analyzer {
                 span,
                 ..
             } => {
-                let (kind, definition_span) = self
-                    .record_trait_path(
-                        *span,
-                        Type::Named {
-                            name: trait_name.clone(),
-                            arguments: trait_arguments.clone(),
-                        },
-                        Some(target),
-                        member,
-                    )
-                    .unwrap_or((SymbolKind::Method, None));
+                let Some((kind, definition_span)) = self.record_trait_path(
+                    *span,
+                    Type::Named {
+                        name: trait_name.clone(),
+                        arguments: trait_arguments.clone(),
+                    },
+                    Some(target),
+                    member,
+                ) else {
+                    return;
+                };
                 self.result.symbols.push(SymbolOccurrence {
                     is_derive_generated: self.inside_derive,
                     external_function: None,
@@ -767,12 +758,11 @@ impl Analyzer {
                     self.reference(
                         name,
                         Span::in_source(span.source, span.start, span.start + name.len()),
-                        SymbolKind::Type,
                     );
                 }
                 self.variant_symbol_for_path(semantic_path, *span, false);
                 for field in fields {
-                    self.record_field_symbol(path.last().map(String::as_str), field);
+                    self.record_field_symbol(Some(&semantic_path.join("::")), field);
                     self.expression(&field.value);
                 }
             }
@@ -806,33 +796,6 @@ impl Analyzer {
                 } else {
                     self.expression(callee);
                     self.check_associated_call(callee);
-                    if let Expr::Path { segments, span } = callee.as_ref()
-                        && segments.len() > 1
-                        && let Some(member) = segments.last()
-                    {
-                        let member_span = member_name_span(*span, member);
-                        if !self
-                            .result
-                            .symbols
-                            .iter()
-                            .any(|symbol| symbol.span == member_span && symbol.name == *member)
-                        {
-                            self.result.symbols.push(SymbolOccurrence {
-                                is_derive_generated: self.inside_derive,
-                                external_function: None,
-                                name: member.clone(),
-                                span: member_span,
-                                definition_span: None,
-                                symbol_id: None,
-                                definition_id: None,
-                                kind: SymbolKind::Function,
-                                is_definition: false,
-                                inferred_type: None,
-                                detail: None,
-                                container: None,
-                            });
-                        }
-                    }
                 }
                 self.record_method_call(expression, callee, arguments);
                 for argument in arguments {

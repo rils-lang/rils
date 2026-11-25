@@ -128,6 +128,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None), 0)
         };
         let docs = super::documentation(&method.item.attrs);
+        let names = super::parameter_names(&method.item.sig);
         let parameters = method.item.sig.inputs.iter().skip(start).map(|input| {
             let FnArg::Typed(parameter) = input else { return Err(Error::new_spanned(input, "unexpected receiver")); };
             type_patterns::tokens(&parameter.ty)
@@ -141,7 +142,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 name: #name,
                 trait_name: #trait_name,
                 kind: #kind,
-                signature: Some(crate::BuiltinSignature { parameter_capabilities: &[],  parameters: &[#(#parameters),*], result: #result, variadic: false }),
+                signature: Some(crate::BuiltinSignature { parameter_names: &[#(#names),*], parameter_capabilities: &[], parameters: &[#(#parameters),*], result: #result, variadic: false }),
                 value_type: None,
                 receiver: #receiver,
                 native_symbol: Some(#id_path),

@@ -6,7 +6,11 @@ use std::collections::HashSet;
 impl Environment {
     pub fn local_binding_types(&self) -> impl Iterator<Item = (&str, Type)> {
         self.values.iter().filter_map(|(name, slot)| {
-            let ty = slot.borrow().type_annotation.clone()?;
+            let slot = slot.borrow();
+            let ty = slot
+                .type_annotation
+                .clone()
+                .or_else(|| Type::of_value(slot.value.as_ref()?))?;
             Some((name.as_str(), ty))
         })
     }
@@ -25,15 +29,19 @@ impl Environment {
                 } else {
                     format!("{prefix}::{name}")
                 };
-                match slot.value.as_ref() {
-                    Some(value) if value.as_callable::<crate::value::HostFunction>().is_some() => {
-                        let function = value.as_callable::<crate::value::HostFunction>().unwrap();
-                        if let Some(signature) = &function.signature {
-                            signatures.insert(path, signature.clone());
-                        }
-                    }
-                    _ => {}
-                }
+                let Some(value) = slot.value.as_ref() else {
+                    continue;
+                };
+                let signature = if let Some(function) =
+                    value.as_callable::<crate::value::HostFunction>()
+                {
+                    function.declared_signature()
+                } else if let Some(function) = value.as_callable::<crate::value::NativeFunction>() {
+                    function.declared_signature()
+                } else {
+                    continue;
+                };
+                signatures.insert(path, signature);
             }
             for (name, declaration) in &environment.names {
                 if let Declaration::Module(module) = declaration {
@@ -54,12 +62,11 @@ impl Environment {
         collect(self, "", &mut HashSet::new(), &mut signatures);
         for owner in self.visible_host_definitions() {
             for (name, method) in owner.methods.borrow().iter() {
-                if let Some(mut signature) = method.signature.clone() {
-                    if let Some(parameters) = &mut signature.parameters {
-                        parameters.insert(0, Type::named(&owner.name));
-                    }
-                    signatures.insert(format!("{}::{name}", owner.name), signature);
+                let mut signature = method.declared_signature();
+                if let Some(parameters) = &mut signature.parameters {
+                    parameters.insert(0, Type::named(&owner.name));
                 }
+                signatures.insert(format!("{}::{name}", owner.name), signature);
             }
         }
         signatures

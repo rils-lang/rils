@@ -22,10 +22,6 @@ impl Analyzer {
                                             StructFieldSymbol {
                                                 span: field.span,
                                                 ty: field.type_annotation.clone(),
-                                                detail: format!(
-                                                    "field {}: {}",
-                                                    field.name, field.type_annotation
-                                                ),
                                                 owner: name.clone(),
                                             },
                                         )
@@ -69,21 +65,19 @@ impl Analyzer {
             let Some(receiver_type) = expression_types.get(receiver) else {
                 continue;
             };
+            let fields = self.result.declared_fields(receiver_type);
             let receiver_type = match receiver_type {
                 Type::Reference { inner, .. } => inner.as_ref(),
                 receiver_type => receiver_type,
             };
-            if let Type::Named { name, .. } = receiver_type
-                && let Some(method) = self.inherent_methods.get(&symbol.name).and_then(|methods| {
-                    let candidates = methods
-                        .iter()
-                        .filter(|method| method.owner == *name)
-                        .collect::<Vec<_>>();
-                    let [method] = candidates.as_slice() else {
-                        return None;
-                    };
-                    Some((*method).clone())
-                })
+            if let Some(span) = self
+                .declaration_types
+                .source_method_span(receiver_type, &symbol.name)
+                && let Some(method) = self
+                    .inherent_methods
+                    .get(&symbol.name)
+                    .and_then(|methods| methods.iter().find(|method| method.span == span))
+                    .cloned()
             {
                 let definition_id = self
                     .result
@@ -107,42 +101,50 @@ impl Analyzer {
                 continue;
             }
             if symbol.kind == SymbolKind::Method
-                && let Some(method_type) =
-                    crate::standard_library::builtin_member_type(receiver_type, &symbol.name)
-                        .or_else(|| {
-                            let candidates =
-                                crate::standard_library::native_trait_method_candidates(
-                                    &symbol.name,
-                                    |owner| {
-                                        self.declaration_types
-                                            .implements_trait(receiver_type, owner)
-                                    },
-                                );
-                            let [(owner, _)] = candidates.as_slice() else {
-                                return None;
-                            };
-                            crate::standard_library::builtin_trait_member_type(
-                                owner,
-                                receiver_type,
-                                &symbol.name,
-                            )
-                        })
+                && !matches!(receiver_type, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                && let Some(method) =
+                    NativeMethod::on_type(receiver_type, &symbol.name).or_else(|| {
+                        let candidates = crate::standard_library::native_trait_method_candidates(
+                            &symbol.name,
+                            |owner| {
+                                self.declaration_types
+                                    .implements_trait(receiver_type, owner)
+                            },
+                        );
+                        let [(owner, member)] = candidates.as_slice() else {
+                            return None;
+                        };
+                        let ty = crate::standard_library::builtin_trait_member_type(
+                            owner,
+                            receiver_type,
+                            &symbol.name,
+                        )?;
+                        NativeMethod::member(member, ty)
+                    })
             {
-                updates.push((
-                    index,
-                    None,
-                    None,
-                    Some(method_type.clone()),
-                    Some(
-                        self.declaration_types
-                            .display_text(&callable_detail(&symbol.name, &method_type)),
-                    ),
-                    None,
-                    None,
-                ));
+                let detail = self.declaration_types.display_text(&method.detail());
+                updates.push((index, None, None, Some(method.ty), Some(detail), None, None));
                 continue;
             }
-            if symbol.kind != SymbolKind::Field {
+            let field_type = fields
+                .iter()
+                .find(|(name, _)| name == &symbol.name)
+                .map(|(_, ty)| ty);
+            if let Type::Tuple(_) = receiver_type {
+                if let Some(ty) = field_type {
+                    updates.push((
+                        index,
+                        None,
+                        None,
+                        Some(ty.clone()),
+                        Some(
+                            self.declaration_types
+                                .display_text(&field_detail(&symbol.name, ty)),
+                        ),
+                        None,
+                        Some(SymbolKind::Field),
+                    ));
+                }
                 continue;
             }
             let Type::Named { name, .. } = receiver_type else {
@@ -168,14 +170,18 @@ impl Analyzer {
                         && candidate.span == field.span
                 })
                 .and_then(|candidate| candidate.symbol_id);
+            let ty = field_type.unwrap_or(&field.ty);
             updates.push((
                 index,
                 Some(field.span),
                 definition_id,
-                Some(field.ty.clone()),
-                Some(field.detail.clone()),
+                Some(ty.clone()),
+                Some(
+                    self.declaration_types
+                        .display_text(&field_detail(&symbol.name, ty)),
+                ),
                 Some(SymbolContainer::Type(field.owner.clone())),
-                None,
+                Some(SymbolKind::Field),
             ));
         }
         for (index, definition_span, definition_id, inferred_type, detail, container, kind) in
@@ -197,6 +203,17 @@ impl Analyzer {
 
     pub(super) fn record_field_symbol(&mut self, type_name: Option<&str>, field: &RecordField) {
         let definition = type_name.and_then(|type_name| {
+            if let Some(variant) = self.declaration_types.variant(type_name, &self.module_path) {
+                let member = variant
+                    .fields
+                    .iter()
+                    .find(|member| member.name == field.name)?;
+                return Some(StructFieldSymbol {
+                    span: member.span,
+                    ty: member.ty.clone(),
+                    owner: variant.canonical_path.clone(),
+                });
+            }
             let Type::Named { name, .. } = self
                 .declaration_types
                 .resolve(&Type::named(type_name), &self.module_path)
@@ -235,7 +252,9 @@ impl Analyzer {
             kind: SymbolKind::Field,
             is_definition: false,
             inferred_type: definition.as_ref().map(|field| field.ty.clone()),
-            detail: definition.as_ref().map(|field| field.detail.clone()),
+            detail: definition
+                .as_ref()
+                .map(|definition| field_detail(&field.name, &definition.ty)),
             container: definition.map(|field| SymbolContainer::Type(field.owner)),
         });
     }

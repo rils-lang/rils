@@ -1,6 +1,8 @@
 //! Describe a trait selection using the same contracts and impl matcher as type checking.
 use super::*;
-use crate::analysis::{MethodHover, SelectedMethod, trait_detail, trait_method_detail};
+use crate::analysis::{
+    MethodDispatch, MethodHover, SelectedMethod, trait_detail, trait_method_detail,
+};
 use crate::{Span, SymbolKind};
 
 impl DeclarationTypeResolver {
@@ -27,6 +29,37 @@ impl DeclarationTypeResolver {
             .find(|method| method.name == member)
     }
 
+    /// Completion signatures have the caller's parameter types and omit the implicit receiver.
+    pub fn trait_completion_detail(
+        &self,
+        required: &Type,
+        member: &str,
+        signature: &Type,
+    ) -> Option<String> {
+        let Type::Function {
+            parameters: Some(arguments),
+            return_type,
+        } = signature
+        else {
+            return None;
+        };
+        let method = self.method_contract(required, member)?;
+        let mut declared = method.parameters.clone();
+        let (receiver, parameters) = declared.split_first_mut()?;
+        if receiver.name != "self" || parameters.len() != arguments.len() {
+            return None;
+        }
+        for (parameter, ty) in parameters.iter_mut().zip(arguments) {
+            parameter.type_annotation = Some(ty.clone());
+        }
+        Some(self.display_text(&crate::analysis::function_detail(
+            member,
+            &method.generic_parameters,
+            &declared,
+            Some(return_type),
+        )))
+    }
+
     pub(crate) fn trait_member_symbol(
         &self,
         required: &Type,
@@ -39,8 +72,12 @@ impl DeclarationTypeResolver {
         if let Some(method) = self.method_contract(required, member) {
             return Some((SymbolKind::Method, decl.map(|_| method.name_span)));
         }
-        let associated = decl?.associated_types.iter().find(|ty| ty.name == member)?;
-        Some((SymbolKind::Type, Some(associated.name_span)))
+        let associated = decl
+            .or_else(|| traits::builtin_trait_contract(name))?
+            .associated_types
+            .iter()
+            .find(|ty| ty.name == member)?;
+        Some((SymbolKind::Type, decl.map(|_| associated.name_span)))
     }
 
     fn dot_method_trait(
@@ -77,23 +114,31 @@ impl DeclarationTypeResolver {
     pub(crate) fn select_method_at_call(
         &self,
         target: Option<&Type>,
-        required: Option<&Type>,
+        dispatch: MethodDispatch<'_>,
         member: &str,
         arguments: &[Type],
         result: Option<&Type>,
         bounds: &[(Type, String, Type)],
     ) -> Option<SelectedMethod> {
         let target = target.filter(|ty| ty.is_type_witness());
-        let dot = required.is_none();
-        if dot
-            && let Some(target) = target
-            && let Some(selection) = self.inherent_call(target, member, arguments, result)
-        {
-            return Some(selection);
-        }
-        let required = match required {
-            Some(required) => required.clone(),
-            None => self.dot_method_trait(target?, member, arguments, bounds)?,
+        let dot = matches!(dispatch, MethodDispatch::Dot(_));
+        let required = match dispatch {
+            MethodDispatch::Qualified(required) => required.clone(),
+            MethodDispatch::Dot(Some(crate::ResolvedCall::TraitDefault { trait_name, .. })) => {
+                Type::named(builtin_path(rils_builtins::builtin(trait_name)?))
+            }
+            MethodDispatch::Dot(Some(crate::ResolvedCall::BuiltinImpl {
+                implementation,
+                target,
+                ..
+            })) => crate::builtin_impl_trait(implementation, target)?,
+            MethodDispatch::Dot(_) => {
+                let target = target?;
+                if let Some(selection) = self.inherent_call(target, member, arguments, result) {
+                    return Some(selection);
+                }
+                self.dot_method_trait(target, member, arguments, bounds)?
+            }
         };
         let Type::Named { name, .. } = &required else {
             return None;
@@ -187,20 +232,11 @@ impl DeclarationTypeResolver {
             {
                 selection.definition = Some(*span);
             }
-            let params = decl
-                .parameters
-                .iter()
-                .map(|p| ImplParameter {
-                    name: &p.name,
-                    is_const: p.is_const,
-                    bounds: p.bounds.iter().map(ToString::to_string).collect(),
-                    binding: bindings.get(&p.name),
-                })
-                .collect();
-            hover.detail = impl_detail(
-                params,
-                &decl.trait_type.to_string(),
-                &decl.target.to_string(),
+            hover.detail = declared_impl_detail(
+                &decl.parameters,
+                &bindings,
+                Some(&decl.trait_type),
+                &decl.target,
                 signature,
             );
         } else if let Some((implementation, bindings)) =
@@ -262,12 +298,7 @@ impl DeclarationTypeResolver {
                     })
                     .collect(),
             };
-            hover.detail = impl_detail(
-                params,
-                &trait_type.to_string(),
-                &template.to_string(),
-                signature,
-            );
+            hover.detail = impl_detail(params, Some(&trait_type), &template.to_string(), signature);
         } else {
             // Structural capabilities and generic bounds need not own a named impl.
             hover.detail = format!("{signature}\n\nSelf = {}", self.display(target));
@@ -317,9 +348,31 @@ struct ImplParameter<'a> {
     binding: Option<&'a Type>,
 }
 
+pub(super) fn declared_impl_detail(
+    parameters: &[crate::ast::GenericParameter],
+    bindings: &HashMap<String, Type>,
+    required: Option<&Type>,
+    target: &Type,
+    signature: &str,
+) -> String {
+    if parameters.is_empty() && required.is_none() {
+        return signature.to_owned();
+    }
+    let params = parameters
+        .iter()
+        .map(|p| ImplParameter {
+            name: &p.name,
+            is_const: p.is_const,
+            bounds: p.bounds.iter().map(ToString::to_string).collect(),
+            binding: bindings.get(&p.name),
+        })
+        .collect();
+    impl_detail(params, required, &target.to_string(), signature)
+}
+
 fn impl_detail(
     params: Vec<ImplParameter<'_>>,
-    required: &str,
+    required: Option<&Type>,
     target: &str,
     signature: &str,
 ) -> String {
@@ -337,7 +390,10 @@ fn impl_detail(
             .collect::<Vec<_>>();
         detail.push_str(&format!("<{}>", names.join(", ")));
     }
-    detail.push_str(&format!(" {required} for {target}\n{signature}"));
+    if let Some(required) = required {
+        detail.push_str(&format!(" {required} for"));
+    }
+    detail.push_str(&format!(" {target}\n{signature}"));
     if params.iter().any(|p| !p.bounds.is_empty()) {
         detail.push_str("\nwhere");
         for p in params.iter().filter(|p| !p.bounds.is_empty()) {

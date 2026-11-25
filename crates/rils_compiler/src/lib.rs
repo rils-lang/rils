@@ -130,12 +130,37 @@ pub fn compile_program_with_host_and_sources(
     compile_program_with_host_and_sources_and_entry(program, host, sources, None)
 }
 
+fn check_loaded_modules(statements: &[ast::Stmt]) -> Result<(), CompileError> {
+    for statement in statements {
+        if let ast::Stmt::Module {
+            name,
+            statements,
+            span,
+            ..
+        } = statement
+        {
+            let statements = statements.as_ref().ok_or_else(|| {
+                CompileError::unsupported(
+                    format!(
+                        "external module '{}' has not been loaded; use compile_file",
+                        name
+                    ),
+                    *span,
+                )
+            })?;
+            check_loaded_modules(statements)?;
+        }
+    }
+    Ok(())
+}
+
 fn compile_program_with_host_and_sources_and_entry(
     program: &Program,
     host: &HostContract,
     mut sources: Vec<SourceFile>,
     entry: Option<(rils_frontend::SourceId, String)>,
 ) -> Result<mir::MirProgram, CompileError> {
+    check_loaded_modules(&program.statements)?;
     let mut program = program.clone();
     rils_frontend::append_bytecode_builtin_impls(&mut program, SourceId::UNKNOWN);
     let mut analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(

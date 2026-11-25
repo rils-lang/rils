@@ -1243,7 +1243,7 @@ fn completes_inherited_methods_for_named_host_types() {
             .as_array()
             .is_some_and(|items| items.iter().any(|item| {
                 completion_named(item, "instance_id")
-                    && item["detail"] == "fn instance_id(unity_engine::Object) -> i32"
+                    && item["detail"] == "fn instance_id(&self) -> i32"
             })),
         "{methods}"
     );

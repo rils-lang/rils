@@ -47,6 +47,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
             return Err(syn::Error::new_spanned(method, "associated member requires a return type"));
         };
         let result = concrete_pattern(result, mapping)?;
+        let names = super::super::parameter_names(&method.sig);
         let parameters = method.sig.inputs.iter().map(|input| {
             let FnArg::Typed(parameter) = input else { unreachable!() };
             concrete_pattern(&parameter.ty, mapping)
@@ -63,7 +64,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
         Ok(quote! {
             crate::BuiltinMember {
                 name: #name, trait_name: None, kind: #kind,
-                signature: Some(crate::BuiltinSignature { parameter_capabilities: &[],  parameters: &[#(#parameters),*], result: #result, variadic: false }),
+                signature: Some(crate::BuiltinSignature { parameter_names: &[#(#names),*], parameter_capabilities: &[], parameters: &[#(#parameters),*], result: #result, variadic: false }),
                 value_type: #value_type, receiver: None, native_symbol: Some(#symbol), native_bridge: true,
                 required: true, type_parameters: &[], documentation: #documentation,
             }

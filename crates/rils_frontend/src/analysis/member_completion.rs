@@ -2,7 +2,12 @@
 use super::*;
 
 impl DocumentAnalysis {
-    /// Instantiated source fields, including defaulted type arguments.
+    pub fn inherent_completions(&self, receiver: &Type) -> &[(String, String)] {
+        self.inherent_completions
+            .get(receiver)
+            .map_or(&[], Vec::as_slice)
+    }
+    /// Named and positional fields at the receiver's instantiated type.
     pub fn declared_fields(&self, receiver: &Type) -> &[(String, Type)] {
         self.declared_fields
             .get(receiver)
@@ -38,13 +43,24 @@ impl DocumentAnalysis {
             if self.native_trait_members.contains_key(receiver) {
                 continue;
             }
-            let fields = declaration_types
-                .inline_layouts()
-                .instantiated_fields(ty)
-                .into_iter()
-                .filter(|(name, _)| declaration_types.has_field(ty, name))
-                .map(|(name, ty)| (name, declaration_types.resolve_canonical(&ty)))
-                .collect();
+            let inherent = declaration_types.source_inherent_completions(ty);
+            if !inherent.is_empty() {
+                self.inherent_completions.insert(receiver.clone(), inherent);
+            }
+            let fields = match ty {
+                Type::Tuple(items) => items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| (index.to_string(), ty.clone()))
+                    .collect(),
+                _ => declaration_types
+                    .inline_layouts()
+                    .instantiated_fields(ty)
+                    .into_iter()
+                    .filter(|(name, _)| declaration_types.has_field(ty, name))
+                    .map(|(name, ty)| (name, declaration_types.resolve_canonical(&ty)))
+                    .collect(),
+            };
             self.declared_fields.insert(receiver.clone(), fields);
             let mut declared = default_members(declaration_types, ty);
             declared.extend(declaration_types.source_member_signatures(receiver));

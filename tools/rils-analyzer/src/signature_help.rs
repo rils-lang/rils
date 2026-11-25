@@ -49,8 +49,9 @@ impl Server {
                     })
             })
             .or_else(|| {
-                current_analysis
-                    .and_then(|analysis| signature_at_call(analysis, &document.text, context.open))
+                current_analysis.and_then(|analysis| {
+                    signature_at_call(analysis, document.source_id, &document.text, context.open)
+                })
             })
             .or_else(|| {
                 current_analysis.and_then(|analysis| {
@@ -155,7 +156,26 @@ impl Server {
             }
         }
         let path = qualified_path_before(text, open)?;
-        let resolved = resolve_path_alias(text, &path);
+        let end = text.get(..open)?.trim_end().len();
+        let start = end.checked_sub(path.len())?;
+        if text.get(..start)?.trim_end().ends_with('.') {
+            return None;
+        }
+        let (root, suffix) = path
+            .split_once("::")
+            .map_or((path.as_str(), None), |(root, suffix)| (root, Some(suffix)));
+        let visible = analysis?
+            .visible_names(source, start)
+            .into_iter()
+            .find(|binding| binding.name == root);
+        let resolved = match visible {
+            Some(binding) if binding.canonical_path.is_some() => {
+                let root = binding.canonical_path?;
+                suffix.map_or_else(|| root.clone(), |suffix| format!("{root}::{suffix}"))
+            }
+            Some(binding) if binding.definition_span.is_some() => return None,
+            _ => path,
+        };
         let name = resolved.rsplit("::").next()?.to_owned();
         let signatures = self
             .host_for_source(source)
@@ -181,9 +201,18 @@ fn semantic_signature_at_call(
     text: &str,
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
-    let (_, call) = analysis
+    let (id, call) = analysis
         .typeck_results
         .resolved_call_containing(source, open)?;
+    let end = text.get(..open)?.trim_end().len();
+    let (callee, _) = analysis
+        .typeck_results
+        .expression_type_ending_at(source, end)?;
+    if analysis.typeck_results.expression_span(id)?.start
+        != analysis.typeck_results.expression_span(callee)?.start
+    {
+        return None;
+    }
     match call {
         rils_frontend::ResolvedCall::SumConstructor { name } => function_signature(
             (*name).into(),
@@ -307,23 +336,7 @@ fn member_call_receiver<'a>(
     if text.as_bytes().get(dot) != Some(&b'.') {
         return None;
     }
-    let receiver_type = analysis
-        .typeck_results
-        .expression_type_ending_at(source, dot)
-        .map(|(_, ty)| ty)
-        .or_else(|| {
-            let receiver = identifier_before(text, dot)?;
-            analysis
-                .symbols
-                .iter()
-                .filter(|symbol| {
-                    symbol.name == receiver
-                        && symbol.span.start < dot
-                        && symbol.inferred_type.is_some()
-                })
-                .max_by_key(|symbol| symbol.span.start)
-                .and_then(|symbol| symbol.inferred_type.as_ref())
-        })?;
+    let receiver_type = receiver_at_dot(analysis, source, text, dot)?;
     Some((name, receiver_type))
 }
 
@@ -333,29 +346,7 @@ fn builtin_signature_at_call(
     text: &str,
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
-    let name = identifier_before(text, open)?.to_owned();
-    let name_start = text[..open].trim_end().len().checked_sub(name.len())?;
-    let dot = name_start.checked_sub(1)?;
-    if text.as_bytes().get(dot) != Some(&b'.') {
-        return None;
-    }
-    let receiver_type = analysis
-        .typeck_results
-        .expression_type_ending_at(source, dot)
-        .map(|(_, ty)| ty)
-        .or_else(|| {
-            let receiver = identifier_before(text, dot)?;
-            analysis
-                .symbols
-                .iter()
-                .filter(|symbol| {
-                    symbol.name == receiver
-                        && symbol.span.start < dot
-                        && symbol.inferred_type.is_some()
-                })
-                .max_by_key(|symbol| symbol.span.start)
-                .and_then(|symbol| symbol.inferred_type.as_ref())
-        })?;
+    let (name, receiver_type) = member_call_receiver(analysis, source, text, open)?;
     if let Type::Integer(integer) = receiver_type
         && let Some(intrinsic) = rils_builtins::integer_method(&name)
     {
@@ -447,6 +438,7 @@ enum Delimiter {
 
 fn signature_at_call(
     analysis: &DocumentAnalysis,
+    source: rils_frontend::SourceId,
     text: &str,
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
@@ -454,7 +446,8 @@ fn signature_at_call(
         .symbols
         .iter()
         .filter(|symbol| {
-            matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method)
+            symbol.span.source == source
+                && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method)
                 && symbol.span.end <= open
                 && text[symbol.span.end..open]
                     .chars()

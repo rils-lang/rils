@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     Span,
-    analysis::{MethodHover, SelectedMethod, impl_method_detail},
+    analysis::{MethodHover, NativeMethod, SelectedMethod, impl_method_detail},
     ast::ImplMethod,
     types::FunctionSignature,
 };
@@ -37,6 +37,46 @@ impl From<&ImplMethod> for InherentMethod {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn source_inherent_completions(&self, target: &Type) -> Vec<(String, String)> {
+        let mut methods = std::collections::BTreeMap::new();
+        for decl in &self.inherent_methods {
+            for name in decl.methods.keys() {
+                if let Some((method, _)) = decl.matching_method(self, target, name)
+                    && method.receiver.is_some()
+                {
+                    methods
+                        .entry(name)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(&method.detail));
+                }
+            }
+        }
+        methods
+            .into_iter()
+            .filter_map(|(name, detail)| Some((name.clone(), detail?.clone())))
+            .collect()
+    }
+    /// Resolve a stored source signature by its declaration, including the impl target.
+    pub(crate) fn source_method_span(&self, target: &Type, name: &str) -> Option<Span> {
+        let mut inherent = self
+            .inherent_methods
+            .iter()
+            .filter_map(|decl| decl.matching_method(self, target, name));
+        if let Some((method, _)) = inherent.next() {
+            return inherent.next().is_none().then_some(method.definition);
+        }
+        let candidates = self.member_candidates(target, name)?;
+        let mut eligible = candidates
+            .iter()
+            .filter(|(_, result)| *result == TraitObligation::Satisfied);
+        let (required, _) = eligible.next()?;
+        if eligible.next().is_some() {
+            return None;
+        }
+        let declaration = self.source_trait_implementation(target, required)?;
+        Some(declaration.method_locations.get(name)?.1)
+    }
+
     pub(super) fn trait_call_signature(
         &self,
         method: &crate::ast::TraitMethod,
@@ -97,7 +137,50 @@ impl DeclarationTypeResolver {
             method.receiver?;
             Some((decl, method, bindings))
         });
-        let (decl, method, mut bindings) = methods.next()?;
+        let Some((decl, method, mut bindings)) = methods.next() else {
+            if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
+                return None;
+            }
+            let method = NativeMethod::inherent(target, member)?;
+            let generics: Vec<_> = method
+                .generics
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect();
+            let inferred = method_bindings(&method.ty, &generics, arguments, result);
+            let signature = call_signature(method.ty.substitute(&inferred), result)?;
+            let contract = crate::standard_library::builtin_member_for_type(target, member)
+                .and_then(crate::standard_library::method_contract);
+            let mut detail = if let Some(contract) = contract
+                && let Some((_, _, bindings)) = crate::standard_library::builtin_owner(target)
+            {
+                let bindings = bindings
+                    .into_iter()
+                    .map(|(name, ty)| (name.to_owned(), ty))
+                    .collect();
+                super::method_hover::declared_impl_detail(
+                    &contract.owner_parameters,
+                    &bindings,
+                    None,
+                    &contract.target,
+                    &contract.signature,
+                )
+            } else {
+                method.detail()
+            };
+            append_method_bindings(&mut detail, &generics, &inferred);
+            return Some(SelectedMethod {
+                self_type: Some(target.clone()),
+                trait_type: None,
+                hover: MethodHover {
+                    owner: self.method_owner_path(target),
+                    detail: self.display_text(&detail),
+                    documentation: method.documentation.trim(),
+                },
+                definition: None,
+                signature,
+            });
+        };
         if methods.next().is_some() {
             return None;
         }
@@ -106,17 +189,35 @@ impl DeclarationTypeResolver {
         let inferred = method_bindings(&signature, &method.generics, arguments, result);
         bindings.extend(inferred);
         let signature = self.resolve_canonical(&signature.substitute(&bindings));
+        let mut detail = super::method_hover::declared_impl_detail(
+            &decl.parameters,
+            &bindings,
+            None,
+            &decl.target,
+            &method.detail,
+        );
+        append_method_bindings(&mut detail, &method.generics, &bindings);
         Some(SelectedMethod {
             self_type: Some(target.clone()),
             trait_type: None,
             hover: MethodHover {
                 owner: self.method_owner_path(target),
-                detail: method.detail.clone(),
+                detail: self.display_text(&detail),
                 documentation: "",
             },
             definition: Some(method.definition),
             signature: call_signature(signature, result)?,
         })
+    }
+}
+
+fn append_method_bindings(detail: &mut String, names: &[String], bindings: &HashMap<String, Type>) {
+    let inferred: Vec<_> = names
+        .iter()
+        .filter_map(|name| bindings.get(name).map(|ty| format!("{name} = {ty}")))
+        .collect();
+    if !inferred.is_empty() {
+        detail.push_str(&format!("\n\n{}", inferred.join(", ")));
     }
 }
 

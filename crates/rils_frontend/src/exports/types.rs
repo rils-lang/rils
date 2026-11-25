@@ -8,6 +8,15 @@ use rils_builtins::BuiltinKind;
 use std::collections::HashSet;
 
 pub(crate) fn extend_builtin_types(exports: &mut ExportTable, host_types: &HashSet<String>) {
+    // The prelude may refer to the declaring enum directly (Option::Some).
+    for declaration in rils_builtins::BUILTINS
+        .iter()
+        .filter(|item| item.kind == BuiltinKind::Enum)
+    {
+        if !exports.contains_key(declaration.path) {
+            super::variants::extend_enum_variants(exports, declaration.path, declaration.path);
+        }
+    }
     let mut pending = rils_builtins::BUILTIN_MODULES
         .iter()
         .map(|module| module.path.to_owned())

@@ -1,14 +1,10 @@
 use super::*;
 
-pub(super) fn integer_intrinsic_completion(item: &rils_builtins::IntrinsicDeclaration) -> Value {
-    let detail = match item.kind {
-        rils_builtins::IntrinsicKind::Method => {
-            format!("fn {}(...) -> {:?}", item.name, item.signature.result)
-        }
-        rils_builtins::IntrinsicKind::AssociatedFunction => {
-            format!("fn {}(value) -> {:?}", item.name, item.signature.result)
-        }
-    };
+pub(super) fn intrinsic_completion(
+    item: &rils_builtins::IntrinsicDeclaration,
+    target: &Type,
+) -> Value {
+    let detail = rils_frontend::analysis::NativeMethod::intrinsic(item, target).detail();
     json!({
         "label": detail,
         "filterText": item.name,
@@ -20,17 +16,20 @@ pub(super) fn integer_intrinsic_completion(item: &rils_builtins::IntrinsicDeclar
     })
 }
 
-pub(super) fn builtin_member_completion(ty: &Type, member: &rils_builtins::BuiltinMember) -> Value {
+pub(super) fn builtin_member_completion(
+    ty: &Type,
+    member: &rils_builtins::BuiltinMember,
+) -> Option<Value> {
     let constant = member.kind == rils_builtins::BuiltinMemberKind::Constant;
     let detail = if constant {
         rils_frontend::standard_library::builtin_associated_member_type(ty, member.name)
             .map(|value_type| format!("const {}: {value_type}", member.name))
     } else {
         rils_frontend::standard_library::builtin_member_type(ty, member.name)
-            .map(|member_type| function_declaration(member.name, &member_type))
-    }
-    .unwrap_or_else(|| member.name.to_owned());
-    json!({
+            .and_then(|ty| rils_frontend::analysis::NativeMethod::member(member, ty))
+            .map(|method| method.detail())
+    }?;
+    Some(json!({
         "label": if constant { member.name } else { &detail },
         "filterText": member.name,
         "insertText": member.name,
@@ -38,23 +37,48 @@ pub(super) fn builtin_member_completion(ty: &Type, member: &rils_builtins::Built
         "detail": detail,
         "documentation": { "kind": "markdown", "value": member.documentation },
         "sortText": format!("0_{}", member.name)
-    })
+    }))
 }
 
 pub(super) fn builtin_trait_member_completion(
     ty: &Type,
     owner: &str,
     member: &rils_builtins::BuiltinMember,
-) -> Value {
+) -> Option<Value> {
     let detail = rils_frontend::standard_library::builtin_trait_member_type(owner, ty, member.name)
-        .map(|signature| function_declaration(member.name, &signature))
-        .unwrap_or_else(|| format!("fn {}(...) ", member.name));
-    json!({
+        .and_then(|ty| rils_frontend::analysis::NativeMethod::member(member, ty))
+        .map(|method| method.detail())?;
+    Some(json!({
         "label": detail, "filterText": member.name, "insertText": member.name,
         "kind": 2, "detail": detail,
         "documentation": { "kind": "markdown", "value": member.documentation },
         "sortText": format!("0_{}", member.name)
-    })
+    }))
+}
+
+/// Use the occurrence immediately to the left of the dot, including during edit recovery.
+pub(super) fn receiver_at_dot<'a>(
+    analysis: &'a DocumentAnalysis,
+    source: rils_frontend::SourceId,
+    text: &str,
+    dot: usize,
+) -> Option<&'a Type> {
+    let end = text.get(..dot)?.trim_end().len();
+    analysis
+        .typeck_results
+        .expression_type_ending_at(source, end)
+        .map(|(_, ty)| ty)
+        .or_else(|| {
+            let name = identifier_before(text, end)?;
+            let span = Span::in_source(source, end - name.len(), end);
+            analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.span == span && symbol.name == name)?
+                .inferred_type
+                .as_ref()
+        })
+        .filter(|ty| **ty != Type::Unknown)
 }
 
 pub(super) fn method_completion_target(text: &str, byte_offset: usize) -> Option<(usize, String)> {
@@ -217,20 +241,6 @@ pub(super) fn resolve_path_alias(text: &str, qualifier: &str) -> String {
             }
         }
     }
-    for line in text.lines() {
-        let Some(import) = line.trim().strip_prefix("use ") else {
-            continue;
-        };
-        let import = import.trim_end_matches(';').trim();
-        let (path, alias) = import.split_once(" as ").map_or_else(
-            || (import, import.rsplit("::").next().unwrap_or(import)),
-            |(path, alias)| (path.trim(), alias.trim()),
-        );
-        if alias != root {
-            continue;
-        }
-        return suffix.map_or_else(|| path.to_owned(), |suffix| format!("{path}::{suffix}"));
-    }
     qualifier.to_owned()
 }
 
@@ -298,6 +308,26 @@ pub(super) fn split_qualified_name(name: &str) -> Result<(&str, &str), ()> {
 
 pub(super) fn signature_declaration(name: &str, signature: &FunctionSignature) -> String {
     function_declaration(name, &signature.as_type())
+}
+
+pub(super) fn host_function_detail(
+    name: &str,
+    function: &rils_host::HostFunctionDeclaration,
+) -> String {
+    let mut parameters = function
+        .signature
+        .parameters
+        .as_ref()
+        .map(|types| types.iter().map(Type::to_string).collect::<Vec<_>>())
+        .unwrap_or_else(|| vec!["...".into()]);
+    if let (Some(receiver), Some(first)) = (function.receiver, parameters.first_mut()) {
+        *first = receiver.as_str().to_owned();
+    }
+    format!(
+        "fn {name}({}) -> {}",
+        parameters.join(", "),
+        function.signature.return_type
+    )
 }
 
 pub(super) fn diagnostics<T: std::borrow::Borrow<DocumentAnalysis>>(

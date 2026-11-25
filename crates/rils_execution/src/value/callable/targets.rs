@@ -45,18 +45,34 @@ impl CallTarget for BytecodeFunctionValue {
         }
     }
 }
+/// Untyped host registrations still declare their calling convention and arity.
+fn registered_signature(
+    signature: &Option<FunctionSignature>,
+    min: usize,
+    max: usize,
+) -> FunctionSignature {
+    signature.clone().unwrap_or_else(|| FunctionSignature {
+        parameters: (min == max).then(|| vec![Type::Unknown; min]),
+        return_type: Type::Unknown,
+    })
+}
+
+impl NativeFunction {
+    pub(crate) fn declared_signature(&self) -> FunctionSignature {
+        registered_signature(&self.signature, self.min_arity, self.max_arity)
+    }
+}
+impl HostFunction {
+    pub(crate) fn declared_signature(&self) -> FunctionSignature {
+        registered_signature(&self.signature, self.min_arity, self.max_arity)
+    }
+}
 impl CallTarget for NativeFunction {
     fn capability(&self) -> CallableKind {
         CallableKind::Shared
     }
     fn signature(&self) -> Option<Type> {
-        let function = self;
-        Some(
-            function
-                .signature
-                .as_ref()
-                .map_or_else(Type::opaque_function, FunctionSignature::as_type),
-        )
+        Some(self.declared_signature().as_type())
     }
     fn description(&self) -> String {
         format!("<native fn {}>", self.name)
@@ -67,13 +83,7 @@ impl CallTarget for HostFunction {
         CallableKind::Shared
     }
     fn signature(&self) -> Option<Type> {
-        let function = self;
-        Some(
-            function
-                .signature
-                .as_ref()
-                .map_or_else(Type::opaque_function, FunctionSignature::as_type),
-        )
+        Some(self.declared_signature().as_type())
     }
     fn description(&self) -> String {
         format!("<host fn {}>", self.name)
@@ -91,14 +101,7 @@ impl CallTarget for HostBoundMethod {
         self.receiver.is_copy()
     }
     fn signature(&self) -> Option<Type> {
-        let method = self;
-        Some(
-            method
-                .function
-                .signature
-                .as_ref()
-                .map_or_else(Type::opaque_function, FunctionSignature::as_type),
-        )
+        Some(self.function.declared_signature().as_type())
     }
     fn description(&self) -> String {
         format!("<bound host fn {}>", self.function.name)
@@ -120,7 +123,7 @@ impl CallTarget for VariantConstructor {
                 .iter()
                 .find(|variant| enum_variant_name(variant) == constructor.variant)?;
             let EnumVariant::Tuple { fields, .. } = variant else {
-                return Some(Type::opaque_function());
+                return None;
             };
             Some(Type::function(
                 fields.clone(),
@@ -190,7 +193,7 @@ impl CallTarget for BuiltinBoundMethod {
     fn signature(&self) -> Option<Type> {
         let method = self;
         {
-            let receiver = Type::of_value(method.receiver.as_ref()).unwrap_or(Type::Unknown);
+            let receiver = Type::of_value(method.receiver.as_ref())?;
             let receiver = match receiver {
                 Type::Reference { inner, .. } => *inner,
                 receiver => receiver,
@@ -209,14 +212,13 @@ impl CallTarget for BuiltinBoundMethod {
                                     intrinsic, float,
                                 )
                             }
-                            _ => Type::opaque_function(),
+                            _ => return None,
                         }
                     } else {
                         rils_frontend::standard_library::builtin_member_type(
                             &receiver,
                             rils_builtins::native_member(symbol)?.name,
-                        )
-                        .unwrap_or_else(Type::opaque_function)
+                        )?
                     }
                 }
             };
@@ -235,7 +237,17 @@ impl CallTarget for TraitMethodSelector {
         CallableKind::Shared
     }
     fn signature(&self) -> Option<Type> {
-        Some(Type::opaque_function())
+        let generic_self = Type::Variable("Self".into());
+        let env = self.environment.borrow();
+        let declarations = env.declaration_types();
+        let target = self
+            .target
+            .as_ref()
+            .unwrap_or(&generic_self)
+            .substitute(&env.type_bindings());
+        let required = self.trait_name.substitute(&env.type_bindings());
+        let signature = declarations.trait_member_type(&required, &target, &self.method_name)?;
+        Some(declarations.resolve_canonical(&signature))
     }
     fn description(&self) -> String {
         format!("<trait method {}::{}>", self.trait_name, self.method_name)

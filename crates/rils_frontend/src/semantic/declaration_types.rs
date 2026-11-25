@@ -164,6 +164,12 @@ impl DeclarationTypeResolver {
             })
     }
 
+    pub(crate) fn imported_value_type(&self, module: &[String], path: &[String]) -> Option<Type> {
+        crate::exports::resolve_export(&self.exports, module, path)?
+            .inferred_type
+            .clone()
+    }
+
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
         let bindings = std::sync::Arc::make_mut(&mut self.exports);
         for (module, entries) in exports {
@@ -425,11 +431,13 @@ impl DeclarationTypeResolver {
                 Stmt::Impl {
                     target,
                     trait_name: None,
+                    generic_parameters,
                     methods,
                     ..
                 } => {
                     self.inherent_methods
                         .push(receivers::InherentImplementation {
+                            parameters: generic_parameters.clone(),
                             target: target.clone(),
                             methods: methods
                                 .iter()

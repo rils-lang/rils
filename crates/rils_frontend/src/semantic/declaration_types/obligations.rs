@@ -76,7 +76,7 @@ impl DeclarationTypeResolver {
         )
     }
 
-    fn source_trait_implementation(
+    pub(super) fn source_trait_implementation(
         &self,
         target: &Type,
         required: &Type,

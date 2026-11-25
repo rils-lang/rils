@@ -28,16 +28,21 @@ impl Server {
                 .and_then(|analysis| analysis.lexical_module(document.source_id, at))
                 .unwrap_or(&file_module)
         };
-        if let Some(slot) = slot
-            && let Some(fields) = declarations().and_then(|decls| {
+        if let Some(slot) = slot {
+            let Some(fields) = declarations().and_then(|decls| {
                 decls.constructor_fields(&slot.owner, module_at(slot.owner_offset))
-            })
-        {
+            }) else {
+                return Ok(json!([]));
+            };
             let items = fields
                 .into_iter()
                 .filter(|(name, _)| name.starts_with(&prefix) && !slot.used.contains(name))
                 .map(|(name, ty)| {
-                    declared_completion(&name, SymbolKind::Field, &format!("field {name}: {ty}"))
+                    declared_completion(
+                        &name,
+                        SymbolKind::Field,
+                        &rils_frontend::analysis::field_detail(&name, &ty),
+                    )
                 })
                 .collect::<Vec<_>>();
             return Ok(json!(items));
@@ -71,45 +76,28 @@ impl Server {
                 recovered.as_ref()
             };
             if let Some(receiver_type) = current_analysis.and_then(|analysis| {
-                analysis
-                    .typeck_results
-                    .expression_type_ending_at(document.source_id, dot_offset)
-                    .map(|(_, ty)| ty)
-                    .or_else(|| {
-                        let receiver = identifier_before(&document.text, dot_offset)?;
-                        analysis
-                            .symbols
-                            .iter()
-                            .filter(|symbol| {
-                                symbol.name == receiver
-                                    && symbol.span.start < offset
-                                    && symbol.inferred_type.is_some()
-                            })
-                            .max_by_key(|symbol| symbol.span.start)
-                            .and_then(|symbol| symbol.inferred_type.as_ref())
-                    })
+                receiver_at_dot(analysis, document.source_id, &document.text, dot_offset)
             }) {
-                let mut inherent_items = current_analysis
-                    .map(|analysis| {
-                        inherent_method_completions(
-                            analysis,
-                            &document.text,
-                            receiver_type,
-                            &member_prefix,
-                        )
-                    })
-                    .unwrap_or_default();
+                let mut inherent_items = Vec::new();
                 if let Some(analysis) = current_analysis {
+                    inherent_items.extend(analysis.inherent_completions(receiver_type).iter()
+                        .filter(|(name, _)| name.starts_with(&member_prefix))
+                        .map(|(name, detail)| json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})));
                     let fields = analysis.declared_fields(receiver_type);
-                    inherent_items.retain(|item| {
-                        !fields
+                    inherent_items.extend(
+                        fields
                             .iter()
-                            .any(|(name, _)| item["filterText"].as_str() == Some(name.as_str()))
-                    });
-                    inherent_items.extend(fields.iter().filter(|(name, _)| name.starts_with(&member_prefix)).map(|(name, ty)| {
-                        let detail = format!("field {name}: {ty}");
-                        json!({"label": detail, "filterText": name, "insertText": name, "kind": 5, "detail": detail})
-                    }));
+                            .filter(|(name, _)| name.starts_with(&member_prefix))
+                            .map(|(name, ty)| {
+                                let detail = rils_frontend::analysis::field_detail(name, ty);
+                                let mut item =
+                                    declared_completion(name, SymbolKind::Field, &detail);
+                                if let Ok(index) = name.parse::<usize>() {
+                                    item["sortText"] = json!(format!("{index:020}"));
+                                }
+                                item
+                            }),
+                    );
                     // The shared signature has already substituted Self and
                     // associated types; prefer it to generated source symbols.
                     inherent_items.retain(|item| {
@@ -122,17 +110,18 @@ impl Server {
                         analysis
                             .declared_trait_members(receiver_type)
                             .iter()
+                            .chain(analysis.bound_trait_members_at(document.source_id, dot_offset))
                             .filter(|(_, name, _)| name.starts_with(&member_prefix))
                             .map(|(owner, name, signature)| {
-                                let label = function_declaration(name, signature);
+                                let label = declarations()
+                                    .and_then(|decls| {
+                                        decls.trait_completion_detail(owner, name, signature)
+                                    })
+                                    .unwrap_or_else(|| function_declaration(name, signature));
                                 json!({"label": label, "filterText": name, "insertText": name,
                                 "kind": 2, "detail": format!("{owner}::{name}")})
                             }),
                     );
-                    inherent_items.extend(analysis.bound_trait_members_at(document.source_id, dot_offset).iter().filter(|(_, name, _)| name.starts_with(&member_prefix)).map(|(owner, name, signature)| {
-                            let label = function_declaration(name, signature);
-                            json!({"label": label, "filterText": name, "insertText": name, "kind": 2, "detail": format!("{owner}::{name}")})
-                    }));
                     inherent_items.extend(
                         analysis
                             .native_trait_members(receiver_type)
@@ -144,11 +133,7 @@ impl Server {
                                 let owner =
                                     rils_frontend::standard_library::builtin_trait_name(owner)?;
                                 let member = rils_builtins::builtin_member(owner, name)?;
-                                Some(builtin_trait_member_completion(
-                                    receiver_type,
-                                    owner,
-                                    member,
-                                ))
+                                builtin_trait_member_completion(receiver_type, owner, member)
                             }),
                     );
                 }
@@ -163,7 +148,7 @@ impl Server {
                         .filter_map(|function| {
                             let (_, name) = function.name.rsplit_once("::")?;
                             name.starts_with(&member_prefix).then(|| {
-                                let detail = signature_declaration(name, &function.signature);
+                                let detail = host_function_detail(name, function);
                                 json!({
                                     "label": detail,
                                     "filterText": name,
@@ -191,7 +176,7 @@ impl Server {
                             item.kind == rils_builtins::IntrinsicKind::Method
                                 && item.name.starts_with(&member_prefix)
                         })
-                        .map(integer_intrinsic_completion)
+                        .map(|item| intrinsic_completion(item, receiver_type))
                         .collect::<Vec<_>>();
                     inherent_items.extend(items);
                     return Ok(json!(inherent_items));
@@ -200,7 +185,7 @@ impl Server {
                     let items = rils_builtins::FLOAT_INTRINSICS
                         .iter()
                         .filter(|item| item.name.starts_with(&member_prefix))
-                        .map(integer_intrinsic_completion)
+                        .map(|item| intrinsic_completion(item, receiver_type))
                         .collect::<Vec<_>>();
                     inherent_items.extend(items);
                     return Ok(json!(inherent_items));
@@ -220,7 +205,7 @@ impl Server {
                                     )
                                     .is_some()
                             })
-                            .map(|member| builtin_member_completion(receiver_type, member)),
+                            .filter_map(|member| builtin_member_completion(receiver_type, member)),
                     );
                     inherent_items.sort_by(|left, right| {
                         left["label"].as_str().cmp(&right["label"].as_str())
@@ -228,14 +213,12 @@ impl Server {
                     inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
                     return Ok(json!(inherent_items));
                 }
-                if !inherent_items.is_empty() {
-                    inherent_items.sort_by(|left, right| {
-                        left["label"].as_str().cmp(&right["label"].as_str())
-                    });
-                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
-                    return Ok(json!(inherent_items));
-                }
+                inherent_items
+                    .sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));
+                inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
+                return Ok(json!(inherent_items));
             }
+            return Ok(json!([]));
         }
         let Some((qualifier, member_prefix)) = use_tree_completion_target(&document.text, offset)
             .or_else(|| completion_target(&document.text, offset))
@@ -307,7 +290,7 @@ impl Server {
                                 | rils_builtins::BuiltinMemberKind::Method
                         ) && member.name.starts_with(&member_prefix)
                     })
-                    .map(|member| builtin_member_completion(owner, member)),
+                    .filter_map(|member| builtin_member_completion(owner, member)),
             );
             return Ok(json!(declared_items));
         }
@@ -514,14 +497,17 @@ fn unqualified_completions(
             } else {
                 symbol.name.clone()
             };
-            items.push(json!({
+            let mut item = json!({
                 "label": label,
                 "filterText": symbol.name,
                 "insertText": label,
                 "kind": completion_kind(symbol.kind),
-                "detail": symbol.detail.clone().unwrap_or_else(|| kind_label(symbol.kind).into()),
                 "sortText": format!("2_{}", symbol.name),
-            }));
+            });
+            if let Some(detail) = symbol.detail {
+                item["detail"] = json!(detail);
+            }
+            items.push(item);
         }
     }
     items.sort_by(|left, right| left["sortText"].as_str().cmp(&right["sortText"].as_str()));
@@ -556,58 +542,6 @@ fn completion_kind(kind: SymbolKind) -> u32 {
 fn declared_completion(name: &str, kind: SymbolKind, detail: &str) -> Value {
     json!({"label": name, "filterText": name, "insertText": name,
            "kind": completion_kind(kind), "detail": detail})
-}
-
-fn inherent_method_completions(
-    analysis: &DocumentAnalysis,
-    source: &str,
-    receiver_type: &Type,
-    prefix: &str,
-) -> Vec<Value> {
-    let Type::Named { name, .. } = receiver_type else {
-        return Vec::new();
-    };
-    analysis
-        .symbols
-        .iter()
-        .filter(|symbol| {
-            symbol.is_definition
-                && matches!(symbol.kind, SymbolKind::Method | SymbolKind::Field)
-                && symbol.name.starts_with(prefix)
-                && symbol.container.as_ref().is_some_and(|container| {
-                    let SymbolContainer::Type(owner) = container else {
-                        return false;
-                    };
-                    owner == name || resolve_path_alias(source, owner) == *name
-                })
-        })
-        .map(|symbol| {
-            let is_field = symbol.kind == SymbolKind::Field;
-            let detail = symbol.detail.clone().unwrap_or_else(|| {
-                if is_field {
-                    format!("field {}", symbol.name)
-                } else {
-                    format!("fn {}", symbol.name)
-                }
-            });
-            let documentation = if is_field {
-                format!("Field of `{name}`")
-            } else {
-                format!("Rils method implemented for `{name}`")
-            };
-            json!({
-                "label": detail,
-                "filterText": symbol.name,
-                "insertText": symbol.name,
-                "kind": if is_field { 5 } else { 2 },
-                "detail": detail,
-                "documentation": {
-                    "kind": "markdown",
-                    "value": documentation
-                }
-            })
-        })
-        .collect()
 }
 
 fn recover_member_completion_analysis(
