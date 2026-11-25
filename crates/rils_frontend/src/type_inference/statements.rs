@@ -116,25 +116,17 @@ impl Inferencer<'_> {
                             self.declaration_types
                                 .variant_value_type(&path_name, &self.module_path)
                         })
+                        .or_else(|| {
+                            self.declaration_types
+                                .function(&path_name, &self.module_path)
+                                .map(|function| function.signature)
+                        })
+                        .or_else(|| {
+                            self.declaration_types
+                                .imported_value_type(&self.module_path, &import.path)
+                        })
                         .or_else(|| crate::standard_library::standard_variant_type(&path_name))
-                        .unwrap_or_else(|| {
-                            self.host_functions
-                                .get(&path_name)
-                                .cloned()
-                                .or_else(|| {
-                                    crate::standard_library::standard_function_signature(&path_name)
-                                })
-                                .map_or_else(
-                                    || {
-                                        if name.chars().next().is_some_and(char::is_uppercase) {
-                                            Type::named(&path_name)
-                                        } else {
-                                            Type::Unknown
-                                        }
-                                    },
-                                    |signature| signature.as_type(),
-                                )
-                        });
+                        .unwrap_or(Type::Unknown);
                     self.define_binding(
                         name,
                         name_span,
@@ -476,8 +468,7 @@ impl Inferencer<'_> {
                 let item_type = self.iterable_item_type(&iterable_type);
                 if item_type == Type::Unknown {
                     let ty = self.resolve_type(&iterable_type);
-                    if ty.is_concrete_type()
-                        && crate::standard_library::builtin_owner_name(&ty).is_some()
+                    if ty.is_type_witness()
                         && !self
                             .declaration_types
                             .implements_trait(&ty, "core::iter::IntoIterator")
@@ -526,7 +517,21 @@ impl Inferencer<'_> {
                 .map(|value| self.expression(value, returns))
                 .unwrap_or(Type::Unit),
             Stmt::Continue { .. } => Type::Unit,
-            Stmt::Expr { expression, .. } => self.expression(expression, returns),
+            Stmt::Expr {
+                expression,
+                terminated,
+                ..
+            } => {
+                let ty = self.expression(expression, returns);
+                if *terminated
+                    && !ty.is_type_witness()
+                    && (matches!(expression, Expr::Tuple { .. } | Expr::Array { .. })
+                        || self.sum_constructor(expression).is_some())
+                {
+                    self.require_value_type(expression, "expression");
+                }
+                ty
+            }
         }
     }
 

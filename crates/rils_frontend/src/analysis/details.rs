@@ -1,5 +1,14 @@
 use super::*;
 
+pub fn field_detail(name: &str, ty: &Type) -> String {
+    let visibility = if name.parse::<usize>().is_ok() {
+        "pub "
+    } else {
+        ""
+    };
+    format!("{visibility}{name}: {ty}")
+}
+
 pub(super) fn generic_parameters_detail(parameters: &[GenericParameter]) -> String {
     if parameters.is_empty() {
         return String::new();
@@ -58,7 +67,7 @@ pub(super) fn parameter_detail(parameter: &Parameter) -> String {
         .unwrap_or(name)
 }
 
-pub(super) fn function_detail(
+pub(crate) fn function_detail(
     name: &str,
     generic_parameters: &[GenericParameter],
     parameters: &[Parameter],
@@ -231,7 +240,7 @@ pub(crate) fn trait_detail(
     }
 }
 
-pub(super) fn member_name_span(span: Span, name: &str) -> Span {
+pub(crate) fn member_name_span(span: Span, name: &str) -> Span {
     Span::in_source(span.source, span.end.saturating_sub(name.len()), span.end)
 }
 

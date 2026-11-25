@@ -43,7 +43,19 @@ impl Inferencer<'_> {
         arguments: &[Type],
     ) -> Option<Type> {
         let member = segments.last()?;
-        let owner = self.associated_owner(segments, arguments)?;
+        let mut owner = self.associated_owner(segments, arguments)?;
+        if let Type::Named { name, arguments } = &mut owner
+            && arguments.is_empty()
+            && let Some(definition) = self.types.get(name)
+        {
+            arguments.extend(
+                definition
+                    .generic_parameters
+                    .iter()
+                    .cloned()
+                    .map(Type::Variable),
+            );
+        }
         let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
         if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
             return Some(signature);
@@ -53,6 +65,7 @@ impl Inferencer<'_> {
         {
             return Some(signature);
         }
+        let span = self.declaration_types.source_method_span(&owner, member)?;
         let Type::Named { name, arguments } = owner else {
             return None;
         };
@@ -66,8 +79,8 @@ impl Inferencer<'_> {
             .cloned()
             .zip(arguments)
             .collect();
-        let method = definition.methods.get(member)?.substitute(&substitutions);
-        if let Some(receiver) = definition.method_receivers.get(member)
+        let method = definition.methods.get(&span)?.substitute(&substitutions);
+        if let Some(receiver) = definition.method_receivers.get(&span)
             && let Type::Function {
                 parameters: Some(parameters),
                 return_type,
@@ -144,6 +157,9 @@ impl Inferencer<'_> {
         let id = self.expression_ids.id(expression);
         let ty = self.expression_inner(expression, id, returns);
         let ty = self.declaration_types.resolve_canonical(&ty);
+        if ty == Type::Unknown {
+            self.record_unresolved_path(id, expression);
+        }
         self.remember_bound_receiver(id, &ty);
         self.result.expression_types_by_id.insert(id, ty.clone());
         ty
@@ -192,6 +208,13 @@ impl Inferencer<'_> {
                 .or_else(|| {
                     self.declaration_types
                         .function(name, &self.module_path)
+                        .or_else(|| {
+                            self.function_bindings
+                                .get(name, expression.span())
+                                .and_then(|definition| {
+                                    self.declaration_types.function_by_definition(definition)
+                                })
+                        })
                         .map(|function| function.signature)
                 })
                 .or_else(|| {
@@ -279,21 +302,6 @@ impl Inferencer<'_> {
                 self.host_functions
                     .get(function_path.as_deref().unwrap_or(&path))
                     .cloned()
-                    .or_else(|| {
-                        // Host manifests expose associated functions under a
-                        // snake-case module (`unity_engine::color::new`) while
-                        // source paths use the host type (`Color::new`).
-                        let type_index = segments.len().checked_sub(2)?;
-                        let member = segments.last()?;
-                        let module = segments[..type_index].join("::");
-                        let type_module = snake_case(&segments[type_index]);
-                        let qualified = if module.is_empty() {
-                            format!("{type_module}::{member}")
-                        } else {
-                            format!("{module}::{type_module}::{member}")
-                        };
-                        self.host_functions.get(&qualified).cloned()
-                    })
                     .map(|signature| signature.as_type())
                     .or_else(|| self.declared_associated_function_type(segments, owner_arguments))
                     .or_else(|| self.builtin_associated_function_type(segments, owner_arguments))
@@ -336,18 +344,18 @@ impl Inferencer<'_> {
                     return signature;
                 }
                 let Type::Named { name, .. } = &required else {
-                    return Type::opaque_function();
+                    return Type::Unknown;
                 };
                 if self.declaration_types.is_declared_type(name) {
                     return self
                         .declaration_types
                         .trait_member_type(&required, &target, member)
-                        .unwrap_or_else(Type::opaque_function);
+                        .unwrap_or(Type::Unknown);
                 }
                 let Some(trait_name) = crate::standard_library::builtin_trait_name(name)
                     .filter(|_| !self.declaration_types.is_declared_type(name))
                 else {
-                    return Type::opaque_function();
+                    return Type::Unknown;
                 };
                 let Some(Type::Function {
                     parameters: Some(mut parameters),
@@ -356,7 +364,7 @@ impl Inferencer<'_> {
                     .declaration_types
                     .trait_member_type(&required, &target, member)
                 else {
-                    return Type::opaque_function();
+                    return Type::Unknown;
                 };
                 if let Some(receiver) = rils_builtins::builtin_member(trait_name, member)
                     .and_then(|member| member.receiver)
@@ -386,16 +394,6 @@ impl Inferencer<'_> {
                 let member = self.field_type(&object_type, name);
                 if member == Type::Unknown {
                     let resolved = self.resolve_type(&object_type);
-                    let mut owner = &resolved;
-                    while let Type::Reference { inner, .. } = owner {
-                        owner = inner;
-                    }
-                    if matches!(owner, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
-                        || crate::standard_library::builtin_owner_name(owner).is_some()
-                        || matches!(owner, Type::Tuple(_))
-                    {
-                        self.require_value_type(expression, "member");
-                    }
                     if resolved != object_type {
                         let member = self.field_type(&resolved, name);
                         if member != Type::Unknown {
@@ -403,6 +401,7 @@ impl Inferencer<'_> {
                             return member;
                         }
                     }
+                    self.unresolved_member(id, expression.span(), name, &resolved);
                 }
                 member
             }
@@ -415,11 +414,27 @@ impl Inferencer<'_> {
                     object => object,
                 };
                 match object {
-                    Type::Array { element, .. } | Type::Slice(element) => *element,
+                    Type::Array { element, .. }
+                    | Type::ArrayParameter { element, .. }
+                    | Type::Slice(element) => *element,
                     Type::Named { name, arguments } if name == "Vec" => {
                         arguments.into_iter().next().unwrap_or(Type::Unknown)
                     }
-                    _ => Type::Unknown,
+                    ty => {
+                        let ty = self.resolve_type(&ty);
+                        let span = expression.span();
+                        self.unresolved.insert(
+                            id,
+                            (
+                                span,
+                                crate::analysis::AnalysisDiagnostic::error(
+                                    format!("type `{ty}` does not support indexing"),
+                                    span,
+                                ),
+                            ),
+                        );
+                        Type::Unknown
+                    }
                 }
             }
             Expr::Tuple { elements, .. } => Type::Tuple(
@@ -477,7 +492,9 @@ impl Inferencer<'_> {
                 }
                 _ => Type::Unknown,
             },
-            Expr::RecordLiteral { path, fields, .. } => self.record_literal(path, fields, returns),
+            Expr::RecordLiteral { path, fields, span } => {
+                self.record_literal(path, fields, *span, returns)
+            }
             Expr::Assign { target, value, .. } => {
                 let target = self.expression(target, returns);
                 let value_type = self.expression(value, returns);
@@ -609,6 +626,9 @@ impl Inferencer<'_> {
                     .or_else(|| self.trait_call_type(callee, &argument_types))
                     .or_else(|| self.builtin_receiver_call_type(callee, &argument_types))
                     .unwrap_or(callee_type);
+                if matches!(callee_type, Type::Function { .. }) {
+                    self.unresolved.remove(&self.expression_ids.id(callee));
+                }
                 self.result
                     .expression_types_by_id
                     .insert(self.expression_ids.id(callee), callee_type.clone());
@@ -636,6 +656,7 @@ impl Inferencer<'_> {
                     }
                 }
                 if let Some(ty) = self.tuple_variant_type(callee, arguments, &argument_types) {
+                    self.unresolved.remove(&self.expression_ids.id(callee));
                     return ty;
                 }
                 if let Some(name) = self.sum_constructor(callee).filter(|name| *name != "None") {
@@ -651,6 +672,9 @@ impl Inferencer<'_> {
                     return self.sum_instance_type(callee, inferred);
                 }
                 let result = self.call_result(&callee_type, &argument_types);
+                if result == Type::Unknown {
+                    self.check_call_target(callee, &callee_type);
+                }
                 if arguments.is_empty()
                     && let Expr::Path { segments, .. } = callee.as_ref()
                     && let Some((owner, owner_arguments)) =

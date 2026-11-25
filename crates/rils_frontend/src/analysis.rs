@@ -6,6 +6,8 @@ mod details;
 mod documents;
 mod member_completion;
 mod method_hover;
+mod native_method;
+pub use native_method::NativeMethod;
 mod patterns;
 mod result;
 mod scope;
@@ -20,10 +22,13 @@ pub use result::{
 pub use scope::VisibleName;
 
 pub(crate) use details::enum_variant_declaration;
+pub use details::field_detail;
 use details::*;
 pub(crate) use details::{
-    associated_type_detail, impl_method_detail, trait_detail, trait_method_detail,
+    associated_type_detail, function_detail, impl_method_detail, member_name_span, trait_detail,
+    trait_method_detail,
 };
+pub(crate) use method_hover::MethodDispatch;
 pub use method_hover::{MethodHover, SelectedMethod};
 
 use std::collections::{HashMap, HashSet};
@@ -88,7 +93,6 @@ struct EnumVariantSymbol {
 struct StructFieldSymbol {
     span: Span,
     ty: Type,
-    detail: String,
     owner: String,
 }
 
@@ -304,7 +308,6 @@ struct Analyzer {
     next_symbol: HashMap<SourceId, u32>,
     scopes: Vec<HashMap<String, Definition>>,
     module_scope_start: usize,
-    glob_imports: Vec<bool>,
     module_path: Vec<String>,
     definition_modules: HashMap<Span, String>,
     module_exports: HashMap<String, Vec<ModuleExport>>,
@@ -324,7 +327,7 @@ struct Analyzer {
     type_aliases: HashMap<Span, String>,
     host_functions: HashMap<String, FunctionSignature>,
     host_types: HashSet<String>,
-    host_type_segments: HashSet<String>,
+    host_signature_types: HashSet<String>,
     result: DocumentAnalysis,
     owner_ids: crate::semantic::SemanticOwnerIds,
 }
@@ -436,7 +439,6 @@ impl Analyzer {
                                     StructFieldSymbol {
                                         span: field.span,
                                         ty: field.ty.clone(),
-                                        detail: format!("field {}: {}", field.name, field.ty),
                                         owner: export.name.clone(),
                                     },
                                 )
@@ -568,7 +570,7 @@ impl Analyzer {
                 container: None,
             });
         }
-        let host_type_segments = host_functions
+        let host_signature_types = host_functions
             .values()
             .flat_map(|signature| {
                 signature
@@ -581,19 +583,13 @@ impl Analyzer {
                 Type::Named { name, arguments } if arguments.is_empty() => Some(name.as_str()),
                 _ => None,
             })
-            .flat_map(|name| name.split("::").map(str::to_owned))
-            .chain(
-                host_types
-                    .iter()
-                    .flat_map(|name| name.split("::").map(str::to_owned)),
-            )
+            .map(str::to_owned)
             .collect();
         let mut analyzer = Self {
             source_id,
             next_symbol: HashMap::new(),
             scopes: vec![prelude, globals],
             module_scope_start: 0,
-            glob_imports: vec![false, false],
             module_path: module_path.to_vec(),
             definition_modules,
             module_exports,
@@ -613,7 +609,7 @@ impl Analyzer {
             declaration_types,
             host_functions: host_functions.clone(),
             host_types: host_types.clone(),
-            host_type_segments,
+            host_signature_types,
             result: DocumentAnalysis {
                 diagnostics: export_diagnostics,
                 ..DocumentAnalysis::default()

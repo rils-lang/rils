@@ -1930,7 +1930,7 @@ fn option_cannot_be_used_as_an_implicit_nullable_condition() {
 #[test]
 fn nil_is_no_longer_a_literal() {
     let error = eval_value("nil").unwrap_err();
-    assert!(error.to_string().contains("undefined variable `nil`"));
+    assert!(error.to_string().contains("undefined name `nil`"));
 }
 
 #[test]
@@ -1980,7 +1980,7 @@ fn match_bindings_are_scoped_to_the_selected_arm() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("undefined variable `value`"));
+    assert!(error.to_string().contains("undefined name `value`"));
 }
 
 #[test]
@@ -2277,7 +2277,11 @@ fn generic_record_fields_must_infer_consistently() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("inferred as both"));
+    let message = error.to_string();
+    assert!(
+        message.contains("field") && message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -2674,7 +2678,7 @@ fn rust_helper_forwards_native_functions_as_rils_macros() {
 #[test]
 fn former_print_functions_require_macro_invocation_syntax() {
     let error = eval_value("println(42)").unwrap_err();
-    assert!(error.to_string().contains("undefined variable `println`"));
+    assert!(error.to_string().contains("undefined name `println`"));
 }
 
 #[test]

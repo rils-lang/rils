@@ -5,6 +5,7 @@ use super::*;
 pub struct VisibleName {
     module_data: bool,
     pub name: String,
+    pub canonical_path: Option<String>,
     pub kind: SymbolKind,
     pub definition_span: Option<Span>,
     pub definition_id: Option<SymbolId>,
@@ -48,6 +49,7 @@ impl Analyzer {
                 VisibleName {
                     module_data: export.is_some_and(|e| e.kind == SymbolKind::Variable),
                     name: name.clone(),
+                    canonical_path: definition.canonical_path.clone(),
                     kind: definition.kind,
                     definition_span: definition.span,
                     definition_id: definition.id,

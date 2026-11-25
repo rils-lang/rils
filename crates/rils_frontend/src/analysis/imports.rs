@@ -21,13 +21,37 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
             continue;
         }
         let exported = imported_export(analyzer, import);
+        let path = import.path.join("::");
+        let local = analyzer
+            .declaration_types
+            .direct_module_let(&path, &analyzer.module_path);
+        let kind = exported
+            .as_ref()
+            .map(|export| export.kind)
+            .or_else(|| local.map(|_| SymbolKind::Variable));
+        if import.kind == UseImportKind::Single && kind.is_none() {
+            if let Some(private) = analyzer.declaration_types.inaccessible_import_path(
+                &path,
+                &analyzer.module_path,
+                false,
+            ) {
+                analyzer.resolution_error(
+                    format!("import path `{private}` is private"),
+                    import.name_span,
+                );
+            } else {
+                analyzer
+                    .resolution_error(format!("cannot resolve import `{path}`"), import.name_span);
+            }
+            continue;
+        }
         for (index, (segment, segment_span)) in
             import.path.iter().zip(&import.path_spans).enumerate()
         {
             let is_imported_item =
                 index + 1 == import.path.len() && import.kind == UseImportKind::Single;
             if index == 0 && !is_imported_item {
-                analyzer.reference(segment, *segment_span, SymbolKind::Module);
+                analyzer.reference(segment, *segment_span);
             } else {
                 analyzer.result.symbols.push(SymbolOccurrence {
                     is_derive_generated: analyzer.inside_derive,
@@ -48,10 +72,7 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
                         .then(|| exported.as_ref().and_then(|export| export.definition_id))
                         .flatten(),
                     kind: if is_imported_item {
-                        exported
-                            .as_ref()
-                            .map(|export| export.kind)
-                            .unwrap_or(SymbolKind::Function)
+                        kind.expect("resolved single import")
                     } else {
                         SymbolKind::Module
                     },
@@ -81,26 +102,7 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
             continue;
         };
         let name_span = import.alias_span.unwrap_or(import.name_span);
-        let kind = exported.as_ref().map_or_else(
-            || {
-                let path = import.path.join("::");
-                if analyzer
-                    .declaration_types
-                    .module_let(&path, &analyzer.module_path)
-                    .is_some()
-                {
-                    SymbolKind::Variable
-                } else if rils_builtins::builtin_variant(&path).is_some() {
-                    SymbolKind::Variant
-                } else if name.chars().next().is_some_and(char::is_uppercase) {
-                    SymbolKind::Type
-                } else {
-                    SymbolKind::Function
-                }
-            },
-            |export| export.kind,
-        );
-        analyzer.define(name, name_span, kind);
+        analyzer.define(name, name_span, kind.expect("resolved single import"));
         if let Some(exported) = exported {
             if let Some(detail) = exported.detail.clone() {
                 analyzer.set_last_detail(detail);
@@ -151,15 +153,17 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         &analyzer.module_path,
         &import.path,
     );
-    import_host_types(
-        analyzer,
-        module.as_deref().unwrap_or(&import.path.join("::")),
-    );
     let exports = module
         .and_then(|module| analyzer.module_exports.get(&module))
         .cloned();
     let Some(exports) = exports else {
-        *analyzer.glob_imports.last_mut().expect("scope exists") = true;
+        analyzer.resolution_error(
+            format!(
+                "cannot resolve wildcard import `{}::*`",
+                import.path.join("::")
+            ),
+            import.span,
+        );
         return;
     };
     for export in exports {
@@ -207,42 +211,6 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
                 container: Some(SymbolContainer::Module(export.module_path)),
             },
         );
-    }
-}
-
-// Host types without associated functions are not represented by a module export.
-// Standard-library types and traits use the shared declaration export graph.
-fn import_host_types(analyzer: &mut Analyzer, module: &str) {
-    let prefix = format!("{module}::");
-    let names = analyzer
-        .host_types
-        .iter()
-        .filter_map(|path| {
-            let name = path.strip_prefix(&prefix)?;
-            (!name.contains("::")).then(|| (name.to_owned(), SymbolKind::Type))
-        })
-        .collect::<Vec<_>>();
-    for (name, kind) in names {
-        if analyzer
-            .module_exports
-            .get(module)
-            .is_some_and(|exports| exports.iter().any(|export| export.name == name))
-        {
-            continue;
-        }
-        analyzer
-            .scopes
-            .last_mut()
-            .expect("scope exists")
-            .entry(name)
-            .or_insert(Definition {
-                canonical_path: None,
-                span: None,
-                id: None,
-                external_function: None,
-                kind,
-                container: Some(SymbolContainer::Module(module.to_owned())),
-            });
     }
 }
 

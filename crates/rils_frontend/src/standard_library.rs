@@ -7,6 +7,7 @@ pub use instances::{builtin_instance_supported, syntax_constructor, syntax_const
 mod declarations;
 mod requirements;
 pub use requirements::builtin_method_requirements;
+pub(crate) use requirements::method_contract;
 mod defaults;
 mod traits;
 pub use declarations::{
@@ -388,7 +389,10 @@ pub fn float_intrinsic_type(
     intrinsic_type(intrinsic, Type::Float(float))
 }
 
-fn intrinsic_type(intrinsic: &rils_builtins::IntrinsicDeclaration, self_type: Type) -> Type {
+pub(crate) fn intrinsic_type(
+    intrinsic: &rils_builtins::IntrinsicDeclaration,
+    self_type: Type,
+) -> Type {
     let generics = HashMap::new();
     Type::function(
         intrinsic

@@ -255,7 +255,7 @@ fn resolves_ufcs_methods_and_place_expressions() {
             let mut number = Number { inner: 1 };
             number.inner = 42;
             let index = 0;
-            number[index];
+            [number.inner][index];
             Value::value(&number);
             <Number as Value>::value(&number);
         "#;
@@ -322,7 +322,7 @@ fn classifies_called_members_as_methods_and_other_members_as_fields() {
         .find(|symbol| symbol.is_definition && symbol.name == "value")
         .unwrap();
     assert_eq!(field_definition.inferred_type, Some(Type::I32));
-    assert_eq!(field_definition.detail.as_deref(), Some("field value: i32"));
+    assert_eq!(field_definition.detail.as_deref(), Some("value: i32"));
     let field_uses = analysis
         .symbols
         .iter()

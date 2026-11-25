@@ -89,7 +89,13 @@ impl Analyzer {
         self.result.diagnostics.push(error);
     }
 
-    pub(super) fn reference(&mut self, name: &str, span: Span, fallback_kind: SymbolKind) {
+    pub(super) fn resolution_error(&mut self, message: String, span: Span) {
+        let error = AnalysisDiagnostic::error(message, span);
+        self.result.checked_type_diagnostics.push(error.clone());
+        self.result.diagnostics.push(error);
+    }
+
+    pub(super) fn reference(&mut self, name: &str, span: Span) {
         let binding = self
             .scopes
             .iter()
@@ -145,30 +151,51 @@ impl Analyzer {
                 container: definition.container,
             });
         } else {
-            if !self.glob_imports.iter().rev().any(|has_glob| *has_glob) {
-                self.result.diagnostics.push(AnalysisDiagnostic::error(
-                    format!("undefined name `{name}`"),
+            if let Some(ty) = self
+                .declaration_types
+                .session_binding_type(name, &self.module_path)
+            {
+                self.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: self.inside_derive,
+                    external_function: None,
+                    name: name.into(),
                     span,
-                ));
+                    definition_span: None,
+                    symbol_id: None,
+                    definition_id: None,
+                    kind: SymbolKind::Variable,
+                    is_definition: false,
+                    inferred_type: Some(ty.clone()),
+                    detail: None,
+                    container: None,
+                });
+                return;
             }
-            self.result.symbols.push(SymbolOccurrence {
-                is_derive_generated: self.inside_derive,
-                external_function: None,
-                name: name.into(),
-                span,
-                definition_span: None,
-                symbol_id: None,
-                definition_id: None,
-                kind: fallback_kind,
-                is_definition: false,
-                inferred_type: None,
-                detail: None,
-                container: None,
-            });
+            if let Some((target, kind)) = self
+                .declaration_types
+                .type_path_symbol(name, &self.module_path)
+            {
+                self.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: self.inside_derive,
+                    external_function: None,
+                    name: name.into(),
+                    span,
+                    definition_span: Some(target),
+                    symbol_id: None,
+                    definition_id: self.declaration_types.identities.definition(target),
+                    kind,
+                    is_definition: false,
+                    inferred_type: None,
+                    detail: None,
+                    container: None,
+                });
+                return;
+            }
+            self.resolution_error(format!("undefined name `{name}`"), span);
         }
     }
 
-    pub(super) fn member_symbol(&mut self, name: &str, span: Span, fallback_kind: SymbolKind) {
+    pub(super) fn member_symbol(&mut self, name: &str, span: Span, kind: SymbolKind) {
         self.result.symbols.push(SymbolOccurrence {
             is_derive_generated: self.inside_derive,
             external_function: None,
@@ -177,7 +204,7 @@ impl Analyzer {
             definition_span: None,
             symbol_id: None,
             definition_id: None,
-            kind: fallback_kind,
+            kind,
             is_definition: false,
             inferred_type: None,
             detail: None,
@@ -282,7 +309,7 @@ impl Analyzer {
                 Span::in_source(symbol_span.source, start, start + type_name.len())
             };
             if path.len() == 2 {
-                self.reference(type_name, type_span, SymbolKind::Type);
+                self.reference(type_name, type_span);
             } else {
                 self.result.symbols.push(SymbolOccurrence {
                     is_derive_generated: self.inside_derive,

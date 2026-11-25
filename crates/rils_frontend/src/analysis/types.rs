@@ -81,12 +81,14 @@ impl Analyzer {
             if resolved.is_none()
                 && !reference.is_builtin
                 && imported.is_none()
-                && !self.host_type_segments.contains(&reference.name)
+                && !self.host_types.contains(&reference.name)
+                && !self.host_signature_types.contains(&reference.name)
             {
-                self.result.diagnostics.push(AnalysisDiagnostic::error(
+                self.resolution_error(
                     format!("undefined type or trait `{}`", reference.name),
                     reference.span,
-                ));
+                );
+                continue;
             }
             self.result.symbols.push(SymbolOccurrence {
                 is_derive_generated: self.inside_derive,
@@ -198,10 +200,8 @@ impl Analyzer {
 
     pub(super) fn with_scope(&mut self, span: Span, action: impl FnOnce(&mut Self)) {
         self.scopes.push(HashMap::new());
-        self.glob_imports.push(false);
         action(self);
         self.record_scope(span);
-        self.glob_imports.pop();
         self.scopes.pop();
     }
 }
@@ -271,9 +271,16 @@ impl Analyzer {
             && local.is_none()
             && !reference.is_builtin
             && !anchor
-            && !self.host_type_segments.contains(&reference.name)
+            && !self
+                .host_signature_types
+                .contains(&reference.path.join("::"))
+            && !(reference.is_qualifier
+                && self
+                    .host_signature_types
+                    .iter()
+                    .any(|name| name.starts_with(&format!("{}::", reference.path.join("::")))))
         {
-            self.result.diagnostics.push(AnalysisDiagnostic::error(
+            self.resolution_error(
                 format!(
                     "undefined {} `{}`",
                     if reference.is_qualifier {
@@ -284,7 +291,8 @@ impl Analyzer {
                     reference.path.join("::")
                 ),
                 reference.span,
-            ));
+            );
+            return;
         }
         self.result.symbols.push(SymbolOccurrence {
             is_derive_generated: self.inside_derive,

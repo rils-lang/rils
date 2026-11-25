@@ -443,7 +443,9 @@ impl<'a> Checker<'a> {
                 for field in fields {
                     self.expression(&field.value);
                 }
-                self.check_variant_record(&qualified, fields, &self.ty(expression));
+                if !opaque {
+                    self.check_record_fields(&qualified, fields, &self.ty(expression), *span);
+                }
             }
             Expr::Assign {
                 target,
@@ -789,13 +791,38 @@ impl<'a> Checker<'a> {
             &expected.substitute(&variables),
             &actual.substitute(&variables),
         )
-        .is_none()
+        .is_some()
         {
-            self.diagnostic(
-                format!("{subject} expects `{expected}`, found `{actual}`"),
-                span,
-            );
+            return;
         }
+        if !self.generic_bounds.is_empty() {
+            // A blanket impl can equate two projections only under the body's bounds.
+            let bounds = self
+                .generic_bounds
+                .iter()
+                .map(|(name, bounds)| {
+                    (
+                        name.clone(),
+                        Type::BoundVariable {
+                            name: name.clone(),
+                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
+                        },
+                    )
+                })
+                .collect();
+            let normalize = |ty: &Type| {
+                self.declaration_types
+                    .resolve_canonical(&ty.substitute(&bounds))
+                    .substitute(&variables)
+            };
+            if merge_types(&normalize(&expected), &normalize(&actual)).is_some() {
+                return;
+            }
+        }
+        self.diagnostic(
+            format!("{subject} expects `{expected}`, found `{actual}`"),
+            span,
+        );
     }
 
     fn expand(&self, ty: &Type) -> Type {

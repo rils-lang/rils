@@ -5,20 +5,16 @@ use rils_runtime::{Engine, Value};
 #[test]
 fn retained_module_functions_cannot_acquire_a_later_parent_binding() {
     let mut engine = Engine::new();
-    engine
-        .eval_value(
-            "mod child { pub fn read() -> i32 { future } pub fn path() -> i32 { crate::future } }",
-        )
-        .unwrap();
-    engine.eval_value("let future = 42;").unwrap();
-    for expr in [
-        "child::read()",
-        "child::path()",
-        "mod other { fn read() -> i32 { future } } other::read()",
-    ] {
-        let error = engine.eval_value(expr).unwrap_err();
-        assert!(error.to_string().contains("future"), "{expr}: {error}");
+    for body in ["future", "crate::future"] {
+        let source = format!("mod child {{ pub fn read() -> i32 {{ {body} }} }}");
+        let error = engine.eval_value(&source).unwrap_err();
+        assert!(error.to_string().contains("future"), "{error}");
     }
+    engine.eval_value("let future = 42;").unwrap();
+    let error = engine
+        .eval_value("mod child { pub fn read() -> i32 { future } }")
+        .unwrap_err();
+    assert!(error.to_string().contains("private"), "{error}");
     assert_eq!(
         engine
             .eval_value("fn read() -> i32 { future } read()")

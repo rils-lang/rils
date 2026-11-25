@@ -12,6 +12,28 @@ pub fn extend_external_declarations(
     host_types: &HashSet<String>,
 ) {
     super::types::extend_builtin_types(exports, host_types);
+    for path in host_types {
+        let (module, name) = path.rsplit_once("::").unwrap_or(("", path));
+        ensure_module(exports, module, host_types);
+        let members = exports.entry(module.into()).or_default();
+        if !members.iter().any(|member| member.name == name) {
+            members.push(ExternalModuleExport {
+                canonical_path: path.clone(),
+                visibility: super::ExportVisibility::Public,
+                declaration_visibility: super::ExportVisibility::Public,
+                name: name.into(),
+                target_module: None,
+                span: None,
+                definition_id: None,
+                external_function: None,
+                kind: SymbolKind::Type,
+                inferred_type: Some(crate::types::Type::named(path)),
+                detail: None,
+                module_path: module.into(),
+                fields: Vec::new(),
+            });
+        }
+    }
     for declaration in rils_builtins::BUILTINS {
         if declaration.kind == rils_builtins::BuiltinKind::Function
             && let Some(signature) =

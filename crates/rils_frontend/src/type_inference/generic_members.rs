@@ -53,21 +53,16 @@ impl Inferencer<'_> {
     }
 
     pub(super) fn bound_member_type(&self, target: &Type, member: &str) -> Option<Type> {
-        let bounds = match target {
-            Type::BoundVariable { bounds, .. } => bounds,
-            Type::Variable(name) => match &self.lookup(name)?.ty {
-                Type::BoundVariable { bounds, .. } => bounds,
-                _ => return None,
-            },
-            _ => return None,
+        let receiver = self.bound_receiver(target)?;
+        let Type::BoundVariable { bounds, .. } = &receiver else {
+            return None;
         };
-        let bounds = bounds
-            .iter()
-            .map(|bound| self.syntax_type(bound))
-            .collect::<Vec<_>>();
         let candidates = self
             .declaration_types
-            .bound_member_candidates(&bounds, target, member);
+            .bound_member_candidates(bounds, &receiver, member);
+        if candidates.is_empty() {
+            return self.blanket_member_type(&receiver, member);
+        }
         let [(owner, signature)] = candidates.as_slice() else {
             return None;
         };
@@ -85,22 +80,34 @@ impl Inferencer<'_> {
         }
         Some(signature)
     }
-}
+    /// The receiver of a projection can reduce to a bounded parameter through
+    /// a blanket impl (for example IntoIter = I for I: Iterator).
+    pub(super) fn bound_receiver(&self, ty: &Type) -> Option<Type> {
+        let receiver = match ty {
+            Type::Variable(name) => self.lookup(name)?.ty.clone(),
+            Type::BoundVariable { .. } => ty.clone(),
+            Type::Associated { .. } => {
+                let with_bounds = calls::map_type(ty, &mut |ty| {
+                    let Type::Variable(name) = ty else {
+                        return None;
+                    };
+                    let binding = &self.lookup(name)?.ty;
+                    matches!(binding, Type::BoundVariable { .. }).then(|| self.syntax_type(binding))
+                });
+                self.declaration_types.resolve_canonical(&with_bounds)
+            }
+            _ => return None,
+        };
+        matches!(receiver, Type::BoundVariable { .. }).then(|| self.syntax_type(&receiver))
+    }
 
-impl Inferencer<'_> {
     pub(super) fn remember_bound_receiver(&mut self, id: ExprId, ty: &Type) {
         let mut receiver = ty;
         while let Type::Reference { inner, .. } = receiver {
             receiver = inner;
         }
-        let receiver = match receiver {
-            Type::Variable(name) => self.lookup(name).map(|binding| binding.ty.clone()),
-            Type::BoundVariable { .. } => Some(receiver.clone()),
-            _ => None,
-        };
-        if let Some(receiver @ Type::BoundVariable { .. }) = receiver {
+        if let Some(receiver) = self.bound_receiver(receiver) {
             // The document view no longer has this body's module or import scope.
-            let receiver = self.syntax_type(&receiver);
             let receiver = self.resolve_type(&receiver);
             self.result.bound_receivers.insert(id, receiver);
         }

@@ -125,6 +125,7 @@ pub struct DocumentAnalysis {
     pub(super) selected_methods: HashMap<Span, super::SelectedMethod>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_trait_members: HashMap<Type, Vec<(Type, String, Type)>>,
+    pub(super) inherent_completions: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_fields: HashMap<Type, Vec<(String, Type)>>,
     pub(super) bound_trait_members: HashMap<crate::ExprId, Vec<(Type, String, Type)>>,
     pub diagnostics: Vec<AnalysisDiagnostic>,
@@ -200,6 +201,7 @@ impl DocumentAnalysis {
         self.declared_trait_members
             .extend(other.declared_trait_members);
         self.bound_trait_members.extend(other.bound_trait_members);
+        self.inherent_completions.extend(other.inherent_completions);
         self.declared_fields.extend(other.declared_fields);
         self.lexical_scopes.extend(other.lexical_scopes);
         self.source_revisions.extend(other.source_revisions);

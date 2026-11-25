@@ -115,6 +115,7 @@ impl Inferencer<'_> {
         &mut self,
         path: &[String],
         fields: &[crate::ast::RecordField],
+        span: Span,
         returns: &mut Vec<Type>,
     ) -> Type {
         let actual_fields = fields
@@ -139,16 +140,35 @@ impl Inferencer<'_> {
             return Type::Unknown;
         };
         let Some(definition) = self.types.get(&name).cloned() else {
+            if !self.declaration_types.is_declared_type(&name)
+                && crate::standard_library::builtin_type_name(&name).is_none()
+            {
+                let path = path.join("::");
+                self.result.inference_diagnostics.push((
+                    span,
+                    crate::analysis::AnalysisDiagnostic::error(
+                        format!("cannot resolve record constructor `{path}`"),
+                        span,
+                    ),
+                ));
+                return Type::Unknown;
+            }
             return Type::Named { name, arguments };
         };
-        let declared_fields = variant
-            .as_ref()
-            .and_then(|name| definition.variants.get(name))
-            .and_then(|variant| match variant {
-                VariantDefinition::Record(fields) => Some(fields),
-                _ => None,
-            })
-            .unwrap_or(&definition.fields);
+        let declared_fields = match variant.as_deref() {
+            Some(variant) => match definition.variants.get(variant) {
+                Some(VariantDefinition::Record(fields)) => fields,
+                _ => {
+                    let error = crate::analysis::AnalysisDiagnostic::error(
+                        format!("`{name}::{variant}` is not a record variant"),
+                        span,
+                    );
+                    self.result.inference_diagnostics.push((span, error));
+                    return Type::Unknown;
+                }
+            },
+            None => &definition.fields,
+        };
         let mut substitutions = definition
             .generic_parameters
             .iter()

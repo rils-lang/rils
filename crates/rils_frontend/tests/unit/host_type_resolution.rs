@@ -215,7 +215,7 @@ fn type_inference_consumes_aliases_from_the_read_only_view() {
     let host_type = "unity_engine::GameObject";
     let host_types = HashSet::from([host_type.to_owned()]);
     let host_functions = HashMap::from([(
-        "unity_engine::game_object::create".to_owned(),
+        "unity_engine::GameObject::create".to_owned(),
         crate::FunctionSignature::fixed(Vec::new(), Type::named(host_type)),
     )]);
     let analysis = crate::analysis::analyze_with_host_declarations(
@@ -251,4 +251,36 @@ fn type_inference_consumes_aliases_from_the_read_only_view() {
             Type::Option(Box::new(Type::named(host_type))),
         )
     );
+}
+
+#[test]
+fn host_module_functions_do_not_become_unregistered_associated_functions_or_methods() {
+    let ty = Type::named("api::Record");
+    let types = HashSet::from(["api::Record".to_owned()]);
+    let functions = HashMap::from([
+        (
+            "api::record::new".to_owned(),
+            crate::FunctionSignature::fixed(vec![], ty.clone()),
+        ),
+        (
+            "api::helpers::read".to_owned(),
+            crate::FunctionSignature::fixed(vec![ty], Type::I32),
+        ),
+    ]);
+    for (expression, error) in [
+        ("Record::new()", "cannot resolve value path"),
+        ("value.read()", "cannot resolve member"),
+    ] {
+        let source = format!("use api::Record; fn check(value: Record) {{ {expression}; }}");
+        let analysis =
+            crate::analysis::analyze_with_host_declarations(&source, &functions, &types).unwrap();
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(error)),
+            "{:?}",
+            analysis.diagnostics
+        );
+    }
 }

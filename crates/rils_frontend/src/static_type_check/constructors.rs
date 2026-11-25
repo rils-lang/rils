@@ -71,26 +71,56 @@ impl Checker<'_> {
         true
     }
 
-    pub(super) fn check_variant_record(
+    pub(super) fn check_record_fields(
         &mut self,
         name: &str,
         fields: &[crate::ast::RecordField],
         result: &Type,
+        span: Span,
     ) {
-        let Some(variant) = self.declaration_types.variant(name, &self.module_path) else {
+        if *result == Type::Unknown {
             return;
+        }
+        let expected = match self.declaration_types.variant(name, &self.module_path) {
+            Some(variant) => self.variant_fields_at(variant, name, &[], result),
+            None => self.declaration_types.record_fields(result),
         };
-        let Some(expected) = self.variant_fields_at(variant, name, &[], result) else {
-            return;
-        };
+        let Some(expected) = expected else { return };
         let start = self.diagnostics.len();
+        let mut supplied = HashSet::new();
         for field in fields {
-            if let Some((_, ty)) = expected.iter().find(|(name, _)| name == &field.name) {
+            if !supplied.insert(field.name.as_str()) {
+                self.diagnostic(
+                    format!("duplicate field `{}` for `{name}`", field.name),
+                    field.name_span,
+                );
+            } else if let Some((_, ty)) = expected.iter().find(|(name, _)| name == &field.name) {
+                let value = field.value.span();
+                if self.diagnostics.iter().any(|error| {
+                    error.span.source == value.source
+                        && value.start <= error.span.start
+                        && error.span.end <= value.end
+                }) {
+                    continue;
+                }
                 self.expect(
                     ty,
                     self.ty(&field.value),
                     field.value.span(),
                     &format!("field `{}`", field.name),
+                );
+            } else {
+                self.diagnostic(
+                    format!("unknown field `{}` for `{name}`", field.name),
+                    field.name_span,
+                );
+            }
+        }
+        for (field, _) in expected {
+            if !supplied.contains(field.as_str()) {
+                self.diagnostic(
+                    format!("missing field `{field}` when constructing `{name}`"),
+                    span,
                 );
             }
         }
