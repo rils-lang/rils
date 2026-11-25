@@ -57,8 +57,9 @@ methods, with `:`, `.`, `::`, `#`, `!`, and whitespace trigger characters enable
 Changes to `.rilhm` and `rils.toml` inside workspace folders, plus explicitly configured external Manifest files,
 are watched by the extension. The Analyzer rediscovers manifests and republishes diagnostics. Malformed replacements
 keep that project's previous valid contract and show an error; other projects still update. Files outside the
-workspace referenced only by `rils.toml` require an explicit refresh notification or an Analyzer restart. Restart
-after adding projects or changing workspace folders/source roots. See [Analyzer host contexts](../../docs/analyzer.md#项目宿主契约)
+workspace referenced only by `rils.toml` require an explicit refresh notification or an Analyzer restart.
+Opening a source file discovers its enclosing project even in a window without a workspace folder. Restart
+after changing workspace folders or source roots to rescan the entire workspace. See [Analyzer host contexts](../../docs/analyzer.md#项目宿主契约)
 for the scoped LSP configuration and migration from the old global `hostManifestPaths` option.
 
 Generate the runtime manifest explicitly from a JSON tool input when needed:

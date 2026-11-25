@@ -89,40 +89,49 @@ impl Server {
             let id = self
                 .compilation
                 .register_project(project_session_name(project));
-            if matches!(project.origin(), ProjectOrigin::Language(_)) {
-                self.hosts.projects.insert(id, HostContract::new());
-                continue;
-            }
-            let paths =
-                if let Some(paths) = self.hosts.overrides.get(&path_to_file_uri(project.root())) {
-                    Ok(paths.clone())
-                } else if !transactional {
-                    Ok(project.host_manifests().to_vec())
-                } else {
-                    // Rediscover files and configured directories on every refresh,
-                    // including additions, removals and edits to the project's config.
-                    project
-                        .manifest_path()
-                        .map_or_else(
-                            || Project::for_legacy_entry(project.root()),
-                            Project::from_file,
-                        )
-                        .map(|fresh| fresh.host_manifests().to_vec())
-                };
-            let (contract, project_errors) = match paths {
-                Ok(paths) => read_manifests(paths),
-                Err(error) => (HostContract::new(), vec![error.to_string()]),
-            };
-            if !transactional || project_errors.is_empty() {
-                self.hosts.projects.insert(id, contract);
-            }
-            errors.extend(
-                project_errors
-                    .into_iter()
-                    .map(|error| format!("project `{}`: {error}", project.root().display())),
-            );
+            errors.extend(self.hosts.refresh_project(id, project, transactional));
         }
         errors
+    }
+}
+
+impl HostContexts {
+    pub(super) fn refresh_project(
+        &mut self,
+        id: rils_frontend::ProjectId,
+        project: &Project,
+        transactional: bool,
+    ) -> Vec<String> {
+        if matches!(project.origin(), ProjectOrigin::Language(_)) {
+            self.projects.insert(id, HostContract::new());
+            return Vec::new();
+        }
+        let paths = if let Some(paths) = self.overrides.get(&path_to_file_uri(project.root())) {
+            Ok(paths.clone())
+        } else if !transactional {
+            Ok(project.host_manifests().to_vec())
+        } else {
+            // Rediscover files and configured directories on every refresh,
+            // including additions, removals and edits to the project's config.
+            project
+                .manifest_path()
+                .map_or_else(
+                    || Project::for_legacy_entry(project.root()),
+                    Project::from_file,
+                )
+                .map(|fresh| fresh.host_manifests().to_vec())
+        };
+        let (contract, project_errors) = match paths {
+            Ok(paths) => read_manifests(paths),
+            Err(error) => (HostContract::new(), vec![error.to_string()]),
+        };
+        if !transactional || project_errors.is_empty() {
+            self.projects.insert(id, contract);
+        }
+        project_errors
+            .into_iter()
+            .map(|error| format!("project `{}`: {error}", project.root().display()))
+            .collect()
     }
 }
 

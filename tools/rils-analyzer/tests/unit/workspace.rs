@@ -64,3 +64,77 @@ fn repository_workspace_discovers_example_projects_after_legacy_scan_errors() {
         assert!(load.projects.iter().any(|project| project.name() == name));
     }
 }
+
+#[test]
+fn opening_base64_entry_loads_its_project_and_preserves_buffer_contents() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/base64/src");
+    let main = root.join("main.rils");
+    let codec = root.join("codec.rils");
+    let main_uri = path_to_file_uri(&main);
+    let codec_uri = path_to_file_uri(&codec);
+    let entry = fs::read_to_string(&main).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: HashMap::new(),
+        workspace_documents: HashSet::new(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    let initialization = json!({});
+    server.load_projects(&initialization).unwrap();
+    server.load_host_manifests(&initialization).unwrap();
+    server.load_workspace().unwrap();
+    // A sibling may already have unsaved edits when the project is discovered.
+    let overlay = fs::read_to_string(&codec)
+        .unwrap()
+        .replace("fn standard()", "fn edited_standard()");
+    server.update_document(codec_uri.clone(), overlay).unwrap();
+    let source = server.documents[&codec_uri].source_id;
+    let entry = entry.replace("standard", "edited_standard");
+    server
+        .handle_notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({"textDocument":{"uri": main_uri, "text": entry}}),
+        ))
+        .unwrap();
+    assert_eq!(server.documents[&codec_uri].source_id, source);
+    let result = server.documents[&main_uri].analysis.as_ref().unwrap();
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    for (needle, signature) in [
+        ("Padding", "pub enum Padding"),
+        ("edited_standard", "pub fn edited_standard() -> Base64"),
+        ("data_url", "let data_url: codec::Base64"),
+    ] {
+        let [line, character] = position(&entry, entry.find(needle).unwrap() + 1);
+        let params = json!({"textDocument":{"uri":main_uri},"position":{ "line":line, "character":character }});
+        let hover = server.hover(&params).unwrap();
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains(signature),
+            "{hover}"
+        );
+        if needle != "data_url" {
+            assert_eq!(server.definition(&params).unwrap()["uri"], codec_uri);
+        }
+    }
+    server
+        .update_document(
+            main_uri.clone(),
+            entry.replace("let data_url =", "let data_url: i32 ="),
+        )
+        .unwrap();
+    assert!(
+        server.documents[&main_uri]
+            .analysis
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("i32") && d.message.contains("Base64"))
+    );
+}

@@ -228,17 +228,25 @@ fn selected_method_drives_signatures_and_definition_locations() {
 #[test]
 fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
     let project = fixture("trait_derive_symbols");
-    let path = project.join("src/main.rils");
-    let text = fs::read_to_string(&path).unwrap();
-    for initialization in [
-        json!({"capabilities": {}}),
-        json!({"capabilities": {}, "rootUri": uri(&project)}),
+    let entry = project.join("src/main.rils");
+    let text = fs::read_to_string(&entry).unwrap();
+    for (path, initialization, ticket_path) in [
+        (
+            fixture("loose_ticket.rils"),
+            json!({"capabilities": {}}),
+            "crate::Ticket",
+        ),
+        (
+            entry.clone(),
+            json!({"capabilities": {}}),
+            "crate::main::Ticket",
+        ),
+        (
+            entry,
+            json!({"capabilities": {}, "rootUri": uri(&project)}),
+            "crate::main::Ticket",
+        ),
     ] {
-        let ticket_path = if initialization.get("rootUri").is_some() {
-            "crate::main::Ticket"
-        } else {
-            "crate::Ticket"
-        };
         let mut client = Client::start(initialization, None);
         open(&mut client, &path, &text);
         let document = json!({"textDocument":{"uri":uri(&path)}});

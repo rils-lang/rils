@@ -80,12 +80,33 @@ impl Server {
             })?
     }
 
-    pub(super) fn update_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
+    pub(super) fn open_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
         let uri = normalize_document_uri(&uri);
-        if self
-            .documents
-            .get(&uri)
-            .is_some_and(|document| document.text == text)
+        let discovered = match self.discover_document_project(&uri) {
+            Ok(discovered) => discovered,
+            Err(error) => {
+                self.show_workspace_error(error.to_string())?;
+                false
+            }
+        };
+        self.analyze_document_update(uri, text, discovered)
+    }
+
+    pub(super) fn update_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
+        self.analyze_document_update(normalize_document_uri(&uri), text, false)
+    }
+
+    fn analyze_document_update(
+        &mut self,
+        uri: String,
+        text: String,
+        project_changed: bool,
+    ) -> Result<(), AnyError> {
+        if !project_changed
+            && self
+                .documents
+                .get(&uri)
+                .is_some_and(|document| document.text == text)
         {
             let document = &self.documents[&uri];
             return self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis));

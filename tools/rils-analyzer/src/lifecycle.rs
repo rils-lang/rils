@@ -102,7 +102,7 @@ impl Server {
             "textDocument/didOpen" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;
                 let text = string_at(&notification.params, &["textDocument", "text"])?;
-                self.update_document(uri, text)?;
+                self.open_document(uri, text)?;
             }
             "textDocument/didChange" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;

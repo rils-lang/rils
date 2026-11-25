@@ -68,14 +68,79 @@ impl Server {
         let files = self
             .projects
             .iter()
-            .flat_map(|project| project.modules().map(|file| file.path.clone()))
-            .chain(
-                self.projects
-                    .iter()
-                    .filter_map(|project| project.prelude().map(Path::to_path_buf)),
-            )
+            .flat_map(project_sources)
             .collect::<HashSet<_>>();
+        self.load_sources(files)?;
+        self.reanalyze_documents();
+        Ok(())
+    }
+
+    /// didOpen can arrive outside a workspace folder or after a project was created.
+    pub(super) fn discover_document_project(&mut self, uri: &str) -> Result<bool, AnyError> {
+        if self.workspace_documents.contains(uri)
+            && self
+                .documents
+                .get(uri)
+                .and_then(|doc| self.project_for_source(doc.source_id))
+                .is_some_and(|project| project.manifest_path().is_some())
+        {
+            return Ok(false);
+        }
+        let Some(path) = file_uri_to_path(uri).filter(|path| path.is_file()) else {
+            return Ok(false);
+        };
+        let Some(mut project) = Project::discover_configured(&path, None)? else {
+            return Ok(false);
+        };
+        if project.module_for_file(&path).is_none() && project.prelude() != Some(path.as_path()) {
+            return Ok(false);
+        }
+        if self
+            .projects
+            .iter()
+            .any(|p| p.origin() == ProjectOrigin::Language(LanguagePackageKind::StandardLibrary))
+        {
+            project.add_language_dependency(LanguagePackageKind::StandardLibrary);
+        }
+        let root_uri = path_to_file_uri(project.root());
+        let existing = self
+            .projects
+            .iter()
+            .position(|p| path_to_file_uri(p.root()) == root_uri);
+        if existing.is_some_and(|index| {
+            matches!(self.projects[index].origin(), ProjectOrigin::Language(_))
+        }) {
+            return Ok(false);
+        }
+        let files = project_sources(&project).collect::<Vec<_>>();
+        let id = self
+            .compilation
+            .register_project(project_session_name(&project));
+        for error in self.hosts.refresh_project(id, &project, existing.is_some()) {
+            self.show_workspace_error(error)?;
+        }
+        if let Some(index) = existing {
+            self.projects[index] = project;
+        } else {
+            // A configured project owns its modules even if a legacy root also scanned them.
+            let index = self
+                .projects
+                .iter()
+                .position(|p| p.manifest_path().is_none())
+                .unwrap_or(self.projects.len());
+            self.projects.insert(index, project);
+        }
+        self.load_sources(files)?;
+        Ok(true)
+    }
+
+    fn load_sources(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Result<(), AnyError> {
         for path in files {
+            let uri = path_to_file_uri(&path);
+            if self.documents.contains_key(&uri) {
+                self.workspace_documents.insert(uri);
+                continue;
+            }
             let text = match fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(error) => {
@@ -86,7 +151,6 @@ impl Server {
                     continue;
                 }
             };
-            let uri = path_to_file_uri(&path);
             let source_id = match self.source_id_for_uri(&uri) {
                 Ok(source_id) => source_id,
                 Err(error) => {
@@ -96,18 +160,18 @@ impl Server {
             };
             let capabilities = self.parse_capabilities_for_uri(&uri);
             self.compilation
-                .sources_mut()
-                .set_source_with_id_and_capabilities(
-                    source_id,
-                    uri.clone(),
-                    text.clone(),
-                    capabilities,
-                );
+                .update_source(source_id, uri.clone(), text.clone(), capabilities);
             self.workspace_documents.insert(uri.clone());
             self.documents
                 .insert(uri, Document::pending(source_id, text));
         }
-        self.reanalyze_documents();
         Ok(())
     }
+}
+
+fn project_sources(project: &Project) -> impl Iterator<Item = PathBuf> + '_ {
+    project
+        .modules()
+        .map(|file| file.path.clone())
+        .chain(project.prelude().map(Path::to_path_buf))
 }
