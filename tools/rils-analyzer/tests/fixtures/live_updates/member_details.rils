@@ -1,0 +1,26 @@
+struct Record<T> { entry: T }
+
+impl<T> Record<T> {
+    fn take(self) -> T { self.entry }
+}
+
+fn describe(value: i32) -> string { "item" }
+fn call_field(handler: Record<fn(i32) -> i32>) -> i32 { handler.entry(3) }
+
+fn inspect(pair: &(bool, string, i32), record: Record<i32>) {
+    let number = Some(42).unwrap();
+    let fallback = Some(number).unwrap_or(1);
+    let mapped = Some(number).map(describe);
+    let result: Result<i32, string> = Ok(fallback);
+    let value = result.unwrap();
+    let mut values = Vec::from([value]);
+    values.push(2);
+    let text = "abc";
+    let bytes = text.bytes();
+    let collected = bytes.collect_vec();
+    let copy = Some(value).clone();
+    let sum = value.checked_add(1);
+    let entry = record.entry;
+    let taken = Record { entry: 7 }.take();
+    let label = &pair.1;
+}

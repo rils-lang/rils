@@ -252,7 +252,28 @@ impl Server {
             .find(|project| project.module_for_file(&path).is_some())?;
         let qualified = qualified_path_at(&document.text, offset)
             .map(|qualified| resolve_path_alias(&document.text, &qualified))
-            .or_else(|| imported_path_at(self, document, offset))?;
+            .or_else(|| imported_path_at(self, document, offset))
+            .or_else(|| {
+                // A project index can resolve an explicit import even when this buffer
+                // was last checked independently of its dependencies.
+                let name = identifier_at(&document.text, offset)?;
+                let program = self.parsed_document(document)?;
+                let mut paths = program
+                    .statements
+                    .iter()
+                    .filter_map(|statement| {
+                        if let Stmt::Use { imports, .. } = statement {
+                            Some(imports)
+                        } else {
+                            None
+                        }
+                    })
+                    .flatten()
+                    .filter(|import| import.binding_name() == Some(name))
+                    .map(|import| import.path.join("::"));
+                let path = paths.next()?;
+                paths.all(|other| other == path).then_some(path)
+            })?;
         let (qualifier, member) = qualified.rsplit_once("::")?;
         let target_uri = if let Some(index) = self.project_semantics(project) {
             let module = index.resolve(document.source_id, qualifier)?;
@@ -275,7 +296,15 @@ impl Server {
             .iter()
             .find(|symbol| symbol.span.start <= offset && offset <= symbol.span.end);
         if symbol.is_none()
-            && let Some(detail) = self.host_symbol_detail(document, offset, "")
+            && let Some(error) =
+                analysis.error_covering(Span::in_source(document.source_id, offset, offset))
+        {
+            return Ok(
+                json!({"contents":{"kind":"plaintext","value":error.message}, "range":range(&document.text, error.span)}),
+            );
+        }
+        if symbol.is_none()
+            && let Some(detail) = self.host_symbol_detail(document, offset)
         {
             return Ok(json!({
                 "contents": hover_contents(self.host_type_hover_path(document, offset), &detail, "")
@@ -287,6 +316,15 @@ impl Server {
         if let Some(method) = analysis.method_hover(symbol.span) {
             return Ok(json!({
                 "contents": hover_contents(Some(method.owner.clone()), &method.detail, method.documentation),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
+        if (symbol.kind == SymbolKind::Method
+            || symbol.detail.is_none() && symbol.definition_span.is_none())
+            && let Some(error) = analysis.error_covering(symbol.span)
+        {
+            return Ok(json!({
+                "contents": {"kind":"plaintext", "value": error.message},
                 "range": range(&document.text, symbol.span)
             }));
         }
@@ -312,7 +350,7 @@ impl Server {
                         || (symbol.definition_span.is_none()
                             && symbol.symbol_id.is_none()
                             && symbol.definition_id.is_none())))))
-        .then(|| self.host_symbol_detail(document, offset, &symbol.name))
+        .then(|| self.host_symbol_detail(document, offset))
         .flatten();
         let is_host_symbol = host_detail.is_some();
         let declaration = if symbol.definition_span.is_none() && !is_host_symbol {
@@ -361,13 +399,11 @@ impl Server {
             }
         } else {
             match (&symbol.detail, &symbol.inferred_type) {
-                (Some(detail), _) if symbol.kind == SymbolKind::Field => {
-                    detail.strip_prefix("field ").unwrap_or(detail).to_owned()
-                }
                 (Some(detail), _) => detail.clone(),
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Field => {
-                    format!("{}: {inferred}", symbol.name)
+                    rils_frontend::analysis::field_detail(&symbol.name, inferred)
                 }
+                _ if symbol.kind == SymbolKind::Field => return Ok(Value::Null),
                 (_, Some(inferred))
                     if matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method) =>
                 {
@@ -378,6 +414,16 @@ impl Server {
                 }
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Variable => {
                     format!("let {}: {inferred}", symbol.name)
+                }
+                _ if matches!(
+                    symbol.kind,
+                    SymbolKind::Method
+                        | SymbolKind::Function
+                        | SymbolKind::Parameter
+                        | SymbolKind::Variable
+                ) =>
+                {
+                    return Ok(Value::Null);
                 }
                 _ => format!("{} {}", kind_label(symbol.kind), symbol.name),
             }
@@ -398,7 +444,7 @@ impl Server {
     /// they should still provide the same useful declaration text as native
     /// symbols. Resolve an unannotated type occurrence against the manifest
     /// and keep overload information for functions.
-    fn host_symbol_detail(&self, document: &Document, offset: usize, name: &str) -> Option<String> {
+    fn host_symbol_detail(&self, document: &Document, offset: usize) -> Option<String> {
         let resolved = host_path_at(self, document, offset);
         if let Some(resolved) = resolved.as_deref()
             && let Some((owner, variant)) = resolved.rsplit_once("::")
@@ -409,23 +455,11 @@ impl Server {
             let owner = owner.rsplit("::").next().unwrap_or(owner);
             return Some(format!("variant {owner}::{variant} = 0x{raw:x}"));
         }
-        let mut types = self
+        let resolved = resolved?;
+        if let Some(declaration) = self
             .host_for_source(document.source_id)
-            .types()
-            .filter(|declaration| {
-                resolved.as_ref().map_or_else(
-                    || declaration.name.rsplit("::").next() == Some(name),
-                    |resolved| declaration.name == *resolved,
-                )
-            })
-            .collect::<Vec<_>>();
-        if !types.is_empty() {
-            types.sort_by(|left, right| left.name.cmp(&right.name));
-            types.dedup_by(|left, right| left.name == right.name);
-            if resolved.is_none() && types.len() != 1 {
-                return None;
-            }
-            let declaration = types[0];
+            .host_type(&resolved)
+        {
             let type_name = declaration
                 .name
                 .rsplit("::")
@@ -456,46 +490,14 @@ impl Server {
         let functions = self
             .host_for_source(document.source_id)
             .functions()
-            .filter(|function| {
-                resolved.as_ref().map_or_else(
-                    || function.name.rsplit("::").next() == Some(name),
-                    |resolved| function.name == *resolved,
-                )
-            })
+            .filter(|function| function.name == resolved)
             .collect::<Vec<_>>();
         if functions.is_empty() {
             return None;
         }
-        if resolved.is_none()
-            && functions
-                .iter()
-                .map(|function| function.name.as_str())
-                .collect::<HashSet<_>>()
-                .len()
-                != 1
-        {
-            return None;
-        }
         let mut declarations = functions
             .iter()
-            .map(|function| {
-                let parameters = function
-                    .signature
-                    .parameters
-                    .as_ref()
-                    .map(|parameters| {
-                        parameters
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_else(|| "...".into());
-                format!(
-                    "fn {}({parameters}) -> {}",
-                    function.name, function.signature.return_type
-                )
-            })
+            .map(|function| host_function_detail(&function.name, function))
             .collect::<Vec<_>>();
         declarations.sort();
         declarations.dedup();
@@ -592,34 +594,35 @@ fn hover_contents(context: Option<String>, declaration: &str, documentation: &st
 
 fn imported_path_at(server: &Server, document: &Document, offset: usize) -> Option<String> {
     let identifier = identifier_at(&document.text, offset)?;
-    let program = server.parsed_document(document)?;
-    for statement in &program.statements {
-        let Stmt::Use { imports, .. } = statement else {
-            continue;
-        };
-        for import in imports {
-            if import
-                .path_spans
-                .iter()
-                .any(|span| span.start <= offset && offset <= span.end)
-            {
-                return Some(import.path.join("::"));
-            }
-            if import.binding_name() == Some(identifier) {
-                return Some(import.path.join("::"));
-            }
-            if import.kind == rils_frontend::ast::UseImportKind::Glob {
-                return Some(format!("{}::{identifier}", import.path.join("::")));
-            }
-        }
-    }
-    None
+    server
+        .editor_analysis(document)?
+        .visible_names(document.source_id, offset)
+        .into_iter()
+        .find(|binding| binding.name == identifier)?
+        .canonical_path
 }
 
 fn host_path_at(server: &Server, document: &Document, offset: usize) -> Option<String> {
-    qualified_path_through_identifier_at(&document.text, offset)
-        .map(|path| resolve_path_alias(&document.text, &path))
-        .or_else(|| imported_path_at(server, document, offset))
+    let Some(path) = qualified_path_through_identifier_at(&document.text, offset) else {
+        return imported_path_at(server, document, offset);
+    };
+    let (root, suffix) = path.split_once("::")?;
+    let resolved = server
+        .editor_analysis(document)?
+        .visible_names(document.source_id, offset)
+        .into_iter()
+        .find(|binding| binding.name == root);
+    match resolved {
+        Some(binding) if binding.canonical_path.is_some() => {
+            Some(format!("{}::{suffix}", binding.canonical_path?))
+        }
+        Some(binding)
+            if binding.kind != SymbolKind::Module || binding.definition_span.is_some() =>
+        {
+            None
+        }
+        _ => Some(path),
+    }
 }
 
 /// Return only the qualified path through the identifier under the cursor.
