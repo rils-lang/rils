@@ -397,6 +397,10 @@ let text = Message::Write { text: "hello" };
 
 空 variant 应写成 unit variant；空 record variant 暂不支持。Tuple 和 record variant 的内容会按照声明类型检查。
 
+通过类型别名构造变体时，别名中固定的类型参数同样约束每个字段。例如，给定
+`enum Reading<T> { Value(T) }` 和 `type IntReading = Reading<i32>;`，
+`IntReading::Value(42)` 合法，`IntReading::Value("")` 会在字符串实参处报告类型错误。
+
 普通用户 struct/enum 的独立实例使用原生组合布局。Enum 保留活动变体标签，各变体字段按声明布局存放；
 泛型实例保留具体类型，例如 `Choice<i32>`。构造和字段访问直接使用原生布局，旧 `Value::Struct` /
 `Value::Enum` 及实例包装类型已删除。Rust 宿主使用 `TypedStorageContext` 的声明驱动构造器创建实例，

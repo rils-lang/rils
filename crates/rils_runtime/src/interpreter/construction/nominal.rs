@@ -1,5 +1,31 @@
 use super::*;
 
+pub(in crate::interpreter) fn variant_constructor(
+    path: &[String],
+    environment: &EnvironmentRef,
+    span: Span,
+) -> Option<Rc<VariantConstructor>> {
+    if let Ok(binding) = execution::resolve_visible_path(path, environment, span) {
+        return match binding {
+            crate::value::Binding::Value(value) => value.as_callable::<VariantConstructor>(),
+            _ => None,
+        };
+    }
+    let canonical = environment.borrow().resolved_variant_path(path)?;
+    let (variant, owner) = canonical.split_last()?;
+    let crate::value::Declaration::EnumType(definition) = environment
+        .borrow()
+        .canonical_declaration(&owner.join("::"))?
+    else {
+        return None;
+    };
+    Some(Rc::new(VariantConstructor {
+        type_definition: definition,
+        variant: variant.clone(),
+        environment: environment.clone(),
+    }))
+}
+
 pub(in crate::interpreter) fn seed_arguments(
     expected: Option<&Type>,
     name: &str,

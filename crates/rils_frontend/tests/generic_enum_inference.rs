@@ -1,6 +1,38 @@
 use rils_frontend::{Type, analysis::analyze_program, ast::Stmt, lex, parse};
 
 #[test]
+fn variant_payloads_obey_the_instantiated_enum_type() {
+    let source = include_str!("fixtures/generic_enum_inference/alias_payload.rils");
+    let program = parse(lex(source).unwrap()).unwrap();
+    let analysis = analyze_program(&program);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == rils_frontend::analysis::DiagnosticSeverity::Error
+        })
+        .collect();
+    let invalid = [
+        "\"\"",
+        "\"explicit\"",
+        "\"named\"",
+        "\"indirect\"",
+        "\"fixed\"",
+        "\"native\"",
+    ];
+    for literal in invalid {
+        assert!(
+            errors
+                .iter()
+                .any(|error| &source[error.span.start..error.span.end] == literal
+                    && error.message.contains("expects `i32`, found `string`")),
+            "{literal}: {errors:?}"
+        );
+    }
+    assert_eq!(errors.len(), invalid.len(), "{errors:?}");
+}
+
+#[test]
 fn enum_constructors_and_patterns_keep_concrete_type_arguments() {
     for (source, expected) in [
         (

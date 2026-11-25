@@ -1,3 +1,4 @@
+use super::construction::nominal::variant_constructor;
 use super::*;
 
 mod native_enum;
@@ -60,32 +61,6 @@ fn struct_type_matches(
         execution::resolve_visible_declaration(type_path, environment, Span::default()),
         Ok(crate::value::Declaration::StructType(expected)) if Rc::ptr_eq(&expected, actual)
     )
-}
-
-fn variant_constructor(
-    path: &[String],
-    environment: &EnvironmentRef,
-    span: Span,
-) -> Option<Rc<VariantConstructor>> {
-    if let Ok(binding) = execution::resolve_visible_path(path, environment, span) {
-        return match binding {
-            crate::value::Binding::Value(value) => value.as_callable::<VariantConstructor>(),
-            _ => None,
-        };
-    }
-    let canonical = environment.borrow().resolved_variant_path(path)?;
-    let (variant, owner) = canonical.split_last()?;
-    let crate::value::Declaration::EnumType(definition) = environment
-        .borrow()
-        .canonical_declaration(&owner.join("::"))?
-    else {
-        return None;
-    };
-    Some(Rc::new(VariantConstructor {
-        type_definition: definition,
-        variant: variant.clone(),
-        environment: environment.clone(),
-    }))
 }
 
 pub(super) fn statement_span(statement: &Stmt) -> Span {

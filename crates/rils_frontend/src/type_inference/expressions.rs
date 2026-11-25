@@ -177,7 +177,7 @@ impl Inferencer<'_> {
         }
         if self.sum_constructor(expression) == Some("None") {
             self.result.sum_constructors.insert(id, "None");
-            return Type::Option(Box::new(Type::Unknown));
+            return self.sum_instance_type(expression, Type::Option(Box::new(Type::Unknown)));
         }
         match expression {
             Expr::Literal { value, .. } => literal_type(value, id),
@@ -304,11 +304,14 @@ impl Inferencer<'_> {
                         )
                         .map(|signature| signature.as_type())
                     })
-                    .or_else(|| self.nominal_variant_type(expression))
                     .or_else(|| {
-                        self.declaration_types
-                            .variant_value_type(&path, &self.module_path)
+                        self.declaration_types.variant_expression_type(
+                            &path,
+                            owner_arguments,
+                            &self.module_path,
+                        )
                     })
+                    .or_else(|| self.nominal_variant_type(expression))
                     .unwrap_or(Type::Unknown)
             }
             Expr::QualifiedPath {
@@ -639,12 +642,13 @@ impl Inferencer<'_> {
                     self.result.sum_constructors.insert(id, name);
                     let payload =
                         Box::new(argument_types.first().cloned().unwrap_or(Type::Unknown));
-                    return match name {
+                    let inferred = match name {
                         "Some" => Type::Option(payload),
                         "Ok" => Type::Result(payload, Box::new(Type::Unknown)),
                         "Err" => Type::Result(Box::new(Type::Unknown), payload),
                         _ => unreachable!(),
                     };
+                    return self.sum_instance_type(callee, inferred);
                 }
                 let result = self.call_result(&callee_type, &argument_types);
                 if arguments.is_empty()

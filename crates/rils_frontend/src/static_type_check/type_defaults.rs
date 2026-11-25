@@ -8,17 +8,19 @@ impl Checker<'_> {
             arguments,
             span,
         } = expression
-            && let Some(variant) = self
-                .declaration_types
-                .variant(&segments.join("::"), &self.module_path)
+            && let path = segments.join("::")
+            && let Some(variant) = self.declaration_types.variant(&path, &self.module_path)
+            && let owner = path
+                .rsplit_once("::")
+                .map_or(variant.module_path.as_str(), |(owner, _)| owner)
             && let Some((minimum, maximum)) = self
                 .declaration_types
-                .type_parameter_range(&variant.module_path, &[])
+                .type_parameter_range(owner, &self.module_path)
             && !(minimum..=maximum).contains(&arguments.len())
         {
             let message = format!(
                 "`{}` expects {minimum}..={maximum} type arguments, found {}",
-                variant.module_path,
+                owner,
                 arguments.len()
             );
             self.generic_type_diagnostics
