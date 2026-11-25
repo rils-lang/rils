@@ -335,13 +335,15 @@ impl Input {
             .callback_requirements
             .documentation(super::documentation(&self.function.attrs));
         let parameter_capabilities = self.callback_requirements.tokens();
-        let parameters = if self.variadic() {
-            Vec::new()
+        let (names, parameters) = if self.variadic() {
+            (Vec::new(), Vec::new())
         } else {
-            self.parameters()?
+            let (names, types): (Vec<_>, Vec<_>) = self.parameters()?.into_iter().unzip();
+            let parameters = types
                 .iter()
-                .map(|(_, ty)| type_patterns::with_generics(ty, &self.function.sig.generics))
-                .collect::<syn::Result<Vec<_>>>()?
+                .map(|ty| type_patterns::with_generics(ty, &self.function.sig.generics))
+                .collect::<syn::Result<Vec<_>>>()?;
+            (names, parameters)
         };
         let variadic = self.variadic();
         let result = type_patterns::tokens(&self.result()?)?;
@@ -379,6 +381,7 @@ impl Input {
                 members: &[],
                 signature: Some(crate::BuiltinSignature {
                     parameter_capabilities: #parameter_capabilities,
+                    parameter_names: &[#(#names),*],
                     parameters: &[#(#parameters),*],
                     result: #result,
                     variadic: #variadic,

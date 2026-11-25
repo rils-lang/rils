@@ -64,6 +64,8 @@ pub enum TypePattern {
 
 #[derive(Clone, Copy, Debug)]
 pub struct BuiltinSignature {
+    /// Names from the language declaration, excluding the receiver.
+    pub parameter_names: &'static [&'static str],
     pub parameters: &'static [TypePattern],
     /// Required callable capabilities, indexed in `parameters` (without receiver).
     /// An empty list imposes no invocation contract beyond the type signature.

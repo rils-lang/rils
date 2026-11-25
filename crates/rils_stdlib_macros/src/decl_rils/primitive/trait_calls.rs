@@ -119,6 +119,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
             let name = method.sig.ident.to_string();
             let symbol = symbol(definition, mapping, implementation, method);
             let documentation = super::super::documentation(&method.attrs);
+            let names = super::super::parameter_names(&method.sig);
             let parameters = method
                 .sig
                 .inputs
@@ -144,6 +145,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                     name: #name, trait_name: Some(#trait_name), kind: #kind,
                     signature: Some(crate::BuiltinSignature {
                         parameter_capabilities: &[],
+                        parameter_names: &[#(#names),*],
                         parameters: &[#(#parameters),*], result: crate::TypePattern::SelfType, variadic: false,
                     }),
                     value_type: None, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,

@@ -331,6 +331,7 @@ impl Input {
             let name = method.sig.ident.to_string();
             let docs = super::documentation(&method.attrs);
             let has_receiver = matches!(method.sig.inputs.first(), Some(FnArg::Receiver(_)));
+            let names = super::parameter_names(&method.sig);
             // Method parameters can appear in argument and result types just as
             // trait parameters do. Preserve their bounds in the shared metadata.
             let mut generics = self.item.generics.clone();
@@ -366,7 +367,7 @@ impl Input {
                     name: #name,
                     trait_name: None,
                     kind: #kind,
-                    signature: Some(crate::BuiltinSignature { parameter_capabilities: &[],  parameters: &[#(#parameters),*], result: #result, variadic: false }),
+                    signature: Some(crate::BuiltinSignature { parameter_names: &[#(#names),*], parameter_capabilities: &[], parameters: &[#(#parameters),*], result: #result, variadic: false }),
                     value_type: None,
                     receiver: #receiver,
                     native_symbol: #native_symbol,

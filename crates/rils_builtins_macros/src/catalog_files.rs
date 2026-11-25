@@ -198,6 +198,7 @@ fn declaration_tokens(
                     format!("variadic built-in function `{name}` cannot declare fixed parameters"),
                 ));
             }
+            let names = parameters.iter().map(|parameter| &parameter.name);
             let parameters = parameters
                 .iter()
                 .map(|parameter| {
@@ -261,6 +262,7 @@ fn declaration_tokens(
                     type_parameters: &[#(#type_parameters),*],
                     members: &[],
                     signature: Some(BuiltinSignature { parameter_capabilities: &[],
+                        parameter_names: &[#(#names),*],
                         parameters: &[#(#parameters),*],
                         result: #result,
                         variadic: #variadic,

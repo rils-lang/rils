@@ -94,6 +94,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             let id_path = format!("{}::{name}", if definition.float { "core::float" } else { "core::integer" });
             let documentation = super::super::documentation(&method.attrs);
             let receiver = method.sig.receiver();
+            let names = super::super::parameter_names(&method.sig);
             let kind = if receiver.is_some() {
                 quote!(crate::IntrinsicKind::Method)
             } else {
@@ -126,6 +127,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                     kind: #kind,
                     signature: crate::BuiltinSignature {
                         parameter_capabilities: &[],
+                        parameter_names: &[#(#names),*],
                         parameters: &[#(#parameters),*], result: #result, variadic: false,
                     },
                     documentation: #documentation,
