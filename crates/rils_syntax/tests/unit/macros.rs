@@ -22,7 +22,7 @@ const TEST_NATIVE_MACROS: &[NativeMacroDefinition] = &[
 #[test]
 fn keeps_legacy_function_like_macros_compatible() {
     let tokens = lexer::lex("twice!(21) macro twice($x) { $x + $x }").unwrap();
-    let expanded = expand(tokens, &[]).unwrap();
+    let expanded = expand(tokens, &[], false).unwrap();
     assert!(matches!(expanded.tokens[0].kind, TokenKind::Integer(21)));
     assert!(matches!(expanded.tokens[1].kind, TokenKind::Plus));
     assert!(matches!(expanded.tokens[2].kind, TokenKind::Integer(21)));
@@ -31,7 +31,7 @@ fn keeps_legacy_function_like_macros_compatible() {
 #[test]
 fn forwards_declared_native_macros_to_hidden_functions() {
     let tokens = lexer::lex("check!(describe(getter) == \"fn() -> i32\")").unwrap();
-    let expanded = expand(tokens, TEST_NATIVE_MACROS).unwrap();
+    let expanded = expand(tokens, TEST_NATIVE_MACROS, false).unwrap();
     assert!(matches!(
         &expanded.tokens[0].kind,
         TokenKind::Identifier(name) if name == "#test_check"
@@ -49,7 +49,7 @@ fn forwards_declared_native_macros_to_hidden_functions() {
 #[test]
 fn validates_declared_format_macros() {
     let tokens = lexer::lex("emit!(\"value = {} {:#?}\", value, state)").unwrap();
-    expand(tokens, TEST_NATIVE_MACROS).expect("valid Rust-style format invocation");
+    expand(tokens, TEST_NATIVE_MACROS, false).expect("valid Rust-style format invocation");
 
     for source in [
         "emit!(value)",
@@ -57,7 +57,7 @@ fn validates_declared_format_macros() {
         "emit!(\"plain\", value)",
         "emit!(\"{\")",
     ] {
-        let error = expand(lexer::lex(source).unwrap(), TEST_NATIVE_MACROS).unwrap_err();
+        let error = expand(lexer::lex(source).unwrap(), TEST_NATIVE_MACROS, false).unwrap_err();
         assert!(!error.message.is_empty(), "{source}");
     }
 }
@@ -65,7 +65,7 @@ fn validates_declared_format_macros() {
 #[test]
 fn forwards_index_comparisons_without_recursive_matching() {
     let tokens = lexer::lex("check!(values[0usize] == \"expected\")").unwrap();
-    let expanded = expand(tokens, TEST_NATIVE_MACROS).unwrap();
+    let expanded = expand(tokens, TEST_NATIVE_MACROS, false).unwrap();
     assert!(matches!(
         &expanded.tokens[0].kind,
         TokenKind::Identifier(name) if name == "#test_check"
@@ -90,7 +90,7 @@ fn selects_fragment_specific_branches() {
             invocation,
         ]
         .concat();
-        let expanded = expand(lexer::lex(&source).unwrap(), &[]).unwrap();
+        let expanded = expand(lexer::lex(&source).unwrap(), &[], false).unwrap();
         assert!(matches!(
             &expanded.tokens[0].kind,
             TokenKind::String(value) if value == expected
@@ -107,7 +107,7 @@ fn repeats_matches_and_expansions() {
         "#,
     )
     .unwrap();
-    let expanded = expand(tokens, &[]).unwrap();
+    let expanded = expand(tokens, &[], false).unwrap();
     let calls = expanded
         .tokens
         .iter()
@@ -129,7 +129,7 @@ fn permits_bounded_recursive_expansion() {
         "#,
     )
     .unwrap();
-    let expanded = expand(tokens, &[]).unwrap();
+    let expanded = expand(tokens, &[], false).unwrap();
     assert_eq!(
         expanded
             .tokens

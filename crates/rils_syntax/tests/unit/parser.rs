@@ -2,6 +2,37 @@ use super::*;
 use crate::lexer::lex;
 
 #[test]
+fn editor_recovers_statement_terminators_only_in_statement_positions() {
+    let editor = |text: &str| {
+        parse_for_editor(
+            lex(text).unwrap(),
+            &[],
+            &[],
+            ParseCapabilities::USER,
+            (crate::source::SourceId::UNKNOWN, text),
+        )
+    };
+    for text in [
+        "let x = 1",
+        "struct X\nmod child",
+        "let x = 1 let y = x",
+        "fn run() { loop { break\nlet i = 0 } return\nlet j = 0 }",
+    ] {
+        assert!(parse(lex(text).unwrap()).is_err(), "{text}");
+        assert!(editor(text).is_ok(), "{text}");
+    }
+    let missing_array_separator = "let x: [i32\n2] = [1, 2];";
+    assert!(editor(missing_array_separator).is_err());
+    let continued = editor("fn f() -> i32 { return\n 1 +\n 2 }").unwrap();
+    assert!(
+        matches!(&continued.statements[..], [Stmt::Function { body, .. }]
+        if matches!(&body.statements[..], [Stmt::Return { value: Some(Expr::Binary { .. }), .. }]))
+    );
+    let record = editor("struct X\n{ value: i32 }").unwrap();
+    assert!(matches!(&record.statements[..], [Stmt::Struct { fields, .. }] if fields.len() == 1));
+}
+
+#[test]
 fn parses_function_and_if_expression() {
     let source = "fn max(a, b) { if a > b { a } else { b } }";
     let program = parse(lex(source).unwrap()).unwrap();

@@ -296,6 +296,7 @@ fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
     documents.insert(
         uri.to_owned(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: rils_frontend::analyze_with_host_and_source_id_and_external_exports(
@@ -540,6 +541,7 @@ fn hover_shows_expanded_type_aliases() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: rils_frontend::analysis::analyze(text).map(std::sync::Arc::new),
@@ -641,6 +643,7 @@ fn hover_describes_manifest_host_types() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: analyze_with_source_id_and_external_exports_and_host_types(
@@ -1111,6 +1114,7 @@ fn completes_host_modules_functions_and_aliases() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: rils_frontend::analysis::analyze_with_host_functions(text, &host_functions)
@@ -1207,6 +1211,7 @@ fn completes_inherited_methods_for_named_host_types() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: rils_frontend::analysis::analyze_with_host_declarations(
@@ -1253,6 +1258,7 @@ fn completes_integer_intrinsic_methods_and_associated_functions() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
             analysis: rils_frontend::analysis::analyze(text).map(std::sync::Arc::new),
@@ -1320,6 +1326,7 @@ fn completes_float_intrinsic_methods() {
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
             analysis: document_analysis.map(std::sync::Arc::new),
@@ -1372,6 +1379,7 @@ text."#;
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1421,6 +1429,7 @@ text."#;
     documents.insert(
         expression_uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::new(2),
             text: expression_text.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1547,6 +1556,7 @@ iterator."#;
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1606,6 +1616,7 @@ iterator."#;
     documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1838,6 +1849,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id,
             text: grouped.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1863,6 +1875,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id,
             text: grouped_valid.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -1914,6 +1927,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            recovered: Default::default(),
             source_id,
             text: grouped_alias.into(),
             analysis: rils_frontend::analysis::analyze_with_source_id(
@@ -2390,6 +2404,7 @@ fn parse_errors_remain_diagnostics_not_request_failures() {
     let text = "let =";
     let result = rils_frontend::analysis::analyze(text);
     let document = Document {
+        recovered: Default::default(),
         source_id: SourceId::UNKNOWN,
         text: text.into(),
         analysis: result.map(std::sync::Arc::new),

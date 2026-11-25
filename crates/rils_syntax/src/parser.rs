@@ -66,7 +66,24 @@ pub fn parse_with_native_macros_and_derives(
     native_derives: &[crate::derive::NativeDeriveDefinition],
     capabilities: ParseCapabilities,
 ) -> Result<Program, ParseError> {
-    parse_internal(tokens, native_macros, native_derives, capabilities)
+    parse_internal(tokens, native_macros, native_derives, capabilities, None)
+}
+
+/// Parse a temporary editor view with statement terminators at source line boundaries.
+pub fn parse_for_editor(
+    tokens: Vec<Token>,
+    native_macros: &[crate::macros::NativeMacroDefinition],
+    native_derives: &[crate::derive::NativeDeriveDefinition],
+    capabilities: ParseCapabilities,
+    source: (crate::source::SourceId, &str),
+) -> Result<Program, ParseError> {
+    parse_internal(
+        tokens,
+        native_macros,
+        native_derives,
+        capabilities,
+        Some(source),
+    )
 }
 
 /// Parses trusted standard-library declarations, whose callback signatures may
@@ -80,7 +97,7 @@ pub fn parse_with_capabilities(
     native_macros: &[crate::macros::NativeMacroDefinition],
     capabilities: ParseCapabilities,
 ) -> Result<Program, ParseError> {
-    parse_internal(tokens, native_macros, &[], capabilities)
+    parse_internal(tokens, native_macros, &[], capabilities, None)
 }
 
 fn parse_internal(
@@ -88,13 +105,16 @@ fn parse_internal(
     native_macros: &[crate::macros::NativeMacroDefinition],
     native_derives: &[crate::derive::NativeDeriveDefinition],
     capabilities: ParseCapabilities,
+    editor_source: Option<(crate::source::SourceId, &str)>,
 ) -> Result<Program, ParseError> {
-    let expansion = crate::macros::expand(tokens, native_macros)?;
+    let expansion = crate::macros::expand(tokens, native_macros, editor_source.is_some())?;
     let stream = TokenStream::new(expansion.tokens).map_err(|span| ParseError {
         message: "unterminated delimited token tree".into(),
         span,
     })?;
-    let mut program = Parser::new(&stream, expansion.macros, capabilities).parse_program()?;
+    let mut parser = Parser::new(&stream, expansion.macros, capabilities);
+    parser.editor_source = editor_source;
+    let mut program = parser.parse_program()?;
     if capabilities.allow_builtin_attributes {
         trusted::record_declarations(&mut program);
     }
@@ -206,6 +226,7 @@ fn mask_macro_invocations(trees: &[TokenTree]) -> Vec<TokenTree> {
 
 struct Parser<'a> {
     stream: &'a TokenStream,
+    editor_source: Option<(crate::source::SourceId, &'a str)>,
     position: usize,
     generic_scopes: Vec<Vec<GenericParameter>>,
     type_references: Vec<TypeReference>,
@@ -229,6 +250,7 @@ impl<'a> Parser<'a> {
     ) -> Self {
         Self {
             stream,
+            editor_source: None,
             position: 0,
             generic_scopes: Vec::new(),
             type_references: Vec::new(),

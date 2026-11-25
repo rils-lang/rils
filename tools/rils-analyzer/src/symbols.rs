@@ -3,7 +3,7 @@ use super::*;
 impl Server {
     pub(super) fn inlay_hints(&self, params: &Value) -> Result<Value, AnyError> {
         let (_, document) = self.document(params)?;
-        let Some(analysis) = analysis(document) else {
+        let Some(analysis) = self.editor_analysis(document) else {
             return Ok(json!([]));
         };
         let start = params
@@ -77,7 +77,7 @@ impl Server {
 
     pub(super) fn semantic_tokens(&self, params: &Value) -> Result<Value, AnyError> {
         let (_, document) = self.document(params)?;
-        let Some(analysis) = analysis(document) else {
+        let Some(analysis) = self.editor_analysis(document) else {
             return Ok(json!({ "data": [] }));
         };
         let mut symbols = analysis.symbols.iter().collect::<Vec<_>>();

@@ -8,6 +8,7 @@ pub(super) fn expand_sequence(
     stream: &TokenStream,
     definitions: &HashMap<String, MacroTemplate>,
     stack: &mut Vec<String>,
+    editor: bool,
 ) -> Result<TokenStream, ParseError> {
     let trees = stream.trees();
     let mut output = Vec::new();
@@ -21,7 +22,12 @@ pub(super) fn expand_sequence(
             close,
         } = tree
         {
-            let expanded = expand_sequence(&TokenStream::from_trees(children), definitions, stack)?;
+            let expanded = expand_sequence(
+                &TokenStream::from_trees(children),
+                definitions,
+                stack,
+                editor,
+            )?;
             output.push(TokenTree::Group {
                 delimiter: *delimiter,
                 open: open.clone(),
@@ -31,7 +37,7 @@ pub(super) fn expand_sequence(
             current += 1;
             continue;
         }
-        let Some((name, call_span)) = (match tree {
+        let Some((name, call_span, children, close)) = (match tree {
             TokenTree::Token(Token {
                 kind: TokenKind::Identifier(name),
                 span,
@@ -43,9 +49,11 @@ pub(super) fn expand_sequence(
                     })),
                     Some(TokenTree::Group {
                         delimiter: Delimiter::Parenthesis,
+                        children,
+                        close,
                         ..
                     }),
-                ) => Some((name.clone(), *span)),
+                ) => Some((name.as_str(), *span, children, close)),
                 _ => None,
             },
             _ => None,
@@ -54,75 +62,96 @@ pub(super) fn expand_sequence(
             current += 1;
             continue;
         };
-        let definition = definitions
-            .get(&name)
-            .ok_or_else(|| error(format!("unknown macro `{name}`"), call_span))?;
-        if stack.len() >= MAX_EXPANSION_DEPTH {
-            let mut chain = stack.join(" -> ");
-            if !chain.is_empty() {
-                chain.push_str(" -> ");
+        let result = expand_call(name, call_span, children, definitions, stack, editor);
+        match result {
+            Ok(result) => output.extend(result.trees().iter().cloned()),
+            Err(_) if editor => {
+                // The invocation reference was recorded before expansion. An
+                // unmatched macro arm has no known value until its input is complete.
+                let end = close.span.end;
+                output.push(TokenTree::Token(Token::new(
+                    TokenKind::Identifier(String::new()),
+                    Span::in_source(call_span.source, end, end),
+                )));
             }
-            chain.push_str(&name);
-            return Err(error(
-                format!("macro expansion exceeded {MAX_EXPANSION_DEPTH} levels: {chain}"),
-                call_span,
-            ));
+            Err(error) => return Err(error),
         }
-        let TokenTree::Group { children, .. } = &trees[current + 2] else {
-            unreachable!()
-        };
-        let input_stream = TokenStream::from_trees(children);
-        if let Some(native) = definition.native {
-            let arity = top_level_arguments(&input_stream).len();
-            if !(native.min_arity..=native.max_arity).contains(&arity) {
-                let expected = if native.max_arity == usize::MAX {
-                    format!("at least {}", native.min_arity)
-                } else if native.min_arity == native.max_arity {
-                    native.min_arity.to_string()
-                } else {
-                    format!("{}..={}", native.min_arity, native.max_arity)
-                };
-                return Err(error(
-                    format!("macro `{name}` expects {expected} argument(s), found {arity}"),
-                    call_span,
-                ));
-            }
-            if let Some(index) = native.format
-                && arity > 0
-            {
-                validate_format_invocation(&name, &input_stream, call_span, index)?;
-            }
-        }
-        let Some((arm, bindings)) = definition
-            .arms
-            .iter()
-            .find_map(|arm| match_arm(&arm.matcher, &input_stream).map(|bindings| (arm, bindings)))
-        else {
-            if let [arm] = definition.arms.as_slice()
-                && let Some(expected) = arm.legacy_arity
-            {
-                return Err(error(
-                    format!(
-                        "macro `{name}` expects {expected} argument(s), but received {}",
-                        top_level_argument_count(&input_stream)
-                    ),
-                    call_span,
-                ));
-            }
-            return Err(error(
-                format!("no matching branch for macro `{name}`"),
-                call_span,
-            ));
-        };
-        let substituted = expand_template(&arm.template, &bindings, None)?;
-        let substituted = fix_spans(substituted, call_span);
-        stack.push(name);
-        let result = expand_sequence(&substituted, definitions, stack);
-        stack.pop();
-        output.extend(result?.trees().iter().cloned());
         current += 3;
     }
     Ok(TokenStream::from_trees_owned(output))
+}
+
+fn expand_call(
+    name: &str,
+    call_span: Span,
+    children: &[TokenTree],
+    definitions: &HashMap<String, MacroTemplate>,
+    stack: &mut Vec<String>,
+    editor: bool,
+) -> Result<TokenStream, ParseError> {
+    let definition = definitions
+        .get(name)
+        .ok_or_else(|| error(format!("unknown macro `{name}`"), call_span))?;
+    if stack.len() >= MAX_EXPANSION_DEPTH {
+        let mut chain = stack.join(" -> ");
+        if !chain.is_empty() {
+            chain.push_str(" -> ");
+        }
+        chain.push_str(name);
+        return Err(error(
+            format!("macro expansion exceeded {MAX_EXPANSION_DEPTH} levels: {chain}"),
+            call_span,
+        ));
+    }
+    let input_stream = TokenStream::from_trees(children);
+    if let Some(native) = definition.native {
+        let arity = top_level_arguments(&input_stream).len();
+        if !(native.min_arity..=native.max_arity).contains(&arity) {
+            let expected = if native.max_arity == usize::MAX {
+                format!("at least {}", native.min_arity)
+            } else if native.min_arity == native.max_arity {
+                native.min_arity.to_string()
+            } else {
+                format!("{}..={}", native.min_arity, native.max_arity)
+            };
+            return Err(error(
+                format!("macro `{name}` expects {expected} argument(s), found {arity}"),
+                call_span,
+            ));
+        }
+        if let Some(index) = native.format
+            && arity > 0
+        {
+            validate_format_invocation(name, &input_stream, call_span, index)?;
+        }
+    }
+    let Some((arm, bindings)) = definition
+        .arms
+        .iter()
+        .find_map(|arm| match_arm(&arm.matcher, &input_stream).map(|bindings| (arm, bindings)))
+    else {
+        if let [arm] = definition.arms.as_slice()
+            && let Some(expected) = arm.legacy_arity
+        {
+            return Err(error(
+                format!(
+                    "macro `{name}` expects {expected} argument(s), but received {}",
+                    top_level_argument_count(&input_stream)
+                ),
+                call_span,
+            ));
+        }
+        return Err(error(
+            format!("no matching branch for macro `{name}`"),
+            call_span,
+        ));
+    };
+    let substituted = expand_template(&arm.template, &bindings, None)?;
+    let substituted = fix_spans(substituted, call_span);
+    stack.push(name.to_owned());
+    let result = expand_sequence(&substituted, definitions, stack, editor);
+    stack.pop();
+    result
 }
 
 fn fix_spans(stream: TokenStream, span: Span) -> TokenStream {

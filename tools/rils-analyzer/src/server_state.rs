@@ -5,6 +5,7 @@ pub(super) struct Document {
     pub(super) source_id: SourceId,
     pub(super) text: String,
     pub(super) analysis: Result<Arc<DocumentAnalysis>, FrontendError>,
+    pub(super) recovered: std::cell::OnceCell<Option<Box<edit_recovery::RecoveredDocument>>>,
 }
 
 impl Document {
@@ -15,6 +16,7 @@ impl Document {
             source_id,
             text,
             analysis: Ok(Arc::default()),
+            recovered: Default::default(),
         }
     }
 }

@@ -1,19 +1,24 @@
 use super::*;
-use rils_frontend::token::TokenKind;
+use rils_frontend::token::{Token, TokenKind};
 
 impl Server {
     pub(super) fn signature_help(&self, params: &Value) -> Result<Value, AnyError> {
         let (_, document, offset) = self.document_and_offset(params)?;
-        let Some(context) = call_context(&document.text, offset) else {
+        let recovered = self.recovered_document(document);
+        let context = if let Some(recovered) = recovered {
+            active_call(
+                recovered
+                    .tokens
+                    .iter()
+                    .take_while(|t| t.span.start < offset),
+            )
+        } else {
+            call_context(&document.text, offset)
+        };
+        let Some(context) = context else {
             return Ok(Value::Null);
         };
-        let recovered;
-        let current_analysis = if let Some(analysis) = analysis(document) {
-            Some(analysis)
-        } else {
-            recovered = recover_analysis(self, document, offset);
-            recovered.as_ref()
-        };
+        let current_analysis = analysis(document).or_else(|| recovered.map(|view| &view.analysis));
         let selected = context.callee.and_then(|(start, end)| {
             let span = Span::in_source(document.source_id, start, end);
             let method = current_analysis?.selected_method(span)?;
@@ -397,6 +402,10 @@ struct CallContext {
 
 fn call_context(text: &str, offset: usize) -> Option<CallContext> {
     let tokens = lex(&text[..floor_char_boundary(text, offset.min(text.len()))]).ok()?;
+    active_call(tokens.iter())
+}
+
+fn active_call<'a>(tokens: impl Iterator<Item = &'a Token>) -> Option<CallContext> {
     let mut stack = Vec::<Delimiter>::new();
     let mut identifier = None;
     for token in tokens {
@@ -434,30 +443,6 @@ enum Delimiter {
     Call(CallContext),
     Bracket,
     Brace,
-}
-
-fn recover_analysis(
-    server: &Server,
-    document: &Document,
-    offset: usize,
-) -> Option<DocumentAnalysis> {
-    let exports = server.external_exports_for_source(document.source_id);
-    // Close the current call first. An invented numeric argument would falsely
-    // specialize an unfinished method and could even select a different impl.
-    let mut prefix = document.text.clone();
-    if let Some(last) = lex(prefix.get(..offset)?).ok()?.last()
-        && last.kind == TokenKind::Comma
-    {
-        prefix.replace_range(last.span.start..last.span.end, " ");
-    }
-    for insertion in [")", ");", "))", "));"] {
-        let mut source = prefix.clone();
-        source.insert_str(offset, insertion);
-        if let Ok(analysis) = server.analyze_document_text(document.source_id, &source, &exports) {
-            return Some(analysis);
-        }
-    }
-    None
 }
 
 fn signature_at_call(

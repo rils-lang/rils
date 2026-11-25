@@ -47,7 +47,7 @@ impl Server {
         Ok(self.analyze_program(source_id, &program, external_exports, false))
     }
 
-    fn analyze_program(
+    pub(super) fn analyze_program(
         &self,
         source_id: SourceId,
         program: &rils_frontend::ast::Program,
