@@ -99,6 +99,8 @@ impl Inferencer<'_> {
             _ => None,
         };
         if let Some(receiver @ Type::BoundVariable { .. }) = receiver {
+            // The document view no longer has this body's module or import scope.
+            let receiver = self.syntax_type(&receiver);
             let receiver = self.resolve_type(&receiver);
             self.result.bound_receivers.insert(id, receiver);
         }

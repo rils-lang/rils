@@ -21,8 +21,8 @@ pub use scope::VisibleName;
 
 pub(crate) use details::enum_variant_declaration;
 use details::*;
-pub(crate) use details::{trait_detail, trait_method_detail};
-pub use method_hover::MethodHover;
+pub(crate) use details::{impl_method_detail, trait_detail, trait_method_detail};
+pub use method_hover::{MethodHover, SelectedMethod};
 
 use std::collections::{HashMap, HashSet};
 

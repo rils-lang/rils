@@ -81,6 +81,129 @@ fn diagnostics(client: &Client, path: &Path) -> Value {
 }
 
 #[test]
+fn selected_method_drives_signatures_and_definition_locations() {
+    let project = fixture("trait_derive_symbols");
+    let main = project.join("src/main.rils");
+    let text = fs::read_to_string(&main).unwrap();
+    let mut client = Client::start(json!({"capabilities": {}, "rootUri": uri(&project)}), None);
+    open(&mut client, &main, &text);
+    for (call, expected) in [
+        (
+            "Clone::clone(&item)",
+            "fn clone(&Option<i32>) -> Option<i32>",
+        ),
+        (
+            "<Option<i32> as Clone>::clone(&item)",
+            "fn clone(&Option<i32>) -> Option<i32>",
+        ),
+        (
+            "Duplicate::clone(&item)",
+            "fn clone(&Option<i32>) -> Option<i32>",
+        ),
+        ("item.clone()", "fn clone() -> Option<i32>"),
+        ("meter.inspect()", "fn inspect() -> bool"),
+        ("meter.echo(true)", "fn echo(bool) -> bool"),
+        ("value.echo(true)", "fn echo(bool) -> bool"),
+    ] {
+        let response = client.request(
+            "textDocument/signatureHelp",
+            at(&main, &text, call, call.find('(').unwrap() + 1),
+        );
+        assert_eq!(
+            response["result"]["signatures"][0]["label"], expected,
+            "{call}: {response}"
+        );
+    }
+    let explicit = "Echo::echo(&meter, ";
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, &text, explicit, explicit.len()),
+    );
+    assert_eq!(help["result"]["activeParameter"], 1);
+    assert_eq!(
+        help["result"]["signatures"][0]["parameters"][1]["label"],
+        "bool"
+    );
+    for (call, decl) in [
+        ("envelope.inspect()", "fn inspect(&self) -> i32 { 1 }"),
+        (
+            "Inspect::inspect(&envelope)",
+            "fn inspect(&self) -> i32 { 1 }",
+        ),
+        ("meter.inspect()", "fn inspect(&self) -> bool"),
+        (
+            "Inspect::inspect(&meter)",
+            "fn inspect(&self) -> i32 { self.value }",
+        ),
+        (
+            "meter.echo(true)",
+            "fn echo<U>(&self, item: U) -> U { item }",
+        ),
+        ("value.echo(true)", "fn echo<U>(&self, item: U) -> U;"),
+    ] {
+        let method_start = call.rfind(['.', ':']).unwrap() + 1;
+        let response = client.request(
+            "textDocument/definition",
+            at(&main, &text, call, method_start),
+        );
+        assert_eq!(response["result"]["uri"], uri(&main), "{call}: {response}");
+        assert_eq!(
+            response["result"]["range"]["start"],
+            at(&main, &text, decl, 3)["position"],
+            "{call}"
+        );
+    }
+    let consumer = project.join("src/consumer.rils");
+    let source = fs::read_to_string(&consumer).unwrap();
+    open(&mut client, &consumer, &source);
+    let response = client.request(
+        "textDocument/definition",
+        at(&consumer, &source, "value.read()", 7),
+    );
+    let target = project.join("src/readings.rils");
+    let target_text = fs::read_to_string(&target).unwrap();
+    assert_eq!(response["result"]["uri"], uri(&target));
+    assert_eq!(
+        response["result"]["range"]["start"],
+        at(&target, &target_text, "fn read(&self) -> i32 { self", 3)["position"]
+    );
+    open(&mut client, &target, &target_text);
+    let shifted = format!("\n{target_text}");
+    change(&mut client, &target, &shifted, 2);
+    let moved = client.request(
+        "textDocument/definition",
+        at(&consumer, &source, "value.read()", 7),
+    );
+    assert_eq!(moved["result"]["uri"], uri(&target));
+    assert_eq!(
+        moved["result"]["range"]["start"],
+        at(&target, &shifted, "fn read(&self) -> i32 { self", 3)["position"]
+    );
+    let editing = text.replace("Clone::clone(&item);", "Clone::clone(;");
+    change(&mut client, &main, &editing, 2);
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, &editing, "Clone::clone(;", "Clone::clone(".len()),
+    );
+    assert_eq!(
+        help["result"]["signatures"][0]["label"], "fn clone(&Self) -> Self",
+        "{help}"
+    );
+    let editing = text.replace("Echo::echo(&meter, true);", "Echo::echo(&meter, ;");
+    change(&mut client, &main, &editing, 3);
+    let help = client.request(
+        "textDocument/signatureHelp",
+        at(&main, &editing, explicit, explicit.len()),
+    );
+    assert_eq!(help["result"]["activeParameter"], 1, "{help}");
+    assert_eq!(
+        help["result"]["signatures"][0]["parameters"][1]["label"], "U",
+        "{help}"
+    );
+    client.shutdown();
+}
+
+#[test]
 fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
     let project = fixture("trait_derive_symbols");
     let path = project.join("src/main.rils");

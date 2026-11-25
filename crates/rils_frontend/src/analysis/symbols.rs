@@ -169,26 +169,19 @@ impl Analyzer {
     }
 
     pub(super) fn member_symbol(&mut self, name: &str, span: Span, fallback_kind: SymbolKind) {
-        let method = self
-            .inherent_methods
-            .get(name)
-            .and_then(|methods| (methods.len() == 1).then(|| methods[0].clone()));
         self.result.symbols.push(SymbolOccurrence {
             is_derive_generated: self.inside_derive,
             external_function: None,
             name: name.into(),
             span: member_name_span(span, name),
-            definition_span: method.as_ref().map(|method| method.span),
+            definition_span: None,
             symbol_id: None,
             definition_id: None,
-            kind: method
-                .as_ref()
-                .map(|_| SymbolKind::Method)
-                .unwrap_or(fallback_kind),
+            kind: fallback_kind,
             is_definition: false,
             inferred_type: None,
-            detail: method.as_ref().map(|method| method.detail.clone()),
-            container: method.map(|method| SymbolContainer::Type(method.owner)),
+            detail: None,
+            container: None,
         });
     }
 

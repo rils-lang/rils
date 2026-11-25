@@ -22,6 +22,7 @@ mod layout_contract;
 
 mod members;
 mod method_hover;
+mod method_signature;
 mod names;
 mod normalization;
 pub use names::source_type_path;
@@ -383,7 +384,10 @@ impl DeclarationTypeResolver {
                                 .map(|method| {
                                     (
                                         method.name.clone(),
-                                        SourceMethodId::new(*span, trait_name, &method.name),
+                                        (
+                                            SourceMethodId::new(*span, trait_name, &method.name),
+                                            method.name_span,
+                                        ),
                                     )
                                 })
                                 .collect(),
@@ -431,7 +435,7 @@ impl DeclarationTypeResolver {
                                 .map(|method| {
                                     (
                                         method.name.clone(),
-                                        receivers::source_receiver(&method.parameters),
+                                        method_signature::InherentMethod::from(method),
                                     )
                                 })
                                 .collect(),

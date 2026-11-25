@@ -22,6 +22,10 @@ T = i32
 
 手写和派生的 trait 实现也按调用处的类型展示。方法自身的泛型实参和关联返回类型推导完成后也会显示，例如 `Vec<Task>` 的 `into_iter()` 返回 `Iter<Task>`。在 `fn duplicate<T: Clone>(value: T) -> T` 内，`value.clone()` 显示 `Clone` 的方法签名与 `Self = T`；具体实现取决于调用方传入的类型。
 
+在方法名上按 F12 会打开调用处选中的手写实现，包括其他模块里的实现。接收者只有泛型约束时，可以跳到有源码的 trait 方法声明。由 Rust 提供且没有对应 Rils 源码位置的方法仍可查看悬停和参数提示。
+
+参数提示使用相同的方法选择。`item.clone()` 的参数列表为空，`Clone::clone(&item)` 则会提示接收者 `&Option<i32>`。刚输入 `Clone::clone(` 时显示 `&Self`，输入实参后再显示具体类型。
+
 ## 工作区分析
 
 打开包含 `rils.toml` 的目录后，Analyzer 会加载项目脚本根目录下的所有模块，建立公开声明索引，
