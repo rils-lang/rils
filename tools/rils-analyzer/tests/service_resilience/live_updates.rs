@@ -99,6 +99,8 @@ fn decoded_tokens(response: &Value) -> Vec<(u64, u64, u64, u64)> {
 
 #[path = "live_updates/constructor_completion.rs"]
 mod constructor_completion;
+#[path = "live_updates/inlay_types.rs"]
+mod inlay_types;
 #[path = "live_updates/member_details.rs"]
 mod member_details;
 #[path = "live_updates/unfinished_edits.rs"]

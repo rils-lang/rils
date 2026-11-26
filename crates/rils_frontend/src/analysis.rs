@@ -3,6 +3,8 @@ mod collector;
 mod default_scope;
 mod derive_fields;
 mod details;
+mod inlay;
+pub use inlay::{InlayTypeLink, InlayTypeTarget};
 mod documents;
 mod member_completion;
 mod method_hover;
@@ -887,11 +889,7 @@ impl Analyzer {
         self.result.inlay_hints = inference
             .hints
             .into_iter()
-            .map(|hint| InlayTypeHint {
-                position: hint.position,
-                span: hint.span,
-                label: format!("{}{}", hint.prefix, declaration_types.display(&hint.ty)),
-            })
+            .map(|hint| InlayTypeHint::from_inference(hint, &declaration_types))
             .collect();
         let def_map = crate::semantic::DefMap::from_symbols_and_owners(
             &self.result.symbols,

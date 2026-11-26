@@ -64,7 +64,7 @@ fn external_function_exports_share_editor_signatures_and_reference_identity() {
         );
         if call != "saved(" {
             assert!(
-                server.definition(&at(start + 1)).unwrap().is_null(),
+                server.definition(&at(start + 1), true).unwrap().is_null(),
                 "external functions without source must not invent a definition"
             );
             let hover = server.hover(&at(start + 1)).unwrap();

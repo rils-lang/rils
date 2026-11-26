@@ -3,6 +3,24 @@ use super::*;
 use crate::{Span, analysis::SymbolKind};
 
 impl DeclarationTypeResolver {
+    /// Inference has already resolved this path. Looking it up relative to the
+    /// hint's module could select a different declaration with the same name.
+    pub(crate) fn inferred_declaration(&self, name: &str, kind: SymbolKind) -> Option<Span> {
+        if let Some(&(span, found)) = self.symbols.get(name)
+            && found == kind
+            && span.start < span.end
+        {
+            return Some(span);
+        }
+        let module = name.rsplit_once("::").map_or("", |(module, _)| module);
+        self.exports
+            .get(module)?
+            .iter()
+            .find(|entry| {
+                entry.canonical_path == name && entry.kind == kind && entry.span.is_some()
+            })?
+            .span
+    }
     /// Identity of a visible type or trait import, retaining transparent aliases.
     pub fn imported_type_path(&self, path: &[String], module: &[String]) -> Option<&str> {
         let export = crate::exports::resolve_export(&self.exports, module, path)?;

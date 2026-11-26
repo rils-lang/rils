@@ -83,17 +83,12 @@ impl Inferencer<'_> {
                 self.record_compatible_type(expression, &ty);
                 if let Some((span, initializer)) = self.inferred_bindings[index].get(name).copied()
                 {
-                    self.result.binding_types.insert(span, ty.clone());
                     if let Some(initializer) = initializer {
                         self.result
                             .expression_types_by_id
                             .insert(initializer, ty.clone());
                     }
-                    for hint in &mut self.result.hints {
-                        if hint.span == span {
-                            hint.ty = ty.clone();
-                        }
-                    }
+                    self.result.binding_types.insert(span, ty);
                 }
             }
             (Expr::Try { operand, .. }, _) => {

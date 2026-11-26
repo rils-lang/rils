@@ -6,7 +6,7 @@ use crate::{
     types::Type,
 };
 
-use super::{SymbolContainer, SymbolKind, scope};
+use super::{InlayTypeLink, SymbolContainer, SymbolKind, scope};
 
 /// Source-independent function identity within this analysis's declaration context.
 /// Host paths identify an overload set; signature selection happens at the call site.
@@ -247,6 +247,7 @@ pub struct InlayTypeHint {
     pub position: usize,
     pub span: Span,
     pub label: String,
+    pub links: Vec<InlayTypeLink>,
 }
 
 #[cfg(test)]

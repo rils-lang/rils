@@ -51,7 +51,7 @@ impl Inferencer<'_> {
                     },
                 );
                 self.track_inferred_binding(name, *span, *span, None);
-                self.type_hint(*span, expected.clone(), ": ");
+                self.hint_sites.push(HintSite::Binding(*span));
             }
             Pattern::TupleVariant { path, fields, .. } => {
                 let payload = self

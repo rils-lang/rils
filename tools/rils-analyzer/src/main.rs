@@ -47,7 +47,9 @@ fn project_session_name(project: &Project) -> String {
     project.root().to_string_lossy().into_owned()
 }
 
+mod builtin_documents;
 mod completion;
+mod inlay_hints;
 mod navigation;
 mod signature_help;
 mod support;

@@ -1,18 +1,56 @@
 use super::*;
 
 impl Server {
-    pub(super) fn definition(&self, params: &Value) -> Result<Value, AnyError> {
+    pub(super) fn definition(
+        &self,
+        params: &Value,
+        builtin_documents: bool,
+    ) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        let current_symbol = self.editor_analysis(document).and_then(|view| {
+            view.symbols
+                .iter()
+                .find(|symbol| symbol.span.start <= offset && offset <= symbol.span.end)
+        });
+        if builtin_documents
+            && current_symbol.is_none()
+            && let Some((decl, _)) = self.qualified_builtin_owner(document, offset)
+        {
+            return Ok(builtin_documents::location(decl.path).unwrap_or(Value::Null));
+        }
+        if builtin_documents
+            && let Some(symbol) = current_symbol
+            && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
+            && symbol.definition_span.is_none()
+        {
+            let path = host_path_at(self, document, offset);
+            if !path.as_deref().is_some_and(|p| {
+                self.host_for_source(document.source_id)
+                    .host_type(p)
+                    .is_some()
+            }) && let Some(decl) = builtin_documents::type_declaration(symbol, path.as_deref())
+            {
+                return Ok(builtin_documents::location(decl.path).unwrap_or(Value::Null));
+            }
+        }
         let Some(current_analysis) = analysis(document) else {
+            // An inlay hint can still target an intact declaration in the current edit.
+            if let Some(symbol) = self.recovered_document(document).and_then(|view| {
+                view.analysis.symbols.iter().find(|symbol| {
+                    symbol.is_definition
+                        && symbol.definition_span == Some(symbol.span)
+                        && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
+                        && symbol.span.start <= offset
+                        && offset < symbol.span.end
+                })
+            }) {
+                return Ok(json!({"uri": uri, "range": range(&document.text, symbol.span)}));
+            }
             return Ok(self
                 .project_definition(&uri, document, offset)
                 .unwrap_or(Value::Null));
         };
-        let Some(symbol) = current_analysis
-            .symbols
-            .iter()
-            .find(|symbol| symbol.span.start <= offset && offset <= symbol.span.end)
-        else {
+        let Some(symbol) = current_symbol else {
             return Ok(self
                 .project_definition(&uri, document, offset)
                 .unwrap_or(Value::Null));
@@ -311,6 +349,11 @@ impl Server {
             }));
         }
         let Some(symbol) = symbol else {
+            if let Some((decl, span)) = self.qualified_builtin_owner(document, offset) {
+                return Ok(
+                    json!({"contents": builtin_documents::hover(decl), "range": range(&document.text, span)}),
+                );
+            }
             return Ok(Value::Null);
         };
         if let Some(method) = analysis.method_hover(symbol.span) {
@@ -355,23 +398,9 @@ impl Server {
         let is_host_symbol = host_detail.is_some();
         let declaration = if symbol.definition_span.is_none() && !is_host_symbol {
             match symbol.kind {
-                SymbolKind::Trait => {
-                    let name = match &symbol.inferred_type {
-                        Some(Type::Named { name, .. }) => name,
-                        _ => &symbol.name,
-                    };
-                    rils_frontend::standard_library::builtin_trait_name(name)
-                        .and_then(rils_builtins::builtin)
+                SymbolKind::Type | SymbolKind::Trait => {
+                    builtin_documents::type_declaration(symbol, manifest_path.as_deref())
                 }
-                SymbolKind::Type if !symbol.is_definition => symbol
-                    .inferred_type
-                    .as_ref()
-                    .and_then(rils_frontend::standard_library::builtin_type_arguments)
-                    .map(|(declaration, _)| declaration)
-                    .or_else(|| {
-                        rils_frontend::standard_library::builtin_type_name(&symbol.name)
-                            .and_then(rils_builtins::builtin)
-                    }),
                 SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
                     .iter()
                     .find(|definition| definition.name == symbol.name)
@@ -433,7 +462,18 @@ impl Server {
         } else {
             self.hover_path(&uri, symbol)
         };
-        let documentation = declaration.map_or("", |item| item.documentation.trim());
+        let source_docs;
+        let documentation = if let Some(item) = declaration {
+            item.documentation.trim()
+        } else if symbol.is_definition
+            && symbol.definition_span == Some(symbol.span)
+            && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
+        {
+            source_docs = declaration_docs(&document.text, symbol.span);
+            &source_docs
+        } else {
+            ""
+        };
         Ok(json!({
             "contents": hover_contents(context, &detail, documentation),
             "range": range(&document.text, symbol.span)
@@ -460,32 +500,7 @@ impl Server {
             .host_for_source(document.source_id)
             .host_type(&resolved)
         {
-            let type_name = declaration
-                .name
-                .rsplit("::")
-                .next()
-                .unwrap_or(&declaration.name);
-            if let Some(enum_definition) = &declaration.enum_definition {
-                let flags = if enum_definition.flags {
-                    ", implements BitFlags"
-                } else {
-                    ""
-                };
-                let variants = enum_definition
-                    .variants
-                    .keys()
-                    .map(|variant| format!("    {variant},"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                return Some(format!(
-                    "// host enum: {}{flags}\nenum {} {{\n{variants}\n}}",
-                    enum_definition.underlying_type, type_name
-                ));
-            }
-            // HostHandle values are opaque in Rils even when their managed
-            // implementation inherits UnityEngine.Object. Keep the hover in
-            // Rils terms and hide the managed class hierarchy.
-            return Some(format!("struct {type_name}"));
+            return Some(host_type_detail(declaration));
         }
         let functions = self
             .host_for_source(document.source_id)
@@ -580,7 +595,64 @@ impl Server {
     }
 }
 
-fn hover_contents(context: Option<String>, declaration: &str, documentation: &str) -> Value {
+pub(super) fn host_type_detail(declaration: &rils_host::HostTypeDeclaration) -> String {
+    let type_name = declaration
+        .name
+        .rsplit("::")
+        .next()
+        .unwrap_or(&declaration.name);
+    if let Some(enum_definition) = &declaration.enum_definition {
+        let flags = if enum_definition.flags {
+            ", implements BitFlags"
+        } else {
+            ""
+        };
+        let variants = enum_definition
+            .variants
+            .keys()
+            .map(|variant| format!("    {variant},"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return format!(
+            "// host enum: {}{flags}\nenum {} {{\n{variants}\n}}",
+            enum_definition.underlying_type, type_name
+        );
+    }
+    // HostHandle values are opaque in Rils even when their managed
+    // implementation inherits UnityEngine.Object. Keep the hover in
+    // Rils terms and hide the managed class hierarchy.
+    format!("struct {type_name}")
+}
+
+fn declaration_docs(text: &str, span: Span) -> String {
+    let Some((before, prefix)) = text[..span.start].rsplit_once('\n') else {
+        return String::new();
+    };
+    // A preceding doc comment belongs to the item starting this line, never an
+    // inline declaration or a generic parameter inside that item.
+    if !matches!(
+        prefix.split_whitespace().last(),
+        Some("struct" | "enum" | "trait" | "type")
+    ) || prefix.contains(['{', '}', ';'])
+    {
+        return String::new();
+    }
+    let mut lines: Vec<_> = before
+        .lines()
+        .rev()
+        .skip_while(|line| line.trim().starts_with("#[") && line.trim().ends_with(']'))
+        .map_while(|line| line.trim_start().strip_prefix("///"))
+        .map(|doc| doc.strip_prefix(' ').unwrap_or(doc))
+        .collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
+pub(super) fn hover_contents(
+    context: Option<String>,
+    declaration: &str,
+    documentation: &str,
+) -> Value {
     let mut blocks = Vec::new();
     if let Some(context) = context {
         blocks.push(format!("```rils\n{context}\n```"));

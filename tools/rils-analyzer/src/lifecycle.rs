@@ -42,7 +42,9 @@ pub(super) fn start() -> Result<(), AnyError> {
     server.load_projects(&initialization)?;
     server.load_host_manifests(&initialization)?;
     server.load_workspace()?;
-    server.run()?;
+    let builtin_documents = initialization.pointer("/initializationOptions/builtinDocuments")
+        == Some(&Value::Bool(true));
+    server.run(builtin_documents)?;
     // Close the outgoing channel before waiting for its writer thread.
     drop(server);
     io_threads.join()?;
@@ -50,7 +52,7 @@ pub(super) fn start() -> Result<(), AnyError> {
 }
 
 impl Server {
-    pub(super) fn run(&mut self) -> Result<(), AnyError> {
+    pub(super) fn run(&mut self, builtin_documents: bool) -> Result<(), AnyError> {
         let mut shutting_down = false;
         while let Ok(message) = self.connection.receiver.recv() {
             match message {
@@ -72,7 +74,7 @@ impl Server {
                         shutting_down = true;
                         continue;
                     }
-                    self.handle_request(request)?;
+                    self.handle_request(request, builtin_documents)?;
                 }
                 Message::Notification(notification) => {
                     if notification.method == "exit" {
@@ -152,14 +154,19 @@ impl Server {
         Ok(())
     }
 
-    pub(super) fn handle_request(&self, request: Request) -> Result<(), AnyError> {
+    pub(super) fn handle_request(
+        &self,
+        request: Request,
+        builtin_documents: bool,
+    ) -> Result<(), AnyError> {
         let result = match request.method.as_str() {
-            "textDocument/definition" => self.definition(&request.params),
+            "textDocument/definition" => self.definition(&request.params, builtin_documents),
             "textDocument/references" => self.references(&request.params),
+            "rils/builtinDocument" => builtin_documents::content(&request.params),
             "textDocument/hover" => self.hover(&request.params),
             "textDocument/signatureHelp" => self.signature_help(&request.params),
             "textDocument/completion" => self.completion(&request.params),
-            "textDocument/inlayHint" => self.inlay_hints(&request.params),
+            "textDocument/inlayHint" => self.inlay_hints(&request.params, builtin_documents),
             "textDocument/documentSymbol" => self.document_symbols(&request.params),
             "textDocument/semanticTokens/full" => self.semantic_tokens(&request.params),
             _ => {

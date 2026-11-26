@@ -1,0 +1,190 @@
+//! Read-only editor documents for declarations compiled into the standard library.
+use super::*;
+use rils_builtins::{BuiltinDeclaration, BuiltinKind};
+use rils_frontend::token::TokenKind;
+use std::{
+    borrow::Cow,
+    sync::{LazyLock, OnceLock},
+};
+
+struct BuiltinDocument {
+    uri: String,
+    text: Cow<'static, str>,
+    name: Span,
+}
+
+/// Map a resolved source occurrence to the same catalog entry used by its hint.
+pub(super) fn type_declaration(
+    symbol: &SymbolOccurrence,
+    path: Option<&str>,
+) -> Option<&'static BuiltinDeclaration> {
+    use rils_frontend::standard_library::{
+        builtin_trait_name, builtin_type_arguments, builtin_type_name,
+    };
+    if symbol.definition_span.is_some() || symbol.definition_id.is_some() {
+        return None;
+    }
+    let name = path.unwrap_or(&symbol.name);
+    let canonical = match symbol.kind {
+        SymbolKind::Type => builtin_type_name(name).or_else(|| {
+            symbol
+                .inferred_type
+                .as_ref()
+                .and_then(builtin_type_arguments)
+                .map(|(d, _)| d.path)
+        }),
+        SymbolKind::Trait => builtin_trait_name(name).or_else(|| match &symbol.inferred_type {
+            Some(Type::Named { name, .. }) => builtin_trait_name(name),
+            _ => None,
+        }),
+        _ => None,
+    }?;
+    rils_builtins::builtin(canonical)
+}
+
+pub(super) fn hover(decl: &BuiltinDeclaration) -> Value {
+    let detail = if decl.kind == BuiltinKind::Trait {
+        DeclarationTypeResolver::builtin_trait_detail(decl.path)
+            .unwrap_or_else(|| format!("trait {}", decl.path))
+    } else {
+        signature(decl)
+    };
+    super::navigation::hover_contents(
+        decl.declaring_module().map(str::to_owned),
+        &detail,
+        decl.documentation.trim(),
+    )
+}
+
+fn signature(declaration: &BuiltinDeclaration) -> String {
+    let name = declaration.path.rsplit("::").next().unwrap();
+    if declaration.type_parameters.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}<{}>", declaration.type_parameters.join(", "))
+    }
+}
+
+impl Server {
+    /// Qualified expressions record their member occurrence separately from
+    /// the owner. Resolve the owner's real token through the module exports.
+    pub(super) fn qualified_builtin_owner(
+        &self,
+        doc: &Document,
+        offset: usize,
+    ) -> Option<(&'static BuiltinDeclaration, Span)> {
+        use TokenKind as K;
+        let tokens = doc.tokens()?;
+        let index = tokens.partition_point(|t| t.span.end <= offset);
+        let token = tokens.get(index)?;
+        if token.span.start > offset
+            || !matches!(token.kind, K::Identifier(_))
+            || tokens.get(index + 1)?.kind != K::ColonColon
+        {
+            return None;
+        }
+        let mut start = index;
+        while start >= 2
+            && tokens[start - 1].kind == K::ColonColon
+            && matches!(
+                tokens[start - 2].kind,
+                K::Identifier(_) | K::Crate | K::Super
+            )
+        {
+            start -= 2;
+        }
+        if start == index {
+            return None;
+        }
+        let segments: Vec<_> = tokens[start..=index]
+            .iter()
+            .step_by(2)
+            .map(|t| text_at(&doc.text, t.span).to_owned())
+            .collect();
+        let declarations = self.completion_declarations(doc)?;
+        let file_module = self.document_module(doc.source_id);
+        let module = self
+            .editor_analysis(doc)?
+            .lexical_module(doc.source_id, offset)
+            .unwrap_or(&file_module);
+        let export = rils_frontend::exports::resolve_export(
+            declarations.module_exports(),
+            module,
+            &segments,
+        )?;
+        if export.span.is_some() || !matches!(export.kind, SymbolKind::Type | SymbolKind::Trait) {
+            return None;
+        }
+        let declaration = rils_builtins::builtin(&export.canonical_path)?;
+        Some((declaration, token.span))
+    }
+}
+
+fn document(path: &str) -> Option<&'static BuiltinDocument> {
+    static DOCUMENTS: LazyLock<HashMap<&str, OnceLock<BuiltinDocument>>> = LazyLock::new(|| {
+        rils_builtins::BUILTINS
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    BuiltinKind::Primitive
+                        | BuiltinKind::Struct
+                        | BuiltinKind::Enum
+                        | BuiltinKind::Trait
+                ) && d.structural_sequence.is_none()
+            })
+            .map(|d| (d.path, OnceLock::new()))
+            .collect()
+    });
+    Some(DOCUMENTS.get(path)?.get_or_init(|| {
+        let declaration = rils_builtins::builtin(path).unwrap();
+        let stem = format!("rils-stdlib:/{}", path.replace("::", "/"));
+        let name = path.rsplit("::").next().unwrap();
+        if let Some(source) = declaration.source
+            && declaration.kind != BuiltinKind::Primitive
+            && let Ok(tokens) = lex(source)
+            && let Some(span) = tokens.windows(2).find_map(|pair| {
+                (matches!(
+                    pair[0].kind,
+                    TokenKind::Struct | TokenKind::Enum | TokenKind::Trait
+                ) && matches!(&pair[1].kind, TokenKind::Identifier(ident) if ident == name))
+                .then_some(pair[1].span)
+            })
+        {
+            return BuiltinDocument {
+                uri: format!("{stem}.rils"),
+                text: source.into(),
+                name: span,
+            };
+        }
+        let mut text = format!(
+            "# {}\n\n{}\n",
+            signature(declaration),
+            declaration.documentation.trim()
+        );
+        if let Some(source) = declaration.source {
+            text.push_str(&format!("\n```rils\n{}\n```\n", source.trim()));
+        }
+        BuiltinDocument {
+            uri: format!("{stem}.md"),
+            text: text.into(),
+            name: Span::new(2, 2 + name.len()),
+        }
+    }))
+}
+
+pub(super) fn location(path: &str) -> Option<Value> {
+    let doc = document(path)?;
+    Some(json!({"uri": doc.uri, "range": range(&doc.text, doc.name)}))
+}
+
+pub(super) fn content(params: &Value) -> Result<Value, AnyError> {
+    let path = string_at(params, &["path"])?;
+    let doc = path
+        .strip_prefix('/')
+        .and_then(|s| s.rsplit_once('.'))
+        .and_then(|(stem, _)| document(&stem.replace('/', "::")))
+        .filter(|doc| doc.uri.strip_prefix("rils-stdlib:") == Some(&path))
+        .ok_or_else(|| invalid_data("unknown standard library document"))?;
+    Ok(json!({"text": doc.text, "selection": range(&doc.text, doc.name)}))
+}

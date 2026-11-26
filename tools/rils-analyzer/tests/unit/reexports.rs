@@ -247,7 +247,7 @@ fn stable_identities_follow_live_edits_retargeting_and_deletion_across_projects(
         } else {
             assert_eq!(declared_id(&server, &origin, "compute"), compute);
             let location = server
-                .definition(&at(&server, &main, "calculate(41)"))
+                .definition(&at(&server, &main, "calculate(41)"), true)
                 .unwrap();
             assert_eq!(location["uri"], origin);
             assert_eq!(location["range"]["start"]["line"], 4);
@@ -307,7 +307,9 @@ fn constant_pattern_alias_navigates_to_its_source_and_tracks_edits() {
         .unwrap()
         .diagnostics;
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let definition = server.definition(&at(&server, &main, "On =>")).unwrap();
+    let definition = server
+        .definition(&at(&server, &main, "On =>"), true)
+        .unwrap();
     assert_eq!(definition["uri"], origin);
     assert_eq!(
         definition["range"]["start"],
@@ -357,7 +359,7 @@ fn reexports_share_navigation_hover_completion_and_reference_identity() {
         );
     }
     let call = at(&server, &main, "calculate(41)");
-    let definition = server.definition(&call).unwrap();
+    let definition = server.definition(&call, true).unwrap();
     assert_eq!(definition["uri"], origin);
     assert_eq!(
         definition["range"]["start"],
@@ -371,7 +373,9 @@ fn reexports_share_navigation_hover_completion_and_reference_identity() {
             .contains("value: i32"),
         "{hover}"
     );
-    let field = server.definition(&at(&server, &main, "value\n")).unwrap();
+    let field = server
+        .definition(&at(&server, &main, "value\n"), true)
+        .unwrap();
     assert_eq!(field["uri"], origin);
     let completion = server
         .completion(&at(&server, &main, "calculate, Data"))
@@ -439,7 +443,7 @@ fn edits_retarget_exports_without_changing_project_ids_or_crossing_projects() {
         )
         .unwrap();
     let target = server
-        .definition(&at(&server, &main, "calculate(41)"))
+        .definition(&at(&server, &main, "calculate(41)"), true)
         .unwrap();
     assert_eq!(
         target["range"]["start"],
@@ -453,7 +457,7 @@ fn edits_retarget_exports_without_changing_project_ids_or_crossing_projects() {
         .unwrap();
     assert_eq!(
         server
-            .definition(&at(&server, &main, "calculate(41)"))
+            .definition(&at(&server, &main, "calculate(41)"), true)
             .unwrap(),
         target
     );
@@ -476,7 +480,7 @@ fn edits_retarget_exports_without_changing_project_ids_or_crossing_projects() {
     let other_main = path_to_file_uri(&root.join("two/src/main.rils"));
     assert_eq!(
         server
-            .definition(&at(&server, &other_main, "calculate(41)"))
+            .definition(&at(&server, &other_main, "calculate(41)"), true)
             .unwrap()["uri"],
         path_to_file_uri(&root.join("two/src/origin.rils"))
     );

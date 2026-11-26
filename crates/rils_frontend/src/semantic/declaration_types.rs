@@ -152,6 +152,10 @@ impl DeclarationTypeResolver {
         self.types.contains(name)
     }
 
+    pub(crate) fn is_host_type(&self, name: &str) -> bool {
+        self.host_types.contains(name)
+    }
+
     /// Generic arity of a source type path before transparent alias expansion.
     pub fn type_parameter_count(&self, name: &str, module: &[String]) -> Option<usize> {
         let path = self.path(name, module, &mut HashSet::new())?;
@@ -601,11 +605,7 @@ impl DeclarationTypeResolver {
         let mut output = String::new();
         let mut name = String::new();
         let flush = |name: &mut String, output: &mut String| {
-            if self.types.contains(name) && !self.host_types.contains(name) {
-                output.push_str(name.rsplit("::").next().unwrap_or(name));
-            } else {
-                output.push_str(name);
-            }
+            output.push_str(self.display_name(name));
             name.clear();
         };
         for ch in text.chars() {
@@ -618,6 +618,14 @@ impl DeclarationTypeResolver {
         }
         flush(&mut name, &mut output);
         output
+    }
+
+    pub(crate) fn display_name<'a>(&self, name: &'a str) -> &'a str {
+        if self.types.contains(name) && !self.host_types.contains(name) {
+            name.rsplit("::").next().unwrap_or(name)
+        } else {
+            name
+        }
     }
 
     fn path(

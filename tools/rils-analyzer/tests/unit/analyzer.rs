@@ -32,6 +32,15 @@ mod partial_order;
 #[path = "unary_traits.rs"]
 mod unary_traits;
 
+fn hint_text(hint: &serde_json::Value) -> String {
+    hint["label"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["value"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
 fn positions_use_utf16_characters() {
     let source = "let 鍚嶅瓧 = \"馃榾\";\n鍚嶅瓧";
@@ -1044,10 +1053,13 @@ impl Counter {
         Some("```rils\ncrate\n```\n\n```rils\nstruct Counter {\n    value: i32,\n}\n```")
     );
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": self_type_position[0], "character": self_type_position[1] }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": self_type_position[0], "character": self_type_position[1] }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(
         definition["range"]["start"],
@@ -1067,10 +1079,13 @@ impl Counter {
         Some("```rils\nCounter\n```\n\n```rils\nfn new(value: i32) -> Self\n```")
     );
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": method_position[0], "character": method_position[1] }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": method_position[0], "character": method_position[1] }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(
         definition["range"]["start"],
@@ -1728,10 +1743,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         "{completion}"
     );
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 1, "character": 20 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 1, "character": 20 }
+            }),
+            true,
+        )
         .unwrap();
     let expected_uri = path_to_file_uri(&scripts.join("math.rils"));
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
@@ -1775,19 +1793,22 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(use_hover["contents"], hover["contents"]);
     let hints = server
-        .inlay_hints(&json!({
-            "textDocument": { "uri": uri },
-            "range": {
-                "start": { "line": 0, "character": 0 },
-                "end": { "line": 1, "character": 50 }
-            }
-        }))
+        .inlay_hints(
+            &json!({
+                "textDocument": { "uri": uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 1, "character": 50 }
+                }
+            }),
+            true,
+        )
         .unwrap();
-    assert!(
-        hints
-            .as_array()
-            .is_some_and(|hints| { hints.iter().any(|hint| hint["label"] == ": Sum") })
-    );
+    assert!(hints.as_array().is_some_and(|hints| {
+        hints.iter().any(|hint| {
+            hint_text(hint) == ": Sum" && hint["label"][1]["location"]["uri"] == expected_uri
+        })
+    }));
     let field_hover = server
         .hover(&json!({
             "textDocument": { "uri": uri },
@@ -1799,10 +1820,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         Some("```rils\ncrate::math::Sum\n```\n\n```rils\nvalue: i32\n```")
     );
     let field_definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 1, "character": 42 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 1, "character": 42 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(
         field_definition["uri"].as_str(),
@@ -1816,10 +1840,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(literal_field_hover["contents"], field_hover["contents"]);
     let literal_field_definition = server
-        .definition(&json!({
-            "textDocument": { "uri": expected_uri },
-            "position": { "line": 2, "character": 50 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": expected_uri },
+                "position": { "line": 2, "character": 50 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(
         literal_field_definition["uri"].as_str(),
@@ -1831,10 +1858,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .update_document(uri.clone(), multiple_globs.into())
         .unwrap();
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 2, "character": 13 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 2, "character": 13 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
     let references = server
@@ -1889,10 +1919,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         },
     );
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 1, "character": 13 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 1, "character": 13 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
 
@@ -1906,10 +1939,13 @@ fn completes_project_modules_public_items_and_crate_aliases() {
             .any(|diagnostic| diagnostic.message.contains("undefined name `add`"))
     );
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 1, "character": 13 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 1, "character": 13 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
 
@@ -2035,10 +2071,13 @@ fn enum_variant_paths_go_to_variant_declarations() {
     let server = test_server(&uri, text, HostContract::new());
 
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 4, "character": 26 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 4, "character": 26 }
+            }),
+            true,
+        )
         .unwrap();
 
     assert_eq!(definition["uri"].as_str(), Some(uri.as_str()));
@@ -2061,10 +2100,13 @@ fn enum_variant_paths_go_to_variant_declarations() {
         Some("```rils\ncrate\n```\n\n```rils\nenum Priority {\n    Low,\n    High,\n}\n```")
     );
     let pattern_type_definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": 6, "character": 6 }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 6, "character": 6 }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(pattern_type_definition["uri"].as_str(), Some(uri.as_str()));
     assert_eq!(
@@ -2120,13 +2162,13 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
     }));
 
     let hints = server
-        .inlay_hints(&json!({ "textDocument": { "uri": vscode_uri } }))
+        .inlay_hints(&json!({ "textDocument": { "uri": vscode_uri } }), true)
         .unwrap();
     assert!(
         hints
             .as_array()
             .is_some_and(|hints| hints.iter().any(|hint| {
-                hint["label"] == ": &mut Vec<Task>"
+                hint_text(hint) == ": &mut Vec<Task>"
                     && hint["position"] == json!({ "line": 18, "character": 17 })
             }))
     );
@@ -2134,7 +2176,7 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         hints
             .as_array()
             .is_some_and(|hints| hints.iter().any(|hint| {
-                hint["label"] == ": Task"
+                hint_text(hint) == ": Task"
                     && hint["position"] == json!({ "line": 27, "character": 16 })
             }))
     );
@@ -2175,10 +2217,13 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
             )
         );
         let definition = server
-            .definition(&json!({
-                "textDocument": { "uri": vscode_uri },
-                "position": { "line": line, "character": character }
-            }))
+            .definition(
+                &json!({
+                    "textDocument": { "uri": vscode_uri },
+                    "position": { "line": line, "character": character }
+                }),
+                true,
+            )
             .unwrap();
         assert_eq!(definition["uri"].as_str(), Some(uri.as_str()));
     }
@@ -2191,13 +2236,13 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         .update_document(vscode_uri.clone(), explicit_iterator)
         .unwrap();
     let hints = server
-        .inlay_hints(&json!({ "textDocument": { "uri": vscode_uri } }))
+        .inlay_hints(&json!({ "textDocument": { "uri": vscode_uri } }), true)
         .unwrap();
     assert!(
         hints
             .as_array()
             .is_some_and(|hints| hints.iter().any(|hint| {
-                hint["label"] == ": Task"
+                hint_text(hint) == ": Task"
                     && hint["position"] == json!({ "line": 27, "character": 16 })
             }))
     );
@@ -2241,10 +2286,13 @@ fn task_board_project_resolves_definitions_across_modules() {
     let offset = text.find("high_task").expect("cross-module function use");
     let [line, character] = position(&text, offset);
     let definition = server
-        .definition(&json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line, "character": character }
-        }))
+        .definition(
+            &json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character }
+            }),
+            true,
+        )
         .unwrap();
     assert_eq!(
         definition["uri"].as_str(),
