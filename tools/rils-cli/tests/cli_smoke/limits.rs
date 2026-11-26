@@ -44,7 +44,7 @@ fn step_budget_applies_to_source_bytecode_and_project_entry_points() {
             if run_command {
                 command.arg("run");
             }
-            command.arg(path);
+            command.arg(path).arg("--print-result");
             if let Some(budget) = budget {
                 command.args(["--max-steps", budget]);
             }
@@ -52,14 +52,14 @@ fn step_budget_applies_to_source_bytecode_and_project_entry_points() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             if budget == Some("10") {
                 assert!(!output.status.success(), "budget ignored by {command:?}");
+                assert!(output.stdout.is_empty(), "{command:?}");
                 assert!(
                     stderr.contains("execution exceeded the 10 step limit"),
                     "{stderr}"
                 );
             } else {
                 assert!(output.status.success(), "{command:?}: {stderr}");
-                let expected = if path == &bytecode { "100" } else { "" };
-                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "100");
             }
         }
     }
@@ -119,6 +119,7 @@ fn cli_can_run_beyond_the_embedded_api_default_step_budget() {
     let bytecode = directory.join("long_loop.rilbc");
     module.write_file(&bytecode).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+        .arg("--print-result")
         .arg(&bytecode)
         .output()
         .unwrap();

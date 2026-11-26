@@ -93,6 +93,16 @@ rils repl
 VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑器或自定义 LSP 客户端需要直接配置
 `rils-analyzer` 命令。
 
+### 命令行输出
+
+运行源码、项目目录或字节码时，程序写入标准输出的内容会直接出现在终端。需要同时查看入口的返回值时，加上 `--print-result`。成功执行后，CLI 会将非 `()` 返回值追加到标准输出，并在值的末尾换行。REPL 默认回显每次输入的非 `()` 结果。
+
+```console
+rils --print-result examples/hello.rils
+rils run --print-result path/to/project
+rils run --print-result scripts/main.rilbc
+```
+
 ### 命令行执行步数
 
 CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 100 万步上限。64 位程序的默认值

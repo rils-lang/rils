@@ -1,0 +1,3 @@
+print!("first");
+println!(" line");
+print!("last");

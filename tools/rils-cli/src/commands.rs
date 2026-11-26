@@ -5,37 +5,36 @@ use std::{
 };
 
 use clap::Parser;
-use rils::{BytecodeModule, Engine, ExecutionLimits, HostContract, Project, RilsLibrary};
+use rils::{BytecodeModule, HostContract, RilsLibrary};
 
 use crate::args::{Cli, CliCommand, HostManifestCommand, LibraryCommand};
+
+mod execution;
 
 pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     let cli = Cli::try_parse_from(std::iter::once("rils".to_owned()).chain(arguments))
         .unwrap_or_else(|error| error.exit());
     let limits = cli.execution_limits();
-    match (cli.command, cli.script) {
-        (None, None) => run_project(Path::new("."), limits),
-        (None, Some(path))
-            if Path::new(&path)
-                .extension()
-                .is_some_and(|extension| extension == "rilbc") =>
-        {
-            run_bytecode(&path, limits)
-        }
-        (None, Some(path)) => run_path(&path, limits),
-        (Some(CliCommand::Repl), None) => crate::repl::run(limits),
-        (Some(CliCommand::Compile { output, strip }), None) => {
+    match cli.into_command().unwrap_or_else(|error| error.exit()) {
+        CliCommand::Run(options) => match execution::run(options, limits) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
+        CliCommand::Repl => crate::repl::run(limits),
+        CliCommand::Compile { output, strip } => {
             compile_file(&output.input, output.output.as_deref(), strip)
         }
-        (Some(CliCommand::Verify { path }), None) => verify_bytecode(&path),
-        (Some(CliCommand::Run { path }), None) => run_path(&path, limits),
-        (Some(CliCommand::Library { command }), None) => match command {
+        CliCommand::Verify { path } => verify_bytecode(&path),
+        CliCommand::Library { command } => match command {
             LibraryCommand::Compile(command) => {
                 compile_library(&command.input, command.output.as_deref())
             }
             LibraryCommand::Verify { path } => verify_library(&path),
         },
-        (Some(CliCommand::HostManifest { command }), None) => match command {
+        CliCommand::HostManifest { command } => match command {
             HostManifestCommand::Compile(command) => {
                 compile_host_manifest(&command.input, command.output.as_deref())
             }
@@ -44,7 +43,6 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
             }
             HostManifestCommand::Link { input, output } => link_host_manifests(&input, &output),
         },
-        (_, Some(_)) => unreachable!("clap does not allow a command and script together"),
     }
 }
 
@@ -300,102 +298,6 @@ fn verify_bytecode(path: &str) -> ExitCode {
         }
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run_bytecode(path: &str, limits: ExecutionLimits) -> ExitCode {
-    let module = match BytecodeModule::read_file(path) {
-        Ok(module) => module,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match module.execute_with_limits(limits) {
-        Ok(value) => {
-            if !value.is_unit() {
-                println!("{value}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            if let Some(source_name) = module.source_name(error.span.source) {
-                eprintln!(
-                    "{error} at {source_name}:{}..{}",
-                    error.span.start, error.span.end
-                );
-            } else {
-                eprintln!("{error}");
-            }
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run_path(path: &str, limits: ExecutionLimits) -> ExitCode {
-    let path = Path::new(path);
-    if path.is_dir() {
-        return run_project(path, limits);
-    }
-    if path
-        .extension()
-        .is_some_and(|extension| extension == "rils")
-    {
-        return run_source_file(path, limits);
-    }
-    run_bytecode(path.to_string_lossy().as_ref(), limits)
-}
-
-fn run_project(directory: &Path, limits: ExecutionLimits) -> ExitCode {
-    let manifest = directory.join("rils.toml");
-    if !manifest.is_file() {
-        let main = directory.join("main.rils");
-        if main.is_file() {
-            return run_source_file(main, limits);
-        }
-        eprintln!(
-            "no main.rils entry point in `{}`; specify an entry file",
-            directory.display()
-        );
-        return ExitCode::FAILURE;
-    }
-    let project = match Project::from_file(&manifest) {
-        Ok(project) => project,
-        Err(error) => {
-            eprintln!("failed to load `{}`: {error}", manifest.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    let Some(entry) = project
-        .source_roots()
-        .iter()
-        .map(|source_root| source_root.join("main.rils"))
-        .find(|candidate| candidate.is_file())
-    else {
-        eprintln!("project `{}` has no main.rils entry point", project.name());
-        return ExitCode::FAILURE;
-    };
-    run_source_file(&entry, limits)
-}
-
-fn run_source_file(path: impl AsRef<Path>, limits: ExecutionLimits) -> ExitCode {
-    let path = path.as_ref();
-    let source = match fs::read_to_string(path) {
-        Ok(source) => source,
-        Err(error) => {
-            eprintln!("failed to read `{}`: {error}", path.display());
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let mut engine = Engine::new();
-    engine.set_execution_limits(limits);
-    match engine.eval_file(path) {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{}", error.render(path.to_string_lossy().as_ref(), &source));
             ExitCode::FAILURE
         }
     }

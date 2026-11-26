@@ -67,9 +67,11 @@ time decoding and verifying an in-memory image and dropping the module. Compilat
 I/O and the initial check of the script result are outside both measurements.
 
 For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
-each revision's release CLI and run each image with its matching CLI. Its `main` fixes the
-loop count at 10,000. Alternate the revision order across samples and record file sizes
-separately from elapsed time. These measurements also include process startup and file I/O.
+each revision's release CLI and run each image with its matching CLI. Use
+`rils run --print-result <image>` to check the return value of 10,000. Older CLIs
+that predate the flag print bytecode results by default. Alternate the revision order
+across samples and record file sizes separately from elapsed time. These measurements
+also include process startup and file I/O.
 
 `vm-modular-loop` runs the i32 recurrence `x = (x * 17 + 11) % 1000003`, starting at 1,
 with a separate loop counter. At 10,000 iterations its result must be 79,974;
