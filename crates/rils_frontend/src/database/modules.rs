@@ -25,6 +25,7 @@ pub struct ModuleData {
 /// Stable module identities and parent relationships for one project session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleGraph {
+    pub(crate) source_packages: std::sync::Arc<HashMap<SourceId, String>>,
     modules: BTreeMap<ModuleId, ModuleData>,
     next: u32,
     by_path: HashMap<String, ModuleId>,
@@ -45,6 +46,11 @@ pub struct ProjectSemanticIndex {
 }
 
 impl ProjectSemanticIndex {
+    pub fn register_dependency_source(&mut self, source: SourceId, dependency: &str) {
+        std::sync::Arc::make_mut(&mut self.modules.source_packages)
+            .insert(source, dependency.to_owned());
+    }
+
     pub fn register(&mut self, path: &str, source: SourceId) -> ModuleId {
         self.modules.register(path, source)
     }

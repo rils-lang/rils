@@ -3,6 +3,50 @@
 use super::*;
 
 impl Checker<'_> {
+    pub(super) fn check_field_access(&mut self, owner: &Type, name: &str, span: Span) {
+        if let Some((visibility, false)) =
+            self.declaration_types
+                .field_access(owner, name, &self.module_path, span.source)
+        {
+            let reason = match &visibility {
+                crate::ast::Visibility::Private => "private".to_string(),
+                crate::ast::Visibility::Restricted(crate::ast::VisibilityScope::Crate) => {
+                    "restricted to its declaring package".into()
+                }
+                _ => format!("restricted by `{visibility}`"),
+            };
+            self.visibility_error(format!("field `{name}` of `{owner}` is {reason}"), span);
+        }
+    }
+
+    pub(super) fn check_pattern_fields(&mut self, pattern: &crate::ast::Pattern) {
+        use crate::ast::Pattern;
+        match pattern {
+            Pattern::Record {
+                path,
+                fields,
+                field_spans,
+                ..
+            } => {
+                let owner = self.declaration_types.constructor_type(
+                    &path.join("::"),
+                    &[],
+                    &self.module_path,
+                );
+                for ((name, child), span) in fields.iter().zip(field_spans) {
+                    self.check_field_access(&owner, name, *span);
+                    self.check_pattern_fields(child);
+                }
+            }
+            Pattern::TupleVariant { fields, .. } => {
+                for child in fields {
+                    self.check_pattern_fields(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn visibility_error(&mut self, message: String, span: Span) {
         self.visibility_diagnostics
             .push(AnalysisDiagnostic::error(message.clone(), span));
@@ -47,6 +91,25 @@ impl Checker<'_> {
     }
 
     pub(super) fn check_statement_type_visibility(&mut self, statement: &Stmt) {
+        let mut check_scope = |visibility: &crate::ast::Visibility, span: Span| {
+            if matches!(visibility, crate::ast::Visibility::Restricted(_))
+                && let Err(reason) = self.declaration_types.validate_visibility(
+                    visibility,
+                    &self.module_path,
+                    span.source,
+                )
+            {
+                self.visibility_error(format!("{visibility}: {reason}"), span);
+            }
+        };
+        if let Some(visibility) = statement.visibility() {
+            check_scope(&visibility, statement.span());
+        }
+        if let Stmt::Struct { fields, .. } = statement {
+            for field in fields {
+                check_scope(&field.visibility, field.span);
+            }
+        }
         let mut types = Vec::new();
         match statement {
             Stmt::Let {

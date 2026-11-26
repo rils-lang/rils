@@ -53,7 +53,7 @@ impl Declarations {
                 } => declarations.structs.push(Rc::new(StructType {
                     name,
                     generic_parameters,
-                    fields: resolve_fields(fields),
+                    fields: resolve_fields(fields.into_iter().map(|field| field.field).collect()),
                     field_indices: Default::default(),
                     opaque_native: false,
                     methods: RefCell::default(),

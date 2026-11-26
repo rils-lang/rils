@@ -35,7 +35,7 @@ fn declarations() -> (Vec<Rc<StructType>>, Vec<Rc<EnumType>>) {
             } => structs.push(Rc::new(StructType {
                 name,
                 generic_parameters,
-                fields,
+                fields: fields.into_iter().map(|field| field.field).collect(),
                 field_indices: Default::default(),
                 opaque_native: false,
                 methods: RefCell::default(),

@@ -94,6 +94,7 @@ impl Parser<'_> {
 
         if self.take(&TokenKind::LeftBrace).is_some() {
             let mut fields = Vec::new();
+            let mut field_spans = Vec::new();
             while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
                 let (field_name, field_span) =
                     self.expect_identifier("expected field name in record pattern")?;
@@ -115,12 +116,14 @@ impl Parser<'_> {
                     }
                 };
                 fields.push((field_name, pattern));
+                field_spans.push(field_span);
                 if self.take(&TokenKind::Comma).is_none() {
                     break;
                 }
             }
             let right = self.expect(&TokenKind::RightBrace, "expected `}` after record pattern")?;
             return Ok(Pattern::Record {
+                field_spans,
                 path,
                 fields,
                 span: start.merge(right.span),

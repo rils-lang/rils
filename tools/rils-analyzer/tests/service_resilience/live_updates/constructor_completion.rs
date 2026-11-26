@@ -1,6 +1,116 @@
 use super::*;
 
 #[test]
+fn field_hover_and_incomplete_completions_follow_the_accessing_module() {
+    let path = fixture("live_updates/field_visibility.rils");
+    let template = fs::read_to_string(&path).unwrap();
+    let mut client = Client::start(json!({"capabilities": {}}), None);
+    open(&mut client, &path, &template);
+    let hover = client.request("textDocument/hover", at(&path, &template, "fn scoped()", 4));
+    assert!(
+        hover["result"]
+            .to_string()
+            .contains("pub(in crate::model) fn scoped"),
+        "{hover}"
+    );
+    for (field, expected) in [
+        ("packet.hidden", "hidden: i32"),
+        ("packet.timestamp", "pub(crate) timestamp: i32"),
+        ("packet.value", "pub value: i32"),
+        ("error.message", "pub message: string"),
+    ] {
+        let hover = client.request(
+            "textDocument/hover",
+            at(&path, &template, field, field.find('.').unwrap() + 2),
+        );
+        assert!(hover["result"].to_string().contains(expected), "{hover}");
+    }
+    let pattern = client.request(
+        "textDocument/hover",
+        at(&path, &template, "timestamp: stamp", 1),
+    );
+    assert!(
+        pattern["result"]
+            .to_string()
+            .contains("pub(crate) timestamp: i32"),
+        "{pattern}"
+    );
+    for (i, (original, edit, inside)) in [
+        ("packet.hidden", "packet.", true),
+        ("packet.timestamp + packet.value", "packet.", false),
+        ("packet.timestamp + packet.value", "Reading { ", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cursor = template.find(original).unwrap() + edit.len();
+        let text = template.replace(original, edit);
+        change(&mut client, &path, &text, i as u32 + 2);
+        let response = client.request(
+            "textDocument/completion",
+            at(&path, &text, &text[..cursor], cursor),
+        );
+        let items = response["result"].as_array().unwrap();
+        for (name, expected) in [
+            ("timestamp", "pub(crate) timestamp: i32"),
+            ("value", "pub value: i32"),
+        ] {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["label"] == name && item["detail"] == expected),
+                "{edit}: {items:?}"
+            );
+        }
+        assert_eq!(
+            items.iter().any(|item| item["label"] == "hidden"),
+            inside,
+            "{items:?}"
+        );
+    }
+    let cursor = template.find("error.message").unwrap() + "error.".len();
+    let text = template.replace("error.message", "error.");
+    change(&mut client, &path, &text, 10);
+    let response = client.request(
+        "textDocument/completion",
+        at(&path, &text, &text[..cursor], cursor),
+    );
+    assert!(
+        response["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "message" && item["detail"] == "pub message: string"),
+        "{response}"
+    );
+    for (original, edit, inside) in [
+        ("helpers::internal()", "helpers::", true),
+        ("packet.timestamp + packet.value", "model::helpers::", false),
+    ] {
+        let cursor = template.find(original).unwrap() + edit.len();
+        let text = template.replace(original, edit);
+        change(&mut client, &path, &text, if inside { 11 } else { 12 });
+        let response = client.request(
+            "textDocument/completion",
+            at(&path, &text, &text[..cursor], cursor),
+        );
+        let items = response["result"].as_array().unwrap();
+        for name in ["internal", "scoped"] {
+            assert_eq!(
+                items.iter().any(|item| item["label"] == name),
+                inside,
+                "{response}"
+            );
+        }
+        assert!(
+            !items.iter().any(|item| item["label"] == "secret"),
+            "{response}"
+        );
+    }
+    client.shutdown();
+}
+
+#[test]
 fn completions_follow_the_constructor_and_trait_declarations_at_the_cursor() {
     let path = fixture("live_updates/constructor_edit.rils");
     let template = fs::read_to_string(&path).unwrap();

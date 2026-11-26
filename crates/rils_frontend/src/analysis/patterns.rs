@@ -73,19 +73,32 @@ impl Analyzer {
                     span: *span,
                 });
             }
-            Pattern::Record { path, fields, span } => {
+            Pattern::Record {
+                path,
+                fields,
+                span,
+                field_spans,
+            } => {
                 self.pattern_variant_symbols(
                     semantic_path.as_deref().unwrap_or(path),
                     *span,
                     false,
                 );
                 let mut resolved = None;
-                for (index, (_, field)) in fields.iter().enumerate() {
+                let owner = semantic_path.as_deref().unwrap_or(path).join("::");
+                for (index, ((name, field), name_span)) in
+                    fields.iter().zip(field_spans).enumerate()
+                {
+                    // Shorthand binds a variable at the same token.
+                    if field.span() != *name_span {
+                        self.record_field_symbol(&owner, name, *name_span);
+                    }
                     if let Some(field) = self.pattern(field) {
                         resolved.get_or_insert_with(|| fields.clone())[index].1 = field;
                     }
                 }
                 return resolved.map(|fields| Pattern::Record {
+                    field_spans: field_spans.clone(),
                     path: path.clone(),
                     fields,
                     span: *span,

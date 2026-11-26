@@ -3,7 +3,7 @@ mod record;
 
 impl Server {
     pub(super) fn completion(&self, params: &Value) -> Result<Value, AnyError> {
-        let (uri, document, offset) = self.document_and_offset(params)?;
+        let (_, document, offset) = self.document_and_offset(params)?;
         let host = self.host_for_source(document.source_id);
         let exports = self.external_exports_for_source(document.source_id);
         let prefix = completion_prefix(&document.text, offset);
@@ -30,20 +30,18 @@ impl Server {
         };
         if let Some(slot) = slot {
             let Some(fields) = declarations().and_then(|decls| {
-                decls.constructor_fields(&slot.owner, module_at(slot.owner_offset))
+                decls.constructor_field_completions(
+                    &slot.owner,
+                    module_at(slot.owner_offset),
+                    document.source_id,
+                )
             }) else {
                 return Ok(json!([]));
             };
             let items = fields
                 .into_iter()
                 .filter(|(name, _)| name.starts_with(&prefix) && !slot.used.contains(name))
-                .map(|(name, ty)| {
-                    declared_completion(
-                        &name,
-                        SymbolKind::Field,
-                        &rils_frontend::analysis::field_detail(&name, &ty),
-                    )
-                })
+                .map(|(name, detail)| declared_completion(&name, SymbolKind::Field, &detail))
                 .collect::<Vec<_>>();
             return Ok(json!(items));
         }
@@ -88,14 +86,25 @@ impl Server {
                         fields
                             .iter()
                             .filter(|(name, _)| name.starts_with(&member_prefix))
-                            .map(|(name, ty)| {
-                                let detail = rils_frontend::analysis::field_detail(name, ty);
+                            .filter_map(|(name, ty)| {
+                                let index = name.parse::<usize>().ok();
+                                let detail = if index.is_some() {
+                                    rils_frontend::analysis::field_detail(name, ty)
+                                } else {
+                                    declarations()?.visible_field_detail(
+                                        receiver_type,
+                                        name,
+                                        ty,
+                                        module_at(dot_offset),
+                                        document.source_id,
+                                    )?
+                                };
                                 let mut item =
                                     declared_completion(name, SymbolKind::Field, &detail);
-                                if let Ok(index) = name.parse::<usize>() {
+                                if let Some(index) = index {
                                     item["sortText"] = json!(format!("{index:020}"));
                                 }
-                                item
+                                Some(item)
                             }),
                     );
                     // The shared signature has already substituted Self and
@@ -431,8 +440,17 @@ impl Server {
                 "sortText": format!("1_{name}")
             }));
         }
-        self.add_project_completions(
-            &uri,
+        let decls = declarations();
+        let completion_exports = if exports.is_empty() {
+            decls
+                .as_ref()
+                .map_or(exports.as_ref(), |decls| decls.module_exports())
+        } else {
+            &exports
+        };
+        crate::project_completion::add_project_completions(
+            completion_exports,
+            module_at(owner_end),
             &qualifier,
             &member_prefix,
             &mut module_names,

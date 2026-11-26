@@ -1,6 +1,150 @@
 use rils_bytecode::{BytecodeModule, compile};
 
 #[test]
+fn restricted_declarations_fields_and_reexports_agree_across_backends() {
+    let template = include_str!("fixtures/module_visibility/restricted.rils");
+    let source = template.replace("BODY", "area::reader::run()");
+    assert_eq!(
+        rils_runtime::eval_value(&source)
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    let module = compile(&source).unwrap();
+    assert!(module.call_value("area::store::hook", vec![]).is_err());
+    assert!(module.call_value("area::store::build", vec![]).is_err());
+    assert_eq!(
+        module
+            .call_value("area::reader::external", vec![])
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    assert_eq!(
+        BytecodeModule::from_bytes(&module.to_bytes().unwrap())
+            .unwrap()
+            .execute_value()
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    for (source, expected) in [
+        (template.replace("BODY", "area::store::build()"), "private"),
+        (
+            template
+                .replace("BODY", "0")
+                .replace("packet.value + super::adjustment()", "packet.secret"),
+            "pub(self)",
+        ),
+        (
+            template
+                .replace("BODY", "0")
+                .replace("pub(in self) use self::store", "pub use self::store"),
+            "private",
+        ),
+        (
+            template.replace("BODY", "0").replace(
+                "pub(in crate::area) value",
+                "pub(in crate::area::reader) value",
+            ),
+            "ancestor",
+        ),
+        (
+            template
+                .replace("BODY", "0")
+                .replace("pub(in self) use self::store", "pub(crate) use self::store"),
+            "private",
+        ),
+        ("pub(super) struct Record;".into(), "package root"),
+        ("mod api { pub fn item() -> i32 { 1 } } mod bridge { pub(self) use crate::api::*; } bridge::item()".into(), "private"),
+        ("mod api { pub struct Item; } mod bridge { pub(self) use crate::api::Item as Alias; } fn make() -> bridge::Alias { api::Item }".into(), "private"),
+        ("pub(in some::path) fn read() {}".into(), "must start"),
+        ("pub() fn read() {}".into(), "expected"),
+        ("pub(crate) let hidden = 1;".into(), "only allowed"),
+    ] {
+        let interpreted = rils_runtime::eval_value(&source).unwrap_err();
+        let compiled = compile(&source).err().expect("invalid visibility accepted");
+        for message in [interpreted.to_string(), compiled.message] {
+            assert!(message.contains(expected), "{source}: {message}");
+        }
+    }
+}
+
+#[test]
+fn struct_field_visibility_applies_to_places_literals_and_nested_patterns() {
+    let template = include_str!("fixtures/module_visibility/fields.rils");
+    for body in [
+        "let p = make(); p.hidden",
+        "let mut p = make(); p.hidden = 1; 0",
+        "let p = make(); let r = &p.hidden; *r",
+        "Alias { shared: 1, hidden: 2 }.shared",
+        "match Some(make()) { Some(Alias { shared: _, hidden: n }) => n, None => 0 }",
+    ] {
+        let source = template.replace("BODY", body);
+        let interpreted = rils_runtime::eval_value(&source).unwrap_err();
+        let compiled = compile(&source).err().expect("accepted private field");
+        for (message, span) in [
+            (interpreted.to_string(), interpreted.span()),
+            (compiled.message, compiled.span),
+        ] {
+            assert!(
+                message.contains("field `hidden`") && message.contains("private"),
+                "{body}: {message}"
+            );
+            assert_eq!(&source[span.start..span.end], "hidden");
+        }
+    }
+    let source = template.replace("BODY", "make().shared + model::nested::read()");
+    let module = compile(&source).unwrap();
+    let disk = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        rils_runtime::eval_value(&source).unwrap(),
+        module.execute_value().unwrap(),
+        disk.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(42));
+    }
+}
+
+#[test]
+fn crate_visible_fields_follow_path_dependency_ownership() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/module_visibility/field_packages/app/src");
+    let public = root.join("main.rils");
+    let module = rils_bytecode::compile_file(&public).unwrap();
+    assert_eq!(module.execute_value().unwrap().get_cloned::<i32>(), Ok(42));
+    assert_eq!(
+        rils_runtime::Engine::new()
+            .eval_file_value(public)
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    let denied = root.join("denied_fn.rils");
+    let error = rils_bytecode::compile_file(&denied)
+        .err()
+        .expect("accepted dependency internal function");
+    assert!(error.message.contains("private"), "{error}");
+    let error = rils_runtime::Engine::new()
+        .eval_file_value(denied)
+        .unwrap_err();
+    assert!(error.to_string().contains("private"), "{error}");
+    let private = root.join("denied.rils");
+    let compiled = rils_bytecode::compile_file(&private)
+        .err()
+        .expect("dependency field was accessible");
+    let interpreted = rils_runtime::Engine::new()
+        .eval_file_value(private)
+        .unwrap_err();
+    for message in [compiled.message, interpreted.to_string()] {
+        assert!(
+            message.contains("field `internal`") && message.contains("declaring package"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn module_let_access_is_rejected_before_initialization() {
     let template = include_str!("fixtures/module_visibility/private_let.rils");
     for access in [

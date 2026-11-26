@@ -2,8 +2,8 @@ use Clone as Duplicate;
 
 mod model {
     pub struct Pair<T, U> {
-        first: T,
-        second: U,
+        pub first: T,
+        pub(crate) second: U,
     }
     pub enum Reading<T> {
         Value(T),

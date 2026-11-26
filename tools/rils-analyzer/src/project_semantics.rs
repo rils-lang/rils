@@ -108,6 +108,9 @@ impl Server {
             for file in project.modules() {
                 if let Some(document) = self.documents.get(&path_to_file_uri(&file.path)) {
                     let module = index.register(&file.module_path, document.source_id);
+                    if let Some(package) = &file.dependency {
+                        index.register_dependency_source(document.source_id, package);
+                    }
                     if let Some(program) =
                         self.parse_source(document.source_id).ok().or_else(|| {
                             self.compilation

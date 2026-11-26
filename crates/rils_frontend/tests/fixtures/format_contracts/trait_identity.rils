@@ -2,7 +2,7 @@ mod other {
     pub trait Debug {
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError>;
     }
-    pub struct Label { value: i32 }
+    pub struct Label { pub value: i32 }
     impl Debug for Label {
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
             formatter.write_str("wrong trait")

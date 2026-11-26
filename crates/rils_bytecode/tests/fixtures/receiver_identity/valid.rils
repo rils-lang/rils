@@ -58,7 +58,7 @@ assert!(changed.text == "changed");
 }
 
 mod neighbor {
-    pub struct Wrapper { text: string }
+    pub struct Wrapper { pub text: string }
     impl Wrapper { fn action(self) -> i32 { 8 } }
 }
 assert!(neighbor::Wrapper { text: "neighbor" }.action() == 8);

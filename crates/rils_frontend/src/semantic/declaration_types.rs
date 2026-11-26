@@ -89,7 +89,7 @@ pub struct DeclarationTypeResolver {
     aliases: HashMap<String, Alias>,
     imports: HashMap<String, Vec<(String, String)>>,
     globs: HashMap<String, Vec<String>>,
-    private_paths: HashMap<String, Vec<String>>,
+    private_paths: HashMap<String, crate::exports::ExportVisibility>,
     data: crate::constant_data::DataDeclarations,
     module_lets: HashMap<String, ModuleLet>,
     pub(crate) file_modules: std::sync::Arc<crate::source_file::FileModules>,
@@ -98,7 +98,8 @@ pub struct DeclarationTypeResolver {
     traits: HashMap<String, traits::TraitDeclaration>,
     implementations: Vec<obligations::ImplementationDeclaration>,
     inherent_methods: Vec<receivers::InherentImplementation>,
-    fields: HashMap<String, HashSet<String>>,
+    fields: HashMap<String, visibility::StructFields>,
+    pub(crate) packages: crate::exports::PackageScopes,
     host_types: HashSet<String>,
     host_flags: HashSet<String>,
     symbols: HashMap<String, (crate::Span, crate::analysis::SymbolKind)>,
@@ -249,7 +250,24 @@ impl DeclarationTypeResolver {
     pub fn from_programs<'a>(
         programs: impl IntoIterator<Item = (&'a [String], &'a Program)>,
     ) -> Self {
-        let mut result = Self::default();
+        Self::from_programs_in_packages(programs, Default::default())
+    }
+
+    pub fn from_project_programs<'a>(
+        programs: impl IntoIterator<Item = (&'a [String], &'a Program)>,
+        graph: &crate::ModuleGraph,
+    ) -> Self {
+        Self::from_programs_in_packages(programs, crate::exports::PackageScopes::for_graph(graph))
+    }
+
+    fn from_programs_in_packages<'a>(
+        programs: impl IntoIterator<Item = (&'a [String], &'a Program)>,
+        packages: crate::exports::PackageScopes,
+    ) -> Self {
+        let mut result = Self {
+            packages,
+            ..Default::default()
+        };
         let programs = programs.into_iter().collect::<Vec<_>>();
         let mut exports = crate::exports::ExportTable::new();
         for (module, program) in &programs {
@@ -267,10 +285,20 @@ impl DeclarationTypeResolver {
                 ));
             }
             result.collect(&program.statements, module);
-            crate::exports::collect_exports(program, module, None, &mut exports);
+            crate::exports::collect_package_exports(
+                program,
+                module,
+                None,
+                &mut exports,
+                &result.packages,
+            );
         }
         crate::exports::extend_builtin_types(&mut exports, &HashSet::new());
-        crate::exports::resolve_reexports(&mut exports, programs.iter().copied());
+        crate::exports::resolve_package_reexports(
+            &mut exports,
+            programs.iter().copied(),
+            &result.packages,
+        );
         result.extend_exports(&exports);
         result.evaluate_data();
         result.copy_types = crate::copy_types::collect(&programs, &result);
@@ -311,10 +339,7 @@ impl DeclarationTypeResolver {
                     },
                 );
             }
-            if statement
-                .visibility()
-                .is_some_and(|visibility| !visibility.is_public())
-            {
+            if let Some(visibility) = statement.visibility().filter(|v| !v.is_public()) {
                 let name = match statement {
                     Stmt::Let { name, .. }
                     | Stmt::Struct { name, .. }
@@ -326,8 +351,11 @@ impl DeclarationTypeResolver {
                     _ => None,
                 };
                 if let Some(name) = name {
-                    self.private_paths
-                        .insert(crate::exports::join_path(&namespace, name), module.to_vec());
+                    self.private_paths.insert(
+                        crate::exports::join_path(&namespace, name),
+                        self.packages
+                            .binding(&visibility, module, statement.span().source),
+                    );
                 }
             }
             match statement {
@@ -344,7 +372,7 @@ impl DeclarationTypeResolver {
                         crate::exports::join_path(&namespace, name),
                         module,
                         *name_span,
-                        *kind,
+                        kind.clone(),
                         *mutable,
                         ty,
                         initializer,
@@ -459,12 +487,30 @@ impl DeclarationTypeResolver {
                     self.functions
                         .insert(crate::exports::join_path(&namespace, name), *name_span);
                 }
-                Stmt::Struct { name, fields, .. } => {
+                Stmt::Struct {
+                    name,
+                    name_span,
+                    fields,
+                    ..
+                } => {
                     let name = source_type_path(module, name);
                     self.types.insert(name.clone());
                     self.fields.insert(
                         name,
-                        fields.iter().map(|field| field.name.clone()).collect(),
+                        visibility::StructFields {
+                            source: name_span.source,
+                            members: fields
+                                .iter()
+                                .map(|field| {
+                                    let scope = self.packages.binding(
+                                        &field.visibility,
+                                        module,
+                                        field.span.source,
+                                    );
+                                    (field.name.clone(), (field.visibility.clone(), scope))
+                                })
+                                .collect(),
+                        },
                     );
                 }
                 Stmt::Enum { name, .. } => {
@@ -505,7 +551,8 @@ impl DeclarationTypeResolver {
                         {
                             self.private_paths.insert(
                                 crate::exports::join_path(&namespace, binding),
-                                module.to_vec(),
+                                self.packages
+                                    .binding(visibility, module, import.span.source),
                             );
                         }
                         let path = import.path.join("::");

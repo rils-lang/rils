@@ -54,6 +54,18 @@ struct Marker;
 struct Empty {}
 ```
 
+命名结构体字段遵循[模块可见性规则](08-modules-and-standard-library.md)。默认或 `pub(self)` 限于定义模块及其子模块，`pub(super)` 和 `pub(in 路径)` 可以向指定的祖先模块开放。`pub(crate)` 允许同一包内的其他模块访问，`pub` 允许依赖方访问。读取、赋值、借用、记录字面量和模式解构都检查字段权限。类型别名和重导出沿用字段声明的权限。
+
+```rils
+pub struct Reading {
+    pub value: i32,
+    pub(crate) timestamp: i64,
+    checksum: u32,
+}
+```
+
+其他模块可以读取 `reading.value`。要让它们创建带私有字段的 `Reading`，可以在定义模块提供公开构造方法。元组的数字字段始终公开，枚举变体的字段随变体一起可见。
+
 `struct Marker;` 和零字段的 `struct Empty {}` 都是不保存字段的零大小名义类型。带字段 Struct
 在构造时必须提供所有字段，不能提供未知字段，并且字段值必须符合声明类型。Struct 是名义类型：
 字段相同但名字不同的两个 struct 不是同一种类型。

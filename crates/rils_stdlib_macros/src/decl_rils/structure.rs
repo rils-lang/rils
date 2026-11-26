@@ -299,7 +299,7 @@ impl Definition {
                 }
                 let field_name = field.ident.as_ref().expect("named public field");
                 let ty = rils_field_type(&field.ty)?;
-                source.push_str(&format!("    {field_name}: {ty},\n"));
+                source.push_str(&format!("    pub {field_name}: {ty},\n"));
             }
             source.push_str("}\n");
         }
@@ -744,9 +744,9 @@ mod tests {
         };
         let definition = Definition::parse(syn::parse_quote!(core::record), module).unwrap();
         let source = definition.source().unwrap();
-        assert!(source.contains("value: i32,"));
-        assert!(source.contains("text: string,"));
-        assert!(source.contains("optional: Option<T>,"));
+        assert!(source.contains("pub value: i32,"));
+        assert!(source.contains("pub text: string,"));
+        assert!(source.contains("pub optional: Option<T>,"));
         let metadata = metadata_tokens(&definition).unwrap().to_string();
         assert!(
             metadata.contains("TypePattern :: Generic (\"T\")"),

@@ -1,5 +1,5 @@
 mod domain {
-    pub struct Seed { value: i32 }
+    pub struct Seed { pub value: i32 }
     impl Default for Seed {
         fn default() -> Self { Seed { value: 41 } }
     }
@@ -8,9 +8,9 @@ mod store {
     use crate::domain::Seed;
     #[derive(Default)]
     pub struct State {
-        seed: Seed,
-        nested: (Seed, [VecDeque<Seed>; 2]),
-        values: Vec<Seed>,
+        pub seed: Seed,
+        pub nested: (Seed, [VecDeque<Seed>; 2]),
+        pub values: Vec<Seed>,
     }
 }
 use domain::Seed as Initial;

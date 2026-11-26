@@ -12,7 +12,12 @@ pub(crate) fn lower_with_host(
         program,
         source: SourceId::UNKNOWN,
     }];
-    ProgramLowerer::new(&units, host, analysis)?.lower(&units, [("", program)], sources, entry)
+    ProgramLowerer::new(&units, host, analysis, None)?.lower(
+        &units,
+        [("", program)],
+        sources,
+        entry,
+    )
 }
 
 pub(crate) fn lower_project_with_host(
@@ -54,7 +59,12 @@ pub(crate) fn lower_project_with_host(
         })?;
         initializers.push((&module.path, program));
     }
-    ProgramLowerer::new(&units, host, analysis)?.lower(&units, initializers, sources, entry)
+    ProgramLowerer::new(&units, host, analysis, Some(modules))?.lower(
+        &units,
+        initializers,
+        sources,
+        entry,
+    )
 }
 
 struct ProgramUnit<'a> {
@@ -93,6 +103,7 @@ impl ProgramLowerer {
         units: &[ProgramUnit<'_>],
         host: &HostContract,
         analysis: &rils_frontend::analysis::DocumentAnalysis,
+        graph: Option<&rils_frontend::ModuleGraph>,
     ) -> Result<Self, CompileError> {
         let mut functions = HashMap::new();
         let mut types = HashMap::new();
@@ -155,7 +166,7 @@ impl ProgramLowerer {
                             attributes,
                         ),
                         generic_parameters: generic_parameters.clone(),
-                        fields: fields.clone(),
+                        fields: fields.iter().map(|field| field.field.clone()).collect(),
                     }),
                     Stmt::Enum {
                         name,
@@ -191,11 +202,15 @@ impl ProgramLowerer {
             )?;
         }
 
-        let mut declaration_types = rils_frontend::semantic::DeclarationTypeResolver::from_programs(
-            units
-                .iter()
-                .map(|unit| (unit.module_path.as_slice(), unit.program)),
-        );
+        let programs = units
+            .iter()
+            .map(|unit| (unit.module_path.as_slice(), unit.program));
+        let mut declaration_types = match graph {
+            Some(graph) => rils_frontend::semantic::DeclarationTypeResolver::from_project_programs(
+                programs, graph,
+            ),
+            None => rils_frontend::semantic::DeclarationTypeResolver::from_programs(programs),
+        };
         declaration_types.extend_host_contract(host);
         let mut methods = HashMap::new();
         let mut next_method_id = functions.values().copied().max().unwrap_or(0) + 1;

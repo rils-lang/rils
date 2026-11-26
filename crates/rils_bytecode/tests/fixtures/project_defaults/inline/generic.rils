@@ -1,6 +1,6 @@
 mod api {
     fn seed() -> i32 { 42 }
-    pub struct Payload { value: i32 }
+    pub struct Payload { pub value: i32 }
     pub trait Pass<T> {
         type Item;
         fn pass(value: T) -> T { value }
@@ -9,7 +9,7 @@ mod api {
         fn set(&mut self, value: i32);
         fn reset(&mut self) { self.set(seed()); }
     }
-    pub struct Holder<T> { value: T, number: i32 }
+    pub struct Holder<T> { pub value: T, pub number: i32 }
     impl<T> Pass<T> for Holder<T> {
         type Item = T;
         fn set(&mut self, value: i32) { self.number = value; }

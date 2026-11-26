@@ -329,6 +329,16 @@ impl Environment {
         child
     }
 
+    pub fn scoped_member_visible(&self, name: &str, caller: &Self) -> bool {
+        self.declarations
+            .scoped_member_visible(&self.module_path, name, &caller.module_path)
+    }
+
+    pub fn scoped_member_names(&self, caller: &Self) -> Vec<String> {
+        self.declarations
+            .scoped_member_names(&self.module_path, &caller.module_path)
+    }
+
     pub fn qualified_type_name(&self, name: &str) -> String {
         rils_frontend::semantic::source_type_path(&self.module_path, name)
     }

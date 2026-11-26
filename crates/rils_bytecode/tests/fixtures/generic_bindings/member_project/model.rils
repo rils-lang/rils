@@ -1,12 +1,12 @@
 pub trait Left {}
 pub trait Right {}
-pub struct Number { value: i32 }
-pub struct Truth { value: bool }
+pub struct Number { pub value: i32 }
+pub struct Truth { pub value: bool }
 impl Left for Number {}
 impl Right for Truth {}
 pub trait ReadLeft { type Item; fn read(&self) -> i32; }
 pub trait ReadRight { type Item; fn read(&self) -> bool; }
-pub struct Holder<T> { value: T }
+pub struct Holder<T> { pub value: T }
 use self::ReadLeft as NumberReader;
 use self::ReadRight as TruthReader;
 impl<T: Left> NumberReader for Holder<T> {

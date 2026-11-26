@@ -1,6 +1,6 @@
 pub trait Left { type Item; fn read(self) -> Self::Item; }
 pub trait Right { type Item; }
-pub struct Holder<T> { value: T }
+pub struct Holder<T> { pub value: T }
 impl<T> Left for Holder<T> {
     type Item = T;
     fn read(self) -> Self::Item { self.value }

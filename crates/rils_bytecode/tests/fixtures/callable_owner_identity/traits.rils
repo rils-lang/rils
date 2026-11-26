@@ -3,7 +3,7 @@ struct Item { value: i32 }
 impl Read for Item { fn read(&self) -> i32 { self.value } }
 mod other {
     pub trait Read { fn read(&self) -> i32; }
-    pub struct Item { value: i32 }
+    pub struct Item { pub value: i32 }
     impl Read for Item { fn read(&self) -> i32 { self.value + 100 } }
 }
 impl other::Read for Item { fn read(&self) -> i32 { self.value + 200 } }

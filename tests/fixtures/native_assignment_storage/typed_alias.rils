@@ -1,5 +1,5 @@
 mod model {
-    pub struct Item { value: i32 }
+    pub struct Item { pub value: i32 }
     pub type Entries<T> = [(Option<T>, Result<T, string>); 1];
 }
 use model::{Item, Entries};

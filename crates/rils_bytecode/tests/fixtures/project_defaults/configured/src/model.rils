@@ -1,4 +1,4 @@
-pub struct Holder { value: i32 }
+pub struct Holder { pub value: i32 }
 impl crate::api::Read for Holder {}
 pub fn check() -> bool {
     let value = Holder { value: 0 };

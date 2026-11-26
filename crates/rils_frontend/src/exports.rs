@@ -13,11 +13,13 @@ mod variants;
 pub(crate) use types::extend_builtin_types;
 mod visibility;
 pub use external::extend_external_declarations;
+pub(crate) use resolution::resolve_package_reexports;
 pub use resolution::{
     import_declarations, module_candidates, resolve_export, resolve_module_path, resolve_reexports,
 };
-pub use surface::public_exports;
+pub use surface::{is_public_module_path, public_exports};
 pub use visibility::ExportVisibility;
+pub(crate) use visibility::PackageScopes;
 pub type ExportTable = HashMap<String, Vec<ExternalModuleExport>>;
 
 pub fn join_path(parent: &str, name: &str) -> String {
@@ -32,12 +34,22 @@ pub fn collect_exports(
     program: &Program,
     module_path: &[String],
     analysis: Option<&DocumentAnalysis>,
+    output: &mut ExportTable,
+) {
+    collect_package_exports(program, module_path, analysis, output, &Default::default());
+}
+
+pub(crate) fn collect_package_exports(
+    program: &Program,
+    module_path: &[String],
+    analysis: Option<&DocumentAnalysis>,
     output: &mut HashMap<String, Vec<ExternalModuleExport>>,
+    packages: &PackageScopes,
 ) {
     let source = program
         .statements
         .iter()
-        .find_map(|statement| declaration_export(statement, "", None))
+        .find_map(|statement| declaration_export(statement, "", None, packages))
         .and_then(|export| export.span.map(|span| span.source))
         .unwrap_or(crate::SourceId::UNKNOWN);
     let mut parent = String::new();
@@ -71,7 +83,7 @@ pub fn collect_exports(
         }
         parent = target;
     }
-    collect_statements(&program.statements, module_path, analysis, output);
+    collect_package_statements(&program.statements, module_path, analysis, output, packages);
     mark_language_functions(output, program);
 }
 
@@ -101,12 +113,28 @@ pub fn collect_statements(
     statements: &[Stmt],
     module_path: &[String],
     analysis: Option<&DocumentAnalysis>,
+    output: &mut ExportTable,
+) {
+    collect_package_statements(
+        statements,
+        module_path,
+        analysis,
+        output,
+        &Default::default(),
+    );
+}
+
+pub(crate) fn collect_package_statements(
+    statements: &[Stmt],
+    module_path: &[String],
+    analysis: Option<&DocumentAnalysis>,
     output: &mut HashMap<String, Vec<ExternalModuleExport>>,
+    packages: &PackageScopes,
 ) {
     let path = module_path.join("::");
     let exports = output.entry(path.clone()).or_default();
     for statement in statements {
-        if let Some(export) = declaration_export(statement, &path, analysis) {
+        if let Some(export) = declaration_export(statement, &path, analysis, packages) {
             if export.kind == SymbolKind::Module {
                 // A child file may be indexed before the parent's explicit mod.
                 // Its synthetic entry must not override the declared visibility.
@@ -161,11 +189,8 @@ pub fn collect_statements(
                 };
                 members.push(ExternalModuleExport {
                     canonical_path: join_path(&owner, name),
-                    visibility: ExportVisibility::from_declaration(*visibility, module_path),
-                    declaration_visibility: ExportVisibility::from_declaration(
-                        *visibility,
-                        module_path,
-                    ),
+                    visibility: packages.binding(visibility, module_path, span.source),
+                    declaration_visibility: packages.binding(visibility, module_path, span.source),
                     name: name.clone(),
                     target_module: None,
                     span: Some(span),
@@ -179,6 +204,7 @@ pub fn collect_statements(
                         crate::ast::EnumVariant::Record { fields, .. } => fields
                             .iter()
                             .map(|field| ExternalTypeField {
+                                visibility: None,
                                 name: field.name.clone(),
                                 span: field.span,
                                 ty: field.type_annotation.clone(),
@@ -197,7 +223,7 @@ pub fn collect_statements(
         {
             let mut child_path = module_path.to_vec();
             child_path.push(name.clone());
-            collect_statements(children, &child_path, analysis, output);
+            collect_package_statements(children, &child_path, analysis, output, packages);
         }
     }
 }
@@ -206,6 +232,7 @@ fn declaration_export(
     statement: &Stmt,
     module_path: &str,
     analysis: Option<&DocumentAnalysis>,
+    packages: &PackageScopes,
 ) -> Option<ExternalModuleExport> {
     let (name, span, kind, inferred_type, fields) = match statement {
         Stmt::Let {
@@ -253,6 +280,7 @@ fn declaration_export(
             fields
                 .iter()
                 .map(|field| ExternalTypeField {
+                    visibility: Some(field.visibility.clone()),
                     name: field.name.clone(),
                     span: field.span,
                     ty: field.type_annotation.clone(),
@@ -284,7 +312,7 @@ fn declaration_export(
         .filter(|part| !part.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let visibility = ExportVisibility::from_declaration(statement.visibility().unwrap(), &module);
+    let visibility = packages.binding(&statement.visibility().unwrap(), &module, span.source);
     Some(ExternalModuleExport {
         canonical_path: if matches!(kind, SymbolKind::Type | SymbolKind::Trait) {
             crate::semantic::source_type_path(&module, name)

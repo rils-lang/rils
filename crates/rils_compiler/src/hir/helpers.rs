@@ -77,7 +77,9 @@ impl<'a> FunctionLowerer<'a> {
                     .map(|pattern| self.pattern(pattern))
                     .collect::<Result<_, _>>()?,
             },
-            Pattern::Record { path, fields, span } => HirPattern::Record {
+            Pattern::Record {
+                path, fields, span, ..
+            } => HirPattern::Record {
                 path: self.canonical_record_pattern_path(path, *span)?,
                 fields: fields
                     .iter()

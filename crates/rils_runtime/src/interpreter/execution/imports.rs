@@ -208,6 +208,7 @@ pub(super) fn same_binding(left: &Binding, right: &Binding) -> bool {
 
 pub(super) fn exports(
     value: Binding,
+    include_scoped: bool,
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<Vec<(String, Binding)>, RuntimeError> {
@@ -216,11 +217,23 @@ pub(super) fn exports(
             .public
             .borrow()
             .iter()
+            .cloned()
+            .chain(
+                include_scoped
+                    .then(|| {
+                        module
+                            .members
+                            .borrow()
+                            .scoped_member_names(&environment.borrow())
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
             .map(|name| {
                 module
                     .members
                     .borrow()
-                    .local_binding(name)
+                    .local_binding(&name)
                     .map(|value| (name.clone(), value))
                     .ok_or_else(|| {
                         RuntimeError::new(format!("module export `{name}` is unavailable"), span)
@@ -268,7 +281,7 @@ impl Interpreter {
             }
             if import.kind == crate::ast::UseImportKind::Glob {
                 let value = resolve(import, environment, linked.is_some())?;
-                let values = exports(value, environment, import.span)?
+                let values = exports(value, true, environment, import.span)?
                     .into_iter()
                     .filter(|(name, _)| !prepared.is_some_and(|names| names.contains(name)))
                     .collect();

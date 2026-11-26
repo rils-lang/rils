@@ -1,0 +1,11 @@
+mod model {
+    pub struct Packet<T> { pub(crate) shared: T, hidden: i32 }
+    pub fn make() -> Packet<i32> { Packet { shared: 20, hidden: 22 } }
+    pub mod nested {
+        pub fn read() -> i32 { super::make().hidden }
+    }
+}
+use model::make;
+type Alias = model::Packet<i32>;
+fn check() -> i32 { BODY }
+check()

@@ -1,6 +1,6 @@
 pub trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {}
-pub struct Left { value: i32 }
-pub struct Right { value: i32 }
+pub struct Left { pub value: i32 }
+pub struct Right { pub value: i32 }
 impl PartialEq<Right> for Left {
     fn eq(&self, other: &Right) -> bool { self.value == other.value }
 }

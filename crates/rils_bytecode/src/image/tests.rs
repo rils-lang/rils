@@ -2459,7 +2459,7 @@ fn grouped_and_glob_imports_match_interpreter() {
     );
     assert_matches_interpreter(
         r#"
-            mod model { pub struct Point { value: i32 } }
+            mod model { pub struct Point { pub value: i32 } }
             use model::*;
             let point = Point { value: 42 };
             point.value
@@ -2501,7 +2501,7 @@ fn compiles_module_qualified_nominal_types() {
     assert_matches_interpreter(
         r#"
                 mod model {
-                    pub struct Point { value: i32 }
+                    pub struct Point { pub value: i32 }
                     pub enum Message { Value { value: i32 } }
                 }
 

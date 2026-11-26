@@ -1,5 +1,5 @@
 mod model {
-    pub struct Item { number: i32 }
+    pub struct Item { pub number: i32 }
     pub enum Choice { Item(Item), Empty }
     pub type Number = i32;
     pub trait Read { fn read(&self) -> i32; }
@@ -9,7 +9,7 @@ mod model {
     pub fn make(number: Number) -> Item { Item { number: number } }
 }
 mod other {
-    pub struct Item { number: i32 }
+    pub struct Item { pub number: i32 }
 }
 use model::{Item as Record, Choice, Number, Read, make};
 use other::Item as Other;

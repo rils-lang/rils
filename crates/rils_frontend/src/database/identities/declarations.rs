@@ -41,7 +41,11 @@ fn add(
     key
 }
 
-fn fields(fields: &[NamedField], owner: &Key, result: &mut Vec<Declaration>) {
+fn fields<'a>(
+    fields: impl IntoIterator<Item = &'a NamedField>,
+    owner: &Key,
+    result: &mut Vec<Declaration>,
+) {
     for field in fields {
         add(result, owner, "field", &field.name, field.span);
     }
@@ -92,7 +96,7 @@ fn statements(statements: &[Stmt], owner: &Key, result: &mut Vec<Declaration>) {
                 ..
             } => {
                 let owner = add(result, owner, "struct", name, *name_span);
-                fields(members, &owner, result);
+                fields(members.iter().map(|field| &field.field), &owner, result);
             }
             Stmt::Enum {
                 name,

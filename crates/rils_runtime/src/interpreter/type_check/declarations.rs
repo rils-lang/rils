@@ -56,6 +56,7 @@ fn expand_type(
             return Some(value);
         }
         let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        let caller = environment;
         let (environment, path) =
             super::super::execution::anchored_environment(&path, environment, span).ok()?;
         let (first, segments) = path.split_first()?;
@@ -64,7 +65,12 @@ fn expand_type(
             let crate::value::Declaration::Module(module) = value else {
                 return None;
             };
-            if !module.public.borrow().contains(segment) {
+            if !module.public.borrow().contains(segment)
+                && !module
+                    .members
+                    .borrow()
+                    .scoped_member_visible(segment, &caller.borrow())
+            {
                 return None;
             }
             value = module.members.borrow().get_declaration(segment)?;

@@ -2,9 +2,9 @@ use crate::event::Event;
 
 #[derive(Default)]
 pub struct Metrics {
-    samples: i32,
-    total_milliseconds: i32,
-    max_milliseconds: i32,
+    pub(crate) samples: i32,
+    pub(crate) total_milliseconds: i32,
+    pub(crate) max_milliseconds: i32,
 }
 
 impl Metrics {

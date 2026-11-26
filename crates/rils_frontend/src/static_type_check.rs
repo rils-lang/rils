@@ -196,11 +196,20 @@ impl<'a> Checker<'a> {
                 visibility,
                 ..
             } => {
+                let scope = visibility.is_explicit().then(|| {
+                    self.declaration_types.packages.binding(
+                        visibility,
+                        &self.module_path,
+                        statement.span().source,
+                    )
+                });
                 for import in imports {
                     if let Some(path) = self.declaration_types.inaccessible_import_path(
                         &import.path.join("::"),
                         &self.module_path,
-                        visibility.is_public() && import.kind == crate::ast::UseImportKind::Single,
+                        scope
+                            .as_ref()
+                            .filter(|_| import.kind == crate::ast::UseImportKind::Single),
                     ) {
                         self.visibility_error(
                             format!("import path `{path}` is private"),
@@ -367,6 +376,11 @@ impl<'a> Checker<'a> {
             Expr::Member { object, name, span } => {
                 self.expression(object);
                 let object_type = self.ty(object);
+                self.check_field_access(
+                    &object_type,
+                    name,
+                    crate::analysis::member_name_span(*span, name),
+                );
                 if let Some(owner) = crate::standard_library::builtin_owner_name(&object_type)
                     && let Some(member) = rils_builtins::builtin_member(owner, name)
                     && !crate::standard_library::builtin_member_receiver_available(
@@ -440,11 +454,13 @@ impl<'a> Checker<'a> {
                         *span,
                     );
                 }
+                let owner = self.ty(expression);
                 for field in fields {
+                    self.check_field_access(&owner, &field.name, field.name_span);
                     self.expression(&field.value);
                 }
                 if !opaque {
-                    self.check_record_fields(&qualified, fields, &self.ty(expression), *span);
+                    self.check_record_fields(&qualified, fields, &owner, *span);
                 }
             }
             Expr::Assign {
@@ -686,6 +702,7 @@ impl<'a> Checker<'a> {
                 self.expression(value);
                 let mut first = None;
                 for arm in arms {
+                    self.check_pattern_fields(&arm.pattern);
                     self.expression(&arm.expression);
                     if crate::control_flow::expression_diverges(&arm.expression) {
                         continue;

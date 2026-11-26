@@ -93,9 +93,7 @@ impl Analyzer {
 
     pub(super) fn statement(&mut self, statement: &Stmt) {
         let first_symbol = self.result.symbols.len();
-        let is_public = statement
-            .visibility()
-            .is_some_and(|visibility| visibility.is_public());
+        let visibility = statement.visibility().filter(Visibility::is_explicit);
         match statement {
             Stmt::Module {
                 name,
@@ -192,7 +190,11 @@ impl Analyzer {
                 }
                 for field in fields {
                     self.definition_only(&field.name, field.span, SymbolKind::Field);
-                    self.set_last_detail(field_detail(&field.name, &field.type_annotation));
+                    self.set_last_detail(declared_field_detail(
+                        &field.name,
+                        &field.type_annotation,
+                        Some(field.visibility.clone()),
+                    ));
                     self.set_last_container(SymbolContainer::Type(name.clone()));
                     if let Some(symbol) = self.result.symbols.last_mut() {
                         symbol.inferred_type = Some(field.type_annotation.clone());
@@ -422,14 +424,14 @@ impl Analyzer {
             Stmt::Continue { .. } => {}
             Stmt::Expr { expression, .. } => self.expression(expression),
         }
-        if is_public
+        if let Some(visibility) = visibility
             && let Some(symbol) = self.result.symbols.get_mut(first_symbol)
             && symbol.is_definition
         {
             if let Some(detail) = &mut symbol.detail {
-                *detail = format!("pub {detail}");
+                *detail = format!("{visibility} {detail}");
             } else if symbol.kind == SymbolKind::Module {
-                symbol.detail = Some(format!("pub mod {}", symbol.name));
+                symbol.detail = Some(format!("{visibility} mod {}", symbol.name));
             }
         }
     }
@@ -761,8 +763,9 @@ impl Analyzer {
                     );
                 }
                 self.variant_symbol_for_path(semantic_path, *span, false);
+                let owner = semantic_path.join("::");
                 for field in fields {
-                    self.record_field_symbol(Some(&semantic_path.join("::")), field);
+                    self.record_field_symbol(&owner, &field.name, field.name_span);
                     self.expression(&field.value);
                 }
             }

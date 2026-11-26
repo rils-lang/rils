@@ -20,6 +20,7 @@ impl Analyzer {
                                         (
                                             field.name.clone(),
                                             StructFieldSymbol {
+                                                visibility: Some(field.visibility.clone()),
                                                 span: field.span,
                                                 ty: field.type_annotation.clone(),
                                                 owner: name.clone(),
@@ -130,18 +131,21 @@ impl Analyzer {
                 .iter()
                 .find(|(name, _)| name == &symbol.name)
                 .map(|(_, ty)| ty);
-            if let Type::Tuple(_) = receiver_type {
+            let positional = matches!(receiver_type, Type::Tuple(_));
+            let native = matches!(receiver_type, Type::Named { name, .. } if !self.declaration_types.is_declared_type(name));
+            if positional || native {
                 if let Some(ty) = field_type {
                     updates.push((
                         index,
                         None,
                         None,
                         Some(ty.clone()),
-                        Some(
-                            self.declaration_types
-                                .display_text(&field_detail(&symbol.name, ty)),
-                        ),
-                        None,
+                        Some(self.declaration_types.display_text(&declared_field_detail(
+                            &symbol.name,
+                            ty,
+                            Some(Visibility::Public),
+                        ))),
+                        native.then(|| SymbolContainer::Type(receiver_type.to_string())),
                         Some(SymbolKind::Field),
                     ));
                 }
@@ -176,10 +180,11 @@ impl Analyzer {
                 Some(field.span),
                 definition_id,
                 Some(ty.clone()),
-                Some(
-                    self.declaration_types
-                        .display_text(&field_detail(&symbol.name, ty)),
-                ),
+                Some(self.declaration_types.display_text(&declared_field_detail(
+                    &symbol.name,
+                    ty,
+                    field.visibility.clone(),
+                ))),
                 Some(SymbolContainer::Type(field.owner.clone())),
                 Some(SymbolKind::Field),
             ));
@@ -201,35 +206,38 @@ impl Analyzer {
         }
     }
 
-    pub(super) fn record_field_symbol(&mut self, type_name: Option<&str>, field: &RecordField) {
-        let definition = type_name.and_then(|type_name| {
-            if let Some(variant) = self.declaration_types.variant(type_name, &self.module_path) {
-                let member = variant
-                    .fields
-                    .iter()
-                    .find(|member| member.name == field.name)?;
-                return Some(StructFieldSymbol {
-                    span: member.span,
-                    ty: member.ty.clone(),
-                    owner: variant.canonical_path.clone(),
-                });
-            }
-            let Type::Named { name, .. } = self
-                .declaration_types
-                .resolve(&Type::named(type_name), &self.module_path)
-            else {
-                return None;
-            };
-            let definitions = self.struct_fields.get(&name)?;
-            let candidates = definitions
+    fn field_definition(&self, type_name: &str, field_name: &str) -> Option<StructFieldSymbol> {
+        if let Some(variant) = self.declaration_types.variant(type_name, &self.module_path) {
+            let member = variant
+                .fields
                 .iter()
-                .filter_map(|fields| fields.get(&field.name))
-                .collect::<Vec<_>>();
-            let [field] = candidates.as_slice() else {
-                return None;
-            };
-            Some((*field).clone())
-        });
+                .find(|member| member.name == field_name)?;
+            return Some(StructFieldSymbol {
+                visibility: None,
+                span: member.span,
+                ty: member.ty.clone(),
+                owner: variant.canonical_path.clone(),
+            });
+        }
+        let Type::Named { name, .. } = self
+            .declaration_types
+            .resolve(&Type::named(type_name), &self.module_path)
+        else {
+            return None;
+        };
+        let definitions = self.struct_fields.get(&name)?;
+        let candidates = definitions
+            .iter()
+            .filter_map(|fields| fields.get(field_name))
+            .collect::<Vec<_>>();
+        let [field] = candidates.as_slice() else {
+            return None;
+        };
+        Some((*field).clone())
+    }
+
+    pub(super) fn record_field_symbol(&mut self, type_name: &str, name: &str, span: Span) {
+        let definition = self.field_definition(type_name, name);
         let definition_id = definition.as_ref().and_then(|field| {
             self.result
                 .symbols
@@ -244,17 +252,17 @@ impl Analyzer {
         self.result.symbols.push(SymbolOccurrence {
             is_derive_generated: self.inside_derive,
             external_function: None,
-            name: field.name.clone(),
-            span: field.name_span,
+            name: name.to_owned(),
+            span,
             definition_span: definition.as_ref().map(|field| field.span),
             symbol_id: None,
             definition_id,
             kind: SymbolKind::Field,
             is_definition: false,
             inferred_type: definition.as_ref().map(|field| field.ty.clone()),
-            detail: definition
-                .as_ref()
-                .map(|definition| field_detail(&field.name, &definition.ty)),
+            detail: definition.as_ref().map(|definition| {
+                declared_field_detail(name, &definition.ty, definition.visibility.clone())
+            }),
             container: definition.map(|field| SymbolContainer::Type(field.owner)),
         });
     }

@@ -53,6 +53,17 @@ impl DocumentAnalysis {
                     .enumerate()
                     .map(|(index, ty)| (index.to_string(), ty.clone()))
                     .collect(),
+                Type::Named { name, .. } if !declaration_types.is_declared_type(name) => {
+                    crate::standard_library::builtin_named_declaration(name)
+                        .into_iter()
+                        .flat_map(|owner| owner.members)
+                        .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Field)
+                        .filter_map(|member| {
+                            let ty = crate::standard_library::builtin_member_type(ty, member.name)?;
+                            Some((member.name.to_owned(), ty))
+                        })
+                        .collect()
+                }
                 _ => declaration_types
                     .inline_layouts()
                     .instantiated_fields(ty)

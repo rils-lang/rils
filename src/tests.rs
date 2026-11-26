@@ -3180,7 +3180,7 @@ fn public_nominal_types_construct_through_module_paths() {
         integer(
             r#"
                 mod model {
-                    pub struct Point { value: i32 }
+                    pub struct Point { pub value: i32 }
                     pub enum Message { Value { value: i32 } }
                 }
                 let point = model::Point { value: 20 };
