@@ -37,6 +37,7 @@ pub(super) fn benchmark(work: usize) -> Result<Benchmark, String> {
         name: "sequence-empty-headers",
         case: "native-empty-sequence-array".into(),
         integer_type: None,
+        image_bytes: None,
         storage: Some(storage),
         run: Box::new(move || {
             black_box(build(&array, &item, work)?);
