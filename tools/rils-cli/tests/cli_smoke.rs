@@ -6,6 +6,8 @@ use std::{
 
 #[path = "cli_smoke/limits.rs"]
 mod limits;
+#[path = "cli_smoke/output.rs"]
+mod output;
 
 fn temporary_directory() -> std::path::PathBuf {
     let nonce = SystemTime::now()
@@ -59,7 +61,7 @@ fn compiles_verifies_and_runs_a_bytecode_module() {
         "run failed: {}",
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    assert!(run.stdout.is_empty());
 
     fs::remove_dir_all(&directory).expect("remove temporary CLI test directory");
 }

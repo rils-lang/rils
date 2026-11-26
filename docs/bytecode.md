@@ -383,6 +383,7 @@ rils run scripts/main.rils
 ```
 
 `run` 可以直接执行 `.rils` 源文件，也可以执行 `.rilbc` 字节码；传入项目目录时会加载其 `rils.toml`。
+CLI 执行字节码时为宿主启用 `std::io`，普通和裁剪产物均可通过 `print!` 和 `println!` 写入终端。`rils run --print-result scripts/main.rilbc` 还会在成功退出时打印非 `()` 返回值。参见[命令行输出](installation.md#命令行输出)。
 CLI 默认步数预算为平台的 `usize::MAX`，可用 `rils run scripts/main.rilbc --max-steps 1000000`
 显式限额；源码、项目目录和 REPL 使用同一选项，详见[命令行执行步数](installation.md#命令行执行步数)。
 Rust 嵌入 API 的默认预算保持不变。

@@ -42,6 +42,30 @@ fn execution_step_budget_is_global_and_positive() {
 }
 
 #[test]
+fn print_result_applies_to_direct_and_explicit_run_commands() {
+    for args in [
+        vec!["rils", "--print-result"],
+        vec!["rils", "--print-result", "run"],
+        vec!["rils", "run", "--print-result"],
+        vec!["rils", "app.rils", "--print-result"],
+        vec!["rils", "--print-result", "run", "app.rilbc"],
+    ] {
+        let command = Cli::try_parse_from(args).unwrap().into_command().unwrap();
+        assert!(matches!(command, CliCommand::Run(run) if run.print_result));
+    }
+    for args in [
+        vec!["rils", "--print-result", "compile", "app.rils"],
+        vec!["rils", "verify", "app.rilbc", "--print-result"],
+    ] {
+        assert!(
+            Cli::try_parse_from(args)
+                .and_then(Cli::into_command)
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn parses_nested_host_manifest_link_command() {
     let cli = Cli::try_parse_from([
         "rils",

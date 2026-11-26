@@ -1,5 +1,5 @@
-use clap::{Args, Parser, Subcommand};
-use std::num::NonZeroUsize;
+use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
+use std::{num::NonZeroUsize, path::PathBuf};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -12,8 +12,8 @@ pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<CliCommand>,
 
-    #[arg(value_name = "SCRIPT")]
-    pub(crate) script: Option<String>,
+    #[command(flatten)]
+    entry: RunArgs,
 
     /// Limit execution steps per invocation (default: platform maximum).
     #[arg(long, global = true, value_name = "STEPS")]
@@ -25,6 +25,21 @@ impl Cli {
         rils::ExecutionLimits {
             max_steps: self.max_steps.map_or(usize::MAX, NonZeroUsize::get),
             ..rils::ExecutionLimits::default()
+        }
+    }
+
+    pub(crate) fn into_command(self) -> Result<CliCommand, clap::Error> {
+        match self.command {
+            None => Ok(CliCommand::Run(self.entry)),
+            Some(CliCommand::Run(mut run)) if self.entry.path.is_none() => {
+                run.print_result |= self.entry.print_result;
+                Ok(CliCommand::Run(run))
+            }
+            Some(command) if self.entry.path.is_none() && !self.entry.print_result => Ok(command),
+            Some(_) => Err(Self::command().error(
+                ErrorKind::ArgumentConflict,
+                "use a path and --print-result with file or project execution",
+            )),
         }
     }
 }
@@ -43,10 +58,8 @@ pub(crate) enum CliCommand {
     Verify {
         path: String,
     },
-    Run {
-        #[arg(default_value = ".")]
-        path: String,
-    },
+    /// Run a script, bytecode file or project.
+    Run(RunArgs),
     Library {
         #[command(subcommand)]
         command: LibraryCommand,
@@ -55,6 +68,17 @@ pub(crate) enum CliCommand {
         #[command(subcommand)]
         command: HostManifestCommand,
     },
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RunArgs {
+    /// Script, bytecode file or project directory (defaults to the current directory).
+    #[arg(value_name = "PATH")]
+    pub(crate) path: Option<PathBuf>,
+
+    /// Print the non-unit return value after successful execution.
+    #[arg(long)]
+    pub(crate) print_result: bool,
 }
 
 #[derive(Debug, Args)]
