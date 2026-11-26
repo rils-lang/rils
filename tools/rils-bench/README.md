@@ -73,6 +73,15 @@ their final difference. Use the same work, warmups and iterations as above. The 
 scenarios register the program once in a persistent Engine and time evaluation of
 the short `run(count)` invocation, including its frontend analysis.
 
+The `ast-record-match` and `vm-record-match` cases borrow an enum with a nested
+struct. Each iteration rejects one arm on a literal, then reads a field bound
+out of declaration order in the next arm. Both check the sum against the loop count.
+
+```console
+python tools/benchmark.py ast-record-match --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py vm-record-match --work 10000 --warmups 3 --iterations 9
+```
+
 For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
 each revision's release CLI and run each image with its matching CLI. Use
 `rils run --print-result <image>` to check the return value of 10,000. Older CLIs

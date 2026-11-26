@@ -263,10 +263,6 @@ pub enum MirInstruction {
         source: Register,
         pattern: HirPattern,
     },
-    BindPattern {
-        source: Register,
-        pattern: HirPattern,
-    },
 }
 
 pub struct SpannedTerminator {

@@ -162,11 +162,24 @@ impl Interpreter {
                     self.tick(arm.pattern.span())?;
                     let mut bindings = Vec::new();
                     let pattern = self
-                        .typeck_results
+                        .semantic_expression_ids
                         .as_ref()
-                        .zip(self.semantic_expression_ids.as_ref())
-                        .map_or(&arm.pattern, |(types, ids)| types.arm_pattern(ids, arm));
-                    if pattern_matches(pattern, &value, &mut bindings, &environment) {
+                        .and_then(|ids| ids.get(&arm.expression))
+                        .and_then(|id| self.typeck_results.as_ref()?.executable_pattern(id))
+                        .ok_or_else(|| {
+                            RuntimeError::new(
+                                "match arm has no resolved pattern",
+                                arm.pattern.span(),
+                            )
+                        })?;
+                    if rils_execution::patterns::match_and_bind(
+                        &PatternDeclarations(&environment),
+                        pattern,
+                        &value,
+                        &mut bindings,
+                    )
+                    .map_err(|error| RuntimeError::new(error, arm.pattern.span()))?
+                    {
                         let branch_environment = Environment::child(environment.clone());
                         for (name, value) in bindings {
                             branch_environment

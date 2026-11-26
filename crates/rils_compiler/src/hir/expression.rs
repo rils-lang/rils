@@ -422,8 +422,16 @@ impl<'a> FunctionLowerer<'a> {
                 for arm in arms {
                     let first_local = self.mutable.len();
                     self.scopes.push(HashMap::new());
-                    let pattern =
-                        self.pattern(self.typeck_results.arm_pattern(self.expression_ids, arm))?;
+                    let plan = self
+                        .typeck_results
+                        .executable_pattern(self.expression_id(&arm.expression)?)
+                        .ok_or_else(|| {
+                            CompileError::new(
+                                "match arm has no resolved pattern",
+                                arm.pattern.span(),
+                            )
+                        })?;
+                    let pattern = self.pattern(plan, arm.pattern.span())?;
                     let expression = self.expression(&arm.expression)?;
                     self.scopes.pop();
                     let mut statements = vec![HirStatement::Expression {

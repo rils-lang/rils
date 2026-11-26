@@ -172,7 +172,7 @@ pub(super) fn collect_nested_symbols(
                     let id = type_definitions.len();
                     types.names.insert(qualified.clone(), id);
                     types.names.entry(name.clone()).or_insert(id);
-                    types.records.insert(*name_span, id);
+                    types.declarations.insert(*name_span, id);
                     type_definitions.push(HirTypeDefinition::Struct {
                         name: qualified,
                         opaque_native: rils_frontend::ast::has_compiler_internal_attribute(
@@ -184,6 +184,7 @@ pub(super) fn collect_nested_symbols(
                 }
                 Stmt::Enum {
                     name,
+                    name_span,
                     generic_parameters,
                     variants,
                     ..
@@ -192,6 +193,7 @@ pub(super) fn collect_nested_symbols(
                     let id = type_definitions.len();
                     types.names.insert(qualified.clone(), id);
                     types.names.entry(name.clone()).or_insert(id);
+                    types.declarations.insert(*name_span, id);
                     type_definitions.push(HirTypeDefinition::Enum {
                         name: qualified,
                         generic_parameters: generic_parameters.clone(),

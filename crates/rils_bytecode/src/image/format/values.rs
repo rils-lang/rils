@@ -177,12 +177,17 @@ pub(super) fn write_pattern(writer: &mut Writer, pattern: &HirPattern, depth: us
                 write_pattern(writer, field, next)?;
             }
         }
-        HirPattern::Record { path, fields } => {
-            writer.u8(8);
-            writer.collection(path, |writer, value| writer.string(value))?;
+        HirPattern::Record {
+            owner,
+            variant,
+            fields,
+        } => {
+            writer.u8(10);
+            writer.index(*owner, "pattern type")?;
+            writer.option_index(*variant, "pattern variant")?;
             writer.len(fields.len(), "record pattern fields")?;
-            for (name, field) in fields {
-                writer.string(name)?;
+            for (index, field) in fields {
+                writer.index(*index, "pattern field")?;
                 write_pattern(writer, field, next)?;
             }
         }
@@ -203,15 +208,14 @@ pub(super) fn read_pattern(reader: &mut Reader<'_>) -> Result<HirPattern> {
             path: reader.collection(Reader::string)?,
             fields: reader.collection(read_pattern)?,
         }),
-        8 => {
-            let path = reader.collection(Reader::string)?;
-            let count = reader.len()?;
-            let mut fields = Vec::with_capacity(count);
-            for _ in 0..count {
-                fields.push((reader.string()?, read_pattern(reader)?));
-            }
-            Ok(HirPattern::Record { path, fields })
-        }
+        8 => Err(BytecodeFormatError::new(
+            "obsolete named record pattern; recompile the v8 image",
+        )),
+        10 => Ok(HirPattern::Record {
+            owner: reader.index()?,
+            variant: reader.option_index()?,
+            fields: reader.collection(|reader| Ok((reader.index()?, read_pattern(reader)?)))?,
+        }),
         9 => Ok(HirPattern::Path(reader.collection(Reader::string)?)),
         value => Err(BytecodeFormatError::new(format!(
             "invalid pattern tag {value}"

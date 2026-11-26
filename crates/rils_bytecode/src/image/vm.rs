@@ -2,6 +2,7 @@ use super::*;
 
 mod calls;
 mod ordering;
+mod patterns;
 mod places;
 mod records;
 mod returns;
@@ -652,30 +653,21 @@ impl<'a> VirtualMachine<'a> {
                     }
                 }
                 Instruction::MatchPattern {
+                    bind,
                     destination,
                     source,
                     pattern,
                 } => {
-                    let value = self.take_register(source, instruction.span)?;
-                    self.frame_mut().registers[source] = Some(value);
-                    let matched = self.frame().registers[source]
-                        .as_ref()
-                        .is_some_and(|value| pattern_matches(&pattern, value));
+                    let matched = self.match_pattern(&pattern, source, bind, instruction.span)?;
                     self.frame_mut().registers[destination] =
                         Some(Value::from(rils_execution::value::native_bool(matched)));
                 }
                 Instruction::BindPattern { source, pattern } => {
-                    let value = self.frame().registers[source]
-                        .as_ref()
-                        .ok_or_else(|| {
-                            BytecodeError::new("match value register is empty", instruction.span)
-                        })?
-                        .clone();
-                    let mut bindings = Vec::new();
-                    collect_pattern_bindings(&pattern, &value, &mut bindings)
-                        .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    for (local, value) in bindings {
-                        self.frame().locals[local].borrow_mut().initialize(value);
+                    if !self.match_pattern(&pattern, source, true, instruction.span)? {
+                        return Err(BytecodeError::new(
+                            "binding does not match the scrutinee",
+                            instruction.span,
+                        ));
                     }
                 }
                 Instruction::Jump { target } => self.frame_mut().instruction = target,

@@ -1,0 +1,4 @@
+struct Point { x: i32, y: i32 }
+fn read(p: Point) -> i32 {
+    match p { Point { x, z: _ } => x, _ => 0 }
+}

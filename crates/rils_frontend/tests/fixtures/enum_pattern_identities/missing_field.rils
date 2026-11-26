@@ -1,0 +1,4 @@
+enum Event { Data { code: u8, ready: bool }, Empty }
+fn read(event: Event) -> bool {
+    match event { Event::Data { ready } => ready, _ => false }
+}

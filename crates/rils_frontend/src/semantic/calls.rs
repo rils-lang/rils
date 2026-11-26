@@ -8,16 +8,19 @@ pub(crate) fn resolve_program_calls(
     host_functions: &HashMap<String, FunctionSignature>,
     results: &mut TypeckResults,
     declarations: (&DeclarationTypeResolver, &[String]),
-    host_type_resolutions: &crate::HostTypeResolutionResults,
-) {
+    host: (
+        &crate::HostTypeResolutionResults,
+        Option<&rils_host::HostContract>,
+    ),
+) -> Vec<crate::analysis::AnalysisDiagnostic> {
     resolve_project_calls(
         &[(source, declarations.1, program)],
         definitions,
         host_functions,
         results,
-        host_type_resolutions,
+        host,
         declarations.0,
-    );
+    )
 }
 
 pub(crate) fn resolve_project_calls(
@@ -25,9 +28,14 @@ pub(crate) fn resolve_project_calls(
     definitions: &DefMap,
     host_functions: &HashMap<String, FunctionSignature>,
     results: &mut TypeckResults,
-    host_type_resolutions: &crate::HostTypeResolutionResults,
+    host: (
+        &crate::HostTypeResolutionResults,
+        Option<&rils_host::HostContract>,
+    ),
     declarations: &DeclarationTypeResolver,
-) {
+) -> Vec<crate::analysis::AnalysisDiagnostic> {
+    let mut diagnostics = Vec::new();
+    results.executable_patterns.clear();
     // A project rebinds every occurrence using all modules' declarations,
     // including fields that were absent or shadowed in a document-only view.
     results.resolved_fields.clear();
@@ -58,8 +66,7 @@ pub(crate) fn resolve_project_calls(
     }
     for (source, module_path, program) in units {
         let expression_ids = ExpressionIdentityMap::allocate(program, *source);
-        let host_types =
-            crate::HostTypeResolutionView::new(program, *source, host_type_resolutions);
+        let host_types = crate::HostTypeResolutionView::new(program, *source, host.0);
         visit_statements(
             &program.statements,
             &mut module_path.to_vec(),
@@ -68,6 +75,20 @@ pub(crate) fn resolve_project_calls(
                 let id = expression_ids
                     .get(expression)
                     .expect("visited expression must have a semantic identity");
+                if let Expr::Match { arms, .. } = expression {
+                    for arm in arms {
+                        let pattern = results.arm_pattern(&expression_ids, arm);
+                        match patterns::resolve(declarations, namespace, self_type, host.1, pattern)
+                        {
+                            Ok(plan) => {
+                                results
+                                    .executable_patterns
+                                    .insert(expression_ids.id(&arm.expression), plan.into());
+                            }
+                            Err(error) => diagnostics.push(error),
+                        }
+                    }
+                }
                 if let Expr::Member { object, name, .. } = expression
                     && let Some(ty) = results.expression_type(expression_ids.id(object))
                     && let Some(field) = declarations.resolved_record_field(ty, name)
@@ -138,6 +159,7 @@ pub(crate) fn resolve_project_calls(
             },
         );
     }
+    diagnostics
 }
 
 struct CallResolutionContext<'a> {

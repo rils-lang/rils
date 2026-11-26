@@ -925,15 +925,19 @@ impl Analyzer {
         for (id, name) in inference.sum_constructors {
             typeck_results.resolve_call(id, crate::semantic::ResolvedCall::SumConstructor { name });
         }
-        crate::semantic::resolve_program_calls(
+        let pattern_errors = crate::semantic::resolve_program_calls(
             program,
             self.source_id,
             &def_map,
             &self.host_functions,
             typeck_results,
             (&declaration_types, &self.module_path),
-            host_type_resolutions,
+            (host_type_resolutions, self.host_contract.as_ref()),
         );
+        self.result
+            .diagnostics
+            .extend(pattern_errors.iter().cloned());
+        self.result.pattern_diagnostics.extend(pattern_errors);
         self.result.def_map = def_map;
         crate::callable_analysis::refresh(
             &[(self.source_id, &self.module_path, program)],

@@ -1,0 +1,2 @@
+pub struct Entry { pub number: i32, pub tag: u8 }
+pub enum Event { Data { code: u8, entry: Entry }, Unused }

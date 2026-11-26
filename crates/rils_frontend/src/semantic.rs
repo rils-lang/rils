@@ -13,7 +13,9 @@ pub use capabilities::{
     CallableCapabilities, CallableKind, callable_contract_signature, infer_callable_generics,
 };
 mod calls;
+mod patterns;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
+pub use patterns::{MatchPattern, ResolvedPattern};
 mod declaration_types;
 use callable_lookup::*;
 pub(crate) use declaration_types::associated_signature_bindings;
@@ -284,6 +286,7 @@ pub struct TypeckResults {
     // An arm's expression ID also identifies its pattern in cloned function bodies.
     // Only arms with resolved constants or contextual literals need a replacement pattern.
     pub(crate) resolved_patterns: HashMap<ExprId, std::sync::Arc<crate::ast::Pattern>>,
+    executable_patterns: HashMap<ExprId, std::sync::Arc<ResolvedPattern>>,
     pub callable_capabilities: CallableCapabilities,
     pub(crate) function_signatures: HashMap<Span, Type>,
     expression_ids: ExpressionIds,
@@ -331,6 +334,10 @@ impl TypeckResults {
             .get(&arm.expression)
             .and_then(|id| self.resolved_patterns.get(&id))
             .map_or(&arm.pattern, std::sync::Arc::as_ref)
+    }
+
+    pub fn executable_pattern(&self, arm: ExprId) -> Option<&ResolvedPattern> {
+        self.executable_patterns.get(&arm).map(AsRef::as_ref)
     }
 
     /// Inferred declaration signature keyed by the immutable source body.
@@ -395,6 +402,7 @@ impl TypeckResults {
             .extend(other.callable_capabilities);
         self.function_signatures.extend(other.function_signatures);
         self.resolved_patterns.extend(other.resolved_patterns);
+        self.executable_patterns.extend(other.executable_patterns);
         self.expression_ids.extend(other.expression_ids);
         self.expression_types.extend(other.expression_types);
         self.resolved_calls.extend(other.resolved_calls);

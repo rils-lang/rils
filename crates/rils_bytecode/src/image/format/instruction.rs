@@ -462,11 +462,12 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*source, "source")?;
         }
         Instruction::MatchPattern {
+            bind,
             destination,
             source,
             pattern,
         } => {
-            writer.u8(35);
+            writer.u8(if *bind { 52 } else { 35 });
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
             write_pattern(writer, pattern, 0)?;
@@ -686,14 +687,15 @@ pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruc
             destination: reader.index()?,
             source: reader.index()?,
         },
-        35 => Instruction::MatchPattern {
+        opcode @ (35 | 52) => Instruction::MatchPattern {
+            bind: opcode == 52,
             destination: reader.index()?,
             source: reader.index()?,
-            pattern: read_pattern(reader)?,
+            pattern: Rc::new(read_pattern(reader)?),
         },
         36 => Instruction::BindPattern {
             source: reader.index()?,
-            pattern: read_pattern(reader)?,
+            pattern: Rc::new(read_pattern(reader)?),
         },
         37 => Instruction::Jump {
             target: reader.index()?,

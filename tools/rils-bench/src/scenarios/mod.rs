@@ -42,6 +42,8 @@ pub(crate) fn build(
         Scenario::VmRecordWrite => records::benchmark(work, records::Access::Write, false),
         Scenario::AstRecordRead => records::benchmark(work, records::Access::Read, true),
         Scenario::AstRecordWrite => records::benchmark(work, records::Access::Write, true),
+        Scenario::AstRecordMatch => records::benchmark(work, records::Access::Match, true),
+        Scenario::VmRecordMatch => records::benchmark(work, records::Access::Match, false),
         Scenario::RecordFieldsStripped => {
             vm::record_image(work, "vm-record-fields-stripped", true, false)
         }

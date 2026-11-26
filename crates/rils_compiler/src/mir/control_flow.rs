@@ -79,13 +79,6 @@ impl Builder<'_> {
             );
 
             self.current = body_block;
-            self.emit(
-                MirInstruction::BindPattern {
-                    source: value,
-                    pattern: arm.pattern.clone(),
-                },
-                arm.span,
-            );
             let arm_value = self.expression(&arm.expression)?;
             if self.is_open() {
                 self.emit(

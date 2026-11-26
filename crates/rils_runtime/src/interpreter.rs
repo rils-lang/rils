@@ -31,7 +31,7 @@ use type_check::*;
 use crate::{
     ast::{
         AssociatedType, BinaryOp, Block, EnumVariant, Expr, GenericParameter, Literal, LogicalOp,
-        NamedField, Parameter, Pattern, Program, Stmt, TraitMethod, UnaryOp,
+        NamedField, Parameter, Program, Stmt, TraitMethod, UnaryOp,
     },
     environment::{AccessError, AssignError, Environment, EnvironmentRef},
     source::Span,
@@ -314,6 +314,7 @@ impl Interpreter {
         {
             return Err(RuntimeError::new(error.message.clone(), error.span));
         }
+        self.check_root_type_names(&program.statements)?;
         self.globals.borrow().set_declaration_types(
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );
@@ -348,6 +349,9 @@ impl Interpreter {
                 (path, program)
             }))
             .collect::<Vec<_>>();
+        for program in syntax.roots() {
+            self.check_root_type_names(&program.statements)?;
+        }
         self.globals.borrow().set_declaration_types(
             rils_frontend::semantic::DeclarationTypeResolver::from_project_programs(
                 programs

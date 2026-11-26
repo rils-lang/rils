@@ -26,7 +26,6 @@ mod host;
 mod instruction;
 mod native_import;
 mod operators;
-mod patterns;
 mod verifier;
 mod vm;
 
@@ -40,7 +39,6 @@ pub use format::{BYTECODE_FORMAT_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeFor
 pub use host::{BYTECODE_HOST_ABI_VERSION, BytecodeHost, BytecodeHostHandler, BytecodeImport};
 use instruction::Instruction;
 use operators::*;
-use patterns::*;
 use vm::VirtualMachine;
 
 pub use rils_compiler::CompileError;
