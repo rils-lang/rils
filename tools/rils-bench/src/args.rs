@@ -12,6 +12,14 @@ pub(crate) enum Scenario {
     ModularLoop,
     #[value(name = "vm-record-fields")]
     RecordFields,
+    #[value(name = "vm-record-read")]
+    VmRecordRead,
+    #[value(name = "vm-record-write")]
+    VmRecordWrite,
+    #[value(name = "ast-record-read")]
+    AstRecordRead,
+    #[value(name = "ast-record-write")]
+    AstRecordWrite,
     #[value(name = "vm-record-fields-stripped")]
     RecordFieldsStripped,
     #[value(name = "load-record-fields")]

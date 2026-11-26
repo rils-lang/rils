@@ -66,6 +66,13 @@ public call on a preloaded module, including call setup and execution. The load 
 time decoding and verifying an in-memory image and dropping the module. Compilation, disk
 I/O and the initial check of the script result are outside both measurements.
 
+Use `ast-record-read` and `vm-record-read` to measure two field reads per iteration on
+one record. The checksum must equal the iteration count. The corresponding
+`ast-record-write` and `vm-record-write` cases assign both fields in place and check
+their final difference. Use the same work, warmups and iterations as above. The AST
+scenarios register the program once in a persistent Engine and time evaluation of
+the short `run(count)` invocation, including its frontend analysis.
+
 For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
 each revision's release CLI and run each image with its matching CLI. Use
 `rils run --print-result <image>` to check the return value of 10,000. Older CLIs

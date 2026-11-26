@@ -1,0 +1,12 @@
+struct Point { x: i32, y: i32 }
+
+pub fn run(count: i32) -> i32 {
+    let mut p = Point { y: 0, x: 0 };
+    let mut i = 0;
+    while i < count {
+        p.x = i;
+        i = i + 1;
+        p.y = i;
+    }
+    p.y - p.x
+}

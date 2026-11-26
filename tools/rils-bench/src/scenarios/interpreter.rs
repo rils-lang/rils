@@ -1,11 +1,16 @@
-//! Reuse the iterator workload through a persistent public Engine.
+//! Run a checked workload through a persistent public Engine.
 use std::{cell::RefCell, fs, hint::black_box, path::PathBuf};
 
 use rils_runtime::{Engine, ExecutionLimits};
 
 use super::Benchmark;
 
-pub(super) fn benchmark(case: &'static str, work: i32, expected: i32) -> Result<Benchmark, String> {
+pub(super) fn benchmark(
+    name: &'static str,
+    case: &'static str,
+    work: i32,
+    expected: i32,
+) -> Result<Benchmark, String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("cases")
         .join(case);
@@ -35,7 +40,7 @@ pub(super) fn benchmark(case: &'static str, work: i32, expected: i32) -> Result<
     };
     run()?;
     Ok(Benchmark {
-        name: "ast-iterator-next",
+        name,
         case: case.into(),
         integer_type: Some("i32"),
         storage: None,
