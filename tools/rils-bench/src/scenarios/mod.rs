@@ -36,6 +36,14 @@ pub(crate) fn build(
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::IntegerLoop => vm::integer_loop(work),
+        Scenario::RecordFields => vm::record_image(work, "vm-record-fields", false, false),
+        Scenario::RecordFieldsStripped => {
+            vm::record_image(work, "vm-record-fields-stripped", true, false)
+        }
+        Scenario::LoadRecordFields => vm::record_image(work, "load-record-fields", false, true),
+        Scenario::LoadRecordFieldsStripped => {
+            vm::record_image(work, "load-record-fields-stripped", true, true)
+        }
         Scenario::ModularLoop => vm::modular_loop(work),
         Scenario::NativeNumberReturns => {
             native_returns::benchmark(work, native_returns::Case::Number)

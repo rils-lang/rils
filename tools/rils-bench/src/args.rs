@@ -10,6 +10,14 @@ pub(crate) enum Scenario {
     IntegerLoop,
     #[value(name = "vm-modular-loop")]
     ModularLoop,
+    #[value(name = "vm-record-fields")]
+    RecordFields,
+    #[value(name = "vm-record-fields-stripped")]
+    RecordFieldsStripped,
+    #[value(name = "load-record-fields")]
+    LoadRecordFields,
+    #[value(name = "load-record-fields-stripped")]
+    LoadRecordFieldsStripped,
     #[value(name = "vm-native-number-returns")]
     NativeNumberReturns,
     #[value(name = "vm-native-string-returns")]
