@@ -164,7 +164,7 @@ fn rejects_invalid_instruction_after_checksum_is_updated() {
 }
 
 #[test]
-fn retired_numeric_id_opcodes_require_recompilation() {
+fn retired_opcodes_require_recompilation() {
     let instruction = SpannedInstruction {
         instruction: Instruction::CallNative {
             destination: 1,
@@ -177,11 +177,11 @@ fn retired_numeric_id_opcodes_require_recompilation() {
     write_instruction(&mut writer, &instruction).unwrap();
     let mut bytes = writer.finish();
     // A serialized span occupies 20 bytes before the instruction opcode.
-    for opcode in [43, 45] {
+    for opcode in [23, 24, 25, 43, 45] {
         bytes[20] = opcode;
         let error = read_instruction(&mut Reader::new(&bytes))
             .err()
-            .expect("retired built-in ID opcode must be rejected");
+            .expect("retired opcode must be rejected");
         assert!(error.message.contains("invalid instruction opcode"));
     }
 }

@@ -223,7 +223,7 @@ fn declared_host_type(left: &str, right: &str) -> bool {
 }
 
 fn retain<T>(
-    target: &mut HashMap<String, Rc<T>>,
+    target: &mut Rc<HashMap<String, Rc<T>>>,
     source: &HashMap<String, Rc<T>>,
     name: &str,
     same_declaration: impl FnOnce(&Rc<T>, &Rc<T>) -> bool,
@@ -236,7 +236,7 @@ fn retain<T>(
                 Err(format!("conflicting native declaration for `{name}`"))
             };
         }
-        target.insert(name.to_owned(), declaration.clone());
+        Rc::make_mut(target).insert(name.to_owned(), declaration.clone());
     }
     Ok(())
 }

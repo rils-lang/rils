@@ -42,6 +42,8 @@ impl<'a> VirtualMachine<'a> {
             steps: 0,
             max_steps: limits.max_steps,
             max_call_depth: limits.max_call_depth,
+            record_layouts: RefCell::default(),
+            constructors: HashMap::new(),
             root_is_module_entry: true,
         })
     }
@@ -104,6 +106,8 @@ impl<'a> VirtualMachine<'a> {
             steps: 0,
             max_steps: limits.max_steps,
             max_call_depth: limits.max_call_depth,
+            record_layouts: RefCell::default(),
+            constructors: HashMap::new(),
             root_is_module_entry: false,
         })
     }

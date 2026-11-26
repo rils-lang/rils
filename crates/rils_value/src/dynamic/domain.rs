@@ -387,6 +387,11 @@ impl DynamicLayout {
     pub(super) fn link(&self) -> LayoutLink {
         self.domain().link(self.index)
     }
+    /// Identity of immutable layout data, including the record's slot order.
+    pub fn same_node(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.node, &other.node)
+    }
+
     pub(super) fn identity(&self) -> (u64, usize) {
         (self.domain().identity, self.index)
     }

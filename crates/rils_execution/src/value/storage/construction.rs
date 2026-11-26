@@ -1,41 +1,85 @@
-//! Declaration-driven constructors write owned children directly into native bytes.
+//! Interpreter and host calls resolve their symbolic constructors to the same indexed plan as bytecode.
+use super::*;
+use crate::ast::EnumVariant;
 
-use std::collections::HashMap;
-use std::rc::Rc;
-
-use rils_value::{DynamicLayout, DynamicValue};
-
-use super::{NativeRecordCodec, TypedStorageContext};
-use crate::{Type, ast::EnumVariant, value::Value};
+pub(super) struct EnumSchema<'a> {
+    pub variants: &'a [EnumVariant],
+    pub nominal: Option<&'a EnumType>,
+}
 
 impl TypedStorageContext<'_> {
+    pub(super) fn enum_schema(&self, ty: &Type) -> Result<EnumSchema<'_>, String> {
+        if let Some((owner, _)) = rils_frontend::standard_library::builtin_type_arguments(ty) {
+            let definition = rils_frontend::standard_library::builtin_enum_declarations()
+                .iter()
+                .find(|def| def.name == owner.path)
+                .ok_or("missing native enum declaration")?;
+            return Ok(EnumSchema {
+                variants: &definition.variants,
+                nominal: None,
+            });
+        }
+        let Type::Named { name, .. } = ty else {
+            return Err(format!("{ty} is not an enum declaration"));
+        };
+        let def = self
+            .enums
+            .iter()
+            .find(|def| &def.name == name)
+            .ok_or_else(|| format!("no enum declaration for {ty}"))?;
+        Ok(EnumSchema {
+            variants: &def.variants,
+            nominal: Some(def),
+        })
+    }
+
+    fn named_variant(&self, ty: &Type, name: &str) -> Result<(usize, &EnumVariant), String> {
+        self.enum_schema(ty)?
+            .variants
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| super::super::enum_variant_name(entry) == name)
+            .ok_or_else(|| format!("enum {ty} has no variant {name}"))
+    }
+
     pub fn construct_record(
         &self,
         ty: &Type,
         variant: Option<&str>,
-        fields: HashMap<String, Value>,
+        mut fields: HashMap<String, Value>,
     ) -> Result<Value, String> {
-        let mut codec = self.constructor_codec(ty)?;
-        let layout = self.layout(ty)?;
-        let payload = if let Some(variant) = variant {
-            let (index, declaration, child) = Self::variant_layout(&codec, ty, &layout, variant)?;
-            if !matches!(declaration, EnumVariant::Record { .. }) {
-                return Err(format!("{ty}::{variant} is not a record variant"));
-            }
-            let record = encode_fields(fields, child, &mut codec)?;
-            DynamicValue::variant(layout, index, record)?
-        } else {
-            let Some(crate::value::Declaration::StructType(definition)) =
-                codec.nominal_definition(ty)
+        let (index, declared) = if let Some(variant) = variant {
+            let (index, EnumVariant::Record { fields, .. }) = self.named_variant(ty, variant)?
             else {
+                return Err(format!("{ty}::{variant} is not a record variant"));
+            };
+            (Some(index), fields.as_slice())
+        } else {
+            let Type::Named { name, .. } = ty else {
                 return Err(format!("{ty} is not a struct declaration"));
             };
-            if definition.opaque_native {
-                return Err(format!("cannot construct opaque type `{ty}` from fields"));
+            let def = self
+                .structs
+                .iter()
+                .find(|def| &def.name == name)
+                .ok_or_else(|| format!("no struct declaration for {ty}"))?;
+            if def.opaque_native {
+                return Err(format!("cannot construct opaque type {ty} from fields"));
             }
-            encode_fields(fields, layout, &mut codec)?
+            (None, def.fields.as_slice())
         };
-        super::super::native_instance::from_native(payload, Rc::new(codec))
+        if fields.len() != declared.len() {
+            return Err(format!("record {ty} fields do not match its declaration"));
+        }
+        let values = declared
+            .iter()
+            .map(|field| {
+                fields
+                    .remove(&field.name)
+                    .ok_or_else(|| format!("record constructor is missing field {}", field.name))
+            })
+            .collect::<Result<_, _>>()?;
+        self.bind_constructor(ty, index)?.construct(values)
     }
 
     pub fn construct_tuple_variant(
@@ -44,114 +88,22 @@ impl TypedStorageContext<'_> {
         variant: &str,
         fields: Vec<Value>,
     ) -> Result<Value, String> {
-        if rils_frontend::standard_library::builtin_type_arguments(ty).is_some() {
-            return self.construct_declared_variant(ty, variant, fields, false);
-        }
-        let mut codec = self.constructor_codec(ty)?;
-        let layout = self.layout(ty)?;
-        let (index, declaration, child) = Self::variant_layout(&codec, ty, &layout, variant)?;
-        let EnumVariant::Tuple {
-            fields: declared, ..
-        } = declaration
-        else {
-            return Err(format!("{ty}::{variant} is not a tuple variant"));
-        };
-        if declared.len() != fields.len() {
+        let (index, entry) = self.named_variant(ty, variant)?;
+        if !matches!(entry, EnumVariant::Tuple {fields: declared, ..} if fields.len() == declared.len())
+        {
             return Err(format!(
-                "{ty}::{variant} expects {} fields, found {}",
-                declared.len(),
-                fields.len()
+                "invalid tuple variant arguments for {ty}::{variant}"
             ));
         }
-        let fields = fields
-            .into_iter()
-            .enumerate()
-            .map(|(index, value)| (index.to_string(), value))
-            .collect();
-        let payload = encode_fields(fields, child, &mut codec)?;
-        let value = DynamicValue::variant(layout, index, payload)?;
-        super::super::native_instance::from_native(value, Rc::new(codec))
+        self.bind_constructor(ty, Some(index))?.construct(fields)
     }
 
     pub fn construct_unit_variant(&self, ty: &Type, variant: &str) -> Result<Value, String> {
-        if rils_frontend::standard_library::builtin_type_arguments(ty).is_some() {
-            return self.construct_declared_variant(ty, variant, Vec::new(), true);
-        }
-        let codec = self.constructor_codec(ty)?;
-        let layout = self.layout(ty)?;
-        let (index, declaration, child) = Self::variant_layout(&codec, ty, &layout, variant)?;
-        if !matches!(declaration, EnumVariant::Unit { .. }) {
+        let (index, entry) = self.named_variant(ty, variant)?;
+        if !matches!(entry, EnumVariant::Unit { .. }) {
             return Err(format!("{ty}::{variant} is not a unit variant"));
         }
-        let payload = DynamicValue::from_rust(child, ())?;
-        let value = DynamicValue::variant(layout, index, payload)?;
-        super::super::native_instance::from_native(value, Rc::new(codec))
+        self.bind_constructor(ty, Some(index))?
+            .construct(Vec::new())
     }
-
-    fn constructor_codec(&self, ty: &Type) -> Result<NativeRecordCodec, String> {
-        if !ty.is_concrete_type() {
-            return Err(format!(
-                "constructor requires a concrete instance type, found {ty}"
-            ));
-        }
-        let codec =
-            NativeRecordCodec::with_definitions(self.structs, self.enums).with_owned_conversion();
-        if codec.nominal_definition(ty).is_none() {
-            return Err(format!("no user instance declaration for {ty}"));
-        }
-        Ok(codec)
-    }
-
-    fn variant_layout(
-        codec: &NativeRecordCodec,
-        ty: &Type,
-        layout: &DynamicLayout,
-        variant: &str,
-    ) -> Result<(usize, EnumVariant, Rc<DynamicLayout>), String> {
-        let Some(crate::value::Declaration::EnumType(definition)) = codec.nominal_definition(ty)
-        else {
-            return Err(format!("{ty} is not an enum declaration"));
-        };
-        let index = definition
-            .variants
-            .iter()
-            .position(|entry| super::super::enum_variant_name(entry) == variant)
-            .ok_or_else(|| format!("enum `{ty}` has no variant `{variant}`"))?;
-        super::super::native_instance::validate_enum_layout(layout, &definition)?;
-        let child = layout
-            .variant_alternatives()
-            .ok_or("enum has no variant layout")?[index]
-            .clone();
-        Ok((index, definition.variants[index].clone(), child))
-    }
-}
-
-fn encode_fields(
-    mut values: HashMap<String, Value>,
-    layout: Rc<DynamicLayout>,
-    codec: &mut NativeRecordCodec,
-) -> Result<DynamicValue, String> {
-    let fields = layout
-        .record_fields()
-        .ok_or("record constructor requires a record layout")?;
-    if values.len() != fields.len()
-        || values
-            .keys()
-            .any(|name| layout.record_field_index(name).is_none())
-    {
-        return Err(format!(
-            "record `{}` fields do not match its declaration",
-            layout.rils_type()
-        ));
-    }
-    let children = fields
-        .iter()
-        .map(|field| {
-            let value = values
-                .remove(field.name())
-                .ok_or_else(|| format!("record constructor is missing field `{}`", field.name()))?;
-            codec.into_native(value, field.layout_handle())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    DynamicValue::record(layout, children)
 }

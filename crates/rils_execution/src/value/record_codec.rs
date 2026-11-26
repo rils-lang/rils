@@ -31,8 +31,8 @@ pub struct NativeRecordCodec {
 #[derive(Clone, Default)]
 struct CodecDeclarations {
     native_types: HashMap<Type, Rc<super::NativeType>>,
-    structs: HashMap<String, Rc<StructType>>,
-    enums: HashMap<String, Rc<EnumType>>,
+    structs: Rc<HashMap<String, Rc<StructType>>>,
+    enums: Rc<HashMap<String, Rc<EnumType>>>,
 }
 
 impl NativeRecordCodec {
@@ -44,14 +44,18 @@ impl NativeRecordCodec {
         Self {
             declarations: RefCell::new(CodecDeclarations {
                 native_types: HashMap::new(),
-                structs: structs
-                    .iter()
-                    .map(|definition| (definition.name.clone(), definition.clone()))
-                    .collect(),
-                enums: enums
-                    .iter()
-                    .map(|definition| (definition.name.clone(), definition.clone()))
-                    .collect(),
+                structs: Rc::new(
+                    structs
+                        .iter()
+                        .map(|definition| (definition.name.clone(), definition.clone()))
+                        .collect(),
+                ),
+                enums: Rc::new(
+                    enums
+                        .iter()
+                        .map(|definition| (definition.name.clone(), definition.clone()))
+                        .collect(),
+                ),
             }),
             require_owned: false,
         }

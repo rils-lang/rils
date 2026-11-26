@@ -139,25 +139,13 @@ pub(super) enum Instruction {
         import: usize,
         arguments: Vec<usize>,
     },
-    ConstructRecord {
+    Construct {
         destination: usize,
         type_id: usize,
-        expected: Type,
-        variant: Option<String>,
-        fields: Vec<(String, usize)>,
-    },
-    ConstructTupleVariant {
-        destination: usize,
-        type_id: usize,
-        expected: Type,
-        variant: String,
+        arguments: Vec<Type>,
+        variant: Option<usize>,
+        /// Source expressions have already executed. Registers are in declaration order.
         fields: Vec<usize>,
-    },
-    ConstructUnitVariant {
-        destination: usize,
-        type_id: usize,
-        expected: Type,
-        variant: String,
     },
     BuildTuple {
         expected: Type,

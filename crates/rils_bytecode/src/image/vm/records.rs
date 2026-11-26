@@ -1,74 +1,43 @@
-//! Construction uses an instantiated type witness before allocating native bytes.
-
+//! Bind nominal layouts once per concrete instance in this VM.
 use super::*;
 
 impl VirtualMachine<'_> {
-    fn constructor_type(
-        &self,
-        type_id: usize,
-        expected: &Type,
-        span: Span,
-    ) -> Result<Type, BytecodeError> {
-        let name = match &self.module.types[type_id] {
-            RuntimeType::Struct(definition) => &definition.name,
-            RuntimeType::Enum(definition) => &definition.name,
-        };
-        let ty = expected.substitute(&self.frame().type_bindings);
-        if !matches!(&ty, Type::Named { name: owner, .. } if owner == name) {
-            return Err(BytecodeError::new(
-                "constructor type witness does not match declaration",
-                span,
-            ));
-        }
-        Ok(ty)
-    }
-
-    pub(super) fn construct_record(
+    pub(super) fn construct(
         &mut self,
         type_id: usize,
-        expected: &Type,
-        variant: Option<String>,
-        fields: Vec<(String, usize)>,
-        span: Span,
-    ) -> Result<Value, BytecodeError> {
-        let ty = self.constructor_type(type_id, expected, span)?;
-        let values = fields
-            .into_iter()
-            .map(|(name, register)| Ok((name, self.take_register(register, span)?)))
-            .collect::<Result<HashMap<_, _>, BytecodeError>>()?;
-        self.native_context
-            .storage()
-            .construct_record(&ty, variant.as_deref(), values)
-            .map_err(|message| BytecodeError::new(message, span))
-    }
-
-    pub(super) fn construct_tuple_variant(
-        &mut self,
-        type_id: usize,
-        expected: &Type,
-        variant: String,
+        mut arguments: Vec<Type>,
+        variant: Option<usize>,
         fields: Vec<usize>,
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let ty = self.constructor_type(type_id, expected, span)?;
+        let bindings = &self.frame().type_bindings;
+        if !bindings.is_empty() {
+            for ty in &mut arguments {
+                *ty = ty.substitute(bindings);
+            }
+        }
         let values = self.take_registers(fields, span)?;
-        self.native_context
-            .storage()
-            .construct_tuple_variant(&ty, &variant, values)
-            .map_err(|message| BytecodeError::new(message, span))
-    }
-
-    pub(super) fn construct_unit_variant(
-        &self,
-        type_id: usize,
-        expected: &Type,
-        variant: &str,
-        span: Span,
-    ) -> Result<Value, BytecodeError> {
-        let ty = self.constructor_type(type_id, expected, span)?;
-        self.native_context
-            .storage()
-            .construct_unit_variant(&ty, variant)
+        let entry = self.constructors.entry((type_id, arguments, variant));
+        let plan = match entry {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let name = match &self.module.types[type_id] {
+                    RuntimeType::Struct(def) => &def.name,
+                    RuntimeType::Enum(def) => &def.name,
+                };
+                let ty = Type::Named {
+                    name: name.clone(),
+                    arguments: e.key().1.clone(),
+                };
+                e.insert(
+                    self.native_context
+                        .storage()
+                        .bind_constructor(&ty, variant)
+                        .map_err(|message| BytecodeError::new(message, span))?,
+                )
+            }
+        };
+        plan.construct(values)
             .map_err(|message| BytecodeError::new(message, span))
     }
 }

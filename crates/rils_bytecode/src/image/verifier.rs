@@ -617,61 +617,19 @@ impl BytecodeModule {
                         ));
                     }
                 }
-                Instruction::ConstructRecord {
+                Instruction::Construct {
                     destination,
                     type_id,
-                    expected,
+                    arguments,
                     variant,
                     fields,
-                    ..
                 } => {
                     if invalid_register(*destination)
-                        || !self.valid_record_constructor(
-                            *type_id,
-                            expected,
-                            variant.as_deref(),
-                            fields,
-                        )
-                        || fields
-                            .iter()
-                            .any(|(_, register)| invalid_register(*register))
+                        || !self.valid_constructor(*type_id, arguments, *variant, fields.len())
+                        || fields.iter().any(|source| invalid_register(*source))
                     {
                         return Err(BytecodeError::new(
-                            "invalid record construction",
-                            instruction.span,
-                        ));
-                    }
-                }
-                Instruction::ConstructTupleVariant {
-                    destination,
-                    type_id,
-                    expected,
-                    variant,
-                    fields,
-                    ..
-                } => {
-                    if invalid_register(*destination)
-                        || !self.valid_tuple_constructor(*type_id, expected, variant, fields.len())
-                        || fields.iter().any(|register| invalid_register(*register))
-                    {
-                        return Err(BytecodeError::new(
-                            "invalid tuple variant construction",
-                            instruction.span,
-                        ));
-                    }
-                }
-                Instruction::ConstructUnitVariant {
-                    destination,
-                    type_id,
-                    expected,
-                    variant,
-                    ..
-                } => {
-                    if invalid_register(*destination)
-                        || !self.valid_unit_constructor(*type_id, expected, variant)
-                    {
-                        return Err(BytecodeError::new(
-                            "invalid unit variant construction",
+                            "invalid indexed construction",
                             instruction.span,
                         ));
                     }
