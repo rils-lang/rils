@@ -353,6 +353,8 @@ tag/字段编码，每个 Span 都携带 SourceId。加载器限制文件为 64 
 现有 verifier，函数、常量、类型、导入、寄存器、局部槽位和跳转索引都不会被信任。未知必需
 section 拒绝加载，未知可选 section 在完成边界验证后跳过。
 
+默认编码保留源码路径、函数名和指令位置。发布脚本可以用 `rils compile --strip`，Rust 调用方可以用 `BytecodeModule::to_stripped_bytes` 或 `write_stripped_file`。容器头 flags 的位 0 表示裁剪。此模式省略源码路径、函数和指令的源码范围、声明的诊断偏移，以及仅供直接调用的内部函数名。加载后无法从这些指令恢复源码行列。声明的 SourceId、导入导出名、可作为值传递的函数名、trait 分派与布局所需的声明、派生 Debug 使用的字段名及程序字符串继续保留。两种文件共用加载器、verifier 和 VM。
+
 由于语言当前存在 `usize`/`isize`，格式会记录目标指针宽度，32 位和 64 位产物不允许交叉加载，避免
 发生静默截断。`format version`、`language version` 和 `host ABI` 分别检查。当前格式仍处于 0.4.0
 实验期，当前尚未承诺长期跨版本兼容。v8 编码增加泛型参数默认类型与关联投影的 trait 类型参数，格式号保持不变；旧 `.rilbc`、`.bytes` 和 `.rilslib` 需要从源码重新编译，不能仅凭相同格式号判断兼容性。
@@ -374,6 +376,7 @@ CLI 入口为：
 
 ```console
 rils compile scripts/main.rils -o scripts/main.rilbc
+rils compile --strip scripts/main.rils -o scripts/main-stripped.rilbc
 rils verify scripts/main.rilbc
 rils run scripts/main.rilbc
 rils run scripts/main.rils

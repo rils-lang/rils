@@ -78,6 +78,16 @@ fn ensure_limit(value: usize, maximum: usize, label: &str) -> Result<()> {
 
 impl BytecodeModule {
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.encode_image(false)
+    }
+
+    /// Omit diagnostic names and locations. Linkage, callable names observable by
+    /// the program, and typed storage contracts use the same verifier and VM.
+    pub fn to_stripped_bytes(&self) -> Result<Vec<u8>> {
+        self.encode_image(true)
+    }
+
+    fn encode_image(&self, stripped: bool) -> Result<Vec<u8>> {
         self.verify()
             .map_err(|error| BytecodeFormatError::new(error.message))?;
 
@@ -108,7 +118,7 @@ impl BytecodeModule {
             )?;
         }
 
-        let mut module = Writer::default();
+        let mut module = Writer::for_image(stripped);
         module.index(self.entry, "entry function")?;
         if !self.executable || !self.data.is_empty() {
             module.bool(self.executable);
@@ -116,13 +126,13 @@ impl BytecodeModule {
                 module.collection(&self.data, data::write_slot)?;
             }
         }
-        let mut imports = Writer::default();
+        let mut imports = Writer::for_image(stripped);
         imports.collection(&self.imports, write_import)?;
-        let mut native_imports = Writer::default();
+        let mut native_imports = Writer::for_image(stripped);
         native_imports.collection(&self.native_imports, write_native_import)?;
-        let mut types = Writer::default();
+        let mut types = Writer::for_image(stripped);
         types.collection(&self.types, write_runtime_type)?;
-        let mut iterators = Writer::default();
+        let mut iterators = Writer::for_image(stripped);
         let mut iterator_entries: Vec<_> = self.iterators.iter().collect();
         iterator_entries.sort_by(|left, right| left.0.cmp(right.0));
         iterators.len(iterator_entries.len(), "iterator table")?;
@@ -131,32 +141,48 @@ impl BytecodeModule {
             iterators.option_index(methods.into_iter, "iterator into_iter function")?;
             iterators.option_index(methods.next, "iterator next function")?;
         }
-        let mut functions = Writer::default();
-        functions.collection(&self.functions, write_function)?;
-        let mut sources = Writer::default();
+        let mut functions = Writer::for_image(stripped);
+        let names = stripped.then(|| self.observable_function_names());
+        functions.len(self.functions.len(), "functions")?;
+        for (index, function) in self.functions.iter().enumerate() {
+            write_function(
+                &mut functions,
+                function,
+                names.as_ref().is_none_or(|names| names.contains(&index)),
+            )?;
+        }
+        let mut sources = Writer::for_image(stripped);
         sources.collection(&self.sources, write_source_file)?;
-        let mut trait_implementations = Writer::default();
+        let mut trait_implementations = Writer::for_image(stripped);
         trait_implementations
             .collection(&self.trait_implementations, write_trait_implementation)?;
 
-        encode_container([
-            (SECTION_MODULE, module.finish()),
-            (SECTION_IMPORTS, imports.finish()),
-            (SECTION_NATIVE_IMPORTS, native_imports.finish()),
-            (SECTION_TYPES, types.finish()),
-            (SECTION_ITERATORS, iterators.finish()),
-            (SECTION_FUNCTIONS, functions.finish()),
-            (SECTION_SOURCES, sources.finish()),
-            (
-                SECTION_TRAIT_IMPLEMENTATIONS,
-                trait_implementations.finish(),
-            ),
-        ])
+        encode_container(
+            [
+                (SECTION_MODULE, module.finish()),
+                (SECTION_IMPORTS, imports.finish()),
+                (SECTION_NATIVE_IMPORTS, native_imports.finish()),
+                (SECTION_TYPES, types.finish()),
+                (SECTION_ITERATORS, iterators.finish()),
+                (SECTION_FUNCTIONS, functions.finish()),
+                (SECTION_SOURCES, sources.finish()),
+                (
+                    SECTION_TRAIT_IMPLEMENTATIONS,
+                    trait_implementations.finish(),
+                ),
+            ],
+            stripped,
+        )
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let sections = decode_container(bytes)?;
-        let mut module_reader = section_reader(&sections, SECTION_MODULE, "module")?;
+        let (sections, stripped) = decode_container(bytes)?;
+        let reader_for = |id, label| {
+            let mut reader = section_reader(&sections, id, label)?;
+            reader.stripped = stripped;
+            Ok::<_, BytecodeFormatError>(reader)
+        };
+        let mut module_reader = reader_for(SECTION_MODULE, "module")?;
         let entry = module_reader.index()?;
         let executable = module_reader.remaining() == 0 || module_reader.bool()?;
         let data = if module_reader.remaining() == 0 {
@@ -170,22 +196,21 @@ impl BytecodeModule {
         };
         module_reader.finish()?;
 
-        let mut imports_reader = section_reader(&sections, SECTION_IMPORTS, "imports")?;
+        let mut imports_reader = reader_for(SECTION_IMPORTS, "imports")?;
         let imports =
             imports_reader.collection_limited(read_import, MAX_IMPORTS, "import table")?;
         imports_reader.finish()?;
-        let mut native_imports_reader =
-            section_reader(&sections, SECTION_NATIVE_IMPORTS, "native imports")?;
+        let mut native_imports_reader = reader_for(SECTION_NATIVE_IMPORTS, "native imports")?;
         let native_imports = native_imports_reader.collection_limited(
             read_native_import,
             MAX_IMPORTS,
             "native import table",
         )?;
         native_imports_reader.finish()?;
-        let mut types_reader = section_reader(&sections, SECTION_TYPES, "types")?;
+        let mut types_reader = reader_for(SECTION_TYPES, "types")?;
         let types = types_reader.collection_limited(read_runtime_type, MAX_TYPES, "type table")?;
         types_reader.finish()?;
-        let mut iterator_reader = section_reader(&sections, SECTION_ITERATORS, "iterators")?;
+        let mut iterator_reader = reader_for(SECTION_ITERATORS, "iterators")?;
         let iterator_count = iterator_reader.len()?;
         ensure_limit(iterator_count, MAX_TYPES, "iterator table")?;
         if iterator_count > iterator_reader.remaining() {
@@ -207,22 +232,18 @@ impl BytecodeModule {
             }
         }
         iterator_reader.finish()?;
-        let mut functions_reader = section_reader(&sections, SECTION_FUNCTIONS, "functions")?;
+        let mut functions_reader = reader_for(SECTION_FUNCTIONS, "functions")?;
         let functions =
             functions_reader.collection_limited(read_function, MAX_FUNCTIONS, "function table")?;
         functions_reader.finish()?;
-        let mut sources_reader = section_reader(&sections, SECTION_SOURCES, "sources")?;
+        let mut sources_reader = reader_for(SECTION_SOURCES, "sources")?;
         let sources = sources_reader.collection_limited(
             read_source_file,
             MAX_COLLECTION_ITEMS,
             "source table",
         )?;
         sources_reader.finish()?;
-        let mut trait_reader = section_reader(
-            &sections,
-            SECTION_TRAIT_IMPLEMENTATIONS,
-            "trait implementations",
-        )?;
+        let mut trait_reader = reader_for(SECTION_TRAIT_IMPLEMENTATIONS, "trait implementations")?;
         let trait_implementations = trait_reader.collection_limited(
             read_trait_implementation,
             MAX_TYPES,
@@ -256,9 +277,36 @@ impl BytecodeModule {
         Ok(module)
     }
 
+    fn observable_function_names(&self) -> HashSet<usize> {
+        let mut names = HashSet::new();
+        for (index, function) in self.functions.iter().enumerate() {
+            if function.exported {
+                names.insert(index);
+            }
+            for op in &function.instructions {
+                match op.instruction {
+                    Instruction::LoadFunction { function, .. }
+                    | Instruction::BindMethod { function, .. }
+                    | Instruction::CreateClosure { function, .. } => {
+                        names.insert(function);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        names
+    }
+
+    pub fn write_stripped_file(&self, path: impl AsRef<Path>) -> Result<()> {
+        self.write_image(path.as_ref(), true)
+    }
+
     pub fn write_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
-        let bytes = self.to_bytes()?;
+        self.write_image(path.as_ref(), false)
+    }
+
+    fn write_image(&self, path: &Path, stripped: bool) -> Result<()> {
+        let bytes = self.encode_image(stripped)?;
         fs::write(path, bytes).map_err(|error| BytecodeFormatError::io("write", path, error))
     }
 
@@ -358,8 +406,12 @@ fn read_native_import(reader: &mut Reader<'_>) -> Result<BytecodeNativeImport> {
     })
 }
 
-fn write_function(writer: &mut Writer, function: &BytecodeFunction) -> Result<()> {
-    writer.string(&function.name)?;
+fn write_function(
+    writer: &mut Writer,
+    function: &BytecodeFunction,
+    retain_name: bool,
+) -> Result<()> {
+    writer.string(if retain_name { &function.name } else { "" })?;
     writer.bool(function.exported);
     writer.collection(&function.constants, write_constant)?;
     writer.collection(&function.instructions, write_instruction)?;
@@ -375,7 +427,10 @@ fn write_function(writer: &mut Writer, function: &BytecodeFunction) -> Result<()
     writer.index(function.capture_count, "capture count")?;
     write_callable_kind(writer, &Some(function.capability))?;
     writer.collection(&function.parameter_capabilities, write_callable_kind)?;
-    writer.span(function.span)
+    if !writer.stripped() {
+        writer.span(function.span)?;
+    }
+    Ok(())
 }
 
 fn read_function(reader: &mut Reader<'_>) -> Result<BytecodeFunction> {
@@ -425,7 +480,11 @@ fn read_function(reader: &mut Reader<'_>) -> Result<BytecodeFunction> {
             MAX_LOCALS_PER_FUNCTION,
             "callable parameter capabilities",
         )?,
-        span: reader.span()?,
+        span: if reader.stripped {
+            Span::default()
+        } else {
+            reader.span()?
+        },
     })
 }
 
@@ -463,7 +522,10 @@ fn write_source_file(writer: &mut Writer, source: &SourceFile) -> Result<()> {
         ));
     }
     writer.u32(source.id.0);
-    writer.string(&source.name)
+    if !writer.stripped() {
+        writer.string(&source.name)?;
+    }
+    Ok(())
 }
 
 fn read_source_file(reader: &mut Reader<'_>) -> Result<SourceFile> {
@@ -475,7 +537,11 @@ fn read_source_file(reader: &mut Reader<'_>) -> Result<SourceFile> {
     }
     Ok(SourceFile {
         id,
-        name: reader.string()?,
+        name: if reader.stripped {
+            format!("source#{}", id.0)
+        } else {
+            reader.string()?
+        },
     })
 }
 

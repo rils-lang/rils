@@ -1,0 +1,21 @@
+#[derive(Debug)]
+struct Pair<T> { left: T, right: T }
+
+fn advance_private_counter(n: &mut i32) -> i32 {
+    *n = *n + 1;
+    *n
+}
+
+fn read_bound_marker(value: i32) -> i32 { value }
+
+pub fn example() -> i32 {
+    let mut n = 0;
+    let mut pair = Pair { right: advance_private_counter(&mut n), left: advance_private_counter(&mut n) };
+    let left = &mut pair.left;
+    *left = *left + 10;
+    println!("{:?}", pair);
+    let read = read_bound_marker;
+    read(pair.left * 10 + pair.right)
+}
+
+fn main() -> i32 { example() }

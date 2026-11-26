@@ -1,12 +1,11 @@
 use super::*;
 use rils_frontend::semantic::CallableKind;
 
-fn external_image(module: &BytecodeModule) -> Vec<u8> {
-    let original = crate::image::compile("42").unwrap().to_bytes().unwrap();
-    let mut sections = decode_container(&original).unwrap();
-    let mut functions = Writer::default();
+fn external_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
+    let (mut sections, stripped) = decode_container(original).unwrap();
+    let mut functions = Writer::for_image(stripped);
     functions
-        .collection(&module.functions, write_function)
+        .collection(&module.functions, |w, f| write_function(w, f, true))
         .unwrap();
     let functions = functions.finish();
     sections.insert(SECTION_FUNCTIONS, &functions);
@@ -22,6 +21,7 @@ fn external_image(module: &BytecodeModule) -> Vec<u8> {
             SECTION_TRAIT_IMPLEMENTATIONS,
         ]
         .map(|id| (id, sections[&id].to_vec())),
+        stripped,
     )
     .unwrap()
 }
@@ -46,7 +46,46 @@ fn callable_capabilities_reject_invalid_parameter_metadata_in_memory_and_on_disk
         }
         assert!(module.verify().is_err());
         assert!(module.to_bytes().is_err());
-        assert!(BytecodeModule::from_bytes(&external_image(&module)).is_err());
+        let valid = crate::image::compile("42").unwrap();
+        for original in [
+            valid.to_bytes().unwrap(),
+            valid.to_stripped_bytes().unwrap(),
+        ] {
+            assert!(BytecodeModule::from_bytes(&external_image(&original, &module)).is_err());
+        }
+    }
+}
+
+#[test]
+fn external_constructor_indices_are_verified_with_and_without_symbols() {
+    let source = include_str!("../fixtures/native_records/indexed_symbols.rils");
+    let mut module = crate::image::compile(source).unwrap();
+    let originals = [
+        module.to_bytes().unwrap(),
+        module.to_stripped_bytes().unwrap(),
+    ];
+    let invalid_type = module.types.len();
+    let type_id = module
+        .functions
+        .iter_mut()
+        .flat_map(|f| &mut f.instructions)
+        .find_map(|op| {
+            if let Instruction::Construct { type_id, .. } = &mut op.instruction {
+                Some(type_id)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    *type_id = invalid_type;
+    for original in originals {
+        let Err(error) = BytecodeModule::from_bytes(&external_image(&original, &module)) else {
+            panic!("loaded a constructor with an invalid type index");
+        };
+        assert!(
+            error.message.contains("invalid indexed construction"),
+            "{error}"
+        );
     }
 }
 

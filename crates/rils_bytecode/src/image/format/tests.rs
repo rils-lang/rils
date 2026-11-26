@@ -15,7 +15,7 @@ fn rejects_unresolved_identity_scoped_inference_types() {
         local: 2,
     };
     for ty in [Type::IntegerInference(id), Type::FloatInference(id)] {
-        let error = write_type(&mut Writer(Vec::new()), &ty, 0)
+        let error = write_type(&mut Writer::default(), &ty, 0)
             .expect_err("inference-only types must not enter bytecode");
         assert!(error.message.contains("unresolved inference type"));
     }

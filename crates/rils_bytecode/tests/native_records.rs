@@ -2,13 +2,92 @@ use rils_bytecode::{BytecodeModule, compile};
 use rils_execution::{RilsValue, Type, Value};
 use rils_runtime::eval_value;
 
-fn run_all(source: &str) -> [Value; 3] {
+#[test]
+fn stripped_records_keep_evaluation_order_exports_and_derived_debug() {
+    use std::{cell::RefCell, path::Path, rc::Rc};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native_records/indexed_symbols.rils");
+    let module = rils_bytecode::compile_file(&path).unwrap();
+    let full = module.to_bytes().unwrap();
+    let stripped = module.to_stripped_bytes().unwrap();
+    assert!(stripped.len() < full.len());
+    assert!(
+        stripped
+            .windows(b"read_bound_marker".len())
+            .any(|text| text == b"read_bound_marker")
+    );
+    for symbol in ["advance_private_counter", "indexed_symbols.rils"] {
+        assert!(
+            full.windows(symbol.len())
+                .any(|text| text == symbol.as_bytes())
+        );
+        assert!(
+            !stripped
+                .windows(symbol.len())
+                .any(|text| text == symbol.as_bytes())
+        );
+    }
+    let output = Rc::new(RefCell::new(Vec::new()));
+    let mut engine = rils_runtime::Engine::new();
+    let captured = output.clone();
+    engine.set_output_handler(move |text, _| {
+        captured.borrow_mut().push(text.to_owned());
+        Ok(())
+    });
+    assert_eq!(
+        engine.eval_file(&path).unwrap().get_cloned::<i32>(),
+        Ok(121)
+    );
+    let expected = output.take();
+    assert_eq!(expected.len(), 1);
+    assert!(
+        expected[0].contains("left: 12") && expected[0].contains("right: 1"),
+        "{expected:?}"
+    );
+    let mut host = rils_bytecode::BytecodeHost::standard();
+    let captured = output.clone();
+    host.set_output_handler(move |text, _| {
+        captured.borrow_mut().push(text.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    for bytes in [&full, &stripped] {
+        let loaded = BytecodeModule::from_bytes(bytes).unwrap();
+        assert!(
+            loaded
+                .validate_host(&rils_bytecode::BytecodeHost::standard())
+                .is_err()
+        );
+        assert_eq!(
+            loaded
+                .execute_value_with_host(&host)
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(121)
+        );
+        assert_eq!(output.take(), expected);
+        assert_eq!(
+            loaded
+                .call_value_with_host_and_limits("example", vec![], &host, Default::default())
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(121)
+        );
+        assert_eq!(output.take(), expected);
+    }
+}
+
+fn run_all(source: &str) -> [Value; 4] {
     let module = compile(source).unwrap();
     let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
     [
         eval_value(source).unwrap(),
         module.execute_value().unwrap(),
         loaded.execute_value().unwrap(),
+        BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap())
+            .unwrap()
+            .execute_value()
+            .unwrap(),
     ]
 }
 

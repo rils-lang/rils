@@ -24,8 +24,8 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
         }
         (None, Some(path)) => run_path(&path, limits),
         (Some(CliCommand::Repl), None) => crate::repl::run(limits),
-        (Some(CliCommand::Compile(command)), None) => {
-            compile_file(&command.input, command.output.as_deref())
+        (Some(CliCommand::Compile { output, strip }), None) => {
+            compile_file(&output.input, output.output.as_deref(), strip)
         }
         (Some(CliCommand::Verify { path }), None) => verify_bytecode(&path),
         (Some(CliCommand::Run { path }), None) => run_path(&path, limits),
@@ -251,7 +251,7 @@ fn export_host_manifest_json(input: &str, output: Option<&str>) -> ExitCode {
     }
 }
 
-fn compile_file(input: &str, output: Option<&str>) -> ExitCode {
+fn compile_file(input: &str, output: Option<&str>, strip: bool) -> ExitCode {
     let source = match fs::read_to_string(input) {
         Ok(source) => source,
         Err(error) => {
@@ -270,7 +270,12 @@ fn compile_file(input: &str, output: Option<&str>) -> ExitCode {
         || PathBuf::from(input).with_extension("rilbc"),
         PathBuf::from,
     );
-    match module.write_file(&output) {
+    let result = if strip {
+        module.write_stripped_file(&output)
+    } else {
+        module.write_file(&output)
+    };
+    match result {
         Ok(()) => {
             println!("wrote {}", output.display());
             ExitCode::SUCCESS

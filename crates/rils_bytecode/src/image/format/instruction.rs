@@ -97,7 +97,9 @@ pub(super) fn read_binary(value: u8) -> Result<BinaryOp> {
 }
 
 pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction) -> Result<()> {
-    writer.span(value.span)?;
+    if !writer.stripped() {
+        writer.span(value.span)?;
+    }
     let i = &value.instruction;
     match i {
         Instruction::ApplyStorage {
@@ -510,7 +512,11 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
 }
 
 pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruction> {
-    let span = reader.span()?;
+    let span = if reader.stripped {
+        Span::default()
+    } else {
+        reader.span()?
+    };
     let instruction = match reader.u8()? {
         0 => Instruction::LoadConstant {
             destination: reader.index()?,
