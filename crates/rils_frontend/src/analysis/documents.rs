@@ -3,6 +3,19 @@
 use super::*;
 
 impl DocumentAnalysis {
+    /// The preliminary module pass supplies resolved export types and identities.
+    pub(crate) fn into_export_context(self) -> Self {
+        Self {
+            symbols: self
+                .symbols
+                .into_iter()
+                .filter(|s| s.is_definition)
+                .collect(),
+            def_map: self.def_map,
+            ..Self::default()
+        }
+    }
+
     /// Project and standalone editors expose only occurrences spelled in their document.
     pub fn retain_document_occurrences(&mut self, source: SourceId) {
         self.symbols

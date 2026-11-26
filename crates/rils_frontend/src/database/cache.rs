@@ -229,6 +229,7 @@ impl CompilationSession {
             host,
             &inherited,
             self.projects[&id].entry_source(),
+            Some(self.module_analyses.entry(id).or_default()),
         ));
         self.projects
             .get_mut(&id)

@@ -1,6 +1,9 @@
 use super::*;
 use crate::{ProjectSyntax, SourceDatabase, SymbolContainer};
 
+#[path = "project_body_edits.rs"]
+mod body_edits;
+
 #[test]
 fn final_document_queries_do_not_repeat_unit_analysis() {
     let mut session = crate::CompilationSession::default();
@@ -23,10 +26,10 @@ fn final_document_queries_do_not_repeat_unit_analysis() {
             .insert_module(module, program);
         sources.push(source);
     }
-    crate::analysis::ANALYSIS_COUNT.set(0);
+    crate::analysis::ANALYZED_SOURCES.take();
     let snapshot = session.analyze_project_cached(project, &host).unwrap();
     assert_eq!(
-        crate::analysis::ANALYSIS_COUNT.get(),
+        crate::analysis::ANALYZED_SOURCES.with_borrow(Vec::len),
         4,
         "two necessary passes for each of two modules"
     );
@@ -36,7 +39,7 @@ fn final_document_queries_do_not_repeat_unit_analysis() {
         }
         session.analyze_project_cached(project, &host).unwrap();
     }
-    assert_eq!(crate::analysis::ANALYSIS_COUNT.get(), 4);
+    assert_eq!(crate::analysis::ANALYZED_SOURCES.with_borrow(Vec::len), 4);
 }
 
 #[test]

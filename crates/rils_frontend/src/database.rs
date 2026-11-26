@@ -30,6 +30,7 @@ pub struct CompilationSession {
     projects: BTreeMap<ProjectId, ProjectSemanticIndex>,
     project_syntax: BTreeMap<ProjectId, ProjectSyntax>,
     project_analyses: BTreeMap<ProjectId, ProjectAnalysisState>,
+    module_analyses: BTreeMap<ProjectId, crate::project_analysis::ModuleCache>,
     module_histories: HashMap<ProjectId, modules::ModuleHistory>,
     next_analysis_generation: u64,
 }
@@ -219,6 +220,7 @@ impl CompilationSession {
         self.projects.clear();
         self.project_syntax.clear();
         self.project_analyses.clear();
+        self.module_analyses.clear();
     }
 
     pub fn projects(&self) -> impl Iterator<Item = &ProjectSemanticIndex> {

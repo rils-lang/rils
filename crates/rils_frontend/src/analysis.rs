@@ -54,7 +54,7 @@ use imports::{ModuleExport, collect_module_exports};
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static ANALYSIS_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static ANALYZED_SOURCES: std::cell::RefCell<Vec<SourceId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone)]
@@ -638,7 +638,7 @@ impl Analyzer {
         host_type_resolutions: &crate::HostTypeResolutionResults,
     ) -> DocumentAnalysis {
         #[cfg(test)]
-        ANALYSIS_COUNT.update(|count| count + 1);
+        ANALYZED_SOURCES.with_borrow_mut(|sources| sources.push(self.source_id));
         self.collect_inherent_methods(&program.statements);
         self.collect_enum_variants(&program.statements);
         self.collect_struct_fields(&program.statements);

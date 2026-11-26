@@ -99,6 +99,19 @@ fn expand_statements(
                     crate::standard_library::builtin_trait_name(&canonical).unwrap_or(&canonical)
                 };
                 if let Some(provided) = defaults.get(name) {
+                    // Preparing an already complete impl must not allocate another
+                    // synthetic source and change the owning module's syntax.
+                    let mut missing = provided
+                        .iter()
+                        .filter(|method| {
+                            method.body.is_some()
+                                && !methods.iter().any(|item| item.name == method.name)
+                        })
+                        .map(|method| method.name.as_str())
+                        .collect::<std::collections::HashSet<_>>();
+                    if missing.is_empty() {
+                        continue;
+                    }
                     let unique_methods = local_trait_spans
                         .get(name)
                         .and_then(|trait_span| {
@@ -113,9 +126,7 @@ fn expand_statements(
                         .or_else(|| builtin_methods_for_impl(name, span.source, generated_sources));
                     for method in unique_methods.as_ref().unwrap_or(provided) {
                         if let Some(body) = &method.body
-                            && !methods
-                                .iter()
-                                .any(|implementation| implementation.name == method.name)
+                            && missing.remove(method.name.as_str())
                         {
                             let mut body = body.clone();
                             let target = resolver.resolve(target, module);
