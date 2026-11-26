@@ -1,8 +1,10 @@
 //! Borrow readers retain original storage guards across recursive inspections.
 
+use std::{collections::HashSet, rc::Rc};
+
 use rils_value::{DynamicValueRef, NativeLeafRef};
 
-use super::Value;
+use super::{ReferenceValue, Value};
 
 pub(crate) fn native_codec(
     value: &Value,
@@ -45,15 +47,9 @@ pub(crate) fn with_referent<R>(
     value: &Value,
     callback: impl for<'a> FnOnce(Read<'a>) -> R,
 ) -> Result<R, String> {
-    let mut callback = Some(callback);
-    let mut output = None;
-    let mut visited = std::collections::HashSet::new();
-    with_raw_read(value, |target| {
-        dereference_read(target, &mut visited, &mut |target| {
-            output = Some(callback.take().expect("called once")(target));
-        })
-    })??;
-    Ok(output.expect("borrow reader was called"))
+    with_raw_read(value, |read| {
+        read.with_referent(|target, _| callback(target))
+    })?
 }
 
 pub(crate) fn with_raw_read<R>(
@@ -67,33 +63,36 @@ pub(crate) fn with_raw_read<R>(
     }
 }
 
-fn dereference_read(
+impl Read<'_> {
+    /// The last reference identifies the supplying storage when a field itself
+    /// contains a reference into a different aggregate or module.
+    pub(crate) fn with_referent<R>(
+        self,
+        callback: impl FnOnce(Read<'_>, Option<&ReferenceValue>) -> R,
+    ) -> Result<R, String> {
+        dereference_read(self, None, &mut HashSet::new(), callback)
+    }
+}
+
+fn dereference_read<R>(
     value: Read<'_>,
-    visited: &mut std::collections::HashSet<*const super::ReferenceValue>,
-    callback: &mut dyn FnMut(Read<'_>),
-) -> Result<(), String> {
-    use super::ReferenceValue;
-    use std::rc::Rc;
-    match value {
+    source: Option<&ReferenceValue>,
+    visited: &mut HashSet<*const ReferenceValue>,
+    callback: impl FnOnce(Read<'_>, Option<&ReferenceValue>) -> R,
+) -> Result<R, String> {
+    let reference = match &value {
         Read::View(view) if view.layout()?.is_rust_type::<Rc<ReferenceValue>>() => {
-            view.with_rust::<Rc<ReferenceValue>, _>(|reference| {
-                if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
-                    return Err("cyclic or excessively deep reference projection".to_owned());
-                }
-                reference
-                    .with_borrowed_target(|target| dereference_read(target, visited, callback))?
-            })??;
+            view.with_rust::<Rc<ReferenceValue>, _>(Rc::clone)?
         }
         Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => {
-            leaf.with_rust::<Rc<ReferenceValue>, _>(|reference| {
-                if visited.len() >= 256 || !visited.insert(Rc::as_ptr(reference)) {
-                    return Err("cyclic or excessively deep reference projection".to_owned());
-                }
-                reference
-                    .with_borrowed_target(|target| dereference_read(target, visited, callback))?
-            })??;
+            leaf.with_rust::<Rc<ReferenceValue>, _>(Rc::clone)?
         }
-        value => callback(value),
+        _ => return Ok(callback(value, source)),
+    };
+    if visited.len() >= 256 || !visited.insert(Rc::as_ptr(&reference)) {
+        return Err("cyclic or excessively deep reference projection".to_owned());
     }
-    Ok(())
+    reference.with_borrowed_target(|target| {
+        dereference_read(target, Some(&reference), visited, callback)
+    })?
 }

@@ -21,6 +21,8 @@ use rils_frontend::{
 };
 use rils_value::DynamicPathStep;
 
+mod pattern_probes;
+
 #[derive(Default)]
 struct Declarations {
     structs: Vec<Rc<StructType>>,

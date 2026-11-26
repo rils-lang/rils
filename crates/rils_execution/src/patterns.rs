@@ -4,10 +4,12 @@ use std::rc::Rc;
 use rils_frontend::semantic::MatchPattern;
 use rils_value::DynamicPathStep;
 
+mod probe;
+pub use probe::matches;
+
 use crate::value::{
     StructType, Value, borrowed_sum,
-    equality::literal_matches,
-    native_instance::{NativeEnumVariant, NativeInstancePlace, enum_variant, record_definition},
+    native_instance::{NativeEnumVariant, NativeInstancePlace},
     sum,
 };
 
@@ -24,97 +26,6 @@ pub trait PatternContext {
 }
 
 type Pattern<C, B> = MatchPattern<<C as PatternContext>::Owner, B, <C as PatternContext>::Literal>;
-
-pub fn matches<C: PatternContext, B>(
-    context: &C,
-    pattern: &Pattern<C, B>,
-    value: &Value,
-) -> Result<bool, String> {
-    match pattern {
-        MatchPattern::Wildcard | MatchPattern::Binding(_) => Ok(true),
-        MatchPattern::Literal(literal) => literal_matches(&context.literal_value(literal)?, value),
-        MatchPattern::Record {
-            owner,
-            variant,
-            fields,
-        } => {
-            let same = match variant {
-                None => {
-                    let Some(decl) = record_definition(value)? else {
-                        return Ok(false);
-                    };
-                    context.owner_matches(owner, Nominal::Struct(&decl))?
-                }
-                Some(expected) => {
-                    let Some(active) = enum_variant(value)? else {
-                        return Ok(false);
-                    };
-                    context.owner_matches(owner, Nominal::Enum(&active))?
-                        && active.index == *expected
-                }
-            };
-            if !same {
-                return Ok(false);
-            }
-            for (index, child) in fields {
-                if !field_matches(context, child, value, *variant, *index)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        MatchPattern::Variant { id, fields } => {
-            if let Some(branch) = id.native {
-                if sum::branch(value)? != Some(branch) {
-                    return Ok(false);
-                }
-                return match fields.as_deref() {
-                    Some([child]) if requires_probe(child) => {
-                        matches(context, child, &sum::probe_payload(value, branch)?)
-                    }
-                    _ => Ok(true),
-                };
-            }
-            let Some(active) = enum_variant(value)? else {
-                return Ok(false);
-            };
-            if !context.owner_matches(&id.owner, Nominal::Enum(&active))?
-                || active.index != id.index
-            {
-                return Ok(false);
-            }
-            if let Some(fields) = fields {
-                for (index, child) in fields.iter().enumerate() {
-                    if !field_matches(context, child, value, Some(id.index), index)? {
-                        return Ok(false);
-                    }
-                }
-            }
-            Ok(true)
-        }
-    }
-}
-
-fn requires_probe<O, B, L>(pattern: &MatchPattern<O, B, L>) -> bool {
-    !matches!(pattern, MatchPattern::Wildcard | MatchPattern::Binding(_))
-}
-
-fn field_matches<C: PatternContext, B>(
-    context: &C,
-    child: &Pattern<C, B>,
-    value: &Value,
-    variant: Option<usize>,
-    index: usize,
-) -> Result<bool, String> {
-    if !requires_probe(child) {
-        return Ok(true);
-    }
-    matches(
-        context,
-        child,
-        &field(value, variant, index, Access::Probe)?,
-    )
-}
 
 pub fn match_and_bind<C: PatternContext, B: Clone>(
     context: &C,
@@ -141,11 +52,7 @@ fn collect<O, B: Clone, L>(
         } => {
             for (index, child) in fields {
                 if child.has_binding() {
-                    collect(
-                        child,
-                        &field(value, *variant, *index, Access::Bind)?,
-                        bindings,
-                    )?;
+                    collect(child, &bind_field(value, *variant, *index)?, bindings)?;
                 }
             }
         }
@@ -163,11 +70,7 @@ fn collect<O, B: Clone, L>(
             } else {
                 for (index, child) in fields.iter().enumerate() {
                     if child.has_binding() {
-                        collect(
-                            child,
-                            &field(value, Some(id.index), index, Access::Bind)?,
-                            bindings,
-                        )?;
+                        collect(child, &bind_field(value, Some(id.index), index)?, bindings)?;
                     }
                 }
             }
@@ -177,18 +80,7 @@ fn collect<O, B: Clone, L>(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Access {
-    Probe,
-    Bind,
-}
-
-fn field(
-    value: &Value,
-    variant: Option<usize>,
-    index: usize,
-    access: Access,
-) -> Result<Value, String> {
+fn bind_field(value: &Value, variant: Option<usize>, index: usize) -> Result<Value, String> {
     let step = DynamicPathStep::Field(index);
     if let Some(reference) = value.as_reference() {
         let parent = match variant {
@@ -202,11 +94,9 @@ fn field(
         let child = parent
             .project_native_step(step)?
             .ok_or("expected native field")?;
-        let reference = match access {
-            Access::Probe => child,
-            Access::Bind => child.reborrow(child.mutable)?,
-        };
-        return Ok(Value::from_reference(Rc::new(reference)));
+        return Ok(Value::from_reference(Rc::new(
+            child.reborrow(child.mutable)?,
+        )));
     }
     let Value::Dynamic(object) = value else {
         return Err("expected native aggregate".into());
@@ -215,9 +105,5 @@ fn field(
     if let Some(v) = variant {
         place = place.project(DynamicPathStep::Variant(v))?;
     }
-    let child = place.project(step)?;
-    match access {
-        Access::Probe => Ok(Value::from_reference(Rc::new(child.borrow(false, None)?))),
-        Access::Bind => child.take(),
-    }
+    place.project(step)?.take()
 }

@@ -40,10 +40,7 @@ fn project_payload(
     Ok(Value::from_reference(Rc::new(child.reborrow(mutable)?)))
 }
 
-pub(super) fn project(
-    reference: &Rc<ReferenceValue>,
-    branch: Branch,
-) -> Result<ReferenceValue, String> {
+fn project(reference: &Rc<ReferenceValue>, branch: Branch) -> Result<ReferenceValue, String> {
     reference
         .project_native_step(branch.payload_step()?)?
         .ok_or_else(|| "borrowed sum has no native storage".into())

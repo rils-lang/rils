@@ -44,21 +44,12 @@ pub fn borrow_payload(value: &Value, expected: Branch) -> Result<Value, String> 
     if branch(value)? != Some(expected) {
         return Err("sum payload does not match its branch".into());
     }
-    probe_payload(value, expected)
-}
-
-/// The arm has checked this tag. A transient probe retains its source and uses
-/// a checked projection. Only a binding needs its own lexical lease.
-pub(crate) fn probe_payload(value: &Value, expected: Branch) -> Result<Value, String> {
-    let reference = if let Some(parent) = value.as_reference() {
-        borrowed_sum::project(&parent, expected)?
-    } else if let Value::Dynamic(object) = value {
-        owner(object)?
-            .project(expected.payload_step()?)?
-            .borrow(false, None)?
-    } else {
+    let Value::Dynamic(object) = value else {
         return Err("sum payload has no native storage".into());
     };
+    let reference = owner(object)?
+        .project(expected.payload_step()?)?
+        .borrow(false, None)?;
     Ok(Value::from_reference(Rc::new(reference)))
 }
 

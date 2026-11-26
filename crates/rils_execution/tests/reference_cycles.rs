@@ -58,6 +58,11 @@ fn excessively_deep_reference_reads_are_rejected() {
     }
     let error = value.with_ref::<i32, _>(|number| *number).unwrap_err();
     assert!(error.contains("excessively deep"), "{error}");
+    let error = value
+        .host_type_definition()
+        .err()
+        .expect("reference depth limit");
+    assert!(error.contains("excessively deep"), "{error}");
 }
 
 #[test]
