@@ -4,11 +4,18 @@ use rils_runtime::value::native_i32;
 pub(super) enum Access {
     Read,
     Write,
+    Match,
 }
 
 pub(super) fn benchmark(work: usize, access: Access, interpret: bool) -> Result<Benchmark, String> {
     let count = i32::try_from(work).map_err(|_| "work exceeds i32")?;
     let (case, ast_name, vm_name, expected) = match access {
+        Access::Match => (
+            "record_match.rils",
+            "ast-record-match",
+            "vm-record-match",
+            count,
+        ),
         Access::Read => (
             "record_read.rils",
             "ast-record-read",
