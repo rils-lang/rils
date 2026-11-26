@@ -42,6 +42,23 @@ impl std::fmt::Display for ProjectCacheError {
 impl std::error::Error for ProjectCacheError {}
 
 impl CompilationSession {
+    pub(super) fn advance_retained_source(&mut self, source: SourceId, previous: Option<u64>) {
+        let generation = self.sources.generation(source);
+        for state in self.project_analyses.values_mut() {
+            // Only a project snapshot describes the installed syntax. A caller
+            // may have supplied an arbitrary standalone analysis.
+            if matches!(state.result, CachedAnalysis::Snapshot(_))
+                && let Ok(slot) = state
+                    .key
+                    .sources
+                    .binary_search_by_key(&source, |(id, _)| *id)
+                && state.key.sources[slot].1 == previous
+            {
+                state.key.sources[slot].1 = generation;
+            }
+        }
+    }
+
     pub(super) fn invalidate_projects(&mut self, mut affected: HashSet<ProjectId>) {
         loop {
             let before = affected.len();
