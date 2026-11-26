@@ -330,6 +330,7 @@ impl VirtualMachine<'_> {
             constructors: HashMap::new(),
             module_slots: self.module_slots.clone(),
             module: self.module,
+            linked_types: std::borrow::Cow::Borrowed(&self.linked_types),
             imports: self.imports.clone(),
             host_value_formatter: self.host_value_formatter.clone(),
             native_context: self.native_context.clone(),

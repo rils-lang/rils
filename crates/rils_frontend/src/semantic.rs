@@ -15,7 +15,7 @@ pub use capabilities::{
 mod calls;
 mod patterns;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
-pub use patterns::{MatchPattern, ResolvedPattern};
+pub use patterns::{MatchPattern, ResolvedPattern, VariantId};
 mod declaration_types;
 use callable_lookup::*;
 pub(crate) use declaration_types::associated_signature_bindings;
@@ -250,21 +250,25 @@ pub enum ResolvedCall {
     },
 }
 
-/// Nominal identity of the struct which declares a field. Source locations
+/// Nominal identity of a type used in a field projection or a pattern. Source locations
 /// include the source ID, so sibling modules may freely reuse type names.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordOwner {
+pub enum NominalOwner {
     Source {
         name: std::sync::Arc<str>,
         declaration: Span,
     },
     Builtin(&'static str),
+    Host(std::sync::Arc<str>),
 }
 
-impl RecordOwner {
+/// Declaration identity used by existing resolved-field consumers.
+pub use NominalOwner as RecordOwner;
+
+impl NominalOwner {
     pub fn name(&self) -> &str {
         match self {
-            Self::Source { name, .. } => name,
+            Self::Source { name, .. } | Self::Host(name) => name,
             Self::Builtin(name) => name,
         }
     }
@@ -272,7 +276,7 @@ impl RecordOwner {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedField {
-    pub owner: RecordOwner,
+    pub owner: NominalOwner,
     /// Declaration order is shared by all instantiations. Byte offsets are not.
     pub index: usize,
 }

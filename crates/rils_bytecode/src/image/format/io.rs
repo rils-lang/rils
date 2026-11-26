@@ -240,7 +240,10 @@ impl<'a> Reader<'a> {
         }
         Ok(Span::in_source(source, start, end))
     }
-    pub(super) fn collection<T>(&mut self, read: fn(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+    pub(super) fn collection<T>(
+        &mut self,
+        read: impl Fn(&mut Self) -> Result<T>,
+    ) -> Result<Vec<T>> {
         let count = self.len()?;
         if count > self.remaining() {
             return Err(BytecodeFormatError::new(
@@ -255,7 +258,7 @@ impl<'a> Reader<'a> {
     }
     pub(super) fn collection_limited<T>(
         &mut self,
-        read: fn(&mut Self) -> Result<T>,
+        read: impl Fn(&mut Self) -> Result<T>,
         maximum: usize,
         label: &str,
     ) -> Result<Vec<T>> {

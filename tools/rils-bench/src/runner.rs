@@ -61,15 +61,7 @@ pub(crate) fn run() -> ExitCode {
         });
     }
     black_box(&samples);
-    print_result(
-        benchmark.name,
-        &benchmark.case,
-        benchmark.integer_type,
-        benchmark.storage.as_ref(),
-        args.work,
-        args.warmups,
-        &samples,
-    );
+    print_result(&benchmark, args.work, args.warmups, &samples);
     ExitCode::SUCCESS
 }
 
@@ -78,15 +70,7 @@ struct Sample {
     allocations: AllocationMetrics,
 }
 
-fn print_result(
-    name: &str,
-    case: &str,
-    integer_type: Option<&str>,
-    storage: Option<&scenarios::StorageMetrics>,
-    work: usize,
-    warmups: usize,
-    samples: &[Sample],
-) {
+fn print_result(benchmark: &scenarios::Benchmark, work: usize, warmups: usize, samples: &[Sample]) {
     let mut elapsed = samples
         .iter()
         .map(|sample| sample.elapsed.as_nanos())
@@ -98,12 +82,21 @@ fn print_result(
     let allocated_bytes = median_metric(samples, |metrics| metrics.allocated_bytes);
     let deallocated_bytes = median_metric(samples, |metrics| metrics.deallocated_bytes);
     let peak_live_bytes = median_metric(samples, |metrics| metrics.peak_live_bytes);
-    let integer_type = integer_type
+    let name = benchmark.name;
+    let case = &benchmark.case;
+    let image_bytes = benchmark
+        .image_bytes
+        .map_or_else(|| "null".into(), |n| n.to_string());
+    let integer_type = benchmark
+        .integer_type
         .map(|integer_type| format!("\"{integer_type}\""))
         .unwrap_or_else(|| "null".to_owned());
-    let storage = storage.map_or_else(|| "null".into(), |storage| storage.json());
+    let storage = benchmark
+        .storage
+        .as_ref()
+        .map_or_else(|| "null".into(), |storage| storage.json());
     println!(
-        "{{\"schema_version\":1,\"scenario\":\"{name}\",\"case\":\"{case}\",\"integer_type\":{integer_type},\"storage\":{storage},\"work\":{work},\"warmups\":{warmups},\"samples\":{},\"median_ns\":{median},\"p95_ns\":{p95},\"median_allocations\":{allocation_count},\"median_allocated_bytes\":{allocated_bytes},\"median_deallocated_bytes\":{deallocated_bytes},\"median_peak_live_bytes\":{peak_live_bytes}}}",
+        "{{\"schema_version\":1,\"scenario\":\"{name}\",\"case\":\"{case}\",\"integer_type\":{integer_type},\"storage\":{storage},\"image_bytes\":{image_bytes},\"work\":{work},\"warmups\":{warmups},\"samples\":{},\"median_ns\":{median},\"p95_ns\":{p95},\"median_allocations\":{allocation_count},\"median_allocated_bytes\":{allocated_bytes},\"median_deallocated_bytes\":{deallocated_bytes},\"median_peak_live_bytes\":{peak_live_bytes}}}",
         samples.len()
     );
 }

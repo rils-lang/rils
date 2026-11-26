@@ -272,7 +272,7 @@ fn inspect(object: GameObject) {
 
 宿主 enum 是普通 Rils enum，可以构造枚举项、参与 `match`，也可以通过固有 `impl` 增加脚本侧方法。
 带 flags 标记的宿主 enum 仍保持 enum 身份，并自动实现内建 marker trait `BitFlags`；未知的组合位在
-跨宿主调用时会保留，`match` 可用通配分支处理。底层整数只属于 ABI transport，不是源码类型。
+跨宿主调用时会保留。`match` 须用通配或变量绑定分支覆盖这些组合。底层整数仅用于 ABI 传输。
 
 没有 `rils.toml` 时保留旧的单文件兼容模式：`mod name;` 依次查找同目录的 `name.rils` 与
 `name/mod.rils`。项目模式只保留 `mod name { ... }` 作为局部内联模块，外部 `mod name;` 会给出

@@ -1,0 +1,5 @@
+use host::{Status, Other};
+
+fn code(status: Status) -> i32 {
+    match status { Other::Ready => 1, _ => 2 }
+}

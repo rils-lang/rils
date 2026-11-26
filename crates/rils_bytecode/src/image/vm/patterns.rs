@@ -3,28 +3,35 @@ use super::*;
 use crate::ast::{EnumVariant, NamedField};
 use rils_execution::patterns::{Nominal, PatternContext};
 
-impl PatternContext for BytecodeModule {
+impl PatternContext for VirtualMachine<'_> {
     type Owner = usize;
     type Literal = HirLiteral;
 
     fn owner_matches(&self, expected: &usize, actual: Nominal<'_>) -> Result<bool, String> {
         // A value returned by another image has that image's declaration identities.
-        let (name, compatible) = match (self.types.get(*expected), actual) {
+        let (name, compatible) = match (self.linked_types.get(*expected), actual) {
+            (Some(RuntimeType::Struct(decl)), Nominal::Struct(actual))
+                if Rc::ptr_eq(decl, actual) =>
+            {
+                return Ok(true);
+            }
+            (Some(RuntimeType::Enum(decl)), Nominal::Enum(actual))
+                if Rc::ptr_eq(decl, &actual.definition) =>
+            {
+                return Ok(true);
+            }
             (Some(RuntimeType::Struct(decl)), Nominal::Struct(actual))
                 if decl.name == actual.name =>
             {
-                (
-                    &decl.name,
-                    Rc::ptr_eq(decl, actual) || same_fields(&decl.fields, &actual.fields),
-                )
+                (&decl.name, same_fields(&decl.fields, &actual.fields))
             }
             (Some(RuntimeType::Enum(decl)), Nominal::Enum(actual))
                 if decl.name == actual.definition.name =>
             {
                 (
                     &decl.name,
-                    Rc::ptr_eq(decl, &actual.definition)
-                        || decl
+                    decl.host_definition == actual.definition.host_definition
+                        && decl
                             .variants
                             .get(actual.index)
                             .is_some_and(|expected| same_variant(expected, actual.declaration())),
@@ -34,7 +41,7 @@ impl PatternContext for BytecodeModule {
         };
         if !compatible {
             return Err(format!(
-                "record pattern does not match the declaration of {name} in the supplying image"
+                "pattern does not match the declaration of {name} in the supplying image"
             ));
         }
         Ok(true)
@@ -97,13 +104,12 @@ impl VirtualMachine<'_> {
             .as_ref()
             .ok_or_else(|| BytecodeError::new("match value register is empty", span))?;
         if !bind {
-            return rils_execution::patterns::matches(self.module, pattern, value)
+            return rils_execution::patterns::matches(self, pattern, value)
                 .map_err(|message| BytecodeError::new(message, span));
         }
         let mut bindings = Vec::new();
-        let matched =
-            rils_execution::patterns::match_and_bind(self.module, pattern, value, &mut bindings)
-                .map_err(|message| BytecodeError::new(message, span))?;
+        let matched = rils_execution::patterns::match_and_bind(self, pattern, value, &mut bindings)
+            .map_err(|message| BytecodeError::new(message, span))?;
         for (local, value) in bindings {
             self.frame().locals[local].borrow_mut().initialize(value);
         }

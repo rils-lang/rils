@@ -124,6 +124,14 @@ pub enum EnumVariant {
     },
 }
 
+impl EnumVariant {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Unit { name, .. } | Self::Tuple { name, .. } | Self::Record { name, .. } => name,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImplMethod {
     /// Lexical module of a copied source trait default, relative to the program root.

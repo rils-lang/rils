@@ -73,6 +73,7 @@ const TRY_RETURN_SIGNAL: &str = "#rils_try_return";
 
 pub struct Interpreter {
     globals: EnvironmentRef,
+    pub(crate) installed_host_types: rils_host::HostContract,
     steps: usize,
     limits: crate::ExecutionLimits,
     function_depth: usize,
@@ -104,6 +105,7 @@ impl Interpreter {
         let globals = Environment::root_with_parent(prelude);
         Self {
             globals,
+            installed_host_types: rils_host::HostContract::new(),
             steps: 0,
             limits: crate::ExecutionLimits::default(),
             function_depth: 0,

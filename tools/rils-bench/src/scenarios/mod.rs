@@ -14,6 +14,7 @@ pub(crate) struct Benchmark {
     pub(crate) name: &'static str,
     pub(crate) case: String,
     pub(crate) integer_type: Option<&'static str>,
+    pub(crate) image_bytes: Option<usize>,
     pub(crate) storage: Option<StorageMetrics>,
     run: Box<dyn Fn() -> Result<(), String>>,
 }
@@ -37,20 +38,54 @@ pub(crate) fn build(
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::IntegerLoop => vm::integer_loop(work),
-        Scenario::RecordFields => vm::record_image(work, "vm-record-fields", false, false),
+        Scenario::RecordFields => vm::benchmark_image(
+            "vm_record_fields.rils",
+            work,
+            "vm-record-fields",
+            false,
+            false,
+        ),
         Scenario::VmRecordRead => records::benchmark(work, records::Access::Read, false),
         Scenario::VmRecordWrite => records::benchmark(work, records::Access::Write, false),
         Scenario::AstRecordRead => records::benchmark(work, records::Access::Read, true),
         Scenario::AstRecordWrite => records::benchmark(work, records::Access::Write, true),
         Scenario::AstRecordMatch => records::benchmark(work, records::Access::Match, true),
         Scenario::VmRecordMatch => records::benchmark(work, records::Access::Match, false),
-        Scenario::RecordFieldsStripped => {
-            vm::record_image(work, "vm-record-fields-stripped", true, false)
+        Scenario::AstVariantMatch => {
+            let count = i32::try_from(work).map_err(|_| "work exceeds i32")?;
+            interpreter::benchmark("ast-variant-match", "variant_match.rils", count, count)
         }
-        Scenario::LoadRecordFields => vm::record_image(work, "load-record-fields", false, true),
-        Scenario::LoadRecordFieldsStripped => {
-            vm::record_image(work, "load-record-fields-stripped", true, true)
+        Scenario::VmVariantMatch => {
+            vm::benchmark_image("variant_match.rils", work, "vm-variant-match", false, false)
         }
+        Scenario::VmVariantMatchStripped => vm::benchmark_image(
+            "variant_match.rils",
+            work,
+            "vm-variant-match-stripped",
+            true,
+            false,
+        ),
+        Scenario::RecordFieldsStripped => vm::benchmark_image(
+            "vm_record_fields.rils",
+            work,
+            "vm-record-fields-stripped",
+            true,
+            false,
+        ),
+        Scenario::LoadRecordFields => vm::benchmark_image(
+            "vm_record_fields.rils",
+            work,
+            "load-record-fields",
+            false,
+            true,
+        ),
+        Scenario::LoadRecordFieldsStripped => vm::benchmark_image(
+            "vm_record_fields.rils",
+            work,
+            "load-record-fields-stripped",
+            true,
+            true,
+        ),
         Scenario::ModularLoop => vm::modular_loop(work),
         Scenario::NativeNumberReturns => {
             native_returns::benchmark(work, native_returns::Case::Number)

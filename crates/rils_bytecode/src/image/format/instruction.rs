@@ -512,7 +512,10 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
     Ok(())
 }
 
-pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruction> {
+pub(super) fn read_instruction(
+    reader: &mut Reader<'_>,
+    types: &[RuntimeType],
+) -> Result<SpannedInstruction> {
     let span = if reader.stripped {
         Span::default()
     } else {
@@ -691,11 +694,11 @@ pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruc
             bind: opcode == 52,
             destination: reader.index()?,
             source: reader.index()?,
-            pattern: Rc::new(read_pattern(reader)?),
+            pattern: Rc::new(read_pattern(reader, types)?),
         },
         36 => Instruction::BindPattern {
             source: reader.index()?,
-            pattern: Rc::new(read_pattern(reader)?),
+            pattern: Rc::new(read_pattern(reader, types)?),
         },
         37 => Instruction::Jump {
             target: reader.index()?,

@@ -13,6 +13,11 @@ impl Interpreter {
             .visible_host_definitions()
             .iter()
             .map(|definition| definition.name.clone())
+            .chain(
+                self.installed_host_types
+                    .types()
+                    .map(|decl| decl.name.clone()),
+            )
             .collect();
         let mut declarations = environment.declaration_types();
         for (name, ty) in environment.local_binding_types() {
@@ -21,11 +26,12 @@ impl Interpreter {
         declarations.extend(
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );
-        rils_frontend::analysis::analyze_program_with_declarations(
+        rils_frontend::analysis::analyze_session_program(
             program,
             &functions,
             &types,
             Some(&declarations),
+            (self.installed_host_types.types().len() != 0).then_some(&self.installed_host_types),
         )
     }
 
@@ -33,6 +39,7 @@ impl Interpreter {
         &mut self,
         contract: &rils_host::HostContract,
     ) -> Result<(), String> {
+        let installed = self.installed_host_types.with_type_declarations(contract)?;
         let context = crate::runtime_builtins::NativeOwnedContext::from_host_contract(contract)?;
         let declarations = context
             .hosts
@@ -67,6 +74,7 @@ impl Interpreter {
                 module.public.borrow_mut().insert(name);
             }
         }
+        self.installed_host_types = installed;
         Ok(())
     }
 }

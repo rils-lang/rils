@@ -90,6 +90,7 @@ pub(super) fn benchmark_case(
         name,
         case: case_name.into(),
         integer_type,
+        image_bytes: None,
         storage: None,
         run: Box::new(move || {
             verify_result(
@@ -104,13 +105,13 @@ pub(super) fn benchmark_case(
     })
 }
 
-pub(super) fn record_image(
+pub(super) fn benchmark_image(
+    case: &'static str,
     work: usize,
     name: &'static str,
     stripped: bool,
     load: bool,
 ) -> Result<Benchmark, String> {
-    let case = "vm_record_fields.rils";
     let module = rils_bytecode::compile(&read_case(case)?).map_err(|e| e.to_string())?;
     let bytes = if stripped {
         module.to_stripped_bytes()
@@ -137,6 +138,7 @@ pub(super) fn record_image(
         name,
         case: case.into(),
         integer_type: None,
+        image_bytes: Some(bytes.len()),
         storage: None,
         run: if load {
             Box::new(move || {

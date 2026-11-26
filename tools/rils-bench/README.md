@@ -82,6 +82,27 @@ python tools/benchmark.py ast-record-match --work 10000 --warmups 3 --iterations
 python tools/benchmark.py vm-record-match --work 10000 --warmups 3 --iterations 9
 ```
 
+The variant-pattern workload matches a borrowed `Option<Event>`. Each iteration tries a unit
+variant and a failing tuple literal before binding the second tuple field. All three scenarios
+check that the returned sum equals the iteration count. VM runs load the full or stripped
+image before timing, and report its serialized size in `image_bytes`.
+
+```console
+python tools/benchmark.py ast-variant-match --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py vm-variant-match --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py vm-variant-match-stripped --work 10000 --warmups 3 --iterations 9
+```
+
+The 2026-11-26 Windows x86-64 release comparison used the same workload on `34f29b92`
+and the indexed variant implementation. Each time range gives the medians of two runs
+with the revision order reversed. Allocation counts apply to the entire 10,000-iteration call.
+
+| Backend | Baseline median | Indexed median | Allocations before → after | Image bytes before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Interpreter | 242.0–243.9 ms | 220.9–222.3 ms | 3,466,790 → 3,256,814 | — |
+| VM, full image | 220.0–220.4 ms | 201.2–207.0 ms | 3,340,735 → 3,130,735 | 5,147 → 5,051 |
+| VM, stripped image | 218.3–222.5 ms | 200.5–204.6 ms | 3,340,735 → 3,130,735 | 2,732 → 2,636 |
+
 For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
 each revision's release CLI and run each image with its matching CLI. Use
 `rils run --print-result <image>` to check the return value of 10,000. Older CLIs

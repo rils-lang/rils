@@ -49,7 +49,7 @@ impl DeclarationTypeResolver {
         }
         self.inherent_methods.extend(next.inherent_methods);
         self.fields.extend(next.fields);
-        self.record_variants.extend(next.record_variants);
+        self.source_variants.extend(next.source_variants);
         if !next.packages.sources.is_empty() {
             self.packages = next.packages;
         }

@@ -169,12 +169,15 @@ pub(super) fn write_pattern(writer: &mut Writer, pattern: &HirPattern, depth: us
             writer.u8(2);
             write_literal(writer, literal)?;
         }
-        HirPattern::TupleVariant { path, fields } => {
-            writer.u8(7);
-            writer.collection(path, |writer, value| writer.string(value))?;
-            writer.len(fields.len(), "tuple pattern fields")?;
-            for field in fields {
-                write_pattern(writer, field, next)?;
+        HirPattern::Variant { id, fields } => {
+            writer.u8(if fields.is_some() { 12 } else { 11 });
+            writer.index(id.owner, "pattern type")?;
+            writer.index(id.index, "pattern variant")?;
+            if let Some(fields) = fields {
+                writer.len(fields.len(), "tuple pattern fields")?;
+                for field in fields {
+                    write_pattern(writer, field, next)?;
+                }
             }
         }
         HirPattern::Record {
@@ -191,32 +194,41 @@ pub(super) fn write_pattern(writer: &mut Writer, pattern: &HirPattern, depth: us
                 write_pattern(writer, field, next)?;
             }
         }
-        HirPattern::Path(path) => {
-            writer.u8(9);
-            writer.collection(path, |writer, value| writer.string(value))?;
-        }
     }
     Ok(())
 }
 
-pub(super) fn read_pattern(reader: &mut Reader<'_>) -> Result<HirPattern> {
+pub(super) fn read_pattern(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<HirPattern> {
     reader.nested(|reader| match reader.u8()? {
         0 => Ok(HirPattern::Wildcard),
         1 => Ok(HirPattern::Binding(reader.index()?)),
         2 => Ok(HirPattern::Literal(read_literal(reader)?)),
-        7 => Ok(HirPattern::TupleVariant {
-            path: reader.collection(Reader::string)?,
-            fields: reader.collection(read_pattern)?,
-        }),
-        8 => Err(BytecodeFormatError::new(
-            "obsolete named record pattern; recompile the v8 image",
+        7..=9 => Err(BytecodeFormatError::new(
+            "obsolete named pattern; recompile the v8 image",
         )),
+        tag @ (11 | 12) => {
+            let owner = reader.index()?;
+            let index = reader.index()?;
+            let fields = if tag == 12 {
+                Some(reader.collection(|r| read_pattern(r, types))?)
+            } else {
+                None
+            };
+            Ok(HirPattern::Variant {
+                id: rils_frontend::semantic::VariantId {
+                    owner,
+                    index,
+                    native: RuntimeType::native_pattern_branch(types, owner, index),
+                },
+                fields,
+            })
+        }
         10 => Ok(HirPattern::Record {
             owner: reader.index()?,
             variant: reader.option_index()?,
-            fields: reader.collection(|reader| Ok((reader.index()?, read_pattern(reader)?)))?,
+            fields: reader
+                .collection(|reader| Ok((reader.index()?, read_pattern(reader, types)?)))?,
         }),
-        9 => Ok(HirPattern::Path(reader.collection(Reader::string)?)),
         value => Err(BytecodeFormatError::new(format!(
             "invalid pattern tag {value}"
         ))),

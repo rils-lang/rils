@@ -304,9 +304,5 @@ impl Value {
 }
 
 pub fn enum_variant_name(variant: &EnumVariant) -> &str {
-    match variant {
-        EnumVariant::Unit { name, .. }
-        | EnumVariant::Tuple { name, .. }
-        | EnumVariant::Record { name, .. } => name,
-    }
+    variant.name()
 }

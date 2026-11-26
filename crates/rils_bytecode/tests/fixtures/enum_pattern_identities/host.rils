@@ -1,0 +1,10 @@
+use host::Status;
+
+fn code(status: Status) -> i32 {
+    match status {
+        Status::Ready => 1,
+        Status::Waiting => 2,
+        _ => 3,
+    }
+}
+code(host::sample())

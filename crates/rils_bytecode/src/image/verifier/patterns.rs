@@ -1,6 +1,21 @@
-//! Validate local bindings and declaration-order record pattern slots.
+//! Validate local bindings and nominal pattern targets and declaration-order field slots.
 use super::*;
 use crate::ast::EnumVariant;
+
+impl RuntimeType {
+    /// Only a verified standard declaration may use a native payload projection.
+    pub(in crate::image) fn native_pattern_branch(
+        types: &[Self],
+        owner: usize,
+        index: usize,
+    ) -> Option<rils_builtins::SumBranch> {
+        let Self::Enum(decl) = types.get(owner)? else {
+            return None;
+        };
+        rils_frontend::standard_library::BuiltinEnumDeclaration::named(&decl.name)?
+            .native_branch(index)
+    }
+}
 
 impl BytecodeModule {
     pub(super) fn pattern_valid(
@@ -10,8 +25,29 @@ impl BytecodeModule {
     ) -> bool {
         match pattern {
             HirPattern::Binding(index) => local_valid(*index),
-            HirPattern::TupleVariant { fields, .. } => {
-                fields.iter().all(|p| self.pattern_valid(p, local_valid))
+            HirPattern::Variant { id, fields } => {
+                let Some(RuntimeType::Enum(decl)) = self.types.get(id.owner) else {
+                    return false;
+                };
+                if id.native != RuntimeType::native_pattern_branch(&self.types, id.owner, id.index)
+                {
+                    return false;
+                }
+                match (decl.variants.get(id.index), fields) {
+                    (Some(EnumVariant::Unit { .. }), None) => true,
+                    (
+                        Some(EnumVariant::Tuple {
+                            fields: declared, ..
+                        }),
+                        Some(children),
+                    ) => {
+                        declared.len() == children.len()
+                            && children
+                                .iter()
+                                .all(|child| self.pattern_valid(child, local_valid))
+                    }
+                    _ => false,
+                }
             }
             HirPattern::Record {
                 owner,

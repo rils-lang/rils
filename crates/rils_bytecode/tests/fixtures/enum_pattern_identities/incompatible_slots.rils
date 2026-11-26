@@ -1,5 +1,8 @@
 struct Point { y: i32, x: i32 }
-enum Event { Data { point: Point, code: u8 }, Empty, Tuple(i32) }
+enum Event { Data { point: Point, code: u8 }, Empty, Tuple(u8) }
 
 pub fn make_point() -> Point { Point { x: 1, y: 42 } }
 pub fn make_event() -> Event { Event::Data { code: 7u8, point: make_point() } }
+
+pub fn make_unit() -> Event { Event::Empty }
+pub fn make_tuple() -> Event { Event::Tuple(42u8) }

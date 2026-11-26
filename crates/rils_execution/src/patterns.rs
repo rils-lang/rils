@@ -1,12 +1,11 @@
 //! Probe an entire pattern before committing any owned field moves.
 use std::rc::Rc;
 
-use rils_frontend::{ast::EnumVariant, semantic::MatchPattern};
+use rils_frontend::semantic::MatchPattern;
 use rils_value::DynamicPathStep;
 
 use crate::value::{
-    StructType, Value,
-    borrowed_sum::{self, Branch},
+    StructType, Value, borrowed_sum,
     equality::literal_matches,
     native_instance::{NativeEnumVariant, NativeInstancePlace, enum_variant, record_definition},
     sum,
@@ -64,18 +63,14 @@ pub fn matches<C: PatternContext, B>(
             }
             Ok(true)
         }
-        MatchPattern::Path(path) | MatchPattern::TupleVariant { path, .. } => {
-            let fields = match pattern {
-                MatchPattern::TupleVariant { fields, .. } => Some(fields.as_slice()),
-                _ => None,
-            };
-            if let Some(branch) = sum_pattern(path, fields) {
+        MatchPattern::Variant { id, fields } => {
+            if let Some(branch) = id.native {
                 if sum::branch(value)? != Some(branch) {
                     return Ok(false);
                 }
-                return match fields {
+                return match fields.as_deref() {
                     Some([child]) if requires_probe(child) => {
-                        matches(context, child, &sum::borrow_payload(value, branch)?)
+                        matches(context, child, &sum::probe_payload(value, branch)?)
                     }
                     _ => Ok(true),
                 };
@@ -83,32 +78,19 @@ pub fn matches<C: PatternContext, B>(
             let Some(active) = enum_variant(value)? else {
                 return Ok(false);
             };
-            if !active
-                .definition
-                .name
-                .split("::")
-                .chain([active.name()])
-                .eq(path.iter().map(String::as_str))
+            if !context.owner_matches(&id.owner, Nominal::Enum(&active))?
+                || active.index != id.index
             {
                 return Ok(false);
             }
-            match (active.declaration(), fields) {
-                (EnumVariant::Unit { .. }, None) => Ok(true),
-                (
-                    EnumVariant::Tuple {
-                        fields: declared, ..
-                    },
-                    Some(fields),
-                ) if declared.len() == fields.len() => {
-                    for (index, child) in fields.iter().enumerate() {
-                        if !field_matches(context, child, value, Some(active.index), index)? {
-                            return Ok(false);
-                        }
+            if let Some(fields) = fields {
+                for (index, child) in fields.iter().enumerate() {
+                    if !field_matches(context, child, value, Some(id.index), index)? {
+                        return Ok(false);
                     }
-                    Ok(true)
                 }
-                _ => Ok(false),
             }
+            Ok(true)
         }
     }
 }
@@ -167,10 +149,11 @@ fn collect<O, B: Clone, L>(
                 }
             }
         }
-        MatchPattern::TupleVariant { path, fields }
-            if fields.iter().any(MatchPattern::has_binding) =>
-        {
-            if let Some(branch) = sum_pattern(path, Some(fields)) {
+        MatchPattern::Variant {
+            id,
+            fields: Some(fields),
+        } if fields.iter().any(MatchPattern::has_binding) => {
+            if let Some(branch) = id.native {
                 let payload = if value.as_reference().is_some() {
                     borrowed_sum::bind_payload(value, branch)?
                 } else {
@@ -178,12 +161,11 @@ fn collect<O, B: Clone, L>(
                 };
                 collect(&fields[0], &payload, bindings)?;
             } else {
-                let active = enum_variant(value)?.ok_or("expected enum payload")?;
                 for (index, child) in fields.iter().enumerate() {
                     if child.has_binding() {
                         collect(
                             child,
-                            &field(value, Some(active.index), index, Access::Bind)?,
+                            &field(value, Some(id.index), index, Access::Bind)?,
                             bindings,
                         )?;
                     }
@@ -193,19 +175,6 @@ fn collect<O, B: Clone, L>(
         _ => {}
     }
     Ok(())
-}
-
-fn sum_pattern<T>(path: &[String], fields: Option<&[T]>) -> Option<Branch> {
-    let (name, owner) = path.split_last()?;
-    let branch = match owner {
-        [owner] => sum::declared_branch(owner, name),
-        _ => sum::declared_branch(&owner.join("::"), name),
-    }?;
-    matches!(
-        (branch, fields),
-        (Branch::None, None) | (Branch::Some | Branch::Ok | Branch::Err, Some([_]))
-    )
-    .then_some(branch)
 }
 
 #[derive(Clone, Copy)]

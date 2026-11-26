@@ -62,6 +62,7 @@ pub(super) fn benchmark(work: usize, operation: Operation) -> Result<Benchmark, 
         name,
         case: "native-sequence-i32".into(),
         integer_type: Some("i32"),
+        image_bytes: None,
         storage: Some(storage),
         run: Box::new(move || {
             if matches!(operation, Operation::Index) {

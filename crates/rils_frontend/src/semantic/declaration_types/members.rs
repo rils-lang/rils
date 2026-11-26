@@ -220,7 +220,7 @@ impl DeclarationTypeResolver {
         mut target: &Type,
         field: &str,
     ) -> Option<crate::semantic::ResolvedField> {
-        use crate::semantic::{RecordOwner, ResolvedField};
+        use crate::semantic::{NominalOwner, ResolvedField};
         while let Type::Reference { inner, .. } = target {
             target = inner;
         }
@@ -230,7 +230,7 @@ impl DeclarationTypeResolver {
         if let Some(record) = self.fields.get(name) {
             let index = record.members.get(field)?.index;
             return Some(ResolvedField {
-                owner: RecordOwner::Source {
+                owner: NominalOwner::Source {
                     name: record.name.clone(),
                     declaration: record.declaration,
                 },
@@ -248,7 +248,7 @@ impl DeclarationTypeResolver {
             .iter()
             .find(|record| record.name == name)?;
         Some(ResolvedField {
-            owner: RecordOwner::Builtin(record.name),
+            owner: NominalOwner::Builtin(record.name),
             index: record.fields.iter().position(|item| item.name == field)?,
         })
     }

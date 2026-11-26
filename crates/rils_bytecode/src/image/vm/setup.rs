@@ -21,12 +21,13 @@ impl<'a> VirtualMachine<'a> {
         limits: crate::ExecutionLimits,
     ) -> Result<Self, BytecodeError> {
         register_type_traits(module)?;
-        extend_module_types(&mut native_context, module)?;
+        let linked_types = extend_module_types(&mut native_context, module)?;
         validate_copy_types(module, &native_context)?;
         let entry = &module.functions[module.entry];
         Ok(Self {
             module_slots: module.initial_slots(&native_context)?,
             module,
+            linked_types,
             imports,
             host_value_formatter,
             native_context,
@@ -59,7 +60,7 @@ impl<'a> VirtualMachine<'a> {
         arguments: Vec<Value>,
     ) -> Result<Self, BytecodeError> {
         register_type_traits(module)?;
-        extend_module_types(&mut native_context, module)?;
+        let linked_types = extend_module_types(&mut native_context, module)?;
         validate_copy_types(module, &native_context)?;
         let callee = &module.functions[function];
         if callee.capture_count != 0 {
@@ -92,6 +93,7 @@ impl<'a> VirtualMachine<'a> {
         Ok(Self {
             module_slots: module.initial_slots(&native_context)?,
             module,
+            linked_types,
             imports,
             host_value_formatter,
             native_context,
@@ -180,11 +182,12 @@ fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
     Ok(())
 }
 
-fn extend_module_types(
+fn extend_module_types<'a>(
     context: &mut crate::runtime_builtins::NativeOwnedContext,
-    module: &BytecodeModule,
-) -> Result<(), BytecodeError> {
-    for definition in &module.types {
+    module: &'a BytecodeModule,
+) -> Result<std::borrow::Cow<'a, [RuntimeType]>, BytecodeError> {
+    let mut linked = std::borrow::Cow::Borrowed(module.types.as_slice());
+    for (index, definition) in module.types.iter().enumerate() {
         match definition {
             RuntimeType::Struct(definition) => {
                 if let Some(existing) = context
@@ -204,12 +207,14 @@ fn extend_module_types(
                     .find(|existing| existing.name == definition.name)
                 {
                     *existing = if existing.host_definition.is_some() {
-                        Rc::new(
+                        let host = Rc::new(
                             rils_execution::value::host_declarations::link_enum_declaration(
                                 definition, existing,
                             )
                             .map_err(|message| BytecodeError::new(message, Span::default()))?,
-                        )
+                        );
+                        linked.to_mut()[index] = RuntimeType::Enum(host.clone());
+                        host
                     } else {
                         definition.clone()
                     };
@@ -219,7 +224,7 @@ fn extend_module_types(
             }
         }
     }
-    Ok(())
+    Ok(linked)
 }
 
 fn validate_copy_types(

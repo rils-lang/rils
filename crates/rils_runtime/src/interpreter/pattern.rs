@@ -1,25 +1,37 @@
 use super::*;
 use rils_execution::patterns::{Nominal, PatternContext};
-use rils_frontend::semantic::RecordOwner;
+use rils_frontend::semantic::NominalOwner;
 
 pub(super) struct PatternDeclarations<'a>(pub &'a EnvironmentRef);
 
 impl PatternContext for PatternDeclarations<'_> {
-    type Owner = RecordOwner;
+    type Owner = NominalOwner;
     type Literal = Literal;
 
-    fn owner_matches(&self, expected: &RecordOwner, actual: Nominal<'_>) -> Result<bool, String> {
+    fn owner_matches(&self, expected: &NominalOwner, actual: Nominal<'_>) -> Result<bool, String> {
         let declaration = self
             .0
             .borrow()
             .canonical_declaration(expected.name())
-            .ok_or_else(|| format!("missing declaration for record pattern {}", expected.name()))?;
+            .ok_or_else(|| format!("missing declaration for pattern {}", expected.name()))?;
         Ok(match (declaration, actual) {
             (crate::value::Declaration::StructType(decl), Nominal::Struct(actual)) => {
                 Rc::ptr_eq(&decl, actual)
             }
             (crate::value::Declaration::EnumType(decl), Nominal::Enum(actual)) => {
-                Rc::ptr_eq(&decl, &actual.definition)
+                if Rc::ptr_eq(&decl, &actual.definition) {
+                    true
+                } else if decl.host_definition.is_some() && decl.name == actual.definition.name {
+                    if decl.host_definition != actual.definition.host_definition {
+                        return Err(format!(
+                            "pattern does not match the supplying host contract for {}",
+                            decl.name
+                        ));
+                    }
+                    true
+                } else {
+                    false
+                }
             }
             _ => false,
         })

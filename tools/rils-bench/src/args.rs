@@ -24,6 +24,12 @@ pub(crate) enum Scenario {
     AstRecordMatch,
     #[value(name = "vm-record-match")]
     VmRecordMatch,
+    #[value(name = "ast-variant-match")]
+    AstVariantMatch,
+    #[value(name = "vm-variant-match")]
+    VmVariantMatch,
+    #[value(name = "vm-variant-match-stripped")]
+    VmVariantMatchStripped,
     #[value(name = "vm-record-fields-stripped")]
     RecordFieldsStripped,
     #[value(name = "load-record-fields")]
