@@ -1,6 +1,85 @@
 use super::*;
+use crate::ast::Visibility;
+
+#[derive(Clone, Debug)]
+pub(super) struct StructFields {
+    pub source: crate::SourceId,
+    pub members: HashMap<String, (Visibility, crate::exports::ExportVisibility)>,
+}
 
 impl DeclarationTypeResolver {
+    pub(crate) fn validate_visibility(
+        &self,
+        visibility: &Visibility,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Result<(), &'static str> {
+        self.packages.scope(visibility, module, source).map(|_| ())
+    }
+
+    pub fn module_exports(&self) -> &crate::exports::ExportTable {
+        &self.exports
+    }
+
+    pub fn scoped_module_members<'a>(
+        &'a self,
+        owner: &[String],
+        caller: &'a [String],
+    ) -> impl Iterator<Item = &'a str> {
+        self.exports
+            .get(&owner.join("::"))
+            .into_iter()
+            .flatten()
+            .filter(move |entry| {
+                matches!(
+                    entry.visibility,
+                    crate::exports::ExportVisibility::Scoped { explicit: true, .. }
+                ) && entry.visibility.visible_from(caller)
+            })
+            .map(|entry| entry.name.as_str())
+    }
+
+    /// The declaration and accessibility of a named field on a resolved receiver.
+    pub fn field_access(
+        &self,
+        mut ty: &Type,
+        field: &str,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Option<(Visibility, bool)> {
+        while let Type::Reference { inner, .. } = ty {
+            ty = inner;
+        }
+        let Type::Named { name, .. } = ty else {
+            return None;
+        };
+        let Some(owner) = self.fields.get(name) else {
+            if !self.is_declared_type(name)
+                && crate::standard_library::builtin_member_for_type(ty, field)
+                    .is_some_and(|member| member.kind == rils_builtins::BuiltinMemberKind::Field)
+            {
+                return Some((Visibility::Public, true));
+            }
+            // Only the public fields of an imported package's declaration are accessible.
+            let (namespace, _) = name.rsplit_once("::").unwrap_or(("", name));
+            let export = self.exports.get(namespace)?.iter().find(|item| {
+                item.canonical_path == *name && item.kind == crate::analysis::SymbolKind::Type
+            })?;
+            let visibility = export
+                .fields
+                .iter()
+                .find(|member| member.name == field)?
+                .visibility
+                .as_ref()?;
+            return Some((visibility.clone(), visibility.is_public()));
+        };
+        let (visibility, scope) = owner.members.get(field)?;
+        let visible = visibility.is_public()
+            || (self.packages.sources.get(&source) == self.packages.sources.get(&owner.source)
+                && scope.contains_module(module));
+        Some((visibility.clone(), visible))
+    }
+
     pub fn inaccessible_type(&self, ty: &Type, module: &[String]) -> Option<String> {
         let child = |ty: &Type| self.inaccessible_type(ty, module);
         let children = |types: &[Type]| types.iter().find_map(child);
@@ -46,10 +125,15 @@ impl DeclarationTypeResolver {
             let (owner, _) = name.rsplit_once("::")?;
             self.path(owner, module, &mut HashSet::new())
         })?;
+        if name.contains("::")
+            && let Some(binding) = self.inaccessible_source_binding(name, module)
+        {
+            return Some(binding);
+        }
         let mut prefix = path.as_str();
         loop {
             if let Some(owner) = self.private_paths.get(prefix)
-                && !module.starts_with(owner)
+                && !owner.visible_from(module)
             {
                 return Some(prefix.to_owned());
             }

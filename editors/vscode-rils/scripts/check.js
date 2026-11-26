@@ -22,6 +22,15 @@ const grammar = fs.readFileSync(
 );
 const cargoVersion = cargoManifest.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 const bundledExtension = path.join(root, manifest.main);
+const fieldVisibility = JSON.parse(grammar).repository.keywords.patterns.find(
+  (pattern) => pattern.name === "meta.visibility.rils",
+);
+for (const source of ["pub(crate)", "pub ( crate )", "pub(super)", "pub(self)", "pub(in crate::area)", "pub(in super::super)"]) {
+  const match = new RegExp(fieldVisibility.match, "u").exec(source);
+  if (match?.[0] !== source || match[1] !== "pub") {
+    throw new Error(`Visibility highlighting does not recognize ${source}.`);
+  }
+}
 
 if (!fs.existsSync(bundledExtension)) {
   throw new Error(`Bundled extension was not generated: ${bundledExtension}`);

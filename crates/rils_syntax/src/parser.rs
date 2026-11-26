@@ -317,10 +317,11 @@ impl<'a> Parser<'a> {
             });
         }
         if let Some(token) = self.take(&TokenKind::Pub) {
+            let visibility = self.visibility_after_pub()?;
             let mut statement = self.statement()?;
             match statement.visibility() {
                 Some(Visibility::Private) => {
-                    statement.set_visibility(Visibility::Public);
+                    statement.set_visibility(visibility);
                 }
                 Some(_) => {
                     return Err(ParseError {

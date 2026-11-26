@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use rils_frontend::{ModuleGraph, ModuleId, ProjectSyntax};
 
@@ -41,6 +41,13 @@ impl Interpreter {
                 name,
                 public: RefCell::default(),
             });
+            // Registered file modules include namespaces synthesized for path dependencies.
+            if let Some(parent_module) = data.parent.and_then(|id| modules.get(&id)) {
+                parent_module
+                    .public
+                    .borrow_mut()
+                    .insert(module.name.clone());
+            }
             parent.borrow_mut().define(
                 module.name.clone(),
                 crate::value::Declaration::Module(module.clone()),
@@ -79,11 +86,10 @@ impl Interpreter {
                 Some(&mut prepared),
             )?;
             if let Some(module) = module {
-                let mut public = HashSet::new();
                 for statement in &program.statements {
-                    public.extend(execution::public_names(statement, &environment)?);
+                    let names = execution::public_names(statement, &environment)?;
+                    module.public.borrow_mut().extend(names);
                 }
-                *module.public.borrow_mut() = public;
             }
         }
         Ok(modules)

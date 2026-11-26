@@ -44,7 +44,7 @@ fn bridge() -> StandardBridge {
                 bridge.declarations.structs.push(Rc::new(StructType {
                     name,
                     generic_parameters,
-                    fields: fields(declared),
+                    fields: fields(declared.into_iter().map(|field| field.field).collect()),
                     opaque_native: false,
                     field_indices: Default::default(),
                     methods: Default::default(),

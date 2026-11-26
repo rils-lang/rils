@@ -1,12 +1,19 @@
 use super::*;
 
 pub fn field_detail(name: &str, ty: &Type) -> String {
-    let visibility = if name.parse::<usize>().is_ok() {
-        "pub "
-    } else {
-        ""
-    };
-    format!("{visibility}{name}: {ty}")
+    let visibility = name.parse::<usize>().is_ok().then_some(Visibility::Public);
+    declared_field_detail(name, ty, visibility)
+}
+
+pub(crate) fn declared_field_detail(
+    name: &str,
+    ty: &Type,
+    visibility: Option<Visibility>,
+) -> String {
+    match visibility.filter(Visibility::is_explicit) {
+        Some(visibility) => format!("{visibility} {name}: {ty}"),
+        None => format!("{name}: {ty}"),
+    }
 }
 
 pub(super) fn generic_parameters_detail(parameters: &[GenericParameter]) -> String {
@@ -107,14 +114,18 @@ pub(super) fn hover_member_lines<T>(
 pub(super) fn struct_detail(
     name: &str,
     generic_parameters: &[GenericParameter],
-    fields: &[NamedField],
+    fields: &[crate::ast::StructField],
 ) -> String {
     let generic_parameters = generic_parameters_detail(generic_parameters);
     if fields.is_empty() {
         return format!("struct {name}{generic_parameters}");
     }
     let fields = hover_member_lines(fields, "fields", |field| {
-        format!("{}: {}", field.name, field.type_annotation)
+        declared_field_detail(
+            &field.name,
+            &field.type_annotation,
+            Some(field.visibility.clone()),
+        )
     });
     format!("struct {name}{generic_parameters} {{\n{fields}\n}}")
 }

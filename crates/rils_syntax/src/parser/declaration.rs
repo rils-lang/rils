@@ -250,7 +250,7 @@ impl Parser<'_> {
         let (fields, end) = if let Some(end) = self.declaration_terminator() {
             (Vec::new(), end)
         } else {
-            self.named_fields("expected `{` or `;` after struct name")?
+            self.named_fields("expected `{` or `;` after struct name", true)?
         };
         self.generic_scopes.pop();
         Ok(Stmt::Struct {
@@ -302,7 +302,12 @@ impl Parser<'_> {
                     span: variant_start.merge(right.span),
                 }
             } else if self.check(&TokenKind::LeftBrace) {
-                let (fields, end) = self.named_fields("expected `{` before variant fields")?;
+                let (fields, end) =
+                    self.named_fields("expected `{` before variant fields", false)?;
+                let fields = fields
+                    .into_iter()
+                    .map(|field| field.field)
+                    .collect::<Vec<_>>();
                 if fields.is_empty() {
                     return Err(ParseError {
                         message: "empty record variants should be written as unit variants".into(),
@@ -635,15 +640,30 @@ impl Parser<'_> {
         })
     }
 
-    pub(super) fn named_fields(
+    fn named_fields(
         &mut self,
         message: &str,
-    ) -> Result<(Vec<NamedField>, Span), ParseError> {
+        is_struct: bool,
+    ) -> Result<(Vec<crate::ast::StructField>, Span), ParseError> {
         self.expect(&TokenKind::LeftBrace, message)?;
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
+            let visibility = if let Some(token) = self.take(&TokenKind::Pub) {
+                if !is_struct {
+                    return Err(ParseError {
+                        message: "enum variant fields inherit the enum's visibility".into(),
+                        span: token.span,
+                    });
+                }
+                self.visibility_after_pub()?
+            } else {
+                Visibility::Private
+            };
             let (name, span) = self.expect_identifier("expected field name")?;
-            if fields.iter().any(|field: &NamedField| field.name == name) {
+            if fields
+                .iter()
+                .any(|field: &crate::ast::StructField| field.name == name)
+            {
                 return Err(ParseError {
                     message: format!("duplicate field `{name}`"),
                     span,
@@ -652,10 +672,13 @@ impl Parser<'_> {
             self.expect(&TokenKind::Colon, "expected `:` after field name")?;
             let type_annotation = self.type_annotation()?;
             reject_owned_reference(&type_annotation, span)?;
-            fields.push(NamedField {
-                name,
-                type_annotation,
-                span,
+            fields.push(crate::ast::StructField {
+                visibility,
+                field: NamedField {
+                    name,
+                    type_annotation,
+                    span,
+                },
             });
             if self.take(&TokenKind::Comma).is_none() && !self.check(&TokenKind::RightBrace) {
                 return Err(self.error_here("expected `,` after field"));

@@ -1,5 +1,5 @@
 mod model {
-    pub struct Label { value: i32 }
+    pub struct Label { pub value: i32 }
     impl core::fmt::Debug for Label {
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
             formatter.write_str("label")

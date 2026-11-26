@@ -292,16 +292,18 @@ fn provides_signature_help_for_integer_intrinsics() {
 
 fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
     let (connection, _client) = Connection::memory();
+    let mut compilation = CompilationSession::default();
+    let source_id = compilation.sources_mut().set_source(uri, text);
     let mut documents = HashMap::new();
     documents.insert(
         uri.to_owned(),
         Document {
             editor: Default::default(),
-            source_id: SourceId::UNKNOWN,
+            source_id,
             text: text.into(),
             analysis: rils_frontend::analyze_with_host_and_source_id_and_external_exports(
                 text,
-                SourceId::UNKNOWN,
+                source_id,
                 &host_contract,
                 &HashMap::new(),
             )
@@ -314,8 +316,8 @@ fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
         workspace_documents: HashSet::new(),
         hosts: HostContexts::with_loose(host_contract),
         projects: Vec::new(),
-        compilation: CompilationSession::default(),
-        next_source_id: 1,
+        compilation,
+        next_source_id: source_id.0 + 1,
     }
 }
 
@@ -2163,7 +2165,11 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
                 format!(
                     "```rils\ncrate::kanban::{}\n```\n\n```rils\n{}: {expected}\n```",
                     if line == 18 { "Board" } else { "Summary" },
-                    if line == 18 { "tasks" } else { "active" },
+                    if line == 18 {
+                        "tasks"
+                    } else {
+                        "pub(crate) active"
+                    },
                 )
                 .as_str()
             )

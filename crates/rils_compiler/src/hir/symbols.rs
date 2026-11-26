@@ -175,7 +175,7 @@ pub(super) fn collect_nested_symbols(
                             attributes,
                         ),
                         generic_parameters: generic_parameters.clone(),
-                        fields: fields.clone(),
+                        fields: fields.iter().map(|field| field.field.clone()).collect(),
                     });
                 }
                 Stmt::Enum {
@@ -250,6 +250,11 @@ pub(super) fn collect_use_aliases(
                 for import in imports {
                     let candidates = use_resolution_candidates(prefix, &import.path);
                     for export in resolved.get(&import.span).into_iter().flatten() {
+                        if export.kind == rils_frontend::analysis::SymbolKind::Type
+                            && let Some(id) = types.get(&export.canonical_path).copied()
+                        {
+                            types.insert(qualified_name(prefix, &export.name), id);
+                        }
                         if export.kind == rils_frontend::analysis::SymbolKind::Function
                             && let Some(id) = functions.get(&export.canonical_path).copied()
                         {

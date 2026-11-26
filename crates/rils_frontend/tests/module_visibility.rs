@@ -1,6 +1,27 @@
 use rils_frontend::{ModuleGraph, ProjectSyntax, SourceDatabase, analyze_project_with_host};
 
 #[test]
+fn named_field_visibility_is_limited_to_struct_fields() {
+    for (source, message) in [
+        (
+            "enum Status { Ready { pub count: i32 } }",
+            "inherit the enum's visibility",
+        ),
+        (
+            "struct Packet { pub(elsewhere) count: i32 }",
+            "unknown visibility scope",
+        ),
+        (
+            "struct Packet { pub(crate count: i32 }",
+            "expected closing delimiter",
+        ),
+    ] {
+        let error = rils_frontend::parse(rils_frontend::lex(source).unwrap()).unwrap_err();
+        assert!(error.message.contains(message), "{source}: {error:?}");
+    }
+}
+
+#[test]
 fn completion_and_navigation_respect_module_let_scope() {
     let source = include_str!("fixtures/module_visibility/let_scopes.rils");
     let program = rils_frontend::parse(rils_frontend::lex(source).unwrap()).unwrap();

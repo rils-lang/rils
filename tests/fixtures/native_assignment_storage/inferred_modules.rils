@@ -1,5 +1,5 @@
 mod model {
-    pub struct Item { value: string }
+    pub struct Item { pub value: string }
     pub fn make() -> Item { Item { value: "37" } }
 }
 use model::Item as ImportedItem;

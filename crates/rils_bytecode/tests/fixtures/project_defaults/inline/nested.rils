@@ -8,7 +8,7 @@ mod outer {
         pub trait Read {
             fn read(&self) -> i32 { self::seed() }
         }
-        pub struct Item { value: i32 }
+        pub struct Item { pub value: i32 }
         impl Read for Item {}
         impl super::Parent for Item {}
         pub fn check() -> bool {

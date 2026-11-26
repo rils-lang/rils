@@ -21,13 +21,13 @@ pub use result::{
 };
 pub use scope::VisibleName;
 
-pub(crate) use details::enum_variant_declaration;
 pub use details::field_detail;
 use details::*;
 pub(crate) use details::{
     associated_type_detail, function_detail, impl_method_detail, member_name_span, trait_detail,
     trait_method_detail,
 };
+pub(crate) use details::{declared_field_detail, enum_variant_declaration};
 pub(crate) use method_hover::MethodDispatch;
 pub use method_hover::{MethodHover, SelectedMethod};
 
@@ -36,8 +36,8 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     FrontendError,
     ast::{
-        AssociatedType, Block, EnumVariant, Expr, GenericParameter, ImplMethod, NamedField,
-        Parameter, Pattern, Program, RecordField, Stmt, TraitMethod,
+        AssociatedType, Block, EnumVariant, Expr, GenericParameter, ImplMethod, Parameter, Pattern,
+        Program, Stmt, TraitMethod, Visibility,
     },
     source::{SourceId, Span, SymbolId},
     type_inference,
@@ -91,6 +91,7 @@ struct EnumVariantSymbol {
 
 #[derive(Clone)]
 struct StructFieldSymbol {
+    visibility: Option<Visibility>,
     span: Span,
     ty: Type,
     owner: String,
@@ -383,7 +384,11 @@ impl Analyzer {
                 Some((span, export.module_path.clone()))
             })
             .collect();
-        let mut module_exports = collect_module_exports(&program.statements, module_path);
+        let mut module_exports = collect_module_exports(
+            &program.statements,
+            module_path,
+            &declaration_types.packages,
+        );
         for (module, exports) in external_exports {
             module_exports.entry(module.clone()).or_insert_with(|| {
                 exports
@@ -412,8 +417,11 @@ impl Analyzer {
             host_types,
         );
         crate::exports::mark_language_functions(&mut module_exports, program);
-        let export_diagnostics =
-            crate::exports::resolve_reexports(&mut module_exports, [(module_path, program)]);
+        let export_diagnostics = crate::exports::resolve_package_reexports(
+            &mut module_exports,
+            [(module_path, program)],
+            &declaration_types.packages,
+        );
         declaration_types.extend_exports(&module_exports);
         let mut globals = HashMap::new();
         let mut struct_fields = HashMap::new();
@@ -422,12 +430,12 @@ impl Analyzer {
             for export in exports {
                 if export.fields.is_empty()
                     || export.span.is_some_and(|span| span.source == source_id)
-                    || !indexed_external_fields.insert((export.name.clone(), export.span))
+                    || !indexed_external_fields.insert((export.canonical_path.clone(), export.span))
                 {
                     continue;
                 }
                 struct_fields
-                    .entry(crate::exports::join_path(&export.module_path, &export.name))
+                    .entry(export.canonical_path.clone())
                     .or_insert_with(Vec::new)
                     .push(
                         export
@@ -437,6 +445,7 @@ impl Analyzer {
                                 (
                                     field.name.clone(),
                                     StructFieldSymbol {
+                                        visibility: field.visibility.clone(),
                                         span: field.span,
                                         ty: field.ty.clone(),
                                         owner: export.name.clone(),

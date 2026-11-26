@@ -38,6 +38,8 @@ pub enum ProjectKind {
 pub struct ProjectFile {
     pub path: PathBuf,
     pub module_path: String,
+    /// The path dependency that contributed this file, if any.
+    pub dependency: Option<String>,
 }
 
 /// A path-based Rils library made available under a crate name.

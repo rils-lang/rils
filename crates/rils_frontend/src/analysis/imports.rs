@@ -33,7 +33,7 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
             if let Some(private) = analyzer.declaration_types.inaccessible_import_path(
                 &path,
                 &analyzer.module_path,
-                false,
+                None,
             ) {
                 analyzer.resolution_error(
                     format!("import path `{private}` is private"),
@@ -167,7 +167,7 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         return;
     };
     for export in exports {
-        if !matches!(export.visibility, crate::exports::ExportVisibility::Public)
+        if !export.visibility.glob_visible_from(&analyzer.module_path)
             && !(export.kind == SymbolKind::Variant
                 && export.visibility.visible_from(&analyzer.module_path))
         {
@@ -217,8 +217,15 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
 pub(super) fn collect_module_exports(
     statements: &[Stmt],
     module_path: &[String],
+    packages: &crate::exports::PackageScopes,
 ) -> HashMap<String, Vec<ModuleExport>> {
     let mut exports = HashMap::new();
-    crate::exports::collect_statements(statements, module_path, None, &mut exports);
+    crate::exports::collect_package_statements(
+        statements,
+        module_path,
+        None,
+        &mut exports,
+        packages,
+    );
     exports
 }

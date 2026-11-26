@@ -1,4 +1,4 @@
 use core::clone::Copy as Duplicate;
 #[derive(Clone)]
-pub struct Holder<T> { value: T }
+pub struct Holder<T> { pub value: T }
 impl<T: Duplicate> Duplicate for Holder<T> {}

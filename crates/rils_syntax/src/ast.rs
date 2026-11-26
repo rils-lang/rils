@@ -69,6 +69,21 @@ pub struct NamedField {
     pub span: Span,
 }
 
+/// Source visibility belongs to the struct declaration, independently of its storage layout.
+#[derive(Clone, Debug)]
+pub struct StructField {
+    pub visibility: Visibility,
+    pub field: NamedField,
+}
+
+impl std::ops::Deref for StructField {
+    type Target = NamedField;
+
+    fn deref(&self) -> &NamedField {
+        &self.field
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Attribute {
     pub path: Vec<String>,
@@ -173,7 +188,7 @@ impl UseImport {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Visibility {
     #[default]
     Private,
@@ -182,19 +197,37 @@ pub enum Visibility {
 }
 
 impl Visibility {
-    pub const fn is_public(self) -> bool {
+    pub const fn is_public(&self) -> bool {
         matches!(self, Self::Public)
+    }
+
+    pub fn is_explicit(&self) -> bool {
+        !matches!(self, Self::Private)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VisibilityScope {
     SelfModule,
     ParentModule,
     Crate,
+    In(Vec<String>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl std::fmt::Display for Visibility {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Private => Ok(()),
+            Self::Public => f.write_str("pub"),
+            Self::Restricted(VisibilityScope::SelfModule) => f.write_str("pub(self)"),
+            Self::Restricted(VisibilityScope::ParentModule) => f.write_str("pub(super)"),
+            Self::Restricted(VisibilityScope::Crate) => f.write_str("pub(crate)"),
+            Self::Restricted(VisibilityScope::In(path)) => write!(f, "pub(in {})", path.join("::")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BindingKind {
     Local,
     Const(Visibility),
@@ -241,7 +274,7 @@ pub enum Stmt {
         name: String,
         name_span: Span,
         generic_parameters: Vec<GenericParameter>,
-        fields: Vec<NamedField>,
+        fields: Vec<StructField>,
         span: Span,
     },
     Enum {
@@ -364,7 +397,7 @@ impl Stmt {
             | Self::Struct { visibility, .. }
             | Self::Enum { visibility, .. }
             | Self::TypeAlias { visibility, .. }
-            | Self::Trait { visibility, .. } => Some(*visibility),
+            | Self::Trait { visibility, .. } => Some(visibility.clone()),
             _ => None,
         }
     }
@@ -493,6 +526,7 @@ pub enum Pattern {
     Record {
         path: Vec<String>,
         fields: Vec<(String, Pattern)>,
+        field_spans: Vec<Span>,
         span: Span,
     },
     Path {

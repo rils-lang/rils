@@ -1,5 +1,5 @@
 mod left {
-    pub struct Item { value: i32 }
+    pub struct Item { pub value: i32 }
     pub fn make() -> Result<Item, string> { Ok(Item { value: 15 }) }
 }
 mod right {

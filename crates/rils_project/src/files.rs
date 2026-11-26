@@ -37,6 +37,7 @@ pub(crate) fn collect_modules(
         let file = ProjectFile {
             path: path.clone(),
             module_path: module_path.clone(),
+            dependency: (!prefix.is_empty()).then(|| prefix.to_owned()),
         };
         if let Some(previous) = modules.insert(module_path.clone(), file) {
             return Err(project_error(format!(

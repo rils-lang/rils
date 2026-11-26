@@ -1,0 +1,6 @@
+pub struct Pair { pub exposed: i32, pub(crate) internal: i32 }
+pub fn pair() -> Pair { Pair { exposed: 20, internal: 22 } }
+pub(crate) fn number() -> i32 { detail::get() }
+mod detail {
+    pub(in crate::model) fn get() -> i32 { 22 }
+}

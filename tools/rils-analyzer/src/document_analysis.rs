@@ -180,12 +180,12 @@ impl Server {
             }
         }
         units.push((module_path.to_vec(), program));
-        Some(
-            rils_frontend::semantic::DeclarationTypeResolver::from_programs(
-                units
-                    .iter()
-                    .map(|(path, program)| (path.as_slice(), *program)),
-            ),
-        )
+        let declarations = rils_frontend::semantic::DeclarationTypeResolver::from_project_programs(
+            units
+                .iter()
+                .map(|(path, program)| (path.as_slice(), *program)),
+            index.module_graph(),
+        );
+        Some(declarations)
     }
 }

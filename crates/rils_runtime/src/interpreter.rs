@@ -344,10 +344,11 @@ impl Interpreter {
             }))
             .collect::<Vec<_>>();
         self.globals.borrow().set_declaration_types(
-            rils_frontend::semantic::DeclarationTypeResolver::from_programs(
+            rils_frontend::semantic::DeclarationTypeResolver::from_project_programs(
                 programs
                     .iter()
                     .map(|(path, program)| (path.as_slice(), *program)),
+                graph,
             ),
         );
         let mut expression_ids = rils_frontend::semantic::ExpressionIdentityMap::default();

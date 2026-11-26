@@ -1,29 +1,29 @@
 mod model {
-    pub struct Vec { marker: i32, item: Option<i32> }
+    pub struct Vec { pub marker: i32, pub item: Option<i32> }
     impl Default for Vec {
         fn default() -> Self { Vec { marker: 1, item: None } }
     }
-    pub struct VecDeque { marker: i32 }
+    pub struct VecDeque { pub marker: i32 }
     impl Default for VecDeque {
         fn default() -> Self { VecDeque { marker: 2 } }
     }
-    pub struct BinaryHeap { marker: i32 }
+    pub struct BinaryHeap { pub marker: i32 }
     impl Default for BinaryHeap {
         fn default() -> Self { BinaryHeap { marker: 3 } }
     }
-    pub struct HashMap { marker: i32 }
+    pub struct HashMap { pub marker: i32 }
     impl Default for HashMap {
         fn default() -> Self { HashMap { marker: 4 } }
     }
-    pub struct BTreeMap { marker: i32 }
+    pub struct BTreeMap { pub marker: i32 }
     impl Default for BTreeMap {
         fn default() -> Self { BTreeMap { marker: 5 } }
     }
-    pub struct HashSet { marker: i32 }
+    pub struct HashSet { pub marker: i32 }
     impl Default for HashSet {
         fn default() -> Self { HashSet { marker: 6 } }
     }
-    pub struct BTreeSet { marker: i32 }
+    pub struct BTreeSet { pub marker: i32 }
     impl Default for BTreeSet {
         fn default() -> Self { BTreeSet { marker: 21 } }
     }

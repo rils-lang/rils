@@ -212,7 +212,7 @@ impl DeclarationTypeResolver {
     }
 
     pub fn has_field(&self, target: &Type, field: &str) -> bool {
-        matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.contains(field)))
+        matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.members.contains_key(field)))
     }
 
     pub(crate) fn record_fields(&self, ty: &Type) -> Option<Vec<(String, Type)>> {

@@ -12,7 +12,7 @@ mod api {
 mod bridge { pub use crate::api::exposed as selected; }
 mod model {
     fn seed() -> bool { false }
-    pub struct Item { value: i32 }
+    pub struct Item { pub value: i32 }
     impl crate::api::Read for Item {}
 }
 use bridge::selected as alias;

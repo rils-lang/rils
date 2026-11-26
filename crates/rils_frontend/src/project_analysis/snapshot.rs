@@ -29,12 +29,19 @@ impl ProjectSemanticSnapshot {
             .iter()
             .filter(|(_, path, _)| !declarations.file_modules.is_script(path));
         for (_, path, program) in libraries.clone() {
-            collect_exports(program, path, Some(&analysis), &mut exports);
+            collect_package_exports(
+                program,
+                path,
+                Some(&analysis),
+                &mut exports,
+                &declarations.packages,
+            );
         }
         crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
-        resolve_reexports(
+        resolve_package_reexports(
             &mut exports,
             libraries.map(|(_, path, program)| (path.as_slice(), program)),
+            &declarations.packages,
         );
         let public_exports = Arc::new(crate::exports::public_exports(&exports));
         let exports = Arc::new(exports);

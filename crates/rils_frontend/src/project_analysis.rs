@@ -1,4 +1,4 @@
-use crate::exports::{collect_exports, resolve_reexports};
+use crate::exports::{collect_package_exports, resolve_package_reexports};
 use std::collections::{HashMap, HashSet};
 mod snapshot;
 pub use snapshot::ProjectSemanticSnapshot;
@@ -70,12 +70,14 @@ fn analyze_project_snapshot(
         ))
     }));
 
-    let mut declaration_types = crate::semantic::DeclarationTypeResolver::from_programs(
+    let mut declaration_types = crate::semantic::DeclarationTypeResolver::from_project_programs(
         units
             .iter()
             .map(|(_, path, program)| (path.as_slice(), program)),
+        modules,
     );
     declaration_types.identities = syntax.identities.clone();
+
     if !syntax.scripts.is_empty() {
         declaration_types.file_modules = std::sync::Arc::new(crate::source_file::FileModules::new(
             modules,
@@ -84,14 +86,21 @@ fn analyze_project_snapshot(
     }
     let mut exports = inherited_exports.clone();
     for (_, path, program) in &units {
-        collect_exports(program, path, None, &mut exports);
+        collect_package_exports(
+            program,
+            path,
+            None,
+            &mut exports,
+            &declaration_types.packages,
+        );
     }
     crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
-    resolve_reexports(
+    resolve_package_reexports(
         &mut exports,
         units
             .iter()
             .map(|(_, path, program)| (path.as_slice(), program)),
+        &declaration_types.packages,
     );
 
     let first_pass = units
@@ -113,7 +122,13 @@ fn analyze_project_snapshot(
         .collect::<Vec<_>>();
     let mut resolved_exports = inherited_exports.clone();
     for ((_, path, program), analysis) in units.iter().zip(&first_pass) {
-        collect_exports(program, path, Some(analysis), &mut resolved_exports);
+        collect_package_exports(
+            program,
+            path,
+            Some(analysis),
+            &mut resolved_exports,
+            &declaration_types.packages,
+        );
     }
 
     crate::exports::extend_external_declarations(&mut resolved_exports, host_functions, host_types);
@@ -121,11 +136,12 @@ fn analyze_project_snapshot(
     result
         .diagnostics
         .extend_from_slice(&syntax.file_diagnostics);
-    result.diagnostics.extend(resolve_reexports(
+    result.diagnostics.extend(resolve_package_reexports(
         &mut resolved_exports,
         units
             .iter()
             .map(|(_, path, program)| (path.as_slice(), program)),
+        &declaration_types.packages,
     ));
     let mut documents = HashMap::new();
     for (source, path, program) in &units {

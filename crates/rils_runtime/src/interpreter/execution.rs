@@ -163,7 +163,7 @@ impl Interpreter {
                 let fields = fields
                     .iter()
                     .map(|field| {
-                        let mut field = field.clone();
+                        let mut field = field.field.clone();
                         field.type_annotation =
                             expand_source_type(&field.type_annotation, &environment, field.span)?;
                         Ok(field)
@@ -518,7 +518,7 @@ pub(super) fn public_names(
                 } else {
                     let value = imports::resolve(import, environment, true)?;
                     names.extend(
-                        imports::exports(value, environment, import.span)?
+                        imports::exports(value, false, environment, import.span)?
                             .into_iter()
                             .map(|(name, _)| name),
                     );
@@ -570,6 +570,10 @@ pub(super) fn resolve_visible_path(
         };
         if !module.public.borrow().contains(segment)
             && !Environment::is_within(&caller, &module.members)
+            && !module
+                .members
+                .borrow()
+                .scoped_member_visible(segment, &caller.borrow())
         {
             return Err(RuntimeError::new(
                 format!("module `{}` has no public member `{segment}`", module.name),

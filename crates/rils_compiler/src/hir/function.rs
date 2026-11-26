@@ -191,6 +191,16 @@ impl<'a> FunctionLowerer<'a> {
             .callable_capabilities
             .parameters(declaration.body.span)
             .map_or_else(|| vec![None; declaration.parameters.len()], <[_]>::to_vec);
+        let exported = declaration.exported
+            && declaration
+                .qualified_name
+                .rsplit_once("::")
+                .is_none_or(|(owner, _)| {
+                    rils_frontend::exports::is_public_module_path(
+                        self.declaration_types.module_exports(),
+                        owner,
+                    )
+                });
         Ok(HirFunction {
             module_locals: self.module_locals,
             capability: self
@@ -200,7 +210,7 @@ impl<'a> FunctionLowerer<'a> {
                 .unwrap_or(rils_frontend::semantic::CallableKind::Once),
             parameter_capabilities,
             name: declaration.qualified_name,
-            exported: declaration.exported,
+            exported,
             parameter_count: declaration.parameters.len(),
             parameter_types,
             return_type: self.return_type,

@@ -37,6 +37,8 @@ pub struct ExternalModuleExport {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalTypeField {
+    /// Enum variant fields inherit their variant's visibility.
+    pub visibility: Option<crate::ast::Visibility>,
     pub name: String,
     pub span: Span,
     pub ty: Type,

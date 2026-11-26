@@ -16,6 +16,26 @@ pub(super) struct TypeDeclarations {
 }
 
 impl TypeDeclarations {
+    pub(super) fn scoped_member_visible(
+        &self,
+        owner: &[String],
+        name: &str,
+        caller: &[String],
+    ) -> bool {
+        self.resolver
+            .borrow()
+            .scoped_module_members(owner, caller)
+            .any(|member| member == name)
+    }
+
+    pub(super) fn scoped_member_names(&self, owner: &[String], caller: &[String]) -> Vec<String> {
+        self.resolver
+            .borrow()
+            .scoped_module_members(owner, caller)
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub(super) fn module_data_slot(
         &self,
         name: &str,

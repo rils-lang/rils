@@ -119,6 +119,59 @@ impl Parser<'_> {
         }
     }
 
+    pub(super) fn visibility_after_pub(&mut self) -> Result<Visibility, ParseError> {
+        use crate::ast::VisibilityScope;
+        if self.take(&TokenKind::LeftParen).is_none() {
+            return Ok(Visibility::Public);
+        }
+        let scope = if self.take(&TokenKind::In).is_some() {
+            let (anchor, span) = self.expect_path_segment("expected a visibility scope path")?;
+            if !matches!(anchor.as_str(), "crate" | "self" | "super") {
+                return Err(ParseError {
+                    message: "visibility paths must start with `crate`, `self`, or `super`".into(),
+                    span,
+                });
+            }
+            let mut path = vec![anchor];
+            while self.take(&TokenKind::ColonColon).is_some() {
+                let (segment, span) =
+                    self.expect_path_segment("expected a module in the visibility path")?;
+                if matches!(segment.as_str(), "self" | "crate")
+                    || (segment == "super"
+                        && !path
+                            .last()
+                            .is_some_and(|part| matches!(part.as_str(), "self" | "super")))
+                {
+                    return Err(ParseError {
+                        message: "invalid anchor in visibility path".into(),
+                        span,
+                    });
+                }
+                path.push(segment);
+            }
+            VisibilityScope::In(path)
+        } else {
+            let (scope, span) = self
+                .expect_path_segment("expected `crate`, `super`, `self`, or `in` in visibility")?;
+            match scope.as_str() {
+                "crate" => VisibilityScope::Crate,
+                "self" => VisibilityScope::SelfModule,
+                "super" => VisibilityScope::ParentModule,
+                _ => {
+                    return Err(ParseError {
+                        message: "unknown visibility scope".into(),
+                        span,
+                    });
+                }
+            }
+        };
+        self.expect(
+            &TokenKind::RightParen,
+            "expected `)` after visibility scope",
+        )?;
+        Ok(Visibility::Restricted(scope))
+    }
+
     pub(super) fn expect_path_segment(
         &mut self,
         message: &str,

@@ -27,7 +27,12 @@ impl DeclarationTypeResolver {
     }
 
     /// Preserve type parameters in field details when the constructor is still incomplete.
-    pub fn constructor_fields(&self, path: &str, module: &[String]) -> Option<Vec<(String, Type)>> {
+    pub fn constructor_field_completions(
+        &self,
+        path: &str,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Option<Vec<(String, String)>> {
         if self.inaccessible_type_path(path, module).is_some() {
             return None;
         }
@@ -39,10 +44,39 @@ impl DeclarationTypeResolver {
                 || Type::named(&variant.module_path),
                 |(name, _)| self.completion_owner(name, module),
             );
-            return self.resolved_variant_fields(variant, &owner);
+            return Some(
+                self.resolved_variant_fields(variant, &owner)?
+                    .into_iter()
+                    .map(|(name, ty)| {
+                        let detail = crate::analysis::field_detail(&name, &ty);
+                        (name, detail)
+                    })
+                    .collect(),
+            );
         }
         let ty = self.completion_owner(path, module);
-        self.record_fields(&ty)
+        Some(
+            self.record_fields(&ty)?
+                .into_iter()
+                .filter_map(|(name, field_type)| {
+                    let detail =
+                        self.visible_field_detail(&ty, &name, &field_type, module, source)?;
+                    Some((name, detail))
+                })
+                .collect(),
+        )
+    }
+
+    pub fn visible_field_detail(
+        &self,
+        owner: &Type,
+        name: &str,
+        ty: &Type,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Option<String> {
+        let (visibility, visible) = self.field_access(owner, name, module, source)?;
+        visible.then(|| crate::analysis::declared_field_detail(name, ty, Some(visibility)))
     }
 
     /// Directly declared trait items and enum variants, including through visible aliases.

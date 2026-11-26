@@ -26,10 +26,23 @@ impl ProjectSources {
         self.project = Some(project_id);
         for file in project.modules() {
             let source = self.register_path(&file.path);
-            self.session
+            let index = self
+                .session
                 .project_mut(project_id)
-                .expect("registered project has semantic state")
-                .register(&file.module_path, source);
+                .expect("registered project has semantic state");
+            index.register(&file.module_path, source);
+            if let Some(package) = &file.dependency {
+                index.register_dependency_source(source, package);
+            }
+        }
+        for dependency in project.dependencies() {
+            if let Some(prelude) = &dependency.prelude {
+                let source = self.register_path(prelude);
+                self.session
+                    .project_mut(project_id)
+                    .unwrap()
+                    .register_dependency_source(source, &dependency.name);
+            }
         }
     }
 

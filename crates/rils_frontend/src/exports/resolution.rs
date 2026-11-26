@@ -143,7 +143,7 @@ pub fn import_declarations<'a>(
         .into_iter()
         .flatten()
         .filter(|entry| {
-            entry.visibility == ExportVisibility::Public
+            entry.visibility.glob_visible_from(module)
                 || entry.kind == crate::analysis::SymbolKind::Variant
                     && entry.visibility.visible_from(module)
         })
@@ -163,6 +163,7 @@ fn collect<'a>(
     prefix: &[String],
     program: &Program,
     edges: &mut Vec<Reexport<'a>>,
+    packages: &super::PackageScopes,
 ) {
     for statement in statements {
         match statement {
@@ -175,8 +176,8 @@ fn collect<'a>(
                     edges.push(Reexport {
                         module: prefix.to_vec(),
                         import,
-                        visibility: ExportVisibility::from_declaration(*visibility, prefix),
-                        public: visibility.is_public(),
+                        visibility: packages.binding(visibility, prefix, import.span.source),
+                        public: visibility.is_explicit(),
                         trusted: program.language_declaration_spans.iter().any(|span| {
                             span.source == import.span.source
                                 && span.start <= import.span.start
@@ -192,7 +193,7 @@ fn collect<'a>(
             } => {
                 let mut child = prefix.to_vec();
                 child.push(name.clone());
-                collect(children, &child, program, edges);
+                collect(children, &child, program, edges, packages);
             }
             _ => {}
         }
@@ -253,9 +254,17 @@ pub fn resolve_reexports<'a>(
     exports: &mut ExportTable,
     units: impl IntoIterator<Item = (&'a [String], &'a Program)>,
 ) -> Vec<AnalysisDiagnostic> {
+    resolve_package_reexports(exports, units, &Default::default())
+}
+
+pub(crate) fn resolve_package_reexports<'a>(
+    exports: &mut ExportTable,
+    units: impl IntoIterator<Item = (&'a [String], &'a Program)>,
+    packages: &super::PackageScopes,
+) -> Vec<AnalysisDiagnostic> {
     let mut edges = Vec::new();
     for (path, program) in units {
-        collect(&program.statements, path, program, &mut edges);
+        collect(&program.statements, path, program, &mut edges, packages);
     }
     loop {
         let mut additions = Vec::new();

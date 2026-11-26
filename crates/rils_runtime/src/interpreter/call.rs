@@ -455,6 +455,10 @@ impl Interpreter {
             let segment = &segments[index];
             if !module.public.borrow().contains(segment)
                 && !Environment::is_within(&caller, &module.members)
+                && !module
+                    .members
+                    .borrow()
+                    .scoped_member_visible(segment, &caller.borrow())
             {
                 return Err(RuntimeError::new(
                     format!("module `{}` has no public member `{segment}`", module.name),

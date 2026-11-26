@@ -49,6 +49,9 @@ impl DeclarationTypeResolver {
         }
         self.inherent_methods.extend(next.inherent_methods);
         self.fields.extend(next.fields);
+        if !next.packages.sources.is_empty() {
+            self.packages = next.packages;
+        }
         self.host_types.extend(next.host_types);
         self.host_flags.extend(next.host_flags);
         self.symbols.extend(next.symbols);

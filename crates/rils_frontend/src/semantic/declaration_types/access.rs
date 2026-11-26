@@ -135,42 +135,67 @@ impl DeclarationTypeResolver {
         &self,
         name: &str,
         module: &[String],
-        reexport: bool,
+        reexport: Option<&crate::exports::ExportVisibility>,
     ) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
         if let Some(export) = crate::exports::resolve_export(&self.exports, module, &segments) {
             if self
                 .module_lets
                 .get(&export.canonical_path)
-                .is_some_and(|decl| reexport || decl.owner != module)
+                .is_some_and(|decl| reexport.is_some() || decl.owner != module)
             {
                 return Some(export.canonical_path.clone());
             }
-            return (reexport
-                && !matches!(
-                    export.declaration_visibility,
-                    crate::exports::ExportVisibility::Public
-                ))
-            .then(|| export.canonical_path.clone());
+            return reexport
+                .is_some_and(|scope| !export.declaration_visibility.permits(scope))
+                .then(|| export.canonical_path.clone());
         }
         let resolved = self.access_path(name, module, module, &mut HashSet::new())?;
         resolved.inaccessible.or_else(|| {
             // Access inside the declaring module does not grant permission to
             // publish a private declaration, including through an imported alias.
-            (reexport && self.private_paths.contains_key(&resolved.canonical)
-                || self
-                    .module_lets
+            (reexport.is_some_and(|scope| {
+                self.private_paths
                     .get(&resolved.canonical)
-                    .is_some_and(|decl| reexport || decl.owner != module))
+                    .is_some_and(|v| !v.permits(scope))
+            }) || self
+                .module_lets
+                .get(&resolved.canonical)
+                .is_some_and(|decl| reexport.is_some() || decl.owner != module))
             .then_some(resolved.canonical)
         })
     }
 
     fn private_binding(&self, path: &str, caller: &[String]) -> Option<String> {
-        self.private_paths
-            .get(path)
-            .filter(|owner| !caller.starts_with(owner))
-            .map(|_| path.to_owned())
+        if let Some(scope) = self.private_paths.get(path) {
+            return (!scope.visible_from(caller)).then(|| path.to_owned());
+        }
+        // A glob introduces bindings without individual source declarations.
+        let (owner, name) = path.rsplit_once("::").unwrap_or(("", path));
+        if !self.globs.contains_key(owner) {
+            return None;
+        }
+        let mut bindings = self
+            .exports
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.name == name)
+            .peekable();
+        if bindings.peek().is_some() {
+            return (!bindings.any(|entry| entry.visibility.visible_from(caller)))
+                .then(|| path.to_owned());
+        }
+        None
+    }
+
+    pub(super) fn inaccessible_source_binding(
+        &self,
+        path: &str,
+        module: &[String],
+    ) -> Option<String> {
+        self.access_path(path, module, module, &mut HashSet::new())?
+            .inaccessible
     }
 
     fn access_path(
@@ -249,6 +274,13 @@ impl DeclarationTypeResolver {
                 inaccessible: None,
             });
         }
+        // A mounted package or directory can supply a module without a source item.
+        if self.is_module_path(&path) && self.exports.contains_key(&path) {
+            return Some(AccessPath {
+                inaccessible: self.private_binding(&path, caller),
+                canonical: path,
+            });
+        }
         if !visiting.insert(path.clone()) {
             return None;
         }
@@ -314,7 +346,12 @@ impl DeclarationTypeResolver {
             let binding = crate::exports::join_path(&target.canonical, name);
             candidate.inaccessible = target
                 .inaccessible
-                .or_else(|| self.private_paths.contains_key(&binding).then_some(binding))
+                .or_else(|| {
+                    self.private_paths
+                        .get(&binding)
+                        .is_some_and(|v| !v.glob_visible_from(caller))
+                        .then_some(binding)
+                })
                 .or(candidate.inaccessible);
             if selected
                 .as_ref()
@@ -328,10 +365,19 @@ impl DeclarationTypeResolver {
     }
 
     fn is_module_path(&self, path: &str) -> bool {
-        self.symbols
+        let kind = self
+            .symbols
             .get(path)
             .map(|(_, kind)| kind)
-            .or_else(|| self.external_symbols.get(path))
-            == Some(&SymbolKind::Module)
+            .or_else(|| self.external_symbols.get(path));
+        if let Some(kind) = kind {
+            return *kind == SymbolKind::Module;
+        }
+        let (owner, name) = path.rsplit_once("::").unwrap_or(("", path));
+        self.exports.get(owner).is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.name == name && item.target_module.as_deref() == Some(path))
+        })
     }
 }
