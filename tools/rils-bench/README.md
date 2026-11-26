@@ -103,6 +103,32 @@ with the revision order reversed. Allocation counts apply to the entire 10,000-i
 | VM, full image | 220.0–220.4 ms | 201.2–207.0 ms | 3,340,735 → 3,130,735 | 5,147 → 5,051 |
 | VM, stripped image | 218.3–222.5 ms | 200.5–204.6 ms | 3,340,735 → 3,130,735 | 2,732 → 2,636 |
 
+The three functions in `cases/variant_probe.rils` use the same borrowed `Some(Event::Pair(7, 1))` and loop.
+`vm-variant-tag` checks the two tags and ignores both fields. `vm-variant-miss` additionally compares the
+first field with zero and takes the fallback arm. `vm-variant-bind` binds and reads the second field.
+Each function checks that the final sum equals the requested work.
+
+```console
+python tools/benchmark.py vm-variant-miss --work 10000 --warmups 2 --iterations 7
+```
+
+The read-only probe comparison used the runtime at `17dc1083` as its baseline on Windows x86-64.
+Time ranges are the medians for 10,000 iterations with the executable order reversed on the second run.
+Allocations per loop iteration are the difference between the 10,000- and 1,000-iteration totals divided by 9,000.
+
+| Scenario | Baseline median | Read-only probe median | Allocations per iteration |
+| --- | ---: | ---: | ---: |
+| VM, tags only | 51.1–51.5 ms | 29.0–29.3 ms | 76 → 36 |
+| VM, nested literal miss | 81.8–82.3 ms | 34.0–34.2 ms | 126 → 41 |
+| VM, successful binding | 116.1–117.2 ms | 93.2–96.4 ms | 175 → 135 |
+| VM, combined match | 200.2–203.4 ms | 108.9–109.8 ms | 313 → 148 |
+| VM, combined match, stripped | 201.9–202.9 ms | 112.5–112.8 ms | 313 → 148 |
+| Interpreter, combined match | 225.4–228.2 ms | 129.9–131.0 ms | 321 → 156 |
+
+The i32 counter-loop control used 137 allocations per invocation at both scales with both runtimes.
+The combined VM case still peaked at 40,647 live bytes. Successful bindings retain the lexical
+references needed by the arm body.
+
 For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
 each revision's release CLI and run each image with its matching CLI. Use
 `rils run --print-result <image>` to check the return value of 10,000. Older CLIs
