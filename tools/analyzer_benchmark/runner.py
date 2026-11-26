@@ -21,6 +21,44 @@ def position(text, needle):
     return {"line": before.count("\n"), "character": len(before.rsplit("\n", 1)[-1])}
 
 
+def body_edit_sample(client, uri, original, version):
+    results = {}
+    text = original
+    for name, before, after, binding in [
+        ("literal", "251u8", "252u8", "edited_url"),
+        ("rename", "edited_url", "attachment_codec", "attachment_codec"),
+    ]:
+        assert before in text
+        text = text.replace(before, after)
+        version += 1
+        hover = {"textDocument": {"uri": uri}, "position": position(text, binding + " =")}
+        diagnostics_at = None
+        latest = False
+
+        def observe(message):
+            nonlocal diagnostics_at, latest
+            if message["method"] == "textDocument/publishDiagnostics":
+                diagnostics_at = time.perf_counter()
+                params = message["params"]
+                if params["uri"].lower() == uri.lower() and params.get("version", version) == version:
+                    assert not params["diagnostics"], params
+                    latest = True
+
+        started = time.perf_counter()
+        client.notify("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}],
+        })
+        hovered = client.request("textDocument/hover", hover, on_notification=observe)
+        finished = time.perf_counter()
+        assert latest and binding + ": codec::Base64" in hovered["contents"]["value"], hovered
+        results.update({
+            f"{name}_edit_hover_ms": (finished - started) * 1000,
+            f"{name}_to_diagnostics_ms": (diagnostics_at - started) * 1000,
+            f"{name}_after_diagnostics_ms": (finished - diagnostics_at) * 1000,
+        })
+    return results
+
+
 def typing_sample(executable, edits):
     """Measure delivery through stdio, including backpressure from a busy server."""
     main = BASE64 / "src/main.rils"
@@ -82,7 +120,9 @@ def typing_sample(executable, edits):
         hovered = client.request("textDocument/hover", hover)
         hover_ms = (time.perf_counter() - hover_started) * 1000
         assert "edited_url" in hovered["contents"]["value"], hovered
-        return {"typing_total_ms": (finished - started) * 1000,
+        # Start both body edits from complete, already analyzed revisions.
+        body_edits = body_edit_sample(client, uri, valid, edits + 4)
+        return body_edits | {"typing_total_ms": (finished - started) * 1000,
                 "typing_completion_ms": (finished - requested) * 1000,
                 "prefix_edit_completion_ms": prefix_ms, "valid_edit_hover_ms": hover_ms}
     finally:

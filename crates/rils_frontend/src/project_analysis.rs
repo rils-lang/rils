@@ -1,6 +1,9 @@
 use crate::exports::{collect_package_exports, resolve_package_reexports};
 use std::collections::{HashMap, HashSet};
+mod module_cache;
 mod snapshot;
+pub(crate) use module_cache::ModuleCache;
+use module_cache::Pass;
 pub use snapshot::ProjectSemanticSnapshot;
 
 use crate::{
@@ -11,6 +14,12 @@ use crate::{
     },
     types::FunctionSignature,
 };
+
+struct ProjectHost<'a> {
+    functions: &'a HashMap<String, FunctionSignature>,
+    types: &'a HashSet<String>,
+    contract: Option<&'a rils_host::HostContract>,
+}
 
 pub fn analyze_project_with_host_declarations(
     syntax: &ProjectSyntax,
@@ -37,10 +46,13 @@ pub(crate) fn analyze_project_with_host_declarations_and_contract(
     analyze_project_snapshot(
         syntax,
         modules,
-        host_functions,
-        host_types,
-        host_contract,
+        ProjectHost {
+            functions: host_functions,
+            types: host_types,
+            contract: host_contract,
+        },
         &HashMap::new(),
+        None,
         None,
     )
     .analysis
@@ -49,12 +61,16 @@ pub(crate) fn analyze_project_with_host_declarations_and_contract(
 fn analyze_project_snapshot(
     syntax: &ProjectSyntax,
     modules: &ModuleGraph,
-    host_functions: &HashMap<String, FunctionSignature>,
-    host_types: &HashSet<String>,
-    host_contract: Option<&rils_host::HostContract>,
+    host: ProjectHost<'_>,
     inherited_exports: &HashMap<String, Vec<ExternalModuleExport>>,
     entry_source: Option<SourceId>,
+    mut cache: Option<&mut ModuleCache>,
 ) -> ProjectSemanticSnapshot {
+    let ProjectHost {
+        functions: host_functions,
+        types: host_types,
+        contract: host_contract,
+    } = host;
     let root = syntax.root_program();
     let mut units =
         Vec::with_capacity(syntax.modules().len() + usize::from(!root.statements.is_empty()));
@@ -69,6 +85,16 @@ fn analyze_project_snapshot(
             program.clone(),
         ))
     }));
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.prepare(
+            &units,
+            syntax,
+            modules,
+            host_contract
+                .expect("session host contract")
+                .contract_hash(),
+        );
+    }
 
     let mut declaration_types = crate::semantic::DeclarationTypeResolver::from_project_programs(
         units
@@ -103,29 +129,32 @@ fn analyze_project_snapshot(
         &declaration_types.packages,
     );
 
-    let first_pass = units
-        .iter()
-        .map(|(source, path, program)| {
-            analyze_program_in_module_with_external_exports_and_host_types(
-                program,
-                *source,
-                host_functions,
-                host_types,
-                &exports,
-                path,
-                crate::analysis::ModuleAnalysisContext {
-                    host_contract,
-                    declaration_types: Some(&declaration_types),
-                },
-            )
-        })
-        .collect::<Vec<_>>();
+    let analyze_unit = |(source, path, program): &module_cache::Unit, exports: &_| {
+        analyze_program_in_module_with_external_exports_and_host_types(
+            program,
+            *source,
+            host_functions,
+            host_types,
+            exports,
+            path,
+            crate::analysis::ModuleAnalysisContext {
+                host_contract,
+                declaration_types: Some(&declaration_types),
+            },
+        )
+    };
+    let mut first_pass = cache
+        .as_deref_mut()
+        .map(|cache| cache.first.for_exports(&exports));
     let mut resolved_exports = inherited_exports.clone();
-    for ((_, path, program), analysis) in units.iter().zip(&first_pass) {
+    for (index, unit @ (_, path, program)) in units.iter().enumerate() {
+        let analysis = Pass::analyze(first_pass.as_deref_mut(), index, || {
+            analyze_unit(unit, &exports).into_export_context()
+        });
         collect_package_exports(
             program,
             path,
-            Some(analysis),
+            Some(&analysis),
             &mut resolved_exports,
             &declaration_types.packages,
         );
@@ -144,19 +173,13 @@ fn analyze_project_snapshot(
         &declaration_types.packages,
     ));
     let mut documents = HashMap::new();
-    for (source, path, program) in &units {
-        let analysis = analyze_program_in_module_with_external_exports_and_host_types(
-            program,
-            *source,
-            host_functions,
-            host_types,
-            &resolved_exports,
-            path,
-            crate::analysis::ModuleAnalysisContext {
-                host_contract,
-                declaration_types: Some(&declaration_types),
-            },
-        );
+    let mut second_pass = cache
+        .as_deref_mut()
+        .map(|cache| cache.second.for_exports(&resolved_exports));
+    for (index, unit @ (source, _, program)) in units.iter().enumerate() {
+        let analysis = Pass::analyze(second_pass.as_deref_mut(), index, || {
+            analyze_unit(unit, &resolved_exports)
+        });
         for source in program
             .statements
             .iter()
@@ -167,8 +190,13 @@ fn analyze_project_snapshot(
                 .entry(source)
                 .or_insert_with(|| analysis.document_context());
         }
-        result.extend(analysis);
+        result.extend(analysis.into_owned());
     }
+    // Reused units carry their old revision map. Bind the assembled result
+    // to the current input revisions even when all declaration IDs survived.
+    result
+        .source_revisions
+        .clone_from(syntax.identities.revisions());
     let resolution_units = units
         .iter()
         .map(|(source, path, program)| (*source, path.as_slice(), program))
@@ -200,7 +228,7 @@ fn analyze_project_snapshot(
         .filter_map(|span| result.def_map.impl_at(span))
         .collect();
     result.sort_diagnostics();
-    ProjectSemanticSnapshot::new(
+    let snapshot = ProjectSemanticSnapshot::new(
         result,
         documents,
         declaration_types,
@@ -208,7 +236,11 @@ fn analyze_project_snapshot(
         host_functions,
         host_types,
         inherited_exports,
-    )
+    );
+    if let Some(cache) = cache {
+        cache.units = units.into();
+    }
+    snapshot
 }
 
 pub fn analyze_project_with_host(
@@ -236,7 +268,7 @@ pub fn analyze_project_with_host_and_external_exports(
     host: &rils_host::HostContract,
     external_exports: &HashMap<String, Vec<ExternalModuleExport>>,
 ) -> DocumentAnalysis {
-    project_snapshot_with_host(syntax, modules, host, external_exports, None).analysis
+    project_snapshot_with_host(syntax, modules, host, external_exports, None, None).analysis
 }
 
 pub(crate) fn project_snapshot_with_host(
@@ -245,6 +277,7 @@ pub(crate) fn project_snapshot_with_host(
     host: &rils_host::HostContract,
     external_exports: &crate::exports::ExportTable,
     entry_source: Option<SourceId>,
+    cache: Option<&mut ModuleCache>,
 ) -> ProjectSemanticSnapshot {
     let host_functions = host.signatures();
     let host_types = host
@@ -254,11 +287,14 @@ pub(crate) fn project_snapshot_with_host(
     analyze_project_snapshot(
         syntax,
         modules,
-        &host_functions,
-        &host_types,
-        Some(host),
+        ProjectHost {
+            functions: &host_functions,
+            types: &host_types,
+            contract: Some(host),
+        },
         external_exports,
         entry_source,
+        cache,
     )
 }
 

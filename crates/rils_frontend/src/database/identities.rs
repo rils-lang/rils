@@ -17,6 +17,10 @@ struct Snapshot {
 }
 
 impl DeclarationIdentities {
+    pub(crate) fn same_bindings(&self, other: &Self) -> bool {
+        self.0.definitions == other.0.definitions
+            && self.0.implementations == other.0.implementations
+    }
     pub(crate) fn definition(&self, span: Span) -> Option<DefId> {
         self.0.definitions.get(&span).copied()
     }

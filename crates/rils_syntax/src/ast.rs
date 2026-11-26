@@ -7,7 +7,7 @@ pub fn is_builtin_signature_placeholder(name: &str) -> bool {
     name == "integer" || (name.len() == 1 && name.as_bytes()[0].is_ascii_uppercase())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// Source ranges parsed with trusted language-package privileges.
     /// Retained per declaration so merging roots never grants privileges to user code.
@@ -19,7 +19,7 @@ pub struct Program {
     pub generated_sources: Vec<SourceFile>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MacroSymbol {
     pub name: String,
     /// Native macro declarations have no definition in this source file.
@@ -27,7 +27,7 @@ pub struct MacroSymbol {
     pub references: Vec<Span>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeReference {
     pub name: String,
     /// Path up to this segment; qualifiers may denote modules, terminal segments may not.
@@ -39,13 +39,13 @@ pub struct TypeReference {
     pub arguments: Vec<Type>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     pub statements: Vec<Stmt>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parameter {
     pub name: String,
     pub mutable: bool,
@@ -53,7 +53,7 @@ pub struct Parameter {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenericParameter {
     pub is_const: bool,
     pub name: String,
@@ -62,7 +62,7 @@ pub struct GenericParameter {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedField {
     pub name: String,
     pub type_annotation: Type,
@@ -70,7 +70,7 @@ pub struct NamedField {
 }
 
 /// Source visibility belongs to the struct declaration, independently of its storage layout.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructField {
     pub visibility: Visibility,
     pub field: NamedField,
@@ -84,7 +84,7 @@ impl std::ops::Deref for StructField {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attribute {
     pub path: Vec<String>,
     pub arguments: Vec<Vec<String>>,
@@ -106,7 +106,7 @@ pub fn has_compiler_internal_attribute(attributes: &[Attribute]) -> bool {
     attributes.iter().any(Attribute::is_compiler_internal)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnumVariant {
     Unit {
         name: String,
@@ -124,7 +124,7 @@ pub enum EnumVariant {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImplMethod {
     /// Lexical module of a copied source trait default, relative to the program root.
     pub definition_module: Option<Vec<String>>,
@@ -138,7 +138,7 @@ pub struct ImplMethod {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraitMethod {
     pub attributes: Vec<Attribute>,
     pub name: String,
@@ -150,7 +150,7 @@ pub struct TraitMethod {
     pub span: Span,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssociatedType {
     pub name: String,
     pub name_span: Span,
@@ -165,7 +165,7 @@ pub enum UseImportKind {
     Glob,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UseImport {
     pub path: Vec<String>,
     pub path_spans: Vec<Span>,
@@ -234,7 +234,7 @@ pub enum BindingKind {
     Static(Visibility),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stmt {
     Module {
         visibility: Visibility,
@@ -548,20 +548,20 @@ impl Pattern {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchArm {
     pub pattern: Pattern,
     pub expression: Expr,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordField {
     pub name: String,
     pub name_span: Span,
     pub value: Expr,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
     Literal {
         value: Literal,

@@ -44,7 +44,7 @@ class Client:
         self.process.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data)
         self.process.stdin.flush()
 
-    def request(self, method, params):
+    def request(self, method, params, on_notification=None):
         self.next_id += 1
         self._send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
         while True:
@@ -57,6 +57,8 @@ class Client:
                 return message["result"]
             if message.get("method") == "window/showMessage":
                 raise RuntimeError(message["params"])
+            if on_notification and "method" in message:
+                on_notification(message)
 
     def close(self):
         try:
