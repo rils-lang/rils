@@ -1,6 +1,12 @@
 use super::*;
 
-pub(super) fn encode_container<const N: usize>(sections: [(u16, Vec<u8>); N]) -> Result<Vec<u8>> {
+const STRIPPED_SYMBOLS: u8 = 1;
+type SectionMap<'a> = HashMap<u16, &'a [u8]>;
+
+pub(super) fn encode_container<const N: usize>(
+    sections: [(u16, Vec<u8>); N],
+    stripped: bool,
+) -> Result<Vec<u8>> {
     let directory_len = N
         .checked_mul(DIRECTORY_ENTRY_LEN)
         .ok_or_else(|| BytecodeFormatError::new("section directory is too large"))?;
@@ -28,7 +34,7 @@ pub(super) fn encode_container<const N: usize>(sections: [(u16, Vec<u8>); N]) ->
     output.extend_from_slice(&BYTECODE_LANGUAGE_VERSION.2.to_le_bytes());
     output.extend_from_slice(&BYTECODE_HOST_ABI_VERSION.to_le_bytes());
     output.push(usize::BITS as u8);
-    output.push(0);
+    output.push(if stripped { STRIPPED_SYMBOLS } else { 0 });
     output.extend_from_slice(&(N as u16).to_le_bytes());
     output.extend_from_slice(&(payload_len as u32).to_le_bytes());
     let payload: Vec<u8> = sections
@@ -49,7 +55,7 @@ pub(super) fn encode_container<const N: usize>(sections: [(u16, Vec<u8>); N]) ->
     Ok(output)
 }
 
-pub(super) fn decode_container(bytes: &[u8]) -> Result<HashMap<u16, &[u8]>> {
+pub(super) fn decode_container(bytes: &[u8]) -> Result<(SectionMap<'_>, bool)> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(BytecodeFormatError::new(format!(
             "bytecode file exceeds the {MAX_FILE_BYTES} byte limit"
@@ -91,7 +97,7 @@ pub(super) fn decode_container(bytes: &[u8]) -> Result<HashMap<u16, &[u8]>> {
         )));
     }
     let flags = header.u8()?;
-    if flags != 0 {
+    if flags & !STRIPPED_SYMBOLS != 0 {
         return Err(BytecodeFormatError::new(format!(
             "unsupported bytecode header flags 0x{flags:02x}"
         )));
@@ -188,7 +194,7 @@ pub(super) fn decode_container(bytes: &[u8]) -> Result<HashMap<u16, &[u8]>> {
             )));
         }
     }
-    Ok(sections)
+    Ok((sections, flags & STRIPPED_SYMBOLS != 0))
 }
 
 pub(super) fn section_reader<'a>(

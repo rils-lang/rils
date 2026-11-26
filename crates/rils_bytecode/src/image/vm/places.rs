@@ -129,34 +129,42 @@ impl VirtualMachine<'_> {
                 .record_field_index(name)
                 .ok_or_else(|| BytecodeError::new(format!("unknown field `{name}`"), span)),
             ResolvedProjection::RecordField { type_id, index } => {
-                let Some(RuntimeType::Struct(definition)) = self.module.types.get(*type_id) else {
-                    return Err(BytecodeError::new("invalid record field type", span));
-                };
-                if !matches!(layout.rils_type(), Type::Named { name, .. } if name == &definition.name)
+                // Keep one concrete layout per declared owner. Rebinding a generic
+                // instance checks its actual field order before using any index.
+                let mut layouts = self.record_layouts.borrow_mut();
+                if layouts
+                    .get(type_id)
+                    .is_none_or(|seen| !layout.same_node(seen))
                 {
-                    return Err(BytecodeError::new(
-                        format!(
-                            "record field projection expects `{}`, found `{}`",
-                            definition.name,
-                            layout.rils_type(),
-                        ),
-                        span,
-                    ));
-                }
-                let field = layout
-                    .record_fields()
-                    .and_then(|fields| fields.get(*index))
-                    .ok_or_else(|| {
-                        BytecodeError::new("record field index is out of bounds", span)
-                    })?;
-                let expected = definition.fields.get(*index).ok_or_else(|| {
-                    BytecodeError::new("record field index is out of bounds", span)
-                })?;
-                if field.name() != expected.name {
-                    return Err(BytecodeError::new(
-                        "record field projection does not match its declaration",
-                        span,
-                    ));
+                    let Some(RuntimeType::Struct(definition)) = self.module.types.get(*type_id)
+                    else {
+                        return Err(BytecodeError::new("invalid record field type", span));
+                    };
+                    if !matches!(layout.rils_type(), Type::Named { name, .. } if name == &definition.name)
+                    {
+                        return Err(BytecodeError::new(
+                            format!(
+                                "record field projection expects `{}`, found {}",
+                                definition.name,
+                                layout.rils_type()
+                            ),
+                            span,
+                        ));
+                    }
+                    let fields = layout
+                        .record_fields()
+                        .ok_or_else(|| BytecodeError::new("expected record layout", span))?;
+                    if !fields
+                        .iter()
+                        .map(|f| f.name())
+                        .eq(definition.fields.iter().map(|f| f.name.as_str()))
+                    {
+                        return Err(BytecodeError::new(
+                            "record field projection does not match its declaration",
+                            span,
+                        ));
+                    }
+                    layouts.insert(*type_id, layout.retained());
                 }
                 Ok(*index)
             }
@@ -173,32 +181,24 @@ impl VirtualMachine<'_> {
         projection: &ResolvedProjection,
         span: Span,
     ) -> Result<rils_execution::value::native_instance::NativeInstancePlace, BytecodeError> {
-        let layout = owner
-            .with_view(|view| view.layout())
-            .map_err(|message| BytecodeError::new(message, span))?
-            .map_err(|message| BytecodeError::new(message, span))?;
-        if let ResolvedProjection::Index(index) = projection {
-            if let Type::Array { length, .. } = layout.rils_type()
-                && index >= length
-            {
-                return Err(BytecodeError::new(
-                    format!("index {index} is out of bounds"),
-                    span,
-                ));
-            }
-            if layout.field_count().is_some() {
-                return owner
-                    .field(&index.to_string())
-                    .map_err(|message| BytecodeError::new(message, span));
-            }
-            return owner
-                .project(rils_value::DynamicPathStep::Index(*index))
-                .map_err(|message| BytecodeError::new(message, span));
-        }
-        let index = self.dynamic_field(&layout, projection, span)?;
-        let name = layout.record_fields().expect("validated record")[index].name();
         owner
-            .field(name)
+            .project_with_layout(|layout| {
+                if let ResolvedProjection::Index(index) = projection {
+                    if let Type::Array { length, .. } = layout.rils_type()
+                        && index >= length
+                    {
+                        return Err(format!("index {index} is out of bounds"));
+                    }
+                    return Ok(if layout.field_count().is_some() {
+                        rils_value::DynamicPathStep::Field(*index)
+                    } else {
+                        rils_value::DynamicPathStep::Index(*index)
+                    });
+                }
+                self.dynamic_field(layout, projection, span)
+                    .map(rils_value::DynamicPathStep::Field)
+                    .map_err(|error| error.message)
+            })
             .map_err(|message| BytecodeError::new(message, span))
     }
 
@@ -255,8 +255,7 @@ impl VirtualMachine<'_> {
                     .map_err(|message| BytecodeError::new(message, span))?
                     .ok_or_else(|| BytecodeError::new("reference has no native layout", span))?;
                 let index = self.dynamic_field(&layout, projection, span)?;
-                let name = layout.record_fields().expect("validated record")[index].name();
-                reference.project_native_field(name)
+                reference.project_native_step(rils_value::DynamicPathStep::Field(index))
             }
         };
         result

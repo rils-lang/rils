@@ -96,26 +96,10 @@ pub(super) fn read_binary(value: u8) -> Result<BinaryOp> {
     }
 }
 
-pub(super) fn write_fields(writer: &mut Writer, fields: &[(String, usize)]) -> Result<()> {
-    writer.len(fields.len(), "record fields")?;
-    for (name, register) in fields {
-        writer.string(name)?;
-        writer.index(*register, "field register")?;
-    }
-    Ok(())
-}
-
-pub(super) fn read_fields(reader: &mut Reader<'_>) -> Result<Vec<(String, usize)>> {
-    let count = reader.len()?;
-    let mut fields = Vec::with_capacity(count);
-    for _ in 0..count {
-        fields.push((reader.string()?, reader.index()?));
-    }
-    Ok(fields)
-}
-
 pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction) -> Result<()> {
-    writer.span(value.span)?;
+    if !writer.stripped() {
+        writer.span(value.span)?;
+    }
     let i = &value.instruction;
     match i {
         Instruction::ApplyStorage {
@@ -375,48 +359,19 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*import, "native import")?;
             writer.indices(arguments)?;
         }
-        Instruction::ConstructRecord {
+        Instruction::Construct {
             destination,
             type_id,
-            expected,
+            arguments,
             variant,
             fields,
         } => {
-            writer.u8(23);
+            writer.u8(51);
             writer.index(*destination, "destination")?;
             writer.index(*type_id, "type")?;
-            write_type(writer, expected, 0)?;
-            writer.bool(variant.is_some());
-            if let Some(v) = variant {
-                writer.string(v)?;
-            }
-            write_fields(writer, fields)?;
-        }
-        Instruction::ConstructTupleVariant {
-            destination,
-            type_id,
-            expected,
-            variant,
-            fields,
-        } => {
-            writer.u8(24);
-            writer.index(*destination, "destination")?;
-            writer.index(*type_id, "type")?;
-            write_type(writer, expected, 0)?;
-            writer.string(variant)?;
+            writer.collection(arguments, |w, ty| write_type(w, ty, 0))?;
+            writer.option_index(*variant, "variant")?;
             writer.indices(fields)?;
-        }
-        Instruction::ConstructUnitVariant {
-            destination,
-            type_id,
-            expected,
-            variant,
-        } => {
-            writer.u8(25);
-            writer.index(*destination, "destination")?;
-            writer.index(*type_id, "type")?;
-            write_type(writer, expected, 0)?;
-            writer.string(variant)?;
         }
         Instruction::BuildTuple {
             expected,
@@ -557,7 +512,11 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
 }
 
 pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruction> {
-    let span = reader.span()?;
+    let span = if reader.stripped {
+        Span::default()
+    } else {
+        reader.span()?
+    };
     let instruction = match reader.u8()? {
         0 => Instruction::LoadConstant {
             destination: reader.index()?,
@@ -676,35 +635,12 @@ pub(super) fn read_instruction(reader: &mut Reader<'_>) -> Result<SpannedInstruc
             import: reader.index()?,
             arguments: reader.indices()?,
         },
-        23 => {
-            let destination = reader.index()?;
-            let type_id = reader.index()?;
-            let expected = read_type(reader)?;
-            let variant = if reader.bool()? {
-                Some(reader.string()?)
-            } else {
-                None
-            };
-            Instruction::ConstructRecord {
-                destination,
-                type_id,
-                expected,
-                variant,
-                fields: read_fields(reader)?,
-            }
-        }
-        24 => Instruction::ConstructTupleVariant {
+        51 => Instruction::Construct {
             destination: reader.index()?,
             type_id: reader.index()?,
-            expected: read_type(reader)?,
-            variant: reader.string()?,
+            arguments: reader.collection(read_type)?,
+            variant: reader.option_index()?,
             fields: reader.indices()?,
-        },
-        25 => Instruction::ConstructUnitVariant {
-            destination: reader.index()?,
-            type_id: reader.index()?,
-            expected: read_type(reader)?,
-            variant: reader.string()?,
         },
         26 => Instruction::BuildTuple {
             expected: read_type(reader)?,

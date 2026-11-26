@@ -132,14 +132,30 @@ impl NativeInstancePlace {
     }
 
     pub fn field(&self, name: &str) -> Result<Self, String> {
+        self.project_with_layout(|layout| {
+            layout
+                .record_field_index(name)
+                .map(DynamicPathStep::Field)
+                .ok_or_else(|| format!("{} has no field `{name}`", layout.rils_type()))
+        })
+    }
+
+    /// Resolve against the parent so assigning a moved field does not read that field.
+    pub fn project_with_layout(
+        &self,
+        resolve: impl FnOnce(&rils_value::DynamicLayout) -> Result<DynamicPathStep, String>,
+    ) -> Result<Self, String> {
         let layout = self.with_view(|view| view.layout())??;
-        let index = layout
-            .record_field_index(name)
-            .ok_or_else(|| format!("{} has no field `{name}`", layout.rils_type()))?;
-        // Resolve against declaration metadata, including a moved final field.
-        let mut projected = self.clone();
-        projected.path.push(DynamicPathStep::Field(index));
-        Ok(projected)
+        let step = resolve(&layout)?;
+        if let DynamicPathStep::Field(index) = step {
+            if layout.field_count().is_none_or(|len| index >= len) {
+                return Err(format!("field index {index} is out of bounds"));
+            }
+            let mut projected = self.clone();
+            projected.path.push(step);
+            return Ok(projected);
+        }
+        self.project(step)
     }
 
     /// Project an active sum or sequence without materializing its parents.

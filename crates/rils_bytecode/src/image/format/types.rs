@@ -322,7 +322,7 @@ pub(super) fn write_generic_parameter(
     if let Some(default) = &parameter.default {
         write_type(writer, default, 0)?;
     }
-    writer.span(parameter.span)
+    writer.declaration_span(parameter.span)
 }
 
 pub(super) fn read_generic_parameter(reader: &mut Reader<'_>) -> Result<GenericParameter> {
@@ -335,21 +335,21 @@ pub(super) fn read_generic_parameter(reader: &mut Reader<'_>) -> Result<GenericP
         } else {
             None
         },
-        span: reader.span()?,
+        span: reader.declaration_span()?,
     })
 }
 
 pub(super) fn write_named_field(writer: &mut Writer, field: &NamedField) -> Result<()> {
     writer.string(&field.name)?;
     write_type(writer, &field.type_annotation, 0)?;
-    writer.span(field.span)
+    writer.declaration_span(field.span)
 }
 
 pub(super) fn read_named_field(reader: &mut Reader<'_>) -> Result<NamedField> {
     Ok(NamedField {
         name: reader.string()?,
         type_annotation: read_type(reader)?,
-        span: reader.span()?,
+        span: reader.declaration_span()?,
     })
 }
 
@@ -358,19 +358,19 @@ pub(super) fn write_enum_variant(writer: &mut Writer, variant: &EnumVariant) -> 
         EnumVariant::Unit { name, span } => {
             writer.u8(0);
             writer.string(name)?;
-            writer.span(*span)?;
+            writer.declaration_span(*span)?;
         }
         EnumVariant::Tuple { name, fields, span } => {
             writer.u8(1);
             writer.string(name)?;
             writer.collection(fields, |writer, value| write_type(writer, value, 0))?;
-            writer.span(*span)?;
+            writer.declaration_span(*span)?;
         }
         EnumVariant::Record { name, fields, span } => {
             writer.u8(2);
             writer.string(name)?;
             writer.collection(fields, write_named_field)?;
-            writer.span(*span)?;
+            writer.declaration_span(*span)?;
         }
     }
     Ok(())
@@ -380,17 +380,17 @@ pub(super) fn read_enum_variant(reader: &mut Reader<'_>) -> Result<EnumVariant> 
     match reader.u8()? {
         0 => Ok(EnumVariant::Unit {
             name: reader.string()?,
-            span: reader.span()?,
+            span: reader.declaration_span()?,
         }),
         1 => Ok(EnumVariant::Tuple {
             name: reader.string()?,
             fields: reader.collection(read_type)?,
-            span: reader.span()?,
+            span: reader.declaration_span()?,
         }),
         2 => Ok(EnumVariant::Record {
             name: reader.string()?,
             fields: reader.collection(read_named_field)?,
-            span: reader.span()?,
+            span: reader.declaration_span()?,
         }),
         value => Err(BytecodeFormatError::new(format!(
             "invalid enum variant tag {value}"

@@ -104,6 +104,51 @@ pub(super) fn benchmark_case(
     })
 }
 
+pub(super) fn record_image(
+    work: usize,
+    name: &'static str,
+    stripped: bool,
+    load: bool,
+) -> Result<Benchmark, String> {
+    let case = "vm_record_fields.rils";
+    let module = rils_bytecode::compile(&read_case(case)?).map_err(|e| e.to_string())?;
+    let bytes = if stripped {
+        module.to_stripped_bytes()
+    } else {
+        module.to_bytes()
+    }
+    .map_err(|e| e.to_string())?;
+    let module = BytecodeModule::from_bytes(&bytes).map_err(|e| e.to_string())?;
+    let count = i32::try_from(work).map_err(|_| "work exceeds i32".to_owned())?;
+    let value = Value::from(rils_runtime::value::native_i32(count));
+    let host = BytecodeHost::standard();
+    let run = move || {
+        verify_result(
+            &module,
+            &host,
+            "run",
+            execution_limits(work),
+            value.clone(),
+            value.clone(),
+        )
+    };
+    run()?;
+    Ok(Benchmark {
+        name,
+        case: case.into(),
+        integer_type: None,
+        storage: None,
+        run: if load {
+            Box::new(move || {
+                black_box(BytecodeModule::from_bytes(&bytes).map_err(|e| e.to_string())?);
+                Ok(())
+            })
+        } else {
+            Box::new(run)
+        },
+    })
+}
+
 fn verify_result(
     module: &BytecodeModule,
     host: &BytecodeHost,

@@ -42,6 +42,11 @@ pub(super) struct VirtualMachine<'a> {
     pub(super) steps: usize,
     pub(super) max_steps: usize,
     pub(super) max_call_depth: usize,
+    record_layouts: RefCell<HashMap<usize, Rc<rils_value::DynamicLayout>>>,
+    constructors: HashMap<
+        (usize, Vec<Type>, Option<usize>),
+        rils_execution::value::storage::BoundConstructor,
+    >,
     root_is_module_entry: bool,
 }
 
@@ -591,50 +596,15 @@ impl<'a> VirtualMachine<'a> {
                     };
                     self.frame_mut().registers[destination] = Some(value);
                 }
-                Instruction::ConstructRecord {
+                Instruction::Construct {
                     destination,
                     type_id,
-                    expected,
+                    arguments,
                     variant,
                     fields,
                 } => {
-                    let value = self.construct_record(
-                        type_id,
-                        &expected,
-                        variant,
-                        fields,
-                        instruction.span,
-                    )?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::ConstructTupleVariant {
-                    destination,
-                    type_id,
-                    expected,
-                    variant,
-                    fields,
-                } => {
-                    let value = self.construct_tuple_variant(
-                        type_id,
-                        &expected,
-                        variant,
-                        fields,
-                        instruction.span,
-                    )?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::ConstructUnitVariant {
-                    destination,
-                    type_id,
-                    expected,
-                    variant,
-                } => {
-                    let value = self.construct_unit_variant(
-                        type_id,
-                        &expected,
-                        &variant,
-                        instruction.span,
-                    )?;
+                    let value =
+                        self.construct(type_id, arguments, variant, fields, instruction.span)?;
                     self.frame_mut().registers[destination] = Some(value);
                 }
                 operation @ (Instruction::BuildTuple { .. }

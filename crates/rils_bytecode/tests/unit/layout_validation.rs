@@ -36,7 +36,7 @@ fn enumeration<'a>(module: &'a mut BytecodeModule, name: &str) -> &'a mut EnumTy
 // Rewrite only the external type section, preserving valid offsets and checksum.
 // This deliberately bypasses to_bytes(), which must reject the mutated module.
 fn external_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
-    let mut sections = decode_container(original).unwrap();
+    let (mut sections, stripped) = decode_container(original).unwrap();
     let mut types = Writer::default();
     types.collection(&module.types, write_runtime_type).unwrap();
     let types = types.finish();
@@ -53,6 +53,7 @@ fn external_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
             SECTION_TRAIT_IMPLEMENTATIONS,
         ]
         .map(|id| (id, sections[&id].to_vec())),
+        stripped,
     )
     .unwrap()
 }

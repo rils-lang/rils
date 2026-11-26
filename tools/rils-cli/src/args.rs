@@ -33,7 +33,13 @@ impl Cli {
 pub(crate) enum CliCommand {
     /// Start an interactive Rils session.
     Repl,
-    Compile(OutputCommand),
+    Compile {
+        #[command(flatten)]
+        output: OutputCommand,
+        /// Omit internal diagnostic symbols and source locations.
+        #[arg(long)]
+        strip: bool,
+    },
     Verify {
         path: String,
     },

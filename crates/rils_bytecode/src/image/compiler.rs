@@ -1,6 +1,7 @@
 use super::*;
 
 mod compilation;
+mod construction;
 mod encoder;
 
 pub(crate) use compilation::compile_program_with_host_and_session;

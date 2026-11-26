@@ -3425,40 +3425,45 @@ fn bundled_examples_match_interpreter_and_vm() {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     for (relative_path, expected) in bundled_example_expectations() {
         let path = examples.join(relative_path);
-        let interpreted = Engine::new()
-            .eval_file_value(&path)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "example `{}` failed in the interpreter: {error}",
-                    path.display()
-                )
-            });
+        let output = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = output.clone();
+        let print = move |text: &str, newline: bool| {
+            captured.borrow_mut().push((text.to_owned(), newline));
+            Ok(())
+        };
+        let mut engine = Engine::new();
+        engine.set_output_handler(print.clone());
+        let interpreted = engine.eval_file_value(&path).unwrap_or_else(|error| {
+            panic!(
+                "example `{}` failed in the interpreter: {error}",
+                path.display()
+            )
+        });
         let module = compile_file(&path).unwrap_or_else(|error| {
             panic!("example `{}` failed to compile: {error}", path.display())
         });
-        let mut host = BytecodeHost::standard();
-        host.enable_standard_io().unwrap();
-        let executed = module
-            .execute_value_with_host(&host)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "example `{}` failed in the VM at {:?}: {error}",
-                    path.display(),
-                    error.span
-                )
-            });
+        let expected_output = output.take();
         assert_eq!(
             interpreted,
             expected,
             "interpreter returned an unexpected value for example `{}`",
             path.display()
         );
-        assert_eq!(
-            executed,
-            expected,
-            "VM returned an unexpected value for example `{}`",
-            path.display()
-        );
+        let mut host = BytecodeHost::standard();
+        host.set_output_handler(print).unwrap();
+        let full = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+        let stripped = BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap()).unwrap();
+        for (mode, image) in [("memory", module), ("full", full), ("stripped", stripped)] {
+            let value = image
+                .execute_value_with_host(&host)
+                .unwrap_or_else(|error| panic!("{relative_path} ({mode}): {error}"));
+            assert_eq!(value, expected, "{relative_path} ({mode})");
+            assert_eq!(
+                output.take(),
+                expected_output,
+                "{relative_path} ({mode}) output"
+            );
+        }
     }
 }
 

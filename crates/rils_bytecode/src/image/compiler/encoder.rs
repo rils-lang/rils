@@ -18,7 +18,7 @@ fn encode_place(place: rils_compiler::mir::MirPlace) -> BytecodePlace {
 }
 
 pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError> {
-    let types = program.types.into_iter().map(runtime_type).collect();
+    let types: Vec<_> = program.types.into_iter().map(runtime_type).collect();
     let mut imports = Vec::new();
     let mut import_ids = HashMap::new();
     let mut native_imports = Vec::new();
@@ -27,6 +27,7 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
     for function in program.functions {
         functions.push(encode_function(
             function,
+            &types,
             &mut imports,
             &mut import_ids,
             &mut native_imports,
@@ -115,6 +116,7 @@ fn runtime_type(definition: HirTypeDefinition) -> RuntimeType {
 
 fn encode_function(
     program: MirFunction,
+    types: &[RuntimeType],
     imports: &mut Vec<BytecodeImport>,
     import_ids: &mut HashMap<String, usize>,
     native_imports: &mut Vec<BytecodeNativeImport>,
@@ -388,43 +390,15 @@ fn encode_function(
                             arguments,
                         }
                     }
-                    MirInstruction::ConstructRecord {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                        fields,
-                    } => Instruction::ConstructRecord {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                        fields,
-                    },
-                    MirInstruction::ConstructTupleVariant {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                        fields,
-                    } => Instruction::ConstructTupleVariant {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                        fields,
-                    },
-                    MirInstruction::ConstructUnitVariant {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                    } => Instruction::ConstructUnitVariant {
-                        destination,
-                        type_id,
-                        expected,
-                        variant,
-                    },
+                    MirInstruction::ConstructRecord { destination, type_id, expected, variant, fields } =>
+                        super::construction::encode(types, destination, type_id, expected, variant.as_deref(),
+                            super::construction::Fields::Named(fields), instruction.span)?,
+                    MirInstruction::ConstructTupleVariant { destination, type_id, expected, variant, fields } =>
+                        super::construction::encode(types, destination, type_id, expected, Some(&variant),
+                            super::construction::Fields::Tuple(fields), instruction.span)?,
+                    MirInstruction::ConstructUnitVariant { destination, type_id, expected, variant } =>
+                        super::construction::encode(types, destination, type_id, expected, Some(&variant),
+                            super::construction::Fields::Unit, instruction.span)?,
                     MirInstruction::BuildTuple {
                         expected,
                         destination,

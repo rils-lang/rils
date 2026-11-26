@@ -50,6 +50,27 @@ register, and frame-allocation regressions without including parse or compile ti
 scenario for comparing `i32`, `u32`, `i64`, `u64`, and `usize` loop behavior without mixing in
 accumulator overflow constraints.
 
+### Record construction, field reads and symbol stripping
+
+```console
+python tools/benchmark.py vm-record-fields --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py vm-record-fields-stripped --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py load-record-fields --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py load-record-fields-stripped --work 10000 --warmups 3 --iterations 9
+```
+
+Each loop iteration reads two fields from the previous `Point`, constructs its replacement
+in reverse declaration order and assigns it to the same local. Both images run the same
+script and check that the final `x` equals the iteration count. The VM scenarios time a
+public call on a preloaded module, including call setup and execution. The load scenarios
+time decoding and verifying an in-memory image and dropping the module. Compilation, disk
+I/O and the initial check of the script result are outside both measurements.
+
+For an end-to-end comparison across revisions, compile `cases/vm_record_fields.rils` with
+each revision's release CLI and run each image with its matching CLI. Its `main` fixes the
+loop count at 10,000. Alternate the revision order across samples and record file sizes
+separately from elapsed time. These measurements also include process startup and file I/O.
+
 `vm-modular-loop` runs the i32 recurrence `x = (x * 17 + 11) % 1000003`, starting at 1,
 with a separate loop counter. At 10,000 iterations its result must be 79,974;
 at 1,000,000 it must be 169,550. This exercises

@@ -1,44 +1,65 @@
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Writer(pub(super) Vec<u8>);
+pub(super) struct Writer {
+    bytes: Vec<u8>,
+    stripped: bool,
+}
 
 impl Writer {
+    pub(super) fn for_image(stripped: bool) -> Self {
+        Self {
+            bytes: Vec::new(),
+            stripped,
+        }
+    }
+    pub(super) fn stripped(&self) -> bool {
+        self.stripped
+    }
+    /// Declaration source IDs survive symbol stripping. Source offsets are diagnostic.
+    pub(super) fn declaration_span(&mut self, span: Span) -> Result<()> {
+        if self.stripped() {
+            self.u32(span.source.0);
+            Ok(())
+        } else {
+            self.span(span)
+        }
+    }
     pub(super) fn finish(self) -> Vec<u8> {
-        self.0
+        self.bytes
     }
     pub(super) fn u8(&mut self, value: u8) {
-        self.0.push(value);
+        self.bytes.push(value);
     }
     pub(super) fn bool(&mut self, value: bool) {
         self.u8(u8::from(value));
     }
     pub(super) fn u16(&mut self, value: u16) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn u32(&mut self, value: u32) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn u64(&mut self, value: u64) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn u128(&mut self, value: u128) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn i8(&mut self, value: i8) {
         self.u8(value as u8);
     }
     pub(super) fn i16(&mut self, value: i16) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn i32(&mut self, value: i32) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn i64(&mut self, value: i64) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn i128(&mut self, value: i128) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes.extend_from_slice(&value.to_le_bytes());
     }
     pub(super) fn index(&mut self, value: usize, label: &str) -> Result<()> {
         self.u32(
@@ -60,7 +81,7 @@ impl Writer {
             return Err(BytecodeFormatError::new("string exceeds byte limit"));
         }
         self.index(value.len(), "string length")?;
-        self.0.extend_from_slice(value.as_bytes());
+        self.bytes.extend_from_slice(value.as_bytes());
         Ok(())
     }
     pub(super) fn span(&mut self, span: Span) -> Result<()> {
@@ -106,6 +127,7 @@ pub(super) struct Reader<'a> {
     bytes: &'a [u8],
     pub(super) position: usize,
     depth: usize,
+    pub(super) stripped: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -114,6 +136,7 @@ impl<'a> Reader<'a> {
             bytes,
             position: 0,
             depth: 0,
+            stripped: false,
         }
     }
     pub(super) fn take(&mut self, count: usize) -> Result<&'a [u8]> {
@@ -198,6 +221,13 @@ impl<'a> Reader<'a> {
         }
         String::from_utf8(self.take(length)?.to_vec())
             .map_err(|_| BytecodeFormatError::new("string is not valid UTF-8"))
+    }
+    pub(super) fn declaration_span(&mut self) -> Result<Span> {
+        if self.stripped {
+            Ok(Span::in_source(SourceId::new(self.u32()?), 0, 0))
+        } else {
+            self.span()
+        }
     }
     pub(super) fn span(&mut self) -> Result<Span> {
         let source = SourceId::new(self.u32()?);

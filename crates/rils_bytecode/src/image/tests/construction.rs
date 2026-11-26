@@ -186,67 +186,42 @@ fn verifier_rejects_invalid_constructor_types_fields_and_variants() {
         loaded.execute_value().unwrap().get_cloned::<i32>().ok(),
         Some(42)
     );
-    for case in 0..12 {
+    for case in 0..10 {
         let mut invalid = loaded.clone();
         let instruction = invalid
             .functions
             .iter_mut()
-            .flat_map(|function| &mut function.instructions)
-            .find(|instruction| match &instruction.instruction {
-                Instruction::ConstructRecord { variant, .. } => {
-                    (case < 6 && variant.is_none()) || (case == 11 && variant.is_some())
+            .flat_map(|f| &mut f.instructions)
+            .find_map(|op| match &mut op.instruction {
+                Instruction::Construct {
+                    type_id,
+                    arguments,
+                    variant,
+                    fields,
+                    destination,
+                } if variant.is_some() == (case >= 6) => {
+                    Some((type_id, arguments, variant, fields, destination))
                 }
-                Instruction::ConstructTupleVariant { .. } => (6..9).contains(&case),
-                Instruction::ConstructUnitVariant { .. } => (9..11).contains(&case),
-                _ => false,
+                _ => None,
             })
             .unwrap();
-        match &mut instruction.instruction {
-            Instruction::ConstructRecord {
-                type_id,
-                expected,
-                variant,
-                fields,
-                ..
-            } => match case {
-                0 => *type_id = usize::MAX,
-                1 => *expected = Type::named("Other"),
-                2 => {
-                    *expected = Type::Named {
-                        name: "Holder".into(),
-                        arguments: vec![Type::Unknown],
-                    }
-                }
-                3 => fields.clear(),
-                4 => fields.push(fields[0].clone()),
-                5 => fields[0].0 = "unknown".into(),
-                _ => *variant = Some("Tuple".into()),
-            },
-            Instruction::ConstructTupleVariant {
-                expected,
-                variant,
-                fields,
-                ..
-            } => match case {
-                6 => *expected = Type::named("Choice"),
-                7 => *variant = "Empty".into(),
-                _ => fields.clear(),
-            },
-            Instruction::ConstructUnitVariant {
-                expected, variant, ..
-            } => match case {
-                9 => {
-                    *expected = Type::Named {
-                        name: "Choice".into(),
-                        arguments: vec![Type::Option(Box::new(Type::Unknown))],
-                    }
-                }
-                _ => *variant = "Record".into(),
-            },
-            _ => unreachable!(),
+        let (owner, args, variant, fields, destination) = instruction;
+        match case {
+            0 => *owner = usize::MAX,
+            1 => args.clear(),
+            2 => args[0] = Type::Option(Box::new(Type::Unknown)),
+            3 => fields.clear(),
+            4 => fields.push(fields[0]),
+            5 => fields[0] = usize::MAX,
+            6 => *variant = Some(usize::MAX),
+            7 => *variant = None,
+            8 => *destination = usize::MAX,
+            _ => args.push(Type::I32),
         }
-        let error = invalid.verify().unwrap_err();
-        assert!(error.message.contains("construct"), "case {case}: {error}");
+        assert!(
+            invalid.verify().unwrap_err().message.contains("construct"),
+            "case {case}"
+        );
         assert!(invalid.to_bytes().is_err(), "case {case}");
         assert!(invalid.execute_value().is_err(), "case {case}");
     }

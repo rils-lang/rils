@@ -12,8 +12,9 @@ use super::{EnumType, HostType, StructType, Value, record_codec::NativeRecordCod
 mod aggregate;
 mod assignment;
 mod construction;
+mod indexed;
+pub use indexed::BoundConstructor;
 mod declarations;
-mod declared_variant;
 pub(crate) use declarations::storage_type;
 mod sum;
 pub use assignment::{NativeDeclaration, constrain_assignment, native_declaration};
