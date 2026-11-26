@@ -28,6 +28,9 @@ pub(crate) fn resolve_project_calls(
     host_type_resolutions: &crate::HostTypeResolutionResults,
     declarations: &DeclarationTypeResolver,
 ) {
+    // A project rebinds every occurrence using all modules' declarations,
+    // including fields that were absent or shadowed in a document-only view.
+    results.resolved_fields.clear();
     let mut callables = CallableDefinitions {
         declarations: declarations.clone(),
         ..Default::default()
@@ -65,6 +68,12 @@ pub(crate) fn resolve_project_calls(
                 let id = expression_ids
                     .get(expression)
                     .expect("visited expression must have a semantic identity");
+                if let Expr::Member { object, name, .. } = expression
+                    && let Some(ty) = results.expression_type(expression_ids.id(object))
+                    && let Some(field) = declarations.resolved_record_field(ty, name)
+                {
+                    results.resolved_fields.insert(id, field);
+                }
                 if let Some(definition) = lexical_callee_definition(expression, definitions)
                     .or_else(|| {
                         callables.resolve(

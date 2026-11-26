@@ -42,7 +42,8 @@ pub(super) struct VirtualMachine<'a> {
     pub(super) steps: usize,
     pub(super) max_steps: usize,
     pub(super) max_call_depth: usize,
-    record_layouts: RefCell<HashMap<usize, Rc<rils_value::DynamicLayout>>>,
+    field_lookups: RefCell<HashMap<(usize, usize, usize), rils_value::FieldLookup>>,
+    record_layouts: RefCell<HashMap<usize, rils_value::LayoutBindings<bool>>>,
     constructors: HashMap<
         (usize, Vec<Type>, Option<usize>),
         rils_execution::value::storage::BoundConstructor,

@@ -3,6 +3,7 @@ mod interpreter;
 mod iterator;
 mod native_returns;
 mod projection;
+mod records;
 mod sequence;
 mod vm;
 pub(crate) use sequence::StorageMetrics;
@@ -37,6 +38,10 @@ pub(crate) fn build(
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::IntegerLoop => vm::integer_loop(work),
         Scenario::RecordFields => vm::record_image(work, "vm-record-fields", false, false),
+        Scenario::VmRecordRead => records::benchmark(work, records::Access::Read, false),
+        Scenario::VmRecordWrite => records::benchmark(work, records::Access::Write, false),
+        Scenario::AstRecordRead => records::benchmark(work, records::Access::Read, true),
+        Scenario::AstRecordWrite => records::benchmark(work, records::Access::Write, true),
         Scenario::RecordFieldsStripped => {
             vm::record_image(work, "vm-record-fields-stripped", true, false)
         }

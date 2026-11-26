@@ -3,8 +3,16 @@ use crate::ast::Visibility;
 
 #[derive(Clone, Debug)]
 pub(super) struct StructFields {
-    pub source: crate::SourceId,
-    pub members: HashMap<String, (Visibility, crate::exports::ExportVisibility)>,
+    pub name: std::sync::Arc<str>,
+    pub declaration: crate::Span,
+    pub members: HashMap<String, DeclaredField>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct DeclaredField {
+    pub index: usize,
+    pub visibility: Visibility,
+    pub scope: crate::exports::ExportVisibility,
 }
 
 impl DeclarationTypeResolver {
@@ -73,11 +81,12 @@ impl DeclarationTypeResolver {
                 .as_ref()?;
             return Some((visibility.clone(), visibility.is_public()));
         };
-        let (visibility, scope) = owner.members.get(field)?;
-        let visible = visibility.is_public()
-            || (self.packages.sources.get(&source) == self.packages.sources.get(&owner.source)
-                && scope.contains_module(module));
-        Some((visibility.clone(), visible))
+        let field = owner.members.get(field)?;
+        let visible = field.visibility.is_public()
+            || (self.packages.sources.get(&source)
+                == self.packages.sources.get(&owner.declaration.source)
+                && field.scope.contains_module(module));
+        Some((field.visibility.clone(), visible))
     }
 
     pub fn inaccessible_type(&self, ty: &Type, module: &[String]) -> Option<String> {

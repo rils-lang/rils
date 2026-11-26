@@ -50,7 +50,7 @@ fn build(
         .checked_mul(36)
         .ok_or("iterator checksum exceeds i32")?;
     if interpreter {
-        return super::interpreter::benchmark(case, count, expected);
+        return super::interpreter::benchmark("ast-iterator-next", case, count, expected);
     }
     // The existing VM budget is per work item; each round advances eight items.
     benchmark_case(

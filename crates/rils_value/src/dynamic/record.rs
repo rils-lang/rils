@@ -1,10 +1,66 @@
 //! Composed layouts for user-defined records with individually movable fields.
 
-use std::{alloc::Layout, collections::HashMap, ptr, rc::Rc};
+use std::{
+    alloc::Layout,
+    collections::HashMap,
+    ptr,
+    rc::{Rc, Weak},
+};
 
 use rils_syntax::Type;
 
 use super::{DropKind, DynamicLayout, DynamicValue, LayoutNode};
+
+/// Memoize a binding for each live immutable layout without retaining its domain.
+pub struct LayoutBindings<T> {
+    entries: Vec<(Weak<LayoutNode>, T)>,
+}
+
+impl<T> Default for LayoutBindings<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> LayoutBindings<T> {
+    pub fn get_or_insert_with(
+        &mut self,
+        layout: &DynamicLayout,
+        bind: impl FnOnce() -> T,
+    ) -> &mut T {
+        if let Some(i) = self
+            .entries
+            .iter()
+            .position(|(node, _)| node.as_ptr() == Rc::as_ptr(&layout.node))
+        {
+            return &mut self.entries[i].1;
+        }
+        self.entries.retain(|(node, _)| node.strong_count() != 0);
+        self.entries.push((Rc::downgrade(&layout.node), bind()));
+        &mut self.entries.last_mut().expect("inserted layout binding").1
+    }
+}
+
+#[derive(Default)]
+pub struct FieldLookup {
+    name: String,
+    layouts: LayoutBindings<Option<usize>>,
+}
+
+impl FieldLookup {
+    pub fn index(&mut self, layout: &DynamicLayout, name: &str) -> Option<usize> {
+        if self.name != name {
+            // A persistent interpreter can reuse expression IDs in a later evaluation.
+            name.clone_into(&mut self.name);
+            self.layouts.entries.clear();
+        }
+        *self
+            .layouts
+            .get_or_insert_with(layout, || layout.record_field_index(name))
+    }
+}
 
 /// A field's declaration-order position and aligned offset within a record.
 pub struct DynamicField {

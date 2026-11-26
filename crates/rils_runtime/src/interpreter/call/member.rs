@@ -57,27 +57,17 @@ pub(super) fn resolve_host_or_builtin_member(
     }))))
 }
 
-pub(super) fn take_struct_field(
-    value: &Value,
-    name: &str,
+pub(in crate::interpreter) fn take_struct_field(
+    object: &rils_execution::value::DynamicObject,
+    index: usize,
     span: Span,
-) -> Result<Option<Value>, RuntimeError> {
-    if let Value::Dynamic(object) = value {
-        if object
-            .descriptor()
-            .layout()
-            .record_field_index(name)
-            .is_none()
-        {
-            return Ok(None);
-        }
-        return rils_execution::value::native_instance::NativeInstancePlace::new(object.clone())
-            .and_then(|place| place.field(name))
-            .and_then(|place| place.take())
-            .map(Some)
-            .map_err(|message| RuntimeError::new(message, span));
-    }
-    Ok(None)
+) -> Result<Value, RuntimeError> {
+    rils_execution::value::native_instance::NativeInstancePlace::new(object.clone())
+        .and_then(|place| {
+            place.project_with_layout(|_| Ok(rils_value::DynamicPathStep::Field(index)))
+        })
+        .and_then(|place| place.take())
+        .map_err(|message| RuntimeError::new(message, span))
 }
 
 pub(super) fn bind_rils_method(

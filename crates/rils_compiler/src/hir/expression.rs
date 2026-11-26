@@ -378,7 +378,7 @@ impl<'a> FunctionLowerer<'a> {
                 let path = self.imported_variant_path(&path).unwrap_or(path);
                 let (type_id, variant) = if path.len() >= 2 {
                     let enum_name = path[..path.len() - 1].join("::");
-                    if let Some(type_id) = self.types.get(&enum_name) {
+                    if let Some(type_id) = self.types.names.get(&enum_name) {
                         (*type_id, Some(path.last().unwrap().clone()))
                     } else {
                         (self.type_id(&path.join("::"), *span)?, None)

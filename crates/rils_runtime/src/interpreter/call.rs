@@ -6,6 +6,7 @@ mod defaults;
 mod helpers;
 mod host;
 mod member;
+pub(super) use member::take_struct_field;
 mod native_trait;
 pub(super) mod path;
 mod trait_defaults;
@@ -537,9 +538,10 @@ impl Interpreter {
     pub(super) fn resolve_member(
         &self,
         object: Value,
-        name: &str,
+        field: &FieldAccess<'_>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        let name = field.name;
         if let Some(member) = member::resolve_numeric_member(&object, name) {
             return Ok(member);
         }
@@ -549,8 +551,12 @@ impl Interpreter {
         if let Some(member) = self.bind_builtin_default(&object, name) {
             return Ok(member);
         }
-        if let Some(member) = member::take_struct_field(&object, name, span)? {
-            return Ok(member);
+        if let Value::Dynamic(payload) = &object
+            && let Some(index) = self
+                .field_index(field, payload.descriptor().layout())
+                .map_err(|e| RuntimeError::new(e, span))?
+        {
+            return member::take_struct_field(payload, index, span);
         }
         if let Some(member) = self.bind_builtin_impl(&object, name, &self.globals, span)? {
             return Ok(member);
@@ -588,7 +594,7 @@ impl Interpreter {
                     .expect("checked reference handle");
                 {
                     if let Some(projected) = reference
-                        .project_native_field(name)
+                        .project_native_field_with(|layout| self.field_index(field, layout))
                         .map_err(|message| RuntimeError::new(message, span))?
                     {
                         return projected
