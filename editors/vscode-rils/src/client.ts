@@ -9,6 +9,8 @@ import {
 import { resolveServer } from "./server";
 import { resolveHostManifestProjects } from "./manifests";
 import { watchManifests } from "./watchers";
+import { registerBuiltinDocuments } from "./builtin-documents";
+import { provideInlayHints } from "./inlay-hints";
 
 let client: LanguageClient | undefined;
 
@@ -27,6 +29,7 @@ export async function startClient(context: vscode.ExtensionContext): Promise<voi
   };
   const clientOptions: LanguageClientOptions = {
     traceOutputChannel: traceOutput,
+    middleware: { provideInlayHints },
     documentSelector: [
       { scheme: "file", language: "rils" },
       { scheme: "untitled", language: "rils" },
@@ -35,6 +38,7 @@ export async function startClient(context: vscode.ExtensionContext): Promise<voi
       configurationSection: "rils",
     },
     initializationOptions: {
+      builtinDocuments: true,
       hostManifestProjects: resolveHostManifestProjects(),
     },
   };
@@ -50,6 +54,7 @@ export async function startClient(context: vscode.ExtensionContext): Promise<voi
   );
   traceOutput.appendLine(`Rils Analyzer command: ${serverOptions.command}`);
   context.subscriptions.push(client);
+  registerBuiltinDocuments(context, client);
   watchManifests(context, client);
   await client.start();
 }

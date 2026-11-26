@@ -198,7 +198,11 @@ fn editor_queries_across_semicolonless_statements() {
                 .unwrap()
                 .iter()
                 .any(|hint| hint["position"]["line"] == after["position"]["line"]
-                    && hint["label"].as_str().is_some_and(|s| s.contains("i32"))),
+                    && hint["label"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|part| part["value"] == "i32")),
             "{edit}: {hints}"
         );
         assert!(

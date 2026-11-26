@@ -27,8 +27,11 @@ fn edits_refresh_highlighting_and_new_symbol_definitions() {
         let offset = after.rfind(name).unwrap();
         let pos = position(after, offset);
         let target = server
-            .definition(&json!({"textDocument": {"uri": uri},
-            "position": {"line": pos[0], "character": pos[1]}}))
+            .definition(
+                &json!({"textDocument": {"uri": uri},
+            "position": {"line": pos[0], "character": pos[1]}}),
+                true,
+            )
             .unwrap();
         assert_eq!(target["uri"], uri);
         assert_eq!(target["range"]["start"]["line"], expected_line);

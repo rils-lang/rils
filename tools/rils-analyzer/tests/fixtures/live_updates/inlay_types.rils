@@ -1,0 +1,23 @@
+mod left {
+    /// Temperature from the indoor sensor.
+    pub struct Reading { pub degrees: i32 }
+    pub fn read() -> Reading { Reading { degrees: 18 } }
+}
+
+mod right {
+    /// Temperature from the outdoor sensor.
+    pub struct Reading { pub degrees: i32 }
+    pub fn read() -> Reading { Reading { degrees: 12 } }
+}
+
+fn identity<T>(value: T) -> T {
+    let result = value;
+    result
+}
+
+fn main() {
+    let pair = (left::read(), right::read());
+    let nested = Vec::from([Some(left::read())]);
+    let number = 12i32;
+    let annotated: i32 = 10;
+}

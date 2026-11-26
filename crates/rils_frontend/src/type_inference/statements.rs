@@ -170,7 +170,7 @@ impl Inferencer<'_> {
                         initializer.span(),
                         Some(self.expression_ids.id(initializer)),
                     );
-                    self.type_hint(*name_span, ty, ": ");
+                    self.hint_sites.push(HintSite::Binding(*name_span));
                 } else if !ty.is_type_witness() {
                     self.value_bindings
                         .push((name.clone(), *name_span, initializer.span()));
@@ -286,12 +286,10 @@ impl Inferencer<'_> {
                 self.result
                     .binding_types
                     .insert(*name_span, signature.clone());
-                if return_type.is_none() && is_known(&resolved) {
-                    self.result.hints.push(RawTypeHint {
+                if return_type.is_none() {
+                    self.hint_sites.push(HintSite::Return {
                         position: body.span.start,
-                        span: *name_span,
-                        ty: resolved.clone(),
-                        prefix: " -> ",
+                        name: *name_span,
                     });
                 }
                 if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name))
@@ -411,12 +409,10 @@ impl Inferencer<'_> {
                             method.name_span,
                             Type::function(parameter_types, resolved.clone()),
                         );
-                        if method.return_type.is_none() && is_known(&resolved) {
-                            inferencer.result.hints.push(RawTypeHint {
+                        if method.return_type.is_none() {
+                            inferencer.hint_sites.push(HintSite::Return {
                                 position: method.body.span.start,
-                                span: method.name_span,
-                                ty: resolved,
-                                prefix: " -> ",
+                                name: method.name_span,
                             });
                         }
                     });
@@ -498,7 +494,7 @@ impl Inferencer<'_> {
                         iterable.span(),
                         None,
                     );
-                    inferencer.type_hint(*binding_span, item_type, ": ");
+                    inferencer.hint_sites.push(HintSite::Binding(*binding_span));
                     inferencer.block_contents(body, returns);
                 });
                 Type::Unit

@@ -19,8 +19,8 @@ esbuild.buildSync({
 });
 
 esbuild.buildSync({
-  entryPoints: [path.join(root, "src", "manifest-config.ts")],
-  outfile: path.join(root, "out", "test", "manifest-config.js"),
+  entryPoints: ["manifest-config", "inlay-hints"].map(name => path.join(root, "src", name + ".ts")),
+  outdir: path.join(root, "out", "test"),
   bundle: true,
   platform: "node",
   format: "cjs",

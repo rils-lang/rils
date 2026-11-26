@@ -16,7 +16,9 @@ fn enum_pattern_identities_preserve_alias_navigation_and_payload_completion() {
         json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
     };
     for (usage, declaration) in [("Present(text)", "Some(string)"), ("Absent =>", "None }")] {
-        let definition = server.definition(&at(text.find(usage).unwrap())).unwrap();
+        let definition = server
+            .definition(&at(text.find(usage).unwrap()), true)
+            .unwrap();
         let [line, character] = position(text, text.find(declaration).unwrap());
         assert_eq!(definition["uri"], uri);
         assert_eq!(
@@ -65,7 +67,7 @@ fn native_type_reexports_preserve_native_completion_and_source_navigation() {
     );
     let declaration = text.find("struct Vec").unwrap() + "struct ".len();
     let definition = server
-        .definition(&at(text.find("own: Vec").unwrap() + "own: ".len()))
+        .definition(&at(text.find("own: Vec").unwrap() + "own: ".len()), true)
         .unwrap();
     let [line, character] = position(text, declaration);
     assert_eq!(definition["uri"], uri);
@@ -95,7 +97,7 @@ fn prelude_scope_preserves_user_navigation_and_native_completion() {
         json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
     };
     let usage = text.find("value: Vec").unwrap() + "value: ".len();
-    let definition = server.definition(&at(usage)).unwrap();
+    let definition = server.definition(&at(usage), true).unwrap();
     let [line, character] = position(text, text.find("struct Vec").unwrap() + "struct ".len());
     assert_eq!(definition["uri"], uri);
     assert_eq!(

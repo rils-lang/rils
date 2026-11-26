@@ -119,7 +119,7 @@ fn opening_base64_entry_loads_its_project_and_preserves_buffer_contents() {
             "{hover}"
         );
         if needle != "data_url" {
-            assert_eq!(server.definition(&params).unwrap()["uri"], codec_uri);
+            assert_eq!(server.definition(&params, true).unwrap()["uri"], codec_uri);
         }
     }
     server

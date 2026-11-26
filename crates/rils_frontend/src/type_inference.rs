@@ -32,6 +32,13 @@ pub(crate) struct RawTypeHint {
     pub prefix: &'static str,
 }
 
+/// Keep insertion sites in source traversal order. Later uses can still
+/// constrain a binding after its declaration has been visited.
+enum HintSite {
+    Binding(Span),
+    Return { name: Span, position: usize },
+}
+
 #[derive(Default)]
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
@@ -99,6 +106,7 @@ struct Inferencer<'a> {
     patterns: &'a crate::TypeckResults,
     pending_patterns: Vec<scalar_patterns::PendingPattern>,
     value_bindings: Vec<(String, Span, Span)>,
+    hint_sites: Vec<HintSite>,
     value_expressions: Vec<(ExprId, Span, &'static str)>,
     unresolved: std::collections::BTreeMap<ExprId, (Span, crate::analysis::AnalysisDiagnostic)>,
     scopes: Vec<HashMap<String, Binding>>,
@@ -187,6 +195,7 @@ impl<'a> Inferencer<'a> {
             patterns: &analysis.typeck_results,
             pending_patterns: Vec::new(),
             value_bindings: Vec::new(),
+            hint_sites: Vec::new(),
             value_expressions: Vec::new(),
             unresolved: Default::default(),
             scopes: vec![globals],
@@ -304,10 +313,30 @@ impl<'a> Inferencer<'a> {
                 self.result.expression_types_by_id.insert(id, resolved);
             }
         }
-        for index in 0..self.result.hints.len() {
-            let ty = self.result.hints[index].ty.clone();
-            self.result.hints[index].ty = self.resolve_type(&ty);
-        }
+        self.result.hints = self
+            .hint_sites
+            .iter()
+            .filter_map(|site| {
+                let (span, position, ty, prefix) = match *site {
+                    HintSite::Binding(span) => {
+                        (span, span.end, &self.result.binding_types[&span], ": ")
+                    }
+                    HintSite::Return { name, position } => {
+                        let Type::Function { return_type, .. } = &self.result.binding_types[&name]
+                        else {
+                            return None;
+                        };
+                        (name, position, return_type.as_ref(), " -> ")
+                    }
+                };
+                (ty.is_type_witness() && is_known(ty)).then(|| RawTypeHint {
+                    span,
+                    position,
+                    ty: ty.clone(),
+                    prefix,
+                })
+            })
+            .collect();
         self.check_pending_inherent_bounds();
         self.result
             .inference_diagnostics
@@ -717,17 +746,6 @@ impl<'a> Inferencer<'a> {
             .last_mut()
             .expect("scope exists")
             .insert(name.to_owned(), (span, initializer));
-    }
-
-    fn type_hint(&mut self, span: Span, ty: Type, prefix: &'static str) {
-        if is_known(&ty) {
-            self.result.hints.push(RawTypeHint {
-                position: span.end,
-                span,
-                ty,
-                prefix,
-            });
-        }
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
