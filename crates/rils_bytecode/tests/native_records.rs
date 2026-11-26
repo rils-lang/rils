@@ -92,6 +92,33 @@ fn run_all(source: &str) -> [Value; 4] {
 }
 
 #[test]
+fn resolved_fields_keep_module_identity_and_instance_specific_offsets() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native_records/field_owners/main.rils");
+    let module = rils_bytecode::compile_file(&path).unwrap();
+    assert_eq!(
+        rils_runtime::Engine::new()
+            .eval_file(&path)
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(42)
+    );
+    for value in [
+        module.execute_value().unwrap(),
+        BytecodeModule::from_bytes(&module.to_bytes().unwrap())
+            .unwrap()
+            .execute_value()
+            .unwrap(),
+        BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap())
+            .unwrap()
+            .execute_value()
+            .unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(42));
+    }
+}
+
+#[test]
 fn standalone_and_generic_records_retain_native_storage() {
     for (source, name) in [
         (include_str!("fixtures/native_records/stored.rils"), "Item"),
@@ -218,6 +245,16 @@ fn unresolved_phantom_arguments_cannot_create_instances() {
     let source = include_str!("fixtures/native_records/unresolved.rils");
     assert!(compile(source).is_err());
     assert!(eval_value(source).is_err());
+}
+
+#[test]
+fn missing_field_on_a_known_record_is_a_source_error() {
+    let source = include_str!("fixtures/native_records/missing_field.rils");
+    let error = compile(source).err().expect("invalid field compiled");
+    let interpreted = eval_value(source).unwrap_err();
+    assert_eq!(&source[error.span.start..error.span.end], "missing");
+    assert_eq!(error.span, interpreted.span());
+    assert!(error.message.contains("missing"), "{error}");
 }
 
 #[test]

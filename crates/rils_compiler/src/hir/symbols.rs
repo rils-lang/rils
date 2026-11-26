@@ -9,7 +9,9 @@ use crate::{
     types::Type,
 };
 
-use super::{FunctionId, HirIteratorMethods, HirTraitImplementation, HirTypeDefinition, TypeId};
+use super::{
+    FunctionId, HirIteratorMethods, HirTraitImplementation, HirTypeDefinition, TypeId, TypeSymbols,
+};
 #[derive(Clone)]
 pub(super) struct FunctionDeclaration<'a> {
     pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
@@ -132,7 +134,7 @@ pub(super) fn collect_nested_symbols(
     statements: &[Stmt],
     prefix: &mut Vec<String>,
     functions: &mut HashMap<String, FunctionId>,
-    types: &mut HashMap<String, TypeId>,
+    types: &mut TypeSymbols,
     type_definitions: &mut Vec<HirTypeDefinition>,
 ) -> Result<(), CompileError> {
     for statement in statements {
@@ -160,6 +162,7 @@ pub(super) fn collect_nested_symbols(
                 }
                 Stmt::Struct {
                     name,
+                    name_span,
                     attributes,
                     generic_parameters,
                     fields,
@@ -167,8 +170,9 @@ pub(super) fn collect_nested_symbols(
                 } => {
                     let qualified = qualified_name(prefix, name);
                     let id = type_definitions.len();
-                    types.insert(qualified.clone(), id);
-                    types.entry(name.clone()).or_insert(id);
+                    types.names.insert(qualified.clone(), id);
+                    types.names.entry(name.clone()).or_insert(id);
+                    types.records.insert(*name_span, id);
                     type_definitions.push(HirTypeDefinition::Struct {
                         name: qualified,
                         opaque_native: rils_frontend::ast::has_compiler_internal_attribute(
@@ -186,8 +190,8 @@ pub(super) fn collect_nested_symbols(
                 } => {
                     let qualified = qualified_name(prefix, name);
                     let id = type_definitions.len();
-                    types.insert(qualified.clone(), id);
-                    types.entry(name.clone()).or_insert(id);
+                    types.names.insert(qualified.clone(), id);
+                    types.names.entry(name.clone()).or_insert(id);
                     type_definitions.push(HirTypeDefinition::Enum {
                         name: qualified,
                         generic_parameters: generic_parameters.clone(),

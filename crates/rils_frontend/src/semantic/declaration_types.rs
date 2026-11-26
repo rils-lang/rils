@@ -500,18 +500,27 @@ impl DeclarationTypeResolver {
                     let name = source_type_path(module, name);
                     self.types.insert(name.clone());
                     self.fields.insert(
-                        name,
+                        name.clone(),
                         visibility::StructFields {
-                            source: name_span.source,
+                            name: name.into(),
+                            declaration: *name_span,
                             members: fields
                                 .iter()
-                                .map(|field| {
+                                .enumerate()
+                                .map(|(index, field)| {
                                     let scope = self.packages.binding(
                                         &field.visibility,
                                         module,
                                         field.span.source,
                                     );
-                                    (field.name.clone(), (field.visibility.clone(), scope))
+                                    (
+                                        field.name.clone(),
+                                        visibility::DeclaredField {
+                                            index,
+                                            visibility: field.visibility.clone(),
+                                            scope,
+                                        },
+                                    )
                                 })
                                 .collect(),
                         },

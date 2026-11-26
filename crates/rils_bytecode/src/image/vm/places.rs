@@ -6,7 +6,7 @@ pub(super) struct ResolvedPlace {
 }
 
 enum ResolvedProjection {
-    Field(String),
+    Field { name: String, position: usize },
     RecordField { type_id: usize, index: usize },
     Index(usize),
 }
@@ -25,9 +25,9 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<ResolvedPlace, BytecodeError> {
         let mut projections = Vec::with_capacity(place.projections.len());
-        for projection in place.projections {
+        for (position, projection) in place.projections.into_iter().enumerate() {
             projections.push(match projection {
-                BytecodeProjection::Field(field) => ResolvedProjection::Field(field),
+                BytecodeProjection::Field(name) => ResolvedProjection::Field { name, position },
                 BytecodeProjection::RecordField { type_id, index } => {
                     ResolvedProjection::RecordField { type_id, index }
                 }
@@ -125,17 +125,23 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<usize, BytecodeError> {
         match projection {
-            ResolvedProjection::Field(name) => layout
-                .record_field_index(name)
-                .ok_or_else(|| BytecodeError::new(format!("unknown field `{name}`"), span)),
+            ResolvedProjection::Field { name, position } => {
+                let frame = self.frame();
+                let site = (frame.function, frame.instruction, *position);
+                self.field_lookups
+                    .borrow_mut()
+                    .entry(site)
+                    .or_default()
+                    .index(layout, name)
+                    .ok_or_else(|| BytecodeError::new(format!("unknown field `{name}`"), span))
+            }
             ResolvedProjection::RecordField { type_id, index } => {
-                // Keep one concrete layout per declared owner. Rebinding a generic
-                // instance checks its actual field order before using any index.
                 let mut layouts = self.record_layouts.borrow_mut();
-                if layouts
-                    .get(type_id)
-                    .is_none_or(|seen| !layout.same_node(seen))
-                {
+                let verified = layouts
+                    .entry(*type_id)
+                    .or_default()
+                    .get_or_insert_with(layout, || false);
+                if !*verified {
                     let Some(RuntimeType::Struct(definition)) = self.module.types.get(*type_id)
                     else {
                         return Err(BytecodeError::new("invalid record field type", span));
@@ -164,7 +170,7 @@ impl VirtualMachine<'_> {
                             span,
                         ));
                     }
-                    layouts.insert(*type_id, layout.retained());
+                    *verified = true;
                 }
                 Ok(*index)
             }
@@ -244,19 +250,13 @@ impl VirtualMachine<'_> {
         projection: &ResolvedProjection,
         span: Span,
     ) -> Result<ReferenceValue, BytecodeError> {
-        let reference = reference
-            .projection_referent()
-            .map_err(|message| BytecodeError::new(message, span))?;
         let result = match projection {
             ResolvedProjection::Index(index) => reference.project_native_index(*index),
-            _ => {
-                let layout = reference
-                    .native_layout()
-                    .map_err(|message| BytecodeError::new(message, span))?
-                    .ok_or_else(|| BytecodeError::new("reference has no native layout", span))?;
-                let index = self.dynamic_field(&layout, projection, span)?;
-                reference.project_native_step(rils_value::DynamicPathStep::Field(index))
-            }
+            _ => reference.project_native_field_with(|layout| {
+                self.dynamic_field(layout, projection, span)
+                    .map(Some)
+                    .map_err(|error| error.message)
+            }),
         };
         result
             .map_err(|message| BytecodeError::new(message, span))?
@@ -279,8 +279,8 @@ impl VirtualMachine<'_> {
                 .map_err(|message| BytecodeError::new(message, span)),
             (
                 PlaceContainer::DynamicRecord(object),
-                projection
-                @ (ResolvedProjection::Field(_) | ResolvedProjection::RecordField { .. }),
+                projection @ (ResolvedProjection::Field { .. }
+                | ResolvedProjection::RecordField { .. }),
             ) => self
                 .dynamic_field_reference(object.clone(), projection, mutable, None, span)
                 .map(Rc::new),
@@ -390,8 +390,8 @@ impl VirtualMachine<'_> {
                 .ok_or_else(|| BytecodeError::new("reference has no native storage", span)),
             (
                 PlaceContainer::DynamicRecord(object),
-                projection
-                @ (ResolvedProjection::Field(_) | ResolvedProjection::RecordField { .. }),
+                projection @ (ResolvedProjection::Field { .. }
+                | ResolvedProjection::RecordField { .. }),
             ) => self
                 .dynamic_field_reference(object, projection, false, None, span)?
                 .read()
@@ -426,8 +426,8 @@ impl VirtualMachine<'_> {
                 .map_err(|error| BytecodeError::new(format!("{error:?}"), span)),
             (
                 PlaceContainer::DynamicRecord(object),
-                projection
-                @ (ResolvedProjection::Field(_) | ResolvedProjection::RecordField { .. }),
+                projection @ (ResolvedProjection::Field { .. }
+                | ResolvedProjection::RecordField { .. }),
             ) => self
                 .dynamic_field_reference(object, projection, true, None, span)?
                 .write(value)
@@ -478,7 +478,7 @@ impl VirtualMachine<'_> {
                     .map_err(|error| error.message),
                 (
                     PlaceContainer::DynamicRecord(object),
-                    projection @ (ResolvedProjection::Field(_)
+                    projection @ (ResolvedProjection::Field { .. }
                     | ResolvedProjection::RecordField { .. }),
                 ) => self
                     .dynamic_field_reference(object.clone(), projection, mutable, guard, span)

@@ -168,9 +168,15 @@ struct GeneratedFunctions<'a> {
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,
 }
 
+#[derive(Default)]
+struct TypeSymbols {
+    names: HashMap<String, TypeId>,
+    records: HashMap<Span, TypeId>,
+}
+
 struct FunctionLowerer<'a> {
     functions: &'a HashMap<String, FunctionId>,
-    types: &'a HashMap<String, TypeId>,
+    types: &'a TypeSymbols,
     type_definitions: &'a [HirTypeDefinition],
     host_functions: &'a HashMap<String, Vec<HostFunctionDeclaration>>,
     host_methods: &'a HashMap<String, Vec<HostFunctionDeclaration>>,

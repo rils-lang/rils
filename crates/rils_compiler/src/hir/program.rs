@@ -83,7 +83,7 @@ fn module_path_segments(path: &str) -> Vec<String> {
 struct ProgramLowerer {
     functions: HashMap<String, FunctionId>,
     methods: HashMap<String, MethodInfo>,
-    types: HashMap<String, TypeId>,
+    types: TypeSymbols,
     type_definitions: Vec<HirTypeDefinition>,
     host_functions: HashMap<String, Vec<HostFunctionDeclaration>>,
     host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
@@ -106,10 +106,12 @@ impl ProgramLowerer {
         graph: Option<&rils_frontend::ModuleGraph>,
     ) -> Result<Self, CompileError> {
         let mut functions = HashMap::new();
-        let mut types = HashMap::new();
+        let mut types = TypeSymbols::default();
         let mut type_definitions = Vec::new();
         for declaration in rils_frontend::standard_library::builtin_struct_declarations() {
-            types.insert(declaration.name.into(), type_definitions.len());
+            types
+                .names
+                .insert(declaration.name.into(), type_definitions.len());
             type_definitions.push(HirTypeDefinition::Struct {
                 name: declaration.name.into(),
                 opaque_native: declaration.opaque_native,
@@ -118,7 +120,9 @@ impl ProgramLowerer {
             });
         }
         for declaration in rils_frontend::standard_library::builtin_enum_declarations() {
-            types.insert(declaration.name.into(), type_definitions.len());
+            types
+                .names
+                .insert(declaration.name.into(), type_definitions.len());
             type_definitions.push(HirTypeDefinition::Enum {
                 name: declaration.name.into(),
                 generic_parameters: declaration.generic_parameters.clone(),
@@ -130,9 +134,9 @@ impl ProgramLowerer {
                 continue;
             };
             let id = type_definitions.len();
-            types.insert(declaration.name.clone(), id);
+            types.names.insert(declaration.name.clone(), id);
             if let Some(short_name) = declaration.name.rsplit("::").next() {
-                types.entry(short_name.to_owned()).or_insert(id);
+                types.names.entry(short_name.to_owned()).or_insert(id);
             }
             type_definitions.push(HirTypeDefinition::Enum {
                 name: declaration.name.clone(),
@@ -186,9 +190,12 @@ impl ProgramLowerer {
                         | HirTypeDefinition::Enum { name, .. } => name.clone(),
                     };
                     let id = type_definitions.len();
-                    types.insert(name, id);
+                    types.names.insert(name, id);
+                    if let Stmt::Struct { name_span, .. } = statement {
+                        types.records.insert(*name_span, id);
+                    }
                     if let Stmt::Struct { name, .. } | Stmt::Enum { name, .. } = statement {
-                        types.entry(name.clone()).or_insert(id);
+                        types.names.entry(name.clone()).or_insert(id);
                     }
                     type_definitions.push(definition);
                 }
@@ -276,7 +283,7 @@ impl ProgramLowerer {
                 &unit.program.statements,
                 &mut unit.module_path.clone(),
                 &mut functions,
-                &mut types,
+                &mut types.names,
                 &public_symbols,
                 &analysis.module_imports,
             );

@@ -30,7 +30,7 @@ impl FunctionLowerer<'_> {
                         value: HirLiteral::Usize(index),
                         span: *span,
                     })),
-                    Err(_) => self.record_field_projection(object, name, *span)?,
+                    Err(_) => self.record_field_projection(expression, object, name, *span)?,
                 };
                 (root, field)
             }
@@ -106,22 +106,44 @@ impl FunctionLowerer<'_> {
 
     fn record_field_projection(
         &self,
+        expression: &Expr,
         object: &Expr,
         name: &str,
         span: Span,
     ) -> Result<HirProjection, CompileError> {
+        use rils_frontend::semantic::RecordOwner;
+        if let Some(field) = self
+            .typeck_results
+            .resolved_field(self.expression_id(expression)?)
+        {
+            let type_id = match &field.owner {
+                RecordOwner::Source { declaration, .. } => self.types.records.get(declaration),
+                RecordOwner::Builtin(name) => self.types.names.get(*name),
+            }
+            .copied()
+            .ok_or_else(|| {
+                CompileError::new(
+                    format!(
+                        "missing bytecode declaration for record `{}`",
+                        field.owner.name()
+                    ),
+                    span,
+                )
+            })?;
+            return Ok(HirProjection::RecordField {
+                type_id,
+                index: field.index,
+            });
+        }
         let mut ty = self.expression_type(object).ok_or_else(|| {
             CompileError::unsupported("field receiver has no resolved type", span)
         })?;
         while let Type::Reference { inner, .. } = &ty {
             ty = inner.as_ref().clone();
         }
-        if matches!(
-            ty,
-            Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
-        ) {
-            // Existing generic paths can erase a receiver type after static
-            // checking. Keep symbolic access until inference preserves it.
+        if matches!(ty, Type::Variable(_) | Type::BoundVariable { .. }) {
+            // The frontend checked the member, but this receiver has no concrete
+            // record declaration in this body.
             return Ok(HirProjection::Field(name.to_owned()));
         }
         let Type::Named {
@@ -133,27 +155,13 @@ impl FunctionLowerer<'_> {
                 span,
             ));
         };
-        let Some(type_id) = self.types.get(&type_name).copied() else {
-            // Host and standard-library records are not in this module's
-            // type table; retain their symbolic field access.
+        if !self.types.names.contains_key(&type_name) {
+            // External records without a module type entry bind to their live layout.
             return Ok(HirProjection::Field(name.to_owned()));
-        };
-        let Some(HirTypeDefinition::Struct { fields, .. }) = self.type_definitions.get(type_id)
-        else {
-            return Err(CompileError::unsupported(
-                format!("type `{type_name}` is not a record"),
-                span,
-            ));
-        };
-        let index = fields
-            .iter()
-            .position(|field| field.name == name)
-            .ok_or_else(|| {
-                CompileError::unsupported(
-                    format!("struct `{type_name}` has no field `{name}`"),
-                    span,
-                )
-            })?;
-        Ok(HirProjection::RecordField { type_id, index })
+        }
+        Err(CompileError::new(
+            format!("no resolved field `{name}` on `{type_name}`"),
+            span,
+        ))
     }
 }

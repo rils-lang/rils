@@ -74,12 +74,59 @@ fn document_views_keep_final_calls_types_fields_and_foreign_targets() {
     assert!(field.definition_id.is_some(), "{field:?}");
     assert_eq!(field.definition_id.unwrap().source, library);
     assert_eq!(field.inferred_type, Some(rils_frontend::Type::I32));
+    let start = text.rfind("record.value").unwrap();
+    let field_id = document.typeck_results.expression_ids_at(Span::in_source(
+        app,
+        start,
+        start + "record.value".len(),
+    ))[0];
+    let binding = document.typeck_results.resolved_field(field_id).unwrap();
+    let rils_frontend::semantic::RecordOwner::Source {
+        ref name,
+        declaration,
+    } = binding.owner
+    else {
+        panic!("expected source record")
+    };
+    assert_eq!(name.as_ref(), "library::Record");
+    assert_eq!(declaration.source, library);
+    assert_eq!(binding.index, 0);
+    assert_eq!(
+        Some(binding),
+        snapshot.analysis().typeck_results.resolved_field(field_id)
+    );
     assert!(
         document
             .typeck_results
             .expression_ids_at(Span::in_source(library, 0, 1))
             .is_empty()
     );
+}
+
+#[test]
+fn unchanged_field_expression_rebinds_after_a_dependency_layout_edit() {
+    let mut session = CompilationSession::default();
+    let project = session.register_project("field-edit");
+    let reader = include_str!("fixtures/document_views/field_reader.rils");
+    let app = module(&mut session, project, "reader", reader);
+    let original = include_str!("fixtures/document_views/library.rils");
+    let revised = original.replace("pub value: i32", "pub tag: u64, pub value: i32");
+    let start = reader.find("record.value").unwrap();
+    let span = Span::in_source(app, start, start + "record.value".len());
+    for (library, expected) in [(original, 0), (revised.as_str(), 1)] {
+        module(&mut session, project, "library", library);
+        let snapshot = session
+            .analyze_project_cached(project, &HostContract::new())
+            .unwrap();
+        assert!(
+            snapshot.analysis().first_error().is_none(),
+            "{:?}",
+            snapshot.analysis().diagnostics
+        );
+        let types = &snapshot.document(app).unwrap().typeck_results;
+        let id = types.expression_ids_at(span)[0];
+        assert_eq!(types.resolved_field(id).unwrap().index, expected);
+    }
 }
 
 #[test]

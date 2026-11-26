@@ -305,12 +305,19 @@ impl ReferenceValue {
     }
 
     pub fn project_native_field(self: &Rc<Self>, name: &str) -> Result<Option<Self>, String> {
+        self.project_native_field_with(|layout| Ok(layout.record_field_index(name)))
+    }
+
+    pub fn project_native_field_with(
+        self: &Rc<Self>,
+        resolve: impl FnOnce(&DynamicLayout) -> Result<Option<usize>, String>,
+    ) -> Result<Option<Self>, String> {
         let reference = self.projection_referent()?;
         let Some(path) = reference.native_path()? else {
             return Ok(None);
         };
         let layout = path.with_view(|view| view.layout())??;
-        let Some(index) = layout.record_field_index(name) else {
+        let Some(index) = resolve(&layout)? else {
             return Ok(None);
         };
         let path = path.project(DynamicPathStep::Field(index))?;

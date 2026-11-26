@@ -51,6 +51,42 @@ fn record_layout_calculates_aligned_offsets_and_field_lookup() {
 }
 
 #[test]
+fn symbolic_field_site_distinguishes_live_layouts_and_reused_expression_ids() {
+    let scalar = DynamicLayout::copy_of::<i32>(Type::I32);
+    let record = |names: &[&str]| {
+        DynamicLayout::record(
+            Type::named("Entry"),
+            names
+                .iter()
+                .map(|&name| (name.to_owned(), scalar.clone()))
+                .collect(),
+        )
+        .unwrap()
+    };
+    let first = record(&["value", "tag"]);
+    let second = record(&["tag", "value"]);
+    let absent = record(&["tag"]);
+    let domain = Rc::downgrade(&second.domain());
+    let mut site = rils_value::FieldLookup::default();
+    let mut bindings = rils_value::LayoutBindings::default();
+    let mut bound = 0;
+    for _ in 0..3 {
+        for layout in [&first, &second, &absent] {
+            bindings.get_or_insert_with(layout, || {
+                bound += 1;
+            });
+        }
+        assert_eq!(site.index(&first, "value"), Some(0));
+        assert_eq!(site.index(&second, "value"), Some(1));
+        assert_eq!(site.index(&absent, "value"), None);
+    }
+    assert_eq!(bound, 3);
+    drop(second);
+    assert!(domain.upgrade().is_none());
+    assert_eq!(site.index(&first, "tag"), Some(1));
+}
+
+#[test]
 fn nested_record_moves_each_noncopy_field_once() {
     struct Probe(Rc<Cell<usize>>);
     impl Drop for Probe {

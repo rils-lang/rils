@@ -1,0 +1,7 @@
+pub struct Entry<T> { pub tag: T, pub value: i32, pub text: string }
+
+pub fn write<T>(entry: &mut Entry<T>, value: i32) -> i32 {
+    let slot = &mut entry.value;
+    *slot = value;
+    entry.value
+}

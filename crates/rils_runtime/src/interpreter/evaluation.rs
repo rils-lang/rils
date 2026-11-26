@@ -185,7 +185,13 @@ impl Interpreter {
                 *span,
             ),
             Expr::Member { object, name, span } => {
-                self.evaluate_member(object, name, *span, environment)
+                let field = self.field_access(expression, name);
+                if field.declared.is_some() {
+                    let owner = self.value_place(object, &environment, *span)?;
+                    self.read_field(owner, &field, &environment, *span)
+                } else {
+                    self.evaluate_member(object, &field, *span, environment)
+                }
             }
             Expr::Index { span, .. } => {
                 let place = self.value_place(expression, &environment, *span)?;

@@ -174,7 +174,7 @@ impl<'a> FunctionLowerer<'a> {
             Type::Named { name, .. } => name.as_str(),
             _ => name,
         };
-        self.types.get(name).copied().ok_or_else(|| {
+        self.types.names.get(name).copied().ok_or_else(|| {
             CompileError::unsupported(format!("unknown bytecode type `{name}`"), span)
         })
     }

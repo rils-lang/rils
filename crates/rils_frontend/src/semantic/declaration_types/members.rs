@@ -215,6 +215,44 @@ impl DeclarationTypeResolver {
         matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.members.contains_key(field)))
     }
 
+    pub(crate) fn resolved_record_field(
+        &self,
+        mut target: &Type,
+        field: &str,
+    ) -> Option<crate::semantic::ResolvedField> {
+        use crate::semantic::{RecordOwner, ResolvedField};
+        while let Type::Reference { inner, .. } = target {
+            target = inner;
+        }
+        let Type::Named { name, .. } = target else {
+            return None;
+        };
+        if let Some(record) = self.fields.get(name) {
+            let index = record.members.get(field)?.index;
+            return Some(ResolvedField {
+                owner: RecordOwner::Source {
+                    name: record.name.clone(),
+                    declaration: record.declaration,
+                },
+                index,
+            });
+        }
+        if self.is_declared_type(name) {
+            return None;
+        }
+        let member = crate::standard_library::builtin_member_for_type(target, field)?;
+        if member.kind != rils_builtins::BuiltinMemberKind::Field {
+            return None;
+        }
+        let record = crate::standard_library::builtin_struct_declarations()
+            .iter()
+            .find(|record| record.name == name)?;
+        Some(ResolvedField {
+            owner: RecordOwner::Builtin(record.name),
+            index: record.fields.iter().position(|item| item.name == field)?,
+        })
+    }
+
     pub(crate) fn record_fields(&self, ty: &Type) -> Option<Vec<(String, Type)>> {
         let Type::Named { name, .. } = ty else {
             return None;

@@ -48,6 +48,7 @@ impl TypeckResults {
         distribute!(self, documents, expression_types, id => id.source);
         distribute!(self, documents, resolved_calls, id => id.source);
         distribute!(self, documents, resolved_values, id => id.source);
+        distribute!(self, documents, resolved_fields, id => id.source);
         for (source, ids) in self.expression_ids.into_documents() {
             documents.entry(source).or_default().expression_ids = ids;
         }

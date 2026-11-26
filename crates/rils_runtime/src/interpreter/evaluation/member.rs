@@ -4,10 +4,11 @@ impl Interpreter {
     pub(super) fn evaluate_member(
         &mut self,
         object: &Expr,
-        name: &str,
+        field: &FieldAccess<'_>,
         span: Span,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        let name = field.name;
         if let Some(value) = self.evaluate_bound_member(object, name, span, &environment)? {
             return Ok(value);
         }
@@ -23,16 +24,19 @@ impl Interpreter {
                 if let Some(member) = native_trait_member(&value, name, &environment) {
                     return bind_native_trait_member(value, member, span);
                 }
-                return self.resolve_member(value, name, span);
+                return self.resolve_member(value, field, span);
             }
-            if matches!(&value, Value::Dynamic(object) if object.descriptor().layout().record_field_index(name).is_some())
+            if let Value::Dynamic(object) = &value
+                && let Some(index) = self
+                    .field_index(field, object.descriptor().layout())
+                    .map_err(|e| RuntimeError::new(e, span))?
             {
-                return self.resolve_member(value, name, span);
+                return super::super::call::take_struct_field(object, index, span);
             }
             if let Value::HostObject(instance) = &value
                 && instance.type_definition.methods.borrow().contains_key(name)
             {
-                return self.resolve_member(value, name, span);
+                return self.resolve_member(value, field, span);
             }
             let builtin_borrow = super::super::call::builtin_runtime_member(&value, name)
                 .map(|(_, receiver)| receiver)
@@ -45,7 +49,7 @@ impl Interpreter {
             if let Some(mutable) = builtin_borrow {
                 let receiver =
                     self.reference_variable(variable_name, mutable, &environment, span)?;
-                return self.resolve_member(receiver, name, span);
+                return self.resolve_member(receiver, field, span);
             }
             let method = selected_method(&value, name, span)?;
             if let Some(mutable) = method.as_ref().and_then(|method| {
@@ -56,7 +60,7 @@ impl Interpreter {
             }) {
                 let receiver =
                     self.reference_variable(variable_name, mutable, &environment, span)?;
-                return self.resolve_member(receiver, name, span);
+                return self.resolve_member(receiver, field, span);
             }
             if method.is_none()
                 && let Some(member) = native_trait_member(&value, name, &environment)
@@ -74,7 +78,7 @@ impl Interpreter {
             }
             if method.is_none() && name == "clone" {
                 let receiver = self.reference_variable(variable_name, false, &environment, span)?;
-                return self.resolve_member(receiver, name, span);
+                return self.resolve_member(receiver, field, span);
             }
         }
         if matches!(object,Expr::Path{segments,..} if environment.borrow().data_owner(&segments.join("::")).is_some())
@@ -109,26 +113,22 @@ impl Interpreter {
                         rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
                         rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
                     };
-                    return self.resolve_member(receiver, name, span);
+                    return self.resolve_member(receiver, field, span);
                 }
-            }
-            if let Some(owner) = place.native_owner(span)?
-                && owner
-                    .with_view(|view| view.layout())
+                if let Some(index) = self
+                    .field_index(field, &layout)
                     .map_err(|message| RuntimeError::new(message, span))?
-                    .map_err(|message| RuntimeError::new(message, span))?
-                    .record_field_index(name)
-                    .is_some()
-            {
-                return owner
-                    .field(name)
-                    .and_then(|place| place.take())
-                    .map_err(|message| RuntimeError::new(message, span));
+                {
+                    return owner
+                        .project_with_layout(|_| Ok(rils_value::DynamicPathStep::Field(index)))
+                        .and_then(|place| place.take())
+                        .map_err(|message| RuntimeError::new(message, span));
+                }
             }
             if let Some(reference) = place.projection_guard(span)? {
                 let projected = Value::from_reference(reference.clone());
                 if let Some(projected) = reference
-                    .project_native_field(name)
+                    .project_native_field_with(|layout| self.field_index(field, layout))
                     .map_err(|message| RuntimeError::new(message, span))?
                 {
                     return projected
@@ -154,7 +154,7 @@ impl Interpreter {
                             reborrow_projected(&reference, true, span)?
                         }
                     };
-                    return self.resolve_member(receiver, name, span);
+                    return self.resolve_member(receiver, field, span);
                 }
                 let method = selected_method(&projected, name, span)?;
                 if let Some(method) = method {
@@ -172,7 +172,7 @@ impl Interpreter {
                             place.read(span)?
                         }
                     };
-                    return self.resolve_member(receiver, name, span);
+                    return self.resolve_member(receiver, field, span);
                 }
                 if let Some(member) = native_trait_member(&projected, name, &environment) {
                     let receiver = match member.receiver.expect("trait method has a receiver") {
@@ -211,7 +211,7 @@ impl Interpreter {
                             reborrow_projected(&reference, true, span)?
                         }
                     };
-                    return self.resolve_member(receiver, name, span);
+                    return self.resolve_member(receiver, field, span);
                 }
             }
             if name == "clone" {
@@ -225,7 +225,7 @@ impl Interpreter {
                     rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
                     rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
                 };
-                return self.resolve_member(receiver, name, span);
+                return self.resolve_member(receiver, field, span);
             }
             let value = place.projection_receiver(span)?;
             let builtin_borrow = super::super::call::builtin_default_receiver(&value, name)
@@ -244,14 +244,14 @@ impl Interpreter {
                 );
             if let Some(mutable) = builtin_borrow.or(method_borrow) {
                 let receiver = place.borrow(mutable, span)?;
-                return self.resolve_member(receiver, name, span);
+                return self.resolve_member(receiver, field, span);
             }
         }
         let object = self.evaluate(object, environment.clone())?;
         if let Some(member) = native_trait_member(&object, name, &environment) {
             return bind_native_trait_member(object, member, span);
         }
-        self.resolve_member(object, name, span)
+        self.resolve_member(object, field, span)
     }
 }
 

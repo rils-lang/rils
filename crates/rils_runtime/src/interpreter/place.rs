@@ -35,7 +35,7 @@ impl Place {
             name: "temporary value".into(),
         }
     }
-    fn native_source(&self) -> Option<crate::environment::StorageRef> {
+    pub(super) fn native_source(&self) -> Option<crate::environment::StorageRef> {
         match self {
             Self::Storage { slot, .. } => Some(slot.clone()),
             Self::NativeField { source, .. } => source.clone(),
@@ -257,7 +257,7 @@ impl Place {
         Ok(Value::from_reference(reference))
     }
 
-    fn is_mutable(&self) -> bool {
+    pub(super) fn is_mutable(&self) -> bool {
         match self {
             Self::NativeField { mutable, .. } => *mutable,
             Self::Storage { slot, .. } => {
@@ -274,7 +274,7 @@ impl Place {
         }
     }
 
-    fn description(&self) -> String {
+    pub(super) fn description(&self) -> String {
         match self {
             Self::NativeField { owner, name, .. } => format!("{owner}.{name}"),
             Self::Storage { name, .. } => name.clone(),
@@ -449,58 +449,8 @@ impl Interpreter {
             }
             Expr::Member { object, name, .. } => {
                 let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
-                let mutable = owner.is_mutable();
-                let owner_name = owner.description();
-                if let Some(place) = owner.native_owner(span)? {
-                    return Ok(Place::NativeField {
-                        indexed: false,
-                        place: place
-                            .field(name)
-                            .map_err(|message| RuntimeError::new(message, span))?,
-                        name: name.clone(),
-                        owner: owner_name,
-                        mutable,
-                        source: owner.native_source(),
-                    });
-                }
-                let guard = owner.projection_guard(span)?;
-                if let Some(reference) = &guard
-                    && let Some(projected) = reference
-                        .project_native_field(name)
-                        .map_err(|message| RuntimeError::new(message, span))?
-                {
-                    return Ok(Place::Reference {
-                        reference: Rc::new(projected),
-                    });
-                }
-                let value = owner.projection_receiver(span)?;
-                if let Value::Dynamic(object) = value {
-                    let index = object
-                        .descriptor()
-                        .layout()
-                        .record_field_index(name)
-                        .ok_or_else(|| {
-                            RuntimeError::new(
-                                format!(
-                                    "{} has no field `{name}`",
-                                    object.descriptor().layout().rils_type()
-                                ),
-                                span,
-                            )
-                        })?;
-                    let (structs, enums) = environment.borrow().visible_type_definitions();
-                    let reference = ReferenceValue::new_dynamic_field(
-                        object, index, mutable, guard, structs, enums,
-                    )
-                    .map_err(|message| RuntimeError::new(message, span))?;
-                    return Ok(Place::Reference {
-                        reference: Rc::new(reference),
-                    });
-                }
-                Err(RuntimeError::new(
-                    format!("{} has no field `{name}`", value.type_name()),
-                    span,
-                ))
+                let field = self.field_access(expression, name);
+                self.project_field(owner, &field, environment, span)
             }
             Expr::Index { object, index, .. } => {
                 let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;

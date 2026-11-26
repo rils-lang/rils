@@ -10,6 +10,7 @@ mod call;
 mod construction;
 mod evaluation;
 mod execution;
+mod fields;
 mod formatting;
 mod host_declarations;
 mod native_callback;
@@ -22,6 +23,7 @@ mod traits;
 mod type_check;
 
 use builtins::*;
+use fields::FieldAccess;
 use pattern::*;
 use traits::*;
 use type_check::*;
@@ -80,6 +82,7 @@ pub struct Interpreter {
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
+    field_lookups: RefCell<HashMap<rils_frontend::ExprId, rils_value::FieldLookup>>,
     builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
     builtin_impl_functions: RefCell<HashMap<call::BuiltinImplKey, Rc<UserFunction>>>,
     frontend_semantics_verified: bool,
@@ -110,6 +113,7 @@ impl Interpreter {
             host_value_formatter: None,
             semantic_expression_ids: None,
             typeck_results: None,
+            field_lookups: RefCell::default(),
             builtin_default_functions: RefCell::new(HashMap::new()),
             builtin_impl_functions: RefCell::new(HashMap::new()),
             frontend_semantics_verified: false,
@@ -313,6 +317,7 @@ impl Interpreter {
         self.globals.borrow().set_declaration_types(
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );
+        self.field_lookups.get_mut().clear();
         self.semantic_expression_ids =
             Some(rils_frontend::semantic::ExpressionIdentityMap::allocate(
                 program,
@@ -367,6 +372,7 @@ impl Interpreter {
                 program, source,
             ));
         }
+        self.field_lookups.get_mut().clear();
         self.semantic_expression_ids = Some(expression_ids);
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let previous_semantics_verified =

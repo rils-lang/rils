@@ -248,6 +248,33 @@ pub enum ResolvedCall {
     },
 }
 
+/// Nominal identity of the struct which declares a field. Source locations
+/// include the source ID, so sibling modules may freely reuse type names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordOwner {
+    Source {
+        name: std::sync::Arc<str>,
+        declaration: Span,
+    },
+    Builtin(&'static str),
+}
+
+impl RecordOwner {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Source { name, .. } => name,
+            Self::Builtin(name) => name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedField {
+    pub owner: RecordOwner,
+    /// Declaration order is shared by all instantiations. Byte offsets are not.
+    pub index: usize,
+}
+
 /// Semantic side tables produced by frontend analysis.
 ///
 /// Syntax remains immutable. Later stages use expression identities to query
@@ -263,6 +290,7 @@ pub struct TypeckResults {
     expression_types: HashMap<ExprId, Type>,
     resolved_calls: HashMap<ExprId, ResolvedCall>,
     resolved_values: HashMap<ExprId, DefId>,
+    resolved_fields: HashMap<ExprId, ResolvedField>,
 }
 
 impl TypeckResults {
@@ -343,6 +371,10 @@ impl TypeckResults {
         self.resolved_values.get(&id).copied()
     }
 
+    pub fn resolved_field(&self, id: ExprId) -> Option<&ResolvedField> {
+        self.resolved_fields.get(&id)
+    }
+
     pub fn resolved_call_containing(
         &self,
         source: SourceId,
@@ -367,6 +399,7 @@ impl TypeckResults {
         self.expression_types.extend(other.expression_types);
         self.resolved_calls.extend(other.resolved_calls);
         self.resolved_values.extend(other.resolved_values);
+        self.resolved_fields.extend(other.resolved_fields);
     }
 
     pub(crate) fn resolve_call(&mut self, id: ExprId, call: ResolvedCall) {

@@ -7,7 +7,7 @@ impl<'a> FunctionLowerer<'a> {
     )]
     pub(super) fn new(
         functions: &'a HashMap<String, FunctionId>,
-        types: &'a HashMap<String, TypeId>,
+        types: &'a TypeSymbols,
         type_definitions: &'a [HirTypeDefinition],
         host_functions: &'a HashMap<String, Vec<HostFunctionDeclaration>>,
         host_methods: &'a HashMap<String, Vec<HostFunctionDeclaration>>,

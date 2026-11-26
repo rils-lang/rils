@@ -48,7 +48,7 @@ pub use object::{CompactDynamicObject, DynamicObject};
 pub use operations::{DynamicCallContext, DynamicType};
 pub use path::{DynamicPathStep, DynamicValueRef};
 pub use path_borrows::DynamicPathLease;
-pub use record::DynamicField;
+pub use record::{DynamicField, FieldLookup, LayoutBindings};
 pub use sequence_borrows::{SequenceBorrowLedger, SequenceItemLease, SequenceIteratorLease};
 pub use slot::{DynamicProjection, DynamicSlot};
 
