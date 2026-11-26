@@ -20,6 +20,10 @@ fn enum_pattern_identities_match_in_both_backends_and_after_loading() {
             include_str!("fixtures/enum_pattern_identities/shadow.rils"),
         ),
         (
+            "positional",
+            include_str!("fixtures/enum_pattern_identities/positional.rils"),
+        ),
+        (
             "ownership",
             include_str!("fixtures/enum_pattern_identities/ownership.rils"),
         ),
@@ -29,6 +33,10 @@ fn enum_pattern_identities_match_in_both_backends_and_after_loading() {
         for value in [
             rils_runtime::eval_value(source).unwrap_or_else(|error| panic!("{name}: {error:?}")),
             compiled
+                .execute_value()
+                .unwrap_or_else(|error| panic!("{name}: {error:?}")),
+            BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap())
+                .unwrap()
                 .execute_value()
                 .unwrap_or_else(|error| panic!("{name}: {error:?}")),
             loaded
@@ -64,14 +72,19 @@ fn enum_pattern_identities_cross_file_reexports() {
 }
 
 #[test]
-fn record_patterns_check_slots_of_values_from_another_image() {
+fn nominal_patterns_check_slots_of_values_from_another_image() {
     let consumers = compile(include_str!("fixtures/enum_pattern_identities/slots.rils")).unwrap();
     let compatible = BytecodeModule::from_bytes(&consumers.to_stripped_bytes().unwrap()).unwrap();
     let incompatible = compile(include_str!(
         "fixtures/enum_pattern_identities/incompatible_slots.rils"
     ))
     .unwrap();
-    for (make, read) in [("make_point", "read_point"), ("make_event", "read_event")] {
+    for (make, read) in [
+        ("make_point", "read_point"),
+        ("make_event", "read_event"),
+        ("make_unit", "read_unit"),
+        ("make_tuple", "read_tuple"),
+    ] {
         let value = compatible.call_value(make, vec![]).unwrap();
         assert_eq!(
             consumers
@@ -108,6 +121,78 @@ fn rejected_redeclarations_preserve_record_pattern_slots_in_a_live_engine() {
             Ok(42),
             "{source}"
         );
+    }
+}
+
+#[test]
+fn enum_pattern_identities_use_host_slots_independently_of_raw_discriminants() {
+    use rils_bytecode::{BytecodeHost, HostContract, compile_with_host};
+    use rils_runtime::{Engine, FunctionSignature, IntegerType, Type, host_enum_value};
+    let source = include_str!("fixtures/enum_pattern_identities/host.rils");
+    let mut contract = HostContract::new();
+    contract
+        .register_enum_type(
+            "host::Status",
+            IntegerType::U32,
+            true,
+            [("Waiting".into(), 1), ("Ready".into(), 128)],
+        )
+        .unwrap();
+    let result = Type::named("host::Status");
+    let signature = FunctionSignature::fixed(vec![], result.clone());
+    contract
+        .register_function(1, "host::sample", signature.clone(), "host")
+        .unwrap();
+    let definition = contract
+        .host_type("host::Status")
+        .unwrap()
+        .enum_definition
+        .clone()
+        .unwrap();
+    let compiled = compile_with_host(source, &contract).unwrap();
+    let full = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    let stripped = BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap()).unwrap();
+    let mut different = definition.clone();
+    *different.variants.get_mut("Ready").unwrap() = 64;
+    for (schema, raw, expected) in [
+        (&definition, 128, Some(1)),
+        (&definition, 1, Some(2)),
+        (&definition, 129, Some(3)),
+        (&different, 64, None),
+    ] {
+        let mut engine = Engine::new();
+        engine.register_host_contract_types(&contract).unwrap();
+        let input = schema.clone();
+        engine
+            .register_module_typed_function("host", "sample", vec![], result.clone(), move |_| {
+                host_enum_value("host::Status", &input, raw)
+            })
+            .unwrap();
+        let mut host = BytecodeHost::standard();
+        host.allow_capability("host");
+        host.register_host_contract(&contract).unwrap();
+        let input = schema.clone();
+        host.register_function("host::sample", signature.clone(), "host", move |_| {
+            host_enum_value("host::Status", &input, raw)
+        })
+        .unwrap();
+        let results = std::iter::once(engine.eval_value(source).map_err(|error| error.to_string()))
+            .chain([&compiled, &full, &stripped].map(|image| {
+                image
+                    .execute_value_with_host(&host)
+                    .map_err(|error| error.to_string())
+            }));
+        for result in results {
+            if let Some(expected) = expected {
+                assert_eq!(result.unwrap().get_cloned::<i32>(), Ok(expected));
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains("contract") || error.contains("supplying image"),
+                    "{error}"
+                );
+            }
+        }
     }
 }
 

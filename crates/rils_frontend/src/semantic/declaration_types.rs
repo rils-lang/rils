@@ -30,6 +30,7 @@ mod normalization;
 pub use names::source_type_path;
 mod obligations;
 mod pattern_fields;
+pub(super) use pattern_fields::VariantShape;
 mod projections;
 mod receivers;
 mod symbols;
@@ -100,7 +101,13 @@ pub struct DeclarationTypeResolver {
     implementations: Vec<obligations::ImplementationDeclaration>,
     inherent_methods: Vec<receivers::InherentImplementation>,
     fields: HashMap<String, visibility::StructFields>,
-    record_variants: HashMap<String, (super::RecordOwner, usize)>,
+    source_variants: HashMap<
+        String,
+        (
+            super::VariantId<super::NominalOwner>,
+            pattern_fields::VariantShape,
+        ),
+    >,
     pub(crate) packages: crate::exports::PackageScopes,
     host_types: HashSet<String>,
     host_flags: HashSet<String>,
@@ -535,15 +542,22 @@ impl DeclarationTypeResolver {
                     ..
                 } => {
                     let name = source_type_path(module, name);
-                    let owner = super::RecordOwner::Source {
+                    let owner = super::NominalOwner::Source {
                         name: name.as_str().into(),
                         declaration: *name_span,
                     };
                     for (index, variant) in variants.iter().enumerate() {
-                        if let crate::ast::EnumVariant::Record { name: variant, .. } = variant {
-                            self.record_variants
-                                .insert(format!("{name}::{variant}"), (owner.clone(), index));
-                        }
+                        self.source_variants.insert(
+                            format!("{name}::{}", variant.name()),
+                            (
+                                super::VariantId {
+                                    owner: owner.clone(),
+                                    index,
+                                    native: None,
+                                },
+                                pattern_fields::VariantShape::of(variant),
+                            ),
+                        );
                     }
                     self.types.insert(name);
                 }

@@ -20,6 +20,19 @@ pub struct BuiltinEnumDeclaration {
     pub name: &'static str,
     pub generic_parameters: Vec<GenericParameter>,
     pub variants: Vec<EnumVariant>,
+    native_branches: Vec<rils_builtins::SumBranch>,
+}
+
+impl BuiltinEnumDeclaration {
+    pub fn named(name: &str) -> Option<&'static Self> {
+        builtin_enum_declarations()
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn native_branch(&self, index: usize) -> Option<rils_builtins::SumBranch> {
+        self.native_branches.get(index).copied()
+    }
 }
 
 pub fn builtin_enum_declarations() -> &'static [BuiltinEnumDeclaration] {
@@ -48,6 +61,11 @@ pub fn builtin_enum_declarations() -> &'static [BuiltinEnumDeclaration] {
                             || Some(name.as_str()) == declaration.path.rsplit("::").next() =>
                         {
                             Some(BuiltinEnumDeclaration {
+                                native_branches: rils_builtins::SumBranch::bind_enum(
+                                    declaration.path,
+                                    &generic_parameters,
+                                    &variants,
+                                ),
                                 name: declaration.path,
                                 generic_parameters,
                                 variants,

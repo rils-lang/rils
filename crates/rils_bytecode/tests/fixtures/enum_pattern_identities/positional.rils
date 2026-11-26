@@ -1,0 +1,28 @@
+enum Event { Empty, Pair(string, u8), Zero(), Named { code: u8 } }
+use Event::{Pair as Data, Empty as Closed};
+
+pub fn read(event: Option<Event>) -> string {
+    match event {
+        Some(Data(text, 0u8)) => text,
+        Some(Data(text, 7u8)) => text,
+        Some(Closed) => "closed",
+        Some(Event::Zero()) => "zero",
+        _ => "missing",
+    }
+}
+
+fn change(event: &mut Option<Event>) {
+    match event {
+        Some(Data(_, tag)) => { *tag = 7u8; },
+        _ => {},
+    }
+}
+
+fn check() -> bool {
+    let mut event = Some(Data("kept", 4u8));
+    change(&mut event);
+    read(event) == "kept" && read(Some(Closed)) == "closed"
+        && read(Some(Event::Zero())) == "zero" && read(None) == "missing"
+}
+
+check()

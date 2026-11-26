@@ -1,9 +1,16 @@
-use super::{DeclarationTypeResolver, RecordOwner};
+use super::{DeclarationTypeResolver, NominalOwner};
 use crate::{
-    Type,
     analysis::AnalysisDiagnostic,
     ast::{Literal, Pattern},
 };
+
+/// Declaration-order index and its prepared native projection, if the owner has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantId<O> {
+    pub owner: O,
+    pub index: usize,
+    pub native: Option<rils_builtins::SumBranch>,
+}
 
 /// A checked arm. Named fields retain source evaluation order and carry their
 /// declaration-order slots, which are shared by all generic instantiations.
@@ -12,26 +19,29 @@ pub enum MatchPattern<O, B, L> {
     Wildcard,
     Binding(B),
     Literal(L),
-    TupleVariant {
-        path: Vec<String>,
-        fields: Vec<Self>,
+    Variant {
+        id: VariantId<O>,
+        /// Absent for a unit variant, present even for a zero-field tuple variant.
+        fields: Option<Vec<Self>>,
     },
     Record {
         owner: O,
         variant: Option<usize>,
         fields: Vec<(usize, Self)>,
     },
-    Path(Vec<String>),
 }
 
-pub type ResolvedPattern = MatchPattern<RecordOwner, String, Literal>;
+pub type ResolvedPattern = MatchPattern<NominalOwner, String, Literal>;
 
 impl<O, B, L> MatchPattern<O, B, L> {
     pub fn has_binding(&self) -> bool {
         match self {
             Self::Binding(_) => true,
             Self::Record { fields, .. } => fields.iter().any(|(_, pat)| pat.has_binding()),
-            Self::TupleVariant { fields, .. } => fields.iter().any(Self::has_binding),
+            Self::Variant {
+                fields: Some(fields),
+                ..
+            } => fields.iter().any(Self::has_binding),
             _ => false,
         }
     }
@@ -51,57 +61,36 @@ pub(super) fn resolve(
             .join("::"),
         _ => path.join("::"),
     };
-    let variant = |path: &[String]| {
-        let name = canonical(path);
-        declarations
-            .variant_path(&name, module)
-            .or_else(|| {
-                let (owner, _, _) = declarations.builtin_pattern_variant(&name, module)?;
-                Some(
-                    owner
-                        .split("::")
-                        .chain([path.last()?.as_str()])
-                        .map(str::to_owned)
-                        .collect(),
-                )
-            })
-            .or_else(|| {
-                // Host enums expose their variants through the host type contract.
-                let (owner, member) = name.rsplit_once("::")?;
-                let Type::Named { name, .. } = declarations.resolve(&Type::named(owner), module)
-                else {
-                    return None;
-                };
-                host?
-                    .host_type(&name)?
-                    .enum_definition
-                    .as_ref()?
-                    .variants
-                    .contains_key(member)
-                    .then(|| {
-                        name.split("::")
-                            .chain([member])
-                            .map(str::to_owned)
-                            .collect()
-                    })
-            })
+    let child = |pattern: &Pattern| resolve(declarations, module, self_type, host, pattern);
+    let positional = |name: &str, fields: Option<&[Pattern]>| {
+        use super::declaration_types::VariantShape;
+        let (id, shape) = declarations
+            .positional_variant(name, module, host)
             .ok_or_else(|| {
                 AnalysisDiagnostic::error(format!("unknown enum variant `{name}`"), pattern.span())
-            })
+            })?;
+        if shape != fields.map_or(VariantShape::Unit, |f| VariantShape::Tuple(f.len())) {
+            return Err(AnalysisDiagnostic::error(
+                format!("pattern shape does not match variant `{name}`"),
+                pattern.span(),
+            ));
+        }
+        Ok(MatchPattern::Variant {
+            id,
+            fields: fields
+                .map(|f| f.iter().map(child).collect::<Result<_, _>>())
+                .transpose()?,
+        })
     };
-    let child = |pattern| resolve(declarations, module, self_type, host, pattern);
     Ok(match pattern {
         Pattern::Wildcard { .. } => MatchPattern::Wildcard,
-        Pattern::Binding { name, .. } => match declarations.variant_path(name, module) {
-            Some(path) => MatchPattern::Path(path),
-            None => MatchPattern::Binding(name.clone()),
-        },
+        Pattern::Binding { name, .. } if declarations.variant(name, module).is_some() => {
+            positional(name, None)?
+        }
+        Pattern::Binding { name, .. } => MatchPattern::Binding(name.clone()),
         Pattern::Literal { value, .. } => MatchPattern::Literal(value.clone()),
-        Pattern::Path { path, .. } => MatchPattern::Path(variant(path)?),
-        Pattern::TupleVariant { path, fields, .. } => MatchPattern::TupleVariant {
-            path: variant(path)?,
-            fields: fields.iter().map(child).collect::<Result<_, _>>()?,
-        },
+        Pattern::Path { path, .. } => positional(&canonical(path), None)?,
+        Pattern::TupleVariant { path, fields, .. } => positional(&canonical(path), Some(fields))?,
         Pattern::Record {
             path,
             fields,

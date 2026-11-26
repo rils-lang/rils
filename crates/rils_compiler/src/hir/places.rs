@@ -104,20 +104,21 @@ impl FunctionLowerer<'_> {
         })
     }
 
-    pub(super) fn record_type_id(
+    pub(super) fn nominal_type_id(
         &self,
-        owner: &rils_frontend::semantic::RecordOwner,
+        owner: &rils_frontend::semantic::NominalOwner,
         span: Span,
     ) -> Result<TypeId, CompileError> {
-        use rils_frontend::semantic::RecordOwner;
+        use rils_frontend::semantic::NominalOwner;
         match owner {
-            RecordOwner::Source { declaration, .. } => self.types.declarations.get(declaration),
-            RecordOwner::Builtin(name) => self.types.names.get(*name),
+            NominalOwner::Source { declaration, .. } => self.types.declarations.get(declaration),
+            NominalOwner::Builtin(name) => self.types.names.get(*name),
+            NominalOwner::Host(name) => self.types.names.get(name.as_ref()),
         }
         .copied()
         .ok_or_else(|| {
             CompileError::new(
-                format!("missing bytecode declaration for record `{}`", owner.name()),
+                format!("missing bytecode declaration for type `{}`", owner.name()),
                 span,
             )
         })
@@ -134,7 +135,7 @@ impl FunctionLowerer<'_> {
             .typeck_results
             .resolved_field(self.expression_id(expression)?)
         {
-            let type_id = self.record_type_id(&field.owner, span)?;
+            let type_id = self.nominal_type_id(&field.owner, span)?;
             return Ok(HirProjection::RecordField {
                 type_id,
                 index: field.index,

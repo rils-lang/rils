@@ -2,17 +2,9 @@
 
 use std::rc::Rc;
 
-use rils_value::DynamicPathStep;
+use super::{ReferenceValue, Value};
 
-use super::Value;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Branch {
-    Some,
-    None,
-    Ok,
-    Err,
-}
+pub use rils_builtins::SumBranch as Branch;
 
 /// Inspect a borrowed sum using the same layout operation as owned values.
 pub fn branch(value: &Value) -> Result<Option<Branch>, String> {
@@ -43,15 +35,16 @@ fn project_payload(
     let Some(reference) = value.as_reference() else {
         return Err("borrowed sum payload requires a reference".into());
     };
-    let step = match branch {
-        Branch::Some => DynamicPathStep::Some,
-        Branch::Ok => DynamicPathStep::Variant(0),
-        Branch::Err => DynamicPathStep::Variant(1),
-        Branch::None => return Err("None has no payload".into()),
-    };
-    let child = reference
-        .project_native_step(step)?
-        .ok_or("borrowed sum has no native storage")?;
+    let child = project(&reference, branch)?;
     let mutable = preserve_mutability && child.mutable;
     Ok(Value::from_reference(Rc::new(child.reborrow(mutable)?)))
+}
+
+pub(super) fn project(
+    reference: &Rc<ReferenceValue>,
+    branch: Branch,
+) -> Result<ReferenceValue, String> {
+    reference
+        .project_native_step(branch.payload_step()?)?
+        .ok_or_else(|| "borrowed sum has no native storage".into())
 }

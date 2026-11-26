@@ -1,4 +1,5 @@
 use super::*;
+use rils_frontend::semantic::VariantId;
 
 #[test]
 fn record_patterns_encode_declaration_order_and_validate_every_nested_slot() {
@@ -96,6 +97,126 @@ fn record_patterns_encode_declaration_order_and_validate_every_nested_slot() {
             }
             assert!(invalid.verify().is_err(), "accepted case {case}");
             assert!(invalid.to_bytes().is_err(), "serialized case {case}");
+        }
+    }
+}
+
+#[test]
+fn enum_pattern_identities_verify_unit_tuple_and_prepared_sum_projections() {
+    let module = compile(include_str!(
+        "../fixtures/enum_pattern_identities/positional.rils"
+    ))
+    .unwrap();
+    let owner = |name: &str| {
+        module
+            .types
+            .iter()
+            .position(|ty| match ty {
+                RuntimeType::Enum(e) => e.name == name,
+                RuntimeType::Struct(s) => s.name == name,
+            })
+            .unwrap()
+    };
+    let event = owner("Event");
+    let option = owner("Option");
+    let other = module
+        .types
+        .iter()
+        .position(|ty| matches!(ty, RuntimeType::Struct(_)))
+        .unwrap();
+    let variant = |owner, index, native, fields| HirPattern::Variant {
+        id: VariantId {
+            owner,
+            index,
+            native,
+        },
+        fields,
+    };
+    use rils_builtins::SumBranch;
+    let nested = |child| variant(option, 1, Some(SumBranch::Some), Some(vec![child]));
+
+    for bytes in [
+        module.to_bytes().unwrap(),
+        module.to_stripped_bytes().unwrap(),
+    ] {
+        let image = BytecodeModule::from_bytes(&bytes).unwrap();
+        let ops = &image
+            .functions
+            .iter()
+            .find(|f| f.name == "read")
+            .unwrap()
+            .instructions;
+        let patterns = ops
+            .iter()
+            .filter_map(|op| match &op.instruction {
+                Instruction::MatchPattern { pattern, .. } => Some(pattern.as_ref()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let children = patterns
+            .iter()
+            .filter_map(|p| {
+                let HirPattern::Variant {
+                    id,
+                    fields: Some(children),
+                } = p
+                else {
+                    return None;
+                };
+                assert_eq!(
+                    (id.owner, id.index, id.native),
+                    (option, 1, Some(SumBranch::Some))
+                );
+                let [HirPattern::Variant { id, fields }] = children.as_slice() else {
+                    return None;
+                };
+                assert_eq!((id.owner, id.native), (event, None));
+                Some((id.index, fields.as_ref().map(Vec::len)))
+            })
+            .collect::<Vec<_>>();
+        for expected in [(0, None), (1, Some(2)), (2, Some(0))] {
+            assert!(children.contains(&expected), "{children:?}");
+        }
+        for malformed in [
+            variant(usize::MAX, 0, None, None),
+            variant(other, 0, None, None),
+            variant(event, usize::MAX, None, None),
+            variant(event, 3, None, None),
+            variant(event, 2, None, None),
+            variant(event, 0, None, Some(vec![])),
+            variant(event, 1, None, Some(vec![HirPattern::Wildcard])),
+            variant(event, 0, Some(SumBranch::None), None),
+            variant(option, 0, None, None),
+            variant(
+                option,
+                1,
+                Some(SumBranch::Err),
+                Some(vec![HirPattern::Wildcard]),
+            ),
+            variant(
+                option,
+                1,
+                Some(SumBranch::Some),
+                Some(vec![HirPattern::Binding(usize::MAX)]),
+            ),
+        ] {
+            let mut image = image.clone();
+            let op = image
+                .functions
+                .iter_mut()
+                .flat_map(|f| &mut f.instructions)
+                .find_map(|op| match &mut op.instruction {
+                    Instruction::MatchPattern {
+                        bind: true,
+                        pattern,
+                        ..
+                    } => Some(pattern),
+                    _ => None,
+                })
+                .unwrap();
+            *op = Rc::new(nested(malformed));
+            assert!(image.verify().is_err());
+            assert!(image.to_bytes().is_err());
         }
     }
 }

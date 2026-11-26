@@ -233,8 +233,11 @@ impl BytecodeModule {
         }
         iterator_reader.finish()?;
         let mut functions_reader = reader_for(SECTION_FUNCTIONS, "functions")?;
-        let functions =
-            functions_reader.collection_limited(read_function, MAX_FUNCTIONS, "function table")?;
+        let functions = functions_reader.collection_limited(
+            |r| read_function(r, &types),
+            MAX_FUNCTIONS,
+            "function table",
+        )?;
         functions_reader.finish()?;
         let mut sources_reader = reader_for(SECTION_SOURCES, "sources")?;
         let sources = sources_reader.collection_limited(
@@ -433,12 +436,15 @@ fn write_function(
     Ok(())
 }
 
-fn read_function(reader: &mut Reader<'_>) -> Result<BytecodeFunction> {
+fn read_function(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<BytecodeFunction> {
     let name = reader.string()?;
     let exported = reader.bool()?;
     let constants = reader.collection(read_constant)?;
-    let instructions =
-        reader.collection_limited(read_instruction, MAX_INSTRUCTIONS, "function instructions")?;
+    let instructions = reader.collection_limited(
+        |r| read_instruction(r, types),
+        MAX_INSTRUCTIONS,
+        "function instructions",
+    )?;
     let register_count = reader.index()?;
     let local_count = reader.index()?;
     ensure_limit(

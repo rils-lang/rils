@@ -6,6 +6,9 @@ pub use construction::{ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew
 pub use contiguous::{Contiguous, SequenceStorage};
 pub use mutation::SequenceMutation;
 
+mod sum;
+pub use sum::SumBranch;
+
 mod slot;
 pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};
 

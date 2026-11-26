@@ -8,6 +8,26 @@ mod layout_validation;
 #[path = "../../../tests/unit/pattern_encoding.rs"]
 mod pattern_encoding;
 
+fn replace_image_section(original: &[u8], section: u16, bytes: &[u8]) -> Vec<u8> {
+    let (mut sections, stripped) = decode_container(original).unwrap();
+    sections.insert(section, bytes);
+    encode_container(
+        [
+            SECTION_MODULE,
+            SECTION_IMPORTS,
+            SECTION_NATIVE_IMPORTS,
+            SECTION_TYPES,
+            SECTION_ITERATORS,
+            SECTION_FUNCTIONS,
+            SECTION_SOURCES,
+            SECTION_TRAIT_IMPLEMENTATIONS,
+        ]
+        .map(|id| (id, sections[&id].to_vec())),
+        stripped,
+    )
+    .unwrap()
+}
+
 #[test]
 fn rejects_unresolved_identity_scoped_inference_types() {
     let id = rils_frontend::ExprId {
@@ -179,7 +199,7 @@ fn retired_opcodes_require_recompilation() {
     // A serialized span occupies 20 bytes before the instruction opcode.
     for opcode in [23, 24, 25, 43, 45] {
         bytes[20] = opcode;
-        let error = read_instruction(&mut Reader::new(&bytes))
+        let error = read_instruction(&mut Reader::new(&bytes), &[])
             .err()
             .expect("retired opcode must be rejected");
         assert!(error.message.contains("invalid instruction opcode"));
@@ -209,7 +229,9 @@ fn rejects_excessive_register_allocation_before_execution() {
     let _name = reader.string().unwrap();
     let _exported = reader.bool().unwrap();
     let _constants = reader.collection(read_constant).unwrap();
-    let _instructions = reader.collection(read_instruction).unwrap();
+    let _instructions = reader
+        .collection(|r| read_instruction(r, &module.types))
+        .unwrap();
     let register_count_offset = functions_offset + reader.position;
     bytes[register_count_offset..register_count_offset + 4]
         .copy_from_slice(&((MAX_REGISTERS_PER_FUNCTION as u32) + 1).to_le_bytes());

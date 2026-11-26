@@ -7,7 +7,7 @@
 
 - **CLI 输出行为变更。** 运行文件或项目时，标准输出默认只包含程序写出的内容。字节码也能直接使用 `print!` 和 `println!`。原先从字节码命令的标准输出读取返回值的脚本，请改用 `rils run --print-result app.rilbc`。该选项也适用于源码和项目目录，成功结束时会回显非 `()` 返回值。
 
-- `rils compile --strip` 可生成体积更小的字节码，默认构建仍保留源码诊断位置。Rust API 增加 `to_stripped_bytes` 与 `write_stripped_file`。记录与枚举构造、struct 和 enum 变体的具名解构均使用声明索引，格式号沿用实验性 v8。升级运行时后，请从源码重新生成含旧构造指令或旧具名解构的 `.rilbc`、Unity `.bytes` 和内嵌字节码的 `.rilslib`。
+- `rils compile --strip` 可生成体积更小的字节码，默认构建仍保留源码诊断位置。Rust API 增加 `to_stripped_bytes` 与 `write_stripped_file`。记录与枚举构造、struct 解构和所有枚举变体模式均使用声明索引，格式号沿用实验性 v8。升级运行时后，请从源码重新生成含旧构造指令或旧具名、元组、单元变体模式的 `.rilbc`、Unity `.bytes` 和内嵌字节码的 `.rilslib`。
 
 - 在模块级函数体内改字面量或重命名局部变量时，Analyzer 会复用其他模块的分析结果，加快诊断、补全和悬停。函数签名或声明位置变化仍会更新跨文件提示与跳转。
 

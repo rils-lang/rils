@@ -3,14 +3,11 @@ use super::*;
 
 pub fn standard_variant_type(path: &str) -> Option<Type> {
     let (owner, member) = rils_builtins::builtin_variant(path)?;
-    let declaration = builtin_enum_declarations()
+    let declaration = BuiltinEnumDeclaration::named(owner.path)?;
+    let variant = declaration
+        .variants
         .iter()
-        .find(|item| item.name == owner.path)?;
-    let variant = declaration.variants.iter().find(|variant| match variant {
-        crate::ast::EnumVariant::Unit { name, .. }
-        | crate::ast::EnumVariant::Tuple { name, .. }
-        | crate::ast::EnumVariant::Record { name, .. } => name == member.name,
-    })?;
+        .find(|variant| variant.name() == member.name)?;
     let arguments = owner
         .type_parameters
         .iter()

@@ -36,6 +36,7 @@ enum ReturnAction {
 pub(super) struct VirtualMachine<'a> {
     module_slots: Option<Rc<Vec<Option<StorageRef>>>>,
     pub(super) module: &'a BytecodeModule,
+    linked_types: std::borrow::Cow<'a, [RuntimeType]>,
     pub(super) imports: Vec<host::HostBinding>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) native_context: crate::runtime_builtins::NativeOwnedContext,

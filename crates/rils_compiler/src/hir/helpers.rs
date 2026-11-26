@@ -72,20 +72,27 @@ impl<'a> FunctionLowerer<'a> {
                     CompileError::new("numeric pattern has no resolved type", span)
                 })?)
             }
-            ResolvedPattern::Path(path) => HirPattern::Path(path.clone()),
-            ResolvedPattern::TupleVariant { path, fields } => HirPattern::TupleVariant {
-                path: path.clone(),
+            ResolvedPattern::Variant { id, fields } => HirPattern::Variant {
+                id: rils_frontend::semantic::VariantId {
+                    owner: self.nominal_type_id(&id.owner, span)?,
+                    index: id.index,
+                    native: id.native,
+                },
                 fields: fields
-                    .iter()
-                    .map(|p| self.pattern(p, span))
-                    .collect::<Result<_, _>>()?,
+                    .as_ref()
+                    .map(|f| {
+                        f.iter()
+                            .map(|p| self.pattern(p, span))
+                            .collect::<Result<_, _>>()
+                    })
+                    .transpose()?,
             },
             ResolvedPattern::Record {
                 owner,
                 variant,
                 fields,
             } => HirPattern::Record {
-                owner: self.record_type_id(owner, span)?,
+                owner: self.nominal_type_id(owner, span)?,
                 variant: *variant,
                 fields: fields
                     .iter()
