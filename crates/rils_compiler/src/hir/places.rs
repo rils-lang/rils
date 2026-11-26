@@ -104,6 +104,25 @@ impl FunctionLowerer<'_> {
         })
     }
 
+    pub(super) fn record_type_id(
+        &self,
+        owner: &rils_frontend::semantic::RecordOwner,
+        span: Span,
+    ) -> Result<TypeId, CompileError> {
+        use rils_frontend::semantic::RecordOwner;
+        match owner {
+            RecordOwner::Source { declaration, .. } => self.types.declarations.get(declaration),
+            RecordOwner::Builtin(name) => self.types.names.get(*name),
+        }
+        .copied()
+        .ok_or_else(|| {
+            CompileError::new(
+                format!("missing bytecode declaration for record `{}`", owner.name()),
+                span,
+            )
+        })
+    }
+
     fn record_field_projection(
         &self,
         expression: &Expr,
@@ -111,25 +130,11 @@ impl FunctionLowerer<'_> {
         name: &str,
         span: Span,
     ) -> Result<HirProjection, CompileError> {
-        use rils_frontend::semantic::RecordOwner;
         if let Some(field) = self
             .typeck_results
             .resolved_field(self.expression_id(expression)?)
         {
-            let type_id = match &field.owner {
-                RecordOwner::Source { declaration, .. } => self.types.records.get(declaration),
-                RecordOwner::Builtin(name) => self.types.names.get(*name),
-            }
-            .copied()
-            .ok_or_else(|| {
-                CompileError::new(
-                    format!(
-                        "missing bytecode declaration for record `{}`",
-                        field.owner.name()
-                    ),
-                    span,
-                )
-            })?;
+            let type_id = self.record_type_id(&field.owner, span)?;
             return Ok(HirProjection::RecordField {
                 type_id,
                 index: field.index,

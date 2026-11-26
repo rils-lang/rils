@@ -42,15 +42,71 @@ fn enum_pattern_identities_match_in_both_backends_and_after_loading() {
 
 #[test]
 fn enum_pattern_identities_cross_file_reexports() {
-    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/enum_pattern_identities/project/main.rils");
-    let compiled = rils_bytecode::compile_file(&entry).unwrap();
-    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
-    for value in [
-        rils_runtime::Engine::new().eval_file_value(&entry).unwrap(),
-        compiled.execute_value().unwrap(),
-        loaded.execute_value().unwrap(),
+    for project in ["project", "indexed"] {
+        let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/enum_pattern_identities")
+            .join(project)
+            .join("main.rils");
+        let compiled = rils_bytecode::compile_file(&entry).unwrap();
+        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+        for value in [
+            rils_runtime::Engine::new().eval_file_value(&entry).unwrap(),
+            compiled.execute_value().unwrap(),
+            loaded.execute_value().unwrap(),
+            BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap())
+                .unwrap()
+                .execute_value()
+                .unwrap(),
+        ] {
+            assert_eq!(value.get_cloned::<bool>(), Ok(true));
+        }
+    }
+}
+
+#[test]
+fn record_patterns_check_slots_of_values_from_another_image() {
+    let consumers = compile(include_str!("fixtures/enum_pattern_identities/slots.rils")).unwrap();
+    let compatible = BytecodeModule::from_bytes(&consumers.to_stripped_bytes().unwrap()).unwrap();
+    let incompatible = compile(include_str!(
+        "fixtures/enum_pattern_identities/incompatible_slots.rils"
+    ))
+    .unwrap();
+    for (make, read) in [("make_point", "read_point"), ("make_event", "read_event")] {
+        let value = compatible.call_value(make, vec![]).unwrap();
+        assert_eq!(
+            consumers
+                .call_value(read, vec![value])
+                .unwrap()
+                .get_cloned::<i32>(),
+            Ok(42)
+        );
+        let value = incompatible.call_value(make, vec![]).unwrap();
+        let error = consumers.call_value(read, vec![value]).unwrap_err();
+        assert!(error.message.contains("supplying image"), "{error}");
+    }
+}
+
+#[test]
+fn rejected_redeclarations_preserve_record_pattern_slots_in_a_live_engine() {
+    let mut engine = rils_runtime::Engine::new();
+    engine
+        .eval_value(include_str!("fixtures/enum_pattern_identities/slots.rils"))
+        .unwrap();
+    let error = engine
+        .eval_value(include_str!(
+            "fixtures/enum_pattern_identities/incompatible_slots.rils"
+        ))
+        .unwrap_err();
+    assert!(error.to_string().contains("already defined"), "{error}");
+    for source in [
+        "read_point(make_point())",
+        "match make_point() { Point { y, x: _ } => y }",
+        "read_event(make_event())",
     ] {
-        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+        assert_eq!(
+            engine.eval_value(source).unwrap().get_cloned::<i32>(),
+            Ok(42),
+            "{source}"
+        );
     }
 }

@@ -97,6 +97,14 @@ fn enum_pattern_identities_reject_missing_branches_wrong_shapes_and_ownership_er
             "pattern shape",
         ),
         (
+            include_str!("fixtures/enum_pattern_identities/unknown_field.rils"),
+            "unknown pattern field `z`",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/missing_field.rils"),
+            "must cover all fields",
+        ),
+        (
             include_str!("fixtures/enum_pattern_identities/moved.rils"),
             "moved value",
         ),

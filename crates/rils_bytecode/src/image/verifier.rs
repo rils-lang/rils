@@ -3,6 +3,7 @@ use super::*;
 mod construction;
 mod copy;
 mod module_bindings;
+mod patterns;
 
 impl BytecodeModule {
     pub(super) fn verify(&self) -> Result<(), BytecodeError> {
@@ -757,13 +758,16 @@ impl BytecodeModule {
                     }
                 }
                 Instruction::MatchPattern {
+                    bind,
                     destination,
                     source,
                     pattern,
                 } => {
                     if invalid_register(*destination)
                         || invalid_register(*source)
-                        || !pattern_locals_valid(pattern, function.local_count)
+                        || !self.pattern_valid(pattern, &|local| {
+                            local < function.local_count && (!*bind || !reserved.contains(&local))
+                        })
                     {
                         return Err(BytecodeError::new(
                             "invalid pattern match operands",
@@ -773,7 +777,7 @@ impl BytecodeModule {
                 }
                 Instruction::BindPattern { source, pattern } => {
                     if invalid_register(*source)
-                        || !pattern_locals_satisfy(pattern, &|local| {
+                        || !self.pattern_valid(pattern, &|local| {
                             local < function.local_count && !reserved.contains(&local)
                         })
                     {

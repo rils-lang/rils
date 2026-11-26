@@ -10,6 +10,7 @@ mod limits;
 pub mod native_arguments;
 pub mod numeric;
 pub mod output;
+pub mod patterns;
 pub mod runtime_builtins;
 pub mod runtime_type;
 pub mod standard_library;

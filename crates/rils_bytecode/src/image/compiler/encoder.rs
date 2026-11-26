@@ -485,11 +485,9 @@ fn encode_function(
                     } => Instruction::MatchPattern {
                         destination,
                         source,
-                        pattern,
+                        bind: pattern.has_binding(),
+                        pattern: Rc::new(pattern),
                     },
-                    MirInstruction::BindPattern { source, pattern } => {
-                        Instruction::BindPattern { source, pattern }
-                    }
                 },
                 span: instruction.span,
             });

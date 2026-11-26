@@ -29,6 +29,7 @@ mod names;
 mod normalization;
 pub use names::source_type_path;
 mod obligations;
+mod pattern_fields;
 mod projections;
 mod receivers;
 mod symbols;
@@ -99,6 +100,7 @@ pub struct DeclarationTypeResolver {
     implementations: Vec<obligations::ImplementationDeclaration>,
     inherent_methods: Vec<receivers::InherentImplementation>,
     fields: HashMap<String, visibility::StructFields>,
+    record_variants: HashMap<String, (super::RecordOwner, usize)>,
     pub(crate) packages: crate::exports::PackageScopes,
     host_types: HashSet<String>,
     host_flags: HashSet<String>,
@@ -526,8 +528,24 @@ impl DeclarationTypeResolver {
                         },
                     );
                 }
-                Stmt::Enum { name, .. } => {
-                    self.types.insert(source_type_path(module, name));
+                Stmt::Enum {
+                    name,
+                    name_span,
+                    variants,
+                    ..
+                } => {
+                    let name = source_type_path(module, name);
+                    let owner = super::RecordOwner::Source {
+                        name: name.as_str().into(),
+                        declaration: *name_span,
+                    };
+                    for (index, variant) in variants.iter().enumerate() {
+                        if let crate::ast::EnumVariant::Record { name: variant, .. } = variant {
+                            self.record_variants
+                                .insert(format!("{name}::{variant}"), (owner.clone(), index));
+                        }
+                    }
+                    self.types.insert(name);
                 }
                 Stmt::TypeAlias {
                     name,

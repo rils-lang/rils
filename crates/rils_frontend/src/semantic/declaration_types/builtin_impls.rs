@@ -23,6 +23,7 @@ impl Default for DeclarationTypeResolver {
             traits: Default::default(),
             inherent_methods: Default::default(),
             fields: Default::default(),
+            record_variants: Default::default(),
             packages: Default::default(),
             host_types: Default::default(),
             host_flags: Default::default(),

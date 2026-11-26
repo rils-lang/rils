@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     HostContract, HostFunctionDeclaration, HostReceiver,
-    ast::{Block, EnumVariant, Expr, Literal, Pattern, Program, Stmt, UnaryOp},
+    ast::{Block, EnumVariant, Expr, Literal, Program, Stmt, UnaryOp},
     bytecode::CompileError,
     source::{SourceFile, SourceId, Span},
     types::{FunctionSignature, Type},
@@ -171,7 +171,7 @@ struct GeneratedFunctions<'a> {
 #[derive(Default)]
 struct TypeSymbols {
     names: HashMap<String, TypeId>,
-    records: HashMap<Span, TypeId>,
+    declarations: HashMap<Span, TypeId>,
 }
 
 struct FunctionLowerer<'a> {

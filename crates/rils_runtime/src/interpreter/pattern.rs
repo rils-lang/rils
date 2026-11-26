@@ -1,66 +1,35 @@
-use super::construction::nominal::variant_constructor;
 use super::*;
+use rils_execution::patterns::{Nominal, PatternContext};
+use rils_frontend::semantic::RecordOwner;
 
-mod native_enum;
-mod native_record;
-mod native_sum;
+pub(super) struct PatternDeclarations<'a>(pub &'a EnvironmentRef);
 
-pub(super) fn pattern_matches(
-    pattern: &Pattern,
-    value: &Value,
-    bindings: &mut Vec<(String, Value)>,
-    environment: &EnvironmentRef,
-) -> bool {
-    if matches!(pattern, Pattern::Wildcard { .. }) {
-        return true;
-    }
-    if let Some(matches) = native_sum::matches(pattern, value, bindings, environment, false) {
-        return matches;
-    }
-    if let Pattern::Binding { name, span } = pattern
-        && let Some(constructor) =
-            variant_constructor(std::slice::from_ref(name), environment, *span)
-    {
-        return rils_execution::value::native_instance::enum_variant(value)
-            .ok()
-            .flatten()
-            .is_some_and(|variant| {
-                Rc::ptr_eq(&constructor.type_definition, &variant.definition)
-                    && constructor.variant == variant.name()
-                    && matches!(variant.declaration(), EnumVariant::Unit { .. })
-            });
-    }
-    if let Some(matches) = native_record::matches(pattern, value, bindings, environment, false) {
-        return matches;
-    }
-    if let Some(matches) = native_enum::matches(pattern, value, bindings, environment, false) {
-        return matches;
-    }
-    match pattern {
-        Pattern::Wildcard { .. } => true,
-        Pattern::Binding { name, .. } => {
-            bindings.push((name.clone(), value.clone()));
-            true
-        }
-        Pattern::Literal { value: literal, .. } => {
-            rils_frontend::constant_data::Scalar::from_literal(literal).is_some_and(|scalar| {
-                let literal = rils_execution::constant_data::scalar_value(&scalar);
-                crate::value::equality::literal_matches(&literal, value).unwrap_or(false)
-            })
-        }
-        Pattern::TupleVariant { .. } | Pattern::Record { .. } | Pattern::Path { .. } => false,
-    }
-}
+impl PatternContext for PatternDeclarations<'_> {
+    type Owner = RecordOwner;
+    type Literal = Literal;
 
-fn struct_type_matches(
-    type_path: &[String],
-    actual: &Rc<StructType>,
-    environment: &EnvironmentRef,
-) -> bool {
-    matches!(
-        execution::resolve_visible_declaration(type_path, environment, Span::default()),
-        Ok(crate::value::Declaration::StructType(expected)) if Rc::ptr_eq(&expected, actual)
-    )
+    fn owner_matches(&self, expected: &RecordOwner, actual: Nominal<'_>) -> Result<bool, String> {
+        let declaration = self
+            .0
+            .borrow()
+            .canonical_declaration(expected.name())
+            .ok_or_else(|| format!("missing declaration for record pattern {}", expected.name()))?;
+        Ok(match (declaration, actual) {
+            (crate::value::Declaration::StructType(decl), Nominal::Struct(actual)) => {
+                Rc::ptr_eq(&decl, actual)
+            }
+            (crate::value::Declaration::EnumType(decl), Nominal::Enum(actual)) => {
+                Rc::ptr_eq(&decl, &actual.definition)
+            }
+            _ => false,
+        })
+    }
+
+    fn literal_value(&self, literal: &Literal) -> Result<Value, String> {
+        let scalar = rils_frontend::constant_data::Scalar::from_literal(literal)
+            .ok_or("numeric pattern has no resolved type")?;
+        Ok(rils_execution::constant_data::scalar_value(&scalar))
+    }
 }
 
 pub(super) fn statement_span(statement: &Stmt) -> Span {

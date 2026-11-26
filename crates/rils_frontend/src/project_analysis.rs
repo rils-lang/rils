@@ -103,6 +103,9 @@ fn analyze_project_snapshot(
         modules,
     );
     declaration_types.identities = syntax.identities.clone();
+    if let Some(host) = host_contract {
+        declaration_types.extend_host_contract(host);
+    }
 
     if !syntax.scripts.is_empty() {
         declaration_types.file_modules = std::sync::Arc::new(crate::source_file::FileModules::new(
@@ -203,14 +206,16 @@ fn analyze_project_snapshot(
         .collect::<Vec<_>>();
     result.def_map.link_project_symbols(&mut result.symbols);
     let definitions = result.def_map.clone();
-    crate::semantic::resolve_project_calls(
+    let pattern_errors = crate::semantic::resolve_project_calls(
         &resolution_units,
         &definitions,
         host_functions,
         &mut result.typeck_results,
-        &result.host_type_resolutions,
+        (&result.host_type_resolutions, host_contract),
         &declaration_types,
     );
+    result.diagnostics.extend(pattern_errors.iter().cloned());
+    result.pattern_diagnostics.extend(pattern_errors);
     let trait_units = units
         .iter()
         .map(|(_, path, program)| (path.as_slice(), program))

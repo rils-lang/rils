@@ -191,8 +191,9 @@ impl ProgramLowerer {
                     };
                     let id = type_definitions.len();
                     types.names.insert(name, id);
-                    if let Stmt::Struct { name_span, .. } = statement {
-                        types.records.insert(*name_span, id);
+                    if let Stmt::Struct { name_span, .. } | Stmt::Enum { name_span, .. } = statement
+                    {
+                        types.declarations.insert(*name_span, id);
                     }
                     if let Stmt::Struct { name, .. } | Stmt::Enum { name, .. } = statement {
                         types.names.entry(name.clone()).or_insert(id);

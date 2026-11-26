@@ -192,13 +192,14 @@ pub(super) enum Instruction {
         source: usize,
     },
     MatchPattern {
+        bind: bool,
         destination: usize,
         source: usize,
-        pattern: HirPattern,
+        pattern: Rc<HirPattern>,
     },
     BindPattern {
         source: usize,
-        pattern: HirPattern,
+        pattern: Rc<HirPattern>,
     },
     Jump {
         target: usize,

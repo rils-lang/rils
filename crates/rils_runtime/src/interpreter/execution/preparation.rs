@@ -17,6 +17,35 @@ fn nominal_item(statement: &Stmt) -> Option<&str> {
 }
 
 impl Interpreter {
+    /// Check before installing a new semantic resolver. A rejected declaration
+    /// must never change the slots used to interpret values already in the Engine.
+    pub(in crate::interpreter) fn check_root_type_names(
+        &self,
+        statements: &[Stmt],
+    ) -> Result<(), RuntimeError> {
+        let environment = self.globals.borrow();
+        let mut seen = HashSet::new();
+        for statement in statements {
+            let name = match statement {
+                Stmt::TypeAlias { name, .. }
+                | Stmt::Module {
+                    name,
+                    statements: Some(_),
+                    ..
+                } => Some(name.as_str()),
+                _ => nominal_item(statement),
+            };
+            let Some(name) = name else { continue };
+            if environment.contains_local(name) || !seen.insert(name) {
+                return Err(RuntimeError::new(
+                    format!("name `{name}` is already defined"),
+                    statement.span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_aliases(
         &self,
         statements: &[Stmt],

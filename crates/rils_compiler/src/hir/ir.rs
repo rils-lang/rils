@@ -328,20 +328,6 @@ pub struct HirMatchArm {
     pub span: Span,
 }
 
-#[derive(Clone)]
-pub enum HirPattern {
-    Wildcard,
-    Binding(LocalId),
-    Literal(HirLiteral),
-    TupleVariant {
-        path: Vec<String>,
-        fields: Vec<HirPattern>,
-    },
-    Record {
-        path: Vec<String>,
-        fields: Vec<(String, HirPattern)>,
-    },
-    Path(Vec<String>),
-}
+pub type HirPattern = rils_frontend::semantic::MatchPattern<TypeId, LocalId, HirLiteral>;
 
 pub use rils_frontend::constant_data::Scalar as HirLiteral;

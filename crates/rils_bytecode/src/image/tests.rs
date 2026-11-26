@@ -7,6 +7,8 @@ mod construction;
 mod copy;
 #[path = "../../tests/unit/module_bindings.rs"]
 mod module_bindings;
+#[path = "../../tests/unit/record_patterns.rs"]
+mod record_patterns;
 mod returns;
 #[path = "../../tests/unit/shared_reference_permissions.rs"]
 mod shared_reference_permissions;

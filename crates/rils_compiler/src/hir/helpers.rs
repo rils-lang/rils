@@ -53,42 +53,45 @@ impl<'a> FunctionLowerer<'a> {
         Ok(statements)
     }
 
-    pub(super) fn pattern(&mut self, pattern: &Pattern) -> Result<HirPattern, CompileError> {
+    pub(super) fn pattern(
+        &mut self,
+        pattern: &rils_frontend::semantic::ResolvedPattern,
+        span: Span,
+    ) -> Result<HirPattern, CompileError> {
+        use rils_frontend::semantic::ResolvedPattern;
         Ok(match pattern {
-            Pattern::Wildcard { .. } => HirPattern::Wildcard,
-            Pattern::Binding { name, .. } => {
-                if let Some(path) = self.imported_variant_path(std::slice::from_ref(name)) {
-                    return Ok(HirPattern::Path(path));
-                }
+            ResolvedPattern::Wildcard => HirPattern::Wildcard,
+            ResolvedPattern::Binding(name) => {
                 let local = self.mutable.len();
                 self.mutable.push(false);
                 self.scopes.last_mut().unwrap().insert(name.clone(), local);
                 HirPattern::Binding(local)
             }
-            Pattern::Literal { value, span } => {
+            ResolvedPattern::Literal(value) => {
                 HirPattern::Literal(HirLiteral::from_literal(value).ok_or_else(|| {
-                    CompileError::new("numeric pattern has no resolved type", *span)
+                    CompileError::new("numeric pattern has no resolved type", span)
                 })?)
             }
-            Pattern::TupleVariant { path, fields, span } => HirPattern::TupleVariant {
-                path: self.canonical_enum_variant_path(path, *span)?,
+            ResolvedPattern::Path(path) => HirPattern::Path(path.clone()),
+            ResolvedPattern::TupleVariant { path, fields } => HirPattern::TupleVariant {
+                path: path.clone(),
                 fields: fields
                     .iter()
-                    .map(|pattern| self.pattern(pattern))
+                    .map(|p| self.pattern(p, span))
                     .collect::<Result<_, _>>()?,
             },
-            Pattern::Record {
-                path, fields, span, ..
+            ResolvedPattern::Record {
+                owner,
+                variant,
+                fields,
             } => HirPattern::Record {
-                path: self.canonical_record_pattern_path(path, *span)?,
+                owner: self.record_type_id(owner, span)?,
+                variant: *variant,
                 fields: fields
                     .iter()
-                    .map(|(name, pattern)| Ok((name.clone(), self.pattern(pattern)?)))
+                    .map(|(index, p)| Ok((*index, self.pattern(p, span)?)))
                     .collect::<Result<_, CompileError>>()?,
             },
-            Pattern::Path { path, span } => {
-                HirPattern::Path(self.canonical_enum_variant_path(path, *span)?)
-            }
         })
     }
 
@@ -446,45 +449,6 @@ impl<'a> FunctionLowerer<'a> {
             self.type_id(&path[..path.len() - 1].join("::"), span)?,
             path.last().unwrap().clone(),
         ))
-    }
-
-    pub(super) fn canonical_record_pattern_path(
-        &self,
-        path: &[String],
-        span: Span,
-    ) -> Result<Vec<String>, CompileError> {
-        let name = path.join("::");
-        if let Ok(type_id) = self.type_id(&name, span) {
-            return Ok(self.canonical_type_path(type_id));
-        }
-        self.canonical_enum_variant_path(path, span)
-    }
-
-    pub(super) fn canonical_enum_variant_path(
-        &self,
-        path: &[String],
-        span: Span,
-    ) -> Result<Vec<String>, CompileError> {
-        if let Some(path) = self.imported_variant_path(path) {
-            return Ok(path);
-        }
-        let Some((variant, type_path)) = path.split_last() else {
-            return Err(CompileError::unsupported(
-                "expected an enum variant path",
-                span,
-            ));
-        };
-        let type_id = self.type_id(&type_path.join("::"), span)?;
-        let mut canonical = self.canonical_type_path(type_id);
-        canonical.push(variant.clone());
-        Ok(canonical)
-    }
-
-    pub(super) fn canonical_type_path(&self, type_id: TypeId) -> Vec<String> {
-        let name = match &self.type_definitions[type_id] {
-            HirTypeDefinition::Struct { name, .. } | HirTypeDefinition::Enum { name, .. } => name,
-        };
-        name.split("::").map(str::to_owned).collect()
     }
 
     pub(super) fn imported_variant_path(&self, path: &[String]) -> Option<Vec<String>> {
