@@ -13,6 +13,16 @@ pub struct NativeEnumVariant {
 }
 
 impl NativeEnumVariant {
+    pub(crate) fn new(definition: Rc<EnumType>, index: usize) -> Result<Self, String> {
+        if index >= definition.variants.len() {
+            return Err(format!(
+                "enum `{}` has no variant at index {index}",
+                definition.name
+            ));
+        }
+        Ok(Self { definition, index })
+    }
+
     pub fn declaration(&self) -> &EnumVariant {
         &self.definition.variants[self.index]
     }
@@ -109,13 +119,7 @@ pub fn enum_variant(value: &Value) -> Result<Option<NativeEnumVariant>, String> 
 
         _ => unreachable!(),
     };
-    if index >= definition.variants.len() {
-        return Err(format!(
-            "enum `{}` has no variant at index {index}",
-            definition.name
-        ));
-    }
-    Ok(Some(NativeEnumVariant { definition, index }))
+    NativeEnumVariant::new(definition, index).map(Some)
 }
 
 pub fn borrow_variant_field(value: &Value, index: usize, name: &str) -> Result<Value, String> {

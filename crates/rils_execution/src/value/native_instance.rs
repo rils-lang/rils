@@ -12,6 +12,13 @@ pub(crate) use enumeration::validate_layout as validate_enum_layout;
 pub use enumeration::{NativeEnumVariant, bind_variant_field, borrow_variant_field, enum_variant};
 pub use record::{bind_field, borrow_field, record_definition, record_field_names};
 
+pub(crate) fn check_borrowable(view: &DynamicValueRef<'_>) -> Result<(), String> {
+    if view.is_partially_moved()? {
+        return Err("cannot reference a partially moved native value".into());
+    }
+    Ok(())
+}
+
 /// Retain declaration identities alongside bytes, without reconstructing
 /// legacy field slots. Copy instances still need a stable
 /// owner so lexical references observe later field writes.
@@ -250,9 +257,7 @@ impl NativeInstancePlace {
         mutable: bool,
         guard: Option<Rc<ReferenceValue>>,
     ) -> Result<ReferenceValue, String> {
-        if self.with_view(|view| view.is_partially_moved())?? {
-            return Err("cannot reference a partially moved native value".into());
-        }
+        self.with_view(|view| check_borrowable(&view))??;
         ReferenceValue::new_native_path(
             self.object.clone(),
             self.path.clone(),

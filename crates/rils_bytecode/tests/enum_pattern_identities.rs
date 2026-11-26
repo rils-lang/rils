@@ -81,6 +81,7 @@ fn nominal_patterns_check_slots_of_values_from_another_image() {
     .unwrap();
     for (make, read) in [
         ("make_point", "read_point"),
+        ("make_point", "read_referenced_point"),
         ("make_event", "read_event"),
         ("make_unit", "read_unit"),
         ("make_tuple", "read_tuple"),
@@ -113,6 +114,7 @@ fn rejected_redeclarations_preserve_record_pattern_slots_in_a_live_engine() {
     assert!(error.to_string().contains("already defined"), "{error}");
     for source in [
         "read_point(make_point())",
+        "read_referenced_point(make_point())",
         "match make_point() { Point { y, x: _ } => y }",
         "read_event(make_event())",
     ] {

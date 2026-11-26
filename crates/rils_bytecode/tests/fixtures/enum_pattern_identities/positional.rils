@@ -13,7 +13,8 @@ pub fn read(event: Option<Event>) -> string {
 
 fn change(event: &mut Option<Event>) {
     match event {
-        Some(Data(_, tag)) => { *tag = 7u8; },
+        Some(Data("other", tag)) => { *tag = 9u8; },
+        Some(Data("kept", tag)) => { *tag = 7u8; },
         _ => {},
     }
 }

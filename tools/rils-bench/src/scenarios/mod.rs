@@ -65,6 +65,9 @@ pub(crate) fn build(
             true,
             false,
         ),
+        Scenario::VmVariantTag => vm::variant_probe(work, "tag", "vm-variant-tag"),
+        Scenario::VmVariantMiss => vm::variant_probe(work, "miss", "vm-variant-miss"),
+        Scenario::VmVariantBind => vm::variant_probe(work, "bind", "vm-variant-bind"),
         Scenario::RecordFieldsStripped => vm::benchmark_image(
             "vm_record_fields.rils",
             work,

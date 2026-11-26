@@ -111,6 +111,7 @@ def main() -> int:
         "scenario",
         choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "vm-modular-loop", "vm-record-fields", "vm-record-fields-stripped", "ast-variant-match", "vm-variant-match", "vm-variant-match-stripped", "load-record-fields", "load-record-fields-stripped",
                  "vm-record-read", "vm-record-write", "ast-record-read", "ast-record-write", "ast-record-match", "vm-record-match",
+                 "vm-variant-tag", "vm-variant-miss", "vm-variant-bind",
                  "vm-native-number-returns", "vm-native-string-returns", "vm-native-iterator-returns", "vm-iterator-next", "ast-iterator-next", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers", "storage-projection-read", "storage-projection-write"],
     )
     parser.add_argument("--warmups", type=int, default=3)

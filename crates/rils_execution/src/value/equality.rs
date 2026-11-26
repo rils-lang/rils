@@ -41,9 +41,11 @@ pub fn borrowed_equal(left: &Value, right: &Value) -> Result<bool, String> {
 /// Match a literal against the original referent, without copying a borrowed value.
 /// This dereferences the scrutinee only; ordinary reference equality keeps its identity rules.
 pub fn literal_matches(literal: &Value, value: &Value) -> Result<bool, String> {
-    with_read(literal, false, |literal| {
-        super::borrowed::with_referent(value, |value| compare(literal, value))
-    })??
+    super::borrowed::with_referent(value, |read| literal_matches_read(literal, read))?
+}
+
+pub(crate) fn literal_matches_read(literal: &Value, read: Read<'_>) -> Result<bool, String> {
+    with_read(literal, false, |literal| compare(literal, read))?
 }
 
 fn compare(left: Read<'_>, right: Read<'_>) -> Result<bool, String> {

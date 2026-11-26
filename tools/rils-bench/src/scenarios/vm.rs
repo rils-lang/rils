@@ -64,6 +64,24 @@ pub(super) fn modular_loop(work: usize) -> Result<Benchmark, String> {
     )
 }
 
+pub(super) fn variant_probe(
+    work: usize,
+    function: &'static str,
+    name: &'static str,
+) -> Result<Benchmark, String> {
+    let count = i32::try_from(work).map_err(|_| "work exceeds i32")?;
+    let count = Value::from(rils_runtime::value::native_i32(count));
+    benchmark_case(
+        "variant_probe.rils",
+        function,
+        work,
+        count.clone(),
+        count,
+        name,
+        Some("i32"),
+    )
+}
+
 pub(super) fn benchmark_case(
     case_name: &'static str,
     function: &'static str,
