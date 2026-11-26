@@ -117,16 +117,36 @@ impl Checker<'_> {
                         fields: self.declarations.record_fields(ty)?,
                     }
                 }
-                // Host enum paths have already been resolved by the host type table.
-                Pattern::Path { path, .. } if self.declarations.enum_variants(ty).is_empty() => {
-                    let Type::Named { name, .. } = ty else {
+                // Manifest variants may have no source export. Their resolved owner
+                // must still agree with the scrutinee before they count toward coverage.
+                Pattern::Path { .. } => {
+                    let (owner, member) = path.rsplit_once("::")?;
+                    let owner = if owner == "Self" {
+                        self.impl_type.clone()?
+                    } else {
+                        self.declarations.constructor_type(owner, &[], &self.module)
+                    };
+                    let Type::Named { name, .. } = owner else {
                         return None;
                     };
-                    let variant = path.last()?;
-                    self.enums
-                        .get(name)?
-                        .contains(variant)
-                        .then(|| Constructor::unit(variant.clone()))?
+                    if !self
+                        .enums
+                        .get(&name)?
+                        .iter()
+                        .any(|variant| variant == member)
+                    {
+                        return None;
+                    }
+                    if !matches!(ty, Type::Named { name: expected, .. } if expected == &name) {
+                        if ty.is_type_witness() {
+                            self.diagnostics.push(AnalysisDiagnostic::error(
+                                format!("variant `{path}` does not belong to matched type `{ty}`"),
+                                pattern.span(),
+                            ));
+                        }
+                        return None;
+                    }
+                    Constructor::unit(member.to_owned())
                 }
                 _ => return None,
             }

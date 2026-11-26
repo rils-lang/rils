@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::{
     analysis::AnalysisDiagnostic,
-    ast::{Block, EnumVariant, Expr, Literal, MatchArm, Pattern, Program, Stmt},
+    ast::{Block, Expr, Literal, MatchArm, Pattern, Program, Stmt},
     semantic::ExpressionTypes,
     source::Span,
     types::Type,
@@ -31,6 +31,7 @@ pub(crate) fn analyze(
 struct Checker<'a> {
     expression_types: ExpressionTypes<'a>,
     enums: HashMap<String, Vec<String>>,
+    impl_type: Option<Type>,
     declarations: &'a crate::semantic::DeclarationTypeResolver,
     module: Vec<String>,
     diagnostics: Vec<AnalysisDiagnostic>,
@@ -49,6 +50,7 @@ impl<'a> Checker<'a> {
             declarations,
             module: module.to_vec(),
             enums: HashMap::new(),
+            impl_type: None,
             diagnostics: Vec::new(),
         };
         if let Some(host) = host_contract {
@@ -56,7 +58,13 @@ impl<'a> Checker<'a> {
                 if let Some(host_enum) = declaration.enum_definition.as_ref() {
                     checker.enums.insert(
                         declaration.name.clone(),
-                        host_enum.variants.keys().cloned().collect(),
+                        host_enum
+                            .variants
+                            .keys()
+                            .cloned()
+                            // An unnamed bit combination can only be covered by a catch-all.
+                            .chain(host_enum.flags.then(|| "_".to_owned()))
+                            .collect(),
                     );
                 }
             }
@@ -87,11 +95,7 @@ impl<'a> Checker<'a> {
                         crate::semantic::source_type_path(module, name),
                         variants
                             .iter()
-                            .map(|variant| match variant {
-                                EnumVariant::Unit { name, .. }
-                                | EnumVariant::Tuple { name, .. }
-                                | EnumVariant::Record { name, .. } => name.clone(),
-                            })
+                            .map(|variant| variant.name().to_owned())
                             .collect(),
                     );
                 }
@@ -140,12 +144,18 @@ impl<'a> Checker<'a> {
                 }
                 true
             }
-            Stmt::Impl { methods, .. } => {
+            Stmt::Impl {
+                target, methods, ..
+            } => {
+                let previous = self
+                    .impl_type
+                    .replace(self.declarations.resolve(target, &self.module));
                 for method in methods {
                     if !crate::ast::has_compiler_internal_attribute(&method.attributes) {
                         self.function(method.return_type.as_ref(), &method.body);
                     }
                 }
+                self.impl_type = previous;
                 true
             }
             Stmt::While {

@@ -402,27 +402,7 @@ impl HostContract {
         for module in fragment.modules() {
             self.register_module(&module.name, module.version)?;
         }
-        for declaration in fragment.types() {
-            if let Some(enum_definition) = declaration.enum_definition.as_ref() {
-                self.register_enum_type(
-                    &declaration.name,
-                    enum_definition.underlying_type,
-                    enum_definition.flags,
-                    enum_definition
-                        .variants
-                        .iter()
-                        .map(|(name, value)| (name.clone(), *value)),
-                )?;
-            } else if let Some(layout) = declaration.value_layout {
-                self.register_value_type(&declaration.name, layout)?;
-            } else {
-                self.register_type(
-                    &declaration.name,
-                    declaration.base_type.as_deref(),
-                    declaration.transport,
-                )?;
-            }
-        }
+        self.merge_types(fragment)?;
         for function in fragment.functions() {
             if let Some(existing) = self
                 .functions_named(&function.name)
@@ -445,6 +425,38 @@ impl HostContract {
                 function.thread_affinity,
                 function.receiver,
             )?;
+        }
+        Ok(())
+    }
+
+    /// Prepare the combined type schemas for a host that installs call handlers separately.
+    pub fn with_type_declarations(&self, fragment: &Self) -> Result<Self, String> {
+        let mut combined = self.clone();
+        combined.merge_types(fragment)?;
+        Ok(combined)
+    }
+
+    fn merge_types(&mut self, fragment: &Self) -> Result<(), String> {
+        for declaration in fragment.types() {
+            if let Some(enum_definition) = declaration.enum_definition.as_ref() {
+                self.register_enum_type(
+                    &declaration.name,
+                    enum_definition.underlying_type,
+                    enum_definition.flags,
+                    enum_definition
+                        .variants
+                        .iter()
+                        .map(|(name, value)| (name.clone(), *value)),
+                )?;
+            } else if let Some(layout) = declaration.value_layout {
+                self.register_value_type(&declaration.name, layout)?;
+            } else {
+                self.register_type(
+                    &declaration.name,
+                    declaration.base_type.as_deref(),
+                    declaration.transport,
+                )?;
+            }
         }
         Ok(())
     }

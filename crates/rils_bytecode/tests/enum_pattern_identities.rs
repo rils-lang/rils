@@ -110,3 +110,38 @@ fn rejected_redeclarations_preserve_record_pattern_slots_in_a_live_engine() {
         );
     }
 }
+
+#[test]
+fn enum_pattern_identities_check_host_owners_and_unnamed_flags_combinations() {
+    use rils_bytecode::{HostContract, compile_with_host};
+    use rils_runtime::IntegerType;
+    let mut host = HostContract::new();
+    for name in ["host::Status", "host::Other"] {
+        host.register_enum_type(
+            name,
+            IntegerType::U32,
+            true,
+            [("Ready".into(), 128), ("Waiting".into(), 1)],
+        )
+        .unwrap();
+    }
+    for (source, message) in [
+        (
+            include_str!("fixtures/enum_pattern_identities/host_missing_fallback.rils"),
+            "missing _",
+        ),
+        (
+            include_str!("fixtures/enum_pattern_identities/host_wrong_owner.rils"),
+            "does not belong",
+        ),
+    ] {
+        let errors = rils_frontend::analyze_with_host(source, &host)
+            .unwrap()
+            .diagnostics;
+        assert!(
+            errors.iter().any(|error| error.message.contains(message)),
+            "{message}: {errors:?}"
+        );
+        assert!(compile_with_host(source, &host).is_err());
+    }
+}

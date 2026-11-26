@@ -236,8 +236,7 @@ impl Engine {
         )
         .map_err(driver_error_to_rils)?;
         if project.manifest_path().is_some() {
-            execute_project(sources, &mut self.interpreter, &HostContract::new())
-                .map_err(RilsError::Runtime)
+            execute_project(sources, &mut self.interpreter).map_err(RilsError::Runtime)
         } else {
             let program = sources.prepared_root_program();
             let analysis = self.interpreter.analyze_program(&program);
@@ -260,8 +259,8 @@ pub fn eval_value(source: &str) -> Result<Value, RilsError> {
 fn execute_project(
     sources: &mut ProjectSources,
     interpreter: &mut Interpreter,
-    host: &HostContract,
 ) -> Result<Value, RuntimeError> {
+    let host = &interpreter.installed_host_types;
     sources.analyze_project(host);
     let project = sources.project_id();
     let session = sources.session();

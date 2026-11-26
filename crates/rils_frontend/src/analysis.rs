@@ -145,6 +145,18 @@ pub fn analyze_program_with_declarations(
     host_types: &HashSet<String>,
     declarations: Option<&crate::semantic::DeclarationTypeResolver>,
 ) -> DocumentAnalysis {
+    analyze_session_program(program, host_functions, host_types, declarations, None)
+}
+
+/// Include installed manifest types when resolving patterns in a persistent interpreter.
+#[doc(hidden)]
+pub fn analyze_session_program(
+    program: &Program,
+    host_functions: &HashMap<String, FunctionSignature>,
+    host_types: &HashSet<String>,
+    declarations: Option<&crate::semantic::DeclarationTypeResolver>,
+    host_contract: Option<&rils_host::HostContract>,
+) -> DocumentAnalysis {
     let host_type_resolutions = crate::resolve_host_types(program, SourceId::UNKNOWN, host_types);
     let resolution_errors = host_type_resolutions.errors().to_vec();
     let mut analysis = Analyzer::new(AnalyzerInput {
@@ -155,7 +167,7 @@ pub fn analyze_program_with_declarations(
         external_exports: &HashMap::new(),
         module_path: &[],
         host_type_resolutions: &host_type_resolutions,
-        host_contract: None,
+        host_contract,
         declaration_types: declarations,
     })
     .analyze(program, program, &host_type_resolutions);
