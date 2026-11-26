@@ -95,11 +95,9 @@ impl Server {
         self.compilation
             .sources()
             .source_file(source_id)
-            .and_then(|file| file_uri_to_path(&file.name))
-            .and_then(|path| self.project_for_source(source_id)?.module_for_file(&path))
-            .map(|file| {
-                file.module_path
-                    .split("::")
+            .and_then(|file| self.paths().module(&file.name))
+            .map(|path| {
+                path.split("::")
                     .filter(|part| !part.is_empty())
                     .map(str::to_owned)
                     .collect::<Vec<_>>()

@@ -18,6 +18,7 @@ fn external_function_exports_share_editor_signatures_and_reference_identity() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::with_loose(contract.clone()),
         projects: vec![Project::from_file(root.join("rils.toml")).unwrap()],
         compilation: CompilationSession::default(),

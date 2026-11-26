@@ -107,6 +107,52 @@ mod member_details;
 mod unfinished_edits;
 
 #[test]
+fn ranged_edits_reach_queries_and_idle_diagnostics_at_the_current_version() {
+    let path = fixture("live_updates/call_edit.rils");
+    let source = fs::read_to_string(&path).unwrap();
+    let uri = uri(&path);
+    let mut client = Client::start(json!({"capabilities": {}}), None);
+    open(&mut client, &path, &source);
+    let token = at(&path, &source, "17i32", 0)["position"].clone();
+    let end = at(&path, &source, "17i32", 5)["position"].clone();
+    let replace = |start: &Value, end: &Value, text: &str| json!({"range":{"start":start,"end":end},"text":text});
+    let change = |client: &mut Client, version, edits: Value| {
+        client.notify(
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":uri,"version":version},"contentChanges":edits}),
+        )
+    };
+    change(&mut client, 2, json!([replace(&token, &end, "true")]));
+    let response = client.request("textDocument/hover", at(&path, &source, "let before", 4));
+    assert!(
+        response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("before: bool"),
+        "{response}"
+    );
+    let bool_end = at(&path, &source, "17i32", 4)["position"].clone();
+    change(&mut client, 3, json!([replace(&token, &bool_end, "17i32")]));
+    assert_eq!(client.wait_for_diagnostics(&uri, 3), json!([]));
+    // Malformed transactions and duplicate versions cannot partially change the buffer.
+    change(
+        &mut client,
+        4,
+        json!([replace(&token, &end, "true"), {"range": {}, "text": "bad"}]),
+    );
+    change(&mut client, 3, json!([replace(&token, &end, "true")]));
+    let response = client.request("textDocument/hover", at(&path, &source, "let before", 4));
+    assert!(
+        response["result"]["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("before: i32"),
+        "{response}"
+    );
+    client.shutdown();
+}
+
+#[test]
 fn selected_method_drives_signatures_and_definition_locations() {
     let project = fixture("trait_derive_symbols");
     let main = project.join("src/main.rils");

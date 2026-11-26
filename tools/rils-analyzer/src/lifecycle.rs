@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn start() -> Result<(), AnyError> {
     let (connection, io_threads) = Connection::stdio();
     let capabilities = json!({
-        "textDocumentSync": 1,
+        "textDocumentSync": 2,
         "definitionProvider": true,
         "referencesProvider": true,
         "hoverProvider": true,
@@ -34,6 +34,7 @@ pub(super) fn start() -> Result<(), AnyError> {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -54,7 +55,30 @@ pub(super) fn start() -> Result<(), AnyError> {
 impl Server {
     pub(super) fn run(&mut self, builtin_documents: bool) -> Result<(), AnyError> {
         let mut shutting_down = false;
-        while let Ok(message) = self.connection.receiver.recv() {
+        let mut edits = PendingEdits::default();
+        loop {
+            let message = if let Some(wait) = edits.wait() {
+                if wait.is_zero() {
+                    edits.flush(self)?;
+                    continue;
+                }
+                match self.connection.receiver.recv_timeout(wait) {
+                    Ok(message) => message,
+                    Err(_) => {
+                        edits.flush(self)?;
+                        continue;
+                    }
+                }
+            } else if let Ok(message) = self.connection.receiver.recv() {
+                message
+            } else {
+                return Ok(());
+            };
+            // Preserve wire order across queries, close/reopen and host changes.
+            if !matches!(&message, Message::Notification(n) if n.method == "textDocument/didChange")
+            {
+                edits.flush(self)?;
+            }
             match message {
                 Message::Request(request) => {
                     if shutting_down {
@@ -84,7 +108,7 @@ impl Server {
                         continue;
                     }
                     let method = notification.method.clone();
-                    if let Err(error) = self.handle_notification(notification) {
+                    if let Err(error) = self.dispatch_notification(notification, &mut edits) {
                         self.show_workspace_error(format!(
                             "Rils notification `{method}` failed: {error}"
                         ))?;
@@ -93,39 +117,35 @@ impl Server {
                 Message::Response(_) => {}
             }
         }
-        Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn handle_notification(
         &mut self,
         notification: Notification,
+    ) -> Result<(), AnyError> {
+        let mut edits = PendingEdits::default();
+        self.dispatch_notification(notification, &mut edits)?;
+        edits.flush(self)
+    }
+
+    fn dispatch_notification(
+        &mut self,
+        notification: Notification,
+        edits: &mut PendingEdits,
     ) -> Result<(), AnyError> {
         match notification.method.as_str() {
             "textDocument/didOpen" => {
                 let uri = string_at(&notification.params, &["textDocument", "uri"])?;
                 let text = string_at(&notification.params, &["textDocument", "text"])?;
-                self.open_document(uri, text)?;
+                self.open_document(
+                    uri,
+                    text,
+                    edit_batch::document_version(&notification.params)?,
+                )?;
             }
             "textDocument/didChange" => {
-                let uri = string_at(&notification.params, &["textDocument", "uri"])?;
-                let changes = notification
-                    .params
-                    .get("contentChanges")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| invalid_data("missing contentChanges array"))?;
-                let mut text = None;
-                for change in changes {
-                    if change.get("range").is_some() {
-                        return Err(invalid_data(
-                            "incremental changes are unsupported; send full document text",
-                        ));
-                    }
-                    text = Some(string_at(change, &["text"])?);
-                }
-                let Some(text) = text else {
-                    return Ok(());
-                };
-                self.update_document(uri, text)?;
+                edits.change(self, &notification.params)?;
             }
             "textDocument/didClose" => {
                 let uri = normalize_document_uri(&string_at(

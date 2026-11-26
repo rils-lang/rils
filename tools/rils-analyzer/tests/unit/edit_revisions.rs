@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn incremental_edits_apply_in_order_in_utf16_coordinates() {
+    let edit = |sl, sc, el, ec, text: &str| {
+        json!({"range": {
+        "start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}
+    }, "text": text})
+    };
+    for newline in ["\n", "\r\n", "\r"] {
+        let initial = format!("甲🦀Z{newline}beta");
+        let edits = [edit(0, 1, 0, 3, "乙"), edit(0, 2, 1, 1, "/")];
+        assert_eq!(
+            text_changes::apply(Some(&initial), &edits)
+                .unwrap()
+                .as_deref(),
+            Some("甲乙/eta")
+        );
+        for invalid in [edit(0, 2, 0, 3, ""), edit(1, 0, 0, 1, "")] {
+            assert!(text_changes::apply(None, &[json!({"text": initial}), invalid]).is_err());
+        }
+    }
+    assert!(text_changes::apply(None, &[edit(0, 0, 0, 0, "x")]).is_err());
+    assert_eq!(text_changes::apply(Some("x"), &[]).unwrap(), None);
+}
+
+#[test]
 fn edits_refresh_highlighting_and_new_symbol_definitions() {
     let uri = "file:///edit-revisions.rils";
     let (connection, _client) = Connection::memory();
@@ -8,6 +32,7 @@ fn edits_refresh_highlighting_and_new_symbol_definitions() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),

@@ -5,6 +5,7 @@ impl Server {
     pub(super) fn load_projects(&mut self, initialization: &Value) -> Result<(), AnyError> {
         let mut seen = HashSet::new();
         self.projects.clear();
+        self.project_paths.take();
         let stdlib_root = match language_package_root() {
             Ok(root) => Some(root),
             Err(error) => {
@@ -130,13 +131,14 @@ impl Server {
                 .unwrap_or(self.projects.len());
             self.projects.insert(index, project);
         }
+        self.project_paths.take();
         self.load_sources(files)?;
         Ok(true)
     }
 
     fn load_sources(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Result<(), AnyError> {
         for path in files {
-            let uri = path_to_file_uri(&path);
+            let uri = self.paths().uri(&path).to_owned();
             if self.documents.contains_key(&uri) {
                 self.workspace_documents.insert(uri);
                 continue;
@@ -158,7 +160,7 @@ impl Server {
                     break;
                 }
             };
-            let capabilities = self.parse_capabilities_for_uri(&uri);
+            let capabilities = self.paths().capabilities(&uri);
             self.compilation
                 .update_source(source_id, uri.clone(), text.clone(), capabilities);
             self.workspace_documents.insert(uri.clone());

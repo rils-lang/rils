@@ -27,6 +27,8 @@ use rils_frontend::semantic::DeclarationTypeResolver;
 
 mod document_analysis;
 mod document_state;
+mod edit_batch;
+use edit_batch::PendingEdits;
 mod edit_recovery;
 mod host_contexts;
 mod host_manifests;
@@ -36,6 +38,7 @@ mod server_state;
 use server_state::{Document, Server};
 mod project_completion;
 mod project_index;
+mod project_paths;
 mod project_semantics;
 mod workspace_loading;
 
@@ -54,6 +57,7 @@ mod navigation;
 mod signature_help;
 mod support;
 mod symbols;
+mod text_changes;
 mod workspace;
 
 use support::*;

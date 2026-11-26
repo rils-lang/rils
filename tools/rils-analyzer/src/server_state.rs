@@ -13,6 +13,7 @@ pub(super) struct EditorCache {
 
 pub(super) struct Document {
     pub(super) source_id: SourceId,
+    pub(super) version: Option<i32>,
     pub(super) text: String,
     pub(super) analysis: Result<Arc<DocumentAnalysis>, FrontendError>,
     pub(super) editor: EditorCache,
@@ -32,6 +33,7 @@ impl Document {
     pub(super) fn pending(source_id: SourceId, text: String) -> Self {
         Self {
             source_id,
+            version: None,
             text,
             analysis: Ok(Arc::default()),
             editor: Default::default(),
@@ -45,6 +47,7 @@ pub(super) struct Server {
     pub(super) workspace_documents: HashSet<String>,
     pub(super) hosts: HostContexts,
     pub(super) projects: Vec<Project>,
+    pub(super) project_paths: OnceCell<project_paths::ProjectPaths>,
     pub(super) compilation: CompilationSession,
     pub(super) next_source_id: u32,
 }
