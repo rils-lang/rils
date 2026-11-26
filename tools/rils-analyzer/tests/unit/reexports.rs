@@ -8,6 +8,7 @@ fn workspace() -> (Server, Connection, PathBuf) {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: ["one", "two"]
             .into_iter()
@@ -39,6 +40,82 @@ fn declared_id(server: &Server, uri: &str, name: &str) -> rils_frontend::DefId {
         .find(|definition| definition.name == name && definition.kind == SymbolKind::Function)
         .unwrap()
         .id
+}
+
+#[test]
+fn edit_batch_publishes_each_affected_document_once_using_the_last_successful_parse() {
+    let (mut server, client, root) = workspace();
+    server.load_workspace().unwrap();
+    let origin = path_to_file_uri(&root.join("one/src/origin.rils"));
+    let main = path_to_file_uri(&root.join("one/src/main.rils"));
+    let other = server
+        .project_snapshot(&server.projects[1])
+        .unwrap()
+        .clone();
+    let mut edits = PendingEdits::default();
+    for (version, text) in [
+        (
+            2,
+            include_str!("../fixtures/reexports/origin_reordered.rils"),
+        ),
+        (3, include_str!("../fixtures/reexports/invalid_edit.rils")),
+    ] {
+        edits
+            .change(
+                &mut server,
+                &json!({"textDocument":{"uri":origin,"version":version},
+            "contentChanges":[{"text":text}]}),
+            )
+            .unwrap();
+    }
+    assert!(client.receiver.is_empty());
+    edits.flush(&mut server).unwrap();
+    let mut published = HashSet::new();
+    for message in client.receiver.try_iter() {
+        let Message::Notification(notification) = message else {
+            panic!("{message:?}")
+        };
+        assert_eq!(notification.method, "textDocument/publishDiagnostics");
+        let uri = notification.params["uri"].as_str().unwrap().to_owned();
+        if uri == origin {
+            assert_eq!(notification.params["version"], 3);
+            assert!(
+                !notification.params["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert!(published.insert(uri));
+    }
+    assert!(published.contains(&origin) && published.contains(&main));
+    assert_eq!(published.len(), server.projects[0].modules().len());
+    assert!(Arc::ptr_eq(
+        &other,
+        server.project_snapshot(&server.projects[1]).unwrap()
+    ));
+    let source = server.documents[&origin].source_id;
+    let valid = server
+        .compilation
+        .sources()
+        .last_valid_parse(source)
+        .unwrap();
+    let symbol = server
+        .project_snapshot(&server.projects[0])
+        .unwrap()
+        .analysis()
+        .def_map
+        .definitions()
+        .find(|symbol| symbol.name == "inserted" && symbol.span.source == source)
+        .unwrap();
+    assert_eq!(
+        symbol.span,
+        valid
+            .statements
+            .iter()
+            .find_map(|statement| declaration_name_span(statement, "inserted"))
+            .unwrap()
+    );
 }
 
 #[test]

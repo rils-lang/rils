@@ -118,6 +118,22 @@ impl Client {
             }}),
         );
     }
+    pub fn wait_for_diagnostics(&mut self, uri: &str, version: i32) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .expect("waiting for idle diagnostics");
+            let found = message["method"] == "textDocument/publishDiagnostics"
+                && message["params"]["uri"] == uri
+                && message["params"]["version"] == version;
+            self.notifications.push(message);
+            if found {
+                return self.notifications.last().unwrap()["params"]["diagnostics"].clone();
+            }
+        }
+    }
     pub fn assert_healthy(&mut self) {
         let response = self.request(
             "textDocument/documentSymbol",

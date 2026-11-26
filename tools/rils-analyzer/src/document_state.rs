@@ -2,52 +2,6 @@
 use super::*;
 
 impl Server {
-    pub(super) fn parse_capabilities_for_uri(&self, uri: &str) -> ParseCapabilities {
-        if self.projects.iter().any(|project| {
-            matches!(project.origin(), ProjectOrigin::Language(_))
-                && (project
-                    .modules()
-                    .any(|file| path_to_file_uri(&file.path) == uri)
-                    || project
-                        .prelude()
-                        .is_some_and(|path| path_to_file_uri(path) == uri))
-        }) {
-            ParseCapabilities::STANDARD_LIBRARY
-        } else {
-            ParseCapabilities::USER
-        }
-    }
-
-    pub(super) fn project_for_source(&self, source_id: SourceId) -> Option<&Project> {
-        let uri = self
-            .compilation
-            .sources()
-            .source_file(source_id)
-            .map(|file| file.name.as_str())?;
-        self.projects
-            .iter()
-            .find(|project| {
-                project
-                    .modules()
-                    .any(|file| path_to_file_uri(&file.path) == uri)
-                    || project
-                        .prelude()
-                        .is_some_and(|path| path_to_file_uri(path) == uri)
-            })
-            .or_else(|| {
-                // Newly opened files may not be in the last workspace scan yet.
-                // The nearest project owns their host environment, including nested projects.
-                let path = file_uri_to_path(uri)?;
-                self.projects
-                    .iter()
-                    .filter(|project| {
-                        file_uri_to_path(&path_to_file_uri(project.root()))
-                            .is_some_and(|root| path.starts_with(root))
-                    })
-                    .max_by_key(|project| project.root().components().count())
-            })
-    }
-
     pub(crate) fn parse_tokens(
         &self,
         source_id: SourceId,
@@ -80,7 +34,12 @@ impl Server {
             })?
     }
 
-    pub(super) fn open_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
+    pub(super) fn open_document(
+        &mut self,
+        uri: String,
+        text: String,
+        version: Option<i32>,
+    ) -> Result<(), AnyError> {
         let uri = normalize_document_uri(&uri);
         let discovered = match self.discover_document_project(&uri) {
             Ok(discovered) => discovered,
@@ -89,48 +48,23 @@ impl Server {
                 false
             }
         };
-        self.analyze_document_update(uri, text, discovered)
+        self.analyze_document_update(uri, text, version, discovered)
     }
 
     pub(super) fn update_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
-        self.analyze_document_update(normalize_document_uri(&uri), text, false)
+        self.analyze_document_update(normalize_document_uri(&uri), text, None, false)
     }
 
     fn analyze_document_update(
         &mut self,
         uri: String,
         text: String,
+        version: Option<i32>,
         project_changed: bool,
     ) -> Result<(), AnyError> {
-        if !project_changed
-            && self
-                .documents
-                .get(&uri)
-                .is_some_and(|document| document.text == text)
-        {
-            let document = &self.documents[&uri];
-            return self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis));
-        }
-        let source_id = self.source_id_for_uri(&uri)?;
-        let capabilities = self
-            .compilation
-            .sources()
-            .parse_capabilities(source_id)
-            .unwrap_or_else(|| self.parse_capabilities_for_uri(&uri));
-        self.compilation
-            .update_source(source_id, uri.clone(), text.clone(), capabilities);
-        self.documents
-            .insert(uri.clone(), Document::pending(source_id, text));
-        if let Some(affected) = self.projects_affected_by_source(source_id) {
-            self.reanalyze_selected_projects(Some(&affected));
-            self.publish_project_diagnostics(&affected)?;
-        } else {
-            let analysis = self.analyze_source(source_id, &HashMap::new());
-            self.documents.get_mut(&uri).unwrap().analysis = analysis;
-            let document = &self.documents[&uri];
-            self.publish_diagnostics(&uri, diagnostics(&document.text, &document.analysis))?;
-        }
-        Ok(())
+        let mut edits = PendingEdits::default();
+        edits.record(self, uri, text, version, project_changed)?;
+        edits.flush(self)
     }
 
     pub(super) fn close_document(&mut self, uri: String) -> Result<(), AnyError> {
@@ -153,18 +87,6 @@ impl Server {
             self.documents.remove(&uri);
         }
         self.publish_diagnostics(&uri, Vec::new())
-    }
-
-    fn publish_project_diagnostics(&self, projects: &HashSet<PathBuf>) -> Result<(), AnyError> {
-        for (uri, document) in &self.documents {
-            if self
-                .project_for_source(document.source_id)
-                .is_some_and(|project| projects.contains(project.root()))
-            {
-                self.publish_diagnostics(uri, diagnostics(&document.text, &document.analysis))?;
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn source_id_for_uri(&mut self, uri: &str) -> Result<SourceId, AnyError> {
@@ -214,11 +136,15 @@ impl Server {
         uri: &str,
         diagnostics: Vec<Value>,
     ) -> Result<(), AnyError> {
+        let mut params = json!({ "uri": uri, "diagnostics": diagnostics });
+        if let Some(version) = self.documents.get(uri).and_then(|doc| doc.version) {
+            params["version"] = version.into();
+        }
         self.connection
             .sender
             .send(Message::Notification(Notification::new(
                 "textDocument/publishDiagnostics".to_owned(),
-                json!({ "uri": uri, "diagnostics": diagnostics }),
+                params,
             )))?;
         Ok(())
     }

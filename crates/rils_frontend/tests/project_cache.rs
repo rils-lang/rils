@@ -126,6 +126,73 @@ fn project_cache_tracks_empty_inputs_initialization_and_parser_capabilities() {
 }
 
 #[test]
+fn unfinished_editor_text_reuses_installed_syntax_and_dependents_until_the_next_valid_edit() {
+    let mut session = CompilationSession::default();
+    let host = HostContract::new();
+    let (library, source) = project(&mut session, "library", BEFORE);
+    let (app, _) = project(&mut session, "app", "fn main() {}");
+    session.project_mut(app).unwrap().add_dependency(library);
+    let exports = session.analyze_project_cached(library, &host).unwrap();
+    let consumer = session.analyze_project_cached(app, &host).unwrap();
+    for invalid in ["fn unfinished(", "fn unfinished(x:"] {
+        assert!(
+            session
+                .update_editor_source(
+                    source,
+                    "library.rils".into(),
+                    invalid.into(),
+                    ParseCapabilities::USER
+                )
+                .is_some()
+        );
+        assert!(session.sources().parse_result(source).unwrap().is_err());
+        assert!(Arc::ptr_eq(
+            &exports,
+            session.project_snapshot(library, &host).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &consumer,
+            session.project_snapshot(app, &host).unwrap()
+        ));
+    }
+    assert!(
+        session
+            .update_editor_source(
+                source,
+                "library.rils".into(),
+                AFTER.into(),
+                ParseCapabilities::USER
+            )
+            .is_none()
+    );
+    assert!(session.project_snapshot(library, &host).is_none());
+    assert!(session.project_snapshot(app, &host).is_none());
+    // Another invalid edit in the same batch cannot resurrect the older snapshot.
+    assert!(
+        session
+            .update_editor_source(
+                source,
+                "library.rils".into(),
+                "fn (".into(),
+                ParseCapabilities::USER
+            )
+            .is_some()
+    );
+    assert!(session.project_snapshot(library, &host).is_none());
+    assert!(
+        session
+            .update_editor_source(
+                source,
+                "library.rils".into(),
+                "fn (".into(),
+                ParseCapabilities::STANDARD_LIBRARY
+            )
+            .is_none()
+    );
+    assert!(session.sources().last_valid_parse(source).is_none());
+}
+
+#[test]
 fn project_cache_separates_invalid_input_from_retained_declaration_revisions() {
     let mut session = CompilationSession::default();
     let (id, source) = project(&mut session, "api", BEFORE);

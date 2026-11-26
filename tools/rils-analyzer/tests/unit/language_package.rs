@@ -79,6 +79,7 @@ fn standard_library_signature_bodies_do_not_publish_user_diagnostics() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: vec![
             Project::from_language_package(
@@ -180,6 +181,7 @@ fn workspace_projects_receive_the_standard_library_prelude_dependency() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),

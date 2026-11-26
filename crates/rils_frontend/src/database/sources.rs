@@ -167,6 +167,12 @@ impl SourceDatabase {
             .and_then(|entry| entry.last_valid.clone())
     }
 
+    pub(super) fn retained_syntax_error(&self, id: SourceId) -> Option<FrontendError> {
+        let entry = self.sources.get(&id)?;
+        entry.last_valid.as_ref()?;
+        entry.parsed.as_ref().err().cloned()
+    }
+
     pub fn source_files(&self) -> Vec<SourceFile> {
         self.sources
             .values()

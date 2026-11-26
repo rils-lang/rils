@@ -59,6 +59,35 @@ impl CompilationSession {
         if previous == self.sources.generation(id) {
             return;
         }
+        self.invalidate_source_projects(id);
+    }
+
+    /// For editors that install the last successful parse as project syntax.
+    /// A parse error with identical retained syntax changes the document revision,
+    /// but leaves the installed declarations, tokens for trait defaults and all
+    /// dependent project inputs intact. The caller must show the returned error
+    /// in place of this source's old document view.
+    pub fn update_editor_source(
+        &mut self,
+        id: SourceId,
+        name: String,
+        text: String,
+        capabilities: ParseCapabilities,
+    ) -> Option<FrontendError> {
+        let previous = self.sources.generation(id);
+        self.sources
+            .set_source_with_id_and_capabilities(id, name, text, capabilities);
+        if let Some(error) = self.sources.retained_syntax_error(id) {
+            self.advance_retained_source(id, previous);
+            return Some(error);
+        }
+        if previous != self.sources.generation(id) {
+            self.invalidate_source_projects(id);
+        }
+        None
+    }
+
+    fn invalidate_source_projects(&mut self, id: SourceId) {
         let affected = self
             .projects
             .iter()

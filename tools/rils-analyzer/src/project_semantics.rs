@@ -37,7 +37,7 @@ impl Server {
                 .compilation
                 .sources()
                 .parse_capabilities(document.source_id)
-                .unwrap_or_else(|| self.parse_capabilities_for_uri(uri));
+                .unwrap_or_else(|| self.paths().capabilities(uri));
             self.compilation.update_source(
                 document.source_id,
                 uri.clone(),
@@ -106,7 +106,7 @@ impl Server {
             let mut programs = Vec::new();
             let mut scripts = Vec::new();
             for file in project.modules() {
-                if let Some(document) = self.documents.get(&path_to_file_uri(&file.path)) {
+                if let Some(document) = self.documents.get(self.paths().uri(&file.path)) {
                     let module = index.register(&file.module_path, document.source_id);
                     if let Some(package) = &file.dependency {
                         index.register_dependency_source(document.source_id, package);
@@ -131,7 +131,7 @@ impl Server {
             }
             let prelude_program = project.prelude().and_then(|path| {
                 self.documents
-                    .get(&path_to_file_uri(path))
+                    .get(self.paths().uri(path))
                     .and_then(|document| {
                         index.set_entry_source(document.source_id);
                         self.parse_source(document.source_id).ok().or_else(|| {

@@ -307,6 +307,7 @@ fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
     documents.insert(
         uri.to_owned(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id,
             text: text.into(),
@@ -323,6 +324,7 @@ fn test_server(uri: &str, text: &str, host_contract: HostContract) -> Server {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::with_loose(host_contract),
         projects: Vec::new(),
         compilation,
@@ -552,6 +554,7 @@ fn hover_shows_expanded_type_aliases() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
@@ -562,6 +565,7 @@ fn hover_shows_expanded_type_aliases() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -654,6 +658,7 @@ fn hover_describes_manifest_host_types() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
@@ -671,6 +676,7 @@ fn hover_describes_manifest_host_types() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1131,6 +1137,7 @@ fn completes_host_modules_functions_and_aliases() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
@@ -1142,6 +1149,7 @@ fn completes_host_modules_functions_and_aliases() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1228,6 +1236,7 @@ fn completes_inherited_methods_for_named_host_types() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
@@ -1243,6 +1252,7 @@ fn completes_inherited_methods_for_named_host_types() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::with_loose(contract),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1275,6 +1285,7 @@ fn completes_integer_intrinsic_methods_and_associated_functions() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::UNKNOWN,
             text: text.into(),
@@ -1285,6 +1296,7 @@ fn completes_integer_intrinsic_methods_and_associated_functions() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1343,6 +1355,7 @@ fn completes_float_intrinsic_methods() {
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
@@ -1353,6 +1366,7 @@ fn completes_float_intrinsic_methods() {
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1396,6 +1410,7 @@ text."#;
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
@@ -1411,6 +1426,7 @@ text."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1446,6 +1462,7 @@ text."#;
     documents.insert(
         expression_uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(2),
             text: expression_text.into(),
@@ -1461,6 +1478,7 @@ text."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1573,6 +1591,7 @@ iterator."#;
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
@@ -1588,6 +1607,7 @@ iterator."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1633,6 +1653,7 @@ iterator."#;
     documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(1),
             text: text.into(),
@@ -1648,6 +1669,7 @@ iterator."#;
         connection,
         documents,
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -1708,6 +1730,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: vec![project],
         compilation: CompilationSession::default(),
@@ -1881,6 +1904,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id,
             text: grouped.into(),
@@ -1907,6 +1931,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id,
             text: grouped_valid.into(),
@@ -1965,6 +1990,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     server.documents.insert(
         uri.clone(),
         Document {
+            version: None,
             editor: Default::default(),
             source_id,
             text: grouped_alias.into(),
@@ -2025,6 +2051,7 @@ fn project_exports_are_scoped_to_their_own_project() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: vec![first, second],
         compilation: CompilationSession::default(),
@@ -2142,6 +2169,7 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
@@ -2276,6 +2304,7 @@ fn task_board_project_resolves_definitions_across_modules() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
@@ -2312,6 +2341,7 @@ fn bundled_examples_have_no_analyzer_errors() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: workspace_projects(&examples).unwrap(),
         compilation: CompilationSession::default(),
@@ -2364,6 +2394,7 @@ fn loads_binary_host_manifest_from_initialization_options() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),
@@ -2432,6 +2463,7 @@ fn discovers_and_merges_default_manifest_directory() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: vec![Project::from_root(&root).unwrap()],
         compilation: CompilationSession::default(),
@@ -2458,6 +2490,7 @@ fn parse_errors_remain_diagnostics_not_request_failures() {
     let text = "let =";
     let result = rils_frontend::analysis::analyze(text);
     let document = Document {
+        version: None,
         editor: Default::default(),
         source_id: SourceId::UNKNOWN,
         text: text.into(),
@@ -2475,6 +2508,7 @@ fn keeps_last_valid_syntax_separate_from_current_document_results() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),

@@ -78,6 +78,7 @@ fn opening_base64_entry_loads_its_project_and_preserves_buffer_contents() {
         connection,
         documents: HashMap::new(),
         workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
         hosts: HostContexts::default(),
         projects: Vec::new(),
         compilation: CompilationSession::default(),

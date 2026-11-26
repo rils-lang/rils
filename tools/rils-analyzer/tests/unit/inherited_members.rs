@@ -11,6 +11,7 @@ fn analyzer_uses_inherited_signatures_and_reports_ambiguous_calls() {
         ),
     ] {
         let document = Document {
+            version: None,
             editor: Default::default(),
             source_id: SourceId::new(1),
             text: source.into(),
