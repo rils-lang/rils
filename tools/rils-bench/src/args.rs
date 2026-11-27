@@ -20,6 +20,8 @@ pub(crate) enum Scenario {
     VecPush,
     #[value(name = "vm-record-vec-push")]
     RecordVecPush,
+    #[value(name = "vm-record-borrows")]
+    RecordBorrows,
     #[value(name = "vm-record-fields")]
     RecordFields,
     #[value(name = "vm-record-read")]

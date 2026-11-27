@@ -109,39 +109,36 @@ impl Deref for DynamicLayout {
 
 impl DynamicLayout {
     pub fn of<T: 'static>(rils_type: Type) -> Rc<Self> {
-        Self::from_node(LayoutNode {
-            rils_type,
-            layout: Layout::new::<T>(),
-            copy: false,
-            bitwise_copy: false,
-            drop_kind: DropKind::Rust {
-                type_id: TypeId::of::<T>(),
-                drop_value: drop_rust::<T>,
-                copy_handle: None,
-            },
-        })
+        Self::rust_leaf::<T>(rils_type, false, None)
     }
 
     pub fn copy_of<T: Copy + 'static>(rils_type: Type) -> Rc<Self> {
-        let layout = Self::of::<T>(rils_type);
-        let mut node = (*layout.node).clone();
-        node.copy = true;
-        node.bitwise_copy = true;
-        Self::from_node(node)
+        Self::rust_leaf::<T>(rils_type, true, None)
     }
 
     /// Register a Rils Copy identity handle whose Rust representation needs
     /// `Clone` to retain its owner. Copying this layout never duplicates the
     /// managed pointer's bytes without retaining its reference count.
     pub fn copy_handle_of<T: Clone + 'static>(rils_type: Type) -> Rc<Self> {
-        let layout = Self::of::<T>(rils_type);
-        let mut node = (*layout.node).clone();
-        node.copy = true;
-        let DropKind::Rust { copy_handle, .. } = &mut node.drop_kind else {
-            unreachable!()
-        };
-        *copy_handle = Some(copy::copy_handle::<T>);
-        Self::from_node(node)
+        Self::rust_leaf::<T>(rils_type, false, Some(copy::copy_handle::<T>))
+    }
+
+    fn rust_leaf<T: 'static>(
+        rils_type: Type,
+        bitwise_copy: bool,
+        copy_handle: Option<unsafe fn(*const u8, *mut u8)>,
+    ) -> Rc<Self> {
+        Self::from_node(LayoutNode {
+            rils_type,
+            layout: Layout::new::<T>(),
+            copy: bitwise_copy || copy_handle.is_some(),
+            bitwise_copy,
+            drop_kind: DropKind::Rust {
+                type_id: TypeId::of::<T>(),
+                drop_value: drop_rust::<T>,
+                copy_handle,
+            },
+        })
     }
 
     pub fn option(item: Rc<Self>) -> Result<Rc<Self>, String> {

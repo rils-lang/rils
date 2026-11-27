@@ -39,6 +39,13 @@ pub(crate) fn build(
         Scenario::HashMapCounts => vm::hash_map_counts(work),
         Scenario::VecPush => vm::vec_push(work, "push_integers", "vm-vec-push"),
         Scenario::RecordVecPush => vm::vec_push(work, "push_records", "vm-record-vec-push"),
+        Scenario::RecordBorrows => vm::benchmark_image(
+            "record_borrows.rils",
+            work,
+            "vm-record-borrows",
+            true,
+            false,
+        ),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::FamilyLoop => vm::family_loop(work, integer_type, false),
         Scenario::MixedFamilyLoop => vm::family_loop(work, integer_type, true),
