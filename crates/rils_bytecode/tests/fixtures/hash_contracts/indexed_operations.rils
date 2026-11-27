@@ -1,0 +1,51 @@
+use core::hash::Hasher as HashState;
+
+mod counts {
+    static mut hashes: i32 = 0;
+    pub fn record() { hashes = hashes + 1; }
+    pub fn read() -> i32 { hashes }
+}
+
+#[derive(PartialEq, Eq)]
+struct Key { id: u8 }
+
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        counts::record();
+        let bytes = [self.id % 3u8];
+        state.write(&bytes);
+    }
+}
+
+let mut map: HashMap<Key, u8> = HashMap::new();
+let mut set: HashSet<Key> = HashSet::new();
+let mut i = 0u8;
+while i < 24u8 {
+    map.insert(Key { id: i }, i);
+    set.insert(Key { id: i });
+    i = i + 1u8;
+}
+assert!(counts::read() == 48);
+
+// Remove slots whose last entry belongs first to the same hash, then to a different one.
+let two = Key { id: 2u8 };
+let zero = Key { id: 0u8 };
+assert!(map.remove(&two).unwrap() == 2u8 && set.remove(&two));
+assert!(map.remove(&zero).unwrap() == 0u8 && set.remove(&zero));
+assert!(map.get_cloned(&two).is_none() && !set.contains(&zero));
+let moved = Key { id: 23u8 };
+let start = counts::read();
+assert!(map.insert(Key { id: 23u8 }, 90u8).unwrap() == 23u8);
+assert!(!set.insert(Key { id: 23u8 }));
+assert!(map.get_cloned(&moved).unwrap() == 90u8 && set.contains(&moved));
+assert!(counts::read() == start + 4);
+
+map.clear();
+set.clear();
+assert!(map.get_cloned(&moved).is_none() && !set.contains(&moved));
+map.insert(Key { id: 23u8 }, 8u8);
+set.insert(Key { id: 23u8 });
+let mut entries = map.into_iter();
+let mut items = set.into_iter();
+let entry = entries.next().unwrap();
+entry.0.id == 23u8 && entry.1 == 8u8 && items.next().unwrap().id == 23u8

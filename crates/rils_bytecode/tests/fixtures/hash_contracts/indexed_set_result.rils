@@ -1,0 +1,25 @@
+use core::hash::Hasher as HashState;
+
+#[derive(PartialEq, Eq)]
+struct Key { id: u8 }
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [self.id];
+        state.write(&bytes);
+    }
+}
+impl Clone for Key {
+    fn clone(&self) -> Self { Key { id: self.id + 10u8 } }
+}
+
+let mut source: HashSet<Key> = HashSet::new();
+source.insert(Key { id: 2u8 });
+source.insert(Key { id: 5u8 });
+let empty: HashSet<Key> = HashSet::new();
+let mut result = source.union(&empty);
+let original = Key { id: 2u8 };
+let copied = Key { id: 12u8 };
+let other = Key { id: 15u8 };
+assert!(source.contains(&original) && !result.contains(&original));
+assert!(result.contains(&copied) && result.remove(&copied));
+result.contains(&other) && !result.contains(&copied) && source.len() == 2usize

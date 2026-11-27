@@ -1,44 +1,31 @@
 //! Hash map methods preserve stored keys when equal keys replace values.
 use super::*;
-use crate::storage::SequenceMutation;
 use crate::storage::{MapClone, MapInsert, MapKeys, MapRemove, MapSearch, MapValues};
 
 impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {
     type InsertOutput = Result<Option<DynamicValue>, C::Error>;
     fn insert(&mut self, key: C::Value, value: C::Value, policy: KeyPolicy) -> Self::InsertOutput {
         hash_policy(policy)?;
-        let (index, present, layout) = self.position(&key)?;
+        let position = self.position(&key)?;
         let value = self
             .context
             .borrow_mut()
-            .encode_owned(value, self.schema.parameter_layout(&layout, 1)?)?;
-        if present {
+            .encode_owned(value, self.schema.parameter_layout(&position.layout, 1)?)?;
+        if let Some(slot) = position.slot {
             let steps = self.schema.parameter_path(1)?;
             drop(key);
             return self
-                .context
-                .borrow()
-                .with_storage_mut(self.owner, |mut storage| {
-                    storage.sequence_borrows()?.check_structural_mutation()?;
-                    let mut item = storage.project(DynamicPathStep::Index(index))?;
-                    for step in steps {
-                        item = item.into_project(step)?;
-                    }
-                    item.replace_value(value).map(Some)
-                });
+                .write_entries(|storage| storage.replace_entry_value(slot, steps, value))
+                .map(Some);
         }
         let key = self
             .context
             .borrow_mut()
-            .encode_owned(key, self.schema.parameter_layout(&layout, 0)?)?;
+            .encode_owned(key, self.schema.parameter_layout(&position.layout, 0)?)?;
         let entry = self
             .schema
-            .build_entry(layout.sequence_item()?.clone(), vec![key, value])?;
-        self.context
-            .borrow()
-            .with_storage_mut(self.owner, |mut storage| {
-                storage.insert_sequence_item(index, entry)
-            })?;
+            .build_entry(position.layout.sequence_item()?, vec![key, value])?;
+        self.write_entries(|storage| storage.push_hashed(position.hash, entry))?;
         Ok(None)
     }
 }
@@ -47,14 +34,10 @@ impl<C: NativeCallContext> MapRemove<C::Value> for HashAccess<'_, C> {
     type RemoveOutput = Result<Option<DynamicValue>, C::Error>;
     fn remove(&mut self, key: &C::Value, policy: KeyPolicy) -> Self::RemoveOutput {
         hash_policy(policy)?;
-        let (index, present, _) = self.position(key)?;
-        if !present {
+        let Some(slot) = self.position(key)?.slot else {
             return Ok(None);
-        }
-        let entry = self
-            .context
-            .borrow()
-            .with_storage_mut(self.owner, |mut storage| storage.take_sequence_item(index))?;
+        };
+        let entry = self.write_entries(|storage| storage.swap_remove(slot))?;
         Ok(Some(self.schema.take(entry, 1)?))
     }
 }
@@ -63,7 +46,7 @@ impl<C: NativeCallContext> MapSearch<C::Value> for HashAccess<'_, C> {
     type SearchOutput = Result<bool, C::Error>;
     fn contains_key(&self, key: &C::Value, policy: KeyPolicy) -> Self::SearchOutput {
         hash_policy(policy)?;
-        self.position(key).map(|(_, present, _)| present)
+        Ok(self.position(key)?.slot.is_some())
     }
 }
 
@@ -71,11 +54,11 @@ impl<C: NativeCallContext> MapClone<C::Value> for HashAccess<'_, C> {
     type CloneOutput = Result<Option<DynamicValue>, C::Error>;
     fn get_cloned(&self, key: &C::Value, policy: KeyPolicy) -> Self::CloneOutput {
         hash_policy(policy)?;
-        let (index, present, layout) = self.position(key)?;
-        if !present {
+        let position = self.position(key)?;
+        let Some(index) = position.slot else {
             return Ok(None);
-        }
-        self.clone_parameter(index, 1, self.schema.parameter_layout(&layout, 1)?)
+        };
+        self.clone_parameter(index, 1, self.schema.parameter_layout(&position.layout, 1)?)
             .map(Some)
     }
 }

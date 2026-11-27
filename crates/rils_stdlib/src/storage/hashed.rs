@@ -1,15 +1,16 @@
 //! Hash collection storage through declared Hash and PartialEq callbacks.
 
-use crate::storage::SequenceMutation;
 use std::{cell::RefCell, rc::Rc};
 
 use rils_native::{NativeCallContext, NativeRead};
-use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue};
+use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, SequenceBackend};
 
-use super::{EntrySchema, KeyPolicy, SetInsert, SetRemove, SetSearch};
+use super::{Contiguous, EntrySchema, KeyPolicy, SequenceStorage, SetInsert, SetRemove, SetSearch};
 
+mod index;
 mod map;
 mod set;
+pub(super) use index::KeyIndex;
 pub use map::{
     map_contains, map_get_cloned, map_insert, map_keys_cloned, map_remove, map_values_cloned,
 };
@@ -24,7 +25,36 @@ struct HashAccess<'a, C: NativeCallContext> {
     schema: &'a EntrySchema,
 }
 
+struct KeyPosition {
+    hash: u64,
+    slot: Option<usize>,
+    layout: Rc<DynamicLayout>,
+}
+
 impl<C: NativeCallContext> HashAccess<'_, C> {
+    fn read_entries<R>(
+        &self,
+        read: impl FnOnce(&Contiguous, Rc<DynamicLayout>) -> Result<R, String>,
+    ) -> Result<R, C::Error> {
+        self.context.borrow().read(self.owner, |value| {
+            let NativeRead::View(view) = value else {
+                return Err("hash collection requires native sequence storage".into());
+            };
+            let layout = view.layout()?;
+            self.schema.validate(&layout)?;
+            view.with_sequence_backend(|entries| read(entries, layout))
+        })
+    }
+
+    fn write_entries<R>(
+        &self,
+        write: impl FnOnce(&mut Contiguous) -> Result<R, String>,
+    ) -> Result<R, C::Error> {
+        self.context
+            .borrow()
+            .with_storage_mut(self.owner, |mut view| view.with_sequence_backend(write))
+    }
+
     fn lease(&self) -> Result<rils_value::SequenceIteratorLease, C::Error> {
         self.context.borrow().read(self.owner, |read| {
             let NativeRead::View(view) = read else {
@@ -53,9 +83,15 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
         Ok(value)
     }
 
-    fn position(&self, key: &C::Value) -> Result<(usize, bool, Rc<DynamicLayout>), C::Error> {
-        let lease = self.lease()?;
-        let (length, layout) = self.sequence()?;
+    fn position(&self, key: &C::Value) -> Result<KeyPosition, C::Error> {
+        let (layout, _lease, length, cached) = self.read_entries(|storage, layout| {
+            Ok((
+                layout,
+                storage.borrows().begin_iteration()?,
+                storage.len(),
+                storage.key_index().cloned(),
+            ))
+        })?;
         let expected = self.schema.parameter_layout(&layout, 0)?;
         self.context.borrow().read(key, |read| {
             let compatible = match read {
@@ -70,24 +106,50 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
             }
         })?;
         let hash = crate::stdlib::hash::context::digest(&mut **self.context.borrow_mut(), key)?;
-        for index in 0..length {
-            let existing = self.parameter(index, 0)?;
-            let mut context = self.context.borrow_mut();
-            let existing_hash = crate::stdlib::hash::context::digest(&mut **context, &existing)?;
-            if hash == existing_hash
-                && crate::stdlib::comparison::context::test_partial_equal(
-                    &mut **context,
-                    &existing,
-                    key,
-                    false,
-                )?
-            {
-                drop(lease);
-                return Ok((index, true, layout));
+        if length == 0 {
+            return Ok(KeyPosition {
+                hash,
+                slot: None,
+                layout,
+            });
+        }
+        let index = match cached {
+            Some(index) => index,
+            None => {
+                // Bulk-built entries (e.g. set algebra) first acquire their hashes
+                // here. Publish only after every callback succeeds. The lease keeps
+                // slots stable without holding a storage borrow across script calls.
+                let mut built = KeyIndex::default();
+                for slot in 0..length {
+                    let stored = self.parameter(slot, 0)?;
+                    built.push(crate::stdlib::hash::context::digest(
+                        &mut **self.context.borrow_mut(),
+                        &stored,
+                    )?);
+                }
+                self.read_entries(|storage, _| Ok(storage.publish_index(built)))?
+            }
+        };
+        for slot in index.candidates(hash) {
+            let existing = self.parameter(slot, 0)?;
+            if crate::stdlib::comparison::context::test_partial_equal(
+                &mut **self.context.borrow_mut(),
+                &existing,
+                key,
+                false,
+            )? {
+                return Ok(KeyPosition {
+                    hash,
+                    slot: Some(slot),
+                    layout,
+                });
             }
         }
-        drop(lease);
-        Ok((length, false, layout))
+        Ok(KeyPosition {
+            hash,
+            slot: None,
+            layout,
+        })
     }
 
     fn clone_parameter(
@@ -115,22 +177,18 @@ impl<C: NativeCallContext> SetInsert<C::Value> for HashAccess<'_, C> {
     type InsertOutput = Result<bool, C::Error>;
     fn insert(&mut self, value: C::Value, policy: KeyPolicy) -> Self::InsertOutput {
         hash_policy(policy)?;
-        let (index, present, layout) = self.position(&value)?;
-        if present {
+        let position = self.position(&value)?;
+        if position.slot.is_some() {
             return Ok(false);
         }
         let value = self
             .context
             .borrow_mut()
-            .encode_owned(value, self.schema.parameter_layout(&layout, 0)?)?;
+            .encode_owned(value, self.schema.parameter_layout(&position.layout, 0)?)?;
         let entry = self
             .schema
-            .build_entry(layout.sequence_item()?.clone(), vec![value])?;
-        self.context
-            .borrow()
-            .with_storage_mut(self.owner, |mut storage| {
-                storage.insert_sequence_item(index, entry)
-            })?;
+            .build_entry(position.layout.sequence_item()?, vec![value])?;
+        self.write_entries(|storage| storage.push_hashed(position.hash, entry))?;
         Ok(true)
     }
 }
@@ -139,13 +197,11 @@ impl<C: NativeCallContext> SetRemove<C::Value> for HashAccess<'_, C> {
     type RemoveOutput = Result<bool, C::Error>;
     fn remove(&mut self, value: &C::Value, policy: KeyPolicy) -> Self::RemoveOutput {
         hash_policy(policy)?;
-        let (index, present, _) = self.position(value)?;
-        if present {
-            self.context
-                .borrow()
-                .with_storage_mut(self.owner, |mut storage| storage.take_sequence_item(index))?;
-        }
-        Ok(present)
+        let Some(slot) = self.position(value)?.slot else {
+            return Ok(false);
+        };
+        self.write_entries(|storage| storage.swap_remove(slot))?;
+        Ok(true)
     }
 }
 
@@ -153,7 +209,7 @@ impl<C: NativeCallContext> SetSearch<C::Value> for HashAccess<'_, C> {
     type SearchOutput = Result<bool, C::Error>;
     fn contains(&self, value: &C::Value, policy: KeyPolicy) -> Self::SearchOutput {
         hash_policy(policy)?;
-        self.position(value).map(|(_, present, _)| present)
+        Ok(self.position(value)?.slot.is_some())
     }
 }
 

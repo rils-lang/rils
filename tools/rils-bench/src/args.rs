@@ -14,6 +14,8 @@ pub(crate) enum Scenario {
     IntegerLoop,
     #[value(name = "vm-modular-loop")]
     ModularLoop,
+    #[value(name = "vm-hash-map-counts")]
+    HashMapCounts,
     #[value(name = "vm-record-fields")]
     RecordFields,
     #[value(name = "vm-record-read")]

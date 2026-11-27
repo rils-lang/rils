@@ -10,6 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+hashbrown = { version = "0.17", default-features = false }
 rils_stdlib_macros.workspace = true
 rils_syntax.workspace = true
 rils_native.workspace = true

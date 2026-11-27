@@ -736,6 +736,7 @@ dependencies = [
 name = "rils_stdlib"
 version = "0.4.0"
 dependencies = [
+ "hashbrown",
  "rils_native",
  "rils_stdlib_macros",
  "rils_syntax",

@@ -1,10 +1,12 @@
 //! Standard-library policy for a contiguous sequence of runtime-layout elements.
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
 
 use rils_value::{
-    DynamicLayout, DynamicValue, DynamicValueMut, DynamicValueRef, OwnedElements, SequenceBackend,
-    SequenceBorrowLedger, ValueBuffer,
+    DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueMut, DynamicValueRef, OwnedElements,
+    SequenceBackend, SequenceBorrowLedger, ValueBuffer,
 };
+
+use super::hashed::KeyIndex;
 
 /// Mutation capabilities used by standard-library method bodies. They are not
 /// runtime method-name registrations and may be implemented by another backend.
@@ -18,18 +20,73 @@ pub trait SequenceStorage: SequenceBackend {
 
 pub struct Contiguous {
     layout: Rc<DynamicLayout>,
-    buffer: Option<Box<ValueBuffer>>,
+    buffer: Option<Box<Allocation>>,
     length: usize,
     borrows: Rc<SequenceBorrowLedger>,
 }
 
+struct Allocation {
+    slots: ValueBuffer,
+    // Only key operations install an index. The inline sequence header stays
+    // the same size, including for existing host-built collections.
+    key_index: OnceCell<Rc<KeyIndex>>,
+}
+
 impl Contiguous {
+    pub(super) fn key_index(&self) -> Option<&Rc<KeyIndex>> {
+        self.buffer.as_ref()?.key_index.get()
+    }
+
+    pub(super) fn publish_index(&self, index: KeyIndex) -> Rc<KeyIndex> {
+        self.buffer
+            .as_ref()
+            .expect("indexing a nonempty sequence")
+            .key_index
+            .get_or_init(|| Rc::new(index))
+            .clone()
+    }
+
+    pub(super) fn push_hashed(&mut self, hash: u64, entry: DynamicValue) -> Result<(), String> {
+        let slot = self.length;
+        let buffer = self.insert_slot(slot, entry)?;
+        if slot == 0 {
+            buffer.key_index.get_or_init(Rc::default);
+        }
+        if let Some(index) = buffer.key_index.get_mut() {
+            Rc::make_mut(index).push(hash);
+        }
+        Ok(())
+    }
+
+    /// The schema supplies the value path; replacing it retains the original key and bucket.
+    pub(super) fn replace_entry_value(
+        &mut self,
+        slot: usize,
+        value_path: Vec<DynamicPathStep>,
+        value: DynamicValue,
+    ) -> Result<DynamicValue, String> {
+        self.borrows.check_structural_mutation()?;
+        let allocation = self.slot_allocation_mut(slot)?;
+        let mut field = allocation.slots.view_mut(slot)?;
+        for step in value_path {
+            field = field.into_project(step)?;
+        }
+        field.replace_value(value)
+    }
+
+    fn slot_allocation_mut(&mut self, index: usize) -> Result<&mut Allocation, String> {
+        if index >= self.length {
+            return Err(format!("sequence index {index} is out of bounds"));
+        }
+        Ok(self.buffer.as_deref_mut().expect("nonempty sequence"))
+    }
+
     fn item_layout(&self) -> Result<Rc<DynamicLayout>, String> {
         // Once allocated, the buffer retains the concrete descriptor. Reusing
         // it avoids recreating an external handle for the deferred layout on
         // each insertion while keeping empty recursive headers lazy.
         match &self.buffer {
-            Some(buffer) => Ok(buffer.item_layout().clone()),
+            Some(buffer) => Ok(buffer.slots.item_layout().clone()),
             None => self.layout.sequence_item(),
         }
     }
@@ -39,7 +96,7 @@ impl Contiguous {
         if self
             .buffer
             .as_deref()
-            .map(ValueBuffer::has_active_references)
+            .map(|buffer| buffer.slots.has_active_references())
             .transpose()?
             .unwrap_or(false)
         {
@@ -49,7 +106,7 @@ impl Contiguous {
     }
 
     fn reserve_for(&mut self, required: usize) -> Result<(), String> {
-        let capacity = self.buffer.as_deref().map_or(0, ValueBuffer::capacity);
+        let capacity = self.capacity();
         if capacity >= required {
             return Ok(());
         }
@@ -59,23 +116,25 @@ impl Contiguous {
             .max(required)
             .max(4);
         if let Some(buffer) = &mut self.buffer {
-            buffer.resize_allocation(next)?;
+            buffer.slots.resize_allocation(next)?;
         } else {
-            self.buffer = Some(Box::new(ValueBuffer::new(
-                self.layout.sequence_item()?,
-                next,
-            )?));
+            self.buffer = Some(Box::new(Allocation {
+                slots: ValueBuffer::new(self.layout.sequence_item()?, next)?,
+                key_index: OnceCell::new(),
+            }));
         }
         Ok(())
     }
 
     pub fn capacity(&self) -> usize {
-        self.buffer.as_deref().map_or(0, ValueBuffer::capacity)
+        self.buffer
+            .as_ref()
+            .map_or(0, |buffer| buffer.slots.capacity())
     }
     pub fn allocated_bytes(&self) -> usize {
         self.buffer
             .as_deref()
-            .map_or(0, ValueBuffer::allocated_bytes)
+            .map_or(0, |buffer| buffer.slots.allocated_bytes())
     }
 }
 
@@ -107,16 +166,15 @@ unsafe impl SequenceBackend for Contiguous {
         self.buffer
             .as_deref()
             .expect("nonempty sequence")
+            .slots
             .view(index)
     }
     fn item_mut(&mut self, index: usize) -> Result<DynamicValueMut<'_>, String> {
-        if index >= self.length {
-            return Err(format!("sequence index {index} is out of bounds"));
-        }
-        self.buffer
-            .as_mut()
-            .expect("nonempty sequence")
-            .view_mut(index)
+        self.borrows.check_element_write(index)?;
+        let buffer = self.slot_allocation_mut(index)?;
+        let view = buffer.slots.view_mut(index)?;
+        buffer.key_index.take();
+        Ok(view)
     }
     fn borrows(&self) -> Rc<SequenceBorrowLedger> {
         self.borrows.clone()
@@ -124,20 +182,24 @@ unsafe impl SequenceBackend for Contiguous {
     fn drain(&mut self) -> Result<OwnedElements, String> {
         self.available()?;
         if let Some(buffer) = &self.buffer {
-            buffer.check_complete_prefix(self.length)?;
+            buffer.slots.check_complete_prefix(self.length)?;
         }
         let item = self.item_layout()?;
         let length = std::mem::take(&mut self.length);
         self.borrows.set_length(0)?;
         match self.buffer.take() {
-            Some(buffer) => (*buffer).into_elements(length),
+            Some(buffer) => buffer.slots.into_elements(length),
             None => OwnedElements::from_values(item, []),
         }
     }
 }
 
-impl SequenceStorage for Contiguous {
-    fn insert(&mut self, index: usize, value: DynamicValue) -> Result<(), String> {
+impl Contiguous {
+    fn insert_slot(
+        &mut self,
+        index: usize,
+        value: DynamicValue,
+    ) -> Result<&mut Allocation, String> {
         self.available()?;
         value.view_path(&[])?;
         if index > self.length {
@@ -155,10 +217,18 @@ impl SequenceStorage for Contiguous {
             .ok_or("sequence length exceeds the address space")?;
         self.reserve_for(length)?;
         let buffer = self.buffer.as_mut().expect("reserved allocation");
-        buffer.move_within(index..self.length, index + 1)?;
-        buffer.write(index, value)?;
+        buffer.slots.move_within(index..self.length, index + 1)?;
+        buffer.slots.write(index, value)?;
         self.length = length;
-        self.borrows.set_length(length)
+        self.borrows.set_length(length)?;
+        Ok(buffer)
+    }
+}
+
+impl SequenceStorage for Contiguous {
+    fn insert(&mut self, index: usize, value: DynamicValue) -> Result<(), String> {
+        self.insert_slot(index, value)?.key_index.take();
+        Ok(())
     }
     fn remove(&mut self, index: usize) -> Result<DynamicValue, String> {
         self.available()?;
@@ -166,8 +236,9 @@ impl SequenceStorage for Contiguous {
             return Err(format!("sequence index {index} is out of bounds"));
         }
         let buffer = self.buffer.as_mut().expect("nonempty sequence");
-        let value = buffer.take(index)?;
-        buffer.move_within(index + 1..self.length, index)?;
+        let value = buffer.slots.take(index)?;
+        buffer.key_index.take();
+        buffer.slots.move_within(index + 1..self.length, index)?;
         self.length -= 1;
         self.borrows.set_length(self.length)?;
         Ok(value)
@@ -178,10 +249,13 @@ impl SequenceStorage for Contiguous {
             return Err(format!("sequence index {index} is out of bounds"));
         }
         let buffer = self.buffer.as_mut().expect("nonempty sequence");
-        let value = buffer.take(index)?;
+        let value = buffer.slots.take(index)?;
         let last = self.length - 1;
         if index != last {
-            buffer.move_within(last..self.length, index)?;
+            buffer.slots.move_within(last..self.length, index)?;
+        }
+        if let Some(cache) = buffer.key_index.get_mut() {
+            Rc::make_mut(cache).swap_remove(index);
         }
         self.length = last;
         self.borrows.set_length(last)?;
@@ -192,10 +266,9 @@ impl SequenceStorage for Contiguous {
         while self.length > length {
             self.length -= 1;
             self.borrows.set_length(self.length)?;
-            self.buffer
-                .as_mut()
-                .expect("nonempty sequence")
-                .drop_slot(self.length)?;
+            let buffer = self.buffer.as_mut().expect("nonempty sequence");
+            buffer.key_index.take();
+            buffer.slots.drop_slot(self.length)?;
         }
         Ok(())
     }
@@ -204,9 +277,9 @@ impl SequenceStorage for Contiguous {
         if left >= self.length || right >= self.length {
             return Err("sequence swap index is out of bounds".into());
         }
-        self.buffer
-            .as_mut()
-            .expect("nonempty sequence")
-            .swap(left, right)
+        let buffer = self.buffer.as_mut().expect("nonempty sequence");
+        buffer.slots.swap(left, right)?;
+        buffer.key_index.take();
+        Ok(())
     }
 }

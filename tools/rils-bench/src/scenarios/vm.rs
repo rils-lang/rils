@@ -85,6 +85,22 @@ pub(super) fn modular_loop(work: usize) -> Result<Benchmark, String> {
     )
 }
 
+pub(super) fn hash_map_counts(work: usize) -> Result<Benchmark, String> {
+    let count = i32::try_from(work).map_err(|_| "work exceeds i32")?;
+    let remainder = i64::from(count % 100);
+    let checksum = i64::from(count / 100) * 4950 + remainder * (remainder - 1) / 2;
+    let expected = i32::try_from(checksum).map_err(|_| "weighted key count exceeds i32")?;
+    benchmark_case(
+        "vm_hash_map_counts.rils",
+        "count_keys",
+        work,
+        rils_runtime::value::native_i32(count).into(),
+        rils_runtime::value::native_i32(expected).into(),
+        "vm-hash-map-counts",
+        Some("i32"),
+    )
+}
+
 pub(super) fn variant_probe(
     work: usize,
     function: &'static str,
