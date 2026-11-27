@@ -1,6 +1,7 @@
 use super::*;
 
 mod calls;
+mod frame;
 mod ordering;
 mod patterns;
 mod places;
@@ -12,6 +13,7 @@ mod unary;
 
 pub(super) struct Frame {
     function: usize,
+    scalar_slots: Option<Box<[i32]>>,
     registers: Vec<Option<Value>>,
     locals: Vec<StorageRef>,
     instruction: usize,
@@ -56,8 +58,23 @@ pub(super) struct VirtualMachine<'a> {
 impl<'a> VirtualMachine<'a> {
     pub(super) fn execute(&mut self) -> Result<Value, BytecodeError> {
         loop {
-            let frame = self.frames.last().expect("VM always has an active frame");
+            let frame = self
+                .frames
+                .last_mut()
+                .expect("VM always has an active frame");
             let function = &self.module.functions[frame.function];
+            if let Some(slots) = frame.scalar_slots.as_mut() {
+                let plan = function
+                    .scalar_plan
+                    .as_ref()
+                    .expect("scalar frame has a verified plan");
+                let (value, span) =
+                    plan.execute(function, slots, &mut self.steps, self.max_steps)?;
+                if let Some(value) = self.finish_return(value, span)? {
+                    return Ok(value);
+                }
+                continue;
+            }
             let instruction = function
                 .instructions
                 .get(frame.instruction)
@@ -71,16 +88,7 @@ impl<'a> VirtualMachine<'a> {
                     )
                 })?;
             let instruction = instruction.clone();
-            self.steps += 1;
-            if self.steps > self.max_steps {
-                return Err(BytecodeError::new(
-                    format!(
-                        "execution exceeded the {limit} step limit",
-                        limit = self.max_steps
-                    ),
-                    instruction.span,
-                ));
-            }
+            charge_step(&mut self.steps, self.max_steps, || instruction.span)?;
             self.frame_mut().instruction += 1;
             match instruction.instruction {
                 Instruction::LoadConstant {
@@ -411,25 +419,15 @@ impl<'a> VirtualMachine<'a> {
                         .map(|register| self.take_register(register, instruction.span))
                         .collect::<Result<Vec<_>, _>>()?;
                     let callee = &self.module.functions[function];
-                    let locals = new_local_storage(callee);
                     returns::check_callable_arguments(callee, &arguments, instruction.span)?;
-                    let type_bindings = returns::resolve_type_bindings(callee, arguments.iter());
-                    let return_type = callee
-                        .return_type
-                        .as_ref()
-                        .map(|ty| ty.substitute(&type_bindings));
-                    for (local, argument) in locals.iter().zip(arguments) {
-                        local.borrow_mut().initialize(argument);
-                    }
-                    self.frames.push(Frame {
+                    self.frames.push(Frame::new(
                         function,
-                        registers: vec![None; callee.register_count],
-                        locals,
-                        instruction: 0,
-                        return_action: ReturnAction::Register(destination),
-                        return_type,
-                        type_bindings,
-                    });
+                        callee,
+                        arguments,
+                        &[],
+                        ReturnAction::Register(destination),
+                        HashMap::new(),
+                    ));
                 }
                 Instruction::CallValue {
                     destination,
@@ -499,35 +497,14 @@ impl<'a> VirtualMachine<'a> {
                         .invocation
                         .begin(capability)
                         .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    let mut locals = new_local_storage(bytecode_function);
-                    let mut type_bindings = callee.type_bindings.clone();
-                    type_bindings.extend(returns::resolve_type_bindings(
-                        bytecode_function,
-                        call_arguments.iter(),
-                    ));
-                    let return_type = bytecode_function
-                        .return_type
-                        .as_ref()
-                        .map(|ty| ty.substitute(&type_bindings));
-                    for (local, capture) in locals.iter_mut().zip(&callee.captures) {
-                        *local = capture.clone();
-                    }
-                    for (local, argument) in locals
-                        .iter()
-                        .skip(bytecode_function.capture_count)
-                        .zip(call_arguments)
-                    {
-                        local.borrow_mut().initialize(argument);
-                    }
-                    self.frames.push(Frame {
+                    self.frames.push(Frame::new(
                         function,
-                        registers: vec![None; bytecode_function.register_count],
-                        locals,
-                        instruction: 0,
-                        return_action: ReturnAction::Register(destination),
-                        return_type,
-                        type_bindings,
-                    });
+                        bytecode_function,
+                        call_arguments,
+                        &callee.captures,
+                        ReturnAction::Register(destination),
+                        callee.type_bindings.clone(),
+                    ));
                 }
                 Instruction::CallImport {
                     destination,
@@ -784,4 +761,21 @@ impl<'a> VirtualMachine<'a> {
     fn current_function(&self) -> &BytecodeFunction {
         &self.module.functions[self.frame().function]
     }
+}
+
+#[inline]
+pub(super) fn charge_step(
+    steps: &mut usize,
+    limit: usize,
+    span: impl FnOnce() -> Span,
+) -> Result<(), BytecodeError> {
+    if *steps >= limit {
+        *steps = steps.saturating_add(1);
+        return Err(BytecodeError::new(
+            format!("execution exceeded the {limit} step limit"),
+            span(),
+        ));
+    }
+    *steps += 1;
+    Ok(())
 }

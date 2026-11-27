@@ -26,6 +26,7 @@ mod host;
 mod instruction;
 mod native_import;
 mod operators;
+mod scalar;
 mod verifier;
 mod vm;
 
@@ -116,6 +117,7 @@ enum RuntimeType {
 
 #[derive(Clone)]
 struct BytecodeFunction {
+    scalar_plan: Option<Rc<scalar::ScalarPlan>>,
     capability: rils_frontend::semantic::CallableKind,
     parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     name: String,
@@ -133,6 +135,15 @@ struct BytecodeFunction {
 }
 
 impl BytecodeModule {
+    fn verify_and_link(mut self) -> Result<Self, BytecodeError> {
+        self.verify()?;
+        self.link_native_imports()?;
+        for function in &mut self.functions {
+            function.scalar_plan = scalar::ScalarPlan::verify(function).map(Rc::new);
+        }
+        Ok(self)
+    }
+
     /// Creates independent static storage shared by calls through this instance.
     pub fn instantiate(&self) -> Self {
         let mut instance = self.clone();

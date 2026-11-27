@@ -18,11 +18,11 @@ rils_frontend.workspace = true
 rils_builtins.workspace = true
 rils_project.workspace = true
 rils_driver.workspace = true
+rils_stdlib.workspace = true
 
 [dev-dependencies]
 rils_native.workspace = true
 rils_runtime.workspace = true
-rils_stdlib.workspace = true
 
 [[test]]
 name = "integration"

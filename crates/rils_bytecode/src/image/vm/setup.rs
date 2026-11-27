@@ -23,7 +23,15 @@ impl<'a> VirtualMachine<'a> {
         register_type_traits(module)?;
         let linked_types = extend_module_types(&mut native_context, module)?;
         validate_copy_types(module, &native_context)?;
-        let entry = &module.functions[module.entry];
+        let mut entry = Frame::new(
+            module.entry,
+            &module.functions[module.entry],
+            Vec::new(),
+            &[],
+            ReturnAction::Complete,
+            HashMap::new(),
+        );
+        entry.return_type = None;
         Ok(Self {
             module_slots: module.initial_slots(&native_context)?,
             module,
@@ -31,15 +39,7 @@ impl<'a> VirtualMachine<'a> {
             imports,
             host_value_formatter,
             native_context: Rc::new(native_context),
-            frames: vec![Frame {
-                function: module.entry,
-                registers: vec![None; entry.register_count],
-                locals: new_local_storage(entry),
-                instruction: 0,
-                return_action: ReturnAction::Complete,
-                return_type: None,
-                type_bindings: HashMap::new(),
-            }],
+            frames: vec![entry],
             steps: 0,
             max_steps: limits.max_steps,
             max_call_depth: limits.max_call_depth,
@@ -80,16 +80,7 @@ impl<'a> VirtualMachine<'a> {
                 callee.span,
             ));
         }
-        let locals = new_local_storage(callee);
         returns::check_callable_arguments(callee, &arguments, callee.span)?;
-        let type_bindings = returns::resolve_type_bindings(callee, arguments.iter());
-        let return_type = callee
-            .return_type
-            .as_ref()
-            .map(|ty| ty.substitute(&type_bindings));
-        for (local, argument) in locals.iter().zip(arguments) {
-            local.borrow_mut().initialize(argument);
-        }
         Ok(Self {
             module_slots: module.initial_slots(&native_context)?,
             module,
@@ -97,15 +88,14 @@ impl<'a> VirtualMachine<'a> {
             imports,
             host_value_formatter,
             native_context: Rc::new(native_context),
-            frames: vec![Frame {
+            frames: vec![Frame::new(
                 function,
-                registers: vec![None; callee.register_count],
-                locals,
-                instruction: 0,
-                return_action: ReturnAction::Complete,
-                return_type,
-                type_bindings,
-            }],
+                callee,
+                arguments,
+                &[],
+                ReturnAction::Complete,
+                HashMap::new(),
+            )],
             steps: 0,
             max_steps: limits.max_steps,
             max_call_depth: limits.max_call_depth,
