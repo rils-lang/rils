@@ -8,22 +8,26 @@ impl super::Value {
     pub fn host_type_definition(
         &self,
     ) -> Result<Option<std::rc::Rc<super::super::HostType>>, String> {
-        with_referent(self, host_type)?
+        with_referent(self, |read| read.host_type_definition())?
     }
 }
 
-fn host_type(value: Read<'_>) -> Result<Option<std::rc::Rc<super::super::HostType>>, String> {
-    use super::super::HostObject;
-    use std::rc::Rc;
-    match value {
-        Read::Host(object) => Ok(Some(object.type_definition.clone())),
-        Read::View(view) if view.layout()?.is_rust_type::<Rc<HostObject>>() => {
-            view.with_rust::<Rc<HostObject>, _>(|object| Some(object.type_definition.clone()))
+impl Read<'_> {
+    pub(crate) fn host_type_definition(
+        &self,
+    ) -> Result<Option<std::rc::Rc<super::super::HostType>>, String> {
+        use super::super::HostObject;
+        use std::rc::Rc;
+        match self {
+            Read::Host(object) => Ok(Some(object.type_definition.clone())),
+            Read::View(view) if view.layout()?.is_rust_type::<Rc<HostObject>>() => {
+                view.with_rust::<Rc<HostObject>, _>(|object| Some(object.type_definition.clone()))
+            }
+            Read::Leaf(leaf) if leaf.is_rust_type::<Rc<HostObject>>() => {
+                leaf.with_rust::<Rc<HostObject>, _>(|object| Some(object.type_definition.clone()))
+            }
+            _ => Ok(None),
         }
-        Read::Leaf(leaf) if leaf.is_rust_type::<Rc<HostObject>>() => {
-            leaf.with_rust::<Rc<HostObject>, _>(|object| Some(object.type_definition.clone()))
-        }
-        _ => Ok(None),
     }
 }
 

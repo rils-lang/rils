@@ -16,6 +16,10 @@ pub(crate) enum Scenario {
     ModularLoop,
     #[value(name = "vm-hash-map-counts")]
     HashMapCounts,
+    #[value(name = "vm-vec-push")]
+    VecPush,
+    #[value(name = "vm-record-vec-push")]
+    RecordVecPush,
     #[value(name = "vm-record-fields")]
     RecordFields,
     #[value(name = "vm-record-read")]

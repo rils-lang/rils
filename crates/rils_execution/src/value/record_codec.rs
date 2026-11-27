@@ -30,7 +30,7 @@ pub struct NativeRecordCodec {
 
 #[derive(Clone, Default)]
 struct CodecDeclarations {
-    native_types: HashMap<Type, Rc<super::NativeType>>,
+    native_types: Rc<HashMap<Type, Rc<super::NativeType>>>,
     structs: Rc<HashMap<String, Rc<StructType>>>,
     enums: Rc<HashMap<String, Rc<EnumType>>>,
 }
@@ -43,7 +43,7 @@ impl NativeRecordCodec {
     pub fn with_definitions(structs: &[Rc<StructType>], enums: &[Rc<EnumType>]) -> Self {
         Self {
             declarations: RefCell::new(CodecDeclarations {
-                native_types: HashMap::new(),
+                native_types: Rc::default(),
                 structs: Rc::new(
                     structs
                         .iter()

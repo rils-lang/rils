@@ -55,6 +55,18 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
             .with_storage_mut(self.owner, |mut view| view.with_sequence_backend(write))
     }
 
+    fn install<R>(
+        &self,
+        input: DynamicValue,
+        write: impl FnOnce(&mut Contiguous, DynamicValue) -> Result<R, String>,
+    ) -> Result<R, C::Error> {
+        self.context
+            .borrow()
+            .install_storage_value(self.owner, input, |mut view, input| {
+                view.with_sequence_backend(|entries| write(entries, input))
+            })
+    }
+
     fn lease(&self) -> Result<rils_value::SequenceIteratorLease, C::Error> {
         self.context.borrow().read(self.owner, |read| {
             let NativeRead::View(view) = read else {
@@ -188,7 +200,9 @@ impl<C: NativeCallContext> SetInsert<C::Value> for HashAccess<'_, C> {
         let entry = self
             .schema
             .build_entry(position.layout.sequence_item()?, vec![value])?;
-        self.write_entries(|storage| storage.push_hashed(position.hash, entry))?;
+        self.install(entry, |storage, entry| {
+            storage.push_hashed(position.hash, entry)
+        })?;
         Ok(true)
     }
 }

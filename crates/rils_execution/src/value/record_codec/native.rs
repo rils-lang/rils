@@ -43,6 +43,14 @@ impl NativeRecordCodec {
         hosts: &[Rc<crate::value::HostType>],
         bound: HashMap<Type, Rc<DynamicLayout>>,
     ) -> Result<Rc<DynamicLayout>, String> {
+        // Fixed non-nominal layouts are independent of the declaration snapshot.
+        // Explicit bindings still go through the resolver's type identity checks.
+        if !matches!(ty, Type::Named { .. })
+            && !bound.contains_key(ty)
+            && let Some(layout) = super::super::record_layout::fixed_layout(ty)
+        {
+            return Ok(layout);
+        }
         let provider = RegisteredLayouts {
             codec: self,
             hosts: crate::value::runtime_layouts::HostLayoutProvider::new(hosts),
@@ -82,7 +90,7 @@ impl NativeRecordCodec {
                 return Err(format!("conflicting native registration for {ty}"));
             }
         } else {
-            declarations.native_types.insert(ty.clone(), descriptor);
+            Rc::make_mut(&mut declarations.native_types).insert(ty.clone(), descriptor);
         }
         Ok(())
     }

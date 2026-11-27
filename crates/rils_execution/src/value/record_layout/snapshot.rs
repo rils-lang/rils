@@ -299,7 +299,7 @@ fn tuple(types: Vec<Type>, context: &LayoutContext) -> Result<Rc<DynamicLayout>,
     DynamicLayout::aggregate(Type::Tuple(types), fields)
 }
 
-fn fixed_layout(ty: &Type) -> Option<Rc<DynamicLayout>> {
+pub(crate) fn fixed_layout(ty: &Type) -> Option<Rc<DynamicLayout>> {
     crate::value::runtime_layouts::layout(ty)
         .or_else(|| crate::value::native_layouts::integer::layout(ty))
         .or_else(|| crate::value::native_layouts::float::layout(ty))

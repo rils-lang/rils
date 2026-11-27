@@ -12,6 +12,8 @@ Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_it
 
 `DynamicType::register_metadata` 为操作表附加按 Rust 类型查询的不可变声明上下文，多个值共享它；类型擦除仅用于元数据，数据负载仍存放在按布局管理的 bytes 中。`DynamicValueRef::is_partially_moved` 递归检查活跃分支和字段初始化标记，涵盖 Option、enum、record 与序列；重新填入字段后状态自动恢复。
 
+`DynamicValueRef::visit_leaf_types` 枚举当前有值的 Rust 叶子所对应的 Rils 类型，每种只访问一次。同构序列中的所有内联叶子类型都出现后即可结束扫描。需要逐值检查引用或移动状态时使用 `any_leaf`。
+
 `DynamicType::register_owned_operation` 可登记任意消费式操作。`DynamicObject::call_owned` 把唯一拥有的 bytes 和子负载交给该操作，共享的非 Copy 句柄会报错。操作可以保留构造处的类型声明上下文，跨模块转换无需依赖接收方的类型名称查找；存储层不限定操作种类。
 
 `rils_value` 提供类型擦除的原生 Rust 值存储和操作描述。它只依赖 `rils_syntax` 中的共享 `Type`，并用泛型参数表示上层执行值，因此不依赖解释器、字节码 VM 或 `rils_execution`。

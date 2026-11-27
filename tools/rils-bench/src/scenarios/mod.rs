@@ -37,6 +37,8 @@ pub(crate) fn build(
     match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::HashMapCounts => vm::hash_map_counts(work),
+        Scenario::VecPush => vm::vec_push(work, "push_integers", "vm-vec-push"),
+        Scenario::RecordVecPush => vm::vec_push(work, "push_records", "vm-record-vec-push"),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::FamilyLoop => vm::family_loop(work, integer_type, false),
         Scenario::MixedFamilyLoop => vm::family_loop(work, integer_type, true),

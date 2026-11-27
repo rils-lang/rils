@@ -40,18 +40,21 @@ impl<C: NativeCallContext> SequenceHeap<C::Value> for OrderedAccess<'_, C> {
         let entry = self
             .schema
             .build_entry(layout.sequence_item()?.clone(), vec![element])?;
-        self.context
-            .borrow()
-            .with_storage_mut(self.owner, |mut storage| {
-                storage.sequence_borrows()?.check_structural_mutation()?;
-                storage.push_sequence_item(entry)?;
-                let mut child = length;
-                for parent in path {
-                    storage.swap_sequence_items(child, parent)?;
-                    child = parent;
-                }
-                Ok(())
-            })
+        let context = self.context.borrow();
+        context.install_storage_value(self.owner, entry, |mut storage, entry| {
+            storage.push_sequence_item(entry)
+        })?;
+        if path.is_empty() {
+            return Ok(());
+        }
+        context.with_storage_mut(self.owner, |mut storage| {
+            let mut child = length;
+            for parent in path {
+                storage.swap_sequence_items(child, parent)?;
+                child = parent;
+            }
+            Ok(())
+        })
     }
 
     fn pop(&mut self) -> Self::PopOutput {

@@ -94,7 +94,11 @@ fn mixed_mutations_match_owned_vector_order_and_keep_compact_payloads() {
     assert!(cursor.next().is_none());
 }
 
-thread_local! { static WRITES: Cell<usize> = const { Cell::new(0) }; }
+thread_local! {
+    static WRITES: Cell<usize> = const { Cell::new(0) };
+    static READS: Cell<usize> = const { Cell::new(0) };
+    static REJECT_INSERT: Cell<Option<usize>> = const { Cell::new(None) };
+}
 
 #[repr(transparent)]
 struct Selected(Contiguous);
@@ -111,6 +115,7 @@ unsafe impl SequenceBackend for Selected {
         self.0.len()
     }
     fn item(&self, index: usize) -> Result<DynamicValueRef<'_>, String> {
+        READS.set(READS.get() + 1);
         self.0.item(index)
     }
     fn item_mut(&mut self, index: usize) -> Result<DynamicValueMut<'_>, String> {
@@ -125,6 +130,10 @@ unsafe impl SequenceBackend for Selected {
 }
 impl SequenceStorage for Selected {
     fn insert(&mut self, index: usize, value: DynamicValue) -> Result<(), String> {
+        if REJECT_INSERT.get() == Some(index) {
+            REJECT_INSERT.set(None);
+            return Err("injected insert failure".into());
+        }
         WRITES.with(|n| n.set(n.get() + 1));
         self.0.insert(index, value)
     }
@@ -140,6 +149,91 @@ impl SequenceStorage for Selected {
     fn swap(&mut self, left: usize, right: usize) -> Result<(), String> {
         self.0.swap(left, right)
     }
+}
+
+#[test]
+fn distinct_leaf_types_visit_late_active_fields_and_skip_repeated_rows() {
+    let integer = item();
+    let flag = DynamicLayout::copy_of::<bool>(Type::Bool);
+    let optional = DynamicLayout::option(integer.clone()).unwrap();
+    let row = DynamicLayout::record(
+        Type::named("Reading"),
+        vec![
+            ("flag".into(), flag.clone()),
+            ("value".into(), optional.clone()),
+        ],
+    )
+    .unwrap();
+    let layout = DynamicLayout::sequence::<Selected>(Type::named("Buffer"), row.clone());
+    let discover = |length, present| {
+        let entries = (0..length)
+            .map(|i| {
+                let value = if Some(i) == present {
+                    DynamicValue::some(optional.clone(), number(&integer, 19)).unwrap()
+                } else {
+                    DynamicValue::none(optional.clone()).unwrap()
+                };
+                DynamicValue::record(
+                    row.clone(),
+                    vec![DynamicValue::from_rust(flag.clone(), true).unwrap(), value],
+                )
+                .unwrap()
+            })
+            .collect();
+        let value = DynamicValue::sequence(layout.clone(), entries).unwrap();
+        READS.set(0);
+        let mut types = Vec::new();
+        value
+            .view()
+            .visit_leaf_types(|ty| {
+                types.push(ty.clone());
+                Ok(())
+            })
+            .unwrap();
+        (types, READS.get())
+    };
+    assert_eq!(discover(0, None), (vec![], 0));
+    assert_eq!(discover(8, None).0, [Type::Bool]);
+    let (seen, reads) = discover(8, Some(3));
+    assert_eq!(seen, [Type::Bool, Type::I32]);
+    assert_eq!(discover(256, Some(3)), (seen, reads));
+}
+
+#[test]
+fn failed_extend_observes_only_the_committed_prefix() {
+    use rils_stdlib::storage::SequenceExtend;
+    let item = item();
+    let ty = Type::Named {
+        name: "Buffer".into(),
+        arguments: vec![Type::I32],
+    };
+    let layout = DynamicLayout::sequence::<Selected>(ty, item.clone());
+    let schema = EntrySchema {
+        target: None,
+        owner: "Buffer",
+        parameters: 1,
+        entry: EntryShape::Parameter(0),
+    };
+    let mut target = DynamicValue::sequence(layout.clone(), vec![]).unwrap();
+    let mut source =
+        DynamicValue::sequence(layout, (1..=4).map(|n| number(&item, n)).collect()).unwrap();
+    let observed = std::cell::RefCell::new(Vec::new());
+    let record = |value: DynamicValueRef<'_>| {
+        observed
+            .borrow_mut()
+            .push(value.with_rust::<i32, _>(|n| *n)?);
+        Ok(())
+    };
+    REJECT_INSERT.set(Some(2));
+    let source = MutableAccess::<Selected>::new(source.view_mut(), &schema).unwrap();
+    let error = MutableAccess::<Selected>::new(target.view_mut(), &schema)
+        .unwrap()
+        .after_insert(&record)
+        .extend(source)
+        .unwrap_err();
+    assert_eq!(error, "injected insert failure");
+    assert_eq!(observed.into_inner(), [1, 2]);
+    assert_eq!(values(&target), [1, 2]);
 }
 
 #[test]

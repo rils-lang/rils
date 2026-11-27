@@ -25,6 +25,7 @@ mod contracts;
 mod provider;
 mod snapshot;
 pub use provider::{NativeLayoutProvider, NativeLayoutSnapshot};
+pub(super) use snapshot::fixed_layout;
 use snapshot::{Declarations, EnumDeclaration, StructDeclaration};
 
 /// Owns an immutable declaration snapshot and a cache of demanded layout nodes.

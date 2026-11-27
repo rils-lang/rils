@@ -9,7 +9,7 @@ use crate::{
     value::{native_receiver::NativeReceiver, record_codec::NativeRecordCodec},
 };
 use rils_stdlib::storage::{EntrySchema, MutableAccess, SharedAccess};
-use rils_value::DynamicValue;
+use rils_value::{DynamicValue, DynamicValueRef};
 pub(crate) struct Call<'a> {
     pub(super) receiver: NativeReceiver,
     pub(super) schema: &'a EntrySchema,
@@ -105,11 +105,18 @@ impl<'a> Call<'a> {
         shape: ResultShape,
         call: impl FnOnce(MutableAccess<'_, B>) -> Result<R, String>,
     ) -> Result<Value, String> {
-        let output = self
-            .receiver
-            .with_mut(|view| call(MutableAccess::new(view, self.schema)?))?;
-        self.receiver.commit_codec(&self.services.0)?;
-        output?.into_value(shape, &self)
+        let owner = self.receiver.codec_handle();
+        let source = &self.services.0;
+        let output = self.receiver.with_mut(|view| {
+            let storage = MutableAccess::new(view, self.schema)?;
+            if owner.covers_declarations(source) {
+                return call(storage);
+            }
+            let retain =
+                |element: DynamicValueRef<'_>| owner.commit_view_declarations(source, element);
+            call(storage.after_insert(&retain))
+        })??;
+        output.into_value(shape, &self)
     }
 }
 pub(crate) struct OwnedSource {
