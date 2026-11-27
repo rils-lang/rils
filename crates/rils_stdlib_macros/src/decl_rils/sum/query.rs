@@ -34,7 +34,7 @@ pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<
     };
     Ok(quote! {
         let context = crate::runtime_builtins::NativeOwnedContext::default();
-        let call = super::super::enum_call::Call::prepare(symbol, arguments, &context, None)?;
+        let call = super::super::enum_call::Call::prepare(site, arguments, &context, None)?;
         let receiver_plan = call.plan::<#owned>(call.receiver_type())?;
         let output_plan = call.plan::<#output>(call.result_type())?;
         let result = call.with_shared(&arguments[0], |view| {

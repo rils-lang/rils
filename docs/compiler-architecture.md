@@ -221,7 +221,7 @@ runtime builtin 目录。
 
 ### Bytecode core import 字符串分发（标准 core import 已完成）
 
-标准库的原生导入从共享声明取得规范符号和签名。字节码保存导入表索引，加载时校验符号及签名；VM 调用共享原生执行入口。未来可在加载时把符号链接为进程内调用槽位，以减少执行时的路径查找。
+标准库的原生导入从共享声明取得规范符号和签名。源码编译和字节码加载在通过 verifier 后，为每个导入槽位绑定声明生成的调用入口。VM 按索引调用。需要动态选择实现的 trait 在调用时检查实际 receiver，可回调脚本的方法使用当前 VM 的回调和执行预算。
 
 宿主链接阶段仍可继续把其他内建或外部导入解析为明确类别：
 
@@ -330,7 +330,7 @@ rils
 4. 已完成：compiler 与 AST 解释器直接按 semantic type 具体化 numeric literal；Host type side table 已由 compiler、Analyzer、静态检查和 HIR 消费；numeric、Host type rewrite 和 Host enum synthetic injection 均已删除。
 5. AST 解释器消费共享 `TypeckResults`，配置项目入口使用项目 `DefMap` 并以 frontend error diagnostic 作为执行前 gate；frontend 在项目级按模块路径解析 trait 声明与 `use` 导入，将完成 supertrait、associated type 声明、coherence 和方法契约检查的 impl 记录为稳定 `ImplId`，项目解释器对这些 impl 复用验证结果。associated type 检查覆盖缺失成员、额外成员和泛型参数数量；暂不支持的条件 trait impl 也由 frontend 在带 bound 的泛型参数处统一诊断。coherence 使用项目声明的 trait/type `DefId`，因此跨模块别名指向同一身份时能检测重复 impl，不同模块的同名声明不会误碰撞；内建与 Host 身份视为外部身份并执行孤儿规则。普通 `eval` 或无法由项目语义解析的动态路径继续保留运行时防御。剩余类型兼容检查和名称查找收缩属于后续独立迭代。
 6. 已完成：数值、Range、HashMap/HashSet、String、Vec、Option/Result，以及内建 `OwnedIterator` 的无 callback 操作（含 `enumerate`）已共享根 runtime dispatcher；解释器、bytecode core import 和 VM 均直接调用该后端中立层。需要调用 Rils 函数值的 Option/Result 和自定义 Iterator callback adapter 刻意保留在解释器中，属于执行用户回调而非纯 runtime builtin 分发。
-7. 已完成：标准库数字 ID 与旧数字调用操作码已移除，原生导入以规范符号和签名验证；进程内调用槽位仍待实现。
+7. 标准库数字 ID 与旧数字调用操作码已移除。原生导入按规范符号和签名验证并链接到进程内调用槽位。
 8. 已完成：职责过重的 frontend、HIR、Host、VM、C API 等入口已机械拆分；根 `rils` facade 已通过
    整体迁入 `rils_runtime` 收窄为薄转发层。
 9. 已完成：从 `rils_runtime` 抽出 `rils_bytecode`，建立 `rils_bytecode → rils_runtime` 单向依赖；

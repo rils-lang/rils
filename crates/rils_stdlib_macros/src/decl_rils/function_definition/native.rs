@@ -53,7 +53,20 @@ fn runtime_type(input: &Input, ty: &Type) -> syn::Result<Tokens> {
     }
 }
 
+pub(super) fn registry(input: &Input) -> syn::Result<Tokens> {
+    Ok(crate::native_entries::Table::Callback.emit([entry(input)?]))
+}
+
 pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
+    let (path, body) = entry(input)?;
+    Ok(quote! {
+        pub fn is_callback_symbol(symbol: &str) -> bool { symbol == #path }
+        pub fn call_callback_symbol<E>(symbol: &str, arguments: Vec<crate::Value>, callback: &mut crate::runtime_builtins::NativeCallback<'_, E>) -> Option<Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>> {
+            is_callback_symbol(symbol).then(|| { #body })
+        }
+    })
+}
+fn entry(input: &Input) -> syn::Result<crate::native_entries::Entry> {
     if !input.native_callback {
         return Err(Error::new_spanned(
             &input.function,
@@ -139,16 +152,7 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
     let result_type = runtime_type(input, &input.result()?)?;
     let result = encode(&result_type, quote!(result));
     let arity = parameters.len();
-    Ok(quote! {
-        pub fn is_callback_symbol(symbol: &str) -> bool { symbol == #path }
-        pub fn call_callback_symbol<E>(
-            symbol: &str,
-            arguments: std::vec::Vec<crate::Value>,
-            callback: &mut crate::runtime_builtins::NativeCallback<'_, E>,
-        ) -> Option<Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>> {
-            if symbol != #path { return None; }
-            Some((|| {
-                if arguments.len() != #arity {
+    let body = quote! {                if arguments.len() != #arity {
                     return Err(crate::runtime_builtins::NativeCallError::Bridge(format!(
                         "native function expects {} arguments, found {}", #arity, arguments.len()
                     )));
@@ -158,9 +162,9 @@ pub(super) fn tokens(input: &Input) -> syn::Result<Tokens> {
                 let callback_cell = std::cell::RefCell::new(callback);
                 let result: #result_type = #rust_adapter(#(#call_arguments),*)?;
                 #result.map_err(crate::runtime_builtins::NativeCallError::Bridge)
-            })())
-        }
-    })
+
+    };
+    Ok((path, body))
 }
 
 fn decode(ty: &Tokens, value: Tokens) -> Tokens {

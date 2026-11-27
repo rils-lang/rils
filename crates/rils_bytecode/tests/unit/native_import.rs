@@ -1,9 +1,38 @@
 use super::*;
 
 #[test]
+fn native_slots_preserve_each_signature_in_compiled_full_and_stripped_images() {
+    let source = include_str!("../fixtures/native_import_specializations.rils");
+    let expected = crate::eval(source).unwrap();
+    let compiled = compile(source).unwrap();
+    let full = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    let stripped = BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap()).unwrap();
+    for image in [compiled, full, stripped] {
+        for (owner, method) in [("Vec", "new"), ("Option", "map")] {
+            let symbol = rils_builtins::builtin_member(owner, method)
+                .unwrap()
+                .native_symbol
+                .unwrap();
+            let signatures: Vec<_> = image
+                .native_imports
+                .iter()
+                .filter(|i| i.symbol == symbol)
+                .map(|i| &i.signature.return_type)
+                .collect();
+            assert_eq!(signatures.len(), 2, "{owner}::{method}");
+            assert_ne!(signatures[0], signatures[1]);
+        }
+        let instance = image.instantiate();
+        assert!(Rc::ptr_eq(&image.native_targets, &instance.native_targets));
+        assert_eq!(instance.execute_value().unwrap(), expected);
+    }
+}
+
+#[test]
 fn host_capability_symbols_cannot_be_loaded_as_native_imports() {
     let module = compile("(-42i32).abs()").unwrap();
     for symbol in ["std::fs::read_to_string", "std::io::read_line"] {
+        assert!(crate::runtime_builtins::LinkedNative::<BytecodeError>::resolve(symbol).is_none());
         let mut invalid = module.clone();
         invalid.native_imports[0].symbol = symbol.into();
         invalid.native_imports[0].signature =

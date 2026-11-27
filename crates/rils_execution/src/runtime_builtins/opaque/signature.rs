@@ -15,13 +15,13 @@ pub(super) struct Signature {
 }
 
 pub(super) fn member<R: OpaqueNative>(
-    symbol: &str,
+    site: &super::super::MemberSite,
 ) -> Result<(&'static BuiltinDeclaration, &'static BuiltinMember), String> {
-    let (owner, member) = rils_builtins::native_member_owner(symbol)
-        .ok_or_else(|| format!("native symbol `{symbol}` has no declaration"))?;
+    let (owner, member) = site.get()?;
     if owner.path != R::NAME || owner.type_parameters.len() != R::PARAMETERS {
         return Err(format!(
-            "native symbol `{symbol}` does not belong to `{}`",
+            "native member `{}` does not belong to `{}`",
+            member.name,
             R::NAME
         ));
     }

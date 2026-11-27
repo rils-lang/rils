@@ -1,5 +1,6 @@
 //! Signature-driven numeric trait factories and consuming methods.
 
+use crate::native_entries::Table;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::{Error, FnArg, ImplItem, ImplItemFn, ItemImpl, ItemMod, Path, ReturnType, Type};
@@ -159,9 +160,9 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
 
 pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option<Tokens>> {
     let definition = Definition::parse(path, module)?;
-    let mut constructors = Vec::new();
+
     let mut constructor_calls = Vec::new();
-    let mut owned = Vec::new();
+
     let mut owned_calls = Vec::new();
     let family = if definition.float {
         format_ident!("float")
@@ -169,9 +170,7 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
         format_ident!("integer")
     };
     for mapping in &definition.family {
-        let (symbols, calls) = super::associated::registry(&definition, mapping);
-        owned.extend(symbols);
-        owned_calls.extend(calls);
+        owned_calls.extend(super::associated::registry(&definition, mapping));
         let primitive = &mapping.primitive;
         let variant = mapping.variant();
         let expected_type = if definition.float {
@@ -211,8 +210,9 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                 } else {
                     quote!()
                 };
-                let arm = quote! {
-                    #symbol => Some((|| {
+                let arm = (
+                    symbol.clone(),
+                    quote!((|| {
                         if arguments.len() != #arity {
                             return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                         }
@@ -220,31 +220,20 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                         let result = #call;
                         crate::runtime_builtins::output::value(result)
                     })()),
-                };
+                );
                 if method.sig.receiver().is_some() {
-                    owned.push(symbol);
                     owned_calls.push(arm);
                 } else {
-                    constructors.push(symbol);
                     constructor_calls.push(arm);
                 }
             }
         }
     }
-    if constructors.is_empty() && owned.is_empty() {
+    if constructor_calls.is_empty() && owned_calls.is_empty() {
         return Ok(None);
     }
-    let constructors = (!constructors.is_empty()).then(|| quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool { false #(|| symbol == #constructors)* }
-        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#constructor_calls)* _ => None }
-        }
-    });
-    let owned = (!owned.is_empty()).then(|| quote! {
-        pub fn is_owned_symbol(symbol: &str) -> bool { false #(|| symbol == #owned)* }
-        pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#owned_calls)* _ => None }
-        }
-    });
-    Ok(Some(quote! { #constructors #owned }))
+    let constructors =
+        (!constructor_calls.is_empty()).then(|| Table::Constructor.emit(constructor_calls));
+    let owned = (!owned_calls.is_empty()).then(|| Table::Owned.emit(owned_calls));
+    Ok(Some(quote!(#constructors #owned)))
 }

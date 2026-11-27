@@ -62,6 +62,7 @@ pub struct BytecodeModule {
     types: Vec<RuntimeType>,
     imports: Vec<BytecodeImport>,
     native_imports: Vec<BytecodeNativeImport>,
+    native_targets: Rc<[crate::runtime_builtins::LinkedNative<BytecodeError>]>,
     iterators: HashMap<String, BytecodeIteratorMethods>,
     trait_implementations: Vec<BytecodeTraitImplementation>,
     entry: usize,

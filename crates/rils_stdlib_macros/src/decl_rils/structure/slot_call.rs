@@ -1,5 +1,6 @@
 //! Calls into a single-value storage wrapper, selected only by declared signatures.
 use super::*;
+use crate::native_entries::Table;
 use proc_macro2::TokenStream as Tokens;
 
 mod signature;
@@ -15,19 +16,21 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
     let module = &definition.path;
     let mut borrowed = Vec::new();
     let mut owned = Vec::new();
-    let mut owned_symbols = Vec::new();
+
     let mut constructors = Vec::new();
-    let mut constructor_symbols = Vec::new();
+
     for method in &definition.methods {
         let signature = Signature::parse(method, parameter)?;
         let name = &method.sig.ident;
         let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
+        let site = crate::native_entries::member_site(&symbol);
         let arity = method.sig.inputs.len();
         let checked = |body: Tokens| {
-            quote! {
-                #symbol => Some(if arguments.len() == #arity { (|| { #body })() }
+            (
+                symbol.clone(),
+                quote!(if arguments.len() == #arity { (|| { #body })() }
                     else { Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len())) }),
-            }
+            )
         };
         let finish = match signature.output {
             Output::Reference(mutable) => quote!(call.finish_projection(result, #mutable)),
@@ -46,7 +49,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
         let fallible = signature.fallible.then(|| quote!(?));
         if !signature.has_input {
             borrowed.push(checked(quote! {
-                let call = crate::runtime_builtins::opaque::Call::borrowed::<#rust>(symbol, &arguments[0])?;
+                let call = crate::runtime_builtins::opaque::Call::borrowed::<#rust>(#site, &arguments[0])?;
                 let result = call.shared::<#rust, _>(|receiver| receiver.#name())?#fallible;
                 #finish
             }));
@@ -66,41 +69,30 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
             quote!(let result = <#rust>::#name(value)#fallible;)
         };
         let body = quote! {
-            let mut call = crate::runtime_builtins::opaque::Call::owned::<#rust>(symbol, &arguments, context, expected, #has_receiver)?;
+            let mut call = crate::runtime_builtins::opaque::Call::owned::<#rust>(#site, &arguments, context, expected, #has_receiver)?;
             let value = call.argument(arguments.pop().expect("arity checked"), 0)?;
             #call
             #finish
         };
-        owned_symbols.push(symbol.clone());
         owned.push(checked(body.clone()));
         borrowed.push(checked(quote! {
             Err("owned native call requires an owned argument frame".into())
         }));
         if !has_receiver {
-            constructor_symbols.push(symbol.clone());
             constructors.push(checked(body));
         }
     }
-    let owned_dispatch = (!owned_symbols.is_empty()).then(|| quote! {
-        pub fn is_owned_symbol(symbol: &str) -> bool { [#(#owned_symbols),*].contains(&symbol) }
-        pub fn call_owned_symbol(symbol: &str, mut arguments: Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
-            let expected = None;
-            match symbol { #(#owned)* _ => None }
-        }
+    let borrowed = Table::Borrowed.emit(borrowed);
+    let owned = (!owned.is_empty()).then(|| {
+        Table::Owned.with_prelude(
+            owned,
+            quote!(let expected = None; let mut arguments = arguments;),
+        )
     });
-    let constructor_dispatch = (!constructor_symbols.is_empty()).then(|| quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#constructor_symbols),*].contains(&symbol) }
-        pub fn call_constructor_symbol(symbol: &str, mut arguments: Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#constructors)* _ => None }
-        }
+    let constructors = (!constructors.is_empty()).then(|| {
+        Table::Constructor.with_prelude(constructors, quote!(let mut arguments = arguments;))
     });
-    Ok(Some(quote! {
-        pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#borrowed)* _ => { let _ = arguments; None } }
-        }
-        #owned_dispatch
-        #constructor_dispatch
-    }))
+    Ok(Some(quote! { #borrowed #constructors #owned }))
 }
 
 #[cfg(test)]

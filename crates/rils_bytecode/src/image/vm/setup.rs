@@ -30,7 +30,7 @@ impl<'a> VirtualMachine<'a> {
             linked_types,
             imports,
             host_value_formatter,
-            native_context,
+            native_context: Rc::new(native_context),
             frames: vec![Frame {
                 function: module.entry,
                 registers: vec![None; entry.register_count],
@@ -96,7 +96,7 @@ impl<'a> VirtualMachine<'a> {
             linked_types,
             imports,
             host_value_formatter,
-            native_context,
+            native_context: Rc::new(native_context),
             frames: vec![Frame {
                 function,
                 registers: vec![None; callee.register_count],

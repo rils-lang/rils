@@ -1,5 +1,24 @@
 use super::*;
 
+impl BytecodeModule {
+    pub(super) fn verify_and_link_native(mut self) -> Result<Self, BytecodeError> {
+        self.verify()?;
+        self.native_targets = self
+            .native_imports
+            .iter()
+            .map(|import| {
+                crate::runtime_builtins::LinkedNative::resolve(&import.symbol).ok_or_else(|| {
+                    BytecodeError::new(
+                        format!("native method `{}` is unavailable", import.symbol),
+                        Span::default(),
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(self)
+    }
+}
+
 impl BytecodeNativeImport {
     pub(super) fn valid_callback_specialization(&self, erased: &FunctionSignature) -> bool {
         if !rils_builtins::requires_native_callback(&self.symbol)

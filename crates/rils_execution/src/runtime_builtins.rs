@@ -23,6 +23,10 @@ mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
+mod linked;
+mod member_site;
+pub use linked::{LinkedNative, NativeCallbacks};
+pub(crate) use member_site::MemberSite;
 mod native;
 mod native_trait;
 pub use native_trait::native_owned_trait_symbol;
@@ -203,21 +207,12 @@ pub fn call_native_symbol_with_callback<E>(
         call_native_constructor_symbol(symbol, arguments, context, expected)
             .map(|result| result.map_err(Into::into))
     } else if requires_native_callback(symbol) {
-        if let Err(message) = callback::check_arguments(symbol, &arguments) {
+        let contract = rils_builtins::native_signature(symbol)?;
+        if let Err(message) = callback::check_arguments(symbol, contract, &arguments) {
             return Some(Err(NativeCallError::Bridge(message)));
         }
-        native::call_callback_symbol(symbol, arguments, context, expected, callback).map(|result| {
-            let value = result?;
-            if let Some(expected) = expected
-                && (!expected.is_concrete_type() || !expected.accepts(&value))
-            {
-                return Err(NativeCallError::Bridge(format!(
-                    "native callback result expects {expected}, found {}",
-                    value.type_name()
-                )));
-            }
-            Ok(value)
-        })
+        native::call_callback_symbol(symbol, arguments, context, expected, callback)
+            .map(|result| callback::check_result(result?, expected).map_err(Into::into))
     } else if requires_owned_native_call(symbol) {
         call_native_owned_symbol(symbol, arguments, context)
             .map(|result| result.map_err(Into::into))

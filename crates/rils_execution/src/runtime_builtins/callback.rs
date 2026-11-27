@@ -13,9 +13,11 @@ pub(super) fn shared_argument(value: &Value) -> Value {
 }
 /// Check the declared invocation capability before entering native code, even
 /// when that code takes a branch which never invokes the callback.
-pub(super) fn check_arguments(symbol: &str, arguments: &[crate::Value]) -> Result<(), String> {
-    let (signature, receiver) = rils_builtins::native_signature(symbol)
-        .ok_or_else(|| format!("native callback `{symbol}` has no declaration"))?;
+pub(super) fn check_arguments(
+    symbol: &str,
+    (signature, receiver): (rils_builtins::BuiltinSignature, usize),
+    arguments: &[crate::Value],
+) -> Result<(), String> {
     let arity = signature.parameters.len() + receiver;
     if arguments.len() != arity {
         return Err(format!(
@@ -41,4 +43,16 @@ pub(super) fn check_arguments(symbol: &str, arguments: &[crate::Value]) -> Resul
         }
     }
     Ok(())
+}
+
+pub(super) fn check_result(value: Value, expected: Option<&crate::Type>) -> Result<Value, String> {
+    if let Some(expected) = expected
+        && (!expected.is_concrete_type() || !expected.accepts(&value))
+    {
+        return Err(format!(
+            "native callback result expects {expected}, found {}",
+            value.type_name()
+        ));
+    }
+    Ok(value)
 }

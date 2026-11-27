@@ -149,7 +149,7 @@ pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<
     }
     let name = format_ident!("__rils_try_{}", method.sig.ident);
     Ok(quote! {
-        let call = super::super::enum_call::Call::prepare(symbol, &arguments, context, expected)?;
+        let call = super::super::enum_call::Call::prepare(site, &arguments, context, expected)?;
         let receiver_plan = call.plan::<#owned>(call.receiver_type())?;
         let output_plan = call.plan::<#output>(call.result_type())?;
         #(#plans)*

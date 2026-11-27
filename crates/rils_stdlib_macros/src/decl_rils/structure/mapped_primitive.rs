@@ -1,6 +1,7 @@
 //! Explicit wrapper-to-primitive mappings; the payload keeps its existing layout.
 
 use super::*;
+use crate::native_entries::Table;
 use proc_macro2::TokenStream as Tokens;
 use syn::{Token, parse::Parse, parse::ParseStream};
 
@@ -222,9 +223,9 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
     };
     let raw = &mapping.raw;
     let wrapper = &mapping.wrapper;
-    let mut symbols = Vec::new();
+
     let mut calls = Vec::new();
-    let mut owned_symbols = Vec::new();
+
     let mut owned_calls = Vec::new();
     for (method, implementation) in methods(definition) {
         let symbol = symbol(definition, method, implementation);
@@ -249,43 +250,23 @@ pub(super) fn native_tokens(definition: &Definition) -> syn::Result<Option<Token
                 return Err(format!("{} expects result type {}, found {:?}", #symbol, ty, expected));
             }
         });
-        let call = quote! {
-            #symbol => Some((|| {
+        let call = (
+            symbol.clone(),
+            quote!((|| {
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
                 #witness
                 crate::runtime_builtins::output::value(#owner::#method_name(#(#inputs),*))
             })()),
-        };
+        );
         if method.sig.receiver().is_some() {
-            owned_symbols.push(symbol);
             owned_calls.push(call);
         } else {
-            symbols.push(symbol);
             calls.push(call);
         }
     }
-    let constructors = (!symbols.is_empty()).then(|| quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#symbols),*].contains(&symbol) }
-        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>,
-            _context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>)
-            -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
-        }
-    });
-    let owned = (!owned_symbols.is_empty()).then(|| {
-        quote! {
-            pub fn is_owned_symbol(symbol: &str) -> bool { [#(#owned_symbols),*].contains(&symbol) }
-            pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>,
-                _context: &crate::runtime_builtins::NativeOwnedContext)
-                -> Option<Result<crate::Value, String>> {
-                match symbol { #(#owned_calls)* _ => None }
-            }
-        }
-    });
-    Ok(Some(quote! {
-        #constructors
-        #owned
-    }))
+    let constructors = (!calls.is_empty()).then(|| Table::Constructor.emit(calls));
+    let owned = (!owned_calls.is_empty()).then(|| Table::Owned.emit(owned_calls));
+    Ok(Some(quote!(#constructors #owned)))
 }

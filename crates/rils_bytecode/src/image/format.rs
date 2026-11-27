@@ -267,6 +267,7 @@ impl BytecodeModule {
             types,
             imports,
             native_imports,
+            native_targets: Rc::default(),
             iterators,
             trait_implementations,
             entry,
@@ -274,10 +275,9 @@ impl BytecodeModule {
             instance_data: None,
             executable,
         };
-        module.verify().map_err(|error| {
+        module.verify_and_link_native().map_err(|error| {
             BytecodeFormatError::new(format!("bytecode verification failed: {}", error.message))
-        })?;
-        Ok(module)
+        })
     }
 
     fn observable_function_names(&self) -> HashSet<usize> {

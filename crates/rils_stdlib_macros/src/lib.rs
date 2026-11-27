@@ -2,6 +2,7 @@
 
 mod decl_rils;
 mod native_call_registry;
+mod native_entries;
 mod native_registry;
 mod registry_sources;
 mod type_patterns;

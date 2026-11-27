@@ -30,13 +30,13 @@ pub(super) struct Call {
 
 impl Call {
     pub(super) fn owned<R: OpaqueNative>(
-        symbol: &str,
+        site: &super::MemberSite,
         arguments: &[Value],
         context: &NativeOwnedContext,
         expected: Option<&Type>,
         has_receiver: bool,
     ) -> Result<Self, String> {
-        let (owner, member) = signature::member::<R>(symbol)?;
+        let (owner, member) = signature::member::<R>(site)?;
         signature::validate_arity(member, arguments.len(), has_receiver)?;
         let mut codec = NativeRecordCodec::with_definitions(&context.structs, &context.enums)
             .with_owned_conversion();
@@ -85,8 +85,11 @@ impl Call {
         })
     }
 
-    pub(super) fn borrowed<R: OpaqueNative>(symbol: &str, value: &Value) -> Result<Self, String> {
-        let (owner, member) = signature::member::<R>(symbol)?;
+    pub(super) fn borrowed<R: OpaqueNative>(
+        site: &super::MemberSite,
+        value: &Value,
+    ) -> Result<Self, String> {
+        let (owner, member) = signature::member::<R>(site)?;
         signature::validate_arity(member, 1, true)?;
         if member.receiver != Some(rils_builtins::ReceiverMode::Shared) {
             return Err("opaque borrowed call requires a shared receiver declaration".into());
