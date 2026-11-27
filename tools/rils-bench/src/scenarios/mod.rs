@@ -90,6 +90,12 @@ pub(crate) fn build(
             true,
         ),
         Scenario::ModularLoop => vm::modular_loop(work),
+        Scenario::NativeLen => {
+            vm::benchmark_image("native_len.rils", work, "vm-native-len", false, false)
+        }
+        Scenario::LoadNativeLen => {
+            vm::benchmark_image("native_len.rils", work, "load-native-len", false, true)
+        }
         Scenario::NativeNumberReturns => {
             native_returns::benchmark(work, native_returns::Case::Number)
         }

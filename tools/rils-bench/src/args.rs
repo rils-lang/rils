@@ -44,6 +44,10 @@ pub(crate) enum Scenario {
     LoadRecordFieldsStripped,
     #[value(name = "vm-native-number-returns")]
     NativeNumberReturns,
+    #[value(name = "vm-native-len")]
+    NativeLen,
+    #[value(name = "load-native-len")]
+    LoadNativeLen,
     #[value(name = "vm-native-string-returns")]
     NativeStringReturns,
     #[value(name = "vm-native-iterator-returns")]

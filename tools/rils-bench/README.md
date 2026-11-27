@@ -199,6 +199,24 @@ under ignored `target/numeric-bridge/`; the numbers are not CI thresholds.
 Compare it with `vm-counter-loop` to separate verifier, exported-function lookup, Host linking,
 and frame setup from per-iteration execution cost.
 
+Measure a single borrowed native method with the same image in both phases.
+
+```console
+python tools/benchmark.py vm-native-len --work 10000 --warmups 3 --iterations 9
+python tools/benchmark.py load-native-len --work 10 --warmups 3 --iterations 21
+```
+
+`vm-native-len` loads the image once and checks `"x".len()` on every loop iteration.
+`load-native-len` times decoding, verification, native linking and dropping the module.
+Its initial execution validates the fixture outside the timed samples. Compare the
+execution case to `vm-counter-loop --integer-type i32` at the same loop count.
+
+On one Windows release build, prelinking reduced the 10,000-iteration length
+loop from 30.77 ms to 20.62 ms and from 260,143 allocations to 230,144. Loading
+the 3,873-byte image took 35.85 µs before and 36.30 µs after. These figures
+use two batches per binary, alternating the baseline (`e784bf05`) and the
+prelinked build, with three warmups and nine execution or 31 load samples per batch.
+
 Native method return conversion has three VM workloads:
 
 ```console
