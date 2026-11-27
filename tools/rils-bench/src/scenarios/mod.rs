@@ -37,6 +37,8 @@ pub(crate) fn build(
     match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
+        Scenario::FamilyLoop => vm::family_loop(work, integer_type, false),
+        Scenario::MixedFamilyLoop => vm::family_loop(work, integer_type, true),
         Scenario::IntegerLoop => vm::integer_loop(work),
         Scenario::RecordFields => vm::benchmark_image(
             "vm_record_fields.rils",

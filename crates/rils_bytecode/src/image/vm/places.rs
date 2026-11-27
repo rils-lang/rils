@@ -21,11 +21,11 @@ enum PlaceContainer {
 impl VirtualMachine<'_> {
     pub(super) fn resolve_place(
         &mut self,
-        place: BytecodePlace,
+        place: &BytecodePlace,
         span: Span,
     ) -> Result<ResolvedPlace, BytecodeError> {
         let mut projections = Vec::with_capacity(place.projections.len());
-        for (position, projection) in place.projections.into_iter().enumerate() {
+        for (position, projection) in place.projections.iter().cloned().enumerate() {
             projections.push(match projection {
                 BytecodeProjection::Field(name) => ResolvedProjection::Field { name, position },
                 BytecodeProjection::RecordField { type_id, index } => {

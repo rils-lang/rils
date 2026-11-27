@@ -2,7 +2,7 @@ use super::*;
 
 const SOURCE: &str = include_str!("../fixtures/scalar_frames.rils");
 
-fn generic(module: &BytecodeModule) -> BytecodeModule {
+pub(super) fn generic(module: &BytecodeModule) -> BytecodeModule {
     let mut generic = module.clone();
     for function in &mut generic.functions {
         function.scalar_plan = None;
@@ -10,7 +10,7 @@ fn generic(module: &BytecodeModule) -> BytecodeModule {
     generic
 }
 
-fn function<'a>(module: &'a BytecodeModule, name: &str) -> &'a BytecodeFunction {
+pub(super) fn function<'a>(module: &'a BytecodeModule, name: &str) -> &'a BytecodeFunction {
     module.functions.iter().find(|f| f.name == name).unwrap()
 }
 
@@ -34,7 +34,14 @@ fn scalar_and_ordinary_calls_share_results_limits_and_source_spans() {
     ] {
         let ordinary = generic(&module);
         assert!(function(&module, "modular").scalar_plan.is_some());
-        assert!(function(&module, "mixed").scalar_plan.is_none());
+        let mixed = function(&module, "mixed").scalar_plan.as_ref().unwrap();
+        assert!(mixed.managed_locals.contains(&scalar::NO_SLOT));
+        assert!(
+            mixed
+                .managed_locals
+                .iter()
+                .any(|&slot| slot != scalar::NO_SLOT)
+        );
         assert_eq!(module.execute_value().unwrap(), expected);
         assert_eq!(ordinary.execute_value().unwrap(), expected);
         for depth in 0..4 {
@@ -106,6 +113,16 @@ fn scalar_operators_match_ordinary_results_and_checked_failures() {
         let err = module.call_value(name, vec![int(a), int(b)]).unwrap_err();
         assert!(err.message.contains(message), "{err}");
         assert_eq!(&SOURCE[err.span.start..err.span.end], expression);
+        for limit in 0..12 {
+            let call = |image: &BytecodeModule| {
+                image.call_value_with_host_and_limit(name, vec![int(a), int(b)], &host, limit)
+            };
+            assert_eq!(
+                call(&module),
+                call(&ordinary),
+                "{name} at step budget {limit}"
+            );
+        }
     }
 }
 
@@ -114,11 +131,11 @@ fn host_arguments_require_the_standard_owned_descriptor() {
     let module = compile(SOURCE).unwrap();
     let echo = function(&module, "echo");
     let plan = echo.scalar_plan.as_ref().unwrap();
-    assert!(plan.frame(echo, &[boolean(true)]).is_some());
+    assert!(plan.frame(&[boolean(true)]).is_some());
     let custom = Rc::new(crate::value::NativeType::new::<bool>(Type::Bool));
     let custom = Value::from(crate::value::NativeObject::new(custom, true).unwrap());
     for argument in [int(1), custom] {
-        assert!(plan.frame(echo, std::slice::from_ref(&argument)).is_none());
+        assert!(plan.frame(std::slice::from_ref(&argument)).is_none());
         let ordinary = generic(&module);
         assert_eq!(
             module.call_value("echo", vec![argument.clone()]),
@@ -164,7 +181,7 @@ fn load_probe(template: &BytecodeModule, body: Vec<Instruction>) -> BytecodeModu
     probe.register_count = 4;
     probe.local_count = 2;
     probe.local_mutability = vec![false, true];
-    probe.constants = vec![Constant::I32(17), Constant::Bool(false)];
+    probe.constants = vec![Constant::I32(17), Constant::Bool(false), Constant::I32(5)];
     probe.instructions = body
         .into_iter()
         .map(|instruction| SpannedInstruction {
@@ -263,6 +280,100 @@ fn proof_intersects_incoming_paths_and_revisits_loop_headers() {
         error.message.contains("typed integer operator expects i32"),
         "{error}"
     );
+}
+
+#[test]
+fn a_branch_can_enter_the_binary_after_a_prepared_literal() {
+    use Instruction::*;
+    let image = load_probe(
+        &compile(SOURCE).unwrap(),
+        vec![
+            TakeLocal {
+                destination: 0,
+                local: 0,
+            },
+            LoadConstant {
+                destination: 1,
+                constant: 0,
+            },
+            LoadConstant {
+                destination: 2,
+                constant: 0,
+            },
+            Branch {
+                condition: 0,
+                then_target: 4,
+                else_target: 5,
+            },
+            LoadConstant {
+                destination: 2,
+                constant: 2,
+            },
+            IntegerBinary {
+                destination: 3,
+                left: 1,
+                operator: BinaryOp::Add,
+                right: 2,
+                integer: IntegerType::I32,
+            },
+            Return { source: 3 },
+        ],
+    );
+    assert!(function(&image, "probe").scalar_plan.is_some());
+    let ordinary = generic(&image);
+    let host = BytecodeHost::standard();
+    for (flag, expected) in [(true, 22), (false, 34)] {
+        assert_eq!(
+            image.call_value("probe", vec![boolean(flag)]).unwrap(),
+            int(expected)
+        );
+        for limit in 0..9 {
+            let call = |module: &BytecodeModule| {
+                module.call_value_with_host_and_limit("probe", vec![boolean(flag)], &host, limit)
+            };
+            assert_eq!(call(&image), call(&ordinary));
+        }
+    }
+}
+
+#[test]
+fn verified_mixed_arithmetic_checks_managed_inputs_before_computing() {
+    use Instruction::*;
+    let template = compile(SOURCE).unwrap();
+    for (left, expected) in [(2, "expects i32"), (1, "empty register")] {
+        let image = load_probe(
+            &template,
+            vec![
+                BorrowLocal {
+                    destination: 0,
+                    local: 0,
+                    mutable: false,
+                },
+                Dereference {
+                    destination: 1,
+                    source: 0,
+                },
+                LoadConstant {
+                    destination: 2,
+                    constant: 0,
+                },
+                IntegerBinary {
+                    destination: 3,
+                    integer: IntegerType::I32,
+                    left,
+                    operator: BinaryOp::Add,
+                    right: 1,
+                },
+                Return { source: 3 },
+            ],
+        );
+        assert!(function(&image, "probe").scalar_plan.is_some());
+        let call =
+            |module: &BytecodeModule| module.call_value("probe", vec![boolean(true)]).unwrap_err();
+        let error = call(&image);
+        assert_eq!(error, call(&generic(&image)));
+        assert!(error.message.contains(expected), "{error}");
+    }
 }
 
 #[test]

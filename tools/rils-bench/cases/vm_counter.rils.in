@@ -1,0 +1,7 @@
+pub fn count_to(limit: INTEGER) -> INTEGER {
+    let mut index = 0INTEGER;
+    while index < limit {
+        index = index + 1INTEGER;
+    }
+    index
+}

@@ -7,7 +7,7 @@ impl VirtualMachine<'_> {
         type_id: usize,
         mut arguments: Vec<Type>,
         variant: Option<usize>,
-        fields: Vec<usize>,
+        fields: &[usize],
         span: Span,
     ) -> Result<Value, BytecodeError> {
         let bindings = &self.frame().type_bindings;

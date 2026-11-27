@@ -1,7 +1,7 @@
 use super::*;
 
 mod calls;
-mod frame;
+pub(super) mod frame;
 mod ordering;
 mod patterns;
 mod places;
@@ -13,9 +13,9 @@ mod unary;
 
 pub(super) struct Frame {
     function: usize,
-    scalar_slots: Option<Box<[i32]>>,
-    registers: Vec<Option<Value>>,
-    locals: Vec<StorageRef>,
+    scalar_slots: Option<Box<[u8]>>,
+    registers: frame::Bank<Option<Value>>,
+    locals: frame::Bank<StorageRef>,
     instruction: usize,
     return_action: ReturnAction,
     return_type: Option<Type>,
@@ -68,12 +68,19 @@ impl<'a> VirtualMachine<'a> {
                     .scalar_plan
                     .as_ref()
                     .expect("scalar frame has a verified plan");
-                let (value, span) =
-                    plan.execute(function, slots, &mut self.steps, self.max_steps)?;
-                if let Some(value) = self.finish_return(value, span)? {
-                    return Ok(value);
+                if let Some((value, span)) = plan.execute(
+                    function,
+                    slots,
+                    &mut frame.registers,
+                    &mut frame.instruction,
+                    &mut self.steps,
+                    self.max_steps,
+                )? {
+                    if let Some(value) = self.finish_return(value, span)? {
+                        return Ok(value);
+                    }
+                    continue;
                 }
-                continue;
             }
             let instruction = function
                 .instructions
@@ -87,9 +94,10 @@ impl<'a> VirtualMachine<'a> {
                         function.span,
                     )
                 })?;
-            let instruction = instruction.clone();
-            charge_step(&mut self.steps, self.max_steps, || instruction.span)?;
-            self.frame_mut().instruction += 1;
+            if frame.scalar_slots.is_none() {
+                charge_step(&mut self.steps, self.max_steps, || instruction.span)?;
+            }
+            frame.instruction += 1;
             match instruction.instruction {
                 Instruction::LoadConstant {
                     destination,
@@ -173,12 +181,12 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::CreateClosure {
                     destination,
                     function,
-                    captures,
+                    ref captures,
                 } => {
                     let callee = &self.module.functions[function];
                     let captures = captures
-                        .into_iter()
-                        .map(|local| self.frame().locals[local].clone())
+                        .iter()
+                        .map(|&local| self.frame().locals[local].clone())
                         .collect();
                     let type_bindings = self.frame().type_bindings.clone();
                     self.frame_mut().registers[destination] =
@@ -194,7 +202,10 @@ impl<'a> VirtualMachine<'a> {
                             type_bindings,
                         })));
                 }
-                Instruction::TakePlace { destination, place } => {
+                Instruction::TakePlace {
+                    destination,
+                    ref place,
+                } => {
                     let place = self.resolve_place(place, instruction.span)?;
                     let value = self.take_place(&place, instruction.span)?;
                     self.frame_mut().registers[destination] = Some(value);
@@ -240,7 +251,7 @@ impl<'a> VirtualMachine<'a> {
                 }
                 Instruction::BorrowPlace {
                     destination,
-                    place,
+                    ref place,
                     mutable,
                 } => {
                     let place = self.resolve_place(place, instruction.span)?;
@@ -306,7 +317,7 @@ impl<'a> VirtualMachine<'a> {
                         .write(value)
                         .map_err(|error| assign_error(error, instruction.span))?;
                 }
-                Instruction::StorePlace { place, source } => {
+                Instruction::StorePlace { ref place, source } => {
                     let place = self.resolve_place(place, instruction.span)?;
                     if !self.place_path_is_mutable(&place, instruction.span)? {
                         return Err(BytecodeError::new(
@@ -411,13 +422,10 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::Call {
                     destination,
                     function,
-                    arguments,
+                    ref arguments,
                 } => {
                     self.ensure_call_capacity(instruction.span)?;
-                    let arguments = arguments
-                        .into_iter()
-                        .map(|register| self.take_register(register, instruction.span))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let arguments = self.take_registers(arguments, instruction.span)?;
                     let callee = &self.module.functions[function];
                     returns::check_callable_arguments(callee, &arguments, instruction.span)?;
                     self.frames.push(Frame::new(
@@ -432,7 +440,7 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::CallValue {
                     destination,
                     callee,
-                    arguments,
+                    ref arguments,
                 } => {
                     let callee = self.take_register(callee, instruction.span)?;
                     let Ok(callee) = callee.into_callable::<crate::value::BytecodeFunctionValue>()
@@ -468,12 +476,7 @@ impl<'a> VirtualMachine<'a> {
                     };
                     let capability = crate::value::callable::CallTarget::capability(&callee);
                     let mut call_arguments = std::mem::take(&mut callee.bound_arguments);
-                    call_arguments.extend(
-                        arguments
-                            .into_iter()
-                            .map(|register| self.take_register(register, instruction.span))
-                            .collect::<Result<Vec<_>, _>>()?,
-                    );
+                    call_arguments.extend(self.take_registers(arguments, instruction.span)?);
                     let function = callee.function;
                     let bytecode_function = &self.module.functions[function];
                     if callee.captures.len() != bytecode_function.capture_count {
@@ -509,12 +512,9 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::CallImport {
                     destination,
                     import,
-                    arguments,
+                    ref arguments,
                 } => {
-                    let arguments = arguments
-                        .into_iter()
-                        .map(|register| self.take_register(register, instruction.span))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let arguments = self.take_registers(arguments, instruction.span)?;
                     let declaration = &self.module.imports[import];
                     if let Some(parameters) = &declaration.signature.parameters {
                         for (parameter, argument) in parameters.iter().zip(&arguments) {
@@ -553,12 +553,9 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::CallNative {
                     destination,
                     import,
-                    arguments,
+                    ref arguments,
                 } => {
-                    let arguments = arguments
-                        .into_iter()
-                        .map(|register| self.take_register(register, instruction.span))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let arguments = self.take_registers(arguments, instruction.span)?;
                     let target = &self.module.native_targets[import];
                     let witness = &self.module.native_imports[import].signature.return_type;
                     let substituted;
@@ -577,15 +574,20 @@ impl<'a> VirtualMachine<'a> {
                 Instruction::Construct {
                     destination,
                     type_id,
-                    arguments,
+                    ref arguments,
                     variant,
-                    fields,
+                    ref fields,
                 } => {
-                    let value =
-                        self.construct(type_id, arguments, variant, fields, instruction.span)?;
+                    let value = self.construct(
+                        type_id,
+                        arguments.clone(),
+                        variant,
+                        fields,
+                        instruction.span,
+                    )?;
                     self.frame_mut().registers[destination] = Some(value);
                 }
-                operation @ (Instruction::BuildTuple { .. }
+                ref operation @ (Instruction::BuildTuple { .. }
                 | Instruction::BuildArray { .. }
                 | Instruction::BuildRepeatArray { .. }
                 | Instruction::BuildRange { .. }
@@ -632,14 +634,17 @@ impl<'a> VirtualMachine<'a> {
                     bind,
                     destination,
                     source,
-                    pattern,
+                    ref pattern,
                 } => {
-                    let matched = self.match_pattern(&pattern, source, bind, instruction.span)?;
+                    let matched = self.match_pattern(pattern, source, bind, instruction.span)?;
                     self.frame_mut().registers[destination] =
                         Some(Value::from(rils_execution::value::native_bool(matched)));
                 }
-                Instruction::BindPattern { source, pattern } => {
-                    if !self.match_pattern(&pattern, source, true, instruction.span)? {
+                Instruction::BindPattern {
+                    source,
+                    ref pattern,
+                } => {
+                    if !self.match_pattern(pattern, source, true, instruction.span)? {
                         return Err(BytecodeError::new(
                             "binding does not match the scrutinee",
                             instruction.span,
@@ -739,12 +744,12 @@ impl<'a> VirtualMachine<'a> {
 
     fn take_registers(
         &mut self,
-        registers: Vec<usize>,
+        registers: &[usize],
         span: Span,
     ) -> Result<Vec<Value>, BytecodeError> {
         registers
-            .into_iter()
-            .map(|register| self.take_register(register, span))
+            .iter()
+            .map(|&register| self.take_register(register, span))
             .collect()
     }
 
@@ -771,11 +776,12 @@ pub(super) fn charge_step(
 ) -> Result<(), BytecodeError> {
     if *steps >= limit {
         *steps = steps.saturating_add(1);
-        return Err(BytecodeError::new(
-            format!("execution exceeded the {limit} step limit"),
-            span(),
-        ));
+        return Err(step_limit_error(limit, span()));
     }
     *steps += 1;
     Ok(())
+}
+
+pub(super) fn step_limit_error(limit: usize, span: Span) -> BytecodeError {
+    BytecodeError::new(format!("execution exceeded the {limit} step limit"), span)
 }

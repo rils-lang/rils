@@ -1,0 +1,23 @@
+struct Point { offset: INTEGER }
+
+pub fn arithmetic(limit: usize) -> INTEGER {
+    let mut x = 1INTEGER;
+    let mut i = 0usize;
+    while i < limit {
+        x = (x * 3INTEGER + 1INTEGER) % 37INTEGER;
+        i = i + 1usize;
+    }
+    x
+}
+
+pub fn mixed(limit: usize) -> INTEGER {
+    let point = Point { offset: 0INTEGER };
+    let values = Vec::from([0INTEGER]);
+    let mut x = 1INTEGER;
+    let mut i = 0usize;
+    while i < limit {
+        x = (x * 3INTEGER + 1INTEGER) % 37INTEGER;
+        i = i + 1usize;
+    }
+    x + point.offset + values[0usize]
+}

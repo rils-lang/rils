@@ -1,0 +1,49 @@
+struct Point { x: u16, y: u16 }
+enum Sample { Point(Point), Empty }
+
+fn add_one(value: &mut u16) { *value = *value + 1u16; }
+
+fn measure(seed: u16, items: Vec<Sample>) -> u16 {
+    let mut sum = seed;
+    let mut visits = 0u8;
+    for item in items {
+        visits = visits + 1u8;
+        match item {
+            Sample::Point(p) => { sum = sum + p.x + p.y; }
+            Sample::Empty => {}
+        }
+    }
+    let mut tail = 0u16;
+    {
+        let left = &mut tail;
+        let right = &mut tail;
+        add_one(left);
+        *right = *right + 2u16;
+    }
+    sum + tail + (visits as u16)
+}
+
+fn checked(input: Result<u16, u16>) -> Result<u16, u16> {
+    let seed = 3u16;
+    let n = input?;
+    Ok(seed + n)
+}
+
+pub fn boundary(value: i32) -> i32 {
+    let guard = &value;
+    value + 1
+}
+
+pub fn wide(value: u8) -> u128 {
+    let byte = value + 1u8;
+    let big = 340282366920938463463374607431768211450u128;
+    big + (byte as u128)
+}
+
+fn run() -> u16 {
+    let samples = Vec::from([Sample::Point(Point { x: 7u16, y: 11u16 }), Sample::Empty]);
+    assert!(checked(Err(4u16)).is_err());
+    measure(checked(Ok(2u16)).unwrap(), samples)
+}
+
+run()

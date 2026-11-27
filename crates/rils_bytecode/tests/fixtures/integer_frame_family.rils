@@ -1,0 +1,12 @@
+type Item = i32;
+pub fn add(a: Item, b: Item) -> Item { a + b }
+pub fn sub(a: Item, b: Item) -> Item { a - b }
+pub fn mul(a: Item, b: Item) -> Item { a * b }
+pub fn div(a: Item, b: Item) -> Item { a / b }
+pub fn rem(a: Item, b: Item) -> Item { a % b }
+pub fn eq(a: Item, b: Item) -> bool { a == b }
+pub fn ne(a: Item, b: Item) -> bool { a != b }
+pub fn lt(a: Item, b: Item) -> bool { a < b }
+pub fn le(a: Item, b: Item) -> bool { a <= b }
+pub fn gt(a: Item, b: Item) -> bool { a > b }
+pub fn ge(a: Item, b: Item) -> bool { a >= b }

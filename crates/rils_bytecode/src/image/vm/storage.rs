@@ -5,10 +5,10 @@ use super::*;
 impl VirtualMachine<'_> {
     pub(super) fn execute_storage(
         &mut self,
-        instruction: Instruction,
+        instruction: &Instruction,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        match instruction {
+        match *instruction {
             Instruction::BindModuleLocal { local, slot } => {
                 let storage = self
                     .module_slots
@@ -24,7 +24,7 @@ impl VirtualMachine<'_> {
             Instruction::InitLocal {
                 local,
                 source,
-                type_annotation,
+                ref type_annotation,
                 module_slot,
             } => {
                 let mut value = self.take_register(source, span)?;
@@ -32,7 +32,7 @@ impl VirtualMachine<'_> {
                     value = self
                         .native_context
                         .storage()
-                        .apply_declared(value, &expected)
+                        .apply_declared(value, expected)
                         .map_err(|message| BytecodeError::new(message, span))?;
                 }
                 if let Some(slot) = module_slot {
@@ -54,7 +54,7 @@ impl VirtualMachine<'_> {
             Instruction::ApplyStorage {
                 destination,
                 source,
-                expected,
+                ref expected,
             } => {
                 let expected = expected.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
@@ -66,9 +66,9 @@ impl VirtualMachine<'_> {
                 self.frame_mut().registers[destination] = Some(value);
             }
             Instruction::BuildTuple {
-                expected,
+                ref expected,
                 destination,
-                elements,
+                ref elements,
             } => {
                 let values = self.take_registers(elements, span)?;
                 self.frame_mut().registers[destination] = Some(
@@ -79,9 +79,9 @@ impl VirtualMachine<'_> {
                 );
             }
             Instruction::BuildArray {
-                expected,
+                ref expected,
                 destination,
-                elements,
+                ref elements,
             } => {
                 let values = self.take_registers(elements, span)?;
                 self.frame_mut().registers[destination] = Some(
@@ -92,7 +92,7 @@ impl VirtualMachine<'_> {
                 );
             }
             Instruction::BuildRepeatArray {
-                expected,
+                ref expected,
                 destination,
                 value,
                 count,
@@ -128,7 +128,7 @@ impl VirtualMachine<'_> {
             }
             Instruction::BuildOptionNone {
                 destination,
-                item_type,
+                ref item_type,
             } => {
                 let item_type = item_type.substitute(&self.frame().type_bindings);
                 let value = self
@@ -140,7 +140,7 @@ impl VirtualMachine<'_> {
             Instruction::BuildOptionSome {
                 destination,
                 source,
-                item_type,
+                ref item_type,
             } => {
                 let item_type = item_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
@@ -154,7 +154,7 @@ impl VirtualMachine<'_> {
             Instruction::BuildResultOk {
                 destination,
                 source,
-                result_type,
+                ref result_type,
             } => {
                 let result_type = result_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
@@ -168,7 +168,7 @@ impl VirtualMachine<'_> {
             Instruction::BuildResultErr {
                 destination,
                 source,
-                result_type,
+                ref result_type,
             } => {
                 let result_type = result_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;

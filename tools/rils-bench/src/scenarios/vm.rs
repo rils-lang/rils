@@ -21,9 +21,9 @@ pub(super) fn empty_call(work: usize) -> Result<Benchmark, String> {
 }
 
 pub(super) fn counter_loop(work: usize, integer_type: IntegerType) -> Result<Benchmark, String> {
-    let expected = expected_value(work, integer_type)?;
+    let expected = integer_type.value(work)?;
     benchmark_case(
-        counter_case_name(integer_type),
+        "vm_counter.rils.in",
         "count_to",
         work,
         expected.clone(),
@@ -47,6 +47,27 @@ pub(super) fn integer_loop(work: usize) -> Result<Benchmark, String> {
         Value::from(rils_runtime::value::native_i64(expected)),
         "vm-integer-loop",
         Some("i64"),
+    )
+}
+
+pub(super) fn family_loop(
+    work: usize,
+    integer: IntegerType,
+    mixed: bool,
+) -> Result<Benchmark, String> {
+    let expected = (0..work).fold(1usize, |x, _| (x * 3 + 1) % 37);
+    benchmark_case(
+        "vm_integer_family.rils.in",
+        if mixed { "mixed" } else { "arithmetic" },
+        work,
+        rils_runtime::value::native_usize(work).into(),
+        integer.value(expected)?,
+        if mixed {
+            "vm-mixed-family-loop"
+        } else {
+            "vm-family-loop"
+        },
+        Some(integer.name()),
     )
 }
 
@@ -91,7 +112,13 @@ pub(super) fn benchmark_case(
     name: &'static str,
     integer_type: Option<&'static str>,
 ) -> Result<Benchmark, String> {
-    let source = read_case(case_name)?;
+    let mut source = read_case(case_name)?;
+    if case_name.ends_with(".rils.in") {
+        source = source.replace(
+            "INTEGER",
+            integer_type.ok_or("missing benchmark integer type")?,
+        );
+    }
     let module = rils_bytecode::compile(&source).map_err(|error| error.to_string())?;
     let host = BytecodeHost::standard();
     let limits = execution_limits(work);
@@ -200,35 +227,6 @@ fn execution_limits(work: usize) -> ExecutionLimits {
         work.max(1).saturating_mul(256),
         ExecutionLimits::default().max_call_depth,
     )
-}
-
-fn counter_case_name(integer_type: IntegerType) -> &'static str {
-    match integer_type {
-        IntegerType::I32 => "vm_counter_i32.rils",
-        IntegerType::U32 => "vm_counter_u32.rils",
-        IntegerType::I64 => "vm_counter_i64.rils",
-        IntegerType::U64 => "vm_counter_u64.rils",
-        IntegerType::Usize => "vm_counter_usize.rils",
-    }
-}
-
-fn expected_value(work: usize, integer_type: IntegerType) -> Result<Value, String> {
-    match integer_type {
-        IntegerType::I32 => {
-            i32::try_from(work).map(|value| Value::from(rils_runtime::value::native_i32(value)))
-        }
-        IntegerType::U32 => {
-            u32::try_from(work).map(|value| Value::from(rils_runtime::value::native_u32(value)))
-        }
-        IntegerType::I64 => {
-            i64::try_from(work).map(|value| Value::from(rils_runtime::value::native_i64(value)))
-        }
-        IntegerType::U64 => {
-            u64::try_from(work).map(|value| Value::from(rils_runtime::value::native_u64(value)))
-        }
-        IntegerType::Usize => Ok(Value::from(rils_runtime::value::native_usize(work))),
-    }
-    .map_err(|_| format!("work {work} does not fit in {}", integer_type.name()))
 }
 
 #[cfg(test)]
