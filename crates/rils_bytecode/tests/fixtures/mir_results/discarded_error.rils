@@ -1,0 +1,3 @@
+fn quotient(denominator: i32) -> i32 { 42 / denominator }
+loop { break quotient(0); }
+42

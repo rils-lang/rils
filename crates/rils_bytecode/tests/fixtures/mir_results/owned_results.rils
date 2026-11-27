@@ -1,0 +1,19 @@
+{
+    let owner = Rc::new(42);
+    loop { break owner.clone(); }
+    let during = owner.strong_count();
+    assert!(during == 2usize);
+    assert!(owner.strong_count() == 1usize);
+
+    let mut first = true;
+    loop {
+        loop { break owner.clone(); }
+        if first {
+            first = false;
+            continue;
+        }
+        break;
+    }
+    assert!(owner.strong_count() == 1usize);
+    42
+}

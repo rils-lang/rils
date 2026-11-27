@@ -27,7 +27,8 @@ impl Builder<'_> {
         projections: &[HirProjection],
         borrow: Option<bool>,
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let source = self.expression(owner)?;
         let local = self.local_count;
         self.local_count += 1;
@@ -43,7 +44,7 @@ impl Builder<'_> {
         // An index expression may break or continue out of the enclosing loop.
         self.scope_cleanups.push(vec![ScopeCleanup::Local(local)]);
         let place = self.place(local, projections)?;
-        let destination = self.register();
+        let destination = self.result_register(target);
         let instruction = match borrow {
             Some(mutable) => MirInstruction::BorrowPlace {
                 destination,
@@ -55,6 +56,6 @@ impl Builder<'_> {
         self.emit(instruction, span);
         self.clean_scope_value(ScopeCleanup::Local(local), span);
         self.scope_cleanups.pop();
-        Ok(destination)
+        Ok(())
     }
 }
