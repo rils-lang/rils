@@ -39,7 +39,7 @@ pub(super) struct VirtualMachine<'a> {
     linked_types: std::borrow::Cow<'a, [RuntimeType]>,
     pub(super) imports: Vec<host::HostBinding>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
-    pub(super) native_context: crate::runtime_builtins::NativeOwnedContext,
+    pub(super) native_context: Rc<crate::runtime_builtins::NativeOwnedContext>,
     pub(super) frames: Vec<Frame>,
     pub(super) steps: usize,
     pub(super) max_steps: usize,
@@ -582,21 +582,19 @@ impl<'a> VirtualMachine<'a> {
                         .into_iter()
                         .map(|register| self.take_register(register, instruction.span))
                         .collect::<Result<Vec<_>, _>>()?;
-                    let symbol = self.module.native_imports[import].symbol.clone();
-                    let value = if crate::runtime_builtins::requires_owned_native_call(&symbol) {
-                        let expected = self.module.native_imports[import]
-                            .signature
-                            .return_type
-                            .substitute(&self.frame().type_bindings);
-                        self.call_native_owned_symbol(
-                            &symbol,
-                            arguments,
-                            Some(&expected),
-                            instruction.span,
-                        )?
+                    let target = &self.module.native_targets[import];
+                    let witness = &self.module.native_imports[import].signature.return_type;
+                    let substituted;
+                    let expected = if !target.needs_result_type() {
+                        None
+                    } else if self.frame().type_bindings.is_empty() {
+                        Some(witness)
                     } else {
-                        self.call_native_symbol(&symbol, &arguments, instruction.span)?
+                        substituted = witness.substitute(&self.frame().type_bindings);
+                        Some(&substituted)
                     };
+                    let value =
+                        self.invoke_native(target, arguments, expected, instruction.span)?;
                     self.frame_mut().registers[destination] = Some(value);
                 }
                 Instruction::Construct {

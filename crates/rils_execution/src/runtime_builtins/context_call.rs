@@ -42,7 +42,7 @@ pub(crate) struct Context<'a, E> {
     callback: &'a mut TraitCallback<'a, E>,
     codec: NativeRecordCodec,
     hosts: Vec<Rc<crate::value::HostType>>,
-    services: NativeServices,
+    pub(super) services: NativeServices,
 }
 
 impl<'a, E> Context<'a, E> {
@@ -53,7 +53,7 @@ impl<'a, E> Context<'a, E> {
         Self::with_declarations(arguments, callback, &super::NativeOwnedContext::default())
     }
 
-    fn with_declarations(
+    pub(super) fn with_declarations(
         arguments: &[Value],
         callback: &'a mut TraitCallback<'a, E>,
         declarations: &super::NativeOwnedContext,
@@ -223,23 +223,35 @@ pub fn call_owned_with_declarations<E>(
     if !super::native::is_context_owned_symbol(symbol) {
         return None;
     }
-    if let Some((_, member)) = rils_builtins::native_member_owner(symbol)
-        && member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
-        && member
-            .signature
-            .is_some_and(|signature| signature.parameters.len() + 1 == arguments.len())
-        && !arguments
-            .first()
-            .and_then(Value::as_reference)
-            .is_some_and(|reference| reference.mutable)
-    {
-        return Some(Err("storage mutation requires a mutable reference".into()));
+    if let Err(error) = check_mutable_receiver(mutable_receiver_arity(symbol), &arguments) {
+        return Some(Err(error.into()));
     }
     let mut context = match Context::with_declarations(&arguments, callback, declarations) {
         Ok(context) => context,
         Err(error) => return Some(Err(error.into())),
     };
     super::native::call_context_owned_symbol(symbol, arguments, &mut context)
+}
+
+pub(super) fn mutable_receiver_arity(symbol: &str) -> Option<usize> {
+    let (_, member) = rils_builtins::native_member_owner(symbol)?;
+    (member.receiver == Some(rils_builtins::ReceiverMode::Mutable))
+        .then_some(member.signature?.parameters.len() + 1)
+}
+
+pub(super) fn check_mutable_receiver(
+    arity: Option<usize>,
+    arguments: &[Value],
+) -> Result<(), String> {
+    if arity == Some(arguments.len())
+        && !arguments
+            .first()
+            .and_then(Value::as_reference)
+            .is_some_and(|reference| reference.mutable)
+    {
+        return Err("storage mutation requires a mutable reference".into());
+    }
+    Ok(())
 }
 
 impl<E> NativeCallContext for Context<'_, E> {

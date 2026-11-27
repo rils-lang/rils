@@ -326,7 +326,15 @@ mod tests {
             let generated = super::super::opaque_call::tokens(&definition)
                 .unwrap()
                 .unwrap();
-            syn::parse2::<syn::File>(generated.clone()).unwrap();
+            let syntax = syn::parse2::<syn::File>(generated.clone()).unwrap();
+            let linker = syntax
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Fn(f) if f.sig.ident == "link_constructor_symbol" => Some(f),
+                    _ => None,
+                })
+                .unwrap();
             let generated = generated.to_string().replace(' ', "");
             let rust = format!(
                 "opaque_fixture::{owner}<{}>",
@@ -338,7 +346,11 @@ mod tests {
                     "{owner}::{method}"
                 );
             }
-            assert!(generated.contains(&format!("fnis_constructor_symbol(symbol:&str)->bool{{[\"core::fixture::handle::{constructor}\"]")));
+            assert!(
+                quote!(#linker)
+                    .to_string()
+                    .contains(&format!("\"core::fixture::handle::{constructor}\" => Some"))
+            );
         }
     }
 

@@ -1,5 +1,6 @@
 //! Native declaration support for the built-in `string` primitive.
 
+use crate::native_entries::Table;
 use proc_macro::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{Error, FnArg, ItemMod, Path, ReturnType};
@@ -210,19 +211,13 @@ pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_mac
         } else {
             output
         };
-        Ok(quote! {
-            #id_path => Some((|| -> Result<crate::Value, String> {
+        Ok((id_path.clone(), quote!((|| -> Result<crate::Value, String> {
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", stringify!(#name), #arity, arguments.len()));
                 }
                 #call
-            })()),
-        })
+            })())))
     }).collect::<syn::Result<Vec<_>>>()?;
-    Ok(quote! {
-            #owned
-            pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-                match symbol { #(#methods)* _ => None }
-            }
-    })
+    let borrowed = Table::Borrowed.emit(methods);
+    Ok(quote! { #owned #borrowed })
 }

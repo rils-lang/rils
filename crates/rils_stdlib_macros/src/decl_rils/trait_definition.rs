@@ -1,5 +1,6 @@
 //! Rust-backed declarations for Rils built-in traits.
 
+use crate::native_entries::Table;
 use proc_macro::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{
@@ -464,7 +465,7 @@ pub(crate) fn registry_tokens(
     input.validate()?;
     let trait_name = &input.item.ident;
     let mut arms = Vec::new();
-    let mut symbols = Vec::new();
+
     for method in input.methods()? {
         let markers = method
             .attrs
@@ -489,24 +490,16 @@ pub(crate) fn registry_tokens(
         }
         let symbol = format!("{trait_name}::{}", method.sig.ident);
         let arity = method.sig.inputs.len();
-        arms.push(quote! {
-            #symbol => Some(if arguments.len() == #arity {
+        arms.push((symbol.clone(), quote!(if arguments.len() == #arity {
                 #handler(context, arguments)
             } else {
                 Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len()).into())
-            }),
-        });
-        symbols.push(symbol);
+            })));
     }
     if arms.is_empty() {
         return Ok(None);
     }
-    Ok(Some(quote! {
-        pub fn is_context_symbol(symbol: &str) -> bool { matches!(symbol, #(#symbols)|*) }
-        pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
-            match symbol { #(#arms)* _ => None }
-        }
-    }))
+    Ok(Some(Table::Context.emit(arms)))
 }
 
 pub(crate) fn expand_source(input: TokenStream) -> TokenStream {

@@ -155,6 +155,62 @@ fn registered_trait_methods_reject_incorrect_declared_return_shapes() {
 }
 
 #[test]
+fn linked_trait_calls_use_each_live_descriptor_and_check_its_result() {
+    use rils_execution::runtime_builtins::{
+        LinkedNative, NativeCallError, NativeCallbacks, NativeOwnedContext,
+    };
+    struct NoScript;
+    impl NativeCallbacks<()> for NoScript {
+        fn invoke(&mut self, _: &Value, _: Vec<Value>) -> Result<Value, ()> {
+            panic!("native iterator invoked a script")
+        }
+        fn invoke_trait(
+            &mut self,
+            _: &Value,
+            _: &Type,
+            _: &str,
+            _: Vec<Value>,
+        ) -> Result<Option<Value>, ()> {
+            panic!("native iterator requested a script trait")
+        }
+    }
+    let symbol = rils_builtins::builtin_member("Iterator", "next")
+        .unwrap()
+        .native_symbol
+        .unwrap();
+    let next = LinkedNative::resolve(symbol).unwrap();
+    let context = NativeOwnedContext::default();
+    let valid = context.none(&Type::I32).unwrap();
+    for result in [
+        valid.clone(),
+        Value::from(rils_execution::value::native_bool(false)),
+        valid.clone(),
+    ] {
+        let is_valid = result == valid;
+        let descriptor = NativeType::new::<()>(Type::named("ExternalIterator"))
+            .register_method("Iterator::next", move |_| Ok(result.clone()));
+        let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+        slot.borrow_mut()
+            .initialize(NativeObject::new(Rc::new(descriptor), ()).unwrap().into());
+        let receiver = ReferenceValue::new_storage(slot, true);
+        let result = next.call(
+            vec![Value::from_reference(Rc::new(receiver))],
+            &context,
+            None,
+            Default::default(),
+            &mut NoScript,
+        );
+        if is_valid {
+            assert_eq!(result.unwrap(), valid);
+        } else {
+            assert!(
+                matches!(result, Err(NativeCallError::Bridge(message)) if message.contains("must return Option"))
+            );
+        }
+    }
+}
+
+#[test]
 fn clone_projected_value_preserves_owner_and_reference_identity() {
     let context = TypedStorageContext::new(&[], &[]);
     let Value::Dynamic(tuple) = context

@@ -30,25 +30,26 @@ pub(crate) struct Call {
 
 impl Call {
     pub(crate) fn prepare(
-        symbol: &str,
+        site: &super::MemberSite,
         arguments: &[Value],
         context: &NativeOwnedContext,
         expected: Option<&Type>,
     ) -> Result<Self, String> {
-        if rils_builtins::native_member_owner(symbol).is_some_and(|(_, member)| {
-            member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
-        }) && !arguments.first().is_some_and(|value| {
-            value
-                .as_reference()
-                .is_some_and(|reference| reference.mutable)
-        }) {
+        let (owner, member) = site.get()?;
+        if member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
+            && !arguments.first().is_some_and(|value| {
+                value
+                    .as_reference()
+                    .is_some_and(|reference| reference.mutable)
+            })
+        {
             return Err("native method requires a mutable binding (`&mut self`)".into());
         }
         let types = arguments
             .iter()
             .map(|value| Type::of_value(value).ok_or("native argument has no concrete type"))
             .collect::<Result<Vec<_>, _>>()?;
-        let signature = signature::Signature::resolve(symbol, &types, expected)?;
+        let signature = signature::Signature::resolve(owner, member, &types, expected)?;
         let call = Self {
             signature,
             codec: Rc::new(RefCell::new(

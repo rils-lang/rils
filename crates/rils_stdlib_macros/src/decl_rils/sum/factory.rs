@@ -1,5 +1,6 @@
 //! Typed enum factories execute the declared Rust trait body.
 
+use crate::native_entries::Table;
 use quote::{format_ident, quote};
 use syn::{Error, ImplItem, ImplItemFn, ItemImpl, Path, ReturnType, Type};
 
@@ -123,46 +124,23 @@ pub(super) fn native_tokens(definition: &Definition) -> Tokens {
         &syn::parse_quote!(Self),
     );
     let module = super::types::module_path(definition);
-    let symbols = definition
-        .factories
-        .iter()
-        .flat_map(|factory| {
-            factory
-                .methods
-                .iter()
-                .map(|method| factory.symbol(definition, method))
-        })
-        .collect::<Vec<_>>();
     let calls = definition.factories.iter().flat_map(|factory| factory.methods.iter().map(|method| {
         let symbol = factory.symbol(definition, method);
+        let site = crate::native_entries::member_site(&symbol);
         let helper = helper_name(factory, method);
         let module = &module;
         let native_type = &native_type;
-        quote! {
-            #symbol => Some((|| {
+        (symbol.clone(), quote!((|| {
                 if !arguments.is_empty() {
                     return Err(format!("{} expects no arguments, found {}", #symbol, arguments.len()));
                 }
-                let call = super::super::enum_call::Call::prepare(symbol, &arguments, context, expected)?;
+                let call = super::super::enum_call::Call::prepare(#site, &arguments, context, expected)?;
                 let plan = call.plan::<#native_type>(call.result_type())?;
                 let result: #native_type = #module::#helper();
                 call.encode_with(result, &plan)
-            })()),
-        }
+            })()))
     }));
-    quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool {
-            [#(#symbols),*].contains(&symbol)
-        }
-        pub fn call_constructor_symbol(
-            symbol: &str,
-            arguments: Vec<crate::Value>,
-            context: &crate::runtime_builtins::NativeOwnedContext,
-            expected: Option<&crate::Type>,
-        ) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
-        }
-    }
+    Table::Constructor.emit(calls)
 }
 
 pub(super) fn helper_name(factory: &Factory, method: &ImplItemFn) -> syn::Ident {

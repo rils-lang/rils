@@ -42,6 +42,7 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
         types,
         imports,
         native_imports,
+        native_targets: Rc::default(),
         iterators: program
             .iterators
             .into_iter()
@@ -70,9 +71,8 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
         executable: true,
     };
     module
-        .verify()
-        .map_err(|error| CompileError::new(error.message, error.span))?;
-    Ok(module)
+        .verify_and_link_native()
+        .map_err(|error| CompileError::new(error.message, error.span))
 }
 
 fn runtime_type(definition: HirTypeDefinition) -> RuntimeType {

@@ -1,5 +1,6 @@
 //! Consuming string methods use owned argument frames, without payload clones.
 
+use crate::native_entries::Table;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, FnArg, Type};
@@ -7,7 +8,6 @@ use syn::{Error, FnArg, Type};
 use super::definition::Definition;
 
 pub(super) fn tokens(definition: &Definition) -> syn::Result<TokenStream> {
-    let mut symbols = Vec::new();
     let mut calls = Vec::new();
     for method in definition
         .methods()
@@ -50,24 +50,17 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<TokenStream> {
             let call = method.invoke(None, inputs);
             quote!(crate::runtime_builtins::output::value(#call))
         };
-        calls.push(quote! {
-            #symbol => Some((|| {
+        calls.push((symbol.clone(), quote!((|| {
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
                 let mut arguments = arguments.into_iter();
                 #call
-            })()),
-        });
-        symbols.push(symbol);
+            })())));
     }
-    if symbols.is_empty() {
-        return Ok(TokenStream::new());
-    }
-    Ok(quote! {
-        pub fn is_owned_symbol(symbol: &str) -> bool { false #(|| symbol == #symbols)* }
-        pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
-        }
+    Ok(if calls.is_empty() {
+        TokenStream::new()
+    } else {
+        Table::Owned.emit(calls)
     })
 }

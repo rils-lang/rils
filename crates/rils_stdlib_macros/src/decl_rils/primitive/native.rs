@@ -55,20 +55,26 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
             } else {
                 quote!(#rust_path::#call_name(#(#argument_names),*)#propagate)
             };
-            Ok(quote! {
-                #id_path => Some((|| -> Result<crate::Value, String> {
+            let body_name = format_ident!("{}_{}", primitive, name);
+            let body = quote! {
+                fn #body_name(arguments: &[crate::Value]) -> Result<crate::Value, String> {
                     if arguments.len() != #arity {
                         return Err(format!("{} expects {} arguments, found {}", stringify!(#name), #arity, arguments.len()));
                     }
                     #receiver_input
                     #(#argument_inputs)*
                     crate::runtime_builtins::output::value(#call)
-                })())
-            })
+                }
+            };
+            Ok((body, quote!(#id_path => Some(#body_name(arguments)),)))
         }).collect::<syn::Result<Vec<_>>>();
-    methods.map(|methods| quote! {
-        fn #call_name(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#methods,)* _ => None }
+    methods.map(|methods| {
+        let (bodies, calls): (Vec<_>, Vec<_>) = methods.into_iter().unzip();
+        quote! {
+            #(#bodies)*
+            fn #call_name(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
+                match symbol { #(#calls)* _ => None }
+            }
         }
     })
     }).collect::<syn::Result<Vec<_>>>();
@@ -190,12 +196,14 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 },
             }
         });
+    let linked = linked_methods(&definition);
     let arithmetic = arithmetic::dispatch(&definition);
     if float {
         return quote! {
             #(#bindings)*
             #(#descriptors)*
             #arithmetic
+            #linked
             pub fn call(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
                 match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#receiver_dispatch)* _ => None }
             }
@@ -206,6 +214,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         #(#bindings)*
         #(#descriptors)*
         #arithmetic
+            #linked
         pub fn call(
             symbol: &str,
             target: Option<rils_builtins::IntegerType>,
@@ -219,4 +228,44 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 
     }
     .into()
+}
+
+/// Numeric method imports erase the receiver width. Bind the operation once,
+/// then select its concrete implementation from the live receiver.
+fn linked_methods(definition: &Definition) -> proc_macro2::TokenStream {
+    let family = if definition.float { "float" } else { "integer" };
+    let methods = definition.methods.iter().filter(|method| !method.attrs.iter().any(|attr| attr.path().is_ident("constant"))).map(|method| {
+        let name = &method.sig.ident;
+        let symbol = format!("core::{family}::{name}");
+        if method.sig.receiver().is_none() {
+            let cases = definition.family.iter().map(|mapping| {
+                let variant = mapping.variant();
+                let body = format_ident!("{}_{}", mapping.primitive, name);
+                quote!(Some(rils_builtins::IntegerType::#variant) => Some(#body),)
+            });
+            return quote!(#symbol => match target { #(#cases)* _ => Some(|_| Err(concat!("integer ", stringify!(#name), " is missing its target type").into())) },);
+        }
+        let cases = definition.family.iter().map(|mapping| {
+            let variant = mapping.variant();
+            let body = format_ident!("{}_{}", mapping.primitive, name);
+            let ty = if definition.float { quote!(crate::Type::Float(crate::FloatType::#variant)) } else { quote!(crate::Type::Integer(crate::IntegerType::#variant)) };
+            quote!(Some(#ty) => #body(arguments),)
+        });
+        let bad_receiver = if definition.float {
+            quote!(Err(match arguments.first() { Some(value) => format!("float intrinsic expects a float receiver, found {}", value.type_name()), None => "float intrinsic is missing its receiver".into() }))
+        } else {
+            quote!(Err("unknown integer intrinsic or receiver type".into()))
+        };
+        quote!(#symbol => Some(|arguments| match arguments.first().and_then(crate::runtime_type::receiver_type) { #(#cases)* _ => #bad_receiver }),)
+    });
+    let target = if definition.float {
+        quote!()
+    } else {
+        quote!(, target: Option<rils_builtins::IntegerType>)
+    };
+    quote! {
+        pub fn link(symbol: &str #target) -> Option<fn(&[crate::Value]) -> Result<crate::Value, String>> {
+            match symbol { #(#methods)* _ => None }
+        }
+    }
 }

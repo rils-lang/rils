@@ -1,5 +1,6 @@
 //! Signature-derived calls for finite concrete native representations.
 use super::*;
+use crate::native_entries::Table;
 use quote::format_ident;
 
 pub(in crate::decl_rils::structure) fn tokens(
@@ -12,7 +13,7 @@ pub(in crate::decl_rils::structure) fn tokens(
     let wrapper = &specification.wrapper;
     let mut borrowed = Vec::new();
     let mut constructors = Vec::new();
-    let mut constructor_symbols = Vec::new();
+
     let mut seen = std::collections::HashSet::new();
     for (method, implementation) in definition
         .methods
@@ -150,27 +151,17 @@ pub(in crate::decl_rils::structure) fn tokens(
             Err(format!("unsupported native instance for {}", #symbol))
         };
         if constructor {
-            constructor_symbols.push(symbol.clone());
-            constructors.push(quote!(#symbol => Some((|| { #body })()),));
+            constructors.push((symbol.clone(), quote!((|| { #body })())));
         } else {
-            borrowed.push(quote!(#symbol => Some((|| {
+            borrowed.push((symbol.clone(), quote!((|| {
                 let receiver_type = arguments.first().and_then(crate::runtime_builtins::instance::receiver_type);
                 #body
-            })()),));
+            })())));
         }
     }
-    let constructor_dispatch = (!constructors.is_empty()).then(|| quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#constructor_symbols),*].contains(&symbol) }
-        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>, _: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#constructors)* _ => None }
-        }
-    });
-    Ok(Some(quote! {
-        pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#borrowed)* _ => { let _ = arguments; None } }
-        }
-        #constructor_dispatch
-    }))
+    let borrowed = Table::Borrowed.emit(borrowed);
+    let constructors = (!constructors.is_empty()).then(|| Table::Constructor.emit(constructors));
+    Ok(Some(quote! { #borrowed #constructors }))
 }
 
 fn output_tokens(ty: &Type, rust: &Tokens, value: Tokens) -> syn::Result<Tokens> {

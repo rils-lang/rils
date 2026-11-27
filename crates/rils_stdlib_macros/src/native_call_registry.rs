@@ -51,7 +51,6 @@ struct Bridge {
     name: syn::Ident,
     tokens: Tokens,
     functions: BTreeSet<String>,
-    free_function: bool,
 }
 
 #[derive(Default)]
@@ -94,18 +93,25 @@ impl Registry {
                 ));
             }
             let tokens = quote! {
-                pub fn is_context_symbol(symbol: &str) -> bool {
-                    rils_builtins::builtin_function(#function)
-                        .map(|declaration| declaration.native_symbol.unwrap_or(declaration.path))
-                        .is_some_and(|declared| declared == symbol)
-                }
-                pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
-                    if !is_context_symbol(symbol) { return None; }
-                    if let Some(entry) = rils_builtins::call_entry(#function)
-                        && !(entry.min_arity..=entry.max_arity).contains(&arguments.len()) {
-                        return Some(Err(format!("`{}` expects {}..={} arguments, found {}", #function, entry.min_arity, entry.max_arity, arguments.len()).into()));
+                #[derive(Clone, Copy)]
+                pub struct ContextEntry(Option<&'static rils_builtins::BuiltinEntry>);
+                impl ContextEntry {
+                    pub fn call<C: rils_native::NativeCallContext>(self, arguments: &[C::Value], context: &mut C) -> Result<C::Value, C::Error> {
+                        if let Some(entry) = self.0
+                            && !(entry.min_arity..=entry.max_arity).contains(&arguments.len()) {
+                            return Err(format!("{} expects {}..={} arguments, found {}", #function, entry.min_arity, entry.max_arity, arguments.len()).into());
+                        }
+                        #handler(context, arguments)
                     }
-                    Some(#handler(context, arguments))
+                }
+                pub fn link_context_symbol(symbol: &str) -> Option<ContextEntry> {
+                    let declaration = rils_builtins::builtin_function(#function)?;
+                    (declaration.native_symbol.unwrap_or(declaration.path) == symbol)
+                        .then_some(ContextEntry(declaration.entry.as_ref()))
+                }
+                pub fn is_context_symbol(symbol: &str) -> bool { link_context_symbol(symbol).is_some() }
+                pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
+                    Some(link_context_symbol(symbol)?.call(arguments, context))
                 }
             };
             self.bridges.push(Bridge {
@@ -117,23 +123,19 @@ impl Registry {
                 ]
                 .into_iter()
                 .collect(),
-                free_function: true,
             });
         }
         for declaration in decl_rils::export_module::native_declarations(path, module)? {
-            let (tokens, free_function) = match declaration {
-                NativeDeclaration::Type { path, module } => (
-                    decl_rils::registry_tokens(path, module, &self.cursors)?,
-                    false,
-                ),
-                NativeDeclaration::Function { path, function } => (
-                    decl_rils::function_definition::registry_tokens(path, *function)?,
-                    true,
-                ),
-                NativeDeclaration::Trait { path, item } => (
-                    decl_rils::trait_definition::registry_tokens(path, *item)?,
-                    false,
-                ),
+            let tokens = match declaration {
+                NativeDeclaration::Type { path, module } => {
+                    decl_rils::registry_tokens(path, module, &self.cursors)?
+                }
+                NativeDeclaration::Function { path, function } => {
+                    decl_rils::function_definition::registry_tokens(path, *function)?
+                }
+                NativeDeclaration::Trait { path, item } => {
+                    decl_rils::trait_definition::registry_tokens(path, *item)?
+                }
             };
             let Some(tokens) = tokens else { continue };
             // Capabilities come from the bridge itself, so adding a supported
@@ -153,7 +155,6 @@ impl Registry {
                 name: format_ident!("__native_bridge_{}", self.bridges.len()),
                 tokens,
                 functions,
-                free_function,
             });
         }
         Ok(())
@@ -171,7 +172,10 @@ impl Registry {
             let tokens = &bridge.tokens;
             quote!(mod #name { #tokens })
         });
-        let borrowed = self.with("call_symbol").map(|bridge| &bridge.name);
+        let borrowed: Vec<_> = self
+            .with("call_symbol")
+            .map(|bridge| &bridge.name)
+            .collect();
         let cursors = self
             .with("cursor_descriptor")
             .map(|bridge| &bridge.name)
@@ -203,19 +207,41 @@ impl Registry {
             .with("call_constructor_symbol")
             .map(|bridge| &bridge.name)
             .collect::<Vec<_>>();
-        let callbacks = self.with("call_callback_symbol").map(|bridge| {
-            let name = &bridge.name;
-            let call = if bridge.free_function {
-                quote!(#name::call_callback_symbol(symbol, arguments, callback))
-            } else {
-                quote!(#name::call_callback_symbol(symbol, arguments, context, expected, callback))
-            };
-            quote!(if #name::is_callback_symbol(symbol) { return #call; })
-        });
+        let callbacks: Vec<_> = self
+            .with("call_callback_symbol")
+            .map(|bridge| &bridge.name)
+            .collect();
+        let linked_context = context_table(&contextual, false);
+        let linked_owned_context = context_table(&contextual_owned, true);
         quote! {
             #(#modules)*
 
             #cursor_registry
+            #linked_context
+            #linked_owned_context
+
+            pub(super) type Borrowed = fn(&[crate::Value]) -> Result<crate::Value, String>;
+            pub(super) type Owned = fn(Vec<crate::Value>, &crate::runtime_builtins::NativeOwnedContext) -> Result<crate::Value, String>;
+            pub(super) type Constructor = fn(Vec<crate::Value>, &crate::runtime_builtins::NativeOwnedContext, Option<&crate::Type>) -> Result<crate::Value, String>;
+            pub(super) type Callback<E> = fn(Vec<crate::Value>, &crate::runtime_builtins::NativeOwnedContext, Option<&crate::Type>, &mut crate::runtime_builtins::NativeCallback<'_, E>) -> Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>;
+            pub(super) fn link_symbol(symbol: &str) -> Option<Borrowed> {
+                #(
+                    if let Some(call) = #borrowed::link_symbol(symbol) { return Some(call); }
+                )*
+                None
+            }
+            pub(super) fn link_owned_symbol(symbol: &str) -> Option<Owned> {
+                #(if let Some(call) = #owned::link_owned_symbol(symbol) { return Some(call); })*
+                None
+            }
+            pub(super) fn link_constructor_symbol(symbol: &str) -> Option<Constructor> {
+                #(if let Some(call) = #constructors::link_constructor_symbol(symbol) { return Some(call); })*
+                None
+            }
+            pub(super) fn link_callback_symbol<E>(symbol: &str) -> Option<Callback<E>> {
+                #(if let Some(call) = #callbacks::link_callback_symbol(symbol) { return Some(call); })*
+                None
+            }
 
             pub fn is_context_symbol(symbol: &str) -> bool {
                 false #(|| #contextual::is_context_symbol(symbol))*
@@ -260,9 +286,42 @@ impl Registry {
             }
 
             pub fn call_callback_symbol<E>(symbol: &str, arguments: Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>, callback: &mut crate::runtime_builtins::NativeCallback<'_, E>) -> Option<Result<crate::Value, crate::runtime_builtins::NativeCallError<E>>> {
-                #(#callbacks)*
+                #(if #callbacks::is_callback_symbol(symbol) { return #callbacks::call_callback_symbol(symbol, arguments, context, expected, callback); })*
                 None
             }
+        }
+    }
+}
+
+/// Preserve the declaration-selected method across calls with different context lifetimes.
+fn context_table(modules: &[&syn::Ident], owned: bool) -> Tokens {
+    let (entry, link, arguments) = if owned {
+        (
+            format_ident!("OwnedContextEntry"),
+            format_ident!("link_context_owned_symbol"),
+            quote!(Vec<C::Value>),
+        )
+    } else {
+        (
+            format_ident!("ContextEntry"),
+            format_ident!("link_context_symbol"),
+            quote!(&[C::Value]),
+        )
+    };
+    let cases: Vec<_> = (0..modules.len())
+        .map(|i| format_ident!("Bridge{i}"))
+        .collect();
+    quote! {
+        #[derive(Clone, Copy)]
+        pub(super) enum #entry { #(#cases(#modules::#entry)),* }
+        impl #entry {
+            pub(super) fn call<C: rils_native::NativeCallContext>(self, arguments: #arguments, context: &mut C) -> Result<C::Value, C::Error> {
+                match self { #(Self::#cases(method) => method.call(arguments, context)),* }
+            }
+        }
+        pub(super) fn #link(symbol: &str) -> Option<#entry> {
+            #(if let Some(method) = #modules::#link(symbol) { return Some(#entry::#cases(method)); })*
+            None
         }
     }
 }
@@ -326,14 +385,6 @@ mod tests {
         assert_eq!(registry.with("call_owned_symbol").count(), 2);
         assert_eq!(registry.with("call_constructor_symbol").count(), 4);
         assert_eq!(registry.with("call_callback_symbol").count(), 1);
-        assert_eq!(
-            registry
-                .bridges
-                .iter()
-                .filter(|bridge| bridge.free_function)
-                .count(),
-            1
-        );
         let generated = registry.tokens().to_string();
         for symbol in [
             "core::fixture::parcel::pack",

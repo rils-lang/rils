@@ -1,0 +1,12 @@
+fn increment(value: i32) -> i32 { value + 1 }
+fn label(value: i32) -> string { "item" }
+
+let mut numbers: Vec<i32> = Vec::new();
+let mut labels: Vec<string> = Vec::new();
+numbers.push(41);
+labels.push("from storage");
+let absent: Option<i32> = None;
+let missing: Option<string> = absent.map(label);
+numbers.pop().map(increment).unwrap() == 42
+    && labels.pop().unwrap() == "from storage"
+    && missing.is_none()

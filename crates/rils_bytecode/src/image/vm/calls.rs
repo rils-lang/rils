@@ -77,9 +77,11 @@ impl VirtualMachine<'_> {
                 crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
         {
             arguments.insert(0, receiver);
-            return self
-                .call_native_owned_symbol(symbol, arguments, None, span)
-                .map(Some);
+            let target =
+                crate::runtime_builtins::LinkedNative::resolve(symbol).ok_or_else(|| {
+                    BytecodeError::new(format!("native method `{symbol}` is unavailable"), span)
+                })?;
+            return self.invoke_native(&target, arguments, None, span).map(Some);
         }
         let Some(function) = function else {
             return Ok(None);
@@ -188,81 +190,32 @@ impl VirtualMachine<'_> {
         Ok(value)
     }
 
-    pub(super) fn call_native_symbol(
+    pub(super) fn invoke_native(
         &mut self,
-        symbol: &str,
-        arguments: &[Value],
-        span: Span,
-    ) -> Result<Value, BytecodeError> {
-        let declarations = self.native_context.clone();
-        let services = crate::runtime_builtins::NativeServices {
-            output: None,
-            formatter: self.host_value_formatter.clone(),
-        };
-        if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_services(
-            symbol,
-            arguments,
-            &declarations,
-            services,
-            &mut |receiver, trait_name, method, arguments| {
-                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
-            },
-        ) {
-            return result.map_err(|error| match error {
-                crate::runtime_builtins::NativeCallError::Bridge(message) => {
-                    BytecodeError::new(message, span)
-                }
-                crate::runtime_builtins::NativeCallError::Callback(error) => error,
-            });
-        }
-        crate::runtime_builtins::call_native_symbol(symbol, arguments)
-            .ok_or_else(|| {
-                BytecodeError::new(format!("native method `{symbol}` is unavailable"), span)
-            })?
-            .map_err(|message| BytecodeError::new(message, span))
-    }
-
-    pub(super) fn call_native_owned_symbol(
-        &mut self,
-        symbol: &str,
+        target: &crate::runtime_builtins::LinkedNative<BytecodeError>,
         arguments: Vec<Value>,
         expected: Option<&Type>,
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let context = self.native_context.clone();
-        if crate::runtime_builtins::is_native_context_owned_symbol(symbol) {
-            return crate::runtime_builtins::call_native_context_owned_symbol(
-                symbol,
+        let declarations = Rc::clone(&self.native_context);
+        let services = crate::runtime_builtins::NativeServices {
+            output: None,
+            formatter: self.host_value_formatter.clone(),
+        };
+        target
+            .call(
                 arguments,
-                &context,
-                &mut |receiver, trait_name, method, arguments| {
-                    self.invoke_context_trait(receiver, trait_name, method, arguments, span)
-                },
+                &declarations,
+                expected,
+                services,
+                &mut NativeCallbacks { vm: self, span },
             )
-            .expect("context symbol was checked")
             .map_err(|error| match error {
                 crate::runtime_builtins::NativeCallError::Bridge(message) => {
                     BytecodeError::new(message, span)
                 }
                 crate::runtime_builtins::NativeCallError::Callback(error) => error,
-            });
-        }
-        let result = crate::runtime_builtins::call_native_symbol_with_callback(
-            symbol,
-            arguments,
-            &context,
-            expected,
-            &mut |function, values| self.invoke_native_callback(function, values, span),
-        )
-        .ok_or_else(|| {
-            BytecodeError::new(format!("native method `{symbol}` is unavailable"), span)
-        })?;
-        result.map_err(|error| match error {
-            crate::runtime_builtins::NativeCallError::Bridge(message) => {
-                BytecodeError::new(message, span)
-            }
-            crate::runtime_builtins::NativeCallError::Callback(error) => error,
-        })
+            })
     }
 
     fn invoke_native_callback(
@@ -484,5 +437,26 @@ impl VirtualMachine<'_> {
                 Ok(None)
             }
         }
+    }
+}
+
+struct NativeCallbacks<'vm, 'module> {
+    vm: &'vm mut VirtualMachine<'module>,
+    span: Span,
+}
+
+impl crate::runtime_builtins::NativeCallbacks<BytecodeError> for NativeCallbacks<'_, '_> {
+    fn invoke(&mut self, function: &Value, args: Vec<Value>) -> Result<Value, BytecodeError> {
+        self.vm.invoke_native_callback(function, args, self.span)
+    }
+    fn invoke_trait(
+        &mut self,
+        receiver: &Value,
+        trait_type: &Type,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Option<Value>, BytecodeError> {
+        self.vm
+            .invoke_context_trait(receiver, trait_type, method, args, self.span)
     }
 }

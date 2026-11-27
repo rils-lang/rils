@@ -70,6 +70,12 @@ pub fn execute_intrinsic(
     execute_integer_intrinsic(symbol, target, values)
 }
 
+type IntrinsicCall = fn(&[Value]) -> Result<Value, String>;
+
+pub(crate) fn link_intrinsic(symbol: &str, target: Option<IntegerType>) -> Option<IntrinsicCall> {
+    native::integer::link(symbol, target).or_else(|| native::float::link(symbol))
+}
+
 pub fn binary(left: Value, operator: BinaryOp, right: Value) -> Result<Value, String> {
     let ty = Type::of_value(&left);
     if ty == Type::of_value(&right) {

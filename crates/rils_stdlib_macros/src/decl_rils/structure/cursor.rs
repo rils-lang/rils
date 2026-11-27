@@ -1,5 +1,6 @@
 //! Explicit cursor storage invokes exported Rust bodies over one execution backend.
 use super::*;
+use crate::native_entries::Table;
 use proc_macro2::TokenStream as Tokens;
 
 mod catalog;
@@ -36,6 +37,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
         let trait_name = &trait_path.segments.last().expect("trait path").ident;
         let key = format!("{trait_name}::{name}");
         let symbol = format!("{}::{name}", quote!(#module).to_string().replace(' ', ""));
+        let site = crate::native_entries::member_site(&symbol);
         registrations.push(quote! {
             .register_method(#key, |call| {
                 if !call.arguments().is_empty() {
@@ -49,9 +51,10 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
                 })?
             })
         });
-        calls.push(quote! {
-            #symbol => Some(crate::runtime_builtins::cursor::call_registered(symbol, arguments)),
-        });
+        calls.push((
+            symbol.clone(),
+            quote!(crate::runtime_builtins::cursor::call_registered(#site, arguments)),
+        ));
     }
     if registrations.is_empty() {
         return Err(Error::new_spanned(
@@ -59,6 +62,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
             "cursor storage requires an exported trait method",
         ));
     }
+    let calls = Table::Borrowed.emit(calls);
     Ok(Some(quote! {
         pub fn cursor_item_type(ty: &crate::Type) -> Option<crate::Type> {
             let crate::Type::Named { name, arguments } = ty else { return None; };
@@ -77,9 +81,7 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<Tokens>> {
                 ))
             })())
         }
-        pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#calls)* _ => None }
-        }
+        #calls
     }))
 }
 

@@ -13,12 +13,12 @@ pub(super) struct Signature {
 
 impl Signature {
     pub(super) fn resolve(
-        symbol: &str,
+        owner: &rils_builtins::BuiltinDeclaration,
+        member: &rils_builtins::BuiltinMember,
         arguments: &[Type],
         expected: Option<&Type>,
     ) -> Result<Self, String> {
-        let (owner, member) = rils_builtins::native_member_owner(symbol)
-            .ok_or_else(|| format!("native symbol `{symbol}` has no declaration"))?;
+        let symbol = member.native_symbol.ok_or("native member has no symbol")?;
         let signature = member.signature.ok_or("native member has no signature")?;
         let offset = usize::from(member.receiver.is_some());
         let arity = signature.parameters.len() + offset;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_builtins::MemberSite;
 use crate::{
     environment::StorageSlot,
     value::{ReferenceValue, native_bool, native_string},
@@ -62,7 +63,13 @@ fn replacement() -> Replacement {
     let context = NativeOwnedContext::default();
     let receiver = receiver(&context);
     let mut arguments = vec![receiver.clone(), Value::from(native_string("after"))];
-    let call = Call::prepare(symbol("replace"), &arguments, &context, None).unwrap();
+    let call = Call::prepare(
+        &MemberSite::new(symbol("replace")),
+        &arguments,
+        &context,
+        None,
+    )
+    .unwrap();
     let argument = call.plan::<Value>(call.argument_type(0)).unwrap();
     let next = call
         .decode_with(arguments.pop().unwrap(), &argument)
@@ -96,7 +103,13 @@ fn prepare_rejects_invalid_calls_before_changing_a_mutable_receiver() {
         ),
     ] {
         assert!(
-            Call::prepare(symbol("replace"), &arguments, &context, expected.as_ref()).is_err(),
+            Call::prepare(
+                &MemberSite::new(symbol("replace")),
+                &arguments,
+                &context,
+                expected.as_ref()
+            )
+            .is_err(),
             "{name}"
         );
         assert_receiver(&receiver, Some("before"));
@@ -168,7 +181,7 @@ fn take_restores_an_empty_receiver_before_a_method_error_is_returned() {
     let context = NativeOwnedContext::default();
     let receiver = receiver(&context);
     let call = Call::prepare(
-        symbol("take"),
+        &MemberSite::new(symbol("take")),
         std::slice::from_ref(&receiver),
         &context,
         None,
@@ -212,7 +225,7 @@ fn result_ok(value: Value) -> Value {
         .native_symbol
         .unwrap();
     let call = Call::prepare(
-        symbol,
+        &MemberSite::new(symbol),
         std::slice::from_ref(&value),
         &NativeOwnedContext::default(),
         None,
@@ -286,9 +299,14 @@ fn bound_layouts_are_isolated_between_calls_and_conflicts_fail_before_consumptio
         .unwrap();
         options.push(output);
     }
-    let error = Call::prepare(symbol("or"), &options, &NativeOwnedContext::default(), None)
-        .err()
-        .unwrap();
+    let error = Call::prepare(
+        &MemberSite::new(symbol("or")),
+        &options,
+        &NativeOwnedContext::default(),
+        None,
+    )
+    .err()
+    .unwrap();
     assert!(error.contains("conflicting native layouts"), "{error}");
     for option in &options {
         borrowed::with_referent(option, |read| {
@@ -313,7 +331,13 @@ fn unrelated_opaque_bindings_do_not_change_deferred_collection_compatibility() {
         .unwrap()
         .native_symbol
         .unwrap();
-    let call = Call::prepare(symbol, &[input], &NativeOwnedContext::default(), None).unwrap();
+    let call = Call::prepare(
+        &MemberSite::new(symbol),
+        &[input],
+        &NativeOwnedContext::default(),
+        None,
+    )
+    .unwrap();
     let vector = Type::Named {
         name: "Vec".into(),
         arguments: vec![Type::I32],

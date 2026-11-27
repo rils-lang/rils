@@ -72,7 +72,10 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
     }).collect()
 }
 
-pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<String>, Vec<Tokens>) {
+pub(super) fn registry(
+    definition: &Definition,
+    mapping: &Mapping,
+) -> Vec<crate::native_entries::Entry> {
     let family = if definition.float {
         format_ident!("float")
     } else {
@@ -80,7 +83,6 @@ pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<Strin
     };
     let primitive = &mapping.primitive;
     let owner = quote!(rils_stdlib::stdlib::#family::Number<#primitive>);
-    let mut symbols = Vec::new();
     let mut calls = Vec::new();
     for method in methods(definition) {
         let name = &method.sig.ident;
@@ -97,15 +99,12 @@ pub(super) fn registry(definition: &Definition, mapping: &Mapping) -> (Vec<Strin
                 quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
             }
         });
-        calls.push(quote! {
-            #symbol => Some((|| {
+        calls.push((symbol.clone(), quote!({
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
                 crate::runtime_builtins::output::value(<#owner>::#name(#(#inputs),*))
-            })()),
-        });
-        symbols.push(symbol);
+            })));
     }
-    (symbols, calls)
+    calls
 }

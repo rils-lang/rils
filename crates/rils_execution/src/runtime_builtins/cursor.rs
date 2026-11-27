@@ -25,9 +25,12 @@ pub(crate) fn descriptor(ty: &Type) -> Result<Rc<NativeType>, String> {
 /// Invoke a declaration-generated method without another adapter implementation.
 /// The callback registered in the descriptor calls the standard-library body;
 /// it must never re-enter this symbol dispatcher.
-pub(crate) fn call_registered(symbol: &str, arguments: &[Value]) -> Result<Value, String> {
-    let (owner, member) = rils_builtins::native_member_owner(symbol)
-        .ok_or_else(|| format!("native method `{symbol}` has no declaration"))?;
+pub(crate) fn call_registered(
+    site: &super::MemberSite,
+    arguments: &[Value],
+) -> Result<Value, String> {
+    let (owner, member) = site.get()?;
+    let symbol = member.native_symbol.ok_or("native member has no symbol")?;
     let receiver = arguments
         .first()
         .ok_or_else(|| format!("native method `{symbol}` requires a receiver"))?;

@@ -18,6 +18,12 @@ pub mod stdlib {
 pub type Value = rils_value::DynamicValue;
 
 mod runtime_builtins {
+    pub struct MemberSite;
+    impl MemberSite {
+        pub const fn new(_: &'static str) -> Self {
+            Self
+        }
+    }
     pub struct NativeOwnedContext;
     pub type NativeCallError<E> = E;
     pub type NativeCallback<'a, E> = dyn FnMut() -> Result<(), E> + 'a;
@@ -33,7 +39,7 @@ mod runtime_builtins {
         }
         impl Call {
             pub fn prepare(
-                _: &str,
+                _: &super::MemberSite,
                 _: &[crate::Value],
                 _: &super::NativeOwnedContext,
                 expected: Option<&crate::Type>,

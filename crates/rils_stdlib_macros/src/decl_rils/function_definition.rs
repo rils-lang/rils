@@ -59,7 +59,7 @@ pub(crate) fn registry_tokens(
     };
     input.validate()?;
     if native_callback {
-        native::tokens(&input).map(Some)
+        native::registry(&input).map(Some)
     } else {
         Ok(Some(ordinary::registry(&input)))
     }

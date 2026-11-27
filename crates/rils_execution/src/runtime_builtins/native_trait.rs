@@ -22,15 +22,22 @@ pub(super) fn call_registered_trait(
     arguments: &[Value],
 ) -> Option<Result<Value, String>> {
     let (owner, member) = rils_builtins::native_member_owner(symbol)?;
-    (owner.kind == rils_builtins::BuiltinKind::Trait).then(|| {
-        let value = call_registered_member(owner, member, arguments)?;
-        let signature = member
-            .signature
-            .ok_or("native trait method has no signature")?;
-        result::validate(signature.result, &value)
-            .map_err(|error| format!("native method `{}::{}` {error}", owner.path, member.name))?;
-        Ok(value)
-    })
+    (owner.kind == rils_builtins::BuiltinKind::Trait)
+        .then(|| checked_registered_member(owner, member, arguments))
+}
+
+pub(super) fn checked_registered_member(
+    owner: &rils_builtins::BuiltinDeclaration,
+    member: &rils_builtins::BuiltinMember,
+    arguments: &[Value],
+) -> Result<Value, String> {
+    let value = call_registered_member(owner, member, arguments)?;
+    let signature = member
+        .signature
+        .ok_or("native trait method has no signature")?;
+    result::validate(signature.result, &value)
+        .map_err(|error| format!("native method `{}::{}` {error}", owner.path, member.name))?;
+    Ok(value)
 }
 
 pub(super) fn call_registered_member(

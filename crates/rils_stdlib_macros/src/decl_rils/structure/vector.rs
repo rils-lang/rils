@@ -1,5 +1,6 @@
 //! Native collection calls generated from storage, receiver, argument and result shapes.
 use super::*;
+use crate::native_entries::Table;
 
 mod call;
 mod construction;
@@ -53,10 +54,9 @@ fn generate(
         .collect::<Vec<_>>();
     let mut borrowed = Vec::new();
     let mut owned = Vec::new();
-    let mut symbols = Vec::new();
+
     let mut constructors = Vec::new();
-    let mut constructor_symbols = Vec::new();
-    let mut context_symbols = Vec::new();
+
     let mut contextual = Vec::new();
     for (method, implementation) in definition
         .methods
@@ -84,22 +84,23 @@ fn generate(
                 ));
             }
             let handler: Path = markers[0].parse_args()?;
-            context_symbols.push(symbol.clone());
-            contextual.push(quote! {
-                #symbol => Some(if arguments.len() == #arity {
+            contextual.push((symbol.clone(), quote!(if arguments.len() == #arity {
                     #handler(context, arguments, &SCHEMA)
                 } else {
                     Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len()).into())
-                }),
-            });
+                })));
             continue;
         }
         let constructor = construction::input(method, &parameters);
         if let Some(input) = constructor {
             let body = construction::call(input, method, receiver, &owner, &generics);
-            constructor_symbols.push(symbol.clone());
-            constructors.push(quote!(#symbol => Some(#body),));
-            borrowed.push(quote!(#symbol => Some(Err("native constructor requires an owned argument frame and a result type".into())),));
+            constructors.push((symbol.clone(), quote!(#body)));
+            borrowed.push((
+                symbol.clone(),
+                quote!(Err(
+                    "native constructor requires an owned argument frame and a result type".into()
+                )),
+            ));
             continue;
         }
         let (body, takes_ownership) = if iteration::owned(
@@ -144,41 +145,29 @@ fn generate(
                 signature.owns_arguments(),
             )
         };
-        let arm = quote! { #symbol => Some(if arguments.len() == #arity { #body }
-        else { Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len())) }), };
+        let arm = (
+            symbol.clone(),
+            quote!(if arguments.len() == #arity { #body }
+        else { Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len())) }),
+        );
         if takes_ownership {
-            symbols.push(symbol.clone());
             owned.push(arm);
-            borrowed.push(quote!(#symbol => Some(Err("owned native call requires an owned argument frame".into())),));
+            borrowed.push((
+                symbol.clone(),
+                quote!(Err(
+                    "owned native call requires an owned argument frame".into()
+                )),
+            ));
         } else {
             borrowed.push(arm);
         }
     }
-    let owned_dispatch = (!symbols.is_empty() || !constructor_symbols.is_empty()).then(|| quote! {
-        pub fn is_owned_symbol(symbol: &str) -> bool { [#(#symbols),*].contains(&symbol) }
-        pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#owned)* _ => None }
-        }
-    });
-    let constructor_dispatch = (!constructor_symbols.is_empty()).then(|| quote! {
-        pub fn is_constructor_symbol(symbol: &str) -> bool { [#(#constructor_symbols),*].contains(&symbol) }
-        pub fn call_constructor_symbol(symbol: &str, arguments: Vec<crate::Value>, context: &crate::runtime_builtins::NativeOwnedContext, expected: Option<&crate::Type>) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#constructors)* _ => None }
-        }
-    });
-    let context_dispatch = (!context_symbols.is_empty()).then(|| quote! {
-        pub fn is_context_owned_symbol(symbol: &str) -> bool { [#(#context_symbols),*].contains(&symbol) }
-        pub fn call_context_owned_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: Vec<C::Value>, context: &mut C) -> Option<Result<C::Value, C::Error>> {
-            match symbol { #(#contextual)* _ => None }
-        }
-    });
-    Ok(quote! {
-        const SCHEMA: rils_stdlib::storage::EntrySchema = rils_stdlib::storage::EntrySchema { target: #target, owner: #owner, parameters: #count, entry: #schema };
-        pub fn call_symbol(symbol: &str, arguments: &[crate::Value]) -> Option<Result<crate::Value, String>> {
-            match symbol { #(#borrowed)* _ => None }
-        }
-        #owned_dispatch
-        #constructor_dispatch
-        #context_dispatch
-    })
+    let borrowed = Table::Borrowed.emit(borrowed);
+    let owned = (!owned.is_empty() || !constructors.is_empty()).then(|| Table::Owned.emit(owned));
+    let constructors = (!constructors.is_empty()).then(|| Table::Constructor.emit(constructors));
+    let contextual = (!contextual.is_empty()).then(|| Table::ContextOwned.emit(contextual));
+    Ok(
+        quote! { const SCHEMA: rils_stdlib::storage::EntrySchema = rils_stdlib::storage::EntrySchema { target: #target, owner: #owner, parameters: #count, entry: #schema };
+        #borrowed #constructors #owned #contextual },
+    )
 }

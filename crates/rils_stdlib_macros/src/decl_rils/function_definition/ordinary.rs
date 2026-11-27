@@ -79,11 +79,10 @@ pub(super) fn registry(input: &Input) -> TokenStream {
     let path = quote!(::rils_stdlib::stdlib::#(#module::)*#helper);
     let language_path = &input.path;
     let language_path = quote!(#language_path).to_string().replace(' ', "");
-    quote! {
-        pub fn is_owned_symbol(symbol: &str) -> bool { symbol == #language_path }
-        pub fn call_owned_symbol(symbol: &str, arguments: Vec<crate::Value>, _context: &crate::runtime_builtins::NativeOwnedContext) -> Option<Result<crate::Value, String>> {
-            if symbol != #language_path { return None; }
-            Some(crate::standard_library::with_native_bridge(|bridge| #path(bridge, arguments)))
-        }
-    }
+    crate::native_entries::Table::Owned.emit([(
+        language_path,
+        quote!(
+            crate::standard_library::with_native_bridge(|bridge| #path(bridge, arguments))
+        ),
+    )])
 }

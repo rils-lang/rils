@@ -1,5 +1,6 @@
 //! Explicit declaration-owned handlers for methods needing execution services.
 use super::*;
+use crate::native_entries::Table;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/context_call.rs"]
@@ -23,7 +24,7 @@ pub(super) fn handler(method: &ImplItemFn) -> syn::Result<Option<Path>> {
 
 pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<proc_macro2::TokenStream>> {
     let mut arms = Vec::new();
-    let mut symbols = Vec::new();
+
     let module = &definition.path;
     for (method, implementation) in definition
         .methods
@@ -39,24 +40,16 @@ pub(super) fn tokens(definition: &Definition) -> syn::Result<Option<proc_macro2:
         };
         let symbol = symbol(module, method, implementation);
         let arity = method.sig.inputs.len();
-        arms.push(quote! {
-            #symbol => Some(if arguments.len() == #arity {
+        arms.push((symbol.clone(), quote!(if arguments.len() == #arity {
                 #handler(context, arguments)
             } else {
                 Err(format!("native method `{}` expects {} arguments, found {}", #symbol, #arity, arguments.len()).into())
-            }),
-        });
-        symbols.push(symbol);
+            })));
     }
     if arms.is_empty() {
         return Ok(None);
     }
-    Ok(Some(quote! {
-        pub fn is_context_symbol(symbol: &str) -> bool { matches!(symbol, #(#symbols)|*) }
-        pub fn call_context_symbol<C: rils_native::NativeCallContext>(symbol: &str, arguments: &[C::Value], context: &mut C) -> Option<Result<C::Value, C::Error>> {
-            match symbol { #(#arms)* _ => None }
-        }
-    }))
+    Ok(Some(Table::Context.emit(arms)))
 }
 
 pub(super) fn symbol(
