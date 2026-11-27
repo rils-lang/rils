@@ -18,10 +18,10 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for OrderedAccess<'_, C
         if present {
             let steps = self.schema.parameter_path(1)?;
             drop(key);
-            return self
-                .context
-                .borrow()
-                .with_storage_mut(self.owner, |mut storage| {
+            return self.context.borrow().install_storage_value(
+                self.owner,
+                value,
+                |mut storage, value| {
                     storage.sequence_borrows()?.check_structural_mutation()?;
                     let mut item = storage.project(DynamicPathStep::Index(index))?;
                     for step in steps {
@@ -29,7 +29,8 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for OrderedAccess<'_, C
                         item = item.into_project(step)?;
                     }
                     item.replace_value(value).map(Some)
-                });
+                },
+            );
         }
         let key_layout = self.schema.parameter_layout(&layout, 0)?;
         let key = self.context.borrow_mut().encode_owned(key, key_layout)?;
@@ -38,7 +39,7 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for OrderedAccess<'_, C
             .build_entry(layout.sequence_item()?.clone(), vec![key, value])?;
         self.context
             .borrow()
-            .with_storage_mut(self.owner, |mut storage| {
+            .install_storage_value(self.owner, entry, |mut storage, entry| {
                 storage.insert_sequence_item(index, entry)
             })?;
         Ok(None)

@@ -165,7 +165,9 @@ impl DynamicLayout {
         self.layout
     }
 
-    pub(super) fn has_sequence_children(&self) -> bool {
+    /// Whether inline storage contains a sequence header. This does not resolve
+    /// any deferred element layouts.
+    pub fn has_sequence_children(&self) -> bool {
         match &self.drop_kind {
             DropKind::Sequence { .. } => true,
             DropKind::Array { item, .. } | DropKind::Option { item, .. } => {

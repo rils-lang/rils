@@ -15,7 +15,9 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {
             let steps = self.schema.parameter_path(1)?;
             drop(key);
             return self
-                .write_entries(|storage| storage.replace_entry_value(slot, steps, value))
+                .install(value, |storage, value| {
+                    storage.replace_entry_value(slot, steps, value)
+                })
                 .map(Some);
         }
         let key = self
@@ -25,7 +27,9 @@ impl<C: NativeCallContext> MapInsert<C::Value, C::Value> for HashAccess<'_, C> {
         let entry = self
             .schema
             .build_entry(position.layout.sequence_item()?, vec![key, value])?;
-        self.write_entries(|storage| storage.push_hashed(position.hash, entry))?;
+        self.install(entry, |storage, entry| {
+            storage.push_hashed(position.hash, entry)
+        })?;
         Ok(None)
     }
 }

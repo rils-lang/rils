@@ -39,10 +39,10 @@ impl<B: SequenceStorage> SequenceTransfer<DynamicValue> for MutableAccess<'_, B>
     type TakeOutput = Result<DynamicValue, String>;
     type PopOutput = Result<Option<DynamicValue>, String>;
     fn push(&mut self, value: DynamicValue) -> Self::WriteOutput {
-        self.with_backend(|storage| storage.insert(storage.len(), value))
+        self.insert_value(None, value)
     }
     fn insert(&mut self, index: usize, value: DynamicValue) -> Self::WriteOutput {
-        self.with_backend(|storage| storage.insert(index, value))
+        self.insert_value(Some(index), value)
     }
     fn pop(&mut self) -> Self::PopOutput {
         self.with_backend(|storage| {
@@ -58,6 +58,19 @@ impl<B: SequenceStorage> SequenceTransfer<DynamicValue> for MutableAccess<'_, B>
     }
     fn swap_remove(&mut self, index: usize) -> Self::TakeOutput {
         self.with_backend(|storage| storage.swap_remove(index))
+    }
+}
+
+impl<B: SequenceStorage> MutableAccess<'_, B> {
+    fn insert_value(&mut self, index: Option<usize>, value: DynamicValue) -> Result<(), String> {
+        self.view.with_sequence_backend(|storage: &mut B| {
+            let index = index.unwrap_or_else(|| storage.len());
+            storage.insert(index, value)?;
+            if let Some(observe) = self.after_insert {
+                observe(storage.item(index)?)?;
+            }
+            Ok(())
+        })
     }
 }
 

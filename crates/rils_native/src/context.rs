@@ -69,6 +69,16 @@ pub trait NativeCallContext {
         value: &Self::Value,
         callback: impl FnOnce(DynamicValueMut<'_>) -> Result<R, String>,
     ) -> Result<R, Self::Error>;
+    /// Move one input into storage. The writer returns success once it has
+    /// installed the value; its declarations then belong to the receiver.
+    fn install_storage_value<R>(
+        &self,
+        receiver: &Self::Value,
+        input: DynamicValue,
+        install: impl FnOnce(DynamicValueMut<'_>, DynamicValue) -> Result<R, String>,
+    ) -> Result<R, Self::Error> {
+        self.with_storage_mut(receiver, |storage| install(storage, input))
+    }
     /// Move a language value into a validated layout while retaining its declarations.
     fn encode_owned(
         &mut self,

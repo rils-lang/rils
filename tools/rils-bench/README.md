@@ -16,6 +16,16 @@ python tools/benchmark.py vm-integer-loop
 over 100 integer keys, then checks the weighted counts (49500). Timed executions reuse
 the compiled module and build a fresh map on every iteration.
 
+Use `vm-vec-push` and `vm-record-vec-push` with `--work 250`, `500`, `1000`, and
+`2000` to compare how append time and allocations grow for integers and user-defined
+records. Each run builds a fresh vector and checks its final length.
+
+On Windows x64, appending 2,000 integers took 176.7 ms at `c6186d92` and 9.4 ms
+with incremental declaration transfer. Appending 2,000 two-field records went
+from 741.3 to 14.7 ms. These are medians of five executions of the same stripped
+image after one warmup. Doubling the record count from 1,000 to 2,000 increased
+time 2.2 times in the updated VM, compared with 3.9 times at the baseline.
+
 Measure the fixed public bytecode-call cost before evaluating loop changes:
 
 ```console

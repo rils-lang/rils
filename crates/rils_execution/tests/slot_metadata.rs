@@ -117,6 +117,63 @@ fn retains_payload_registration(receiver: &Value, descriptor: &Rc<NativeType>) -
     }
 }
 
+#[test]
+fn sequence_inserts_publish_only_successfully_installed_nested_registrations() {
+    use rils_execution::environment::Environment;
+    use rils_execution::value::{ReferenceValue, native_instance};
+    use rils_stdlib::storage::Contiguous;
+
+    for (owner, method) in [("Vec", "push"), ("VecDeque", "push_front")] {
+        let descriptor = payload_descriptor();
+        let item = DynamicLayout::option(descriptor.layout_handle()).unwrap();
+        let ty = Type::Named {
+            name: owner.into(),
+            arguments: vec![item.rils_type().clone()],
+        };
+        let layout = DynamicLayout::sequence::<Contiguous>(ty, item.clone());
+        let payload =
+            DynamicValue::sequence(layout, vec![DynamicValue::none(item).unwrap()]).unwrap();
+        let lease = payload.sequence_borrows().unwrap().reference(0).unwrap();
+        let stored =
+            native_instance::from_native(payload, Rc::new(NativeRecordCodec::new())).unwrap();
+        let env = Environment::global();
+        env.borrow_mut()
+            .define("values", stored.clone(), true, None);
+        let receiver = Value::from_reference(Rc::new(ReferenceValue::new_storage(
+            env.borrow().slot("values").unwrap(),
+            true,
+        )));
+        let input = || {
+            some(
+                NativeObject::new(descriptor.clone(), Payload(31))
+                    .unwrap()
+                    .into(),
+            )
+        };
+        let error = replace(owner, method, &receiver, input()).unwrap_err();
+        assert!(error.contains("referenced"), "{error}");
+        assert!(!retains_payload_registration(&stored, &descriptor));
+        drop(lease);
+        if owner == "Vec" {
+            let error = call_native_owned_symbol(
+                symbol(owner, "insert"),
+                vec![
+                    receiver.clone(),
+                    rils_execution::value::native_usize(99).into(),
+                    input(),
+                ],
+                &NativeOwnedContext::default(),
+            )
+            .unwrap()
+            .unwrap_err();
+            assert!(error.contains("out of bounds"), "{error}");
+            assert!(!retains_payload_registration(&stored, &descriptor));
+        }
+        replace(owner, method, &receiver, input()).unwrap();
+        assert!(retains_payload_registration(&stored, &descriptor));
+    }
+}
+
 fn assert_payload(value: Value, descriptor: &Rc<NativeType>, expected: u32) {
     let Value::Native(value) = dynamic_option::take_owned(value).unwrap().unwrap() else {
         panic!("replacement restores the registered child descriptor");

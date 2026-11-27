@@ -71,28 +71,29 @@ impl<'a, E> Context<'a, E> {
     }
 
     fn retain(&mut self, value: &Value) -> Result<(), String> {
-        if let Some(host) = value.host_type_definition()? {
-            self.hosts.push(host);
-        }
-        if let Value::Native(object) = value {
-            let descriptor = object.descriptor_handle();
-            let compatible = self
-                .codec
-                .resolve_layout(descriptor.rils_type(), &self.hosts)
-                .map_or(true, |layout| {
-                    layout.compatible_with(&descriptor.layout_handle())
-                });
-            if compatible {
-                self.codec.register_native_type(descriptor)?;
+        borrowed::with_referent(value, |read| {
+            if let Some(host) = read.host_type_definition()? {
+                self.hosts.push(host);
             }
-        }
-        if let Some(source) = borrowed::native_codec(value)? {
-            borrowed::with_referent(value, |read| match read {
-                borrowed::Read::View(view) => self.codec.retain_view_declarations(&source, view),
-                _ => Ok(()),
-            })??;
-        }
-        Ok(())
+            if let Value::Native(object) = value {
+                let descriptor = object.descriptor_handle();
+                let compatible = self
+                    .codec
+                    .resolve_layout(descriptor.rils_type(), &self.hosts)
+                    .map_or(true, |layout| {
+                        layout.compatible_with(&descriptor.layout_handle())
+                    });
+                if compatible {
+                    self.codec.register_native_type(descriptor)?;
+                }
+            }
+            if let borrowed::Read::View(view) = read
+                && let Some(source) = borrowed::native_codec(value)?
+            {
+                self.codec.retain_view_declarations(&source, view)?;
+            }
+            Ok(())
+        })?
     }
 }
 
@@ -254,6 +255,16 @@ pub(super) fn check_mutable_receiver(
     Ok(())
 }
 
+fn mutable_storage(value: &Value) -> Result<NativeReceiver, String> {
+    if !value
+        .as_reference()
+        .is_some_and(|reference| reference.mutable)
+    {
+        return Err("storage mutation requires a mutable reference".into());
+    }
+    NativeReceiver::from_value(value)?.ok_or_else(|| "expected native receiver".into())
+}
+
 impl<E> NativeCallContext for Context<'_, E> {
     type Value = Value;
     type Error = NativeCallError<E>;
@@ -350,16 +361,26 @@ impl<E> NativeCallContext for Context<'_, E> {
         value: &Value,
         callback: impl FnOnce(DynamicValueMut<'_>) -> Result<R, String>,
     ) -> Result<R, Self::Error> {
-        if !value
-            .as_reference()
-            .is_some_and(|reference| reference.mutable)
-        {
-            return Err("storage mutation requires a mutable reference".into());
-        }
-        let receiver = NativeReceiver::from_value(value)?.ok_or("expected native receiver")?;
+        let receiver = mutable_storage(value)?;
         let result = receiver.with_mut(callback)?;
         receiver.commit_codec(&self.codec)?;
         result.map_err(Into::into)
+    }
+
+    fn install_storage_value<R>(
+        &self,
+        receiver: &Value,
+        input: DynamicValue,
+        install: impl FnOnce(DynamicValueMut<'_>, DynamicValue) -> Result<R, String>,
+    ) -> Result<R, Self::Error> {
+        let receiver = mutable_storage(receiver)?;
+        let owner = receiver.codec_handle();
+        let update = owner.prepare_view_declarations(&self.codec, input.view())?;
+        let result = receiver.with_mut(|storage| install(storage, input))??;
+        if let Some(update) = update {
+            update.publish(&owner)?;
+        }
+        Ok(result)
     }
 
     fn encode_owned(

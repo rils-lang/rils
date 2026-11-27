@@ -101,6 +101,23 @@ pub(super) fn hash_map_counts(work: usize) -> Result<Benchmark, String> {
     )
 }
 
+pub(super) fn vec_push(
+    work: usize,
+    function: &'static str,
+    name: &'static str,
+) -> Result<Benchmark, String> {
+    let count = i32::try_from(work).map_err(|_| "work exceeds i32")?;
+    benchmark_case(
+        "vm_vec_push.rils",
+        function,
+        work,
+        rils_runtime::value::native_i32(count).into(),
+        rils_runtime::value::native_usize(work).into(),
+        name,
+        None,
+    )
+}
+
 pub(super) fn variant_probe(
     work: usize,
     function: &'static str,

@@ -361,6 +361,11 @@ fn first_map_insert_retains_registration_in_the_original_owner_context() {
                 item,
             );
             let payload = DynamicValue::sequence(layout.clone(), Vec::new()).unwrap();
+            let lease = payload
+                .sequence_borrows()
+                .unwrap()
+                .begin_iteration()
+                .unwrap();
             let context = Rc::new(NativeRecordCodec::new());
             let snapshot = context.as_ref().clone();
             let value = if has_context {
@@ -370,6 +375,10 @@ fn first_map_insert_retains_registration_in_the_original_owner_context() {
                     DynamicObject::new(Rc::new(DynamicType::new(layout)), payload).unwrap(),
                 )
             };
+            let Value::Dynamic(object) = &value else {
+                panic!("expected map storage")
+            };
+            let owner_type = object.descriptor_handle();
             let environment = Environment::global();
             environment.borrow_mut().define("map", value, true, None);
             let slot = environment.borrow().slot("map").unwrap();
@@ -380,17 +389,31 @@ fn first_map_insert_retains_registration_in_the_original_owner_context() {
                     .native_symbol
                     .unwrap()
             };
-            call_native_owned_symbol(
-                symbol("insert"),
-                vec![
-                    receiver.clone(),
-                    rils_execution::value::native_i32(7).into(),
-                    NativeObject::new(descriptor.clone(), 9_i32).unwrap().into(),
-                ],
-                &NativeOwnedContext::default(),
-            )
-            .unwrap()
-            .unwrap();
+            let insert = || {
+                call_native_owned_symbol(
+                    symbol("insert"),
+                    vec![
+                        receiver.clone(),
+                        rils_execution::value::native_i32(7).into(),
+                        NativeObject::new(descriptor.clone(), 9_i32).unwrap().into(),
+                    ],
+                    &NativeOwnedContext::default(),
+                )
+                .unwrap()
+            };
+            let error = insert().unwrap_err();
+            assert!(error.contains("referenced"), "{owner}: {error}");
+            let codec = owner_type.metadata::<NativeRecordCodec>().unwrap();
+            assert!(matches!(
+                codec
+                    .from_native(
+                        DynamicValue::from_rust(descriptor.layout_handle(), 1_i32).unwrap()
+                    )
+                    .unwrap(),
+                Value::Dynamic(_)
+            ));
+            drop(lease);
+            insert().unwrap();
 
             for method in ["get_cloned", "remove"] {
                 let value = call_native_symbol(

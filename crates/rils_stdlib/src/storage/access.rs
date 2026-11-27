@@ -247,9 +247,12 @@ impl<'a> SharedAccess<'a> {
     }
 }
 
+type InsertObserver<'a> = dyn Fn(DynamicValueRef<'_>) -> Result<(), String> + 'a;
+
 pub struct MutableAccess<'a, B: super::SequenceStorage = super::Contiguous> {
     backend: std::marker::PhantomData<B>,
     pub(crate) view: DynamicValueMut<'a>,
+    after_insert: Option<&'a InsertObserver<'a>>,
 }
 impl<'a, B: super::SequenceStorage> MutableAccess<'a, B> {
     pub fn new(view: DynamicValueMut<'a>, schema: &EntrySchema) -> Result<Self, String> {
@@ -258,7 +261,16 @@ impl<'a, B: super::SequenceStorage> MutableAccess<'a, B> {
         Ok(Self {
             view,
             backend: std::marker::PhantomData,
+            after_insert: None,
         })
+    }
+    /// Observe only installed values, including a successful prefix of a fallible extend.
+    pub fn after_insert(
+        mut self,
+        observe: &'a dyn Fn(DynamicValueRef<'_>) -> Result<(), String>,
+    ) -> Self {
+        self.after_insert = Some(observe);
+        self
     }
     pub(crate) fn with_backend<R>(
         &mut self,

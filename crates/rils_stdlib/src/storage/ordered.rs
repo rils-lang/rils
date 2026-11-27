@@ -139,7 +139,7 @@ impl<C: NativeCallContext> SetInsert<C::Value> for OrderedAccess<'_, C> {
             .build_entry(layout.sequence_item()?.clone(), vec![value])?;
         self.context
             .borrow()
-            .with_storage_mut(self.owner, |mut storage| {
+            .install_storage_value(self.owner, entry, |mut storage, entry| {
                 storage.insert_sequence_item(index, entry)
             })?;
         Ok(true)
