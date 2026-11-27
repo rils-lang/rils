@@ -1,0 +1,18 @@
+struct Counter<T> {
+    value: T,
+}
+
+fn increment(counter: &mut Counter<i32>, step: &i32) {
+    counter.value = counter.value + *step;
+}
+
+pub fn run(count: i32) -> i32 {
+    let mut counter = Counter { value: 0 };
+    let step = 1;
+    let mut i = 0;
+    while i < count {
+        increment(&mut counter, &step);
+        i = i + 1;
+    }
+    counter.value
+}

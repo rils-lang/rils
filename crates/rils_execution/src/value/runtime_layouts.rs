@@ -123,9 +123,7 @@ pub(crate) fn accepts_view(view: DynamicValueRef<'_>, expected: &Type) -> Result
 /// callable leaf owns its call target; neither stores a `Value` data wrapper.
 pub(super) fn layout(ty: &Type) -> Option<Rc<DynamicLayout>> {
     match ty {
-        Type::Reference { .. } => Some(DynamicLayout::copy_handle_of::<Rc<ReferenceValue>>(
-            ty.clone(),
-        )),
+        Type::Reference { mutable, inner } => Some(ReferenceValue::handle_layout(*mutable, inner)),
         Type::Function { .. } => Some(DynamicLayout::copy_handle_of::<Callable>(ty.clone())),
         _ => None,
     }

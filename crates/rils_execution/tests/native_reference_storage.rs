@@ -13,6 +13,99 @@ fn initialized(value: Value, mutable: bool) -> StorageSlot {
 }
 
 #[test]
+fn references_share_layouts_and_keep_their_host_declarations_metadata_and_leases() {
+    use rils_execution::value::{HostObject, HostType};
+
+    let borrow_host = |payload: i32| {
+        let ty = Rc::new(HostType {
+            name: "Meter".into(),
+            base_types: Default::default(),
+            copy: false,
+            methods: Default::default(),
+        });
+        let value = Value::HostObject(Rc::new(HostObject {
+            type_definition: ty.clone(),
+            payload: Rc::new(payload),
+        }));
+        let slot = Rc::new(RefCell::new(initialized(value, true)));
+        let reference =
+            Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+        (ty, slot, reference)
+    };
+    let (left_host, left_slot, left) = borrow_host(1);
+    let (right_host, right_slot, right) = borrow_host(2);
+    let (Value::Dynamic(first), Value::Dynamic(second)) = (&left, &right) else {
+        panic!("expected reference handles");
+    };
+    assert!(
+        first
+            .descriptor()
+            .layout()
+            .same_node(second.descriptor().layout())
+    );
+    first
+        .descriptor()
+        .metadata_or_insert_with(|| Rc::new(17_u32));
+    assert!(second.descriptor().metadata::<u32>().is_none());
+    assert!(Rc::ptr_eq(
+        &left.host_type_definition().unwrap().unwrap(),
+        &left_host
+    ));
+    assert!(Rc::ptr_eq(
+        &right.host_type_definition().unwrap().unwrap(),
+        &right_host
+    ));
+    assert!(left_slot.borrow_mut().take().is_err());
+    drop(left);
+    assert!(left_slot.borrow_mut().take().is_ok());
+    assert!(right_slot.borrow_mut().take().is_err());
+    drop(right);
+    assert!(right_slot.borrow_mut().take().is_ok());
+}
+
+#[test]
+fn an_unreadable_referent_does_not_fix_the_type_of_later_handles() {
+    let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+    let reference = Rc::new(ReferenceValue::new_storage(slot.clone(), false));
+    let wrap = || Value::from_reference(reference.clone());
+    let ref_type = |inner| Type::Reference {
+        mutable: false,
+        inner: Box::new(inner),
+    };
+    let unreadable = wrap();
+    let Value::Dynamic(object) = &unreadable else {
+        panic!("expected reference handle");
+    };
+    assert_eq!(
+        object.descriptor().layout().rils_type(),
+        &ref_type(Type::Unknown)
+    );
+    assert_eq!(Type::of_value(&unreadable), None);
+    assert!(unreadable.as_reference().unwrap().read().is_err());
+
+    slot.borrow_mut()
+        .initialize(rils_execution::value::native_i32(7).into());
+    let readable = wrap();
+    let Value::Dynamic(object) = &readable else {
+        panic!("expected reference handle");
+    };
+    assert_eq!(
+        object.descriptor().layout().rils_type(),
+        &ref_type(Type::I32)
+    );
+    assert_eq!(Type::of_value(&unreadable), Some(ref_type(Type::I32)));
+    assert_eq!(
+        readable
+            .as_reference()
+            .unwrap()
+            .read()
+            .unwrap()
+            .get_cloned::<i32>(),
+        Ok(7)
+    );
+}
+
+#[test]
 fn reference_reads_copy_values_but_never_clone_noncopy_payloads() {
     for value in [
         Value::from(rils_execution::value::native_i32(42)),

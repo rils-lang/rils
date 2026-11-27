@@ -26,6 +26,18 @@ from 741.3 to 14.7 ms. These are medians of five executions of the same stripped
 image after one warmup. Doubling the record count from 1,000 to 2,000 increased
 time 2.2 times in the updated VM, compared with 3.9 times at the baseline.
 
+`python tools/benchmark.py vm-record-borrows --work 2000` calls a script function
+with `&mut Counter<i32>` and `&i32` on each iteration and checks the final field
+value. It runs a stripped image. Use `vm-hash-map-counts` and
+`vm-native-iterator-returns` to measure reference creation during standard-library calls.
+
+On Windows x64, a stripped entry calling `run(2000)` from the record-borrow fixture
+took 11.75 ms at `5801e40d` and 8.44 ms with reference layout reuse. Allocations
+per execution dropped from 176,685 to 80,692. Using identical images for the
+external HashMap counter and string-split loop gave 92.83 to 74.42 ms and
+188.54 to 145.79 ms respectively. Timings are medians of nine warmed executions
+per binary in alternating batches. Allocation counts were measured separately.
+
 Measure the fixed public bytecode-call cost before evaluating loop changes:
 
 ```console
