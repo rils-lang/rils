@@ -260,22 +260,6 @@ impl VirtualMachine<'_> {
                 function.as_ref(),
             ))
             .map_err(|message| BytecodeError::new(message, span))?;
-        let mut locals = new_local_storage(callee);
-        let mut type_bindings = function.type_bindings.clone();
-        type_bindings.extend(returns::resolve_type_bindings(
-            callee,
-            call_arguments.iter(),
-        ));
-        let return_type = callee
-            .return_type
-            .as_ref()
-            .map(|ty| ty.substitute(&type_bindings));
-        for (local, capture) in locals.iter_mut().zip(&function.captures) {
-            *local = capture.clone();
-        }
-        for (local, argument) in locals.iter().skip(callee.capture_count).zip(call_arguments) {
-            local.borrow_mut().initialize(argument);
-        }
         let active_depth = self.frames.len() - usize::from(self.root_is_module_entry);
         let mut nested = VirtualMachine {
             record_layouts: RefCell::default(),
@@ -287,15 +271,14 @@ impl VirtualMachine<'_> {
             imports: self.imports.clone(),
             host_value_formatter: self.host_value_formatter.clone(),
             native_context: self.native_context.clone(),
-            frames: vec![Frame {
-                function: function.function,
-                registers: vec![None; callee.register_count],
-                locals,
-                instruction: 0,
-                return_action: ReturnAction::Complete,
-                return_type,
-                type_bindings,
-            }],
+            frames: vec![Frame::new(
+                function.function,
+                callee,
+                call_arguments,
+                &function.captures,
+                ReturnAction::Complete,
+                function.type_bindings.clone(),
+            )],
             steps: self.steps,
             max_steps: self.max_steps,
             max_call_depth: self.max_call_depth - active_depth,
@@ -357,24 +340,14 @@ impl VirtualMachine<'_> {
         if callee.capture_count != 0 || callee.parameter_count != arguments.len() {
             return Err(BytecodeError::new("invalid iterator method layout", span));
         }
-        let locals = new_local_storage(callee);
-        let type_bindings = returns::resolve_type_bindings(callee, arguments.iter());
-        let return_type = callee
-            .return_type
-            .as_ref()
-            .map(|ty| ty.substitute(&type_bindings));
-        for (local, argument) in locals.iter().zip(arguments) {
-            local.borrow_mut().initialize(argument);
-        }
-        self.frames.push(Frame {
+        self.frames.push(Frame::new(
             function,
-            registers: vec![None; callee.register_count],
-            locals,
-            instruction: 0,
+            callee,
+            arguments,
+            &[],
             return_action,
-            return_type,
-            type_bindings,
-        });
+            HashMap::new(),
+        ));
         Ok(())
     }
 

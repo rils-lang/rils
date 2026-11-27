@@ -157,9 +157,16 @@ benchmark when evaluating CLI startup; its total elapsed time is not pure VM exe
 Numeric operations bind their native result constructors from the stdlib family declaration.
 Exact Rust payloads use a checked direct read; composed or projected operands retain the
 general input mapping. This avoids the per-result output-plan lookup and DynamicValue
-round trip without moving checked arithmetic out of the stdlib. The VM still carries full
-Values in its registers and locals, so allocation-free arithmetic is not equivalent to
-compact typed-register execution.
+round trip. Functions whose control flow proves every operand is an owned i32, bool or unit
+can use four-byte frame slots and immediate literals. Both execution paths call the same
+stdlib arithmetic implementation. Use `vm-counter-loop --integer-type i32` and
+`vm-modular-loop` to measure the compact frame, and `--integer-type i64` on the counter
+or `vm-native-len` to measure the general frame.
+
+On 2026-11-27 the Windows release CLI ran the same million-iteration v8 image in
+747.9 ms on `5004246b` and 56.9 ms with compact frames. These are medians of seven
+interleaved process runs after two warmups. Both returned 169,550 at exactly 17,000,013
+instructions. Reusing one image isolates frame execution from MIR instruction elimination.
 
 The 2026-11-20 Windows release check of the equivalent 10,000-step top-level script
 reduced warmed execution from 28.36 ms to 14.35 ms, allocations from 480,136 to 136,

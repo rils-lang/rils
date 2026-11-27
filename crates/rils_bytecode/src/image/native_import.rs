@@ -1,8 +1,7 @@
 use super::*;
 
 impl BytecodeModule {
-    pub(super) fn verify_and_link_native(mut self) -> Result<Self, BytecodeError> {
-        self.verify()?;
+    pub(super) fn link_native_imports(&mut self) -> Result<(), BytecodeError> {
         self.native_targets = self
             .native_imports
             .iter()
@@ -15,7 +14,7 @@ impl BytecodeModule {
                 })
             })
             .collect::<Result<_, _>>()?;
-        Ok(self)
+        Ok(())
     }
 }
 

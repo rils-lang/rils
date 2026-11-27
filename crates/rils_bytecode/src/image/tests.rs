@@ -10,6 +10,8 @@ mod module_bindings;
 #[path = "../../tests/unit/record_patterns.rs"]
 mod record_patterns;
 mod returns;
+#[path = "../../tests/unit/scalar_frames.rs"]
+mod scalar_frames;
 #[path = "../../tests/unit/shared_reference_permissions.rs"]
 mod shared_reference_permissions;
 mod storage;

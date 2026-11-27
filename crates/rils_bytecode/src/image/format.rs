@@ -275,7 +275,7 @@ impl BytecodeModule {
             instance_data: None,
             executable,
         };
-        module.verify_and_link_native().map_err(|error| {
+        module.verify_and_link().map_err(|error| {
             BytecodeFormatError::new(format!("bytecode verification failed: {}", error.message))
         })
     }
@@ -464,6 +464,7 @@ fn read_function(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<Bytec
         local_mutability.push(reader.bool()?);
     }
     Ok(BytecodeFunction {
+        scalar_plan: None,
         name,
         exported,
         constants,

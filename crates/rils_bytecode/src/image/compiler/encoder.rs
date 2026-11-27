@@ -71,7 +71,7 @@ pub(super) fn encode(program: MirProgram) -> Result<BytecodeModule, CompileError
         executable: true,
     };
     module
-        .verify_and_link_native()
+        .verify_and_link()
         .map_err(|error| CompileError::new(error.message, error.span))
 }
 
@@ -551,6 +551,7 @@ fn encode_function(
         })
         .collect();
     Ok(BytecodeFunction {
+        scalar_plan: None,
         capability: program.capability,
         parameter_capabilities: program.parameter_capabilities,
         name: program.name,
