@@ -314,8 +314,24 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
     } else {
         format_ident!("integer_definition")
     };
+    let integer_members = (!definition.float).then(|| {
+        let members = definition.family.iter().map(|mapping| {
+            let primitive = &mapping.primitive;
+            let variant = mapping.variant();
+            let native = format_ident!("native_{primitive}");
+            quote! { (#variant, #primitive, #native) }
+        });
+        quote! {
+            /// Expand a consumer for each concrete member of the standard integer family.
+            #[macro_export]
+            macro_rules! with_integer_primitives {
+                ($emit:ident) => { $emit! { #(#members),* } };
+            }
+        }
+    });
     quote! {
         #emitted
+        #integer_members
         #(#checks)*
         #[macro_export]
         macro_rules! #name {

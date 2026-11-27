@@ -674,14 +674,6 @@ fn trait_name_matches(stored: &str, requested: &str) -> bool {
             .is_some_and(|name| name == requested)
 }
 
-fn new_local_storage(function: &BytecodeFunction) -> Vec<StorageRef> {
-    function
-        .local_mutability
-        .iter()
-        .map(|mutable| Rc::new(RefCell::new(StorageSlot::uninitialized(*mutable))))
-        .collect()
-}
-
 fn access_error(error: AccessError, span: Span) -> BytecodeError {
     let message = match error {
         AccessError::Undefined | AccessError::Uninitialized | AccessError::Moved => {

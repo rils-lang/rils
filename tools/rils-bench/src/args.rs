@@ -6,6 +6,10 @@ pub(crate) enum Scenario {
     EmptyCall,
     #[value(name = "vm-counter-loop")]
     CounterLoop,
+    #[value(name = "vm-family-loop")]
+    FamilyLoop,
+    #[value(name = "vm-mixed-family-loop")]
+    MixedFamilyLoop,
     #[value(name = "vm-integer-loop")]
     IntegerLoop,
     #[value(name = "vm-modular-loop")]
@@ -104,26 +108,26 @@ impl ProjectionStorage {
     }
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub(crate) enum IntegerType {
-    I32,
-    U32,
-    I64,
-    U64,
-    Usize,
-}
+macro_rules! integer_types {
+    ($(($variant:ident, $ty:ty, $native:ident)),*) => {
+        #[derive(Clone, Copy, Debug, ValueEnum)]
+        pub(crate) enum IntegerType { $($variant),* }
 
-impl IntegerType {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::I32 => "i32",
-            Self::U32 => "u32",
-            Self::I64 => "i64",
-            Self::U64 => "u64",
-            Self::Usize => "usize",
+        impl IntegerType {
+            pub(crate) fn name(self) -> &'static str {
+                match self { $(Self::$variant => stringify!($ty)),* }
+            }
+
+            pub(crate) fn value(self, number: usize) -> Result<rils_runtime::Value, String> {
+                match self {
+                    $(Self::$variant => <$ty>::try_from(number).ok()
+                        .map(|n| rils_runtime::value::$native(n).into())),*
+                }.ok_or_else(|| format!("{number} does not fit in {}", self.name()))
+            }
         }
-    }
+    };
 }
+rils_stdlib::with_integer_primitives!(integer_types);
 
 #[derive(Debug, Parser)]
 #[command(
@@ -147,7 +151,7 @@ pub(crate) struct Args {
     #[arg(long, default_value_t = 100_000)]
     pub(crate) work: usize,
 
-    /// Integer type used by the vm-counter-loop scenario.
+    /// Integer type used by counter and family loops.
     #[arg(long, value_enum, default_value_t = IntegerType::I64)]
     pub(crate) integer_type: IntegerType,
 

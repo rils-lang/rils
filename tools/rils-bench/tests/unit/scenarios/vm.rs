@@ -1,4 +1,5 @@
 use super::{IntegerType, empty_call, integer_loop};
+use clap::ValueEnum;
 
 #[test]
 fn empty_call_returns_its_argument() {
@@ -28,16 +29,17 @@ fn modular_loop_matches_rust_for_empty_and_repeated_execution() {
 
 #[test]
 fn counter_loop_supports_each_benchmarked_integer_type() {
-    for integer_type in [
-        IntegerType::I32,
-        IntegerType::U32,
-        IntegerType::I64,
-        IntegerType::U64,
-        IntegerType::Usize,
-    ] {
-        super::counter_loop(1_000, integer_type)
+    for &integer_type in IntegerType::value_variants() {
+        super::counter_loop(100, integer_type)
             .expect("build VM counter loop")
             .run()
             .expect("run VM counter loop");
+        for mixed in [false, true] {
+            super::family_loop(1_000, integer_type, mixed)
+                .unwrap()
+                .run()
+                .unwrap();
+        }
     }
+    assert!(super::counter_loop(128, IntegerType::I8).is_err());
 }

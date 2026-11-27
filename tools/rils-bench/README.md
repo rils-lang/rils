@@ -46,9 +46,16 @@ The initial `vm-integer-loop` scenario compiles once, warms up the bytecode VM, 
 repeated execution of a fixed integer loop. It is intended to expose instruction-dispatch,
 register, and frame-allocation regressions without including parse or compile time.
 
-`vm-counter-loop` performs only typed comparison and increment operations. It is the appropriate
-scenario for comparing `i32`, `u32`, `i64`, `u64`, and `usize` loop behavior without mixing in
-accumulator overflow constraints.
+`vm-counter-loop` compares and increments a counter of the selected integer type. Its limit
+must fit that type. For a million iterations at any of the twelve widths, use `vm-family-loop`.
+It uses a `usize` counter and an accumulator bounded by `(x * 3 + 1) % 37`, which fits even
+in `i8`. `vm-mixed-family-loop` runs the same loop with a user-defined record and a `Vec` in
+the function and reads both at the end. Each sample checks its result against Rust.
+
+```console
+python tools/benchmark.py vm-family-loop --integer-type i8 --work 1000000
+python tools/benchmark.py vm-mixed-family-loop --integer-type i8 --work 1000000
+```
 
 ### Record construction, field reads and symbol stripping
 
@@ -157,16 +164,28 @@ benchmark when evaluating CLI startup; its total elapsed time is not pure VM exe
 Numeric operations bind their native result constructors from the stdlib family declaration.
 Exact Rust payloads use a checked direct read; composed or projected operands retain the
 general input mapping. This avoids the per-result output-plan lookup and DynamicValue
-round trip. Functions whose control flow proves every operand is an owned i32, bool or unit
-can use four-byte frame slots and immediate literals. Both execution paths call the same
-stdlib arithmetic implementation. Use `vm-counter-loop --integer-type i32` and
-`vm-modular-loop` to measure the compact frame, and `--integer-type i64` on the counter
-or `vm-native-len` to measure the general frame.
+round trip. Verified integers use slots of their own width, booleans use one byte and unit
+requires no payload. Slots used by references, projected objects and native calls can coexist
+with compact arithmetic. Both paths call the same stdlib arithmetic implementation.
+Use `vm-modular-loop` for the original i32 workload, `vm-record-read` for field reads in the
+loop, and `vm-native-len` for repeated native calls.
 
 On 2026-11-27 the Windows release CLI ran the same million-iteration v8 image in
 747.9 ms on `5004246b` and 56.9 ms with compact frames. These are medians of seven
 interleaved process runs after two warmups. Both returned 169,550 at exactly 17,000,013
 instructions. Reusing one image isolates frame execution from MIR instruction elimination.
+
+On the same Windows x64 machine (Core Ultra 7 270K Plus), a comparison with `2541d639`
+used identical v8 images, one warmup and five interleaved CLI timings per binary. With three
+nested 100-step counters and a bounded accumulator of the same integer type, the eleven
+additional integer types ran 12.1–19.1 times faster. The i32 median went from 54.7 to 52.3 ms.
+In the original modular loop, adding one record or Vec read after the loop in the same
+function gave medians of 52.0 and 51.9 ms, down from 690.5 and 688.0 ms.
+
+Moving reads inside a 100,000-iteration loop gave 169.1 to 122.6 ms for two record fields
+and 233.1 to 183.8 ms for the Vec indexing workload. In the warmed benchmark,
+`vm-family-loop` and `vm-mixed-family-loop` at i32 took 26.1 and 26.2 ms for a million
+iterations. Each scenario's allocation count stayed constant from 1,000 to 1,000,000 iterations.
 
 The 2026-11-20 Windows release check of the equivalent 10,000-step top-level script
 reduced warmed execution from 28.36 ms to 14.35 ms, allocations from 480,136 to 136,
