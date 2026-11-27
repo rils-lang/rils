@@ -7,16 +7,10 @@ impl Builder<'_> {
         operator: LogicalOp,
         right: &HirExpression,
         span: Span,
-    ) -> Result<Register, CompileError> {
-        let result = self.register();
-        let left = self.expression(left)?;
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: left,
-            },
-            span,
-        );
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
+        let result = self.result_register(target);
+        self.expression_into(left, ResultTarget::Register(result))?;
         let right_block = self.block();
         let exit_block = self.block();
         let (then_block, else_block) = match operator {
@@ -32,17 +26,10 @@ impl Builder<'_> {
             span,
         );
         self.current = right_block;
-        let right = self.expression(right)?;
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: right,
-            },
-            span,
-        );
+        self.expression_into(right, ResultTarget::Register(result))?;
         self.terminate(MirTerminator::Goto(exit_block), span);
         self.current = exit_block;
-        Ok(result)
+        Ok(())
     }
 
     pub(super) fn match_expression(
@@ -50,11 +37,11 @@ impl Builder<'_> {
         value: &HirExpression,
         arms: &[HirMatchArm],
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let value = self.expression(value)?;
         self.scope_cleanups
             .push(vec![ScopeCleanup::Register(value)]);
-        let result = self.register();
         let join_block = self.block();
 
         for arm in arms {
@@ -79,17 +66,8 @@ impl Builder<'_> {
             );
 
             self.current = body_block;
-            let arm_value = self.expression(&arm.expression)?;
-            if self.is_open() {
-                self.emit(
-                    MirInstruction::Move {
-                        destination: result,
-                        source: arm_value,
-                    },
-                    arm.span,
-                );
-                self.terminate(MirTerminator::Goto(join_block), arm.span);
-            }
+            self.expression_into(&arm.expression, target)?;
+            self.terminate(MirTerminator::Goto(join_block), arm.span);
             self.current = next_block;
         }
 
@@ -99,7 +77,7 @@ impl Builder<'_> {
         // references keep their own guard; unused pattern leases must expire.
         self.clean_scope_value(ScopeCleanup::Register(value), span);
         self.scope_cleanups.pop();
-        Ok(result)
+        Ok(())
     }
 
     pub(super) fn if_expression(
@@ -108,12 +86,12 @@ impl Builder<'_> {
         then_branch: &[HirStatement],
         else_branch: Option<&HirExpression>,
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let condition = self.expression(condition)?;
         let then_block = self.block();
         let else_block = self.block();
         let join_block = self.block();
-        let result = self.register();
         self.terminate(
             MirTerminator::Branch {
                 condition,
@@ -124,36 +102,28 @@ impl Builder<'_> {
         );
 
         self.current = then_block;
-        let then_value = self.statements(then_branch)?;
-        if self.is_open() {
-            self.emit(
-                MirInstruction::Move {
-                    destination: result,
-                    source: then_value,
-                },
-                span,
-            );
-            self.terminate(MirTerminator::Goto(join_block), span);
-        }
+        self.statements(then_branch, target, span)?;
+        self.terminate(MirTerminator::Goto(join_block), span);
 
         self.current = else_block;
-        let else_value = else_branch
-            .map(|branch| self.expression(branch))
-            .transpose()?
-            .unwrap_or_else(|| self.unit(span));
-        if self.is_open() {
-            self.emit(
-                MirInstruction::Move {
-                    destination: result,
-                    source: else_value,
-                },
-                span,
-            );
-            self.terminate(MirTerminator::Goto(join_block), span);
-        }
+        self.optional_expression_into(else_branch, target, span)?;
+        self.terminate(MirTerminator::Goto(join_block), span);
 
         self.current = join_block;
-        Ok(result)
+        Ok(())
+    }
+
+    // A value-producing loop joins normal exhaustion (unit) and any break value.
+    fn loop_exit(&mut self, normal_exit: BlockId, target: ResultTarget, span: Span) -> BlockId {
+        if let ResultTarget::Register(_) = target {
+            self.current = normal_exit;
+            self.write_constant(target, &HirLiteral::Unit, span);
+            let exit = self.block();
+            self.terminate(MirTerminator::Goto(exit), span);
+            exit
+        } else {
+            normal_exit
+        }
     }
 
     pub(super) fn while_statement(
@@ -161,12 +131,11 @@ impl Builder<'_> {
         condition: &HirExpression,
         body: &[HirStatement],
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let condition_block = self.block();
         let body_block = self.block();
         let normal_exit = self.block();
-        let exit_block = self.block();
-        let result = self.register();
         self.terminate(MirTerminator::Goto(condition_block), span);
 
         self.current = condition_block;
@@ -180,31 +149,23 @@ impl Builder<'_> {
             span,
         );
 
-        self.current = normal_exit;
-        let unit = self.unit(span);
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: unit,
-            },
-            span,
-        );
-        self.terminate(MirTerminator::Goto(exit_block), span);
-
+        let exit_block = self.loop_exit(normal_exit, target, span);
         self.loops.push(LoopContext {
             continue_block: condition_block,
             break_block: exit_block,
-            result,
+            result: target,
             cleanup_depth: self.scope_cleanups.len(),
         });
         self.current = body_block;
-        self.statements(body)?;
+        self.discard_result(span, |builder, target| {
+            builder.statements(body, target, span)
+        })?;
         if self.is_open() {
             self.terminate(MirTerminator::Goto(condition_block), span);
         }
         self.loops.pop();
         self.current = exit_block;
-        Ok(result)
+        Ok(())
     }
 
     pub(super) fn for_statement(
@@ -213,7 +174,8 @@ impl Builder<'_> {
         iterable: &HirExpression,
         body: &[HirStatement],
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let iterable = self.expression(iterable)?;
         let iterator = self.register();
         self.emit(
@@ -227,9 +189,7 @@ impl Builder<'_> {
         let next_block = self.block();
         let body_block = self.block();
         let normal_exit = self.block();
-        let exit_block = self.block();
         let item = self.register();
-        let result = self.register();
         self.terminate(MirTerminator::Goto(next_block), span);
 
         self.current = next_block;
@@ -243,21 +203,11 @@ impl Builder<'_> {
             span,
         );
 
-        self.current = normal_exit;
-        let unit = self.unit(span);
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: unit,
-            },
-            span,
-        );
-        self.terminate(MirTerminator::Goto(exit_block), span);
-
+        let exit_block = self.loop_exit(normal_exit, target, span);
         self.loops.push(LoopContext {
             continue_block: next_block,
             break_block: exit_block,
-            result,
+            result: target,
             cleanup_depth: self.scope_cleanups.len(),
         });
         self.current = body_block;
@@ -270,46 +220,43 @@ impl Builder<'_> {
             },
             span,
         );
-        self.statements(body)?;
+        self.discard_result(span, |builder, target| {
+            builder.statements(body, target, span)
+        })?;
         if self.is_open() {
             self.terminate(MirTerminator::Goto(next_block), span);
         }
         self.loops.pop();
         self.current = exit_block;
         self.emit(MirInstruction::DropLocal { local: binding }, span);
-        let unit = self.unit(span);
-        self.emit(
-            MirInstruction::Move {
-                destination: iterator,
-                source: unit,
-            },
-            span,
-        );
-        Ok(result)
+        self.clean_scope_value(ScopeCleanup::Register(iterator), span);
+        Ok(())
     }
 
     pub(super) fn loop_statement(
         &mut self,
         body: &[HirStatement],
         span: Span,
-    ) -> Result<Register, CompileError> {
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         let body_block = self.block();
         let exit_block = self.block();
-        let result = self.register();
         self.terminate(MirTerminator::Goto(body_block), span);
         self.loops.push(LoopContext {
             continue_block: body_block,
             break_block: exit_block,
-            result,
+            result: target,
             cleanup_depth: self.scope_cleanups.len(),
         });
         self.current = body_block;
-        self.statements(body)?;
+        self.discard_result(span, |builder, target| {
+            builder.statements(body, target, span)
+        })?;
         if self.is_open() {
             self.terminate(MirTerminator::Goto(body_block), span);
         }
         self.loops.pop();
         self.current = exit_block;
-        Ok(result)
+        Ok(())
     }
 }

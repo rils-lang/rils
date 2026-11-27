@@ -1,0 +1,25 @@
+fn unit_argument(value: ()) -> i32 {
+    if value == () { 1 } else { 0 }
+}
+
+fn empty() {}
+fn early() { return; }
+
+fn tick(counter: &mut i32) -> i32 {
+    *counter = *counter + 1;
+    *counter
+}
+
+let mut total = 28;
+let mut slots = [0];
+let count = unit_argument({ total = total + 1 })
+    + unit_argument(slots[0] = 2)
+    + unit_argument({ let local = 0; })
+    + unit_argument({ tick(&mut total); })
+    + unit_argument(empty())
+    + unit_argument(early())
+    + unit_argument({ while false {} })
+    + unit_argument({ for item in [0] { (); } });
+loop { break tick(&mut total); }
+if false { tick(&mut total); } else { (); }
+loop { break tick(&mut total) + slots[0] + count; }

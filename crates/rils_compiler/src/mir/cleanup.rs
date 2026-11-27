@@ -13,14 +13,8 @@ impl Builder<'_> {
         match cleanup {
             ScopeCleanup::Local(local) => self.emit(MirInstruction::DropLocal { local }, span),
             ScopeCleanup::Register(destination) => {
-                let source = self.unit(span);
-                self.emit(
-                    MirInstruction::Move {
-                        destination,
-                        source,
-                    },
-                    span,
-                );
+                // Overwriting the register releases the previous value and its lexical leases.
+                self.write_constant(ResultTarget::Register(destination), &HirLiteral::Unit, span);
             }
         }
     }

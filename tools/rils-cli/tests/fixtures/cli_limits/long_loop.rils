@@ -1,5 +1,5 @@
 let mut index: i32 = 0;
-while index < 100000 {
+while index < 200000 {
     index = index + 1;
 }
 index

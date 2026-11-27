@@ -1,0 +1,14 @@
+struct Reading { value: i32 }
+
+{
+    let cell = RefCell::new(Reading { value: 1 });
+    let root = cell.borrow_mut();
+    if true { &root.value } else { &root.value };
+    *root = Reading { value: 20 };
+    match Some(1) {
+        Some(_) => &root.value,
+        None => &root.value,
+    };
+    *root = Reading { value: 42 };
+    root.value
+}

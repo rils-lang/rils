@@ -13,6 +13,8 @@ mod returns;
 #[path = "../../tests/unit/shared_reference_permissions.rs"]
 mod shared_reference_permissions;
 mod storage;
+#[path = "../../tests/unit/unused_unit.rs"]
+mod unused_unit;
 
 fn assert_matches_interpreter(source: &str) {
     let interpreted = crate::eval(source).expect("source should interpret");
