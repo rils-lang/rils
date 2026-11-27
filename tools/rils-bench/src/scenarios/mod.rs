@@ -36,6 +36,7 @@ pub(crate) fn build(
 ) -> Result<Benchmark, String> {
     match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
+        Scenario::HashMapCounts => vm::hash_map_counts(work),
         Scenario::CounterLoop => vm::counter_loop(work, integer_type),
         Scenario::FamilyLoop => vm::family_loop(work, integer_type, false),
         Scenario::MixedFamilyLoop => vm::family_loop(work, integer_type, true),

@@ -157,6 +157,42 @@ impl DynamicValue {
             .map(|(pointer, layout, _)| (pointer, layout))
     }
 
+    /// Mutating an indexed child must go through its backend's mutable slot,
+    /// including when the leaf is several fields below that child.
+    pub(super) fn project_mut(
+        &mut self,
+        path: &[DynamicPathStep],
+    ) -> Result<(*mut u8, Rc<DynamicLayout>), String> {
+        if let Some(view) = self.indexed_child_mut(path)? {
+            return view.root.project_mut(&view.path);
+        }
+        self.project(path)
+            .map(|(pointer, layout)| (pointer.cast_mut(), layout))
+    }
+
+    fn indexed_child_mut(
+        &mut self,
+        path: &[DynamicPathStep],
+    ) -> Result<Option<super::DynamicValueMut<'_>>, String> {
+        let Some((position, DynamicPathStep::Index(index))) = path
+            .iter()
+            .enumerate()
+            .find(|(_, step)| matches!(step, DynamicPathStep::Index(_)))
+        else {
+            return Ok(None);
+        };
+        let (pointer, layout) = self.project(&path[..position])?;
+        let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
+            return Err("native index requires sequence storage".into());
+        };
+        // SAFETY: the initialized sequence has this registered header and the
+        // exclusive root borrow covers the backend and its returned slot.
+        let storage = unsafe { backend.mutable(pointer.cast_mut()) };
+        let mut view = storage.item_mut(*index)?;
+        view.path.extend_from_slice(&path[position + 1..]);
+        Ok(Some(view))
+    }
+
     pub(super) fn project_slot(
         &self,
         path: &[DynamicPathStep],
@@ -243,14 +279,14 @@ impl DynamicValue {
         path: &[DynamicPathStep],
         f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, String> {
-        let (pointer, layout) = self.project(path)?;
+        let (pointer, layout) = self.project_mut(path)?;
         if !matches!(layout.drop_kind, DropKind::Rust { type_id, .. } if type_id == TypeId::of::<T>())
         {
             return Err(format!("native leaf is not {}", std::any::type_name::<T>()));
         }
         // SAFETY: every projection checked its tag and &mut self protects the
         // whole nested value for the duration of this callback.
-        Ok(f(unsafe { &mut *pointer.cast_mut().cast::<T>() }))
+        Ok(f(unsafe { &mut *pointer.cast::<T>() }))
     }
 
     /// Copy a live nested value when its complete concrete layout is Copy.
@@ -423,20 +459,8 @@ impl DynamicValue {
         path: &[DynamicPathStep],
         value: InitState,
     ) -> Result<InitState, String> {
-        if let Some((position, DynamicPathStep::Index(index))) = path
-            .iter()
-            .enumerate()
-            .find(|(_, step)| matches!(step, DynamicPathStep::Index(_)))
-        {
-            let (pointer, layout) = self.project(&path[..position])?;
-            let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
-                return Err("native index requires sequence storage".into());
-            };
-            let storage = unsafe { backend.mutable(pointer.cast_mut()) };
-            let view = storage.item_mut(*index)?;
-            let mut child_path = view.path;
-            child_path.extend_from_slice(&path[position + 1..]);
-            return view.root.replace_state(&child_path, value);
+        if let Some(view) = self.indexed_child_mut(path)? {
+            return view.root.replace_state(&view.path, value);
         }
         Ok(self.state.replace(path, value))
     }

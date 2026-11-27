@@ -20,7 +20,7 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
         let (length, _, _) = self.compatible(other)?;
         for index in 0..length {
             let item = self.parameter(index, 0)?;
-            if other.position(&item)?.1 == disjoint {
+            if other.position(&item)?.slot.is_some() == disjoint {
                 return Ok(false);
             }
         }
@@ -35,7 +35,7 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
         let mut selected = Vec::new();
         for index in 0..left_len {
             let item = self.parameter(index, 0)?;
-            let present = other.position(&item)?.1;
+            let present = other.position(&item)?.slot.is_some();
             if matches!(mode, Algebra::Union)
                 || (matches!(mode, Algebra::Intersection) && present)
                 || (matches!(mode, Algebra::Difference | Algebra::Symmetric) && !present)
@@ -46,7 +46,7 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
         if matches!(mode, Algebra::Union | Algebra::Symmetric) {
             for index in 0..right_len {
                 let item = other.parameter(index, 0)?;
-                if !self.position(&item)?.1 {
+                if self.position(&item)?.slot.is_none() {
                     selected.push((true, index));
                 }
             }

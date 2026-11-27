@@ -3,7 +3,7 @@
 use std::{alloc::Layout, any::TypeId, ptr, rc::Rc};
 
 use super::{
-    DynamicLayout, DynamicValue, DynamicValueMut, DynamicValueRef, OwnedElements,
+    DropKind, DynamicLayout, DynamicValue, DynamicValueMut, DynamicValueRef, OwnedElements,
     SequenceBorrowLedger,
 };
 
@@ -33,6 +33,23 @@ pub unsafe trait SequenceBackend: 'static {
     fn borrows(&self) -> Rc<SequenceBorrowLedger>;
     /// Transfer the backing allocation into a cursor, leaving an empty header.
     fn drain(&mut self) -> Result<OwnedElements, String>;
+}
+
+impl DynamicValueRef<'_> {
+    /// Inspect the exact header selected by the sequence declaration.
+    pub fn with_sequence_backend<B: SequenceBackend, R>(
+        &self,
+        callback: impl FnOnce(&B) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let (pointer, layout) = self.root.project(&self.path)?;
+        if !matches!(&layout.drop_kind, DropKind::Sequence { backend, .. } if backend.identity == TypeId::of::<B>())
+        {
+            return Err("sequence backend differs from its declaration".into());
+        }
+        // SAFETY: project checked the live path, the descriptor identifies B,
+        // and the root is shared for the duration of the callback.
+        callback(unsafe { &*pointer.cast::<B>() })
+    }
 }
 
 type BuildSequence = unsafe fn(

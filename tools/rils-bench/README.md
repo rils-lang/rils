@@ -12,6 +12,10 @@ Run it from the repository root through the stable Python entry point:
 python tools/benchmark.py vm-integer-loop
 ```
 
+`python tools/benchmark.py vm-hash-map-counts --work 1000` runs 1000 read/update pairs
+over 100 integer keys, then checks the weighted counts (49500). Timed executions reuse
+the compiled module and build a fresh map on every iteration.
+
 Measure the fixed public bytecode-call cost before evaluating loop changes:
 
 ```console

@@ -93,11 +93,11 @@ impl DynamicValueMut<'_> {
     }
 
     pub fn drain_sequence(&mut self) -> Result<super::OwnedElements, String> {
-        let (pointer, layout) = self.root.project(&self.path)?;
+        let (pointer, layout) = self.root.project_mut(&self.path)?;
         let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
             return Err("value is not a sequence".into());
         };
-        let storage = unsafe { backend.mutable(pointer.cast_mut()) };
+        let storage = unsafe { backend.mutable(pointer) };
         storage.borrows().check_structural_mutation()?;
         storage.drain()
     }
@@ -107,7 +107,7 @@ impl DynamicValueMut<'_> {
         &mut self,
         callback: impl FnOnce(&mut B) -> Result<R, String>,
     ) -> Result<R, String> {
-        let (pointer, layout) = self.root.project(&self.path)?;
+        let (pointer, layout) = self.root.project_mut(&self.path)?;
         let DropKind::Sequence { backend, .. } = &layout.drop_kind else {
             return Err("value is not a sequence".into());
         };
@@ -116,6 +116,6 @@ impl DynamicValueMut<'_> {
         }
         // SAFETY: the descriptor checked B, and this view retains the unique
         // temporary Rust borrow. Rils leases remain separate from this borrow.
-        callback(unsafe { &mut *pointer.cast_mut().cast::<B>() })
+        callback(unsafe { &mut *pointer.cast::<B>() })
     }
 }

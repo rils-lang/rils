@@ -89,6 +89,81 @@ fn contains(kind: &str, receiver: &Value, key: Value) -> Result<Value, String> {
 }
 
 #[test]
+fn host_key_edits_invalidate_prebuilt_map_and_set_indices() {
+    use rils_value::DynamicPathStep::{Field, Index};
+    for (kind, key_path) in [
+        ("HashSet", vec![Index(0)]),
+        ("HashMap", vec![Index(0), Field(0)]),
+    ] {
+        let number = |n| Value::from(rils_execution::value::native_i32(n));
+        let Value::Dynamic(object) = collection(kind, &Type::I32, vec![number(1), number(2)])
+        else {
+            panic!("expected a native collection");
+        };
+        let (receiver, _) = reference(Value::Dynamic(object.clone()));
+        let has = |n| {
+            contains(kind, &receiver, reference(number(n)).0)
+                .unwrap()
+                .get_cloned::<bool>()
+                .unwrap()
+        };
+        assert!(has(1));
+        object
+            .with_mut(|value| value.with_path_mut(&key_path, |key: &mut i32| *key = 7))
+            .unwrap()
+            .unwrap();
+        assert!(!has(1) && has(7) && has(2), "{kind}");
+        object
+            .with_mut(|value| value.swap_sequence_items(0, 1))
+            .unwrap()
+            .unwrap();
+        assert!(has(2) && has(7), "{kind}");
+        object
+            .with_mut(|value| value.take_sequence_item(0))
+            .unwrap()
+            .unwrap();
+        assert!(!has(2) && has(7), "{kind}");
+    }
+}
+
+#[test]
+fn failed_bulk_index_can_retry_all_stored_keys() {
+    use rils_execution::runtime_builtins::{NativeOwnedContext, call_native_context_owned_symbol};
+    for (kind, method) in [("HashSet", "contains"), ("HashMap", "contains_key")] {
+        let number = |n| Value::from(rils_execution::value::native_i32(n));
+        let (receiver, _) = reference(collection(kind, &Type::I32, vec![number(1), number(2)]));
+        let symbol = rils_builtins::builtin_member(kind, method)
+            .unwrap()
+            .native_symbol
+            .unwrap();
+        for (fail_at, expected_hashes) in [(Some(3), 3), (None, 3), (None, 1)] {
+            let mut hashes = 0;
+            let result = call_native_context_owned_symbol(
+                symbol,
+                vec![receiver.clone(), reference(number(2)).0],
+                &NativeOwnedContext::default(),
+                &mut |_, _, method, _| -> Result<Option<Value>, String> {
+                    if method == "hash" {
+                        hashes += 1;
+                        if Some(hashes) == fail_at {
+                            return Err("stored key failed".into());
+                        }
+                    }
+                    Ok(None)
+                },
+            )
+            .unwrap();
+            if fail_at.is_some() {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap().get_cloned::<bool>(), Ok(true));
+            }
+            assert_eq!(hashes, expected_hashes, "{kind}");
+        }
+    }
+}
+
+#[test]
 fn collection_queries_read_scalar_wrappers_and_reject_other_integer_widths() {
     for kind in ["HashMap", "HashSet", "BTreeMap", "BTreeSet"] {
         for (ty, stored, query, absent, wrong) in [

@@ -1,6 +1,35 @@
 use rils_bytecode::{BytecodeModule, compile};
 
 #[test]
+fn indexed_collections_use_stored_hashes_and_track_moved_slots() {
+    for (name, source) in [
+        (
+            "collisions and removal",
+            include_str!("fixtures/hash_contracts/indexed_operations.rils"),
+        ),
+        (
+            "cloned set keys",
+            include_str!("fixtures/hash_contracts/indexed_set_result.rils"),
+        ),
+    ] {
+        let compiled = compile(source).unwrap();
+        for (backend, result) in [
+            ("interpreter", rils_runtime::eval_value(source).unwrap()),
+            ("vm", compiled.execute_value().unwrap()),
+            (
+                "stripped",
+                BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap())
+                    .unwrap()
+                    .execute_value()
+                    .unwrap(),
+            ),
+        ] {
+            assert_eq!(result.get_cloned::<bool>(), Ok(true), "{name} ({backend})");
+        }
+    }
+}
+
+#[test]
 fn collections_use_user_hash_and_equality_in_every_backend() {
     let source = include_str!("fixtures/hash_contracts/custom_collections.rils");
     let interpreted = rils_runtime::eval_value(source).unwrap();
