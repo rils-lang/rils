@@ -11,8 +11,8 @@ macro syntax. It also highlights ownership operations and local `&T`/`&mut T`
 references, built-in traits, and iterator-based `for value in iterable` loops.
 It also covers generic type aliases, associated types, and `start..end` ranges.
 Current syntax highlighting also recognizes `char` literals and escapes, typed
-`f32`/`f64` literals with or without a decimal point, `#[derive(Default)]`,
-supertraits, and the `HashMap`/`HashSet` prelude collections.
+`f32`/`f64` literals with or without a decimal point, `#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]`,
+supertraits, scoped `pub(...)` visibility, `const`/`static` declarations, and standard library collections and wrappers.
 Trait highlighting includes UFCS and fully qualified `<Type as Trait>::Item` paths.
 The grammar also recognizes tuple fields, fixed-array/`Vec<T>` types, collection literals, and
 field/index place syntax such as `value.0`, `value.field`, and `value[index]`.
@@ -46,7 +46,7 @@ show the function signature and required capability. Module aliases such as
 
 Host enum completion shows each variant's raw value and underlying integer type. Flags enums are identified by
 their `BitFlags` implementation, and hover distinguishes host enum types from ordinary structs. Methods declared
-in a Rils inherent `impl` for a host enum or another host type are included in receiver member completion.
+in a local Rils trait `impl` for a host enum or another host type are included in receiver member completion.
 
 Project modules use the same completion flow. After `crate::`, `self::`, `super::`, a module path, or a
 `use` alias, the Analyzer lists child modules and public declarations from the target `.rils` file.

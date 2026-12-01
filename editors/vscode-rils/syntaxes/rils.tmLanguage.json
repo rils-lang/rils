@@ -28,7 +28,7 @@
           "patterns": [
             {
               "name": "entity.name.function.attribute.rils",
-              "match": "\\b(?:derive|Default)\\b"
+              "match": "\\b(?:derive|Default|Clone|Copy|Debug|PartialEq|Eq|Hash)\\b"
             }
           ]
         }
@@ -328,7 +328,7 @@
         },
         {
           "name": "entity.name.type.rils",
-          "match": "\\b(?:Range|Vec|HashMap|HashSet|Copy|Clone|Default|Iterator|IntoIterator|Error|ErrorKind|core|std|prelude|io|fs|collections)\\b"
+          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|core|std|prelude|io|fs|collections)\\b"
         },
         {
           "name": "entity.name.type.rils",
