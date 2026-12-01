@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import unittest
 
@@ -140,6 +142,82 @@ class ReleaseRilsTests(unittest.TestCase):
         order = release_rils.publish_order(packages)
         self.assertEqual(len(order), len(packages))
         self.assertEqual(order[-1], "rils")
+
+    def test_parse_rate_limit_retry_after_reads_crates_io_timestamp(self) -> None:
+        output = (
+            "Caused by:\n"
+            "  the remote server responded with an error (status 429 Too Many Requests): "
+            "You have published too many new crates in a short period of time. "
+            "Please try again after Tue, 01 Dec 2026 17:22:28 GMT and see "
+            "https://crates.io/docs/rate-limits for more details.\n"
+        )
+        now = datetime(2026, 12, 1, 17, 18, 28, tzinfo=timezone.utc)
+        parsed = release_rils.parse_rate_limit_retry_after(output, now=now, buffer_seconds=5)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        wait_seconds, resume_at = parsed
+        self.assertEqual(wait_seconds, 245.0)
+        self.assertEqual(resume_at, datetime(2026, 12, 1, 17, 22, 33, tzinfo=timezone.utc))
+
+    def test_parse_rate_limit_retry_after_falls_back_without_timestamp(self) -> None:
+        now = datetime(2026, 12, 1, 17, 18, 28, tzinfo=timezone.utc)
+        parsed = release_rils.parse_rate_limit_retry_after(
+            "error (status 429 Too Many Requests)", now=now
+        )
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        wait_seconds, _ = parsed
+        self.assertEqual(wait_seconds, float(release_rils.DEFAULT_RATE_LIMIT_WAIT_SECONDS))
+
+    def test_parse_rate_limit_retry_after_ignores_non_rate_limit_errors(self) -> None:
+        self.assertIsNone(
+            release_rils.parse_rate_limit_retry_after(
+                "error: failed to verify package tarball"
+            )
+        )
+
+    def test_publish_crate_retries_after_rate_limit_then_succeeds(self) -> None:
+        now = datetime(2026, 12, 1, 17, 20, 0, tzinfo=timezone.utc)
+        responses = iter(
+            [
+                (
+                    101,
+                    "status 429 Too Many Requests: Please try again after "
+                    "Tue, 01 Dec 2026 17:21:00 GMT and see https://crates.io/docs/rate-limits",
+                ),
+                (0, "Uploaded rils_value v0.4.0\n"),
+            ]
+        )
+        sleeps: list[float] = []
+        commands: list[list[str]] = []
+
+        def fake_run(command: list[str]) -> tuple[int, str]:
+            commands.append(command)
+            return next(responses)
+
+        release_rils.publish_crate(
+            "cargo",
+            "rils_value",
+            "0.4.0",
+            sleep_fn=sleeps.append,
+            run_fn=fake_run,
+            now_fn=lambda: now,
+        )
+        self.assertEqual(commands, [["cargo", "publish", "-p", "rils_value"]] * 2)
+        self.assertEqual(sleeps, [65.0])
+
+    def test_publish_crate_fails_immediately_on_non_rate_limit_error(self) -> None:
+        sleeps: list[float] = []
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            release_rils.publish_crate(
+                "cargo",
+                "rils_value",
+                "0.4.0",
+                sleep_fn=sleeps.append,
+                run_fn=lambda _cmd: (101, "error: invalid manifest"),
+            )
+        self.assertEqual(sleeps, [])
 
 
 if __name__ == "__main__":
