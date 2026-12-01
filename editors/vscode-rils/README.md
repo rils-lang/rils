@@ -4,7 +4,7 @@ This extension provides syntax highlighting and language intelligence through
 `rils-analyzer`. Published platform-specific VSIX packages include the matching
 Analyzer executable, so users do not need to install it separately.
 
-Version 0.4 follows the Rils 0.4 language version. Its TextMate grammar covers
+Version 0.5 follows the Rils 0.5 language version. Its TextMate grammar covers
 the implemented declarations, generics and trait bounds, trait implementations,
 nominal types and variants, pattern matching, function types, and function-like
 macro syntax. It also highlights ownership operations and local `&T`/`&mut T`
@@ -88,7 +88,7 @@ metadata in a temporary directory, does not publish the package, and writes the
 VSIX to `dist/` as usual:
 
 ```console
-python tools/release-vscode.py --allow-dirty --skip-install --preview-version 0.4.0-preview.0
+python tools/release-vscode.py --allow-dirty --skip-install --preview-version 0.5.0-preview.0
 ```
 
 Use a numeric preview suffix when publishing several local builds so VS Code can
