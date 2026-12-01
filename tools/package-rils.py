@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained Rils command-line package for one platform."""
+"""Build a self-contained Rils command-line toolchain archive for one platform."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 import platform
 import shutil
-import struct
 import subprocess
 import sys
 import tarfile
@@ -27,8 +26,6 @@ PACKAGE_TARGETS = {
     "x86_64-apple-darwin": ("macos-x86_64", "", "tar.gz"),
     "aarch64-apple-darwin": ("macos-aarch64", "", "tar.gz"),
 }
-INSTALLER_MAGIC = b"RILS-INSTALL-V1!"
-INSTALLER_VERSION_BYTES = 64
 
 
 def command_path(name: str) -> str:
@@ -49,7 +46,7 @@ def run(command: list[str], *, capture_output: bool = False) -> subprocess.Compl
     )
 
 
-def cargo_metadata(cargo: str) -> tuple[str, str, Path]:
+def cargo_metadata(cargo: str) -> tuple[str, Path]:
     result = run(
         [cargo, "metadata", "--format-version", "1", "--no-deps"],
         capture_output=True,
@@ -61,17 +58,7 @@ def cargo_metadata(cargo: str) -> tuple[str, str, Path]:
     )
     if root_package is None:
         raise RuntimeError("The rils package is missing from the Cargo workspace")
-    manager_package = next(
-        (package for package in metadata["packages"] if package["name"] == "rils_up"),
-        None,
-    )
-    if manager_package is None:
-        raise RuntimeError("The rils_up package is missing from the Cargo workspace")
-    return (
-        str(root_package["version"]),
-        str(manager_package["version"]),
-        Path(metadata["target_directory"]),
-    )
+    return str(root_package["version"]), Path(metadata["target_directory"])
 
 
 def host_rust_target(rustc: str) -> str:
@@ -192,56 +179,6 @@ def write_checksum(archive_path: Path) -> Path:
     return checksum_path
 
 
-def copy_manager(
-    binary_directory: Path,
-    output_directory: Path,
-    package_platform: str,
-    executable_suffix: str,
-    manager_version: str,
-) -> tuple[Path, Path]:
-    manager_suffix = ".exe" if executable_suffix else ""
-    manager_path = output_directory / (
-        f"rils-up-{manager_version}-{package_platform}{manager_suffix}"
-    )
-    shutil.copy2(binary_directory / f"rils-up{executable_suffix}", manager_path)
-    if not executable_suffix:
-        manager_path.chmod(manager_path.stat().st_mode | 0o111)
-    return manager_path, write_checksum(manager_path)
-
-
-def create_installer(
-    manager_binary: Path,
-    archive_path: Path,
-    output_directory: Path,
-    version: str,
-    package_platform: str,
-    executable_suffix: str,
-) -> tuple[Path, Path]:
-    version_bytes = version.encode("utf-8")
-    if len(version_bytes) > INSTALLER_VERSION_BYTES:
-        raise RuntimeError("Rils version is too long for the installer footer")
-    installer_suffix = ".exe" if executable_suffix else ""
-    installer_path = output_directory / (
-        f"rils-installer-{version}-{package_platform}{installer_suffix}"
-    )
-    digest = hashlib.sha256()
-    payload_length = archive_path.stat().st_size
-    with installer_path.open("wb") as installer:
-        with manager_binary.open("rb") as manager:
-            shutil.copyfileobj(manager, installer)
-        with archive_path.open("rb") as archive:
-            for chunk in iter(lambda: archive.read(1024 * 1024), b""):
-                digest.update(chunk)
-                installer.write(chunk)
-        installer.write(struct.pack("<Q", payload_length))
-        installer.write(digest.digest())
-        installer.write(version_bytes.ljust(INSTALLER_VERSION_BYTES, b"\0"))
-        installer.write(INSTALLER_MAGIC)
-    if not executable_suffix:
-        installer_path.chmod(installer_path.stat().st_mode | 0o111)
-    return installer_path, write_checksum(installer_path)
-
-
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -259,15 +196,6 @@ def parse_arguments() -> argparse.Namespace:
         help="fail unless the workspace version matches this value",
     )
     parser.add_argument(
-        "--expected-manager-version",
-        help="fail unless the rils-up version matches this value",
-    )
-    parser.add_argument(
-        "--manager-only",
-        action="store_true",
-        help="build only the independently versioned rils-up asset",
-    )
-    parser.add_argument(
         "--skip-build",
         action="store_true",
         help="package binaries already present in the Cargo target directory",
@@ -279,57 +207,38 @@ def main() -> int:
     args = parse_arguments()
     cargo = command_path("cargo")
     rustc = None if args.target is not None else command_path("rustc")
-    version, manager_version, cargo_target_directory = cargo_metadata(cargo)
+    version, cargo_target_directory = cargo_metadata(cargo)
     if args.expected_version is not None and version != args.expected_version:
         raise RuntimeError(
             f"Workspace version {version} does not match expected version "
             f"{args.expected_version}"
-        )
-    if (
-        args.expected_manager_version is not None
-        and manager_version != args.expected_manager_version
-    ):
-        raise RuntimeError(
-            f"rils-up version {manager_version} does not match expected version "
-            f"{args.expected_manager_version}"
         )
 
     target = resolve_target(args.target, rustc)
     package_platform, executable_suffix, archive_format = PACKAGE_TARGETS[target]
     binary_directory = cargo_target_directory / target / "release"
     if not args.skip_build:
-        packages = ["rils_up"] if args.manager_only else [
-            "rils_cli",
-            "rils_analyzer",
-            "rils_up",
-        ]
-        command = [cargo, "build", "--locked", "--release", "--target", target]
-        for package in packages:
-            command.extend(["-p", package])
-        run(command)
+        run(
+            [
+                cargo,
+                "build",
+                "--locked",
+                "--release",
+                "--target",
+                target,
+                "-p",
+                "rils_cli",
+                "-p",
+                "rils_analyzer",
+            ]
+        )
 
     output_directory = args.output_dir
     if output_directory is None:
-        release_name = (
-            f"rils-up-v{manager_version}" if args.manager_only else f"v{version}"
-        )
-        output_directory = cargo_target_directory / "release-artifacts" / release_name
+        output_directory = cargo_target_directory / "release-artifacts" / f"v{version}"
     elif not output_directory.is_absolute():
         output_directory = REPOSITORY_ROOT / output_directory
     output_directory.mkdir(parents=True, exist_ok=True)
-
-    manager_path, manager_checksum_path = copy_manager(
-        binary_directory,
-        output_directory,
-        package_platform,
-        executable_suffix,
-        manager_version,
-    )
-    if args.manager_only:
-        print("rils-up package completed successfully:")
-        print(f"  {manager_path}")
-        print(f"  {manager_checksum_path}")
-        return 0
 
     package_name = f"rils-{version}-{package_platform}"
     temporary_directory = output_directory / f".rils-package-{uuid.uuid4().hex}"
@@ -342,21 +251,9 @@ def main() -> int:
     finally:
         shutil.rmtree(temporary_directory)
     checksum_path = write_checksum(archive_path)
-    installer_path, installer_checksum_path = create_installer(
-        binary_directory / f"rils-up{executable_suffix}",
-        archive_path,
-        output_directory,
-        version,
-        package_platform,
-        executable_suffix,
-    )
     print("Rils package completed successfully:")
     print(f"  {archive_path}")
     print(f"  {checksum_path}")
-    print(f"  {manager_path}")
-    print(f"  {manager_checksum_path}")
-    print(f"  {installer_path}")
-    print(f"  {installer_checksum_path}")
     return 0
 
 

@@ -1,23 +1,23 @@
-# Rils C API 与 C# facade（实验）
+# Rils C API 与 C# facade（独立仓库）
 
-`rils_capi` 是宿主无关的原生 facade。当前只验证 Windows DLL，ABI 版本为 `7`。接口仍处于
-实验阶段，不承诺跨版本 ABI 稳定性，也不因本地构建或重新打包修改项目版本号。
+宿主无关的原生 C ABI（`rils_capi`）与 `.NET Standard 2.1` C# facade（`Rils.CSharp`）已拆分至独立仓库
+[rils-lang/rils-capi](https://github.com/rils-lang/rils-capi) 维护，按稳定发布的 Rils 核心版本演进。
+当前 C ABI 版本为 `7`，对应 [Host Manifest v5](host-manifest.md) 与 Rils `v0.4.0`；接口仍处于实验阶段，
+不承诺跨版本 ABI 稳定性。
 
-## 构建
+## 构建、绑定与冒烟测试
 
-在 Windows 仓库根目录运行：
+构建原生动态库 `rils_capi.dll`、重新生成 `NativeMethods.g.cs`、运行 `Rils.CSharp.SmokeTests` 与导出 Unity
+drop-in 包的脚本均位于 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi) 仓库根目录：
 
 ```console
+python tools/generate-csharp-bindings.py --check
 python tools/build-capi.py
+dotnet run --project csharp/Rils.CSharp.SmokeTests --configuration Release
+python tools/export-unity-package.py --output D:/Path/To/Assets/Rils.CSharp
 ```
 
-输出位于 `tools/rils-capi/dist/win-x64/`：
-
-- `rils_capi.dll`
-- `Rils.CSharp.dll`
-
-`dist/` 是本地构建产物，不进入 git。独立 C# 项目位于
-[`tools/rils-capi/csharp/Rils.CSharp`](../../tools/rils-capi/csharp/Rils.CSharp)，业务代码不应分散声明 P/Invoke。
+业务代码应统一通过 `Rils.CSharp` 托管封装访问原生库，不应分散声明 P/Invoke。
 
 ## 当前调用模型
 
@@ -80,11 +80,11 @@ C/C# 通过 generation handle 管理其生命周期。普通宿主调用
 返回实际出错依赖文件的名称，而不是始终使用入口路径。从 `.rilbc` v8 bytes/file 加载后该映射仍然保留。
 
 输入 `RilsSlice` 仅在调用期间借用；输出句柄由创建者负责释放。`RilsValue.reserved` 必须为零，方便
-后续在不复用现有字段含义的前提下扩展协议。完整声明见
-[`tools/rils-capi/include/rils.h`](../../tools/rils-capi/include/rils.h)。Rust 构建 `cdylib` 本身不需要
-这个头文件；它用于记录供 C/C++、C# P/Invoke 和绑定生成器消费的稳定布局与函数签名。
+后续在不复用现有字段含义的前提下扩展协议。完整头文件见
+[rils-lang/rils-capi 的 `include/rils.h`](https://github.com/rils-lang/rils-capi/blob/main/include/rils.h)。
+Rust 构建 `cdylib` 本身不需要这个头文件；它用于记录供 C/C++、C# P/Invoke 和绑定生成器消费的稳定布局与函数签名。
 
-C# 低层 P/Invoke 已由 `python tools/generate-csharp-bindings.py` 从头文件生成；高层 facade 负责 UTF-8、
+C# 低层 P/Invoke 由独立仓库中的 `python tools/generate-csharp-bindings.py` 从头文件生成；高层 facade 负责 UTF-8、
 错误转换、线程校验、级联资源释放和标量转换。它只依赖 `.NET Standard 2.1`，不引用 Unity API，可以直接
 复制到普通 C# 或 Unity 项目继续开发。高层入口对应为 `LoadBytecode(byte[])` 和
 `LoadBytecodeFile(string)`；Unity AssetBundle/Addressables 场景应优先把 `TextAsset.bytes` 交给前者，
@@ -94,12 +94,5 @@ C# 低层 P/Invoke 已由 `python tools/generate-csharp-bindings.py` 从头文�
 先查询长度，再将内容复制进托管 `byte[]`，不存在需要跨 DLL 释放的 Rust 内存。若调用方提供的 C
 缓冲区不足，写入接口不会写 buffer，而会通过 `out_written` 返回所需长度。
 
-最小调用示例和复制说明见
-[`tools/rils-capi/csharp/README.md`](../../tools/rils-capi/csharp/README.md)。端到端冒烟项目会加载真实
-Windows DLL，覆盖函数调用、128 位整数、Unicode scalar、编译诊断和父子句柄级联释放。
-其中的多文件计数器用例在删除编译用的源码目录后，将字节码加载到新 runtime，检查同一实例连续调用的结果和不同实例的静态量隔离。
-运行上面的构建命令后，可在仓库根目录执行此项验证。
-
-```console
-dotnet run --project tools/rils-capi/csharp/Rils.CSharp.SmokeTests --configuration Release
-```
+最小调用示例、Unity 导出及真实 Windows DLL 冒烟测试说明见
+[rils-lang/rils-capi 的 `csharp/README.md`](https://github.com/rils-lang/rils-capi/blob/main/csharp/README.md)。

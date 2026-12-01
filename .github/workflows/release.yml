@@ -21,7 +21,6 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: python tools/generate-test-suites.py --check
-      - run: python tools/generate-csharp-bindings.py --check
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: python -m unittest discover -s tools/tests
