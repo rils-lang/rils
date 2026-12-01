@@ -85,17 +85,19 @@ impl OutputContext for StandardBridge {
         // Resolve only after every dependency has registered its native layout.
         // This declaration registry owns no output plans or execution values.
         let declarations = self.codec.clone();
-        let prepared = OnceCell::<(Rc<DynamicLayout>, NativeRecordCodec)>::new();
+        let prepared = OnceCell::new();
         Ok(OutputPlan::new(layout, move |items, layout| {
             if prepared.get().is_none() {
                 let source = declarations.borrow();
                 let layout = source.resolve_layout(&item, &[])?;
                 let mut codec = NativeRecordCodec::default();
                 codec.retain_layout_declarations(&source, &layout)?;
-                let _ = prepared.set((layout, codec));
+                let _ = prepared.set(NativeCursor::prepare_output(layout, codec)?);
             }
-            let (item, codec) = prepared.get().expect("prepared generator output");
-            let cursor = NativeCursor::from_generator(items, item.clone(), codec.clone())?;
+            let cursor = NativeCursor::from_generator(
+                items,
+                prepared.get().expect("prepared generator output"),
+            );
             DynamicValue::from_rust(layout, cursor)
         }))
     }

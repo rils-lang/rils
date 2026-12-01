@@ -1,8 +1,8 @@
-//! Move an active sum payload out of a shared execution owner.
+//! Transfer the active payload and its ownership state out of a sum.
 
 use std::ptr;
 
-use super::{DropKind, DynamicValue};
+use super::{DropKind, DynamicPathStep, DynamicValue};
 
 impl DynamicValue {
     /// Transfer the active child without cloning. The source becomes moved and
@@ -14,13 +14,19 @@ impl DynamicValue {
         if self.view().is_partially_moved()? {
             return Err("cannot move a partially moved sum payload".into());
         }
-        let (index, child, offset) = match &self.descriptor.drop_kind {
+        self.move_active_sum_payload()
+    }
+
+    /// Consume the root and retain the active child's move state. The parent
+    /// has no other active child that needs a partial-move entry.
+    pub(super) fn move_active_sum_payload(&mut self) -> Result<Option<(usize, Self)>, String> {
+        let (index, child, offset, step) = match &self.descriptor.drop_kind {
             DropKind::Option { item, item_offset } => {
                 if !self.is_some()? {
                     self.state = super::InitState::Empty;
                     return Ok(None);
                 }
-                (0, item.clone(), *item_offset)
+                (0, item.clone(), *item_offset, DynamicPathStep::Some)
             }
             DropKind::Variant(variant) => {
                 let index = self.variant_index()?;
@@ -29,28 +35,26 @@ impl DynamicValue {
                     .get(index)
                     .ok_or("variant tag is out of bounds")?
                     .clone();
-                (index, child, variant.payload_offset)
+                (
+                    index,
+                    child,
+                    variant.payload_offset,
+                    DynamicPathStep::Variant(index),
+                )
             }
             _ => return Err("value is not a sum".into()),
         };
-        let mut payload = Self::uninitialized(child.clone());
-        // SAFETY: the active tag and layout establish a live, aligned child.
-        // Moving into a fresh buffer and clearing the root's live bit transfers
-        // its sole destructor. The borrow ledger rejects all live projections.
+        let mut payload = Self::uninitialized(child);
+        // SAFETY: the active tag identifies these aligned bytes. The fresh
+        // destination receives their drop state and the parent becomes empty.
         unsafe {
             ptr::copy_nonoverlapping(
                 self.storage.pointer().add(offset),
                 payload.storage.pointer_mut(),
-                child.layout.size(),
+                payload.storage.size(),
             );
         }
-        let step = if matches!(self.descriptor.drop_kind, DropKind::Option { .. }) {
-            super::DynamicPathStep::Some
-        } else {
-            super::DynamicPathStep::Variant(index)
-        };
-        payload.state = self.state.take_child(step);
-        self.state = super::InitState::Empty;
+        payload.state = std::mem::take(&mut self.state).consume_child(step);
         Ok(Some((index, payload)))
     }
 }

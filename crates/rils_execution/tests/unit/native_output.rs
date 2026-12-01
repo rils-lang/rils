@@ -43,6 +43,49 @@ fn generated_iterators_keep_declared_type_and_composite_items() {
 }
 
 #[test]
+fn generators_share_the_option_layout_and_keep_independent_output_owners() {
+    use crate::value::{DynamicObject, NativeObject, record_codec::NativeRecordCodec};
+    use std::rc::Rc;
+
+    fn poll(cursor: &NativeObject) -> DynamicObject {
+        let Value::Dynamic(output) = cursor.call(native_ops::NEXT, &[]).unwrap().unwrap() else {
+            panic!("expected a typed Option");
+        };
+        output
+    }
+
+    let [left, right] = [11i32, 22].map(|number| {
+        let Value::Native(cursor) = value(Iter::from_generator(std::iter::once(number))).unwrap()
+        else {
+            panic!("expected a native cursor");
+        };
+        cursor
+    });
+    let first = poll(&left);
+    let exhausted = poll(&left);
+    let second = poll(&right);
+    assert!(std::ptr::eq(first.descriptor(), exhausted.descriptor()));
+    assert!(
+        first
+            .descriptor()
+            .layout()
+            .same_node(second.descriptor().layout())
+    );
+    assert!(!std::ptr::eq(first.descriptor(), second.descriptor()));
+    assert!(!Rc::ptr_eq(
+        &first.descriptor().metadata::<NativeRecordCodec>().unwrap(),
+        &second.descriptor().metadata::<NativeRecordCodec>().unwrap(),
+    ));
+    for (output, expected) in [(first, Some(11)), (exhausted, None), (second, Some(22))] {
+        let item = crate::value::dynamic_option::take_owned(Value::Dynamic(output)).unwrap();
+        assert_eq!(
+            item.map(|value| value.get_cloned::<i32>().unwrap()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn generated_iterator_conversion_errors_are_propagated_lazily() {
     struct Failing;
     impl NativeOutput for Failing {

@@ -25,9 +25,7 @@ enum Source {
 /// item is an ordinary DynamicValue and is never unwrapped by this protocol.
 pub struct NativeCursor {
     source: Source,
-    codec: Rc<NativeRecordCodec>,
     output: Rc<PreparedOption>,
-    item_type: Type,
 }
 
 impl NativeCursor {
@@ -40,51 +38,42 @@ impl NativeCursor {
     }
 
     pub fn from_elements(items: OwnedElements, codec: NativeRecordCodec) -> Result<Self, String> {
-        let item_layout = items.item_layout().clone();
-        Self::prepare(Source::Owned(items), item_layout, codec)
+        let output = Self::prepare_output(items.item_layout().clone(), codec)?;
+        Ok(Self {
+            source: Source::Owned(items),
+            output: Rc::new(output),
+        })
     }
 
     pub(crate) fn from_generator(
         items: rils_stdlib::native::bridge::NativeGenerator,
-        item_layout: Rc<DynamicLayout>,
-        codec: NativeRecordCodec,
-    ) -> Result<Self, String> {
-        Self::prepare(Source::Generated(items), item_layout, codec)
+        output: &PreparedOption,
+    ) -> Self {
+        Self {
+            source: Source::Generated(items),
+            output: Rc::new(output.for_new_owner()),
+        }
     }
 
-    fn prepare(
-        source: Source,
+    pub(crate) fn prepare_output(
         item_layout: Rc<DynamicLayout>,
         codec: NativeRecordCodec,
-    ) -> Result<Self, String> {
-        let item_type = item_layout.rils_type().clone();
-        if !item_type.is_concrete_type() {
+    ) -> Result<PreparedOption, String> {
+        if !item_layout.rils_type().is_concrete_type() {
             return Err("native cursor requires a complete element layout".into());
         }
-        let codec = Rc::new(codec);
-        let output = Rc::new(PreparedOption::from_shared_layout(
-            item_layout,
-            codec.clone(),
-        )?);
-        Ok(Self {
-            source,
-            codec,
-            output,
-            item_type,
-        })
+        PreparedOption::from_layout(item_layout, codec)
     }
 
     pub(crate) fn from_borrowed(source: BorrowedIndexedIteratorValue) -> Self {
         Self {
-            codec: source.codec(),
             output: source.output_plan(),
-            item_type: source.item_type(),
             source: Source::Borrowed(source),
         }
     }
 
     pub fn item_type(&self) -> &Type {
-        &self.item_type
+        self.output.item_type()
     }
 
     pub(crate) fn output_plan(&self) -> Rc<PreparedOption> {
@@ -114,7 +103,7 @@ impl NativeChildren<Value> for NativeCursor {
                             view.clone(),
                             visit,
                         )?;
-                        self.codec.any_native_child(
+                        self.output.codec().any_native_child(
                             view,
                             &mut |value| {
                                 visit(value);
@@ -138,7 +127,7 @@ impl NativeChildren<Value> for NativeCursor {
         items.has_active_references()
             || items
                 .any_remaining(|view| {
-                    self.codec.any_native_child(
+                    self.output.codec().any_native_child(
                         view,
                         &mut Value::has_active_references,
                         NativeChildState::References,
@@ -154,7 +143,7 @@ impl NativeChildren<Value> for NativeCursor {
         items
             .any_remaining(|view| {
                 Ok(view.is_partially_moved()?
-                    || self.codec.any_native_child(
+                    || self.output.codec().any_native_child(
                         view,
                         &mut Value::is_partially_moved,
                         NativeChildState::Partial,

@@ -281,24 +281,11 @@ impl DynamicValue {
 
     /// Consume the variant and transfer ownership of its active payload.
     pub fn take_variant(mut self) -> Result<(usize, Self), String> {
-        let DropKind::Variant(variant) = &self.descriptor.drop_kind else {
+        if !matches!(self.descriptor.drop_kind, DropKind::Variant(_)) {
             return Err("value is not a variant".into());
-        };
-        let index = self.variant_index()?;
-        let child = &variant.alternatives[index];
-        let mut payload = Self::uninitialized(child.clone());
-        // SAFETY: the tag selects the initialized child at the aligned offset.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                self.storage.pointer().add(variant.payload_offset),
-                payload.storage.pointer_mut(),
-                child.layout.size(),
-            );
         }
-        payload.state = self
-            .state
-            .take_child(super::DynamicPathStep::Variant(index));
-        self.state = super::InitState::Empty;
-        Ok((index, payload))
+        Ok(self
+            .move_active_sum_payload()?
+            .expect("variant has a payload"))
     }
 }

@@ -38,6 +38,49 @@ external HashMap counter and string-split loop gave 92.83 to 74.42 ms and
 188.54 to 145.79 ms respectively. Timings are medians of nine warmed executions
 per binary in alternating batches. Allocation counts were measured separately.
 
+`vm-string-split` splits the same five-piece string on each round.
+`--split-operation` accepts `create`, `for-count`, `next-count`, `for-len` and
+`next-len`. The explicit loops match the returned Option once per poll. The
+count workloads expect 5 items per round and the length workloads expect 26 bytes.
+
+```console
+python tools/benchmark.py vm-string-split --split-operation for-len --work 10000
+```
+
+On Windows x64, two release VMs ran identical stripped images with 10,000
+rounds. Each timing is the median of nine warmed executions, alternating binaries
+in batches of three. Allocation counts come from a separate execution of each image.
+
+| Split operation | At `c67e10d5` | With layout reuse and sum moves | Allocations before → after |
+| --- | ---: | ---: | ---: |
+| Create and drop | 17.36 ms | 12.10 ms | 400,909 → 260,922 |
+| Count with `for` | 95.61 ms | 70.98 ms | 1,790,910 → 1,420,923 |
+| Count with `next()` | 109.12 ms | 102.60 ms | 2,120,939 → 1,980,952 |
+| Sum lengths with `for` | 105.80 ms | 93.15 ms | 1,990,926 → 1,620,936 |
+| Sum lengths with `next()` | 160.28 ms | 146.11 ms | 2,770,955 → 2,430,965 |
+
+Creating 10,000 cursors accounts for 139,987 fewer allocations in both count
+controls. The `for` loop saves a further 230,000 because each of its 60,000
+polls can reuse three empty declaration maps and each of the 50,000 yielded items moves
+out of its Option without a temporary move-state table. The explicit count
+loop only tests the tag with `Some(_)`.
+
+The external `string_split.rilbc` runs the loop at script scope. Its median
+fell from 130.59 to 102.23 ms and cumulative allocated bytes from 232.48 to
+166.68 MB. All runs returned 260,000. Peak live allocation rose by less than
+1 KiB in the create and count controls and fell by about 1 KiB in the length controls.
+
+All 14 combinations in the seven-source `vm-iterator-next` matrix also allocated
+less with 500 rounds per run, ranging from 1.5% for explicit borrowed Map
+iteration to 11.7% for a borrowed Vec with `for`. Elapsed time for the
+borrowed Map `next()` case was 145.28 and 146.15 ms respectively.
+
+In separate stack samples of the updated VM, the registered cursor method call
+appeared in 40% of 1,498 explicit count samples and 28% of 1,679 explicit length
+samples. Resolving the receiver's declaration owner appeared in 11% and 9%
+respectively. Binding the `Some(part)` payload appeared in 9% of the length
+samples. These inclusive stack counts overlap.
+
 Measure the fixed public bytecode-call cost before evaluating loop changes:
 
 ```console

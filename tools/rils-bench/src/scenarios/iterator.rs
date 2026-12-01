@@ -1,7 +1,35 @@
 //! Complete VM iterator calls, with source construction documented in each case.
 use super::{Benchmark, vm::benchmark_case};
-use crate::args::{IteratorCall, IteratorSource};
-use rils_runtime::{Value, value::native_i32};
+use crate::args::{IteratorCall, IteratorSource, SplitOperation};
+use rils_runtime::{
+    Value,
+    value::{native_i32, native_usize},
+};
+
+pub(super) fn string_split(work: usize, operation: SplitOperation) -> Result<Benchmark, String> {
+    let (function, per_round) = match operation {
+        SplitOperation::Create => ("create", 0),
+        SplitOperation::ForCount => ("for_count", 5),
+        SplitOperation::NextCount => ("next_count", 5),
+        SplitOperation::ForLen => ("for_len", 26),
+        SplitOperation::NextLen => ("next_len", 26),
+    };
+    let rounds = i32::try_from(work).map_err(|_| "rounds exceed i32")?;
+    let expected = work
+        .checked_mul(per_round)
+        .ok_or("split checksum exceeds usize")?;
+    let mut benchmark = benchmark_case(
+        "string_split.rils",
+        function,
+        work,
+        native_i32(rounds).into(),
+        native_usize(expected).into(),
+        "vm-string-split",
+        None,
+    )?;
+    benchmark.case = format!("string_split.rils::{function}");
+    Ok(benchmark)
+}
 
 pub(super) fn benchmark(
     work: usize,

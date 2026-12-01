@@ -309,25 +309,10 @@ impl DynamicValue {
     }
 
     pub fn take_option(mut self) -> Result<Option<Self>, String> {
-        let DropKind::Option { item, item_offset } = &self.descriptor.drop_kind else {
+        if !matches!(self.descriptor.drop_kind, DropKind::Option { .. }) {
             return Err("value is not optional".into());
-        };
-        if !self.is_some()? {
-            return Ok(None);
         }
-        let mut child = Self::uninitialized(item.clone());
-        // SAFETY: tag 1 guarantees an initialized child at the aligned offset.
-        // Set tag 0 after transferring bytes to avoid a second drop.
-        unsafe {
-            ptr::copy_nonoverlapping(
-                self.storage.pointer().add(*item_offset),
-                child.storage.pointer_mut(),
-                item.layout.size(),
-            );
-            ptr::write(self.storage.pointer_mut(), 0);
-        }
-        child.state = self.state.take_child(DynamicPathStep::Some);
-        Ok(Some(child))
+        Ok(self.move_active_sum_payload()?.map(|(_, child)| child))
     }
 
     pub fn with<T: 'static, R>(&self, f: impl FnOnce(&T) -> R) -> Result<R, String> {
