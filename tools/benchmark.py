@@ -112,7 +112,7 @@ def main() -> int:
         choices=["vm-empty-call", "vm-counter-loop", "vm-integer-loop", "vm-modular-loop", "vm-record-fields", "vm-record-fields-stripped", "ast-variant-match", "vm-variant-match", "vm-variant-match-stripped", "load-record-fields", "load-record-fields-stripped",
                  "vm-family-loop", "vm-mixed-family-loop", "vm-hash-map-counts", "vm-vec-push", "vm-record-vec-push", "vm-record-borrows", "vm-record-read", "vm-record-write", "ast-record-read", "ast-record-write", "ast-record-match", "vm-record-match",
                  "vm-variant-tag", "vm-variant-miss", "vm-variant-bind",
-                 "vm-native-len", "load-native-len",
+                 "vm-native-len", "load-native-len", "vm-string-split",
                  "vm-native-number-returns", "vm-native-string-returns", "vm-native-iterator-returns", "vm-iterator-next", "ast-iterator-next", "sequence-build", "sequence-index", "sequence-mutate", "sequence-into-iter", "sequence-empty-headers", "storage-projection-read", "storage-projection-write"],
     )
     parser.add_argument("--warmups", type=int, default=3)
@@ -122,6 +122,7 @@ def main() -> int:
     parser.add_argument("--projection-depth", type=int, default=0)
     parser.add_argument("--iterator-source", choices=["owned-vec", "borrowed-vec", "borrowed-map", "borrowed-array", "generator", "range", "script"], default="borrowed-vec")
     parser.add_argument("--iterator-call", choices=["next", "for"], default="next")
+    parser.add_argument("--split-operation", choices=["create", "for-count", "next-count", "for-len", "next-len"], default="for-len")
     parser.add_argument(
         "--integer-type",
         default="i64",
@@ -162,6 +163,8 @@ def main() -> int:
         arguments.iterator_source,
         "--iterator-call",
         arguments.iterator_call,
+        "--split-operation",
+        arguments.split_operation,
     ]
     completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True)
     if completed.returncode:
@@ -183,6 +186,8 @@ def main() -> int:
         case_suffix = f"-{arguments.projection_storage}-depth-{arguments.projection_depth}"
     elif arguments.scenario in ("vm-iterator-next", "ast-iterator-next"):
         case_suffix = f"-{arguments.iterator_source}-{arguments.iterator_call}"
+    elif arguments.scenario == "vm-string-split":
+        case_suffix = f"-{arguments.split_operation}"
     output = RESULTS / f"{arguments.scenario}-{integer_type}{case_suffix}-{timestamp}.json"
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(output.relative_to(ROOT))

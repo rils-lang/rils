@@ -1,0 +1,65 @@
+pub fn create(rounds: i32) -> usize {
+    let text = "alpha,beta,gamma,delta,epsilon";
+    let mut i = 0;
+    while i < rounds {
+        text.split(",");
+        i = i + 1;
+    }
+    0usize
+}
+
+pub fn for_count(rounds: i32) -> usize {
+    let text = "alpha,beta,gamma,delta,epsilon";
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < rounds {
+        for part in text.split(",") { total = total + 1usize; }
+        i = i + 1;
+    }
+    total
+}
+
+pub fn next_count(rounds: i32) -> usize {
+    let text = "alpha,beta,gamma,delta,epsilon";
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < rounds {
+        let mut parts = text.split(",");
+        loop {
+            match parts.next() {
+                Some(_) => { total = total + 1usize; },
+                None => { break; },
+            }
+        }
+        i = i + 1;
+    }
+    total
+}
+
+pub fn for_len(rounds: i32) -> usize {
+    let text = "alpha,beta,gamma,delta,epsilon";
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < rounds {
+        for part in text.split(",") { total = total + part.len(); }
+        i = i + 1;
+    }
+    total
+}
+
+pub fn next_len(rounds: i32) -> usize {
+    let text = "alpha,beta,gamma,delta,epsilon";
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < rounds {
+        let mut parts = text.split(",");
+        loop {
+            match parts.next() {
+                Some(part) => { total = total + part.len(); },
+                None => { break; },
+            }
+        }
+        i = i + 1;
+    }
+    total
+}

@@ -28,11 +28,26 @@ pub struct NativeRecordCodec {
     require_owned: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct CodecDeclarations {
     native_types: Rc<HashMap<Type, Rc<super::NativeType>>>,
     structs: Rc<HashMap<String, Rc<StructType>>>,
     enums: Rc<HashMap<String, Rc<EnumType>>>,
+}
+
+impl Default for CodecDeclarations {
+    fn default() -> Self {
+        // First registration uses Rc::make_mut. Independent codecs share only
+        // the empty maps, never an owner's mutable declaration context.
+        thread_local! {
+            static EMPTY: CodecDeclarations = CodecDeclarations {
+                native_types: Rc::default(),
+                structs: Rc::default(),
+                enums: Rc::default(),
+            };
+        }
+        EMPTY.with(Clone::clone)
+    }
 }
 
 impl NativeRecordCodec {
@@ -41,24 +56,25 @@ impl NativeRecordCodec {
     }
 
     pub fn with_definitions(structs: &[Rc<StructType>], enums: &[Rc<EnumType>]) -> Self {
-        Self {
-            declarations: RefCell::new(CodecDeclarations {
-                native_types: Rc::default(),
-                structs: Rc::new(
-                    structs
-                        .iter()
-                        .map(|definition| (definition.name.clone(), definition.clone()))
-                        .collect(),
-                ),
-                enums: Rc::new(
-                    enums
-                        .iter()
-                        .map(|definition| (definition.name.clone(), definition.clone()))
-                        .collect(),
-                ),
-            }),
-            require_owned: false,
+        let mut codec = Self::new();
+        let declarations = codec.declarations.get_mut();
+        if !structs.is_empty() {
+            declarations.structs = Rc::new(
+                structs
+                    .iter()
+                    .map(|definition| (definition.name.clone(), definition.clone()))
+                    .collect(),
+            );
         }
+        if !enums.is_empty() {
+            declarations.enums = Rc::new(
+                enums
+                    .iter()
+                    .map(|definition| (definition.name.clone(), definition.clone()))
+                    .collect(),
+            );
+        }
+        codec
     }
 
     pub(crate) fn with_owned_conversion(mut self) -> Self {

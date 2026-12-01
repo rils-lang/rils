@@ -77,7 +77,6 @@ impl TypedStorageContext<'_> {
 }
 
 /// A complete Option layout and its declarations, prepared before moving a source.
-#[derive(Clone)]
 pub(crate) struct PreparedOption {
     layout: Rc<rils_value::DynamicLayout>,
     codec: Rc<NativeRecordCodec>,
@@ -85,6 +84,27 @@ pub(crate) struct PreparedOption {
 }
 
 impl PreparedOption {
+    /// Keep the resolved layout across generator calls. Each cursor owns its
+    /// descriptor and declaration snapshot, including any subsequent writes.
+    pub(crate) fn for_new_owner(&self) -> Self {
+        Self {
+            layout: self.layout.clone(),
+            codec: Rc::new((*self.codec).clone()),
+            descriptor: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn item_type(&self) -> &Type {
+        let Type::Option(item) = self.layout.rils_type() else {
+            unreachable!("prepared Option layout")
+        };
+        item
+    }
+
+    pub(crate) fn codec(&self) -> &NativeRecordCodec {
+        &self.codec
+    }
+
     pub(crate) fn from_layout(
         item: Rc<rils_value::DynamicLayout>,
         codec: NativeRecordCodec,

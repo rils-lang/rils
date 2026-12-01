@@ -65,6 +65,49 @@ fn owned_sum_transfer_rejects_leases_and_moved_reads_and_drops_once() {
 }
 
 #[test]
+fn consuming_a_partial_sum_keeps_only_its_live_fields() {
+    for index in [None, Some(0), Some(1)] {
+        let drops = Rc::new(Cell::new(0));
+        let leaf = DynamicLayout::of::<Probe>(Type::named("Probe"));
+        let pair = DynamicLayout::array(leaf.clone(), 2).unwrap();
+        let elements = (0..2)
+            .map(|_| DynamicValue::from_rust(leaf.clone(), Probe(drops.clone())).unwrap())
+            .collect();
+        let payload = DynamicValue::record(pair.clone(), elements).unwrap();
+        let mut sum = match index {
+            None => DynamicValue::some(DynamicLayout::option(pair).unwrap(), payload).unwrap(),
+            Some(index) => DynamicValue::variant(
+                DynamicLayout::variant(Type::named("Choice"), vec![pair.clone(), pair]).unwrap(),
+                index,
+                payload,
+            )
+            .unwrap(),
+        };
+        let branch = index.map_or(DynamicPathStep::Some, DynamicPathStep::Variant);
+        let first = sum
+            .take_path_field(&[branch, DynamicPathStep::Field(0)])
+            .unwrap();
+        assert!(sum.take_active_payload().is_err());
+        let mut rest = match index {
+            None => sum.take_option().unwrap().unwrap(),
+            Some(expected) => {
+                let (actual, rest) = sum.take_variant().unwrap();
+                assert_eq!(actual, expected);
+                rest
+            }
+        };
+        assert!(rest.take_field(0).is_err());
+        let second = rest.take_field(1).unwrap();
+        drop(rest);
+        assert_eq!(drops.get(), 0);
+        drop(first);
+        assert_eq!(drops.get(), 1);
+        drop(second);
+        assert_eq!(drops.get(), 2);
+    }
+}
+
+#[test]
 fn moved_sum_cannot_be_reintroduced_as_an_initialized_child() {
     for kind in 0..5 {
         let drops = Rc::new(Cell::new(0));

@@ -187,7 +187,7 @@ impl InitState {
         self.replace(&[step], Self::Empty)
     }
 
-    /// Only for consuming traversal; the traversal cursor tracks visited children.
+    /// The caller consumes the parent or tracks visited children separately.
     pub(super) fn consume_child(&mut self, step: DynamicPathStep) -> Self {
         match self {
             Self::Partial {

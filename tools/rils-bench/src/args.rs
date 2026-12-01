@@ -64,6 +64,8 @@ pub(crate) enum Scenario {
     NativeStringReturns,
     #[value(name = "vm-native-iterator-returns")]
     NativeIteratorReturns,
+    #[value(name = "vm-string-split")]
+    StringSplit,
     #[value(name = "vm-iterator-next")]
     IteratorNext,
     #[value(name = "ast-iterator-next")]
@@ -99,6 +101,15 @@ pub(crate) enum IteratorSource {
 pub(crate) enum IteratorCall {
     Next,
     For,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum SplitOperation {
+    Create,
+    ForCount,
+    NextCount,
+    ForLen,
+    NextLen,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -178,4 +189,8 @@ pub(crate) struct Args {
     /// Explicit next calls or the for-loop iterator instruction.
     #[arg(long, value_enum, default_value_t = IteratorCall::Next)]
     pub(crate) iterator_call: IteratorCall,
+
+    /// Work performed on each five-piece split in vm-string-split.
+    #[arg(long, value_enum, default_value_t = SplitOperation::ForLen)]
+    pub(crate) split_operation: SplitOperation,
 }

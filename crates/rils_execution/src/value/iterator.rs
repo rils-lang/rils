@@ -74,10 +74,6 @@ impl BorrowedIndexedIteratorValue {
         self.next_output.clone()
     }
 
-    pub(crate) fn codec(&self) -> Rc<NativeRecordCodec> {
-        self.native_codec.clone()
-    }
-
     pub(crate) fn next_native(&self) -> Result<Option<DynamicValue>, String> {
         match &self.storage {
             IndexedIteratorStorage::NativeArray => {

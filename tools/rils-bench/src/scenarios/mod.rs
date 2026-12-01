@@ -8,7 +8,7 @@ mod sequence;
 mod vm;
 pub(crate) use sequence::StorageMetrics;
 
-use crate::args::{IntegerType, IteratorCall, IteratorSource, ProjectionStorage, Scenario};
+use crate::args::{Args, Scenario};
 
 pub(crate) struct Benchmark {
     pub(crate) name: &'static str,
@@ -25,16 +25,9 @@ impl Benchmark {
     }
 }
 
-pub(crate) fn build(
-    scenario: Scenario,
-    work: usize,
-    integer_type: IntegerType,
-    projection_storage: ProjectionStorage,
-    projection_depth: usize,
-    iterator_source: IteratorSource,
-    iterator_call: IteratorCall,
-) -> Result<Benchmark, String> {
-    match scenario {
+pub(crate) fn build(args: &Args) -> Result<Benchmark, String> {
+    let work = args.work;
+    match args.scenario {
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::HashMapCounts => vm::hash_map_counts(work),
         Scenario::VecPush => vm::vec_push(work, "push_integers", "vm-vec-push"),
@@ -46,9 +39,9 @@ pub(crate) fn build(
             true,
             false,
         ),
-        Scenario::CounterLoop => vm::counter_loop(work, integer_type),
-        Scenario::FamilyLoop => vm::family_loop(work, integer_type, false),
-        Scenario::MixedFamilyLoop => vm::family_loop(work, integer_type, true),
+        Scenario::CounterLoop => vm::counter_loop(work, args.integer_type),
+        Scenario::FamilyLoop => vm::family_loop(work, args.integer_type, false),
+        Scenario::MixedFamilyLoop => vm::family_loop(work, args.integer_type, true),
         Scenario::IntegerLoop => vm::integer_loop(work),
         Scenario::RecordFields => vm::benchmark_image(
             "vm_record_fields.rils",
@@ -117,9 +110,12 @@ pub(crate) fn build(
         Scenario::NativeIteratorReturns => {
             native_returns::benchmark(work, native_returns::Case::Iterator)
         }
-        Scenario::IteratorNext => iterator::benchmark(work, iterator_source, iterator_call),
+        Scenario::StringSplit => iterator::string_split(work, args.split_operation),
+        Scenario::IteratorNext => {
+            iterator::benchmark(work, args.iterator_source, args.iterator_call)
+        }
         Scenario::InterpreterIteratorNext => {
-            iterator::interpreter_benchmark(work, iterator_source, iterator_call)
+            iterator::interpreter_benchmark(work, args.iterator_source, args.iterator_call)
         }
         Scenario::SequenceBuild => sequence::benchmark(work, sequence::Operation::Build),
         Scenario::SequenceIndex => sequence::benchmark(work, sequence::Operation::Index),
@@ -127,10 +123,10 @@ pub(crate) fn build(
         Scenario::SequenceIntoIter => sequence::benchmark(work, sequence::Operation::IntoIter),
         Scenario::SequenceEmptyHeaders => headers::benchmark(work),
         Scenario::StorageProjectionRead => {
-            projection::benchmark(work, projection_depth, projection_storage, false)
+            projection::benchmark(work, args.projection_depth, args.projection_storage, false)
         }
         Scenario::StorageProjectionWrite => {
-            projection::benchmark(work, projection_depth, projection_storage, true)
+            projection::benchmark(work, args.projection_depth, args.projection_storage, true)
         }
     }
 }
