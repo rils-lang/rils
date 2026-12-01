@@ -1,5 +1,8 @@
 # Rils
 
+> [!WARNING]
+> Rils 当前仍处于早期实验阶段（`0.x`）。语言语义、标准库、Rust/C ABI、Host Manifest 与 `.rilbc` 字节码格式仍在快速演进，不同小版本之间可能存在破坏性变更，暂不建议用于对长期稳定性有强要求的生产环境。
+
 Rils（Rust-Inspired Lightweight Script）是一门面向宿主嵌入的轻量脚本语言，采用 Rust 风格语法、
 显式所有权和可验证的字节码执行模型。
 
@@ -7,8 +10,7 @@ Rils（Rust-Inspired Lightweight Script）是一门面向宿主嵌入的轻量�
 - 通过 Rust API 或 C API 嵌入应用，支持解释执行与编译后的字节码执行。
 - 提供静态分析器、VS Code 支持，以及独立的 Unity 集成。
 
-项目仍在迭代中，当前支持范围见[语言手册](docs/language/README.md)，版本变化见
-[CHANGELOG](CHANGELOG.md)。
+当前支持范围见[语言手册](docs/language/README.md)，版本变化见 [CHANGELOG](CHANGELOG.md)。
 
 ## 快速开始
 

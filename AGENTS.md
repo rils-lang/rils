@@ -16,7 +16,7 @@
 - 每完成一个可独立验收的小任务（包括修复、文档整理和测试收尾），都要检查当前分支的原定目标、已有改动、验证结果及真正阻塞项，判断是否已完成当前分支的使命，不能只判断本次改动是否完成。
 - feature 目标已完成且相关验证通过时，应在完成汇报中明确建议合回对应版本分支，并询问用户是否合并；先完成已授权的实现、文档和验证，让确认面向可审阅的具体结果。已有明确合并授权时不重复询问。未经授权不自动合并，也不得直接合到主分支。
 - 后续优化、相邻重构与新能力应记入 `TODO.md`，合入后从更新的版本分支另开短分支；除当前改动引入的回归或保证原目标正确所必需的工作外，不得用开放式清理持续延长 feature。具体流程见 `docs/release-process.md`。
-- 忽略规则应放在拥有生成物的最近目录中，例如 `crates/rils_capi/.gitignore` 管理该 crate 的 `dist/`、`bin/` 和 `obj/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
+- 忽略规则应放在拥有生成物的最近目录中，例如 `tools/rils-capi/.gitignore` 管理该工具的 `dist/`、`bin/` 和 `obj/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
 - 不提交本地构建产物、生成的 Unity 导出目录、NuGet/target 缓存或编辑器临时文件；需要提交的生成源码必须能由仓库脚本重现并通过 `--check` 校验。
 - 不相关能力分成依赖顺序明确的提交。一个文件包含多个主题时使用 hunk 级暂存，不要为了方便把语言破坏性变更、字节码格式、C API 和 Unity 打包混在同一提交。
 - 提交信息使用现有 Conventional Commits 风格，例如 `feat(bytecode): ...`；破坏性更新使用 `!`，并在提交正文写明 `BREAKING CHANGE:` 和迁移方式。
@@ -75,7 +75,7 @@
 - C ABI 不跨边界暴露 Rust enum、`String`、`Vec`、trait object 或 Rust 分配器所有权。可变长度输出优先使用“查询长度 + 写入调用方 buffer”或调用方明确提供的文件路径。
 - 核心 C ABI 的能力面以 Rils 运行时和宿主扩展模型为准，不能因当前 C#、Unity 或单一业务暂时不用而只暴露示例所需子集；C# 与 Unity facade 可以有意选择较小的高层封装面。复杂值应使用带明确所有权和销毁规则的 opaque handle 或调用方 buffer，不能暴露内部布局。
 - Host Manifest、内建声明和 Analyzer 的类型/成员描述应复用兼容的共享模型；新增 host type、method、constant、enum 等扩展点时，不要为各入口设计互不兼容的元数据体系。
-- `crates/rils_capi/include/rils.h` 是 ABI 与绑定生成器的输入，不是 Unity 运行时产物；修改后运行 `python tools/generate-csharp-bindings.py`，并用 `--check` 验证生成代码同步。
+- `tools/rils-capi/include/rils.h` 是 ABI 与绑定生成器的输入，不是 Unity 运行时产物；修改后运行 `python tools/generate-csharp-bindings.py`，并用 `--check` 验证生成代码同步。
 - `Rils.CSharp` 保持 `.NET Standard 2.1`、不依赖 Unity API。业务项目通过该 facade 使用 P/Invoke，不要重复声明原生入口。
 - Unity drop-in 包固定为 `Rils.CSharp/` 根目录放 C# 源码和 asmdef，原生库放 `Internal/<architecture>/`；当前只支持 `Internal/x86_64/rils_capi.dll`。
 - Unity Editor 可执行 `Compile/CompileFile -> GetBytecode/WriteBytecodeFile` 并把 `.bytes` 交给 Addressables；Player 默认只用 `LoadBytecode(byte[])`，不要求发布源码或还原模块目录。

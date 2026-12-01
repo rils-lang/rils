@@ -7,29 +7,41 @@
 当前主要依赖链为：
 
 ```text
-rils_syntax
-    ↓
-rils_builtins + rils_host
-    ↓
-rils_frontend
-    ├──→ rils_runtime
-    └──→ rils_compiler
-             ↓
-        rils_bytecode ←── rils_runtime
-             ↓
-rils
+rils_syntax (+ rils_syntax_macros)
+    ├──→ rils_value ──→ rils_native ──→ rils_stdlib (+ rils_stdlib_macros)
+    ├──→ rils_host                          ↓
+    ├──→ rils_project                  rils_builtins (+ rils_builtins_macros)
+    └──────────────────────────┬────────────┘
+                               ↓
+                         rils_frontend
+                      ┌────────┴────────┐
+                      ↓                 ↓
+                rils_driver       rils_compiler
+                      │                 │
+                      ↓                 │
+               rils_execution           │
+                 ┌────┴────┐            │
+                 ↓         ↓            ↓
+           rils_runtime  rils_bytecode ←┘
+                 └────┬────┘
+                      ↓
+                    rils
 ```
 
 各层当前主要职责如下：
 
-- `rils_syntax`：lexer、parser、AST、Span、基础类型表示和语义 ID 类型。
-- `rils_builtins`：当前公开的标准库声明目录、文档、稳定 intrinsic/runtime ID 和后端类别；Option/Result、整数、浮点数和 string 的 `.rils` 声明由 Rust 定义生成并通过一致性测试校验。
-- `rils_stdlib`：可信 Rust 标准库定义源；`#[decl_rils]` 把同一份 Rust 定义交给元信息和原生绑定生成器。
+- `rils_syntax`（与 `rils_syntax_macros`）：lexer、parser、AST、Span、基础类型表示和语义 ID 类型。
+- `rils_value` / `rils_native`：后端中立的原生值、组合动态布局（`DynamicLayout`/`DynamicValue`）、连续缓冲区与原生注册协议。
+- `rils_stdlib`（与 `rils_stdlib_macros`）：可信 Rust 标准库定义源；`#[decl_rils]` 把同一份 Rust 定义交给元信息目录与原生桥接生成器。
+- `rils_builtins`（与 `rils_builtins_macros`）：公开的标准库声明目录、文档与符号路径；绝大多数类型、trait、集合、数值、字符串和 IO/FS 声明均由 `rils_stdlib` 生成，仅保留极少模块树、prelude 变体和变参宏入口声明。
 - `rils_host`：Host Contract、Host 类型与函数声明、ABI 常量，以及 Manifest 编解码和验证。
+- `rils_project`：`rils.toml` 解析、模块目录发现与依赖包图。
 - `rils_frontend`：源码数据库、模块索引、静态分析、名称与调用解析、类型推断、所有权和引用逃逸检查。
+- `rils_driver`：项目加载、多文件会话编排与兼容模块入口驱动。
+- `rils_execution`：解释器与字节码 VM 共享的运行时 `Value`、声明/存储槽位、原生布局编解码、格式化与标准库桥接分发。
 - `rils_compiler`：HIR lowering 和 MIR lowering，并为现有调用方兼容转发 Host API。
-- `rils_runtime`：公共 `Engine`、项目加载、AST 解释器、运行时 `Value`、共享 builtin、宿主值和标准库实际行为；不依赖 compiler 或 bytecode。
-- `rils_bytecode`：消费 compiler 的 HIR/MIR 和 `rils_runtime` 的窄支持层，负责字节码编码、磁盘格式、verifier、VM 与 bytecode host。
+- `rils_runtime`：公共 `Engine` 与 AST 解释器；不依赖 compiler 或 bytecode。
+- `rils_bytecode`：消费 compiler 的 HIR/MIR 与 `rils_execution` 共享执行层，负责字节码编码、磁盘格式、verifier、VM、`.rilslib` 与 bytecode host；不再常规依赖 `rils_runtime`。
 - 根 `rils` crate：面向外部用户的兼容 facade，组合并转发 `rils_runtime` 与 `rils_bytecode` 的公共入口。
 
 目前已经建立了 `CompilationSession`、`ProjectId`、`SourceDatabase`、`ModuleGraph`、`DefMap`、`TypeckResults`、HIR 和 MIR。项目加载器、compiler 输入和 Analyzer 都共享这一会话模型及其项目分析缓存；compiler 和配置项目解释器都直接消费独立模块 AST，不再拼装 synthetic project AST。AST 保持解析后的原貌，数值具体化与 Host 名称解析通过语义 side table 完成。当前剩余重复主要位于解释器静态检查和名称查找、Analyzer 查询适配，以及后续非标准或外部 bytecode import 的链接分类。
@@ -183,7 +195,7 @@ definition collection 已在访问声明时直接分配 `DefId`；函数和方�
 
 AST 解释器不能立即删除，它仍是字节码迁移期间的语义参考，并承担动态宿主注册能力。但以下职责应逐步迁回共享 frontend：
 
-- `src/interpreter/type_check.rs` 中的类型兼容检查
+- `crates/rils_runtime/src/interpreter/type_check.rs` 中的类型兼容检查
 - trait 方法身份和签名检查
 - 声明、模块和方法名称查找
 - builtin 方法签名和注册目录
@@ -207,8 +219,8 @@ DefMap + TypeckResults
 通过标准库声明中的规范符号进入共享 dispatcher；数值、Range、HashMap/HashSet、String、
 Vec、Option/Result 和无 callback 的内建 Iterator 操作不再各自维护行为实现。
 
-需要调用 Rils 函数值的 Option/Result combinator 和自定义 Iterator 操作仍通过解释器或 VM 各自的
-callback adapter 执行。这是用户函数调用机制的后端差异，不属于重复的纯 builtin 分发：
+需要调用 Rils 函数值的 Option/Result 组合器已由 `rils_stdlib` 声明和 `rils_execution::runtime_builtins`
+统一桥接；解释器与 VM 仅各自提供回调调用帧适配（以及脚本自定义 Iterator 的执行调用帧）。这是用户函数调用机制的后端差异，不属于重复的纯 builtin 分发：
 
 ```text
 共享 builtin operation
@@ -275,11 +287,11 @@ Analyzer 只负责容错输入和 LSP 数据转换。
 - `analysis`：definition collection、scope/import resolution、member enrichment、diagnostic orchestration。
 - `type_inference`：constraint collection、call inference、expression visitor、constraint solving。
 
-HIR、Host、VM、C API 和根 facade 已完成首轮机械拆分。`rils_runtime::value` 也已将 hash collection、
-range、reference 以及 display/debug 实现分离为职责明确的子模块，同时保留原有公共导出路径；后续如需
-继续拆分 primitive、aggregate、callable 和 host value，应与稳定运行时值 crate 的边界设计一起进行。
+HIR、Host、VM、C API 和根 facade 已完成首轮机械拆分。原 `rils_runtime::value` 及运行时类型桥接已抽离到
+`crates/rils_execution/src/value/` 与 `crates/rils_execution/src/runtime_type.rs`，原底层物理布局存储抽离到
+`crates/rils_value/`，同时在 `rils_runtime` 保留原有公共转发路径。
 
-`src/runtime_type.rs` 是静态 `Type` 与动态 `Value` 之间的运行时桥接，职责本身合理。它可以按集合、函数和聚合值拆分，但不属于应删除的重复类型系统。
+`crates/rils_execution/src/runtime_type.rs` 是静态 `Type` 与动态 `Value` 之间的运行时桥接，职责本身合理。它可以按集合、函数和聚合值拆分，但不属于应删除的重复类型系统。
 
 ## 明确保留的兼容层
 
@@ -295,28 +307,35 @@ range、reference 以及 display/debug 实现分离为职责明确的子模块�
 
 ## 长期 crate 边界
 
-当前按以下目标边界分阶段拆分：
+当前已经建立的物理分层边界如下：
 
 ```text
+rils_value / rils_native / rils_stdlib
+    独立原生值布局、连续存储与 Rust 标准库声明源
+
+rils_execution
+    共享运行时 Value、环境/存储槽位、格式化与标准库桥接分发
+
 rils_compiler
-    frontend orchestration + HIR/MIR
+    HIR/MIR lowering
 
 rils_bytecode
-    bytecode IR + encoder + disk format + verifier + VM + bytecode host
+    bytecode IR + encoder + disk format + verifier + VM + .rilslib + bytecode host
 
 rils_runtime
-    Engine + AST interpreter + Value + runtime builtins + host values
+    Engine + AST interpreter
 
 rils
     public compatibility facade
 ```
 
-第一阶段将原根 crate 的执行核心整体迁入 `rils_runtime`；第二阶段已创建 `rils_bytecode` 并迁移
-编译、格式、verifier、VM、bytecode host 与 `.rilslib`。当前依赖严格为 `rils_bytecode → rils_runtime`，
-根 `rils` 只负责组合转发。后续演进必须维持以下边界：
+`rils_execution` 与 `rils_value` 已从原 `rils_runtime` 中抽离，目前 `rils_bytecode` 不再常规依赖
+`rils_runtime`（仅在 dev-dependencies 中做解释器/VM 对照测试），两者并列依赖 `rils_execution` 与
+`rils_driver`，根 `rils` 只负责组合转发。后续 0.5 演进应进一步将字节码 VM 内部的物理执行帧与
+对外 `Value` 解耦，维持以下边界：
 
-- `Value` 与 Host ABI 的运行时表示可由一个不依赖解释器或 bytecode 的稳定 crate 提供；
-- bytecode 编码、格式、verifier 与 VM 仅依赖该运行时 crate 和 frontend/host 的公共模型；
+- 底层 VM 物理执行栈/寄存器与对外宿主反射载体 `RilsValue`/`Value` 分离；
+- bytecode 编码、格式、verifier 与 VM 不依赖 AST 解释器；
 - AST 解释器和 VM 的宿主调用边界不再需要访问彼此的私有实现；
 - 新 crate 能以独立测试证明解释器/VM 对照、磁盘格式 verifier 与 C API 路径均不退化。
 
@@ -329,15 +348,15 @@ rils
 3. 已完成：`DefId`、`BodyId`、`ImplId` 和 `ExprId` 均在 AST/definition 访问时直接分配；类型推断、调用解析、静态检查器、Analyzer 与 HIR lowering 均按 `ExprId` 查询，表达式 Span 兼容主表已移除。
 4. 已完成：compiler 与 AST 解释器直接按 semantic type 具体化 numeric literal；Host type side table 已由 compiler、Analyzer、静态检查和 HIR 消费；numeric、Host type rewrite 和 Host enum synthetic injection 均已删除。
 5. AST 解释器消费共享 `TypeckResults`，配置项目入口使用项目 `DefMap` 并以 frontend error diagnostic 作为执行前 gate；frontend 在项目级按模块路径解析 trait 声明与 `use` 导入，将完成 supertrait、associated type 声明、coherence 和方法契约检查的 impl 记录为稳定 `ImplId`，项目解释器对这些 impl 复用验证结果。associated type 检查覆盖缺失成员、额外成员和泛型参数数量；暂不支持的条件 trait impl 也由 frontend 在带 bound 的泛型参数处统一诊断。coherence 使用项目声明的 trait/type `DefId`，因此跨模块别名指向同一身份时能检测重复 impl，不同模块的同名声明不会误碰撞；内建与 Host 身份视为外部身份并执行孤儿规则。普通 `eval` 或无法由项目语义解析的动态路径继续保留运行时防御。剩余类型兼容检查和名称查找收缩属于后续独立迭代。
-6. 已完成：数值、Range、HashMap/HashSet、String、Vec、Option/Result，以及内建 `OwnedIterator` 的无 callback 操作（含 `enumerate`）已共享根 runtime dispatcher；解释器、bytecode core import 和 VM 均直接调用该后端中立层。需要调用 Rils 函数值的 Option/Result 和自定义 Iterator callback adapter 刻意保留在解释器中，属于执行用户回调而非纯 runtime builtin 分发。
-7. 标准库数字 ID 与旧数字调用操作码已移除。原生导入按规范符号和签名验证并链接到进程内调用槽位。
+6. 已完成：数值、Range、HashMap/HashSet、String、Vec、Option/Result、IO/FS 与内建迭代器均已迁入 `rils_stdlib` 声明与 `rils_execution::runtime_builtins` 后端中立层；解释器与 VM 仅各自保留用户脚本回调的执行帧适配。
+7. 已完成：标准库数字 ID 与旧数字调用操作码已移除。原生导入按规范符号和签名验证并预链接到进程内调用槽位。
 8. 已完成：职责过重的 frontend、HIR、Host、VM、C API 等入口已机械拆分；根 `rils` facade 已通过
    整体迁入 `rils_runtime` 收窄为薄转发层。
-9. 已完成：从 `rils_runtime` 抽出 `rils_bytecode`，建立 `rils_bytecode → rils_runtime` 单向依赖；
-   bytecode/VM 通过隐藏的支持层复用值、环境、格式化和 builtin 操作，独立 crate 测试覆盖格式、
-   verifier、VM、解释器对照与 `.rilslib`。
-10. 已完成：`rils_runtime::value` 的 range、reference、hash collection 和显示实现已拆入子模块，
-    `value.rs` 保留公共值类型、值操作和兼容导出，解释器与 bytecode 调用路径不变。
+9. 已完成：抽离 `rils_value`、`rils_native`、`rils_execution`、`rils_driver` 与 `rils_bytecode`，
+   解除 `rils_bytecode` 对 `rils_runtime` 的常规依赖；独立 crate 测试覆盖格式、verifier、VM、
+   解释器对照与 `.rilslib`。
+10. 已完成：`Value` 枚举收拢为 `Native`/`Dynamic`/`HostObject` 三类物理载体，声明从值槽位分离，
+    数组和集合接入 `Contiguous` 连续存储与延迟递归布局。
 11. 已完成决定：legacy project、macro 与 manifest 兼容层维持“读取旧格式、只写当前格式”的策略；删除必须作为单独破坏性版本的提案，包含实际使用者审计、迁移指南、`CHANGELOG.md` 说明与明确授权，当前不设删除日期。
 
 ## 本轮语义身份迁移的收口边界

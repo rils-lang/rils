@@ -138,8 +138,9 @@ source -> lexer/parser -> static analysis -> HIR -> MIR -> bytecode -> verifier 
 ```
 
 当前 crate 边界中，`rils_frontend` 负责解析和静态分析，`rils_compiler` 负责 HIR/MIR lowering；
-`rils_bytecode` 消费 MIR 并完成字节码编码、磁盘格式、验证、VM 和 bytecode host，单向依赖
-`rils_runtime` 提供的值模型与运行时操作；根 `rils` 仅作公共转发。磁盘类型表仍使用可独立验证和
+`rils_bytecode` 消费 MIR 并完成字节码编码、磁盘格式、验证、VM 和 bytecode host，与
+`rils_runtime` 并列依赖 `rils_execution`、`rils_value`、`rils_stdlib`、`rils_driver` 与
+`rils_project`；根 `rils` 仅作公共转发。磁盘类型表仍使用可独立验证和
 链接的静态描述，加载后才构造运行时 `StructType`/`EnumType`。
 
 - HIR 完成词法作用域名称解析，把局部变量转换为稳定槽位，并保留源码范围。
@@ -157,7 +158,7 @@ source -> lexer/parser -> static analysis -> HIR -> MIR -> bytecode -> verifier 
 `if`、`while`、`loop`、`break value`、`continue`、函数、参数、直接命名调用、递归、函数值、
 间接调用、嵌套函数、词法闭包和 `return`。迭代控制流支持 Range、拥有型数组、`Vec`、`HashMap`、
 `HashSet` 及脚本自定义 `Iterator` / `IntoIterator` 的 `for`，包括 `break value` 与 `continue`。
-`BinaryHeap<T>` 的构造、插入、弹出、堆顶克隆和清空通过稳定 core builtin ID 调用共享运行时。
+`BinaryHeap<T>` 的构造、插入、弹出、堆顶克隆和清空通过标准库声明生成的原生导入符号调用共享运行时。
 类型化局部绑定中的 `VecDeque<T>` 和 `BinaryHeap<T>` 使用动态原生序列负载；`InitLocal` 指令新增可选声明类型，让 VM 在初始化时取得具体元素布局。未冻结的 v8 编码因此改变，旧 `.rilbc` 文件需从源码重新编译，格式号仍为 v8。
 同一类型信息还用于补齐 `Result<T, E>` 局部值未出现分支的类型见证，使其能继续嵌入 `Option<Result<T, E>>` 的动态布局。
 `Option<T>`、`Result<T, E>` 和可能需要布局见证的命名类型参数，会在 HIR/MIR 降低时生成函数入口的 `TakeLocal`/`InitLocal`，直接使用已有指令完成参数负载转换；执行时可从实参推断其中的具体泛型实参，标量参数不增加这些指令。VM 构造 tuple enum 字段时也使用声明类型与推断出的泛型实参组合布局。此变化不新增 v8 操作码或字段。
@@ -165,8 +166,8 @@ source -> lexer/parser -> static analysis -> HIR -> MIR -> bytecode -> verifier 
 functions 表保存与参数数量一致的可选类型表及可选返回类型。HIR 保留解析后的用户类型路径；VM 从实参推断返回声明中的泛型参数，在普通返回和 `?` 提前返回时按具体声明组合原生负载。参数类型表受局部槽位数量上限约束，verifier 校验表长及递归类型中的 SourceId。`?`、拥有型 `match` 和用户迭代器消费原生分支，不要求用户负载实现 Clone。此调整改变尚未冻结的 v8 functions 编码；旧 `.rilbc` 需重新编译，格式号不递增。
 
 函数记录在 `capture_count` 与源码范围之间保存一个调用能力字节，以及与参数数量相同的能力要求表（u32 长度、每项一个字节）。固定标签为 `0=无要求`、`1=FnOnce`、`2=FnMut`、`3=Fn`；函数自身不能使用 0。读取器拒绝未知标签和超长表，verifier 拒绝表长不符或非函数参数上的能力要求。函数签名仍只描述参数与返回值；共享前端提供捕获能力，VM 在直接、间接与原生回调入口校验参数能力，消费式函数值的别名共用一次调用状态。此调整继续使用未冻结的 v8，旧文件需重新编译。
-`BTreeMap<K, V>` 同样经共享 core builtin ID 执行；`for` 的有序迭代复用现有拥有型迭代器值。
-`BTreeSet<T>` 的集合运算和升序迭代也沿用共享 core builtin 与同一迭代器表示。
+`BTreeMap<K, V>` 同样经标准库原生导入符号执行；`for` 的有序迭代复用现有拥有型迭代器值。
+`BTreeSet<T>` 的集合运算和升序迭代也沿用标准库原生导入符号与同一迭代器表示。
 复合值已覆盖 tuple、数组、重复数组、Range、Option 和 Result，以及局部 tuple/数组的索引读取
 与写入、tuple 数字字段读写。函数内的 `?` 会在 VM 调用帧上直接传播 Err。局部和参数读取沿用
 Rils 的显式所有权语义：Copy 值复制，其他值 move；索引不能移出非 Copy 元素，拥有型数组迭代可消费这些元素。
@@ -332,15 +333,15 @@ game_host.register_function(
     "unity_engine::time::frame_count",
     rils::FunctionSignature::fixed(Vec::new(), rils::Type::Integer(rils::IntegerType::U64)),
     "unity.time",
-    |_| Ok(rils::Value::U64(42)),
+    |_| Ok(rils::value::native_u64(42).into()),
 )?;
 game.validate_host(&game_host)?;
 ```
 
 不在当前子集中的合法语义会返回带源码范围的 `CompileError`，不会静默退回解释执行。当前 AST
-中的表达式、控制流和模块级声明语法均已有字节码路径；剩余边界是借用迭代器、尚未实现的
-借用迭代器，以及解释器 Engine 注册内容与 `HostContract` 的统一描述。运行时错误使用
-`BytecodeError`，同样可以通过 `render`
+中的表达式、控制流和模块级声明语法均已有字节码路径；剩余边界是 `VecDeque` / `BinaryHeap` 的
+借用迭代器与 `iter_mut()`、解释器与 VM 在临时接收者自动借用上的少量差异，以及解释器 Engine
+注册内容与 `HostContract` 的统一描述。运行时错误使用 `BytecodeError`，同样可以通过 `render`
 生成带源码位置的诊断。
 
 ## 磁盘格式
@@ -371,8 +372,8 @@ section 拒绝加载，未知可选 section 在完成边界验证后跳过。
 默认编码保留源码路径、函数名和指令位置。发布脚本可以用 `rils compile --strip`，Rust 调用方可以用 `BytecodeModule::to_stripped_bytes` 或 `write_stripped_file`。容器头 flags 的位 0 表示裁剪。此模式省略源码路径、函数和指令的源码范围、声明的诊断偏移，以及仅供直接调用的内部函数名。加载后无法从这些指令恢复源码行列。声明的 SourceId、导入导出名、可作为值传递的函数名、trait 分派与布局所需的声明、派生 Debug 使用的字段名及程序字符串继续保留。两种文件共用加载器、verifier 和 VM。
 
 由于语言当前存在 `usize`/`isize`，格式会记录目标指针宽度，32 位和 64 位产物不允许交叉加载，避免
-发生静默截断。`format version`、`language version` 和 `host ABI` 分别检查。当前格式仍处于 0.4.0
-实验期，当前尚未承诺长期跨版本兼容。v8 编码增加泛型参数默认类型与关联投影的 trait 类型参数，格式号保持不变；旧 `.rilbc`、`.bytes` 和 `.rilslib` 需要从源码重新编译，不能仅凭相同格式号判断兼容性。
+发生静默截断。`format version`（当前为 `8`）、`language version`（当前为 `0.4.0`）和 `host ABI`
+分别检查。当前格式仍处于 0.4.0 实验期，尚未承诺长期跨版本兼容。v8 编码增加泛型参数默认类型与关联投影的 trait 类型参数，格式号保持不变；旧 `.rilbc`、`.bytes` 和 `.rilslib` 需要从源码重新编译，不能仅凭相同格式号判断兼容性。
 类型表使用标签 `18` 编码切片类型 `[T]`，供 `&[T]` 参数使用；旧 v8 文件应从源码重新编译。
 泛型参数的 trait bound 现按结构化类型编码，包含 `Fn<(T,), U>` 等类型实参；此前生成的实验性 v8 文件需重新编译。
 泛型自由函数和方法参数的 `FnOnce`、`FnMut`、`Fn` bound 由共享前端检查签名、捕获能力和消费路径，再按具体签名实例化。类型声明、impl 级别与局部泛型函数的 callable bound 仍返回带范围的编译错误。

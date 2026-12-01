@@ -180,17 +180,17 @@ rils host-manifest link .rils/manifest -o Library/Rils/host.rilhm
 # 也可以传入项目根目录或 rils.toml，使用其中的 host 配置
 ```
 
-链接结果是 `.rilhm` v4，不携带 fragment 路径或生成器来源，整体 contract hash 只由规范化内容决定。
+链接结果是 `.rilhm` v5，不携带 fragment 路径或生成器来源，整体 contract hash 只由规范化内容决定。
 C API 也允许在冻结前重复注册兼容 fragment；Player 通常消费链接后的单一产物。
 
 ## 显式 JSON 工具
 
-JSON v4 的 `types` 数组每项包含 `name`、`kind`、`transport`，opaque 可带 `base`，value 必须带
-`layout`。函数参数与返回类型直接使用逻辑类型名；命名类型必须在 `types` 中声明。示意结构：
+JSON v5 的 `types` 数组每项包含 `name`、`kind`、`transport`，opaque 可带 `base`，value 必须带
+`layout`，enum 可带底层整数、变体与 `flags` 信息（向下兼容读取 v1–v4）。函数参数与返回类型直接使用逻辑类型名；命名类型必须在 `types` 中声明。示意结构：
 
 ```json
 {
-  "format_version": 4,
+  "format_version": 5,
   "types": [
     { "name": "unity_engine::Object", "kind": "opaque", "transport": "HostHandle" },
     {
