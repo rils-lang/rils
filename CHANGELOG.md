@@ -5,6 +5,11 @@
 
 ## Unreleased
 
+### Changed
+
+- 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。
+- 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
+
 ## 0.4.0 - 2026-12-01
 
 ### Breaking Changes

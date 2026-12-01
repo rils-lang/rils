@@ -23,12 +23,12 @@
   递归/深调用栈、闭包捕获与高阶回调、`HashMap<string, _>`、有序集合/队列/堆、递归树常驻内存、编译期与冷启动拆解、
   高频宿主/C ABI 吞吐、大项目 Analyzer RSS，以及自动化跨版本对比脚本。
 
-### 0.4 发布后的仓库边界拆分
+### 外部工具与宿主绑定仓库演进
 
-- 将零内部依赖的独立版本工具链管理器 `tools/rils-up` 拆至独立仓库维护，清理主仓库的网络与压缩第三方依赖。
-- 在 `0.4.0` 核心 crate 发布后，评估将面向稳定版本的 `tools/rils-capi` 与 `Rils.CSharp` 迁至独立仓库（依赖已发布的
-  `rils` 稳定版本演进），主仓库保持核心语言 crate、`rils-cli`、`rils-analyzer`、`rils-bench`、示例与文档精简内聚。
-- C API / C# facade 的 `--strip` 裁剪字节码导出接口留待后续版本按需扩展，0.4 保持 C ABI v7 不变。
+- `rils-up` 已拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)，`rils-capi` 与
+  `Rils.CSharp` 已拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)（当前跟踪
+  `v0.4.0` tag）。后续在核心 crate 发布至 crates.io 后，将下游依赖切换为 crates.io 版本号，并按需在
+  `rils-capi` 中补齐 `--strip` 裁剪字节码导出接口。
 
 ## 文件声明与静态存储
 

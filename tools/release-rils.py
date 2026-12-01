@@ -195,7 +195,6 @@ def main() -> int:
 
     run([cargo, "fmt", "--check"])
     run([sys.executable, str(REPOSITORY_ROOT / "tools" / "generate-test-suites.py"), "--check"])
-    run([sys.executable, str(REPOSITORY_ROOT / "tools" / "generate-csharp-bindings.py"), "--check"])
     run([cargo, "test", "--workspace"])
     run([cargo, "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tools/tests"])

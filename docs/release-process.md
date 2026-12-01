@@ -57,8 +57,7 @@ VS Code 插件改动还必须执行：
 npm run check --prefix editors/vscode-rils
 ```
 
-C API 或 C# 改动还必须验证绑定生成、托管构建和真实动态库 smoke test。Unity 导出改动额外核对
-导出源码、原生库与生成物一致，但 RilsForUnity 作为独立工程，不随核心仓库版本自动变更。
+C API / C#（[rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)）、`rils-up`（[rils-lang/rils-up](https://github.com/rils-lang/rils-up)）与 RilsForUnity 均作为独立工程维护，各自运行其绑定生成、构建和冒烟测试，不随核心仓库版本自动变更。
 
 合入前还应确认工作区干净、目标版本分支没有尚未整合的更新，并核对分支新增的后续事项已经进入
 `TODO.md`。纯内部重构不需要为了收尾制造用户可见 changelog；如果改动实际影响了语法、公共 API、
@@ -71,8 +70,8 @@ ABI、磁盘格式或迁移方式，则必须同步 `CHANGELOG.md` 和对应正�
    `CHANGELOG.md` 给出迁移步骤。
 2. 获得明确同意后，统一更新主 crate、本地 `rils_*` crate、Analyzer 和编辑器插件的版本；不要因
    本地构建或重新打包自行递增版本号。
-3. 执行完整发布门禁：Rust workspace 检查、C# binding `--check`、C API/C# DLL smoke、Unity 导出
-   核对、VS Code 检查与打包验证。发布脚本生成的 `target/`、`dist/` 和 Unity 导出目录均为生成物，
+3. 执行完整发布门禁：Rust workspace 检查（`fmt`/`generate-test-suites.py --check`/`test`/`clippy`）、
+   `tools/tests` 单元测试以及 VS Code 检查与打包验证。发布脚本生成的 `target/` 与 `dist/` 均为生成物，
    不提交到 Git。
 4. 使用 `python tools/package-rils.py` 在当前平台生成本地环境包；完整发布验证使用
    `python tools/release-rils.py`。这些是维护者入口，面向 Rils 用户的文档只使用已安装的 `rils`
@@ -88,10 +87,9 @@ ABI、磁盘格式或迁移方式，则必须同步 `CHANGELOG.md` 和对应正�
 ## 版本与兼容性
 
 - 主 crate、主项目依赖的本地 crate、Analyzer 和 VS Code 插件以主项目版本为基线保持一致。
-- `rils-up` 使用独立版本线并全局只安装一份；Rils toolchain 发版不得自动递增管理器版本，也不得在
-  每个 toolchain 目录中重复打包管理器。安装器或 Release 可以携带经过兼容性验证的独立
-  `rils-up` 资产。独立发布使用 `rils-up-vX.Y.Z` tag，触发多平台管理器工作流；tag 版本必须与
-  `tools/rils-up/Cargo.toml` 一致。`rils-up self update` 只选择带 `SHA256SUMS` 的最高稳定管理器资产。
+- `rils-up` 在独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up) 中使用独立版本线维护并全局只安装一份；
+  Rils 主仓库发版只产出纯 toolchain 环境包（`rils`、`rils-analyzer` 与标准库声明/示例），不重复携带
+  `rils-up`。`rils-up self update` 从 `rils-lang/rils-up` Release 选择带 `SHA256SUMS` 的最高稳定资产。
 - `CHANGELOG.md` 的 `Unreleased` 只记录尚未发布的内容；正式发布时仅归档该版本实际完成的用户可见
   变更。
 - Host Manifest、C ABI 与 `.rilbc` 的版本独立维护。它们发生不兼容变化时，release notes 必须说明
