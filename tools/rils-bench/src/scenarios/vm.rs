@@ -168,8 +168,10 @@ pub(super) fn benchmark_case(
         name,
         case: case_name.into(),
         integer_type,
+        float_type: None,
         image_bytes: None,
         storage: None,
+        phase_runner: None,
         run: Box::new(move || {
             verify_result(
                 &module,
@@ -216,8 +218,10 @@ pub(super) fn benchmark_image(
         name,
         case: case.into(),
         integer_type: None,
+        float_type: None,
         image_bytes: Some(bytes.len()),
         storage: None,
+        phase_runner: None,
         run: if load {
             Box::new(move || {
                 black_box(BytecodeModule::from_bytes(&bytes).map_err(|e| e.to_string())?);
@@ -229,7 +233,7 @@ pub(super) fn benchmark_image(
     })
 }
 
-fn verify_result(
+pub(super) fn verify_result(
     module: &BytecodeModule,
     host: &BytecodeHost,
     function: &str,
@@ -247,7 +251,7 @@ fn verify_result(
     Ok(())
 }
 
-fn read_case(name: &str) -> Result<String, String> {
+pub(super) fn read_case(name: &str) -> Result<String, String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("cases")
         .join(name);
@@ -255,7 +259,7 @@ fn read_case(name: &str) -> Result<String, String> {
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))
 }
 
-fn execution_limits(work: usize) -> ExecutionLimits {
+pub(super) fn execution_limits(work: usize) -> ExecutionLimits {
     ExecutionLimits::new(
         work.max(1).saturating_mul(256),
         ExecutionLimits::default().max_call_depth,

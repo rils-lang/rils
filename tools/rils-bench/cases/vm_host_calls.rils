@@ -1,0 +1,24 @@
+pub fn call_scalars(count: i32) -> i32 {
+    let mut i = 0;
+    let mut acc = 1;
+    while i < count {
+        acc = bench::mix_i32(acc, i);
+        i = i + 1;
+    }
+    acc
+}
+
+pub fn call_strings(count: i32) -> usize {
+    let mut i = 0;
+    let mut total: usize = 0;
+    while i < count {
+        let tagged = bench::tag_string("item", i % 1000);
+        total = total + tagged.len();
+        i = i + 1;
+    }
+    total
+}
+
+pub fn step(value: i32) -> i32 {
+    (value * 17 + 11) % 1000003
+}

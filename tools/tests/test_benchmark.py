@@ -105,5 +105,129 @@ class BenchmarkSourceTests(unittest.TestCase):
             self.assertIn("source validation failed", error.getvalue())
 
 
+class BenchmarkCompareAndSuiteTests(unittest.TestCase):
+    def test_compare_documents_computes_deltas_geomean_and_markdown(self) -> None:
+        from benchmark_lib.compare import compare_documents, render_markdown
+
+        base = {
+            "schema_version": 2,
+            "kind": "suite",
+            "suite": "smoke",
+            "results": {
+                "vm-float-loop-f64": {
+                    "median_ns": 10_000_000,
+                    "median_allocations": 1_000,
+                    "median_allocated_bytes": 64_000,
+                    "median_peak_live_bytes": 16_000,
+                    "rss_bytes": 20_000_000,
+                },
+                "vm-empty-call": {
+                    "median_ns": 1_000_000,
+                    "median_allocations": 20,
+                    "median_allocated_bytes": 4_000,
+                    "median_peak_live_bytes": 2_000,
+                },
+                "cold-start-probe": {
+                    "median_ns": 4_000_000,
+                    "median_allocations": 500,
+                    "median_allocated_bytes": 50_000,
+                    "median_peak_live_bytes": 20_000,
+                    "phases": {"decode_verify_ns": 2_000_000, "execute_ns": 1_000_000},
+                },
+            },
+        }
+        head = {
+            "schema_version": 2,
+            "kind": "suite",
+            "suite": "smoke",
+            "results": {
+                "vm-float-loop-f64": {
+                    "median_ns": 2_500_000,
+                    "median_allocations": 10,
+                    "median_allocated_bytes": 1_000,
+                    "median_peak_live_bytes": 4_000,
+                    "rss_bytes": 18_000_000,
+                },
+                "vm-empty-call": {
+                    "median_ns": 1_200_000,
+                    "median_allocations": 20,
+                    "median_allocated_bytes": 4_000,
+                    "median_peak_live_bytes": 2_000,
+                },
+                "cold-start-probe": {
+                    "median_ns": 4_000_000,
+                    "median_allocations": 500,
+                    "median_allocated_bytes": 50_000,
+                    "median_peak_live_bytes": 20_000,
+                    "phases": {"decode_verify_ns": 1_000_000, "execute_ns": 1_000_000},
+                },
+            },
+        }
+        report = compare_documents(base, head, threshold_pct=5.0)
+        self.assertEqual(report["matched_count"], 3)
+        self.assertEqual(report["improvements"], ["vm-float-loop-f64"])
+        self.assertEqual(report["regressions"], ["vm-empty-call"])
+        self.assertIsNotNone(report["geomean_speedup"])
+        rows = {row["key"]: row for row in report["rows"]}
+        self.assertAlmostEqual(rows["vm-float-loop-f64"]["speedup"], 4.0)
+        self.assertAlmostEqual(rows["vm-float-loop-f64"]["time_delta_pct"], -75.0)
+        self.assertAlmostEqual(
+            rows["cold-start-probe"]["phases"]["decode_verify_ns"]["delta_pct"], -50.0
+        )
+        markdown = render_markdown(report)
+        self.assertIn("`vm-float-loop-f64`", markdown)
+        self.assertIn("geomean speedup", markdown)
+
+    def test_aggregate_cold_samples_computes_medians_and_phases(self) -> None:
+        from benchmark_lib.suites import SuiteEntry, aggregate_cold_samples
+
+        entry = SuiteEntry("cold-start-probe", "cold-start-probe", work=10, warmups=0, iterations=3, cold_subprocess=True)
+        samples = [
+            {
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 3_000,
+                "median_allocations": 30,
+                "median_allocated_bytes": 3000,
+                "median_deallocated_bytes": 2000,
+                "median_peak_live_bytes": 1000,
+                "rss_bytes": 10_000,
+                "peak_rss_bytes": 12_000,
+                "phases": {"init_host_ns": 300, "decode_verify_ns": 900},
+            },
+            {
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 1_000,
+                "median_allocations": 10,
+                "median_allocated_bytes": 1000,
+                "median_deallocated_bytes": 800,
+                "median_peak_live_bytes": 500,
+                "rss_bytes": 8_000,
+                "peak_rss_bytes": 9_000,
+                "phases": {"init_host_ns": 100, "decode_verify_ns": 500},
+            },
+            {
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 2_000,
+                "median_allocations": 20,
+                "median_allocated_bytes": 2000,
+                "median_deallocated_bytes": 1500,
+                "median_peak_live_bytes": 750,
+                "rss_bytes": 9_000,
+                "peak_rss_bytes": 11_000,
+                "phases": {"init_host_ns": 200, "decode_verify_ns": 700},
+            },
+        ]
+        result = aggregate_cold_samples(samples, entry)
+        self.assertEqual(result["samples"], 3)
+        self.assertEqual(result["min_ns"], 1_000)
+        self.assertEqual(result["median_ns"], 2_000)
+        self.assertEqual(result["max_ns"], 3_000)
+        self.assertEqual(result["rss_bytes"], 9_000)
+        self.assertEqual(result["phases"], {"decode_verify_ns": 700, "init_host_ns": 200})
+
+
 if __name__ == "__main__":
     unittest.main()

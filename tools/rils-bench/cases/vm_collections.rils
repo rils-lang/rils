@@ -1,0 +1,133 @@
+fn string_keys() -> [string; 32] {
+    [
+        "key_alpha_00", "key_beta_01", "key_gamma_02", "key_delta_03",
+        "key_epsilon_04", "key_zeta_05", "key_eta_06", "key_theta_07",
+        "key_iota_08", "key_kappa_09", "key_lambda_10", "key_mu_11",
+        "key_nu_12", "key_xi_13", "key_omicron_14", "key_pi_15",
+        "key_rho_16", "key_sigma_17", "key_tau_18", "key_upsilon_19",
+        "key_phi_20", "key_chi_21", "key_psi_22", "key_omega_23",
+        "key_amber_24", "key_bronze_25", "key_cobalt_26", "key_dusk_27",
+        "key_ember_28", "key_flint_29", "key_granite_30", "key_harbor_31",
+    ]
+}
+
+pub fn hash_map_strings(count: i32) -> i32 {
+    let keys = string_keys();
+    let mut counts: HashMap<string, i32> = HashMap::new();
+    let mut i = 0;
+    let mut slot: usize = 0usize;
+    while i < count {
+        let key = keys[slot].clone();
+        let previous = counts.get_cloned(&key).unwrap_or(0);
+        counts.insert(key, previous + 1);
+        slot = (slot + 1usize) % 32usize;
+        i = i + 1;
+    }
+    let mut total = 0;
+    let mut index: usize = 0usize;
+    let mut weight = 1;
+    while index < 32usize {
+        total = total + weight * counts.get_cloned(&keys[index]).unwrap_or(0);
+        index = index + 1usize;
+        weight = weight + 1;
+    }
+    total
+}
+
+pub fn btree_map_ints(count: i32) -> i32 {
+    let mut counts: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut i = 0;
+    while i < count {
+        let key = (i * 19 + 7) % 64;
+        let previous = counts.get_cloned(&key).unwrap_or(0);
+        counts.insert(key, previous + 1);
+        i = i + 1;
+    }
+    let mut total = 0;
+    let mut key = 0;
+    while key < 64 {
+        if counts.contains_key(&key) {
+            total = total + (key + 1) * counts.get_cloned(&key).unwrap_or(0);
+        }
+        key = key + 1;
+    }
+    total
+}
+
+pub fn btree_map_strings(count: i32) -> i32 {
+    let keys = string_keys();
+    let mut counts: BTreeMap<string, i32> = BTreeMap::new();
+    let mut i = 0;
+    let mut slot: usize = 3usize;
+    while i < count {
+        let key = keys[slot].clone();
+        let previous = counts.get_cloned(&key).unwrap_or(0);
+        counts.insert(key, previous + 1);
+        slot = (slot + 7usize) % 32usize;
+        i = i + 1;
+    }
+    let mut total = 0;
+    let mut index: usize = 0usize;
+    let mut weight = 1;
+    while index < 32usize {
+        total = total + weight * counts.get_cloned(&keys[index]).unwrap_or(0);
+        index = index + 1usize;
+        weight = weight + 1;
+    }
+    total
+}
+
+pub fn btree_set_ints(count: i32) -> usize {
+    let mut set: BTreeSet<i32> = BTreeSet::new();
+    let mut i = 0;
+    let mut hits: usize = 0usize;
+    while i < count {
+        let key = (i * 13 + 5) % 64;
+        if set.contains(&key) {
+            hits = hits + 1usize;
+            set.remove(&key);
+        } else {
+            set.insert(key);
+        }
+        i = i + 1;
+    }
+    hits + set.len()
+}
+
+pub fn vec_deque_ops(count: i32) -> i32 {
+    let mut deque: VecDeque<i32> = VecDeque::new();
+    let mut i = 0;
+    let mut acc = 0;
+    while i < count {
+        deque.push_back(i % 101);
+        if deque.len() > 32usize {
+            let popped = deque.pop_front().unwrap_or(0);
+            acc = (acc + popped) % 1000003;
+        }
+        i = i + 1;
+    }
+    while deque.len() > 0usize {
+        let popped = deque.pop_front().unwrap_or(0);
+        acc = (acc + popped) % 1000003;
+    }
+    acc
+}
+
+pub fn binary_heap_ops(count: i32) -> i32 {
+    let mut heap: BinaryHeap<i32> = BinaryHeap::new();
+    let mut i = 0;
+    let mut acc = 0;
+    while i < count {
+        heap.push((i * 37 + 11) % 257);
+        if heap.len() > 32usize {
+            let top = heap.pop().unwrap_or(0);
+            acc = (acc + top) % 1000003;
+        }
+        i = i + 1;
+    }
+    while heap.len() > 0usize {
+        let top = heap.pop().unwrap_or(0);
+        acc = (acc + top) % 1000003;
+    }
+    acc
+}
