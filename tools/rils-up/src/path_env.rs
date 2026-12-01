@@ -4,6 +4,7 @@ pub(crate) fn ensure_on_user_path(directory: &Path) -> Result<bool, String> {
     imp::ensure_on_user_path(directory)
 }
 
+#[cfg(any(windows, test))]
 fn append_path_entry(current: &str, directory: &str) -> Option<String> {
     let wanted = normalize_path_entry(directory);
     if current
@@ -20,6 +21,7 @@ fn append_path_entry(current: &str, directory: &str) -> Option<String> {
     })
 }
 
+#[cfg(any(windows, test))]
 fn normalize_path_entry(entry: &str) -> String {
     entry
         .trim()
