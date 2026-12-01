@@ -20,9 +20,9 @@ rils_syntax.workspace = true
 syn = { version = "2.0", features = ["full", "fold"] }
 
 [dev-dependencies]
-rils_stdlib.workspace = true
-rils_native.workspace = true
-rils_value.workspace = true
+rils_stdlib = { path = "../rils_stdlib" }
+rils_native = { path = "../rils_native" }
+rils_value = { path = "../rils_value" }
 
 [[test]]
 name = "integration"

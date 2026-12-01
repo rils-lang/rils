@@ -39,7 +39,7 @@ fn completion_and_navigation_respect_module_let_scope() {
     for (occurrence, definition) in [
         ("{ counter }", "counter = 10"),
         ("let after = counter", "counter = 20"),
-        ("i32 { counter }\n    fn check", "counter: i32"),
+        ("i32) -> i32 { counter }", "counter: i32"),
     ] {
         let start = source.find(occurrence).unwrap() + occurrence.find("counter").unwrap();
         let expected = source.find(definition).unwrap();

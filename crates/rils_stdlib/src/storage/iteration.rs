@@ -13,7 +13,7 @@ impl<T> SequenceIter for Vec<T> {
     where
         Self: 'a;
     fn iter(&self) -> Self::IterOutput<'_> {
-        Iter::from(self.as_slice().iter().collect::<Vec<_>>())
+        Iter::from(<[T]>::iter(self).collect::<Vec<_>>())
     }
 }
 

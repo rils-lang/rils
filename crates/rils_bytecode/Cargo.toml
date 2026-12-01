@@ -21,8 +21,8 @@ rils_driver.workspace = true
 rils_stdlib.workspace = true
 
 [dev-dependencies]
-rils_native.workspace = true
-rils_runtime.workspace = true
+rils_native = { path = "../rils_native" }
+rils_runtime = { path = "../rils_runtime" }
 
 [[test]]
 name = "integration"

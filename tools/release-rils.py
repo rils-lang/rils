@@ -77,6 +77,21 @@ def workspace_version(packages: dict[str, dict[str, object]]) -> str:
     return str(versions.pop())
 
 
+def is_publish_dependency(
+    dependency: dict[str, object],
+    packages: dict[str, dict[str, object]],
+) -> bool:
+    dependency_name = dependency.get("name")
+    if dependency_name not in packages or dependency.get("path") is None:
+        return False
+    # Cargo strips path-only dev-dependencies (represented with req "*") when
+    # publishing to crates.io, so only normal, build, and versioned dev
+    # dependencies constrain publish order.
+    if dependency.get("kind") == "dev" and dependency.get("req") == "*":
+        return False
+    return True
+
+
 def publish_order(packages: dict[str, dict[str, object]]) -> list[str]:
     """Return a deterministic dependency-first order for publishable crates."""
     dependents: dict[str, set[str]] = defaultdict(set)
@@ -88,11 +103,12 @@ def publish_order(packages: dict[str, dict[str, object]]) -> list[str]:
         for dependency in dependencies:
             if not isinstance(dependency, dict):
                 continue
-            dependency_name = dependency.get("name")
-            if dependency_name not in packages or dependency.get("path") is None:
+            if not is_publish_dependency(dependency, packages):
                 continue
-            dependents[str(dependency_name)].add(name)
-            indegree[name] += 1
+            dependency_name = str(dependency["name"])
+            if name not in dependents[dependency_name]:
+                dependents[dependency_name].add(name)
+                indegree[name] += 1
 
     ready = [name for name, degree in indegree.items() if degree == 0]
     heapq.heapify(ready)
@@ -107,7 +123,8 @@ def publish_order(packages: dict[str, dict[str, object]]) -> list[str]:
     if len(order) != len(packages):
         cyclic = sorted(name for name, degree in indegree.items() if degree > 0)
         raise RuntimeError(
-            "publishable workspace packages contain a dependency cycle: "
+            "publishable workspace packages contain a dependency cycle "
+            "(use path-only dev-dependencies without a version to break test cycles): "
             + ", ".join(cyclic)
         )
     return order

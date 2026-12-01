@@ -10,6 +10,6 @@ pub trait SequenceSearch<T> {
 impl<T: PartialEq> SequenceSearch<T> for std::vec::Vec<T> {
     type SearchOutput = bool;
     fn contains(&self, value: &T) -> bool {
-        self.as_slice().contains(value)
+        <[T]>::contains(self, value)
     }
 }
