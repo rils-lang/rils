@@ -1,0 +1,21 @@
+trait Left {}
+trait Right {}
+struct Number { value: i32 }
+struct Truth { value: bool }
+impl Left for Number {}
+impl Right for Truth {}
+trait ReadLeft { type Item; fn read(&self) -> i32; }
+trait ReadRight { type Item; fn read(&self) -> bool; }
+struct Holder<T> { value: T }
+impl<T: Left> ReadLeft for Holder<T> {
+    type Item = i32;
+    fn read(&self) -> i32 { 42 }
+}
+impl<T: Right> ReadRight for Holder<T> {
+    type Item = bool;
+    fn read(&self) -> bool { true }
+}
+impl Right for Number {}
+type Both = Holder<Number>;
+let value: Both::Item = 42;
+value

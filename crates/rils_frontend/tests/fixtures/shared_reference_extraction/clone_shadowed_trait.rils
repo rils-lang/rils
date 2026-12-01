@@ -1,0 +1,32 @@
+mod outer {
+trait Clone {
+    fn clone(&self) -> i32;
+}
+
+struct Wrapper<T> { value: T }
+impl<T> Clone for Wrapper<T> {
+    fn clone(&self) -> i32 { 42 }
+}
+
+fn unrelated_trait() {
+    let mut number = 1;
+    let value = Wrapper { value: &mut number };
+    let first = Clone::clone(&value);
+    let second = <Wrapper<&mut i32> as Clone>::clone(&value);
+}
+
+mod nested {
+    trait Clone { fn clone(&self) -> i32; }
+    struct Wrapper<T> { value: T }
+    impl<T> Clone for Wrapper<T> {
+        fn clone(&self) -> i32 { 42 }
+    }
+
+    fn unrelated_nested_trait() {
+        let mut number = 1;
+        let value = Wrapper { value: &mut number };
+        let first = Clone::clone(&value);
+        let second = <Wrapper<&mut i32> as Clone>::clone(&value);
+    }
+}
+}

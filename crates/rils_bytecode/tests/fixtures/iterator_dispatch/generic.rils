@@ -1,0 +1,18 @@
+struct Once<T> { value: Option<T> }
+impl<T> Once<T> {
+    fn next(&mut self) -> i32 { 99 }
+}
+impl<T> Iterator for Once<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.value.take() }
+}
+fn first<I: Iterator>(iterator: I) -> Option<<I as Iterator>::Item> {
+    for value in iterator { return Some(value); }
+    None
+}
+let number = first(Once { value: Some(42) }).unwrap();
+let mut text_ok = false;
+for value in Once { value: Some("abc") } {
+    text_ok = value == "abc";
+}
+number == 42 && text_ok

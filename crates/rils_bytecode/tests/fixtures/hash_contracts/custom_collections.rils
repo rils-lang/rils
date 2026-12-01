@@ -1,0 +1,38 @@
+use core::hash::Hasher as HashState;
+
+#[derive(Clone)]
+struct Key { value: i32, original: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.value % 5 == other.value % 5 }
+}
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [1u8];
+        state.write(&bytes);
+    }
+}
+
+let mut map: HashMap<Key, i32> = HashMap::new();
+map.insert(Key { value: 2, original: 10 }, 11);
+let old = map.insert(Key { value: 7, original: 20 }, 22).unwrap();
+map.insert(Key { value: 3, original: 30 }, 33);
+let mut keys = map.keys_cloned();
+let original = keys.next().unwrap();
+let query = Key { value: 12, original: 90 };
+let found = map.contains_key(&query);
+let got = map.get_cloned(&query).unwrap();
+let removed = map.remove(&query).unwrap();
+let collision_key = Key { value: 3, original: 0 };
+let collision = map.contains_key(&collision_key);
+
+let mut set: HashSet<Key> = HashSet::new();
+let first = set.insert(Key { value: 2, original: 1 });
+let duplicate = set.insert(Key { value: 7, original: 2 });
+let second = set.insert(Key { value: 3, original: 3 });
+let set_query = Key { value: 12, original: 0 };
+let set_remove_key = Key { value: 7, original: 0 };
+let set_found = set.contains(&set_query);
+let set_removed = set.remove(&set_remove_key);
+old == 11 && original.original == 10 && found && got == 22 && removed == 22 && collision &&
+map.len() == 1usize && first && !duplicate && second && set_found && set_removed && set.len() == 1usize

@@ -1,0 +1,13 @@
+// The shared source is built once per invocation, outside repeated iteration.
+pub fn run(limit: i32) -> i32 {
+    let values = Vec::from([1, 2, 3, 4, 5, 6, 7, 8]);
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        for value in values.iter() {
+            total = total + (*value);
+        }
+        round = round + 1;
+    }
+    total
+}

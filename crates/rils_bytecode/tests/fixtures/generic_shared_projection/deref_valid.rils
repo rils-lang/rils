@@ -1,0 +1,11 @@
+fn borrow_once<T: Copy>(input: &mut &mut T) {
+    let intermediate = *input;
+}
+{
+    let number = 42;
+    let shared = &number;
+    let mut local = shared;
+    let mut inner = &mut local;
+    borrow_once(&mut inner);
+    number
+}

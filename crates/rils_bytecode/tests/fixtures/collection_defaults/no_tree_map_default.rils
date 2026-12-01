@@ -1,0 +1,3 @@
+mod model { pub struct BTreeMap<K, V> { key: K, value: V } }
+use model::BTreeMap as UserMap;
+<UserMap<i32, bool> as Default>::default()

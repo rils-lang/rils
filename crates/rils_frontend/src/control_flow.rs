@@ -1,33 +1,75 @@
-use std::collections::{HashMap, HashSet};
+mod coverage;
+mod patterns;
+
+use std::collections::HashMap;
 
 use crate::{
     analysis::AnalysisDiagnostic,
-    ast::{Block, EnumVariant, Expr, Literal, MatchArm, Pattern, Program, Stmt},
+    ast::{Block, Expr, Literal, MatchArm, Pattern, Program, Stmt},
+    semantic::ExpressionTypes,
     source::Span,
     types::Type,
 };
 
 pub(crate) fn analyze(
     program: &Program,
-    expression_types: &HashMap<Span, Type>,
+    expression_types: ExpressionTypes<'_>,
+    host_contract: Option<&rils_host::HostContract>,
+    module: &[String],
+    declarations: &crate::semantic::DeclarationTypeResolver,
 ) -> Vec<AnalysisDiagnostic> {
-    Checker::new(program, expression_types).run(program)
+    Checker::new(
+        program,
+        expression_types,
+        host_contract,
+        module,
+        declarations,
+    )
+    .run(program)
 }
 
 struct Checker<'a> {
-    expression_types: &'a HashMap<Span, Type>,
+    expression_types: ExpressionTypes<'a>,
     enums: HashMap<String, Vec<String>>,
+    impl_type: Option<Type>,
+    declarations: &'a crate::semantic::DeclarationTypeResolver,
+    module: Vec<String>,
     diagnostics: Vec<AnalysisDiagnostic>,
 }
 
 impl<'a> Checker<'a> {
-    fn new(program: &Program, expression_types: &'a HashMap<Span, Type>) -> Self {
+    fn new(
+        program: &Program,
+        expression_types: ExpressionTypes<'a>,
+        host_contract: Option<&rils_host::HostContract>,
+        module: &[String],
+        declarations: &'a crate::semantic::DeclarationTypeResolver,
+    ) -> Self {
         let mut checker = Self {
             expression_types,
+            declarations,
+            module: module.to_vec(),
             enums: HashMap::new(),
+            impl_type: None,
             diagnostics: Vec::new(),
         };
-        checker.collect_enums(&program.statements);
+        if let Some(host) = host_contract {
+            for declaration in host.types() {
+                if let Some(host_enum) = declaration.enum_definition.as_ref() {
+                    checker.enums.insert(
+                        declaration.name.clone(),
+                        host_enum
+                            .variants
+                            .keys()
+                            .cloned()
+                            // An unnamed bit combination can only be covered by a catch-all.
+                            .chain(host_enum.flags.then(|| "_".to_owned()))
+                            .collect(),
+                    );
+                }
+            }
+        }
+        checker.collect_enums(&program.statements, &mut module.to_vec());
         checker
     }
 
@@ -36,27 +78,24 @@ impl<'a> Checker<'a> {
         self.diagnostics
     }
 
-    fn collect_enums(&mut self, statements: &[Stmt]) {
+    fn collect_enums(&mut self, statements: &[Stmt], module: &mut Vec<String>) {
         for statement in statements {
-            let statement = match statement {
-                Stmt::Public { statement, .. } => statement.as_ref(),
-                statement => statement,
-            };
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.collect_enums(statements),
+                } => {
+                    module.push(name.clone());
+                    self.collect_enums(statements, module);
+                    module.pop();
+                }
                 Stmt::Enum { name, variants, .. } => {
                     self.enums.insert(
-                        name.clone(),
+                        crate::semantic::source_type_path(module, name),
                         variants
                             .iter()
-                            .map(|variant| match variant {
-                                EnumVariant::Unit { name, .. }
-                                | EnumVariant::Tuple { name, .. }
-                                | EnumVariant::Record { name, .. } => name.clone(),
-                            })
+                            .map(|variant| variant.name().to_owned())
                             .collect(),
                     );
                 }
@@ -84,24 +123,39 @@ impl<'a> Checker<'a> {
 
     fn statement(&mut self, statement: &Stmt) -> bool {
         match statement {
-            Stmt::Public { statement, .. } => self.statement(statement),
             Stmt::Module {
+                name,
                 statements: Some(statements),
                 ..
             } => {
+                self.module.push(name.clone());
                 self.statements(statements);
+                self.module.pop();
                 true
             }
             Stmt::Function {
-                return_type, body, ..
+                attributes,
+                return_type,
+                body,
+                ..
             } => {
-                self.function(return_type.as_ref(), body);
+                if !crate::ast::has_compiler_internal_attribute(attributes) {
+                    self.function(return_type.as_ref(), body);
+                }
                 true
             }
-            Stmt::Impl { methods, .. } => {
+            Stmt::Impl {
+                target, methods, ..
+            } => {
+                let previous = self
+                    .impl_type
+                    .replace(self.declarations.resolve(target, &self.module));
                 for method in methods {
-                    self.function(method.return_type.as_ref(), &method.body);
+                    if !crate::ast::has_compiler_internal_attribute(&method.attributes) {
+                        self.function(method.return_type.as_ref(), &method.body);
+                    }
                 }
+                self.impl_type = previous;
                 true
             }
             Stmt::While {
@@ -261,6 +315,7 @@ impl<'a> Checker<'a> {
             Expr::Literal { .. }
             | Expr::Variable { .. }
             | Expr::Path { .. }
+            | Expr::GenericPath { .. }
             | Expr::QualifiedPath { .. } => true,
         }
     }
@@ -268,52 +323,62 @@ impl<'a> Checker<'a> {
     fn check_match(&mut self, value: &Expr, arms: &[MatchArm]) -> bool {
         let ty = self
             .expression_types
-            .get(&value.span())
+            .get(value)
             .cloned()
             .unwrap_or(Type::Unknown);
-        let domain = match_domain(&ty, &self.enums);
-        let mut covered = HashSet::new();
-        let mut catch_all = false;
-
+        let mut coverage = coverage::MatchCoverage::default();
         for arm in arms {
-            let coverage = pattern_coverage(&arm.pattern, &ty, &self.enums);
-            let domain_already_covered = domain
-                .as_ref()
-                .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
-            let unreachable = catch_all
-                || domain_already_covered
-                || (!coverage.is_empty() && coverage.iter().all(|key| covered.contains(key)));
-            if unreachable {
+            let pattern = self.expression_types.arm_pattern(arm);
+            let Some(pattern) = self.coverage_pattern(pattern, &ty) else {
+                continue;
+            };
+            if !coverage.insert(self, pattern, &ty) {
                 self.diagnostics.push(AnalysisDiagnostic::warning(
                     "unreachable match arm",
                     arm.pattern.span(),
                 ));
-                continue;
-            }
-            if coverage.is_empty() && is_irrefutable(&arm.pattern) {
-                catch_all = true;
-            } else {
-                covered.extend(coverage);
             }
         }
 
-        let exhaustive = catch_all
-            || domain
-                .as_ref()
-                .is_some_and(|domain| domain.iter().all(|key| covered.contains(key)));
-        if !exhaustive && let Some(domain) = domain {
-            let missing = domain
-                .into_iter()
-                .filter(|key| !covered.contains(key))
-                .collect::<Vec<_>>();
-            if !missing.is_empty() {
-                self.diagnostics.push(AnalysisDiagnostic::error(
-                    format!("non-exhaustive match; missing {}", missing.join(", ")),
-                    value.span(),
-                ));
+        if let Some(missing) = coverage.missing(self, &ty) {
+            if missing.is_empty() {
+                return true;
             }
+            self.diagnostics.push(AnalysisDiagnostic::error(
+                format!("non-exhaustive match; missing {}", missing.join(", ")),
+                value.span(),
+            ));
         }
-        exhaustive
+        false
+    }
+}
+
+/// A branch that exits its enclosing control flow contributes no result to a type join.
+pub(crate) fn block_diverges(block: &Block) -> bool {
+    block.statements.iter().any(|statement| match statement {
+        Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => true,
+        Stmt::Loop { body, .. } => !block_contains_break(body),
+        Stmt::Expr { expression, .. }
+        | Stmt::Let {
+            initializer: expression,
+            ..
+        } => expression_diverges(expression),
+        _ => false,
+    })
+}
+
+pub(crate) fn expression_diverges(expression: &Expr) -> bool {
+    match expression {
+        Expr::Block(block) => block_diverges(block),
+        Expr::If {
+            then_branch,
+            else_branch: Some(branch),
+            ..
+        } => block_diverges(then_branch) && expression_diverges(branch),
+        Expr::Match { arms, .. } => {
+            !arms.is_empty() && arms.iter().all(|arm| expression_diverges(&arm.expression))
+        }
+        _ => false,
     }
 }
 
@@ -357,99 +422,6 @@ fn expression_can_produce_unit(expression: &Expr) -> bool {
     }
 }
 
-fn match_domain(ty: &Type, enums: &HashMap<String, Vec<String>>) -> Option<Vec<String>> {
-    match ty {
-        Type::Bool => Some(vec!["true".into(), "false".into()]),
-        Type::Option(inner) => Some(
-            variant_domain("Some", inner, enums)
-                .into_iter()
-                .chain(["None".into()])
-                .collect(),
-        ),
-        Type::Result(ok, error) => Some(
-            variant_domain("Ok", ok, enums)
-                .into_iter()
-                .chain(variant_domain("Err", error, enums))
-                .collect(),
-        ),
-        Type::Named { name, .. } => enums.get(name).cloned(),
-        _ => None,
-    }
-}
-
-fn variant_domain(prefix: &str, inner: &Type, enums: &HashMap<String, Vec<String>>) -> Vec<String> {
-    match_domain(inner, enums).map_or_else(
-        || vec![prefix.into()],
-        |domain| {
-            domain
-                .into_iter()
-                .map(|key| format!("{prefix}({key})"))
-                .collect()
-        },
-    )
-}
-
-fn pattern_coverage(
-    pattern: &Pattern,
-    ty: &Type,
-    enums: &HashMap<String, Vec<String>>,
-) -> Vec<String> {
-    match pattern {
-        Pattern::Literal {
-            value: Literal::Bool(value),
-            ..
-        } if matches!(ty, Type::Bool) => vec![value.to_string()],
-        Pattern::Literal { value, .. } => literal_key(value).into_iter().collect(),
-        Pattern::Some { inner, .. } => {
-            let Type::Option(inner_type) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Some", inner_type, enums);
-            }
-            pattern_coverage(inner, inner_type, enums)
-                .into_iter()
-                .map(|key| format!("Some({key})"))
-                .collect()
-        }
-        Pattern::None { .. } if matches!(ty, Type::Option(_)) => vec!["None".into()],
-        Pattern::Ok { inner, .. } => {
-            let Type::Result(ok_type, _) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Ok", ok_type, enums);
-            }
-            pattern_coverage(inner, ok_type, enums)
-                .into_iter()
-                .map(|key| format!("Ok({key})"))
-                .collect()
-        }
-        Pattern::Err { inner, .. } => {
-            let Type::Result(_, error_type) = ty else {
-                return Vec::new();
-            };
-            if is_irrefutable(inner) {
-                return variant_domain("Err", error_type, enums);
-            }
-            pattern_coverage(inner, error_type, enums)
-                .into_iter()
-                .map(|key| format!("Err({key})"))
-                .collect()
-        }
-        Pattern::TupleVariant { path, fields, .. } if fields.iter().all(is_irrefutable) => {
-            path.last().cloned().into_iter().collect()
-        }
-        Pattern::Record { path, fields, .. }
-            if fields.iter().all(|(_, pattern)| is_irrefutable(pattern)) =>
-        {
-            path.last().cloned().into_iter().collect()
-        }
-        Pattern::Path { path, .. } => path.last().cloned().into_iter().collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn literal_key(literal: &Literal) -> Option<String> {
     match literal {
         Literal::Unit => Some("literal:()".into()),
@@ -466,11 +438,17 @@ fn literal_key(literal: &Literal) -> Option<String> {
         Literal::U64(value) => Some(format!("literal:u64:{value}")),
         Literal::U128(value) => Some(format!("literal:u128:{value}")),
         Literal::Usize(value) => Some(format!("literal:usize:{value}")),
-        Literal::F32(value) => Some(format!("literal:f32:{:08x}", value.to_bits())),
-        Literal::F64(value) => Some(format!("literal:f64:{:016x}", value.to_bits())),
+        // Literal equality treats both signs of zero alike.
+        Literal::F32(value) => {
+            let bits = if *value == 0.0 { 0 } else { value.to_bits() };
+            Some(format!("literal:f32:{bits:08x}"))
+        }
+        Literal::F64(value) => {
+            let bits = if *value == 0.0 { 0 } else { value.to_bits() };
+            Some(format!("literal:f64:{bits:016x}"))
+        }
         Literal::Char(value) => Some(format!("literal:char:{value:?}")),
-        Literal::Integer(value) => Some(format!("literal:integer:{value}")),
-        Literal::Float(value) => Some(format!("literal:f64:{:016x}", value.to_bits())),
+        Literal::Integer(_) | Literal::Float(_) => None,
         Literal::String(value) => Some(format!("literal:{value:?}")),
     }
 }
@@ -482,7 +460,6 @@ fn block_contains_break(block: &Block) -> bool {
 fn statement_contains_break(statement: &Stmt) -> bool {
     match statement {
         Stmt::Break { .. } => true,
-        Stmt::Public { statement, .. } => statement_contains_break(statement),
         Stmt::Expr { expression, .. } => expression_contains_break(expression),
         Stmt::While { .. }
         | Stmt::Loop { .. }
@@ -514,14 +491,9 @@ fn expression_contains_break(expression: &Expr) -> bool {
     }
 }
 
-fn is_irrefutable(pattern: &Pattern) -> bool {
-    matches!(pattern, Pattern::Wildcard { .. } | Pattern::Binding { .. })
-}
-
 fn statement_span(statement: &Stmt) -> Span {
     match statement {
-        Stmt::Public { span, .. }
-        | Stmt::Module { span, .. }
+        Stmt::Module { span, .. }
         | Stmt::Use { span, .. }
         | Stmt::Let { span, .. }
         | Stmt::Function { span, .. }

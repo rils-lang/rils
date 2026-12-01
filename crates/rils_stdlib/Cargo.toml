@@ -1,0 +1,26 @@
+[package]
+autotests = false
+name = "rils_stdlib"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Rust source definitions for the Rils standard library"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hashbrown = { version = "0.17", default-features = false }
+rils_stdlib_macros.workspace = true
+rils_syntax.workspace = true
+rils_native.workspace = true
+rils_value.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# This declaration fixture provides a mock schema in the crate root.
+[[test]]
+name = "mixed_declarations"
+path = "tests/mixed_declarations.rs"

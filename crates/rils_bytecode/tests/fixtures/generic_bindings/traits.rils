@@ -1,0 +1,18 @@
+struct Token { value: i32 }
+trait Factory { fn create() -> Self; }
+impl Factory for Token { fn create() -> Self { Token { value: 7 } } }
+fn build<T: Factory>() -> T { <T as Factory>::create() }
+fn associated<T: Factory>() -> T { T::create() }
+fn reset<T: Default>(value: T) -> T { T::default() }
+fn marker<T: Default>() -> bool { let unused: T = <T as Default>::default(); true }
+fn checked<T: Clone + Eq + Hash + Debug>(value: T) -> T { value }
+let token = build::<Token>();
+let other = associated::<Token>();
+let pair = reset((true, 'x'));
+let array = reset([1, 2, 3]);
+let typed = marker::<char>;
+assert!(token.value == 7 && other.value == 7 && pair == (false, '\0'));
+assert!(array == [0, 0, 0] && typed());
+assert!(checked(true) && checked('x') == 'x' && checked(()) == ());
+assert!(checked(Some((1, "owned"))).is_some());
+true

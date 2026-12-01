@@ -1,0 +1,9 @@
+use core::default::Default as Initial;
+type Flag = bool;
+type Character = char;
+type Empty = ();
+let flag = Flag::default();
+let character = Character::default();
+let empty = <Empty as Initial>::default();
+assert!(!flag && character == '\0' && empty == ());
+true

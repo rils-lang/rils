@@ -1,14 +1,10 @@
 use super::*;
 
-pub(super) fn integer_intrinsic_completion(item: &rils_builtins::IntrinsicDeclaration) -> Value {
-    let detail = match item.kind {
-        rils_builtins::IntrinsicKind::Method => {
-            format!("fn {}(...) -> {:?}", item.name, item.signature.result)
-        }
-        rils_builtins::IntrinsicKind::AssociatedFunction => {
-            format!("fn {}(value) -> {:?}", item.name, item.signature.result)
-        }
-    };
+pub(super) fn intrinsic_completion(
+    item: &rils_builtins::IntrinsicDeclaration,
+    target: &Type,
+) -> Value {
+    let detail = rils_frontend::analysis::NativeMethod::intrinsic(item, target).detail();
     json!({
         "label": detail,
         "filterText": item.name,
@@ -20,41 +16,69 @@ pub(super) fn integer_intrinsic_completion(item: &rils_builtins::IntrinsicDeclar
     })
 }
 
-pub(super) fn integer_constant_completion(
-    item: &rils_builtins::IntegerConstantDeclaration,
-) -> Value {
-    json!({
-        "label": item.name,
-        "kind": 21,
-        "detail": format!("const {}: {:?}", item.name, item.value_type),
-        "documentation": { "kind": "markdown", "value": item.documentation },
-        "sortText": format!("0_{}", item.name)
-    })
-}
-
-pub(super) fn float_constant_completion(item: &rils_builtins::FloatConstantDeclaration) -> Value {
-    json!({
-        "label": item.name,
-        "kind": 21,
-        "detail": format!("const {}: Self", item.name),
-        "documentation": { "kind": "markdown", "value": item.documentation },
-        "sortText": format!("0_{}", item.name)
-    })
-}
-
-pub(super) fn builtin_member_completion(ty: &Type, member: &rils_builtins::BuiltinMember) -> Value {
-    let detail = rils_frontend::standard_library::builtin_member_type(ty, member.name)
-        .map(|member_type| function_declaration(member.name, &member_type))
-        .unwrap_or_else(|| format!("fn {}(...) ", member.name));
-    json!({
-        "label": detail,
+pub(super) fn builtin_member_completion(
+    ty: &Type,
+    member: &rils_builtins::BuiltinMember,
+) -> Option<Value> {
+    let constant = member.kind == rils_builtins::BuiltinMemberKind::Constant;
+    let detail = if constant {
+        rils_frontend::standard_library::builtin_associated_member_type(ty, member.name)
+            .map(|value_type| format!("const {}: {value_type}", member.name))
+    } else {
+        rils_frontend::standard_library::builtin_member_type(ty, member.name)
+            .and_then(|ty| rils_frontend::analysis::NativeMethod::member(member, ty))
+            .map(|method| method.detail())
+    }?;
+    Some(json!({
+        "label": if constant { member.name } else { &detail },
         "filterText": member.name,
         "insertText": member.name,
-        "kind": 2,
+        "kind": if constant { 21 } else { 2 },
         "detail": detail,
         "documentation": { "kind": "markdown", "value": member.documentation },
         "sortText": format!("0_{}", member.name)
-    })
+    }))
+}
+
+pub(super) fn builtin_trait_member_completion(
+    ty: &Type,
+    owner: &str,
+    member: &rils_builtins::BuiltinMember,
+) -> Option<Value> {
+    let detail = rils_frontend::standard_library::builtin_trait_member_type(owner, ty, member.name)
+        .and_then(|ty| rils_frontend::analysis::NativeMethod::member(member, ty))
+        .map(|method| method.detail())?;
+    Some(json!({
+        "label": detail, "filterText": member.name, "insertText": member.name,
+        "kind": 2, "detail": detail,
+        "documentation": { "kind": "markdown", "value": member.documentation },
+        "sortText": format!("0_{}", member.name)
+    }))
+}
+
+/// Use the occurrence immediately to the left of the dot, including during edit recovery.
+pub(super) fn receiver_at_dot<'a>(
+    analysis: &'a DocumentAnalysis,
+    source: rils_frontend::SourceId,
+    text: &str,
+    dot: usize,
+) -> Option<&'a Type> {
+    let end = text.get(..dot)?.trim_end().len();
+    analysis
+        .typeck_results
+        .expression_type_ending_at(source, end)
+        .map(|(_, ty)| ty)
+        .or_else(|| {
+            let name = identifier_before(text, end)?;
+            let span = Span::in_source(source, end - name.len(), end);
+            analysis
+                .symbols
+                .iter()
+                .find(|symbol| symbol.span == span && symbol.name == name)?
+                .inferred_type
+                .as_ref()
+        })
+        .filter(|ty| **ty != Type::Unknown)
 }
 
 pub(super) fn method_completion_target(text: &str, byte_offset: usize) -> Option<(usize, String)> {
@@ -87,7 +111,7 @@ pub(super) fn identifier_before(text: &str, end: usize) -> Option<&str> {
 }
 
 pub(super) fn analysis(document: &Document) -> Option<&DocumentAnalysis> {
-    document.analysis.as_ref().ok()
+    document.analysis.as_deref().ok()
 }
 
 pub(super) fn completion_target(text: &str, byte_offset: usize) -> Option<(String, String)> {
@@ -205,10 +229,6 @@ pub(super) fn resolve_path_alias(text: &str, qualifier: &str) -> String {
         && let Ok(program) = parse(tokens)
     {
         for statement in &program.statements {
-            let statement = match statement {
-                Stmt::Public { statement, .. } => statement.as_ref(),
-                statement => statement,
-            };
             let Stmt::Use { imports, .. } = statement else {
                 continue;
             };
@@ -220,20 +240,6 @@ pub(super) fn resolve_path_alias(text: &str, qualifier: &str) -> String {
                 return suffix.map_or(path.clone(), |suffix| format!("{path}::{suffix}"));
             }
         }
-    }
-    for line in text.lines() {
-        let Some(import) = line.trim().strip_prefix("use ") else {
-            continue;
-        };
-        let import = import.trim_end_matches(';').trim();
-        let (path, alias) = import.split_once(" as ").map_or_else(
-            || (import, import.rsplit("::").next().unwrap_or(import)),
-            |(path, alias)| (path.trim(), alias.trim()),
-        );
-        if alias != root {
-            continue;
-        }
-        return suffix.map_or_else(|| path.to_owned(), |suffix| format!("{path}::{suffix}"));
     }
     qualifier.to_owned()
 }
@@ -265,73 +271,6 @@ pub(super) fn module_segments(path: &str) -> Vec<String> {
     path.split("::")
         .filter(|segment| !segment.is_empty())
         .map(str::to_owned)
-        .collect()
-}
-
-pub(super) fn join_module_path(parent: &str, child: &str) -> String {
-    if parent.is_empty() {
-        child.to_owned()
-    } else {
-        format!("{parent}::{child}")
-    }
-}
-
-pub(super) fn public_completion_items(statement: &Stmt, prefix: &str) -> Vec<Value> {
-    if let Stmt::Use { imports, .. } = statement {
-        return imports
-            .iter()
-            .filter_map(|import| {
-                let name = import.binding_name()?;
-                name.starts_with(prefix).then(|| {
-                    json!({
-                        "label": name,
-                        "kind": 18,
-                        "detail": format!("use {}", import.path.join("::")),
-                        "sortText": format!("1_{name}")
-                    })
-                })
-            })
-            .collect();
-    }
-    let (name, kind, detail) = match statement {
-        Stmt::Function {
-            name,
-            parameters,
-            return_type,
-            ..
-        } => {
-            let parameters = parameters
-                .iter()
-                .map(|parameter| match &parameter.type_annotation {
-                    Some(ty) => format!("{}: {ty}", parameter.name),
-                    None => parameter.name.clone(),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let result = return_type
-                .as_ref()
-                .map_or(String::new(), |ty| format!(" -> {ty}"));
-            (name, 3, format!("fn {name}({parameters}){result}"))
-        }
-        Stmt::Struct { name, .. } => (name, 22, format!("struct {name}")),
-        Stmt::Enum { name, .. } => (name, 13, format!("enum {name}")),
-        Stmt::Trait { name, .. } => (name, 8, format!("trait {name}")),
-        Stmt::TypeAlias { name, target, .. } => (name, 25, format!("type {name} = {target}")),
-        Stmt::Module { name, .. } => (name, 9, format!("module {name}")),
-        _ => return Vec::new(),
-    };
-    name.starts_with(prefix)
-        .then(|| {
-            json!({
-                "label": detail,
-                "filterText": name,
-                "insertText": name,
-                "kind": kind,
-                "detail": detail,
-                "sortText": format!("1_{name}")
-            })
-        })
-        .into_iter()
         .collect()
 }
 
@@ -371,12 +310,33 @@ pub(super) fn signature_declaration(name: &str, signature: &FunctionSignature) -
     function_declaration(name, &signature.as_type())
 }
 
-pub(super) fn diagnostics(
+pub(super) fn host_function_detail(
+    name: &str,
+    function: &rils_host::HostFunctionDeclaration,
+) -> String {
+    let mut parameters = function
+        .signature
+        .parameters
+        .as_ref()
+        .map(|types| types.iter().map(Type::to_string).collect::<Vec<_>>())
+        .unwrap_or_else(|| vec!["...".into()]);
+    if let (Some(receiver), Some(first)) = (function.receiver, parameters.first_mut()) {
+        *first = receiver.as_str().to_owned();
+    }
+    format!(
+        "fn {name}({}) -> {}",
+        parameters.join(", "),
+        function.signature.return_type
+    )
+}
+
+pub(super) fn diagnostics<T: std::borrow::Borrow<DocumentAnalysis>>(
     text: &str,
-    result: &Result<DocumentAnalysis, FrontendError>,
+    result: &Result<T, FrontendError>,
 ) -> Vec<Value> {
     match result {
         Ok(analysis) => analysis
+            .borrow()
             .diagnostics
             .iter()
             .map(|diagnostic| {
@@ -506,12 +466,40 @@ pub(super) fn function_declaration(name: &str, ty: &Type) -> String {
             parameters: Some(parameters),
             return_type,
         } => {
+            let mut generics = Vec::new();
+            for parameter in parameters {
+                match parameter {
+                    Type::BoundVariable { name, bounds } => {
+                        let bounds = bounds
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        let declaration = format!("{name}: {bounds}");
+                        if !generics.contains(&declaration) {
+                            generics.push(declaration);
+                        }
+                    }
+                    Type::ArrayParameter { length, .. } => {
+                        let declaration = format!("const {length}: usize");
+                        if !generics.contains(&declaration) {
+                            generics.push(declaration);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let generics = if generics.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", generics.join(", "))
+            };
             let parameters = parameters
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("fn {name}({parameters}) -> {return_type}")
+            format!("fn {name}{generics}({parameters}) -> {return_type}")
         }
         _ => format!("fn {name}: {ty}"),
     }
@@ -536,7 +524,7 @@ pub(super) fn semantic_token_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Variable => 0,
         SymbolKind::Parameter => 1,
         SymbolKind::Function => 2,
-        SymbolKind::Macro => 2,
+        SymbolKind::Macro => 12,
         SymbolKind::Type => 3,
         SymbolKind::Trait => 6,
         SymbolKind::Field => 7,

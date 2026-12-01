@@ -36,7 +36,7 @@ rg -n "host|binding|module|capability|pub fn|\.rils" .
 ## Preserve ownership and references
 
 - Assume assignment, argument passing, return, and owning iteration move every non-Copy value.
-- Call `clone(&value)` only when an independent owned copy is required; do not insert cloning merely to silence an ownership error without checking the data flow.
+- Call `value.clone()` only when an independent owned copy is required; do not insert cloning merely to silence an ownership error without checking the data flow.
 - Use `&T` and `&mut T` only as lexical local references or parameters.
 - Never return a reference, capture one in a closure, store one in an owning value, or place one in a global.
 - Allow multiple `&mut` references to the same place when useful; Rils intentionally does not enforce Rust's unique mutable borrowing rule.
@@ -60,7 +60,7 @@ Read [references/bytecode-and-csharp.md](references/bytecode-and-csharp.md) when
 ## Validate changes
 
 1. Run the project's documented Rils analyzer, check, or test command.
-2. If working in the Rils source repository, run a script with `cargo run -- path/to/script.rils` and add an example or automated test when changing reusable language behavior.
+2. If working in the Rils source repository, run a script with `cargo run -p rils_cli -- path/to/script.rils` and add an example or automated test when changing reusable language behavior.
 3. For bytecode packaging changes, exercise `rils compile`, `rils verify`, and `rils run`; test corrupt or incompatible input as well as a valid round trip.
 4. For C# facade changes, regenerate low-level bindings with the repository's Python generator, build the facade, and run its managed/native smoke test.
 5. If the Unity project owns validation, run its EditMode or PlayMode tests and confirm diagnostics retain the `.rils` file and source span.

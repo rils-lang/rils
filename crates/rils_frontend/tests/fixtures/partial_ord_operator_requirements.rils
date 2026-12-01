@@ -1,0 +1,7 @@
+struct Missing { value: i32 }
+fn invalid_generic<T>(left: T, right: T) -> bool { left < right }
+fn valid_generic<T: PartialOrd>(left: T, right: T) -> bool { left < right }
+fn valid_total<T: Ord>(left: T, right: T) -> bool { left < right }
+let left = Missing { value: 1 };
+let right = Missing { value: 2 };
+left < right;

@@ -1,0 +1,6 @@
+let value: f64 = f64::default();
+let qualified = <f64 as Default>::default();
+assert!(value == 0.0f64 && qualified == 0.0f64);
+assert!({ let _checked: f64 = value; true } && { let _checked: f64 = qualified; true });
+assert!(value.is_sign_positive() && qualified.is_sign_positive());
+value

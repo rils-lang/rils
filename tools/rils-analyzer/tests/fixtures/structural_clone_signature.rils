@@ -1,0 +1,1 @@
+fn duplicate(value: string) -> string { value.clone() }

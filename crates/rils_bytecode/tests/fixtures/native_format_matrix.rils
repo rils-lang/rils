@@ -1,0 +1,33 @@
+struct Label { value: i32 }
+
+impl Display for Label {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("custom ").unwrap();
+        formatter.write_str("display")
+    }
+}
+
+impl Debug for Label {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("custom ").unwrap();
+        formatter.write_str("debug")
+    }
+}
+
+#[derive(Debug)]
+struct Wrapper { label: Label }
+
+let number = 42i16;
+let fields = (42i16, 1.25f32, "é水🦋\n\"\\", '\n');
+let text = "é水🦋\n\"\\";
+println!("{:+08}|{:#010x}|{:#b}|{:#o}|{:X}", number, number, number, number, number);
+println!("{:+08}|{:#010x}|{:#b}|{:#o}|{:X}", &fields.0, &fields.0, &fields.0, &fields.0, &fields.0);
+println!("{:+08.2}|{:.2e}|{:.2E}", 1.25f32, 1.25f64, 1.25f64);
+println!("{:+08.2}|{:.2e}|{:.2E}", &fields.1, &fields.1, &fields.1);
+println!("{:*^6.3}|{:?}|{:?}", &text, &text, '\n');
+println!("{:*^6.3}|{:?}|{:?}", &fields.2, &fields.2, &fields.3);
+let label = Label { value: 42 };
+println!("{}|{:?}|{:>16}", &label, &label, &label);
+let wrapper = Wrapper { label: label };
+println!("{:?}", &wrapper);
+42

@@ -1,0 +1,4 @@
+mod values {
+    const Item: i32 = 1;
+    struct Item { value: i32 }
+}

@@ -1,0 +1,4 @@
+type IntCell = Cell<i32>;
+fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
+let cell = IntCell::new(21);
+read(&cell) + IntCell::get(&cell) == 42 && Cell::get(&cell) == 21

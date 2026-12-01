@@ -1,0 +1,9 @@
+struct Key { value: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+    fn ne(&self, other: &Self) -> bool { self.value < other.value }
+}
+let a = Key { value: 1 };
+let b = Key { value: 2 };
+let c = Key { value: 1 };
+(a == c) && (a != b) && !(b != a) && a.value == 1 && b.value == 2

@@ -1,0 +1,21 @@
+mod api {
+    use core::cmp::PartialOrd as Compare;
+    pub trait Ordered<Rhs>: Compare<Rhs> {}
+}
+struct Left { value: i32 }
+struct Right { value: i32 }
+impl PartialEq<Right> for Left {
+    fn eq(&self, other: &Right) -> bool { self.value == other.value }
+}
+impl PartialOrd<Right> for Left {
+    fn partial_cmp(&self, other: &Right) -> Option<Ordering> {
+        self.value.partial_cmp(&other.value)
+    }
+}
+impl api::Ordered<Right> for Left {}
+fn compare<T: api::Ordered<U>, U>(left: &T, right: &U) -> bool {
+    left.lt(right) && !left.eq(right) && *left < *right && *left != *right
+}
+let left = Left { value: 1 };
+let right = Right { value: 2 };
+compare(&left, &right) && left.value == 1 && right.value == 2

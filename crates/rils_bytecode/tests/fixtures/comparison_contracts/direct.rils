@@ -1,0 +1,30 @@
+#[derive(PartialEq)]
+struct Ranked { value: i32 }
+
+impl Eq for Ranked {}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Ranked as Ord>::cmp(self, other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.value < other.value {
+            Ordering::Less
+        } else if self.value > other.value {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+let left = Ranked { value: 3 };
+let right = Ranked { value: 8 };
+match <Ranked as Ord>::cmp(&left, &right) {
+    Ordering::Less => true,
+    Ordering::Equal => false,
+    Ordering::Greater => false,
+}

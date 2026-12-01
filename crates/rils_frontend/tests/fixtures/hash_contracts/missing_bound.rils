@@ -1,0 +1,1 @@
+fn lookup<T: Eq>(map: &HashMap<T, i32>, key: &T) -> bool { map.contains_key(key) }

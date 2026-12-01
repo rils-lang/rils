@@ -1,0 +1,6 @@
+let value: f32 = f32::default();
+let qualified = <f32 as Default>::default();
+assert!(value == 0.0f32 && qualified == 0.0f32);
+assert!({ let _checked: f32 = value; true } && { let _checked: f32 = qualified; true });
+assert!(value.is_sign_positive() && qualified.is_sign_positive());
+value

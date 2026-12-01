@@ -1,0 +1,6 @@
+fn invalid<F: Fn<(), i32>>(callback: F) -> i32 {
+    let transferred = callback;
+    callback()
+}
+fn answer() -> i32 { 42 }
+invalid(answer)

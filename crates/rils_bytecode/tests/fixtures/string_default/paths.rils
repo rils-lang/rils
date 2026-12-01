@@ -1,0 +1,6 @@
+let associated = string::default();
+let trait_value = <string as Default>::default();
+assert!(associated.is_empty() && trait_value.is_empty());
+assert!(associated.len() == 0usize && trait_value.len() == 0usize);
+assert!(associated == trait_value);
+string::default()

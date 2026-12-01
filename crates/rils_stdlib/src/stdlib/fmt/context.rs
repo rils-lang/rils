@@ -1,0 +1,237 @@
+//! Formatting methods supplied by the standard library through generic execution services.
+use super::{Formatter, FormatterBuffer};
+use rils_native::{NativeCallContext, NativeRead};
+use rils_syntax::{
+    Type,
+    format::{FormatKind, FormatSpec},
+};
+use rils_value::{DynamicLayout, DynamicPathStep, DynamicValue, DynamicValueRef};
+use std::{fmt, rc::Rc};
+
+pub fn write_str<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, value] = arguments else {
+        return Err("native method expects two arguments".to_owned().into());
+    };
+    let text = context.read(value, read_text)?;
+    context.with_mut::<Formatter, _>(receiver, |formatter| formatter.write_str(text.into()))?;
+    success(context)
+}
+
+pub fn write_derived_debug<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, value] = arguments else {
+        return Err("native method expects two arguments".to_owned().into());
+    };
+    // Release the Rust mutable access before any script callback can re-enter.
+    let buffer = context.with_mut::<Formatter, _>(receiver, |formatter| formatter.buffer())?;
+    let (name, variant, payload_layout) = context.read(value, |read| {
+        let NativeRead::View(view) = read else {
+            return Err("derived Debug requires a structural value".into());
+        };
+        let layout = view.layout()?;
+        let Type::Named { name, .. } = layout.rils_type() else {
+            return Err("derived Debug requires a named type".into());
+        };
+        if layout.is_variant() {
+            let index = view.variant_index()?;
+            let variant = layout
+                .variant_name(index)
+                .ok_or("variant has no declared name")?;
+            Ok((
+                format!("{name}::{variant}"),
+                Some(index),
+                view.variant_payload()?.layout()?,
+            ))
+        } else {
+            Ok((name.clone(), None, layout))
+        }
+    })?;
+    if variant.is_some() && payload_layout.rils_type() == &Type::Unit {
+        buffer.write_str(&name);
+        return success(context);
+    }
+    let payload = variant
+        .map(|index| context.project(value, DynamicPathStep::Variant(index)))
+        .transpose()?;
+    let parent = payload.as_ref().unwrap_or(value);
+    let fields = payload_layout
+        .record_fields()
+        .ok_or_else(|| C::Error::from("derived Debug requires record fields".to_owned()))?;
+    let values = fields
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            context
+                .project(parent, DynamicPathStep::Field(index))
+                .map(|value| (field.name(), value))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if variant.is_some() && matches!(payload_layout.rils_type(), Type::Tuple(_)) {
+        buffer.write_debug_tuple(&name, values.iter().map(|(_, value)| value), |value| {
+            write_child(context, &buffer, value)
+        })?;
+    } else {
+        buffer.write_debug_record(
+            &name,
+            values.iter().map(|(name, value)| (*name, value)),
+            |value| write_child(context, &buffer, value),
+        )?;
+    }
+    success(context)
+}
+
+fn success<C: NativeCallContext>(context: &C) -> Result<C::Value, C::Error> {
+    let ty = Type::Result(Box::new(Type::Unit), Box::new(Type::named("FormatError")));
+    let layout = context.layout(&ty)?;
+    let unit = DynamicValue::from_rust(
+        layout.variant_alternatives().expect("Result layout")[0].clone(),
+        (),
+    )?;
+    context.publish(DynamicValue::variant(layout, 0, unit)?)
+}
+
+fn write_child<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    value: &C::Value,
+) -> Result<(), C::Error> {
+    if invoke(context, buffer, value, "Debug")? {
+        return Ok(());
+    }
+    write_native_child(context, buffer, value)
+}
+
+pub fn format_script<C: NativeCallContext>(
+    context: &mut C,
+    value: &C::Value,
+    spec: &FormatSpec,
+) -> Result<Option<String>, C::Error> {
+    let Some(trait_name) = super::capabilities::trait_name(spec.kind) else {
+        return Ok(None);
+    };
+    let buffer = Rc::new(FormatterBuffer::new(spec.alternate));
+    if invoke(context, &buffer, value, trait_name)? {
+        Ok(Some(super::finish_rendered(buffer.finish(), spec)))
+    } else {
+        Ok(None)
+    }
+}
+
+pub fn native_formatter(buffer: Rc<FormatterBuffer>) -> Result<DynamicValue, String> {
+    DynamicValue::from_rust(
+        DynamicLayout::of::<Formatter>(Type::named("Formatter")),
+        Formatter::from_buffer(buffer),
+    )
+}
+
+fn invoke<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    value: &C::Value,
+    trait_name: &str,
+) -> Result<bool, C::Error> {
+    let formatter = context.publish(native_formatter(buffer.clone())?)?;
+    let formatter = context.reference(formatter, true)?;
+    if let Some(result) =
+        context.invoke_trait(value, &Type::named(trait_name), "fmt", vec![formatter])?
+    {
+        context.read(&result, |read| {
+            let NativeRead::View(view) = read else {
+                return Err("format method must return Result<(), FormatError>".into());
+            };
+            if view.layout()?.rils_type()
+                != &Type::Result(Box::new(Type::Unit), Box::new(Type::named("FormatError")))
+            {
+                return Err("format method must return Result<(), FormatError>".into());
+            }
+            if view.variant_index()? == 0 {
+                Ok(())
+            } else {
+                Err("formatting failed: <FormatError>".into())
+            }
+        })?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn write_native_child<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    value: &C::Value,
+) -> Result<(), C::Error> {
+    if let Some(output) = context.invoke_native(value, "Display::fmt", &[])? {
+        let text = context.read(&output, read_text)?;
+        buffer.write_str(&text);
+        return Ok(());
+    }
+    let spec = FormatSpec {
+        kind: FormatKind::Debug,
+        alternate: buffer.alternate(),
+        ..FormatSpec::default()
+    };
+    let rendered = context.read(value, |read| {
+        let registry = crate::native::registry();
+        match read {
+            NativeRead::View(view) => registry
+                .render_view(&view, &spec, &|view, formatter, spec| {
+                    format_child(context, view, formatter, spec)
+                })
+                .unwrap_or_else(|| Ok(format!("<{}>", view.layout()?.rils_type()))),
+            NativeRead::Leaf(leaf) => registry
+                .render_leaf(&leaf, &spec)
+                .unwrap_or_else(|| Ok(format!("<{}>", leaf.rils_type()))),
+            NativeRead::Host(ty) => Ok(format!("<{ty}>")),
+        }
+    })?;
+    buffer.write_str(&rendered);
+    Ok(())
+}
+
+fn format_child<C: NativeCallContext>(
+    context: &C,
+    view: DynamicValueRef<'_>,
+    formatter: &mut fmt::Formatter<'_>,
+    spec: &FormatSpec,
+) -> fmt::Result {
+    if let Some(output) = context
+        .invoke_native_view(view.clone(), "Display::fmt", &[])
+        .map_err(|_| fmt::Error)?
+    {
+        let text = context.read(&output, read_text).map_err(|_| fmt::Error)?;
+        return formatter.write_str(&text);
+    }
+    context
+        .read_view(view, |read| {
+            let registry = crate::native::registry();
+            let child =
+                |view: DynamicValueRef<'_>,
+                 formatter: &mut fmt::Formatter<'_>,
+                 spec: &FormatSpec| format_child(context, view, formatter, spec);
+            Ok(match read {
+                NativeRead::View(view) => {
+                    match registry.format_view(&view, formatter, spec, &child) {
+                        Some(result) => result?,
+                        None => write!(formatter, "<{}>", view.layout()?.rils_type()),
+                    }
+                }
+                NativeRead::Leaf(leaf) => match registry.format_leaf(&leaf, formatter, spec) {
+                    Some(result) => result?,
+                    None => write!(formatter, "<{}>", leaf.rils_type()),
+                },
+                NativeRead::Host(ty) => write!(formatter, "<{ty}>"),
+            })
+        })
+        .map_err(|_| fmt::Error)?
+}
+
+fn read_text(value: NativeRead<'_>) -> Result<String, String> {
+    value.with_rust::<String, _>(Clone::clone).or_else(|_| {
+        value.with_rust::<crate::stdlib::string::String, _>(|text| text.as_ref().clone())
+    })
+}

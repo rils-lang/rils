@@ -1,0 +1,28 @@
+use core::default::Default as Empty;
+mod model {
+    pub type Small = i16;
+    pub type Real = f32;
+}
+mod exported {
+    pub use crate::model::Small;
+    pub use crate::model::Real;
+}
+use exported::Small as ImportedSmall;
+use exported::Real as ImportedReal;
+type Word = ImportedSmall;
+type Number = ImportedReal;
+
+let small = Word::default();
+let qualified = <Word as Empty>::default();
+let real = Number::default();
+let real_trait = <Number as core::default::Default>::default();
+assert!(small == 0i16 && qualified == 0i16);
+assert!(real == 0.0f32 && real_trait == 0.0f32);
+assert!({ let _checked: i16 = small; true } && { let _checked: f32 = real; true });
+assert!(real.is_sign_positive() && real_trait.is_sign_positive());
+let converted = i32::try_from(7u8).unwrap();
+let sum = converted.wrapping_add(i32::default());
+let magnitude = (-2.5f32).abs();
+assert!(sum == 7i32 && { let _checked: i32 = sum; true });
+assert!(magnitude == 2.5f32 && { let _checked: f32 = magnitude; true });
+true

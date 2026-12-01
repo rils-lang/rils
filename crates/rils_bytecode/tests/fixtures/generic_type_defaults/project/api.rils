@@ -1,0 +1,5 @@
+pub struct Item { value: i32 }
+pub struct Slot<T = Item> { value: T }
+pub type Alias<T = Item> = Slot<T>;
+pub fn make() -> Alias { Slot { value: Item { value: 12 } } }
+pub fn read(value: Alias) -> i32 { value.value.value }

@@ -1,0 +1,5 @@
+fn forward(callback: fn(i32) -> i32) -> i32 {
+    core::ops::apply_twice(1, callback)
+}
+fn double(input: i32) -> i32 { input * 2 }
+forward(double)

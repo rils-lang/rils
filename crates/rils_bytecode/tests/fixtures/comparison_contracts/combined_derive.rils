@@ -1,0 +1,5 @@
+#[derive(Clone, PartialEq)]
+struct Item { value: i32 }
+let first = Item { value: 7 };
+let second = first.clone();
+first == second

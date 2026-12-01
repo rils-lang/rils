@@ -3,76 +3,141 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     analysis::AnalysisDiagnostic,
     ast::{BinaryOp, Block, Expr, Program, Stmt, UnaryOp},
+    semantic::ExpressionTypes,
     source::Span,
     types::{Type, merge_types},
 };
 
+mod builtin_requirements;
+mod constructors;
+mod generics;
+mod operators;
+mod type_defaults;
+mod visibility;
+
 pub(crate) fn analyze(
     program: &Program,
-    expression_types: &HashMap<Span, Type>,
-) -> Vec<AnalysisDiagnostic> {
-    Checker::new(program, expression_types).run(program)
+    expression_types: ExpressionTypes<'_>,
+    source: crate::SourceId,
+    host_type_resolutions: &crate::HostTypeResolutionResults,
+    declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+    symbols: &[crate::analysis::SymbolOccurrence],
+) -> StaticTypeAnalysis {
+    Checker::new(
+        program,
+        expression_types,
+        source,
+        host_type_resolutions,
+        declarations,
+        symbols,
+    )
+    .run(program)
 }
 
-#[derive(Clone)]
-struct Alias {
-    parameters: Vec<String>,
-    target: Type,
+pub(crate) struct StaticTypeAnalysis {
+    pub diagnostics: Vec<AnalysisDiagnostic>,
+    pub visibility_diagnostics: Vec<AnalysisDiagnostic>,
+    pub generic_type_diagnostics: Vec<AnalysisDiagnostic>,
 }
 
 struct Checker<'a> {
-    expression_types: &'a HashMap<Span, Type>,
-    aliases: HashMap<String, Alias>,
+    expression_types: ExpressionTypes<'a>,
+    opaque_types: HashMap<String, bool>,
+    generic_bounds: HashMap<String, Vec<Type>>,
+    generic_type_diagnostics: Vec<AnalysisDiagnostic>,
     return_types: Vec<Option<Type>>,
+    derived_origins: HashSet<Span>,
     self_types: Vec<Option<Type>>,
     diagnostics: Vec<AnalysisDiagnostic>,
+    visibility_diagnostics: Vec<AnalysisDiagnostic>,
+    host_types: crate::HostTypeResolutionView<'a>,
+    declaration_types: crate::semantic::DeclarationTypeResolver,
+    module_path: Vec<String>,
+    value_bindings: HashSet<Span>,
+    function_bindings: crate::semantic::FunctionReferences,
 }
 
 impl<'a> Checker<'a> {
-    fn new(program: &Program, expression_types: &'a HashMap<Span, Type>) -> Self {
+    fn syntax_type(&self, ty: &Type) -> Type {
+        let ty = self.declaration_types.qualify_projections(
+            &self.host_types.resolved_type(ty),
+            &self.generic_bounds,
+            &self.module_path,
+        );
+        self.declaration_types.resolve(&ty, &self.module_path)
+    }
+
+    fn new(
+        program: &'a Program,
+        expression_types: ExpressionTypes<'a>,
+        source: crate::SourceId,
+        host_type_resolutions: &'a crate::HostTypeResolutionResults,
+        declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+        symbols: &[crate::analysis::SymbolOccurrence],
+    ) -> Self {
         let mut checker = Self {
             expression_types,
-            aliases: HashMap::new(),
+            opaque_types: HashMap::new(),
+            generic_bounds: HashMap::new(),
+            generic_type_diagnostics: Vec::new(),
             return_types: Vec::new(),
+            derived_origins: declarations.0.derived_source_origins(),
             self_types: Vec::new(),
             diagnostics: Vec::new(),
+            visibility_diagnostics: Vec::new(),
+            host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
+            declaration_types: declarations.0.clone(),
+            module_path: declarations.1.to_vec(),
+            value_bindings: symbols
+                .iter()
+                .filter(|symbol| {
+                    !symbol.is_definition
+                        && symbol.definition_span.is_some()
+                        && matches!(
+                            symbol.kind,
+                            crate::analysis::SymbolKind::Variable
+                                | crate::analysis::SymbolKind::Parameter
+                        )
+                })
+                .map(|symbol| symbol.span)
+                .collect(),
+            function_bindings: crate::semantic::FunctionReferences::new(symbols),
         };
-        checker.collect_aliases(&program.statements);
+        checker.collect_opaque_types(&program.statements, &mut Vec::new());
         checker
     }
 
-    fn run(mut self, program: &Program) -> Vec<AnalysisDiagnostic> {
+    fn run(mut self, program: &Program) -> StaticTypeAnalysis {
         self.statements(&program.statements);
-        self.diagnostics
+        StaticTypeAnalysis {
+            diagnostics: self.diagnostics,
+            visibility_diagnostics: self.visibility_diagnostics,
+            generic_type_diagnostics: self.generic_type_diagnostics,
+        }
     }
 
-    fn collect_aliases(&mut self, statements: &[Stmt]) {
+    fn collect_opaque_types(&mut self, statements: &[Stmt], path: &mut Vec<String>) {
         for statement in statements {
-            let statement = match statement {
-                Stmt::Public { statement, .. } => statement.as_ref(),
-                statement => statement,
-            };
             match statement {
                 Stmt::Module {
-                    statements: Some(statements),
-                    ..
-                } => self.collect_aliases(statements),
-                Stmt::TypeAlias {
                     name,
-                    generic_parameters,
-                    target,
+                    statements: Some(children),
                     ..
                 } => {
-                    self.aliases.insert(
-                        name.clone(),
-                        Alias {
-                            parameters: generic_parameters
-                                .iter()
-                                .map(|parameter| parameter.name.clone())
-                                .collect(),
-                            target: target.clone(),
-                        },
-                    );
+                    path.push(name.clone());
+                    self.collect_opaque_types(children, path);
+                    path.pop();
+                }
+                Stmt::Struct {
+                    name, attributes, ..
+                } => {
+                    let opaque = crate::ast::has_compiler_internal_attribute(attributes);
+                    path.push(name.clone());
+                    self.opaque_types.insert(path.join("::"), opaque);
+                    path.pop();
+                    if path.is_empty() || opaque {
+                        self.opaque_types.insert(name.clone(), opaque);
+                    }
                 }
                 _ => {}
             }
@@ -81,25 +146,96 @@ impl<'a> Checker<'a> {
 
     fn statements(&mut self, statements: &[Stmt]) {
         for statement in statements {
+            self.declaration_types
+                .collect_function_definition(statement, &self.module_path);
+        }
+        for statement in statements {
             self.statement(statement);
         }
     }
 
     fn statement(&mut self, statement: &Stmt) {
+        let saved = self.generic_bounds.clone();
         match statement {
-            Stmt::Public { statement, .. } => self.statement(statement),
+            Stmt::Function {
+                generic_parameters, ..
+            }
+            | Stmt::Impl {
+                generic_parameters, ..
+            }
+            | Stmt::Trait {
+                generic_parameters, ..
+            }
+            | Stmt::TypeAlias {
+                generic_parameters, ..
+            }
+            | Stmt::Struct {
+                generic_parameters, ..
+            }
+            | Stmt::Enum {
+                generic_parameters, ..
+            } => {
+                self.generic_bounds.extend(
+                    generic_parameters
+                        .iter()
+                        .map(|parameter| (parameter.name.clone(), parameter.bounds.clone())),
+                );
+            }
+            _ => {}
+        }
+        self.check_parameter_defaults(statement);
+        self.statement_inner(statement);
+        self.generic_bounds = saved;
+    }
+
+    fn statement_inner(&mut self, statement: &Stmt) {
+        self.check_statement_type_visibility(statement);
+        match statement {
+            Stmt::Use {
+                imports,
+                visibility,
+                ..
+            } => {
+                let scope = visibility.is_explicit().then(|| {
+                    self.declaration_types.packages.binding(
+                        visibility,
+                        &self.module_path,
+                        statement.span().source,
+                    )
+                });
+                for import in imports {
+                    if let Some(path) = self.declaration_types.inaccessible_import_path(
+                        &import.path.join("::"),
+                        &self.module_path,
+                        scope
+                            .as_ref()
+                            .filter(|_| import.kind == crate::ast::UseImportKind::Single),
+                    ) {
+                        self.visibility_error(
+                            format!("import path `{path}` is private"),
+                            import.span,
+                        );
+                    }
+                }
+            }
             Stmt::Module {
+                name,
                 statements: Some(statements),
                 ..
-            } => self.statements(statements),
+            } => {
+                self.module_path.push(name.clone());
+                self.statements(statements);
+                self.module_path.pop();
+            }
             Stmt::Let {
                 type_annotation: Some(expected),
                 initializer,
                 ..
             } => {
                 self.expression(initializer);
+                let expected = self.syntax_type(expected);
                 self.expect(
-                    expected,
+                    &expected,
                     self.ty(initializer),
                     initializer.span(),
                     "initializer",
@@ -107,17 +243,45 @@ impl<'a> Checker<'a> {
             }
             Stmt::Let { initializer, .. } => self.expression(initializer),
             Stmt::Function {
-                return_type, body, ..
-            } => self.function(return_type.as_ref(), body, None),
+                attributes,
+                return_type,
+                body,
+                ..
+            } => {
+                if !crate::ast::has_compiler_internal_attribute(attributes) {
+                    self.function(
+                        return_type.as_ref().map(|ty| self.syntax_type(ty)),
+                        body,
+                        None,
+                    );
+                }
+            }
             Stmt::Impl {
                 target, methods, ..
             } => {
                 for method in methods {
-                    self.function(
-                        method.return_type.as_ref(),
-                        &method.body,
-                        Some(target.clone()),
+                    if crate::ast::has_compiler_internal_attribute(&method.attributes) {
+                        continue;
+                    }
+                    let target = self.syntax_type(target);
+                    let saved_module = self.module_path.clone();
+                    if let Some(module) = &method.definition_module {
+                        self.module_path = module.clone();
+                    }
+                    let saved = self.generic_bounds.clone();
+                    self.generic_bounds.extend(
+                        method
+                            .generic_parameters
+                            .iter()
+                            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone())),
                     );
+                    self.function(
+                        method.return_type.as_ref().map(|ty| self.syntax_type(ty)),
+                        &method.body,
+                        Some(target),
+                    );
+                    self.generic_bounds = saved;
+                    self.module_path = saved_module;
                 }
             }
             Stmt::While {
@@ -150,7 +314,6 @@ impl<'a> Checker<'a> {
             Stmt::Module {
                 statements: None, ..
             }
-            | Stmt::Use { .. }
             | Stmt::Struct { .. }
             | Stmt::Enum { .. }
             | Stmt::TypeAlias { .. }
@@ -159,11 +322,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn function(&mut self, return_type: Option<&Type>, body: &Block, self_type: Option<Type>) {
-        self.return_types.push(return_type.cloned());
+    fn function(&mut self, return_type: Option<Type>, body: &Block, self_type: Option<Type>) {
+        self.return_types.push(return_type.clone());
         self.self_types.push(self_type);
         self.block(body);
-        if let Some(expected) = return_type
+        if let Some(expected) = return_type.as_ref()
             && let Some(Stmt::Expr {
                 expression,
                 terminated: false,
@@ -185,9 +348,50 @@ impl<'a> Checker<'a> {
     }
 
     fn expression(&mut self, expression: &Expr) {
+        self.expression_with_call_arguments(expression, None);
+    }
+
+    fn expression_with_call_arguments(&mut self, expression: &Expr, arguments: Option<&[Expr]>) {
+        self.check_constructor_application(expression);
+        self.check_builtin_requirements(expression, None);
+        self.check_conditional_member(expression, arguments);
+        if matches!(expression, Expr::GenericPath { .. }) {
+            let result = match self.ty(expression) {
+                Type::Function { return_type, .. } => *return_type,
+                _ => Type::Unknown,
+            };
+            self.check_generic_call(expression, &[], &result);
+        }
+        if let Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } = expression
+        {
+            self.check_type_path_visibility(&segments.join("::"), *span);
+            self.check_function_path_visibility(&segments.join("::"), *span);
+        }
+        if let Expr::Variable { name, span } = expression
+            && !self.value_bindings.contains(span)
+        {
+            self.check_function_path_visibility(name, *span);
+        }
         match expression {
-            Expr::Member { object, .. }
-            | Expr::Borrow { target: object, .. }
+            Expr::Member { object, name, span } => {
+                self.expression(object);
+                let object_type = self.ty(object);
+                self.check_field_access(
+                    &object_type,
+                    name,
+                    crate::analysis::member_name_span(*span, name),
+                );
+                if let Some(owner) = crate::standard_library::builtin_owner_name(&object_type)
+                    && let Some(member) = rils_builtins::builtin_member(owner, name)
+                    && !crate::standard_library::builtin_member_receiver_available(
+                        &object_type,
+                        member,
+                    )
+                {
+                    self.diagnostic(format!("method `{name}` requires an owned receiver"), *span);
+                }
+            }
+            Expr::Borrow { target: object, .. }
             | Expr::Try {
                 operand: object, ..
             } => self.expression(object),
@@ -230,9 +434,33 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            Expr::RecordLiteral { fields, .. } => {
+            Expr::RecordLiteral { path, fields, span } => {
+                let qualified = path.join("::");
+                self.check_type_path_visibility(&qualified, *span);
+                let resolved = self.expand(&self.syntax_type(&Type::named(&qualified)));
+                let opaque = if let Type::Named { name, .. } = resolved {
+                    self.opaque_types.get(&name).copied().unwrap_or_else(|| {
+                        !self.declaration_types.is_declared_type(&name)
+                            && crate::standard_library::builtin_type_name(&name)
+                                .and_then(rils_builtins::builtin)
+                                .is_some_and(|declaration| declaration.opaque_native)
+                    })
+                } else {
+                    false
+                };
+                if opaque {
+                    self.diagnostic(
+                        format!("cannot construct opaque type `{qualified}` from fields"),
+                        *span,
+                    );
+                }
+                let owner = self.ty(expression);
                 for field in fields {
+                    self.check_field_access(&owner, &field.name, field.name_span);
                     self.expression(&field.value);
+                }
+                if !opaque {
+                    self.check_record_fields(&qualified, fields, &owner, *span);
                 }
             }
             Expr::Assign {
@@ -251,20 +479,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(operand);
                 match operator {
-                    UnaryOp::Not => self.expect_bool(operand, "operand of `!`"),
-                    UnaryOp::Negate => {
-                        let ty = self.ty(operand);
-                        let signed = matches!(
-                            ty,
-                            Type::Integer(integer) if integer.is_signed()
-                        ) || matches!(ty, Type::Float(_));
-                        if !signed && !matches!(ty, Type::Unknown | Type::Variable(_)) {
-                            self.diagnostic(
-                                format!("operand of unary `-` must be numeric, found `{ty}`"),
-                                *span,
-                            );
-                        }
-                    }
+                    UnaryOp::Not | UnaryOp::Negate => self.check_unary(*operator, operand, *span),
                     UnaryOp::Dereference => {
                         let ty = self.ty(operand);
                         if !matches!(
@@ -304,14 +519,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(left);
                 self.expression(right);
-                let left_type = self.ty(left);
-                let right_type = self.ty(right);
-                if !binary_compatible(*operator, &left_type, &right_type) {
-                    self.diagnostic(
-                        format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
-                        right.span(),
-                    );
-                }
+                self.check_binary(left, *operator, right);
             }
             Expr::Logical { left, right, .. } => {
                 self.expression(left);
@@ -324,10 +532,18 @@ impl<'a> Checker<'a> {
                 self.expression(end);
                 let start_type = self.ty(start);
                 let end_type = self.ty(end);
-                if !start_type.is_integer() || start_type != end_type {
+                let supported = crate::standard_library::syntax_constructor_type(
+                    "range",
+                    &[start_type.clone(), end_type.clone()],
+                )
+                .zip(crate::standard_library::syntax_constructor("range"))
+                .is_some_and(|(ty, (owner, _))| {
+                    crate::standard_library::builtin_instance_supported(owner, &ty)
+                });
+                if !supported {
                     self.diagnostic(
                         format!(
-                            "range bounds must have the same integer type, found `{start_type}` and `{end_type}`"
+                            "range bounds do not match a declared native instance, found `{start_type}` and `{end_type}`"
                         ),
                         start.span().merge(end.span()),
                     );
@@ -338,9 +554,35 @@ impl<'a> Checker<'a> {
                 arguments,
                 span,
             } => {
-                self.expression(callee);
+                self.expression_with_call_arguments(callee, Some(arguments));
+                self.check_generic_call(callee, arguments, &self.ty(expression));
+                self.check_builtin_requirements(callee, Some((arguments, self.ty(expression))));
                 for argument in arguments {
                     self.expression(argument);
+                }
+                if self.check_variant_call(callee, arguments, &self.ty(expression), *span) {
+                    return;
+                }
+                if arguments.is_empty()
+                    && !span.source.is_generated()
+                    && let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } =
+                        callee.as_ref()
+                    && let Some((member, path)) = segments.split_last()
+                    && let Type::Named { name, .. } = self
+                        .declaration_types
+                        .associated_owner(&Type::named(path.join("::")), &self.module_path)
+                    && !self.declaration_types.is_declared_type(&name)
+                    && let Some(owner) = crate::standard_library::builtin_type_name(&name)
+                    && crate::standard_library::empty_native_self_factory_symbol(owner, member)
+                        .is_some()
+                    && matches!(&self.ty(expression), ty @ Type::Named { name, .. }
+                        if crate::standard_library::builtin_type_name(name) == Some(owner)
+                            && !ty.is_type_witness())
+                {
+                    self.diagnostic(
+                        format!("cannot infer the type arguments of `{owner}::{member}()`; add a type annotation or explicit type arguments"),
+                        *span,
+                    );
                 }
                 if let Expr::Member { object, name, .. } = callee.as_ref()
                     && rils_builtins::integer_method(name).is_some()
@@ -377,7 +619,27 @@ impl<'a> Checker<'a> {
                 if self.check_builtin_member_call(callee, arguments, *span) {
                     return;
                 }
-                if self.check_builtin_call(callee, arguments, *span) {
+                if let Expr::GenericPath {
+                    segments,
+                    arguments: type_arguments,
+                    ..
+                } = callee.as_ref()
+                    && let Some((member, owner)) = segments.split_last()
+                    && let Some(owner) =
+                        crate::standard_library::builtin_type_name(&owner.join("::"))
+                    && let Some(declaration) = rils_builtins::builtin(owner)
+                    && crate::standard_library::builtin_associated_function_signature(owner, member)
+                        .is_some()
+                    && declaration.type_parameters.len() != type_arguments.len()
+                {
+                    self.diagnostic(
+                        format!(
+                            "`{owner}` expects {} type arguments, found {}",
+                            declaration.type_parameters.len(),
+                            type_arguments.len()
+                        ),
+                        callee.span(),
+                    );
                     return;
                 }
                 let Type::Function {
@@ -398,8 +660,15 @@ impl<'a> Checker<'a> {
                     );
                     return;
                 }
+                let mut bindings = HashMap::new();
                 for (expected, argument) in parameters.iter().zip(arguments) {
-                    self.expect(expected, self.ty(argument), argument.span(), "argument");
+                    let expected = self.expand(expected);
+                    let actual = self.expand(&self.ty(argument));
+                    if let Err(message) =
+                        crate::types::infer_generic_arguments(&expected, &actual, &mut bindings)
+                    {
+                        self.diagnostic(message, argument.span());
+                    }
                 }
             }
             Expr::If {
@@ -417,6 +686,8 @@ impl<'a> Checker<'a> {
                         expression: then_value,
                         terminated: false,
                     }) = then_branch.statements.last()
+                        && !crate::control_flow::block_diverges(then_branch)
+                        && !crate::control_flow::expression_diverges(else_branch)
                     {
                         self.expect(
                             &self.ty(then_value),
@@ -431,7 +702,11 @@ impl<'a> Checker<'a> {
                 self.expression(value);
                 let mut first = None;
                 for arm in arms {
+                    self.check_pattern_fields(&arm.pattern);
                     self.expression(&arm.expression);
+                    if crate::control_flow::expression_diverges(&arm.expression) {
+                        continue;
+                    }
                     if let Some(expected) = &first {
                         self.expect(
                             expected,
@@ -445,58 +720,43 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Block(block) => self.block(block),
+            Expr::QualifiedPath {
+                target,
+                trait_name,
+                trait_arguments,
+                span,
+                ..
+            } => {
+                let target = self.syntax_type(target);
+                let required = self.syntax_type(&Type::Named {
+                    name: trait_name.clone(),
+                    arguments: trait_arguments.clone(),
+                });
+                let required = self
+                    .declaration_types
+                    .trait_instance(&target, &required)
+                    .unwrap_or(required);
+                // Quoted derive bodies share the originating declaration's span.
+                // Their obligations are diagnosed at the actual field types.
+                if !span.source.is_generated()
+                    && !self.derived_origins.contains(span)
+                    && target.is_concrete_type()
+                    && required.is_concrete_type()
+                    && self.declaration_types.trait_obligation(&target, &required)
+                        == crate::semantic::TraitObligation::Unsatisfied
+                {
+                    let message =
+                        format!("type `{target}` does not implement required trait `{required}`");
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(message.clone(), *span));
+                    self.diagnostic(message, *span);
+                }
+            }
             Expr::Literal { .. }
             | Expr::Variable { .. }
             | Expr::Path { .. }
-            | Expr::QualifiedPath { .. } => {}
+            | Expr::GenericPath { .. } => {}
         }
-    }
-
-    fn check_builtin_call(&mut self, callee: &Expr, arguments: &[Expr], span: Span) -> bool {
-        let Expr::Variable { name, .. } = callee else {
-            return false;
-        };
-        let Some(signature) = rils_builtins::builtin_function(name).and_then(|item| item.signature)
-        else {
-            return false;
-        };
-        if signature.variadic {
-            return true;
-        }
-        let arity = signature.parameters.len();
-        if arguments.len() != arity {
-            self.diagnostic(
-                format!(
-                    "function expects {arity} arguments, found {}",
-                    arguments.len()
-                ),
-                span,
-            );
-            return true;
-        }
-        if name == "unwrap_or" {
-            let container = self.ty(&arguments[0]);
-            let expected = match container {
-                Type::Option(inner) | Type::Result(inner, _) => Some(*inner),
-                Type::Unknown | Type::Variable(_) => None,
-                actual => {
-                    self.diagnostic(
-                        format!("argument expects `Option<T>` or `Result<T, E>`, found `{actual}`"),
-                        arguments[0].span(),
-                    );
-                    None
-                }
-            };
-            if let Some(expected) = expected {
-                self.expect(
-                    &expected,
-                    self.ty(&arguments[1]),
-                    arguments[1].span(),
-                    "default argument",
-                );
-            }
-        }
-        true
     }
 
     fn check_builtin_member_call(&mut self, callee: &Expr, arguments: &[Expr], span: Span) -> bool {
@@ -535,19 +795,85 @@ impl<'a> Checker<'a> {
     }
 
     fn expect(&mut self, expected: &Type, actual: Type, span: Span, subject: &str) {
-        let expected = self.expand(expected, &mut HashSet::new());
-        let actual = self.expand(&actual, &mut HashSet::new());
-        if merge_types(&expected, &actual).is_none() {
-            self.diagnostic(
-                format!("{subject} expects `{expected}`, found `{actual}`"),
-                span,
-            );
+        let expected = self.expand(&self.declaration_types.resolve_canonical(expected));
+        let actual = self.expand(&self.declaration_types.resolve_canonical(&actual));
+        // BoundVariable and Variable refer to the same lexical parameter. Its
+        // constraints have already selected the projection's trait identity.
+        let variables = self
+            .generic_bounds
+            .keys()
+            .map(|name| (name.clone(), Type::Variable(name.clone())))
+            .collect();
+        if merge_types(
+            &expected.substitute(&variables),
+            &actual.substitute(&variables),
+        )
+        .is_some()
+        {
+            return;
         }
+        if !self.generic_bounds.is_empty() {
+            // A blanket impl can equate two projections only under the body's bounds.
+            let bounds = self
+                .generic_bounds
+                .iter()
+                .map(|(name, bounds)| {
+                    (
+                        name.clone(),
+                        Type::BoundVariable {
+                            name: name.clone(),
+                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
+                        },
+                    )
+                })
+                .collect();
+            let normalize = |ty: &Type| {
+                self.declaration_types
+                    .resolve_canonical(&ty.substitute(&bounds))
+                    .substitute(&variables)
+            };
+            if merge_types(&normalize(&expected), &normalize(&actual)).is_some() {
+                return;
+            }
+        }
+        self.diagnostic(
+            format!("{subject} expects `{expected}`, found `{actual}`"),
+            span,
+        );
     }
 
-    fn expand(&self, ty: &Type, visiting: &mut HashSet<String>) -> Type {
-        let Type::Named { name, arguments } = ty else {
-            return ty.clone();
+    fn expand(&self, ty: &Type) -> Type {
+        let resolved = self.declaration_types.resolve(ty, &self.module_path);
+        if resolved != *ty {
+            return self.expand(&resolved);
+        }
+        let (name, arguments) = match ty {
+            Type::Option(inner) => return Type::Option(Box::new(self.expand(inner))),
+            Type::Result(ok, error) => {
+                return Type::Result(Box::new(self.expand(ok)), Box::new(self.expand(error)));
+            }
+            Type::Tuple(elements) => {
+                return Type::Tuple(
+                    elements
+                        .iter()
+                        .map(|element| self.expand(element))
+                        .collect(),
+                );
+            }
+            Type::Array { element, length } => {
+                return Type::Array {
+                    element: Box::new(self.expand(element)),
+                    length: *length,
+                };
+            }
+            Type::Reference { mutable, inner } => {
+                return Type::Reference {
+                    mutable: *mutable,
+                    inner: Box::new(self.expand(inner)),
+                };
+            }
+            Type::Named { name, arguments } => (name, arguments),
+            _ => return ty.clone(),
         };
         if name == "Self"
             && arguments.is_empty()
@@ -555,26 +881,20 @@ impl<'a> Checker<'a> {
         {
             return self_type.clone();
         }
-        let Some(alias) = self.aliases.get(name) else {
-            return ty.clone();
-        };
-        if !visiting.insert(name.clone()) {
-            return ty.clone();
+        Type::Named {
+            name: crate::standard_library::builtin_type_name(name)
+                .unwrap_or(name)
+                .into(),
+            arguments: arguments
+                .iter()
+                .map(|argument| self.expand(argument))
+                .collect(),
         }
-        let substitutions = alias
-            .parameters
-            .iter()
-            .cloned()
-            .zip(arguments.iter().cloned())
-            .collect::<HashMap<_, _>>();
-        let expanded = self.expand(&alias.target.substitute(&substitutions), visiting);
-        visiting.remove(name);
-        expanded
     }
 
     fn ty(&self, expression: &Expr) -> Type {
         self.expression_types
-            .get(&expression.span())
+            .get(expression)
             .cloned()
             .unwrap_or(Type::Unknown)
     }
@@ -583,15 +903,4 @@ impl<'a> Checker<'a> {
         self.diagnostics
             .push(AnalysisDiagnostic::error(message, span));
     }
-}
-
-fn binary_compatible(operator: BinaryOp, left: &Type, right: &Type) -> bool {
-    if matches!(left, Type::Unknown | Type::Variable(_))
-        || matches!(right, Type::Unknown | Type::Variable(_))
-        || matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual)
-    {
-        return true;
-    }
-    (left == right && left.is_numeric())
-        || (operator == BinaryOp::Add && left == &Type::String && right == &Type::String)
 }

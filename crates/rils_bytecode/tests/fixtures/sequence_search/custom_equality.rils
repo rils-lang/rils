@@ -1,0 +1,46 @@
+struct Digit { value: i32 }
+impl PartialEq for Digit {
+    fn eq(&self, other: &Self) -> bool {
+        if self.value == 99 {
+            let zero = other.value - other.value;
+            return self.value / zero == 0;
+        }
+        self.value % 10 == other.value % 10
+    }
+}
+
+fn has_digit<T: PartialEq>(values: &Vec<T>, query: &T) -> bool {
+    values.contains(query)
+}
+fn array_has<T: PartialEq>(values: &[T; 2], query: &T) -> bool {
+    values.contains(query)
+}
+fn slice_has<T: PartialEq>(values: &[T], query: &T) -> bool {
+    values.contains(query)
+}
+fn reference_has() -> bool {
+    let first = Digit { value: 11 };
+    let second = Digit { value: 21 };
+    let values = Vec::from([&first]);
+    let query = &second;
+    values.contains(&query)
+}
+
+let query = Digit { value: 21 };
+let missing = Digit { value: 28 };
+let vector = Vec::from([Digit { value: 11 }, Digit { value: 99 }]);
+let array = [Digit { value: 31 }, Digit { value: 99 }];
+let other = [Digit { value: 12 }, Digit { value: 13 }];
+let empty: Vec<Digit> = Vec::new();
+let nested = Vec::from([Some(Digit { value: 11 })]);
+let nested_query = Some(Digit { value: 21 });
+let search = Vec::<Digit>::contains;
+let floats = [f64::NAN, -0.0f64];
+let nan = f64::NAN;
+let zero = 0.0f64;
+has_digit(&vector, &query) && array.contains(&query) && array_has(&array, &query)
+    && slice_has(&vector, &query) && slice_has(&array, &query)
+    && Vec::<Digit>::contains(&vector, &query) && search(&vector, &query)
+    && !other.contains(&missing) && !empty.contains(&query)
+    && nested.contains(&nested_query) && reference_has()
+    && !floats.contains(&nan) && floats.contains(&zero)

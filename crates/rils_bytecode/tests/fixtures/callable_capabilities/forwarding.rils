@@ -1,0 +1,11 @@
+use core::ops::Fn as Shared;
+fn apply<T, F: Shared<(T,), T>>(value: T, callback: F) -> T { callback(value) }
+fn forward<F: Shared<(i32,), i32>>(callback: F) -> i32 { apply(7, callback) }
+fn double(value: i32) -> i32 { value * 2 }
+assert!(forward(double) == 14);
+fn choose<F: FnOnce<(), i32>>(callback: F, condition: bool) -> i32 {
+    if condition { callback() } else { callback() }
+}
+fn seven() -> i32 { 7 }
+assert!(choose(seven, true) == 7);
+true

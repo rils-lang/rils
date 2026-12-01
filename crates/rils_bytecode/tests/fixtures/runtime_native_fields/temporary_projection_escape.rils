@@ -1,0 +1,6 @@
+struct Wrap<T> { value: T }
+fn escape() -> &i32 {
+    let number = 42;
+    Wrap { value: &number }.value
+}
+escape()

@@ -1,0 +1,4 @@
+use crate::callback::forward;
+fn twice<F: FnOnce<(), i32>>(callback: F) -> i32 {
+    forward(callback) + forward(callback)
+}

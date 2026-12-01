@@ -1,0 +1,12 @@
+fn test() -> i32 {
+    let values = [20, 22];
+    let mut iterator = values.iter();
+    if *Iterator::next(&mut iterator).unwrap() == 20
+        && *Iterator::next(&mut iterator).unwrap() == 22
+    {
+        42
+    } else {
+        0
+    }
+}
+test()

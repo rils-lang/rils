@@ -1,0 +1,4 @@
+#[derive(PartialEq, Eq)]
+struct Inner { value: i32 }
+#[derive(Hash)]
+struct Outer { item: Inner }

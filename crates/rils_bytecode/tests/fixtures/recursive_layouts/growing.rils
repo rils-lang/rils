@@ -1,0 +1,2 @@
+struct Growing<T> { value: Growing<Vec<T>> }
+0

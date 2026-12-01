@@ -9,15 +9,24 @@ use crate::{
     types::Type,
 };
 
-use super::{FunctionId, HirIteratorMethods, HirTraitImplementation, HirTypeDefinition, TypeId};
+use super::{
+    FunctionId, HirIteratorMethods, HirTraitImplementation, HirTypeDefinition, TypeId, TypeSymbols,
+};
+#[derive(Clone)]
 pub(super) struct FunctionDeclaration<'a> {
+    pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
+    pub(super) owner_parameter_count: usize,
     pub(super) name: &'a str,
+    pub(super) name_span: Span,
     pub(super) qualified_name: String,
     pub(super) parameters: &'a [Parameter],
+    pub(super) return_type: Option<&'a Type>,
     pub(super) body: &'a Block,
     pub(super) span: Span,
     pub(super) exported: bool,
-    pub(super) self_type: Option<String>,
+    pub(super) self_type: Option<Type>,
+    pub(super) trait_type: Option<Type>,
+    pub(super) source_method: Option<rils_frontend::semantic::SourceMethodId>,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +36,60 @@ pub(super) struct MethodInfo {
     pub(super) source: crate::source::SourceId,
 }
 
+/// Canonical declaration identities for calls synthesized during lowering.
+pub(super) type TraitCallables = HashMap<rils_frontend::semantic::SourceMethodId, MethodInfo>;
+
+pub(super) fn collect_trait_callables(
+    statements: &[Stmt],
+    module: &[String],
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
+    callables: &HashMap<String, MethodInfo>,
+    result: &mut TraitCallables,
+) {
+    for statement in statements {
+        match statement {
+            Stmt::Impl {
+                target,
+                trait_name: Some(trait_name),
+                trait_arguments,
+                methods,
+                span,
+                ..
+            } => {
+                let method_target = resolver.resolve(target, module).to_string();
+                let method_trait =
+                    normalized_trait_name(resolver, target, module, trait_name, trait_arguments);
+                for method in methods {
+                    if let Some(callable) = callables.get(&method_key(
+                        &method_target,
+                        Some(&method_trait),
+                        &method.name,
+                    )) {
+                        result.insert(
+                            rils_frontend::semantic::SourceMethodId::new(
+                                *span,
+                                trait_name,
+                                &method.name,
+                            ),
+                            *callable,
+                        );
+                    }
+                }
+            }
+            Stmt::Module {
+                name,
+                statements: Some(children),
+                ..
+            } => {
+                let mut module = module.to_vec();
+                module.push(name.clone());
+                collect_trait_callables(children, &module, resolver, callables, result);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ReceiverMode {
     Owned,
@@ -34,14 +97,15 @@ pub(super) enum ReceiverMode {
 }
 
 pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclaration<'_>> {
-    let exported = matches!(statement, Stmt::Public { .. });
-    let statement = match statement {
-        Stmt::Public { statement, .. } => statement.as_ref(),
-        statement => statement,
-    };
+    let exported = statement
+        .visibility()
+        .is_some_and(|visibility| visibility.is_public());
     let Stmt::Function {
         name,
+        name_span,
         parameters,
+        generic_parameters,
+        return_type,
         body,
         span,
         ..
@@ -50,28 +114,27 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
         return None;
     };
     Some(FunctionDeclaration {
+        owner_parameter_count: 0,
+        generic_parameters: generic_parameters.clone(),
         name,
+        name_span: *name_span,
         qualified_name: name.clone(),
         parameters,
+        return_type: return_type.as_ref(),
         body,
         span: *span,
         exported,
         self_type: None,
+        trait_type: None,
+        source_method: None,
     })
-}
-
-pub(super) fn unwrapped_statement(statement: &Stmt) -> &Stmt {
-    match statement {
-        Stmt::Public { statement, .. } => statement.as_ref(),
-        statement => statement,
-    }
 }
 
 pub(super) fn collect_nested_symbols(
     statements: &[Stmt],
     prefix: &mut Vec<String>,
     functions: &mut HashMap<String, FunctionId>,
-    types: &mut HashMap<String, TypeId>,
+    types: &mut TypeSymbols,
     type_definitions: &mut Vec<HirTypeDefinition>,
 ) -> Result<(), CompileError> {
     for statement in statements {
@@ -79,13 +142,12 @@ pub(super) fn collect_nested_symbols(
             name,
             statements: Some(module_statements),
             ..
-        } = unwrapped_statement(statement)
+        } = statement
         else {
             continue;
         };
         prefix.push(name.clone());
         for statement in module_statements {
-            let statement = unwrapped_statement(statement);
             match statement {
                 Stmt::Function { name, span, .. } => {
                     let qualified = qualified_name(prefix, name);
@@ -100,30 +162,38 @@ pub(super) fn collect_nested_symbols(
                 }
                 Stmt::Struct {
                     name,
+                    name_span,
+                    attributes,
                     generic_parameters,
                     fields,
                     ..
                 } => {
                     let qualified = qualified_name(prefix, name);
                     let id = type_definitions.len();
-                    types.insert(qualified.clone(), id);
-                    types.entry(name.clone()).or_insert(id);
+                    types.names.insert(qualified.clone(), id);
+                    types.names.entry(name.clone()).or_insert(id);
+                    types.declarations.insert(*name_span, id);
                     type_definitions.push(HirTypeDefinition::Struct {
                         name: qualified,
+                        opaque_native: rils_frontend::ast::has_compiler_internal_attribute(
+                            attributes,
+                        ),
                         generic_parameters: generic_parameters.clone(),
-                        fields: fields.clone(),
+                        fields: fields.iter().map(|field| field.field.clone()).collect(),
                     });
                 }
                 Stmt::Enum {
                     name,
+                    name_span,
                     generic_parameters,
                     variants,
                     ..
                 } => {
                     let qualified = qualified_name(prefix, name);
                     let id = type_definitions.len();
-                    types.insert(qualified.clone(), id);
-                    types.entry(name.clone()).or_insert(id);
+                    types.names.insert(qualified.clone(), id);
+                    types.names.entry(name.clone()).or_insert(id);
+                    types.declarations.insert(*name_span, id);
                     type_definitions.push(HirTypeDefinition::Enum {
                         name: qualified,
                         generic_parameters: generic_parameters.clone(),
@@ -156,7 +226,7 @@ pub(super) fn collect_nested_function_declarations<'a>(
             name,
             statements: Some(module_statements),
             ..
-        } = unwrapped_statement(statement)
+        } = statement
         else {
             continue;
         };
@@ -178,25 +248,26 @@ pub(super) fn collect_use_aliases(
     functions: &mut HashMap<String, FunctionId>,
     types: &mut HashMap<String, TypeId>,
     public_symbols: &HashSet<String>,
+    resolved: &rils_frontend::analysis::ModuleImports,
 ) {
     for statement in statements {
-        match unwrapped_statement(statement) {
+        match statement {
             Stmt::Use { imports, .. } => {
                 for import in imports {
                     let candidates = use_resolution_candidates(prefix, &import.path);
+                    for export in resolved.get(&import.span).into_iter().flatten() {
+                        if export.kind == rils_frontend::analysis::SymbolKind::Type
+                            && let Some(id) = types.get(&export.canonical_path).copied()
+                        {
+                            types.insert(qualified_name(prefix, &export.name), id);
+                        }
+                        if export.kind == rils_frontend::analysis::SymbolKind::Function
+                            && let Some(id) = functions.get(&export.canonical_path).copied()
+                        {
+                            functions.insert(qualified_name(prefix, &export.name), id);
+                        }
+                    }
                     if import.kind == crate::ast::UseImportKind::Glob {
-                        let function_members = functions
-                            .iter()
-                            .filter_map(|(name, id)| {
-                                if !public_symbols.contains(name) {
-                                    return None;
-                                }
-                                let member = candidates
-                                    .iter()
-                                    .find_map(|candidate| immediate_path_member(name, candidate))?;
-                                Some((member.to_owned(), *id))
-                            })
-                            .collect::<Vec<_>>();
                         let type_members = types
                             .iter()
                             .filter_map(|(name, id)| {
@@ -209,9 +280,6 @@ pub(super) fn collect_use_aliases(
                                 Some((member.to_owned(), *id))
                             })
                             .collect::<Vec<_>>();
-                        for (name, id) in function_members {
-                            functions.insert(qualified_name(prefix, &name), id);
-                        }
                         for (name, id) in type_members {
                             types.insert(qualified_name(prefix, &name), id);
                         }
@@ -248,13 +316,6 @@ pub(super) fn collect_use_aliases(
                     let alias = import.binding_name().expect("single import");
                     if let Some(id) = candidates
                         .iter()
-                        .find_map(|candidate| functions.get(candidate))
-                        .copied()
-                    {
-                        functions.insert(qualified_name(prefix, alias), id);
-                    }
-                    if let Some(id) = candidates
-                        .iter()
                         .find_map(|candidate| types.get(candidate))
                         .copied()
                     {
@@ -281,7 +342,14 @@ pub(super) fn collect_use_aliases(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_use_aliases(module_statements, prefix, functions, types, public_symbols);
+                collect_use_aliases(
+                    module_statements,
+                    prefix,
+                    functions,
+                    types,
+                    public_symbols,
+                    resolved,
+                );
                 prefix.pop();
             }
             _ => {}
@@ -295,10 +363,9 @@ pub(super) fn collect_public_symbols(
     output: &mut HashSet<String>,
 ) {
     for statement in statements {
-        let (statement, public) = match statement {
-            Stmt::Public { statement, .. } => (statement.as_ref(), true),
-            statement => (statement, false),
-        };
+        let public = statement
+            .visibility()
+            .is_some_and(|visibility| visibility.is_public());
         if public {
             match statement {
                 Stmt::Function { name, .. }
@@ -406,23 +473,22 @@ pub(super) fn collect_method_symbols(
     prefix: &mut Vec<String>,
     next_function_id: &mut FunctionId,
     methods: &mut HashMap<String, MethodInfo>,
-    method_names: &mut HashMap<String, Option<MethodInfo>>,
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
 ) {
     for statement in statements {
-        match unwrapped_statement(statement) {
+        match statement {
             Stmt::Impl {
                 target,
                 trait_name,
+                trait_arguments,
                 methods: definitions,
                 span,
                 ..
             } => {
-                let Some(target_name) = qualified_type_name(prefix, target) else {
-                    continue;
-                };
-                let trait_name = trait_name
-                    .as_deref()
-                    .map(|name| qualify_symbol(prefix, name));
+                let target_name = resolver.resolve(target, prefix).to_string();
+                let trait_name = trait_name.as_deref().map(|name| {
+                    normalized_trait_name(resolver, target, prefix, name, trait_arguments)
+                });
                 for method in definitions {
                     let info = MethodInfo {
                         function: *next_function_id,
@@ -434,10 +500,6 @@ pub(super) fn collect_method_symbols(
                         method_key(&target_name, trait_name.as_deref(), &method.name),
                         info,
                     );
-                    method_names
-                        .entry(method.name.clone())
-                        .and_modify(|value| *value = None)
-                        .or_insert(Some(info));
                 }
             }
             Stmt::Module {
@@ -451,7 +513,7 @@ pub(super) fn collect_method_symbols(
                     prefix,
                     next_function_id,
                     methods,
-                    method_names,
+                    resolver,
                 );
                 prefix.pop();
             }
@@ -465,34 +527,60 @@ pub(super) fn collect_method_declarations<'a>(
     prefix: &mut Vec<String>,
     methods: &HashMap<String, MethodInfo>,
     declarations: &mut Vec<(FunctionId, FunctionDeclaration<'a>)>,
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
 ) {
     for statement in statements {
-        match unwrapped_statement(statement) {
+        match statement {
             Stmt::Impl {
                 target,
                 trait_name,
+                generic_parameters,
                 methods: definitions,
+                trait_arguments,
+                span: implementation_span,
                 ..
             } => {
-                let Some(target_name) = qualified_type_name(prefix, target) else {
-                    continue;
-                };
+                let target_name = resolver.resolve(target, prefix).to_string();
+                let trait_instance = trait_name.as_ref().map(|name| {
+                    normalized_trait_name(resolver, target, prefix, name, trait_arguments)
+                });
+                let source_trait = trait_name.as_deref().unwrap_or_default();
                 let trait_name = trait_name
                     .as_deref()
                     .map(|name| qualify_symbol(prefix, name));
                 for method in definitions {
-                    let key = method_key(&target_name, trait_name.as_deref(), &method.name);
+                    let key = method_key(&target_name, trait_instance.as_deref(), &method.name);
                     let info = methods[&key];
                     declarations.push((
                         info.function,
                         FunctionDeclaration {
+                            generic_parameters: generic_parameters
+                                .iter()
+                                .chain(&method.generic_parameters)
+                                .cloned()
+                                .collect(),
+                            owner_parameter_count: generic_parameters.len(),
                             name: &method.name,
-                            qualified_name: qualified_name(prefix, &method.name),
+                            name_span: method.name_span,
+                            source_method: Some(rils_frontend::semantic::SourceMethodId::new(
+                                *implementation_span,
+                                source_trait,
+                                &method.name,
+                            )),
+                            qualified_name: qualified_name(
+                                method.definition_module.as_deref().unwrap_or(prefix),
+                                &method.name,
+                            ),
                             parameters: &method.parameters,
+                            return_type: method.return_type.as_ref(),
                             body: &method.body,
                             span: method.span,
                             exported: false,
-                            self_type: Some(target_name.clone()),
+                            trait_type: trait_name.as_ref().map(|name| Type::Named {
+                                name: name.clone(),
+                                arguments: trait_arguments.clone(),
+                            }),
+                            self_type: Some(resolver.resolve(target, prefix)),
                         },
                     ));
                 }
@@ -503,18 +591,17 @@ pub(super) fn collect_method_declarations<'a>(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_method_declarations(module_statements, prefix, methods, declarations);
+                collect_method_declarations(
+                    module_statements,
+                    prefix,
+                    methods,
+                    declarations,
+                    resolver,
+                );
                 prefix.pop();
             }
             _ => {}
         }
-    }
-}
-
-pub(super) fn qualified_type_name(prefix: &[String], ty: &Type) -> Option<String> {
-    match ty {
-        Type::Named { name, .. } => Some(qualify_symbol(prefix, name)),
-        _ => None,
     }
 }
 
@@ -534,13 +621,6 @@ pub(super) fn qualified_name(prefix: &[String], name: &str) -> String {
     }
 }
 
-pub(super) fn nominal_type_name(ty: &Type) -> Option<&str> {
-    match ty {
-        Type::Named { name, .. } => Some(name),
-        _ => None,
-    }
-}
-
 pub(super) fn receiver_mode(parameter: &Parameter) -> Option<ReceiverMode> {
     if parameter.name != "self" {
         return None;
@@ -556,6 +636,27 @@ pub(super) fn method_key(target: &str, trait_name: Option<&str>, method: &str) -
         Some(trait_name) => format!("<{target} as {trait_name}>::{method}"),
         None => format!("{target}::{method}"),
     }
+}
+
+fn normalized_trait_name(
+    resolver: &rils_frontend::semantic::DeclarationTypeResolver,
+    target: &Type,
+    module: &[String],
+    name: &str,
+    arguments: &[Type],
+) -> String {
+    let required = resolver.resolve(
+        &Type::Named {
+            name: name.to_owned(),
+            arguments: arguments.to_vec(),
+        },
+        module,
+    );
+    let target = resolver.resolve(target, module);
+    resolver
+        .trait_instance(&target, &required)
+        .unwrap_or(required)
+        .to_string()
 }
 
 pub(super) fn iterator_methods(
@@ -613,6 +714,7 @@ pub(super) fn trait_implementations(
                 trait_name,
                 source,
                 methods,
+                generic_methods: Vec::new(),
             },
         )
         .collect::<Vec<_>>();
@@ -622,11 +724,75 @@ pub(super) fn trait_implementations(
     implementations
 }
 
+pub(super) fn collect_marker_trait_implementations(
+    statements: &[Stmt],
+    prefix: &mut Vec<String>,
+    source: crate::source::SourceId,
+    output: &mut Vec<HirTraitImplementation>,
+    declarations: &rils_frontend::semantic::DeclarationTypeResolver,
+) {
+    for statement in statements {
+        match statement {
+            Stmt::Impl {
+                trait_name: Some(trait_name),
+                target,
+                methods,
+                ..
+            } if methods.is_empty() => {
+                let Type::Named {
+                    name: trait_path, ..
+                } = declarations.resolve(
+                    &Type::Named {
+                        name: trait_name.clone(),
+                        arguments: vec![],
+                    },
+                    prefix,
+                )
+                else {
+                    continue;
+                };
+                let Some(builtin_trait) =
+                    rils_frontend::standard_library::builtin_trait_name(&trait_path)
+                else {
+                    continue;
+                };
+                if declarations.is_declared_type(&trait_path) {
+                    continue;
+                }
+                let Type::Named { name, .. } = declarations.resolve(target, prefix) else {
+                    continue;
+                };
+                if declarations.declares_trait(&name, &trait_path) {
+                    output.push(HirTraitImplementation {
+                        target: name,
+                        trait_name: builtin_trait.into(),
+                        source,
+                        methods: HashMap::new(),
+                        generic_methods: Vec::new(),
+                    });
+                }
+            }
+            Stmt::Module {
+                name,
+                statements: Some(statements),
+                ..
+            } => {
+                prefix.push(name.clone());
+                collect_marker_trait_implementations(
+                    statements,
+                    prefix,
+                    source,
+                    output,
+                    declarations,
+                );
+                prefix.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(super) fn is_compile_time_declaration(statement: &Stmt) -> bool {
-    let statement = match statement {
-        Stmt::Public { statement, .. } => statement.as_ref(),
-        statement => statement,
-    };
     matches!(
         statement,
         Stmt::Function { .. }
@@ -635,7 +801,6 @@ pub(super) fn is_compile_time_declaration(statement: &Stmt) -> bool {
             | Stmt::Impl { .. }
             | Stmt::TypeAlias { .. }
             | Stmt::Trait { .. }
-            | Stmt::Module { .. }
             | Stmt::Use { .. }
     )
 }

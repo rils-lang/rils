@@ -1,0 +1,31 @@
+#[derive(Clone)]
+struct Key { rank: i32, tag: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.rank == other.rank }
+}
+impl Eq for Key {}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(<Key as Ord>::cmp(self, other)) }
+}
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.rank > other.rank { Ordering::Less }
+        else if self.rank < other.rank { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut left: BTreeSet<Key> = BTreeSet::new();
+let mut right: BTreeSet<Key> = BTreeSet::new();
+left.insert(Key { rank: 1, tag: 10 });
+left.insert(Key { rank: 3, tag: 30 });
+right.insert(Key { rank: 1, tag: 99 });
+right.insert(Key { rank: 2, tag: 20 });
+let union = left.union(&right);
+let intersection = left.intersection(&right);
+let difference = left.difference(&right);
+let symmetric = left.symmetric_difference(&right);
+let first = union.first_cloned().unwrap();
+let first_intersection = intersection.first_cloned().unwrap();
+union.len() == 3usize && intersection.len() == 1usize && difference.len() == 1usize
+    && symmetric.len() == 2usize && first.rank == 3 && first_intersection.rank == 1
+    && left.is_subset(&union) && union.is_superset(&right) && difference.is_disjoint(&right)

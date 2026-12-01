@@ -1,0 +1,9 @@
+let number = 42;
+{
+    let shared = &number;
+    let mut inner = shared;
+    let reference = &mut inner;
+    let outer = &reference;
+    let extracted = *outer;
+}
+number

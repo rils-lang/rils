@@ -1,0 +1,20 @@
+use core::option::Option as NativeOption;
+use core::result::Result as NativeResult;
+pub enum Option<T> { Item(T), Empty }
+pub enum Result<T> { Value(T), Missing }
+type Maybe<T> = Option<T>;
+impl<T> Default for Option<T> {
+    fn default() -> Self { Option::Empty }
+}
+fn keep<T>(value: T) -> T { value }
+pub fn check() -> bool {
+    let option: Maybe<i32> = keep(Option::Item(20));
+    let result: Result<i32> = Result::Value(22);
+    let empty: Option<i32> = Option::default();
+    let native: NativeOption<NativeResult<i32, string>> = Some(Ok(42));
+    let left = match option { Option::Item(value) => value, Option::Empty => 0 };
+    let right = match result { Result::Value(value) => value, Result::Missing => 0 };
+    let absent = match empty { Option::Item(_) => false, Option::Empty => true };
+    left + right == native.unwrap().unwrap() && absent
+}
+check()

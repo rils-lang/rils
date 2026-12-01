@@ -1,0 +1,12 @@
+fn known(value: i32) { value.unknown_number(); }
+fn generic<T>(value: T) { value.unknown_generic(); }
+fn qualified(value: i32) { <i32 as Clone>::missing_qualified(&value); }
+fn outer(value: i32) -> i32 { value }
+fn nested(value: i32) { outer(value.absent_inner(1)); }
+fn shadow() { { let outside = "hello"; } outside.bytes(); }
+struct Wrapper<T> { item: T }
+impl Wrapper<i32> { fn only_int(&self) {} }
+fn wrong_impl(w: Wrapper<bool>) { w.only_int(); }
+impl<T: Copy> Wrapper<T> { fn copy_only(&self) -> i32 { 7 } }
+fn permitted<U: Copy>(yes: Wrapper<U>) -> i32 { yes.copy_only() }
+fn forbidden<U>(no: Wrapper<U>) -> i32 { no.copy_only() }

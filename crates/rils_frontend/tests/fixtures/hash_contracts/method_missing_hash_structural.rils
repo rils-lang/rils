@@ -1,0 +1,7 @@
+use core::hash::DefaultHasher as HashBuilder;
+struct Missing { value: i32 }
+let tuple = (Missing { value: 1 }, 1i32);
+let array = [Missing { value: 2 }];
+let mut state = HashBuilder::new();
+tuple.hash(&mut state);
+array.hash(&mut state);

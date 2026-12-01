@@ -5,11 +5,91 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-01
+
+### Breaking Changes
+
+- **文件入口与模块边界调整。** 包含顶层可执行语句的文件视为 script，仅可作为入口运行；仅含声明的文件视为 lib，可供其他模块导入。内联模块与 lib 不再允许顶层 `let` 或可执行语句，请改用 `const` / `static` / `static mut` 和函数。目录默认执行 `main.rils`，无入口的库资产可按名调用公开函数但拒绝直接执行。
+- **字段与模块可见性收紧。** 命名结构体的字段默认仅在定义模块及其子模块内可见，跨模块直接读写、构造或解构须显式声明 `pub` 或受限可见性（`pub(crate)`、`pub(super)`、`pub(in 路径)`、`pub(self)`）。共享前端统一拒绝跨模块访问私有函数与私有类型；宿主按完整名称调用字节码函数时也会检查全部父模块可见性。
+- **所有权、Copy 与 Trait 孤儿规则。**
+  - 用户 `struct` / `enum` 不再根据字段自动获得 `Copy`，必须显式 `impl Copy` 或 `#[derive(Clone, Copy)]`；`Copy` 显式继承 `Clone`，并递归校验全部变体与字段。
+  - 强制执行 trait 孤儿规则：trait 或目标类型至少一方须声明在当前项目中；禁止为内建或宿主类型编写固有 `impl`，请改用本地 trait `impl`。
+  - 共享引用权限修正：通过共享引用取出内部 `&mut` 不再获得写权限；借用型方法值（`&self` / `&mut self`）不再允许捕获局部引用保存为函数值。
+- **标准库全局符号、类型与约束收拢。**
+  - 移除 `type_of` 及独立/全局函数 `clone`、`unwrap`、`unwrap_or`、`is_some`、`is_none`、`is_ok`、`is_err`。标准库普通函数仅在明确模块路径下提供，不再自动进入全局或 prelude（prelude 仅提供宏、类型、trait 与真实枚举变体 `Some`/`None`/`Ok`/`Err`）。
+  - 移除名义类型 `Array<T>`，固定数组统一写作 `[T; N]`；借用数组与 `&[T]` 不再接受消费式 `into_iter()`（改用 `iter()`）；`Box<T>` 等原生包装类型的私有字段禁止用结构体字面量构造（改用 `Box::new` / `into_inner`）。
+  - `print!` / `println!` 改为 Rust 风格格式字符串语法（除空 `println!()` 外首参数须为编译期字面量），格式化参数按临时借用传递；`std::io::write` / `write_line` 及断言自定义消息要求 `Display`。
+  - 运算符、比较与集合约束统一接入标准库 trait：算术 `+ - * / %` 使用 `Add`/`Sub`/`Mul`/`Div`/`Rem<Rhs = Self>`，单目 `-`/`!` 使用 `Neg`/`Not`（整数 `!` 为同宽度按位取反），比较使用 `PartialEq`/`PartialOrd`（`PartialOrd` 继承 `PartialEq`）；`Hash` 迁移为 `hash<H: Hasher>(&self, state: &mut H)` 方法；`HashMap`/`HashSet` 键操作要求 `Eq + Hash`，有序集合要求 `Ord`，复制查询要求 `Clone`，`Cell<T>::get()` 要求 `T: Copy`，`Vec::new()` 等空集合构造须有可确定的元素类型。
+  - 函数、impl、方法与关联类型泛型列表不再允许默认类型参数；`Fn`/`FnMut`/`FnOnce` 能力约束接入泛型与原生回调（重复回调要求 `FnMut`/`Fn`）；消费式集合 `into_iter()` 返回各自具体迭代器类型（`HashMapIntoIter` 等），`Iterator` 适配器统一返回 `Iter<T>`。
+  - `match` 模式语义修正：可见标量常量按值匹配而非作为新绑定变量；无后缀标量模式按 scrutinee 类型检查并拒绝越界或错类型模式；`Option`/`Result` 及变体按声明身份解析，允许用户根声明遮蔽 prelude 名称。
+  - 类型占位符 `_` 在类型签名中保留给可信标准库声明包。
+- **项目配置与 CLI 变更。**
+  - `rils.toml` 的 `[project].script_paths` 更名为 `src`（支持单路径或路径列表，默认 `"src"`）。
+  - 根 `rils` crate 改为纯 Rust 嵌入库，命令行工具迁至独立的 `rils_cli` 包（产物仍为 `rils`）；无参数执行 `rils` 显示帮助，交互会话请使用 `rils repl`。
+  - CLI 运行文件、项目或字节码默认仅输出程序写出的标准输出内容，不再默认回显返回值；需要打印非 `()` 返回值时使用 `rils run --print-result`。默认步数上限放宽为平台 `usize::MAX`，可通过 `--max-steps N` 指定限额。
+- **磁盘格式、Host Manifest 与 C ABI 升级。**
+  - `.rilbc` 磁盘格式由 v5 升级为未冻结的实验性 **v8**，`BYTECODE_LANGUAGE_VERSION` 升级为 **`0.4.0`**；移除旧数字 `BuiltinId`/`CallRuntime`/`CallIntrinsic`，引入 `native_imports`/`CallNative`、类型见证、索引化构造/字段/模式编码、模块数据表（`const`/`static`）、函数调用能力表及 `--strip` 裁剪标志。所有旧 `.rilbc`、Unity `.bytes` 和内嵌字节码的 `.rilslib` 须从源码重新编译。
+  - Host Manifest 二进制与 JSON 格式由 v2 升级为 **v5**，新增 16 字节字段化 `InlineValue`、宿主函数重载 set、宿主 enum 底层整数/稀疏判别值与 `[Flags]`/`BitFlags` 元数据；继续兼容读取 v1–v4，重新导出或链接时统一写为 v5。
+  - C ABI 由 version 4 升级为 **version 7**，新增 `RilsHostTypeV2`/`V3`、`RILS_VALUE_INLINE_VALUE`、宿主 enum 注册、输出回调 `rils_runtime_set_output_callback`、宿主值格式化回调 `rils_runtime_set_host_value_formatter`、一键授权标准库宿主能力及线程绑定拥有型 `RILS_VALUE_STRING` 句柄。
+- **Rust 嵌入与底层扩展 API 变更。**
+  - `eval`、`Engine::eval*` 与 `BytecodeModule::execute*`/`call*` 改为返回不透明句柄 `RilsValue`（通过 `with_ref`、`with_native_view`、`get_cloned`、`into_owned`、`field` 访问）。
+  - 运行时 `Value` 收拢为 `Native` / `Dynamic` / `HostObject` 三类物理存储，删除全部旧逐类型数据/容器/引用/迭代器/声明变体、`BuiltinId` 及 `Value::as_*`/`from_*` 标量辅助方法；类型与模块声明分离到 `Declaration`/`Binding`。
+  - 标准库原生桥接迁移为声明驱动协议（`NativeInput`、`NativeOutput::prepare`、`BoundNative`、`NativeCallContext`、`NativeCursor`、`FormatRegistration::view/leaf` 与独立 `rils_value` crate），底层 `HostFunctionHandler`/`BytecodeHostHandler` 改收 `Vec<Value>`，`BytecodeHost::register_function` 替换 `print`/`println` 时改为接收原始实参。
+  - `rils_syntax` 移除 `Stmt::Public`（改用声明自带 `Visibility`）与 `TokenKind::Eof` 哨兵；裸 `rils_syntax::parse` 不再隐式注入标准宏与派生，解析完整语言源码请使用 `rils_frontend::parse`。
+
+### Migration
+
+- **项目与脚本源码：**
+  - 将 `rils.toml` 中的 `script_paths` 改为 `src`；内联模块顶层 `let` 迁为 `const`/`static` 并将可执行逻辑移入函数；script 末尾若手动调用自身 `main()` 请删除该行。
+  - 为跨模块直接访问的结构体字段和函数补充 `pub` / `pub(crate)` 等可见性；为需要值复制的 struct/enum 显式添加 `#[derive(Clone, Copy)]`；将外部类型上的固有 `impl` 改为本地 trait `impl`。
+  - 将 `println!(a, b)` 改为 `println!("{} {}", a, b)`；将全局 `clone(x)`、`unwrap(x)`、`is_some(x)` 等改为方法或 trait 调用；`Box { value }` 改为 `Box::new(value)`；`Array<T>` 改为 `[T; N]`；借用数组/切片迭代改用 `iter()`；为泛型算术/比较/集合/回调补充相应 trait bound（如 `Add`、`PartialOrd`、`Eq + Hash`、`FnMut`、`T: Copy`），为 `Vec::new()` 等空集合补充类型标注；`match` 中避免把可见常量名当作捕获变量。
+- **CLI 与预编译资产：** 启动交互会话改用 `rils repl`，需要回显字节码返回值改用 `rils run --print-result`；从源码重新编译所有 `.rilbc`、Unity `.bytes` 及含字节码的 `.rilslib`。
+- **Host Manifest 与 C/C#/Unity 宿主：** 重新导出或链接 Host Manifest v5，并将原生 DLL、生成的 P/Invoke 与 `Rils.CSharp` facade 成套更新至 C ABI v7；字符串句柄接收方须通过 `rils_string_size/write` 复制并调用 `rils_string_destroy` 消费；宿主 enum 经 `RilsHostTypeV3` 注册。
+- **Rust 嵌入与扩展代码：** 改用 `RilsValue::with_ref` / `with_native_view` / `get_cloned` / `into_owned` 读取执行结果，标量构造改用 `Value::from(native_*(...))`；通过 `BytecodeHost::set_output_handler` 捕获格式化输出；完整源码解析改用 `rils_frontend::parse`；自定义 AST/前端集成按 `Visibility`、`ExternalModuleExport`、`BuiltinDeclaration` 与 `CompilationSession::replace_project` 新签名调整。
+
+### Added
+
+- **语言与类型系统：**
+  - 模块、script 与内联模块支持显式类型的 `const`、`static` 与 `static mut`（宿主实例间静态量隔离）。
+  - 支持受限可见性 `pub(self)`、`pub(super)`、`pub(in 路径)`、`pub(crate)` 与结构体字段级可见性。
+  - 词法引用支持自动作用域推导、函数参数引用返回，以及在局部作用域内存入 `Option`/`Result`/`Vec`/tuple/数组与泛型实例；支持 `&[T]` 借用切片与 `const N: usize` 数组长度参数。
+  - 支持 `struct`/`enum`/类型别名尾部默认类型参数、条件 trait impl（含条件 `Copy`）、trait 默认方法体（支持跨文件展开与重导出）、带泛型参数的 trait 与 `Fn`/`FnMut`/`FnOnce` 能力约束、泛型自由函数与 impl 方法编译期实例化、关联类型投影、父 trait 方法调用与本地 trait 为内建/结构/引用类型实现。
+  - 支持临时值上的连续字段与索引投影（如 `make().items[i].value`）、`Type::method(...)` 与原生关联/带 capability 宿主函数值、多层 `pub use` 重导出（含枚举变体与外部函数）、前向类型/函数导入、prelude 名称遮蔽及经 `Box`/`Vec`/`HashMap`/`HashSet` 的递归数据结构。
+  - 支持 `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]`（含泛型结构与枚举的条件派生）。
+- **标准库与集合：**
+  - 建立由 Rust 声明源统一生成的 `rils_stdlib`、`rils_value` 与 `rils_native` 体系。
+  - 新增 `Rc<T>`/`Weak<T>`、`Cell<T>`、`RefCell<T>`、`VecDeque<T>`、`BinaryHeap<T>`、`BTreeMap<K, V>`、`BTreeSet<T>`、`Box::new`/`into_inner` 及更多集合 `Default` 实现。
+  - 为数组、`Vec`、`HashMap`/`BTreeMap`、`HashSet`/`BTreeSet` 增加借用 `iter()`，消费式集合迭代与字符串迭代改为按需产出元素。
+  - 新增 `core::fmt::{Display, Debug, Formatter, FormatError}` 与完整 Rust 风格格式说明符（对齐、填充、进制、科学计数法、精度与 `{:#?}`）。
+  - 新增标准运算符与比较/哈希/回调 trait：`Add`/`Sub`/`Mul`/`Div`/`Rem`、`Neg`/`Not`、`Ordering`/`PartialEq`/`PartialOrd`/`Ord`、`Hasher`/`DefaultHasher`、`core::ops::{apply_twice, combine, chain}` 与 `Option::filter`。
+  - 新增可运行的 `examples/base64` 多模块项目示例。
+- **字节码、CLI 与性能基础设施：**
+  - 新增 `rils compile --strip`（以及 Rust API `to_stripped_bytes` / `write_stripped_file`）裁剪诊断符号并减小字节码体积；新增 `rils run <project_dir>`、`--print-result` 与 `--max-steps`。
+  - 字节码全面支持 `print!`/`println!`、模块数据表与 `BytecodeModule::instantiate()` 静态实例、带 capability 宿主函数值及宿主 enum 稀疏判别值/flags 匹配。
+  - 实现 12 种整数紧凑标量帧与混合帧执行、原生导入预链接、索引化记录/变体构造与借用模式探测、数组/集合 `Contiguous` 连续存储与延迟递归布局、`HashMap`/`HashSet` 哈希索引、增量声明传递、引用句柄布局复用与迭代器结果分配缩减。
+  - 新增独立的 `tools/rils-bench` release 基准工具（`python tools/benchmark.py`）与真实 LSP 性能复测入口 `tools/benchmark-analyzer.py`。
+- **宿主、C API、C# 与 Unity 集成：**
+  - Host Manifest v5、C ABI v7 与 `Rils.CSharp` 贯通 16B `InlineValue`、宿主函数重载 set、真实宿主 enum 与 `[Flags]`/`BitFlags`、拥有型 UTF-8 string 句柄、同步输出回调、宿主值格式化回调及一键启用标准库宿主能力。
+  - Unity 绑定生成器基于统一 Binding IR 同步产出 `.rilhm` 与直接 C# handler（`Assets/RilsGenerated/Bindings/*.g.cs`），支持 `rils.toml` 的 `[unity.bindings].assemblies` 配置与 `--check` 校验。
+- **工具链分发与安装：**
+  - 新增 Windows、Linux 与 macOS 预编译平台环境包与校验和发布工作流，以及 Windows 自包含交互式安装器。
+  - 新增独立版本线（`0.1.0`）的原生多版本工具链管理器 `rils-up`（支持全局默认、`.rils-version`、一次性 `rils +<version>` 与 `rils-up self update`）。
+- **Analyzer 与 VS Code 编辑器：**
+  - 标准库作为可信语言包随 CLI 与 VSIX 分发；VS Code 优先使用内嵌同版本 `rils-analyzer`。
+  - Analyzer 支持按项目隔离的宿主契约与 Manifest 热重载（新增 `hostManifestProjects` LSP 配置，顶层 `hostManifestPaths` 仅作用于独立文件）。
+  - 建立会话内稳定的 `SourceId`/`ModuleId`/声明身份与项目声明/导出缓存，复用最终项目分析与模块级函数体编辑结果，并对未完成编辑与临时语法错误提供容错恢复。
+  - VS Code 升级为 TypeScript 实现并支持范围增量同步、逐类型可悬停/跳转的行内推导类型提示、trait/泛型/tuple 补全与精确方法 F12 跳转/签名帮助。
+
+### Changed
+
+- 抽离 `rils_value`、`rils_native`、`rils_stdlib`、`rils_execution`、`rils_driver`、`rils_project` 与 `rils_bytecode`，解除 `rils_bytecode` 对 `rils_runtime` 的常规依赖；共享前端在 AST 之外通过 `DefId`/`ExprId`/`ImplId` side table 保存语义结果，不再原地改写 AST。
+- CLI 与字节码默认跳过无人使用的 `()` 结果指令，减小热循环执行指令数。
+
 ### Fixed
 
-- Analyzer Hover 现在以高亮的项目/模块或所属类型路径作为标题，并显示精简的声明主体；字段显示
-  `name: Type`，枚举 record variant 字段会保留完整的 `Enum::Variant` 上下文。内建类型保持紧凑，
-  不显示项目路径。
+- 补齐解释器与字节码编译器在所有权诊断、impl 冲突/孤儿规则、模块私有可见性、前向模块类型与函数导入、按 `use` 依赖顺序初始化、跨模块同名类型/变体身份、嵌套结构 `match` 穷尽检查、泛型回调作用域、receiver 身份与严格 trait impl 匹配上的一致性。
+- 修复解释器深递归表达式求值栈增长检查，以及 VM `for` 循环与 `match`/`break`/`continue` 退出作用域时的局部引用释放。
+- 修复 Analyzer 单独打开项目文件或新项目时的自动发现、编辑后跨文件定义/引用与重导出刷新、未完成语句丢高亮/悬停/补全、`#[derive]` 覆盖关键字高亮，以及 Host Manifest 异常和 LSP 关闭挂起问题。
 
 ## 0.3.0 - 2026-08-22
 
@@ -165,7 +245,7 @@
   的转换；`i32 as usize` 对负值运行时报错，`usize as i32` 等潜在有损转换直接拒绝。解释器、
   HIR/MIR、字节码 VM 和 Analyzer 使用同一规则。
 
-- 增加共享 `rils_project` 项目模型和 `rils.toml`：支持项目名、多个 `script_paths` 以及可选
+- 增加共享 `rils_project` 项目模型和 `rils.toml`：支持项目名、多个 `src` 源码根以及可选
   `[host].manifest`，并按脚本相对路径自动建立模块目录。项目入口必须提供零参数 `fn main()`；
   项目模式不再使用外部 `mod name;`，无项目文件时保留旧加载行为。
 - 增加 `crate::`、`self::`、`super::` 路径锚点，并同步解释器、静态分析、字节码符号解析和 VS Code

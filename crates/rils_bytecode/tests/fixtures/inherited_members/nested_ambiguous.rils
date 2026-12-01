@@ -1,0 +1,5 @@
+trait Left { type Item; }
+trait Right { type Item; }
+trait Inner { type Item; }
+fn unused<T: Left + Right>(value: <T::Item as Inner>::Item) {}
+true

@@ -1,0 +1,6 @@
+mod first { pub use std::fs::try_exists as query; }
+mod second { pub use std::fs::read_to_string as query; }
+mod api {
+    pub use crate::first::*;
+    pub use crate::second::*;
+}

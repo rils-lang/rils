@@ -1,0 +1,6 @@
+trait Left { type Item; }
+trait Right { type Item; }
+trait Reader {
+    fn invalid<T: Left + Right>(value: T::Item) -> T::Item;
+}
+true

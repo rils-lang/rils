@@ -1,0 +1,21 @@
+#[derive(Default)]
+struct TextFields {
+    title: string,
+    pair: (string, string),
+    rows: [string; 2],
+    values: Vec<string>,
+}
+
+let mut fields = <TextFields as Default>::default();
+assert!(fields.title.is_empty() && fields.pair.0.is_empty() && fields.pair.1.is_empty());
+assert!(fields.rows[0].is_empty() && fields.rows[1].is_empty());
+assert!(fields.values.is_empty());
+fields.pair.0 = "left";
+assert!(fields.pair.1.is_empty());
+fields.rows[0] = "row";
+assert!(fields.rows[1].is_empty());
+fields.values.push(string::default());
+let item = fields.values.pop().unwrap();
+assert!(item.is_empty());
+fields.title = "title";
+fields.title

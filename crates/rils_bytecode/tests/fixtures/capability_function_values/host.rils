@@ -1,0 +1,17 @@
+use host::increment as inc;
+fn repeat<F: Fn<(i32,), i32>>(callback: F) -> i32 {
+    callback(20) + callback(20)
+}
+fn selected() -> fn(i32) -> i32 { host::increment }
+mod local {
+    fn increment(value: i32) -> i32 { value + 2 }
+    pub fn check() -> bool {
+        let callback = increment;
+        callback(40) == 42
+    }
+}
+let callback = inc;
+assert!(selected()(41) == 42);
+assert!(Some(41).map(host::increment).unwrap() == 42);
+assert!(local::check());
+repeat(callback)

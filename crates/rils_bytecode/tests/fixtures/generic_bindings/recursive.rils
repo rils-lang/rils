@@ -1,0 +1,23 @@
+fn identity<T>(value: T) -> T { value }
+fn countdown<T>(value: T, n: i32) -> T {
+    if n == 0 { value } else { countdown(value, n - 1) }
+}
+fn make<T: Default>() -> T { <T as Default>::default() }
+fn pick<T: Copy>(value: T) -> T { value }
+fn owned(value: string) -> string { value }
+mod factories {
+    pub fn make<T: Default>() -> T { <T as Default>::default() }
+}
+use factories::make as factory;
+let first = identity(4);
+let second = identity(true);
+let text = countdown("owned", 4);
+let flag = factories::make::<bool>();
+let marker = factory::<char>();
+let f: fn() -> i32 = make;
+let g = make::<bool>;
+assert!(first == 4 && second && text == "owned");
+assert!(!flag && marker == '\0' && f() == 0 && !g());
+let shadowed = { let pick = owned; pick("owned") == "owned" };
+assert!(shadowed);
+true

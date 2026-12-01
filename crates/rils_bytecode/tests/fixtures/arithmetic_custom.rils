@@ -1,0 +1,29 @@
+struct Quantity { value: i32 }
+struct Step { value: i32 }
+struct Total { value: i32 }
+impl __TRAIT__<Step> for Quantity {
+    type Output = Total;
+    fn __METHOD__(self, rhs: Step) -> Total {
+        Total { value: self.value __OP__ rhs.value }
+    }
+}
+impl Quantity {
+    fn __METHOD__(self, rhs: Step) -> i32 { 99 }
+}
+fn combine<T: __TRAIT__<U>, U>(left: T, right: U) -> T::Output {
+    left __OP__ right
+}
+struct Wrapper<T> { value: T }
+impl<T> __TRAIT__<T> for Wrapper<T> {
+    type Output = T;
+    fn __METHOD__(self, rhs: T) -> T { rhs }
+}
+let operator = Quantity { value: 20 } __OP__ Step { value: 3 };
+let qualified = <Quantity as core::ops::__TRAIT__<Step>>::__METHOD__(Quantity { value: 20 }, Step { value: 3 });
+let generic = combine(Quantity { value: 20 }, Step { value: 3 });
+let wrapped = Wrapper { value: 20i32 } __OP__ 3i32;
+let numeric = combine(20i32, 3i32);
+let inherent = Quantity { value: 20 }.__METHOD__(Step { value: 3 });
+operator.value == __EXPECTED__ && qualified.value == operator.value
+    && generic.value == operator.value && wrapped == 3
+    && numeric == operator.value && inherent == 99

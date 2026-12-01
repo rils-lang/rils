@@ -1,0 +1,30 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+fn same<T: Hash>(value: &T) -> bool {
+    let mut a = HashBuilder::new();
+    let mut b = HashBuilder::new();
+    value.hash(&mut a);
+    <T as Hash>::hash(value, &mut b);
+    a.finish() == b.finish()
+}
+
+let number = 13i32;
+let tuple = (1i32, 2u8);
+let array = [2i32, 3i32];
+let values = [Some(4i32), Some(5i32)];
+let mut a = HashBuilder::new();
+let mut b = HashBuilder::new();
+values[0].hash(&mut a);
+<Option<i32> as Hash>::hash(&values[0], &mut b);
+let projected = a.finish() == b.finish();
+let mut c = HashBuilder::new();
+let mut d = HashBuilder::new();
+tuple.hash(&mut c);
+<(i32, u8) as Hash>::hash(&tuple, &mut d);
+let tuple_matches = c.finish() == d.finish();
+let mut e = HashBuilder::new();
+let mut f = HashBuilder::new();
+array.hash(&mut e);
+<[i32; 2] as Hash>::hash(&array, &mut f);
+same(&number) && same(&tuple) && same(&array) && projected && tuple_matches && e.finish() == f.finish()

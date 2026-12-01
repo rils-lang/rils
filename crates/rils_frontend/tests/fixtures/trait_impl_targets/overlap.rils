@@ -1,0 +1,3 @@
+trait Tag<Rhs> {}
+impl<T> Tag<T> for (T, T) {}
+impl Tag<ARGUMENT> for (i32, ELEMENT) {}

@@ -1,0 +1,5 @@
+mod custom;
+let mut map = custom::make();
+map.insert(1, 42);
+let key = 1;
+map.get_cloned(&key).unwrap() == 42 && custom::check()

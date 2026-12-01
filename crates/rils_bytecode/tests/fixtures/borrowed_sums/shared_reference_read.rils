@@ -1,0 +1,6 @@
+fn run() -> i32 {
+    let mut number = 42;
+    let value: Option<&mut i32> = Some(&mut number);
+    match &value { Some(reference) => **reference, None => 0 }
+}
+run()

@@ -1,0 +1,4 @@
+enum Option { Present, Absent }
+fn read(value: Option) -> i32 {
+    match value { Option::Present => 42 }
+}

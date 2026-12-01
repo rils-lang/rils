@@ -1,0 +1,10 @@
+mod relay;
+use relay::{available as exists, advance as add_one};
+let saved = exists;
+let returned = relay::query();
+mod api;
+let next = relay::advance;
+let nested = relay::nested::indirect();
+exists("Cargo.toml").unwrap() && saved("Cargo.toml").unwrap()
+    && returned("Cargo.toml").unwrap() && relay::available("Cargo.toml").unwrap()
+    && add_one(40) == 41 && next(41) == 42 && nested(41) == 42

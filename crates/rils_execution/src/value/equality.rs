@@ -1,0 +1,78 @@
+//! Borrowed comparison of native storage and execution handles.
+
+use std::rc::Rc;
+
+use rils_native::NativeRead;
+use rils_value::NativeLeafRef;
+
+use super::{ReferenceValue, Value};
+use crate::Type;
+
+use super::borrowed::{Read, with_read};
+
+impl Value {
+    /// Compare values without cloning their native payloads.
+    pub fn try_equal(&self, other: &Self) -> Result<bool, String> {
+        if let (Self::Native(left), Self::Native(right)) = (self, other) {
+            let symbol = super::native_ops::EQUAL;
+            if left.descriptor().has_method(symbol) || right.descriptor().has_method(symbol) {
+                return super::native_ops::equal(left, right);
+            }
+        }
+        with_read(self, false, |left| {
+            with_read(other, false, |right| compare(left, right))
+        })??
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        self.try_equal(other).unwrap_or(false)
+    }
+}
+
+/// Compare the referents passed to a shared standard-library query.
+pub fn borrowed_equal(left: &Value, right: &Value) -> Result<bool, String> {
+    with_read(left, true, |left| {
+        with_read(right, true, |right| compare(left, right))
+    })??
+}
+
+/// Match a literal against the original referent, without copying a borrowed value.
+/// This dereferences the scrutinee only; ordinary reference equality keeps its identity rules.
+pub fn literal_matches(literal: &Value, value: &Value) -> Result<bool, String> {
+    super::borrowed::with_referent(value, |read| literal_matches_read(literal, read))?
+}
+
+pub(crate) fn literal_matches_read(literal: &Value, read: Read<'_>) -> Result<bool, String> {
+    with_read(literal, false, |literal| compare(literal, read))?
+}
+
+fn compare(left: Read<'_>, right: Read<'_>) -> Result<bool, String> {
+    fn native(read: Read<'_>) -> NativeRead<'_> {
+        match read {
+            Read::View(view) => NativeRead::View(view),
+            Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+            Read::Host(host) => NativeRead::Host(Type::named(&host.type_definition.name)),
+        }
+    }
+    rils_stdlib::stdlib::comparison::equal_storage(native(left), native(right), equal_leaves)
+}
+
+fn equal_leaves(left: &NativeLeafRef<'_>, right: &NativeLeafRef<'_>) -> Result<bool, String> {
+    if left.rils_type() != right.rils_type() {
+        return Ok(false);
+    }
+    if left.is_rust_type::<Rc<ReferenceValue>>() && right.is_rust_type::<Rc<ReferenceValue>>() {
+        return left.with_rust::<Rc<ReferenceValue>, _>(|left| {
+            right.with_rust::<Rc<ReferenceValue>, _>(|right| Rc::ptr_eq(left, right))
+        })?;
+    }
+    // Opaque execution handles retain their existing equality policy.
+    if matches!(left.rils_type(), Type::Function { .. })
+        || left.is_rust_type::<Rc<super::HostObject>>()
+    {
+        return Ok(false);
+    }
+    rils_stdlib::native::registry().equal_leaf(left, right)
+}

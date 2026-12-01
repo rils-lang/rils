@@ -1,0 +1,7 @@
+Clone::clone(1i32);
+Result::is_ok(&Some(1i32));
+Result::is_err(&1i32);
+Option::is_some(&1i32);
+Option::is_none(&true);
+Some();
+Clone::clone(&1i32, &2i32);

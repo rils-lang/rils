@@ -1,68 +1,163 @@
 use super::*;
+mod record;
 
 impl Server {
     pub(super) fn completion(&self, params: &Value) -> Result<Value, AnyError> {
-        let (uri, document, offset) = self.document_and_offset(params)?;
+        let (_, document, offset) = self.document_and_offset(params)?;
+        let host = self.host_for_source(document.source_id);
+        let exports = self.external_exports_for_source(document.source_id);
+        let prefix = completion_prefix(&document.text, offset);
+        let current = self.editor_analysis(document);
+        let tokens = document.tokens();
+        let slot = tokens.and_then(|tokens| record::RecordSlot::at(tokens, offset, &prefix));
+        let repaired = if current.is_none() {
+            tokens.and_then(|tokens| record::recover(self, document, tokens, offset, slot.as_ref()))
+        } else {
+            None
+        };
+        let editor_analysis = current.or_else(|| repaired.as_ref().map(|view| &view.analysis));
+        let declarations = || {
+            repaired
+                .as_ref()
+                .map(|view| &view.declarations)
+                .or_else(|| self.completion_declarations(document))
+        };
+        let file_module = self.document_module(document.source_id);
+        let module_at = |at| {
+            editor_analysis
+                .and_then(|analysis| analysis.lexical_module(document.source_id, at))
+                .unwrap_or(&file_module)
+        };
+        if let Some(slot) = slot {
+            let Some(fields) = declarations().and_then(|decls| {
+                decls.constructor_field_completions(
+                    &slot.owner,
+                    module_at(slot.owner_offset),
+                    document.source_id,
+                )
+            }) else {
+                return Ok(json!([]));
+            };
+            let items = fields
+                .into_iter()
+                .filter(|(name, _)| name.starts_with(&prefix) && !slot.used.contains(name))
+                .map(|(name, detail)| declared_completion(&name, SymbolKind::Field, &detail))
+                .collect::<Vec<_>>();
+            return Ok(json!(items));
+        }
+        if matches!(
+            params["context"]["triggerCharacter"].as_str(),
+            Some("{" | ",")
+        ) {
+            return Ok(json!([]));
+        }
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
-            let current_analysis = if let Some(analysis) = analysis(document) {
+            let current_analysis = if let Some(analysis) = editor_analysis {
                 Some(analysis)
             } else {
                 let mut source = document.text.clone();
                 source.insert_str(offset, "__rils_completion");
-                recovered = analyze_with_source_id_and_external_exports_and_host_types(
-                    &source,
-                    document.source_id,
-                    &self.host_functions,
-                    &self.host_types,
-                    &HashMap::new(),
-                )
-                .ok()
-                .or_else(|| {
-                    recover_member_completion_analysis(
-                        &document.text,
-                        dot_offset,
-                        document.source_id,
-                        &self.host_functions,
-                        &self.host_types,
-                    )
-                });
+                recovered = self
+                    .analyze_document_text(document.source_id, &source, &exports)
+                    .ok()
+                    .or_else(|| {
+                        recover_member_completion_analysis(
+                            self,
+                            &exports,
+                            &document.text,
+                            dot_offset,
+                            document.source_id,
+                        )
+                    });
                 recovered.as_ref()
             };
             if let Some(receiver_type) = current_analysis.and_then(|analysis| {
-                analysis
-                    .expression_types
-                    .iter()
-                    .filter(|(span, _)| span.end == dot_offset)
-                    .max_by_key(|(span, _)| span.start)
-                    .map(|(_, ty)| ty)
-                    .or_else(|| {
-                        let receiver = identifier_before(&document.text, dot_offset)?;
-                        analysis
-                            .symbols
-                            .iter()
-                            .filter(|symbol| {
-                                symbol.name == receiver
-                                    && symbol.span.start < offset
-                                    && symbol.inferred_type.is_some()
-                            })
-                            .max_by_key(|symbol| symbol.span.start)
-                            .and_then(|symbol| symbol.inferred_type.as_ref())
-                    })
+                receiver_at_dot(analysis, document.source_id, &document.text, dot_offset)
             }) {
+                let mut inherent_items = Vec::new();
+                if let Some(analysis) = current_analysis {
+                    inherent_items.extend(analysis.inherent_completions(receiver_type).iter()
+                        .filter(|(name, _)| name.starts_with(&member_prefix))
+                        .map(|(name, detail)| json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})));
+                    let fields = analysis.declared_fields(receiver_type);
+                    inherent_items.extend(
+                        fields
+                            .iter()
+                            .filter(|(name, _)| name.starts_with(&member_prefix))
+                            .filter_map(|(name, ty)| {
+                                let index = name.parse::<usize>().ok();
+                                let detail = if index.is_some() {
+                                    rils_frontend::analysis::field_detail(name, ty)
+                                } else {
+                                    declarations()?.visible_field_detail(
+                                        receiver_type,
+                                        name,
+                                        ty,
+                                        module_at(dot_offset),
+                                        document.source_id,
+                                    )?
+                                };
+                                let mut item =
+                                    declared_completion(name, SymbolKind::Field, &detail);
+                                if let Some(index) = index {
+                                    item["sortText"] = json!(format!("{index:020}"));
+                                }
+                                Some(item)
+                            }),
+                    );
+                    // The shared signature has already substituted Self and
+                    // associated types; prefer it to generated source symbols.
+                    inherent_items.retain(|item| {
+                        !analysis
+                            .declared_trait_members(receiver_type)
+                            .iter()
+                            .any(|(_, name, _)| item["filterText"].as_str() == Some(name.as_str()))
+                    });
+                    inherent_items.extend(
+                        analysis
+                            .declared_trait_members(receiver_type)
+                            .iter()
+                            .chain(analysis.bound_trait_members_at(document.source_id, dot_offset))
+                            .filter(|(_, name, _)| name.starts_with(&member_prefix))
+                            .map(|(owner, name, signature)| {
+                                let label = declarations()
+                                    .and_then(|decls| {
+                                        decls.trait_completion_detail(owner, name, signature)
+                                    })
+                                    .unwrap_or_else(|| function_declaration(name, signature));
+                                json!({"label": label, "filterText": name, "insertText": name,
+                                "kind": 2, "detail": format!("{owner}::{name}")})
+                            }),
+                    );
+                    inherent_items.extend(
+                        analysis
+                            .native_trait_members(receiver_type)
+                            .iter()
+                            .filter_map(|(owner, name)| {
+                                if !name.starts_with(&member_prefix) {
+                                    return None;
+                                }
+                                let owner =
+                                    rils_frontend::standard_library::builtin_trait_name(owner)?;
+                                let member = rils_builtins::builtin_member(owner, name)?;
+                                builtin_trait_member_completion(receiver_type, owner, member)
+                            }),
+                    );
+                }
                 if let Type::Named { name, arguments } = receiver_type
                     && arguments.is_empty()
-                    && (name == "HostHandle" || self.host_contract.host_type(name).is_some())
+                    && (name == "HostHandle" || host.host_type(name).is_some())
                 {
-                    let mut items = self
-                        .host_contract
+                    inherent_items.extend(
+                        host
                         .receiver_methods(name)
                         .into_iter()
                         .filter_map(|function| {
                             let (_, name) = function.name.rsplit_once("::")?;
                             name.starts_with(&member_prefix).then(|| {
-                                let detail = signature_declaration(name, &function.signature);
+                                let detail = host_function_detail(name, function);
                                 json!({
                                     "label": detail,
                                     "filterText": name,
@@ -75,12 +170,13 @@ impl Server {
                                     }
                                 })
                             })
-                        })
-                        .collect::<Vec<_>>();
-                    items.sort_by(|left, right| {
+                        }),
+                    );
+                    inherent_items.sort_by(|left, right| {
                         left["label"].as_str().cmp(&right["label"].as_str())
                     });
-                    return Ok(json!(items));
+                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
+                    return Ok(json!(inherent_items));
                 }
                 if receiver_type.is_integer() {
                     let items = rils_builtins::INTEGER_INTRINSICS
@@ -89,133 +185,201 @@ impl Server {
                             item.kind == rils_builtins::IntrinsicKind::Method
                                 && item.name.starts_with(&member_prefix)
                         })
-                        .map(integer_intrinsic_completion)
+                        .map(|item| intrinsic_completion(item, receiver_type))
                         .collect::<Vec<_>>();
-                    return Ok(json!(items));
+                    inherent_items.extend(items);
+                    return Ok(json!(inherent_items));
                 }
                 if receiver_type.is_float() {
                     let items = rils_builtins::FLOAT_INTRINSICS
                         .iter()
                         .filter(|item| item.name.starts_with(&member_prefix))
-                        .map(integer_intrinsic_completion)
+                        .map(|item| intrinsic_completion(item, receiver_type))
                         .collect::<Vec<_>>();
-                    return Ok(json!(items));
+                    inherent_items.extend(items);
+                    return Ok(json!(inherent_items));
                 }
-                let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type)
-                    .or_else(|| {
-                        implements_iterator_at_completion(&document.text, offset, receiver_type)
-                            .then_some("Iterator")
-                    });
+                let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type);
                 if let Some(owner) = owner {
-                    let items = rils_builtins::builtin(owner)
-                        .into_iter()
-                        .flat_map(|declaration| declaration.members)
-                        .filter(|member| {
-                            member.kind == rils_builtins::BuiltinMemberKind::Method
-                                && member.name.starts_with(&member_prefix)
-                                && (owner != "Iterator"
-                                    || rils_frontend::standard_library::builtin_owner_name(
+                    inherent_items.extend(
+                        rils_builtins::builtin(owner)
+                            .into_iter()
+                            .flat_map(|declaration| declaration.members)
+                            .filter(|member| {
+                                member.kind == rils_builtins::BuiltinMemberKind::Method
+                                    && member.name.starts_with(&member_prefix)
+                                    && rils_frontend::standard_library::builtin_member_for_type(
                                         receiver_type,
+                                        member.name,
                                     )
                                     .is_some()
-                                    || rils_builtins::is_iterator_default_method(member.name))
-                        })
-                        .map(|member| builtin_member_completion(receiver_type, member))
-                        .collect::<Vec<_>>();
-                    return Ok(json!(items));
+                            })
+                            .filter_map(|member| builtin_member_completion(receiver_type, member)),
+                    );
+                    inherent_items.sort_by(|left, right| {
+                        left["label"].as_str().cmp(&right["label"].as_str())
+                    });
+                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
+                    return Ok(json!(inherent_items));
                 }
+                inherent_items
+                    .sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));
+                inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
+                return Ok(json!(inherent_items));
             }
+            return Ok(json!([]));
         }
         let Some((qualifier, member_prefix)) = use_tree_completion_target(&document.text, offset)
             .or_else(|| completion_target(&document.text, offset))
         else {
-            return Ok(json!([]));
-        };
-        if rils_builtins::IntegerType::from_name(&qualifier).is_some() {
-            let mut items = rils_builtins::INTEGER_CONSTANTS
-                .iter()
-                .filter(|item| item.name.starts_with(&member_prefix))
-                .map(integer_constant_completion)
-                .collect::<Vec<_>>();
-            items.extend(
-                rils_builtins::INTEGER_INTRINSICS
-                    .iter()
-                    .filter(|item| {
-                        item.kind == rils_builtins::IntrinsicKind::AssociatedFunction
-                            && item.name.starts_with(&member_prefix)
-                    })
-                    .map(integer_intrinsic_completion),
+            let recovered = editor_analysis.is_none().then(|| {
+                recover_member_completion_analysis(
+                    self,
+                    &exports,
+                    &document.text,
+                    offset,
+                    document.source_id,
+                )
+            });
+            let items = unqualified_completions(
+                editor_analysis.or_else(|| recovered.as_ref().and_then(Option::as_ref)),
+                document.source_id,
+                &document.text,
+                offset,
             );
+            // An automatic list opened after `= ` can outlive this parse error.
+            // Ask the client to query again as the user types the expression.
+            if prefix.is_empty()
+                && document.analysis.is_err()
+                && params["context"]["triggerKind"] == 2
+            {
+                return Ok(json!({"isIncomplete": true, "items": items}));
+            }
             return Ok(json!(items));
-        }
-        if rils_frontend::FloatType::from_name(&qualifier).is_some() {
-            let items = rils_builtins::FLOAT_CONSTANTS
-                .iter()
-                .filter(|item| item.name.starts_with(&member_prefix))
-                .map(float_constant_completion)
-                .collect::<Vec<_>>();
-            return Ok(json!(items));
-        }
-        let builtin_qualifier = qualifier.rsplit_once("::").map_or_else(
-            || Some(qualifier.as_str()),
-            |(module, name)| {
-                rils_builtins::builtin_module_members(module)
-                    .contains(&name)
-                    .then_some(name)
-            },
-        );
-        if let Some((builtin_name, declaration)) = builtin_qualifier
-            .and_then(|name| rils_builtins::builtin(name).map(|declaration| (name, declaration)))
-            && matches!(
-                declaration.kind,
-                rils_builtins::BuiltinKind::Primitive
-                    | rils_builtins::BuiltinKind::Struct
-                    | rils_builtins::BuiltinKind::Enum
-            )
+        };
+        let owner_end = offset.saturating_sub(member_prefix.len() + 2);
+        let mut declared_items = declarations()
+            .into_iter()
+            .flat_map(|decls| decls.path_completions(&qualifier, module_at(owner_end)))
+            .filter(|(name, _, _)| name.starts_with(&member_prefix))
+            .map(|(name, kind, detail)| declared_completion(&name, kind, &detail))
+            .collect::<Vec<_>>();
+        let resolved = editor_analysis.and_then(|analysis| {
+            analysis.builtin_associated_owner_at(document.source_id, owner_end)
+        });
+        let recovered = if resolved.is_none() && declared_items.is_empty() {
+            let mut source = document.text.clone();
+            source.insert_str(offset, "__rils_completion");
+            if offset == document.text.len() {
+                source.push(';');
+            }
+            self.analyze_document_text(document.source_id, &source, &exports)
+                .ok()
+        } else {
+            None
+        };
+        let resolved = resolved.or_else(|| {
+            recovered.as_ref().and_then(|analysis| {
+                analysis.builtin_associated_owner_at(document.source_id, owner_end)
+            })
+        });
+        if let Some(owner) = resolved
+            && let Some((declaration, _)) =
+                rils_frontend::standard_library::builtin_type_arguments(owner)
         {
-            let ty = Type::Named {
-                name: builtin_name.into(),
-                arguments: declaration
-                    .type_parameters
+            declared_items.extend(
+                declaration
+                    .members
                     .iter()
-                    .map(|_| Type::Unknown)
-                    .collect(),
-            };
-            let items = declaration
-                .members
-                .iter()
-                .filter(|member| {
-                    member.kind == rils_builtins::BuiltinMemberKind::AssociatedFunction
-                        && member.name.starts_with(&member_prefix)
-                })
-                .map(|member| builtin_member_completion(&ty, member))
-                .collect::<Vec<_>>();
-            return Ok(json!(items));
+                    .filter(|member| {
+                        matches!(
+                            member.kind,
+                            rils_builtins::BuiltinMemberKind::Constant
+                                | rils_builtins::BuiltinMemberKind::AssociatedFunction
+                                | rils_builtins::BuiltinMemberKind::Method
+                        ) && member.name.starts_with(&member_prefix)
+                    })
+                    .filter_map(|member| builtin_member_completion(owner, member)),
+            );
+            return Ok(json!(declared_items));
+        }
+        if !declared_items.is_empty() {
+            return Ok(json!(declared_items));
         }
         let qualifier = resolve_path_alias(&document.text, &qualifier);
+        if let Some(declaration) = host.host_type(&qualifier)
+            && let Some(enum_definition) = &declaration.enum_definition
+        {
+            let items = enum_definition
+                .variants
+                .iter()
+                .filter(|(name, _)| name.starts_with(&member_prefix))
+                .map(|(name, raw)| {
+                    let enum_kind = if enum_definition.flags {
+                        format!(
+                            "{} flags enum ({}, BitFlags)",
+                            qualifier, enum_definition.underlying_type
+                        )
+                    } else {
+                        format!("{} enum ({})", qualifier, enum_definition.underlying_type)
+                    };
+                    json!({
+                        "label": name,
+                        "filterText": name,
+                        "insertText": name,
+                        "kind": 20,
+                        "detail": format!("{qualifier}::{name} = 0x{raw:x}"),
+                        "documentation": {
+                            "kind": "markdown",
+                            "value": format!("`{enum_kind}`\n\nRaw value: `0x{raw:x}`")
+                        },
+                        "sortText": format!("0_{name}")
+                    })
+                })
+                .collect::<Vec<_>>();
+            return Ok(json!(items));
+        }
         let nested_prefix = format!("{qualifier}::");
         let mut module_names = HashSet::new();
         let mut items = Vec::new();
 
         for child in rils_builtins::builtin_module_members(&qualifier) {
             if child.starts_with(&member_prefix) && module_names.insert((*child).to_owned()) {
-                let kind = rils_builtins::builtin(child).map_or(9, |declaration| {
-                    if declaration.kind == rils_builtins::BuiltinKind::Module {
-                        9
-                    } else {
-                        7
-                    }
-                });
-                items.push(json!({
+                let path = format!("{qualifier}::{child}");
+                let declaration = rils_builtins::builtin(&path)
+                    .or_else(|| {
+                        rils_builtins::builtin(rils_builtins::resolve_builtin_import(&path))
+                    })
+                    .or_else(|| rils_builtins::builtin(child));
+                let kind = if rils_builtins::builtin_variant(&path).is_some() {
+                    20
+                } else {
+                    declaration.map_or(9, |declaration| match declaration.kind {
+                        rils_builtins::BuiltinKind::Module => 9,
+                        rils_builtins::BuiltinKind::Function => 3,
+                        rils_builtins::BuiltinKind::Trait => 8,
+                        _ => 7,
+                    })
+                };
+                let mut item = json!({
                     "label": child,
                     "kind": kind,
                     "detail": format!("built-in {}::{child}", qualifier),
                     "sortText": format!("0_{child}")
-                }));
+                });
+                if let Some(declaration) =
+                    declaration.filter(|declaration| !declaration.documentation.is_empty())
+                {
+                    item["documentation"] = json!({
+                        "kind": "markdown",
+                        "value": declaration.documentation,
+                    });
+                }
+                items.push(item);
             }
         }
 
-        for module in self.host_contract.modules() {
+        for module in host.modules() {
             let Some(remainder) = module.name.strip_prefix(&nested_prefix) else {
                 continue;
             };
@@ -230,7 +394,28 @@ impl Server {
                 }));
             }
         }
-        for function in self.host_contract.functions() {
+        for declaration in host.types() {
+            let Some(remainder) = declaration.name.strip_prefix(&nested_prefix) else {
+                continue;
+            };
+            let child = remainder.split("::").next().unwrap_or(remainder);
+            if !child.starts_with(&member_prefix) || !module_names.insert(child.to_owned()) {
+                continue;
+            }
+            let is_nested_module = remainder.contains("::");
+            let full_name = format!("{qualifier}::{child}");
+            items.push(json!({
+                "label": child,
+                "kind": if is_nested_module { 9 } else { 13 },
+                "detail": if is_nested_module {
+                    format!("host module {full_name}")
+                } else {
+                    format!("host type {full_name}")
+                },
+                "sortText": format!("0_{child}")
+            }));
+        }
+        for function in host.functions() {
             let Ok((module, name)) = split_qualified_name(&function.name) else {
                 continue;
             };
@@ -255,8 +440,17 @@ impl Server {
                 "sortText": format!("1_{name}")
             }));
         }
-        self.add_project_completions(
-            &uri,
+        let decls = declarations();
+        let completion_exports = if exports.is_empty() {
+            decls
+                .as_ref()
+                .map_or(exports.as_ref(), |decls| decls.module_exports())
+        } else {
+            &exports
+        };
+        crate::project_completion::add_project_completions(
+            completion_exports,
+            module_at(owner_end),
             &qualifier,
             &member_prefix,
             &mut module_names,
@@ -266,91 +460,114 @@ impl Server {
         items.dedup_by(|left, right| left["label"] == right["label"]);
         Ok(json!(items))
     }
+}
 
-    fn add_project_completions(
-        &self,
-        uri: &str,
-        qualifier: &str,
-        member_prefix: &str,
-        module_names: &mut HashSet<String>,
-        items: &mut Vec<Value>,
-    ) {
-        let Some(path) = file_uri_to_path(uri) else {
-            return;
-        };
-        let Some(project) = self
-            .projects
-            .iter()
-            .find(|project| project.module_for_file(&path).is_some())
-        else {
-            return;
-        };
-        let current = project
-            .module_for_file(&path)
-            .map(|file| file.module_path.as_str())
-            .unwrap_or_default();
-        let Some(module_path) = resolve_project_path(current, qualifier) else {
-            return;
-        };
-        let nested_prefix = if module_path.is_empty() {
-            String::new()
-        } else {
-            format!("{module_path}::")
-        };
-        for file in project.modules() {
-            if file.module_path == module_path {
-                continue;
-            }
-            let Some(remainder) = file.module_path.strip_prefix(&nested_prefix) else {
-                continue;
-            };
-            if remainder.is_empty() {
-                continue;
-            }
-            let child = remainder.split("::").next().unwrap_or(remainder);
-            if child.starts_with(member_prefix) && module_names.insert(child.to_owned()) {
-                items.push(json!({
-                    "label": child,
-                    "kind": 9,
-                    "detail": format!("module {}", join_module_path(&module_path, child)),
-                    "sortText": format!("0_{child}")
-                }));
-            }
+fn unqualified_completions(
+    document_analysis: Option<&DocumentAnalysis>,
+    source_id: SourceId,
+    source: &str,
+    offset: usize,
+) -> Vec<Value> {
+    let prefix = completion_prefix(source, offset);
+    let mut items = Vec::new();
+    let mut names = HashSet::new();
+
+    for keyword in [
+        "as", "break", "const", "continue", "crate", "else", "enum", "fn", "for", "if", "impl",
+        "in", "let", "loop", "match", "mod", "mut", "pub", "return", "self", "struct", "super",
+        "trait", "type", "use", "while",
+    ] {
+        if keyword.starts_with(&prefix) && names.insert(keyword.to_owned()) {
+            items.push(json!({
+                "label": keyword,
+                "filterText": keyword,
+                "insertText": keyword,
+                "kind": 14,
+                "detail": "Rils keyword",
+                "sortText": format!("0_{keyword}"),
+            }));
         }
-        let Some(file) = project.module(&module_path) else {
-            return;
-        };
-        let owned_source;
-        let source = if let Some(document) = self.documents.get(&path_to_file_uri(&file.path)) {
-            document.text.as_str()
-        } else {
-            let Ok(text) = fs::read_to_string(&file.path) else {
-                return;
-            };
-            owned_source = text;
-            &owned_source
-        };
-        let Ok(tokens) = lex(source) else {
-            return;
-        };
-        let Ok(program) = parse(tokens) else {
-            return;
-        };
-        for statement in &program.statements {
-            let Stmt::Public { statement, .. } = statement else {
-                continue;
-            };
-            items.extend(public_completion_items(statement, member_prefix));
+    }
+    for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+        let macro_name = format!("{}!", definition.name);
+        if macro_name
+            .trim_end_matches('!')
+            .starts_with(prefix.trim_end_matches('!'))
+            && names.insert(macro_name.to_owned())
+        {
+            items.push(json!({
+                "label": macro_name,
+                "filterText": macro_name,
+                "insertText": macro_name,
+                "kind": 3,
+                "detail": "built-in macro",
+                "sortText": format!("1_{macro_name}"),
+            }));
         }
+    }
+    if let Some(analysis) = document_analysis {
+        for symbol in analysis.visible_names(source_id, offset) {
+            if !symbol.name.starts_with(&prefix) || !names.insert(symbol.name.clone()) {
+                continue;
+            }
+            let label = if symbol.kind == SymbolKind::Macro {
+                format!("{}!", symbol.name)
+            } else {
+                symbol.name.clone()
+            };
+            let mut item = json!({
+                "label": label,
+                "filterText": symbol.name,
+                "insertText": label,
+                "kind": completion_kind(symbol.kind),
+                "sortText": format!("2_{}", symbol.name),
+            });
+            if let Some(detail) = symbol.detail {
+                item["detail"] = json!(detail);
+            }
+            items.push(item);
+        }
+    }
+    items.sort_by(|left, right| left["sortText"].as_str().cmp(&right["sortText"].as_str()));
+    items
+}
+
+fn completion_prefix(source: &str, offset: usize) -> String {
+    let end = floor_char_boundary(source, offset.min(source.len()));
+    let before = &source[..end];
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| *character == '_' || character.is_alphanumeric())
+        .last()
+        .map_or(before.len(), |(index, _)| index);
+    before[start..].to_owned()
+}
+
+fn completion_kind(kind: SymbolKind) -> u32 {
+    match kind {
+        SymbolKind::Variable | SymbolKind::Parameter => 6,
+        SymbolKind::Function | SymbolKind::Macro => 3,
+        SymbolKind::Type => 7,
+        SymbolKind::Trait => 8,
+        SymbolKind::Method => 2,
+        SymbolKind::Field => 5,
+        SymbolKind::Variant => 20,
+        SymbolKind::Module => 9,
     }
 }
 
+fn declared_completion(name: &str, kind: SymbolKind, detail: &str) -> Value {
+    json!({"label": name, "filterText": name, "insertText": name,
+           "kind": completion_kind(kind), "detail": detail})
+}
+
 fn recover_member_completion_analysis(
+    server: &Server,
+    exports: &rils_frontend::exports::ExportTable,
     source: &str,
     dot_offset: usize,
     source_id: SourceId,
-    host_functions: &HashMap<String, FunctionSignature>,
-    host_types: &HashSet<String>,
 ) -> Option<DocumentAnalysis> {
     source[..dot_offset]
         .match_indices(';')
@@ -358,14 +575,9 @@ fn recover_member_completion_analysis(
         .rev()
         .find_map(|end| {
             let candidate = close_open_delimiters(&source[..end]);
-            analyze_with_source_id_and_external_exports_and_host_types(
-                &candidate,
-                source_id,
-                host_functions,
-                host_types,
-                &HashMap::new(),
-            )
-            .ok()
+            server
+                .analyze_document_text(source_id, &candidate, exports)
+                .ok()
         })
 }
 
@@ -398,40 +610,4 @@ fn close_open_delimiters(source: &str) -> String {
     let mut completed = source.to_owned();
     completed.extend(delimiters.into_iter().rev());
     completed
-}
-
-fn implements_iterator_at_completion(text: &str, offset: usize, receiver: &Type) -> bool {
-    let Type::Named { name, .. } = receiver else {
-        return false;
-    };
-    let mut source = text.to_owned();
-    source.insert_str(offset, "__rils_completion");
-    let Ok(tokens) = lex(&source) else {
-        return false;
-    };
-    let Ok(program) = parse(tokens) else {
-        return false;
-    };
-    statements_implement_iterator(&program.statements, name)
-}
-
-fn statements_implement_iterator(statements: &[Stmt], target_name: &str) -> bool {
-    statements.iter().any(|statement| {
-        let statement = match statement {
-            Stmt::Public { statement, .. } => statement.as_ref(),
-            statement => statement,
-        };
-        match statement {
-            Stmt::Impl {
-                trait_name: Some(trait_name),
-                target: Type::Named { name, .. },
-                ..
-            } => trait_name == "Iterator" && name == target_name,
-            Stmt::Module {
-                statements: Some(statements),
-                ..
-            } => statements_implement_iterator(statements, target_name),
-            _ => false,
-        }
-    })
 }

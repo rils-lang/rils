@@ -1,0 +1,2 @@
+fn identity<T>(value: T) -> T { value }
+identity::<bool>(1)

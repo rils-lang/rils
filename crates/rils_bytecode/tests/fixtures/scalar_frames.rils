@@ -1,0 +1,41 @@
+pub fn modular(limit: i32) -> i32 {
+    let mut value: i32 = 1;
+    let mut i = 0;
+    while i < limit {
+        value = (value * 17 + 11) % 1000003;
+        i = i + 1;
+    }
+    value
+}
+
+pub fn choose(flag: bool, a: i32, b: i32) -> i32 {
+    let mut answer = a;
+    if flag { answer = b; }
+    answer
+}
+
+pub fn echo(value: bool) -> bool { value }
+pub fn probe(flag: bool) -> i32 { if flag { 17 } else { 0 } }
+pub fn nothing(value: ()) -> () { value }
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+pub fn sub(a: i32, b: i32) -> i32 { a - b }
+pub fn mul(a: i32, b: i32) -> i32 { a * b }
+pub fn div(a: i32, b: i32) -> i32 { a / b }
+pub fn rem(a: i32, b: i32) -> i32 { a % b }
+pub fn eq(a: i32, b: i32) -> bool { a == b }
+pub fn ne(a: i32, b: i32) -> bool { a != b }
+pub fn lt(a: i32, b: i32) -> bool { a < b }
+pub fn le(a: i32, b: i32) -> bool { a <= b }
+pub fn gt(a: i32, b: i32) -> bool { a > b }
+pub fn ge(a: i32, b: i32) -> bool { a >= b }
+
+fn mixed(value: i32) -> i32 {
+    let mut local = value;
+    let first = &mut local;
+    let second = &mut local;
+    *first = add(*second, 1);
+    *second
+}
+
+let step = mixed;
+choose(echo(true), 0, step(modular(2)))

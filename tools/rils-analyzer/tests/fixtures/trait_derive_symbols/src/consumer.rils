@@ -1,0 +1,8 @@
+use crate::readings::{Read, Reading};
+
+struct Local {}
+impl Local { fn read(&self) -> bool { true } }
+
+fn sample(value: Reading) -> i32 {
+    value.read()
+}

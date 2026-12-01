@@ -1,0 +1,3 @@
+mod model { pub struct HashMap<K, V> { key: K, value: V } }
+use model::HashMap as UserMap;
+<UserMap<i32, bool> as Default>::default()

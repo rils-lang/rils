@@ -1,5 +1,35 @@
 # Struct、Enum 与集合
 
+空集合可从后续方法实参推导元素类型，例如 `let mut values = Vec::new(); values.push(42i32);`。内层同名变量独立推导；冲突的元素类型会报错。完整路径构造（如 `std::collections::BinaryHeap::new()`）同样接受绑定的类型标注。
+
+通用拥有型迭代器使用 `Iter<T>`，通过 `Iterator` trait 提供 `map`、`filter`、`rev`、`collect_vec` 等默认方法。字节码中的普通函数、绑定方法和捕获函数保留回调签名，泛型返回类型可由回调确定。
+
+原生 `Option<T>` / `Result<T, E>` 的嵌套字段和模式绑定保留具体类型及原生存储。
+拥有型模式先确认整条分支匹配成功，再移动绑定的非 Copy 负载；借用模式保持原对象的引用。
+`?` 只传播错误分支，按当前函数返回声明建立目标 Result，例如
+`Result<i32, Error>` 的 Err 可以传播到返回 `Result<string, Error>` 的函数。
+`is_some/is_none/is_ok/is_err` 只读取标签，不要求负载实现 Clone。
+用户 struct/enum 的 Copy 仍须显式实现，字段均为 Copy 不会自动赋予该能力。
+
+函数返回的结构体可以直接读取字段，例如 `make().item.number` 或 `make().pair.1`。每条访问链只执行一次 `make()`。读取拥有型结构体的 Copy 字段会复制字段值，读取非 Copy 字段会将其移出。数组索引仍遵循元素的 Copy 限制。
+
+通过引用取出值（包括 `*reference`）只允许 Copy 类型。字符串、集合和 RefCell 内的非 Copy 负载不会因为被借用而隐式克隆；观察时使用借用方法，需要独立副本时显式调用 `.clone()`，修改字段时通过可变引用写回。
+
+`Some` 和 `None` 必须能确定完整的元素类型，构造失败不会回退为无类型的值。
+类型标注、数组其他元素、比较另一侧、if 分支或方法实参可提供上下文，例如
+`let absent: Option<i32> = None;` 和 `None.xor(Some(42))`。
+独立的 `None` 或仅调用 `None.is_none()` 无法确定元素类型，会报错；请先提供类型标注。
+
+`Ok` / `Err` 同样需要完整的 `Result<T, E>`，包括当前未激活的分支类型。类型可来自绑定、函数返回声明、if/match 的其他分支、泛型实参或 `?` 所在函数的返回类型；函数未写返回标注时也可从成功和错误分支共同推断。构造直接消费负载进入原生存储，不要求负载实现 Clone。无其他上下文的 `Ok(42)` 无法确定 `E`，`Err("missing")` 无法确定 `T`，都会报错。
+
+```rust
+let success: Result<i32, string> = Ok(42);
+let failure: Result<i32, string> = Err("missing");
+fn choose(flag: bool) {
+    if flag { Ok(42) } else { Err("missing") }
+}
+```
+
 [← 返回语言手册目录](README.md)
 
 ## Struct
@@ -17,18 +47,36 @@ let mut point: Point = Point {
     y: 4.0,
 };
 
-println!(point.x);
+println!("{}", point.x);
 point.x = 10.0;
 
 struct Marker;
 struct Empty {}
 ```
 
+命名结构体字段遵循[模块可见性规则](08-modules-and-standard-library.md)。默认或 `pub(self)` 限于定义模块及其子模块，`pub(super)` 和 `pub(in 路径)` 可以向指定的祖先模块开放。`pub(crate)` 允许同一包内的其他模块访问，`pub` 允许依赖方访问。读取、赋值、借用、记录字面量和模式解构都检查字段权限。类型别名和重导出沿用字段声明的权限。
+
+```rils
+pub struct Reading {
+    pub value: i32,
+    pub(crate) timestamp: i64,
+    checksum: u32,
+}
+```
+
+其他模块可以读取 `reading.value`。要让它们创建带私有字段的 `Reading`，可以在定义模块提供公开构造方法。元组的数字字段始终公开，枚举变体的字段随变体一起可见。
+
 `struct Marker;` 和零字段的 `struct Empty {}` 都是不保存字段的零大小名义类型。带字段 Struct
 在构造时必须提供所有字段，不能提供未知字段，并且字段值必须符合声明类型。Struct 是名义类型：
 字段相同但名字不同的两个 struct 不是同一种类型。
+零字段值可写成 `(Marker {})`；括号用于将空记录构造与控制流的空块区分开。
 
-字段是 place，可以直接赋值或局部借用。可写性来自最外层变量或引用：
+普通 struct 和 enum 构造直接使用具体实例的原生布局；字段按所有权移入，无需 Clone。
+外层类型标注会传入嵌套构造，例如 `Holder<i32>` 的 `Option<i32>` 字段可以直接写 `None`。
+泛型参数即使没有出现在当前字段或变体中，也属于实例类型；构造时无法确定它的类型会报错，
+应添加类型标注或明确的泛型参数。仅有 Copy 字段不自动获得 Copy，仍须显式实现。
+
+字段是 place，可以直接赋值或局部借用。可写性由访问路径上的变量和引用决定：
 
 ```rust
 let field = &mut point.x;
@@ -37,6 +85,47 @@ let field = &mut point.x;
 
 多层字段同样适用，例如 `outer.inner.value = 42`。字段类型在赋值时检查；字段或其内部值
 存在活动引用时，不能直接替换该字段。数组和 Vec 元素也使用同一套 place 规则。
+
+### 递归类型与布局
+
+struct 字段和 enum 的所有变体字段都参与内联大小检查，包含泛型包装、tuple、数组、
+Option/Result、透明别名以及跨文件声明。以下声明会在静态阶段报错，即使没有构造实例：
+
+```rust
+struct Wrap<T> { value: T }
+struct Bad { value: Wrap<Bad> }
+enum BadEnum { Next(BadEnum), End }
+struct Growing<T> { next: Growing<Vec<T>> }
+```
+
+检查依据是泛型参数是否实际参与字段的内联布局，有限的 `Wrap<Wrap<i32>>` 合法；
+不使用某个参数保存字段的类型，也不会仅因该参数出现递归名称而报错。
+外部字节码的完整类型表也接受同一依赖检查，不能通过不使用非法类型或修改 opaque 标记跳过验证。
+Rust 宿主直接调用 `RecordLayoutResolver` 时，依赖检查在展开具体字段布局前完成，
+只报告所访问声明的问题；解析后作用域内的用户同名类型仍按其实际字段检查。
+`Box<T>`、`Rc<T>`、`Weak<T>` 和单值存储包装提供间接布局，例如：
+
+```rust
+enum Tree<T> { Leaf(T), Branch(Box<Tree<T>>), Empty }
+```
+
+标准库集合的元素布局按需解析，支持递归 struct/enum、Map 条目和逐层改变泛型参数的类型，
+不会为了构造空集合而展开无限的类型族。例如：
+
+```rust
+struct Node { value: i32, children: Vec<Node> }
+let mut children: Vec<Node> = Vec::<Node>::new();
+children.push(Node { value: 42, children: Vec::<Node>::new() });
+let mut root = Node { value: 0, children: children };
+let child = root.children.pop().unwrap();
+child.value
+```
+
+固定数组与标准库 sequence 集合使用具体元素布局的连续负载；`Vec<i32>` 相邻元素相距
+4 字节，容量为 N 的元素区占 N × 4 字节。字段初始化状态、部分 move 与借用租约放在
+拥有者侧，元素不各自包含 `Value` 包装。消费式迭代接管原缓冲区，逐项移出。
+这些属于进程内实现，不承诺与 Rust 对应类型 ABI 相同，也不改变 Rils 显式所有权和词法引用规则。
+这些大小性质不改变 move、Copy、Clone 或词法引用规则，也不表示运行时能够遍历 opaque 包装内部的子值。
 
 ### Tuple、数组与 Vec
 
@@ -49,6 +138,7 @@ let text = pair.1;
 ```
 
 固定数组类型写作 `[T; N]`。数组字面量既支持元素列表，也支持要求元素为 `Copy` 的重复形式：
+旧的 `Array<T>` 名称已移除；原有类型标注应改为包含长度的 `[T; N]`。
 
 ```rust
 let mut values: [i32; 3] = [10, 20, 30];
@@ -58,6 +148,19 @@ let item = &mut values[2];
 
 let zeroes = [0; 8];
 ```
+
+函数可用 `&[T]` 借用固定数组或 `Vec<T>` 的元素视图，调用时传入 `&values`；
+切片不包含固定长度，也不会移动或复制整个容器。`[T]` 是大小不确定的切片目标，不能直接用作拥有型变量、参数、返回值或字段；只通过词法局部的 `&[T]` / `&mut [T]` 访问。有所有权的可变长序列应使用 `Vec<T>`。
+
+```rust
+fn first(values: &[i32]) -> i32 { values[0] }
+let values: [i32; 3] = [7, 8, 9];
+let result = first(&values);
+```
+
+数组和切片可调用 `len()`、`is_empty()`、`contains()`、`iter()` 等共享读取方法。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。只有拥有型数组可调用消费式 `into_iter()`；对 `&[T]` 或 `&[T; N]` 请使用 `iter()` 借用遍历。
+
+数组和切片的成员分别来自标准库声明，不继承 `Vec` 的成员；`push()`、`clear()`、`truncate()` 等改变长度的方法不可用于数组或切片。固定数组的元素布局和长度保持不变。
 
 数组元素必须同型，索引必须是 `usize`。无后缀整数字面量及由它初始化的绑定可从索引用法推导为 `usize`。索引表达式只复制 `Copy` 元素；非 Copy 元素不能
 通过索引移出，但可以通过 `&values[index]` 或 `&mut values[index]` 局部借用。
@@ -74,8 +177,26 @@ let last = values.pop();
 let copied = Vec::from([1, 2, 3]);
 ```
 
+`Vec::new()` 等零参数泛型集合构造需要确定元素类型。可写 `let values: Vec<i32> = Vec::new();`
+或 `let values = Vec::<i32>::new();`；`let values = Vec::new();` 无法确定类型，会在编译时报错。
+
 `pop()` 返回 `Option<T>`。数组和 Vec 实现拥有型 `IntoIterator`，所以 `for value in values`
-会消费容器。共享引用和可写引用的迭代器尚未实现，相关类型空间已保留。
+会消费容器。`values.iter()` 返回借用型 `Iter<&T>`，可通过 `next()` 或 `for` 读取元素，
+不会消费容器：
+
+```rust
+{
+    let values = [2, 3, 5];
+    let mut sum = 0;
+    for value in values.iter() {
+        sum = sum + *value;
+    }
+    assert!(values.len() == 3usize);
+}
+```
+
+借用迭代器和它产出的引用不能超过源集合的词法作用域。借用迭代期间不能结构修改 Vec；
+HashMap、HashSet、BTreeMap 和 BTreeSet 也提供共享借用迭代；`iter_mut()` 尚未提供。
 
 ## String 与内建迭代器
 
@@ -93,17 +214,144 @@ let characters = "R世".chars().count(); // 2
 
 `Iterator` 支持 `next/nth/count/last`，可通过 `take/skip/rev/enumerate` 继续组成迭代器，通过
 `map/filter/filter_map` 转换或筛选，通过 `fold/for_each/any/all/find/position` 聚合和查询，或通过
-`collect_vec()` 收集为 `Vec<T>`。这些默认方法同样适用于脚本实现的自定义 `Iterator`；`any/all/find/position`
+`collect_vec()` 收集为 `Vec<T>`。实现 `Iterator` 时必须声明 `Item` 并实现 `next`；上述其他方法均提供默认行为，也可以在 impl 中按原签名重写。它们的元素类型由 `Item` 决定，不要求它是类型的第一个泛型参数。`any/all/find/position`
 会短路。`filter/find` 的谓词接收 `&T`，筛选拥有型非 Copy 元素时不需要 Clone。
 
-除 `next/nth` 会推进现有迭代器外，上述方法会消费 receiver。当前转换适配器生成拥有型内建迭代器；
-共享引用和可写引用的容器迭代器仍未实现。
+除 `next/nth` 会推进现有迭代器外，上述方法会消费 receiver。`take/skip/rev` 的返回类型是 `Iterator<Item>`，与产生的新迭代器一致，不再是原 receiver 的 `Self`。数组和 Vec 的拥有型 `into_iter()` 接管原有元素存储，并在调用 `next()` 时逐项移出；`iter()` 借用元素，保留原集合的长度和索引。字符串的 `chars/bytes/lines/split` 按需生成下一项，不预先收集全部结果。`take/skip/rev/map/filter/filter_map/enumerate` 的默认实现目前仍会预先收集结果。这些默认行为由标准库的 trait 方法体导出，解释器和字节码共用同一份定义。
+
+## VecDeque 与 BinaryHeap
+
+`VecDeque<T>` 提供双端 `push_front/push_back`、`pop_front/pop_back`、`front_cloned/back_cloned`，
+适合队列。`VecDeque<T>::into_iter()` 返回 `core::collections::VecDequeIntoIter<T>`；`for` 也会消费队列，并从队首到队尾产出元素。
+`BinaryHeap<T>` 是最大优先队列，提供 `new/len/is_empty/push/pop/peek_cloned/clear`；
+`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。排序操作要求 `T: Ord`，`peek_cloned` 还要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
+两个类型都可由 prelude 或 `std::collections` 访问。
+
+```rust
+let mut priorities: BinaryHeap<i32> = BinaryHeap::new();
+priorities.push(2);
+priorities.push(5);
+let highest = priorities.pop(); // Some(5)
+```
+
+## BTreeMap
+
+`BTreeMap<K, V>` 是按键排序的拥有型 Map，可从 prelude 或 `std::collections` 访问。
+支持 `new/len/is_empty/clear/contains_key/insert/get_cloned/remove`，
+`first_key_cloned/last_key_cloned` 返回两端键的显式克隆；`into_iter()` 或直接用于 `for` 会消费 Map，
+按键从小到大产生 `(K, V)`，返回的具体类型是 `core::collections::BTreeMapIntoIter<K, V>`。
+`iter()` 则按键顺序借用并产生 `(&K, &V)`，不会消费 Map。
+键操作要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
+两端键的克隆要求 `K: Clone`。浮点类型只实现偏序，不能直接用于这些有序键操作。
+
+```rust
+let mut scores: BTreeMap<string, i32> = BTreeMap::new();
+scores.insert("b", 2);
+scores.insert("a", 1);
+let first = scores.first_key_cloned(); // Some("a")
+for entry in scores {
+    println!("{}: {}", entry.0, entry.1);
+}
+```
+
+`BTreeSet<T>` 使用相同的有序元素约束，提供
+`new/len/is_empty/clear/contains/insert/remove`、`first_cloned/last_cloned`，
+以及 `is_subset/is_superset/is_disjoint/union/intersection/difference/symmetric_difference`。
+集合运算返回新的拥有型 Set；`into_iter()` 返回 `core::collections::BTreeSetIntoIter<T>`，直接用于 `for` 也会消费 Set 并按升序遍历。
+`iter()` 产生按升序排列的 `&T`，且保留原 Set。
+集合关系查询要求 `T: Ord`，产生新集合的运算还要求 `T: Clone`。比较失败时，插入、删除和堆调整不会提交部分结构修改。
+
+```rust
+let mut values: BTreeSet<i32> = BTreeSet::new();
+values.insert(3);
+values.insert(1);
+for value in values {
+    println!("{}", value); // 1, 3
+}
+```
+
+用户类型可以按自己的顺序排列。例如，下面的 `Ord` 让较大的编号排在前面：
+
+```rust
+#[derive(Clone)]
+struct Rank { number: i32 }
+impl Eq for Rank {}
+impl PartialOrd for Rank {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Rank as Ord>::cmp(self, other))
+    }
+}
+impl Ord for Rank {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.number > other.number { Ordering::Less }
+        else if self.number < other.number { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut ranks: BTreeSet<Rank> = BTreeSet::new();
+ranks.insert(Rank { number: 1 });
+ranks.insert(Rank { number: 2 });
+let first = ranks.first_cloned().unwrap(); // first.number == 2
+```
 
 ## HashMap 与 HashSet
 
-`HashMap<K, V>` 和 `HashSet<T>` 位于 prelude，也可通过 `std::collections` 访问。当前可作为键或
-集合元素的类型是实现内建 `Eq + Hash` 的 `bool`、整数、`char` 和 `string`；浮点数会在静态分析
-阶段拒绝。
+`HashMap<K, V>` 和 `HashSet<T>` 位于 prelude，也可通过 `std::collections` 访问。键或集合元素须满足
+`Eq + Hash`；基础类型、组合类型及实现相应 trait 的用户 struct/enum 均可使用。用户类型可派生
+`PartialEq, Eq, Hash`，也可手写实现。约束由各方法的标准库声明提供：
+
+| 操作 | 条件 |
+| --- | --- |
+| `new`、`default`、`len`、`is_empty`、`clear`、`iter`、`into_iter` | 不要求键实现 `Eq`、`Hash` 或 `Clone` |
+| Map 的 `insert`、`remove`、`contains_key` | `K: Eq + Hash` |
+| Map 的 `get_cloned` | `K: Eq + Hash` 且 `V: Clone` |
+| Map 的 `keys_cloned` / `values_cloned` | 分别要求 `K: Clone` / `V: Clone` |
+| Set 的 `insert`、`remove`、`contains` 及集合关系查询 | `T: Eq + Hash` |
+| Set 的 `union`、`intersection`、`difference`、`symmetric_difference` | `T: Eq + Hash + Clone` |
+
+因此可以构造空的 `HashMap<f64, i32>` 并查询长度，但不能调用其键操作。泛型函数即使尚未调用，
+也必须声明所用方法要求的 bound；例如插入函数需要 `K: Eq + Hash`。绑定方法值、限定调用及
+类型别名使用同一检查。用户定义的同名类型或 trait 不会获得标准库能力；嵌套 `Option<f64>`
+也不会因为当前值为 `None` 就绕过键约束。
+
+`HashMap<K, V>::into_iter()` 返回 `core::collections::HashMapIntoIter<K, V>`，逐项移出键值对；`HashSet<T>::into_iter()` 返回 `core::collections::HashSetIntoIter<T>`，逐项移出元素。
+两种容器都提供 `iter()`：Map 产生 `(&K, &V)`，Set 产生 `&T`；哈希容器的遍历顺序不保证固定。
+借用迭代器或其产出的引用仍存活时，不能结构修改原集合。投影的比较、原生集合键查询和 Rust 借用读取持有原条目的共享访问 guard，不复制键或值。原生组合投影保留布局与声明上下文，访问冲突、已移出值或失效条目返回错误。Map/Set 的消费式迭代直接移动键和值，独占字符串与原生复合键不重建负载；若 Map 含已移出的 value，或集合正被借用/访问，则在取出条目前报错并保留集合内容。
+
+原生 Map/Set 的 `contains_key` / `contains`、`get_cloned`、`remove` 直接借用查询键，
+支持 Option/Result、tuple、数组及合法用户类型的组合，不要求查询键实现 Clone。
+`get_cloned` 仍需复制返回值。查询检查完整键类型，用户 struct/enum 仍须实现 `Eq + Hash`；
+字段可 Copy 不会自动使用户类型成为 Copy。哈希集合调用键的 `Hash`，哈希相同时再调用
+`PartialEq`；相等的键必须产生相同的哈希。Map 对相等键插入新值时保留原键。
+集合保存条目的哈希，并用哈希表定位候选键。哈希分布均匀时，查找平均只需常数次探测；
+大量键发生碰撞时，仍需逐一比较候选键。键存放期间应保持参与 `Hash` 和 `Eq` 的状态稳定。
+从一批已有条目构造的集合在首次键操作时建立索引。
+
+Rust 宿主通过原生视图或词法投影观察集合。查询身份包含完整类型，例如不同整数宽度、
+`None::<i32>` 与 `None::<string>` 不混用；类型不匹配会报错。键策略由标准库提供，执行层
+只保留布局、声明和访问凭据；旧 `HashKey` / `KeyIdentity` 接口已删除。复制返回值和集合运算
+按声明执行显式 Clone，借用查询与显示不复制原负载。
+集合的方法调用和借用迭代器创建直接读取原 receiver；方法执行期间保留局部槽位、
+索引元素或外层 Map 条目的来源 guard，集合运算同时保留两个输入的来源 guard。
+这不增加 Rils 的独占可变借用规则；多个词法 `&mut` 仍可依次操作同一集合。
+宿主直接调用修改方法须传入可变引用；条目或类型元数据的访问冲突返回错误，
+Map 删除在取出条目前检查返回类型元数据和原生布局，布局检查失败保留原条目。
+HashMap/BTreeMap 的 `insert/get_cloned/remove`、BTreeMap 的 `first_key_cloned/last_key_cloned`
+及 BTreeSet 的 `first_cloned/last_cloned` 直接返回原生 Option，完整元素类型及描述符在集合变空后仍保留。
+替换/删除移动原负载；带 `cloned` 的接口仍要求 Clone。`None<T>` 的 Copy 能力同样取决于 T 的显式能力。
+Rust 宿主用布局视图读取或 `dynamic_option::take_owned()` 消费返回值。
+借用迭代器的 `next()` 返回原生 `Option`，Map 的借用条目是原生引用 tuple；
+两者都保留引用的完整类型及词法来源，不复制键或值。复制这些返回值只复制引用句柄，
+最后一个引用释放前仍禁止结构修改源集合。可以直接对条目的借用值调用方法，例如
+`entry.1.read()`；方法仍访问原值。未知元素类型在推进游标或返回 `None` 前报错。
+Rust 宿主应通过原生布局视图读取这些返回值，不能继续按旧
+`Value::Option` / `Value::Tuple` 变体匹配。引用的类型读取及类型匹配直接访问借用视图，
+不要求被引用负载实现 Clone。独立原生 tuple/array 保留稳定字段所有者，Copy 后替换字段不会修改原值；引用字段仍指向同一个来源。原生 tuple 从 Option/Result 解包、序列取出或字段移出后也保持原生布局与声明身份，支持嵌套字段的 move、恢复和引用写回。Rust 宿主应使用布局视图或 `NativeInstancePlace` 访问这些 tuple，不能仅匹配 `Value::Tuple`。原生数组的解包和字段移出也保持原生存储；支持索引与赋值、词法引用、`len/is_empty/contains`、`iter/into_iter` 及 `Vec::from`。索引不能移出非 Copy 元素，消费式迭代和数组转 Vec 可以转移它们的所有权。空数组保留元素声明，原生 `[T; 0]` 只有 T 为 Copy 才可复制。Rust 宿主通过布局视图读取数组，构造布局使用 `DynamicLayout::array(item_layout, length)`。tuple/数组字面量及内建默认值也直接按完整类型构造原生布局，包括泛型实例、空数组和嵌套引用；未能推断元素类型的 `[]` 必须补充类型上下文。宿主函数的返回值参与组合构造时，也需要注册明确签名；解释器从已注册声明向前端提供类型信息。Rust 宿主可使用 `TypedStorageContext::construct_tuple()` / `construct_array()` 消费拥有型元素。
+
+
+
+
+
 
 ```rust
 let mut scores: HashMap<string, i32> = HashMap::new();
@@ -117,14 +365,35 @@ tags.insert("player");
 tags.insert("online");
 ```
 
-Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove`。由于引用不能存入 `Option`，
-查询接口不会返回 `Option<&V>`；`get_cloned` 明确生成拥有型副本。`keys_cloned`、`values_cloned`
+Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove`。Map value 可以在局部作用域中携带引用；
+`get_cloned` 返回对应值的副本（引用值会复制引用本身）。`keys_cloned`、`values_cloned`
 和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器。
 
 Set 还提供 `is_subset/is_superset/is_disjoint` 与
 `union/intersection/difference/symmetric_difference`。集合代数返回新的拥有型 Set。Map 和 Set
 都可直接用于 `for`，并会在进入循环时被消费。借用查询回调、借用迭代器以及 Map 索引 place
 留待后续实现。
+
+## Cell
+
+`Cell<T>` 使用内部可变性，提供 `new`、`get`、`set` 和 `replace`。
+`get()` 仅适用于实现 `Copy` 的值；非 `Copy` 值可用 `replace()` 取出旧值。
+这一条件来自标准库声明，由共享前端在执行或编译前检查，Analyzer 使用相同诊断。
+类型别名、`Cell::get(&cell)` 和显式类型参数同样受此约束。泛型函数即使没有被调用，
+也必须声明所需 bound：
+
+```rust
+fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
+```
+
+`Cell<string>` 可以构造、`set` 和 `replace`，调用 `get` 则会静态报错。
+直接原生调用仍保留存储层的 Copy 防御检查。
+
+`RefCell<T>` 提供 `new`、`borrow`、`borrow_mut` 和 `replace`。借用返回词法局部引用，
+同一值允许多个可变引用，它们观察同一份存储；非 Copy 内容不能通过解引用隐式取出。
+存在借用时 `replace` 会失败。通过可变引用赋新值允许同一位置的别名继续观察新值，
+但若它的字段、集合元素或嵌套 RefCell 内容仍被引用，就不能替换父值。
+借用迭代器同样阻止整个集合被替换；这些限制在相关引用离开作用域后解除。
 
 ## Enum
 
@@ -143,3 +412,15 @@ let text = Message::Write { text: "hello" };
 ```
 
 空 variant 应写成 unit variant；空 record variant 暂不支持。Tuple 和 record variant 的内容会按照声明类型检查。
+
+通过类型别名构造变体时，别名中固定的类型参数同样约束每个字段。例如，给定
+`enum Reading<T> { Value(T) }` 和 `type IntReading = Reading<i32>;`，
+`IntReading::Value(42)` 合法，`IntReading::Value("")` 会在字符串实参处报告类型错误。
+
+普通用户 struct/enum 的独立实例使用原生组合布局。Enum 保留活动变体标签，各变体字段按声明布局存放；
+泛型实例保留具体类型，例如 `Choice<i32>`。构造和字段访问直接使用原生布局，旧 `Value::Struct` /
+`Value::Enum` 及实例包装类型已删除。Rust 宿主使用 `TypedStorageContext` 的声明驱动构造器创建实例，
+通过 `RilsValue::with_native_view()` 读取活动变体及字段，通过 `RilsValue::field()` 借用 struct 字段。
+
+字段为 Copy 不会自动使 enum 成为 Copy，包括 unit 变体。只有显式实现 `Copy`，并且所有变体的
+全部字段都满足 Copy，整个 enum 才可复制；非 Copy 值仍默认 move，复制必须显式 Clone。

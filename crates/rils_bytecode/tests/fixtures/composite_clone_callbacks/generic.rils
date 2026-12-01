@@ -1,0 +1,18 @@
+struct Marker { value: i32 }
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 40 } }
+}
+fn duplicate<T: Clone>(value: &T) -> T { Clone::clone(value) }
+
+fn run() -> i32 {
+    let value: Option<Result<Marker, i32>> = Some(Ok(Marker { value: 2 }));
+    let copy = duplicate(&value);
+    let copied_result = copy.unwrap();
+    let copied_marker = copied_result.unwrap();
+    let original_result = value.unwrap();
+    let original_marker = original_result.unwrap();
+    assert!(copied_marker.value == 42);
+    assert!(original_marker.value == 2);
+    42
+}
+run()

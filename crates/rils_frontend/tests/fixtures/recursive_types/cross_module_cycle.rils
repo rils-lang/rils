@@ -1,0 +1,9 @@
+mod left {
+    use crate::right::Node as RightNode;
+    pub struct Node { next: Option<RightNode> }
+}
+
+mod right {
+    use crate::left::Node as LeftNode;
+    pub struct Node { previous: Option<LeftNode> }
+}

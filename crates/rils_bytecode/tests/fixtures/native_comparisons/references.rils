@@ -1,0 +1,18 @@
+fn run() -> i32 {
+    let number = 42;
+    let reference = &number;
+    let alias = reference;
+    let other = &number;
+    let same_value = 42;
+    let other_source = &same_value;
+    let different_value = 43;
+    let different = &different_value;
+    let mut items: Vec<&i32> = Vec::new();
+    items.push(reference);
+    assert!(items.contains(&alias));
+    assert!(items.contains(&other));
+    assert!(items.contains(&other_source));
+    assert!(!items.contains(&different));
+    42
+}
+run()

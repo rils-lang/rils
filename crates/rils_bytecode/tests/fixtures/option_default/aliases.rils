@@ -1,0 +1,16 @@
+use core::default::Default as Empty;
+use core::option::Option as Maybe;
+type Text = Maybe<string>;
+type Generic<T> = Maybe<T>;
+mod model {
+    pub type Number = Option<i16>;
+}
+use model::Number;
+let text = Text::default();
+let number = Number::default();
+let qualified = <Text as Empty>::default();
+let generic = Generic::<string>::default();
+assert!(text.is_none() && number.is_none() && qualified.is_none() && generic.is_none());
+assert!({ let _checked: Option<string> = text; true });
+assert!({ let _checked: Option<i16> = number; true });
+true

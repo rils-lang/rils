@@ -1,0 +1,2 @@
+mod declarations { pub struct Vec { value: i32 } }
+pub use declarations::*;

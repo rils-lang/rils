@@ -1,0 +1,17 @@
+use core::hash::Hasher as HashState;
+struct Counter { value: u64 }
+impl HashState for Counter {
+    fn finish(&self) -> u64 { self.value }
+    fn write(&mut self, bytes: &[u8]) { self.value = self.value + bytes[0] as u64; }
+}
+struct Item<T> { value: T }
+impl<T> Hash for Item<T> {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [7u8];
+        state.write(&bytes);
+    }
+}
+let value = Some(Item { value: 3i32 });
+let mut state = Counter { value: 0u64 };
+<Option<Item<i32>> as Hash>::hash(&value, &mut state);
+state.finish()

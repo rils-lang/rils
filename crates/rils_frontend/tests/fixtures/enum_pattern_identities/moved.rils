@@ -1,0 +1,7 @@
+use core::option::Option::Some as Present;
+fn read(value: Option<string>) -> string {
+    match value {
+        Present(text) => { let first = text; text },
+        None => "empty",
+    }
+}

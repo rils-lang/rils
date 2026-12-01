@@ -1,0 +1,7 @@
+fn duplicate<T: Clone>(input: &T) -> T { input.clone() }
+{
+    let mut number = 1;
+    let input = Some(&mut number);
+    let result = duplicate(&input);
+    if result.is_some() { 42 } else { 0 }
+}

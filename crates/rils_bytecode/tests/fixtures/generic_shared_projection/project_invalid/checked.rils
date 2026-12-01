@@ -1,0 +1,1 @@
+pub fn read<T: Copy>(input: &(T,)) -> T { input.0 }

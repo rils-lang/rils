@@ -1,0 +1,23 @@
+mod custom {
+    pub struct HashMap { pub value: i32 }
+    impl HashMap {
+        fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+    }
+}
+mod app {
+    use core::collections::HashMap as NativeMap;
+    use crate::custom::HashMap as UserMap;
+    pub fn check() -> bool {
+        let own = UserMap { value: 40 };
+        let own_query = UserMap::get_cloned;
+        let native_query = NativeMap::<i32, i32>::get_cloned;
+        let mut native = NativeMap::<i32, i32>::new();
+        native.insert(2, 72);
+        let key = 2;
+        own_query(&own, &key).unwrap() == 42
+            && native_query(&native, &key).unwrap() == 72
+            && native.get_cloned(&key).unwrap() == 72
+            && NativeMap::get_cloned(&native, &key).unwrap() == 72
+    }
+}
+app::check()

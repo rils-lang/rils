@@ -1,0 +1,21 @@
+struct Token<T> { number: i32 }
+impl<T> Clone for Token<T> {
+    fn clone(&self) -> Self { Token { number: self.number } }
+}
+impl<T: Copy> Copy for Token<T> {}
+
+#[derive(Clone, Copy)]
+enum Choice<T> { Empty, Value(T) }
+
+pub fn number() -> Token<i32> { Token { number: 42 } }
+pub fn text() -> Token<string> { Token { number: 42 } }
+pub fn empty_number() -> Choice<i32> { Choice::Empty }
+pub fn empty_text() -> Choice<string> { Choice::Empty }
+
+struct Restricted<T> { number: i32 }
+impl<T> Clone for Restricted<T> {
+    fn clone(&self) -> Self { Restricted { number: self.number } }
+}
+impl<T: Eq> Copy for Restricted<T> {}
+pub fn restricted_integer() -> Restricted<i32> { Restricted { number: 42 } }
+pub fn restricted_float() -> Restricted<f32> { Restricted { number: 42 } }

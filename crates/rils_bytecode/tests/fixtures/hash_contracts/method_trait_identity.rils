@@ -1,0 +1,24 @@
+mod example {
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+trait Hash { fn other(&self) -> i32; }
+struct Digit { value: u8 }
+impl Hash for Digit { fn other(&self) -> i32 { 9 } }
+impl core::hash::Hash for Digit {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [self.value];
+        state.write(&bytes);
+    }
+}
+
+pub fn check() -> bool {
+let value = Some(Digit { value: 7u8 });
+let mut a = HashBuilder::new();
+let mut b = HashBuilder::new();
+value.hash(&mut a);
+<Option<Digit> as core::hash::Hash>::hash(&value, &mut b);
+a.finish() == b.finish()
+}
+}
+example::check()

@@ -1,0 +1,24 @@
+struct Item { number: i32 }
+struct Wrap<T> { value: T }
+struct Packet { item: Item, owner: core::rc::Rc<i32> }
+impl Item {
+    fn read(&self) -> i32 { self.number }
+    fn number_ref(&self) -> &i32 { &self.number }
+    fn increment(&mut self) -> i32 { self.number = self.number + 1; self.number }
+}
+fn view(packet: &Packet) -> &Packet { packet }
+fn unwrap_ref(number: &i32) -> &i32 { Wrap { value: number }.value }
+fn check() -> i32 {
+    let owner = core::rc::Rc::new(7i32);
+    let packet = Packet { item: Item { number: 9 }, owner: owner.clone() };
+    let borrowed = view(&packet).item.read();
+    let from_packet = view(&packet).item.number_ref();
+    assert!(*from_packet == 9);
+    let from_temp = Packet { item: Item { number: 10 }, owner: owner.clone() }.item.increment();
+    assert!(owner.strong_count() == 2usize);
+    let copied = Packet { item: Item { number: 1 }, owner: owner.clone() }.item.number;
+    assert!(owner.strong_count() == 2usize);
+    let original = 21i32;
+    borrowed + from_temp + copied + *unwrap_ref(&original)
+}
+check()

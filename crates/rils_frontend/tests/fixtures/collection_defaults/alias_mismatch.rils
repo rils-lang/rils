@@ -1,0 +1,2 @@
+type Numbers = Vec<i32>;
+let values: Vec<bool> = Numbers::default();

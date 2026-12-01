@@ -1,0 +1,7 @@
+let escaped = {
+    let mut values: HashMap<i32, string> = HashMap::new();
+    values.insert(7, "local");
+    let mut cursor = values.iter();
+    cursor.next().unwrap()
+};
+*escaped.0

@@ -1,0 +1,28 @@
+trait Writer {
+    fn write(&mut self, value: i32);
+}
+
+struct Counter { value: i32 }
+
+impl Writer for Counter {
+    fn write(&mut self, value: i32) {
+        self.value = value;
+    }
+}
+
+trait Encode {
+    fn encode<W: Writer>(&self, writer: &mut W);
+}
+
+struct Number { value: i32 }
+
+impl Encode for Number {
+    fn encode<Sink: Writer>(&self, writer: &mut Sink) {
+        writer.write(self.value);
+    }
+}
+
+let value = Number { value: 7 };
+let mut writer = Counter { value: 0 };
+value.encode(&mut writer);
+writer.value == 7

@@ -6,21 +6,65 @@
 
 | 名称 | 类别 | 说明 |
 | --- | --- | --- |
-| `print!(values...)` | 宏 | 连续输出，不换行，返回 `()` |
-| `println!(values...)` | 宏 | 以空格分隔输出并换行，返回 `()` |
+| `print!(format, values...)` | 宏 | 按 Rust 风格格式串输出，不换行，返回 `()` |
+| `println!(format, values...)` | 宏 | 按 Rust 风格格式串输出并换行，返回 `()`；也支持空的 `println!()` |
 | `assert!(condition, message?)` | 宏 | 要求布尔条件为真 |
-| `type_of(value)` | 函数 | 返回运行时类型名称 |
-| `clone(&value)` | 函数 | 显式创建拥有型值的独立副本 |
-| Option/Result 相关函数 | 函数 | 见[值与类型](01-values-and-types.md) |
+
+标准库不自动向全局环境提供普通函数；函数必须通过模块路径访问，或由用户显式 `use` 导入。
+Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
+`Some` / `None`、`Ok` / `Err` 是 `Option` / `Result` 的变体导入，也可写成
+`Option::Some`、`Result::Ok`，并支持 `use core::result::Result::Ok as Success`。
+`type_of` 已移除，语言没有可供反射的类型值；复制使用 `value.clone()` 或
+`Clone::clone(&value)`，状态查询使用 `.is_some()`、`.is_none()`、`.is_ok()`、`.is_err()`。
+对应的独立函数及旧模块导出均不再提供。
 
 `print`、`println` 和 `assert` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
 调用写法会被视为普通的未定义名称。
+
+也可通过 `std::io::print`、`std::io::println` 和 `core::assert` 调用对应函数，
+其行为与宏共用标准库实现。格式宏会提前检查字面格式串，并临时借用待格式化参数；
+普通函数调用仍遵循参数的所有权规则。`assert!` 接受一到两个参数，条件为假时，
+可选消息通过 `Display` 格式化，未提供消息则报告 `assertion failed`。
 
 时间、随机数和 JSON 等能力以后应作为显式模块提供。
 
 ## 模块、可见性与 Prelude
 
-内联模块使用 `mod name { ... }`，只有带 `pub` 的声明能通过模块路径访问：
+文件最外层的可执行语句组成 script 的隐式入口。它可以调用同文件的函数和导入的库函数。
+
+```rils
+fn twice(n: i32) -> i32 { n + n }
+let n = 21;
+twice(n)
+```
+
+这个文件作为入口执行返回 42。`n` 属于入口的局部作用域，通过参数传给普通函数。可复用的声明放入 lib 文件后即可跨文件导入。只有声明的文件可以用零参数、无泛型的 `fn main()` 作为入口。项目的默认文件和显式执行方式见[项目模型](../project.md)。
+
+标准库的 `core`、`std` 和 prelude 声明由可信语言包提供。其占位函数体不代表可执行的空实现，
+实际行为由共享内建目录关联到编译器或运行时后端。普通源码不能使用 `#[compiler_internal]` 绕过
+检查，也不能在类型签名中使用 `_`。声明包中的 `integer` 和单个大写字母模板类型名用于内建签名
+生成，不会向用户代码增加新类型；用户泛型仍须显式声明，例如 `fn identity<T>(value: T) -> T`。
+
+包发现、分发目录和诊断规则见 [Analyzer 标准库声明包](../analyzer.md#标准库声明包)。
+
+内联模块 `mod name { ... }` 和可导入的 lib 文件都只接受声明。用 `const` 定义常量，用 `static` 定义实例共享的数据，需要修改时写成 `static mut`。三种声明都要写明类型，可以使用 `pub`、限定路径和 `use` 别名。
+
+```rils
+mod counter {
+    pub static mut COUNT: i32 = START;
+    const START: i32 = 40;
+    pub fn next() -> i32 { COUNT = COUNT + 1; COUNT }
+}
+use counter::COUNT as count;
+assert!(counter::next() == 41);
+count = 42;
+```
+
+初始化式在编译期求值，支持标量字面量、元组、固定数组（含 `[值; 次数]`）以及对其他 `const` 的引用。常量可在使用后声明；循环依赖会给出引用链。运算符（包括一元负号）、函数调用和对 `static` 的读取不能用于初始化。需要计算的初值可在入口函数中显式赋给 `static mut`。
+
+每次使用 `const` 都能取得独立的拥有值。静态量在一个执行实例内共享，包括按名直接调用函数时；独立实例各有初值。读取非 Copy 静态量时可借用它，或显式调用 `.clone()`。可变静态量支持直接赋值、词法借用和可变方法。
+
+私有函数和类型可在定义模块及其子模块中使用，从外部访问必须经过公开的成员或重导出。共享前端检查函数路径、跨模块类型构造和显式类型标注中的私有路径。公开别名在定义处展开。布局计算可以读取私有字段声明，字段的源码可见性仍由声明决定。
 
 ```rust
 mod math {
@@ -35,13 +79,138 @@ use math::add as sum;
 let answer = sum(20, 22);
 ```
 
+私有函数检查覆盖直接调用、显式泛型调用、函数值和 `use` 导入，解释器与字节码编译器均在执行前拒绝非法访问。`use` 导入的绑定默认私有，即使原函数是 `pub`，外部也不能通过该私有别名调用它；`pub use` 可以重导出可访问的公开函数，包括通过模块内部的私有子模块组织的公开实现。通配导入只导入公开成员，不暴露私有函数。局部变量、参数和局部函数按正常词法规则遮蔽同名候选。
+
+trait 默认方法中的自由名称按 trait 定义模块检查，因此可调用该模块的私有辅助函数；impl 或调用者所在模块不会获得这些私有函数的访问权限。内联模块、文件模块和项目模式共用这套规则，跨文件诊断保留实际访问位置。
+
+标准库和宿主函数同样可以公开重导出：
+
+```rust
+mod api {
+    pub use std::fs::try_exists as available;
+}
+mod facade {
+    pub use crate::api::*;
+}
+use facade::available as exists;
+let query = exists;
+query("Cargo.toml").unwrap()
+```
+
+别名链保留原声明身份。上例编译后仍导入 `std::fs::try_exists`，宿主仍须授权 `std::fs`；
+重导出不能授予额外权限。不同函数汇入同一个公开名称会报告歧义，同一个函数经过多条通配
+路径汇合则保留一个身份。模块内部可以先用私有 `use` 为公开声明起别名，再显式 `pub use`
+该别名；私有中间绑定本身不会成为公开成员。原声明为私有时，不能通过别名公开导出它。
+缺失目标和没有声明来源的循环重导出仍被拒绝。
+
+标准库类型与 trait 也使用同一套导出解析。例如可以公开一个容器别名，再经其他模块导入，
+无需额外声明透明类型别名：
+
+```rust
+mod api { pub use core::collections::Vec as Items; }
+mod facade { pub use crate::api::Items as Numbers; }
+let mut values = facade::Numbers::<i32>::new();
+values.push(42);
+values[0]
+```
+
+`Option`、`Result` 等类型的别名保留原有表示和泛型参数；用户声明的同名类型保留独立身份。
+同一原生声明经多条通配路径汇合时不会重复定义，不同类型汇入同一个名称则报告冲突。
+
+枚举类型和三种变体均可经别名、分组及通配重导出。变体保留原 enum 身份，不变成普通函数或
+类型；单元变体可直接作为值和模式，元组变体支持调用与构造器函数值，记录变体使用字段构造：
+
+```rust
+mod model { pub enum Event { Empty, Item(i32), Record { value: i32 } } }
+mod api {
+    use crate::model::Event as LocalEvent;
+    pub use LocalEvent as Event;
+    pub use LocalEvent::{Empty, Item as Value, Record};
+}
+use api::{Event, Empty, Value, Record};
+fn score(event: Event) -> i32 {
+    match event { Empty => 0, Value(value) => value, Record { value } => value }
+}
+score(Value(42))
+```
+
+模块、函数、结构体、枚举、trait、类型别名、`const`、`static`、`use` 和命名结构体字段支持以下可见性。
+
+| 写法 | 可以访问的范围 |
+| --- | --- |
+| 省略或 `pub(self)` | 定义模块及其子模块 |
+| `pub(super)` | 父模块及其子模块，包括同一父模块下的兄弟模块 |
+| `pub(in crate::area)` | 指定的祖先模块及其子模块 |
+| `pub(crate)` | 当前包的所有模块 |
+| `pub` | 任何能访问该声明路径的模块 |
+
+`pub(in 路径)` 的路径以 `crate`、`self` 或 `super` 开头，必须指向当前模块或它的一个祖先。可以连续使用 `super`，越过包根会报错。路径依赖保留各自的包边界。`use` 可以在较小的范围内重导出声明，不能扩大原声明的权限。模块级 `let` 始终属于当前模块，不能添加可见性修饰符。
+
+宿主按字节码函数的完整名称调用时，函数和路径上的每一级模块都需要是 `pub`。
+
+Analyzer 复用这些身份提供签名、补全及项目内引用；存在可信声明源码时可跳到原定义，
+没有源码的外部函数或类型不生成虚构的定义位置。
+
+模块中的名义类型保留完整声明路径。例如 `model::Item` 在解释器和 VM 中拥有相同的类型身份；
+`use model::Item as LocalItem` 不改变这个身份。
+原生容器布局可以读取未导入的声明和内部私有字段类型，无需把这些名称公开给源码。
+
+嵌套模块可以声明与外层同名的类型别名、struct、enum、trait 和子模块；同一作用域内的
+重复声明仍会报错。模块内的相对路径优先解析当前模块的声明，例如内层和根模块都存在
+`values` 时，内层的 `values::answer()` 使用内层函数及其签名；`crate::values::answer()`
+显式访问根模块。不同模块的同名名义类型或 trait 仍是不同声明，不能相互替代。
+方法直接调用、绑定方法及关联方法函数值均使用解析后的完整类型身份；trait 限定调用同时
+保留 trait 身份，不会仅凭名称末段选中另一个模块或标准库类型的方法。
+同名类型别名也可以具有不同的泛型参数数量；Analyzer 的定义和引用详情按各自声明展开，
+不会把另一个模块的别名目标或参数数量用于当前名称。
+
+根作用域和模块内的用户声明、显式导入可以遮蔽 prelude 的标准库短名称。需要同时使用标准库类型时，可通过显式导入别名区分：
+
+```rust
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    pub fn check() -> bool {
+        let own = HashMap { value: 7 };
+        let native = NativeMap::<i32, i32>::new();
+        own.value == 7 && native.is_empty()
+    }
+}
+assert!(custom::check());
+```
+
+类型一经解析，构造器结果、类型别名、泛型实参及函数签名就保留该身份，不会在使用处重新
+按短名称绑定到本地声明。标准库方法的 trait 约束仍然适用。
+
+根作用域和模块内的 `Option`、`Result` 同样按声明解析，可以是用户 struct、enum 或类型别名，
+不必为 `impl Default for Option` 写额外限定路径。需要原生 sum 时，分别从
+`core::option::Option`、`core::result::Result` 导入别名；泛型参数数量以实际声明为准，
+例如用户 `Result<T>` 可以只有一个参数，而原生 `Result<T, E>` 仍要求两个参数。
+用户类型和标准库类型具有独立身份；`crate::Option` 指向用户根声明，
+`core::option::Option` 仍可显式访问标准库声明。同名 trait 也遵循这一规则，
+例如本地 `Default` 与 `use core::default::Default as NativeDefault` 可以同时存在。
+同一作用域的重复声明、声明与显式导入冲突仍会报错；宿主注册名称也不会被悄悄替换。
+模块作用域中的 `use` 可以按名称导入稍后声明的类型、类型别名和 trait。例如，子模块可以
+先写 `use super::Option as Local;`，父模块随后再定义自己的 `struct Option`。
+此时 `Local` 指向父模块的声明。
+
+模块级函数也可以在声明前调用。两个模块可以相互导入对方的函数，具名导入、`as` 别名和
+`pub use path::*` 都保留原函数的身份。
+导入标准库或宿主函数时，模块中位于 `use` 之前的代码也可以调用它或取得函数值。
+例如，`use std::fs::try_exists as exists;` 让整个模块都能使用 `exists`，调用仍须满足原函数的能力要求。
+需要输出、调用宿主或执行其他初始化操作时，将操作放入模块函数，由入口显式调用。
+
+枚举变体的显式导入可以覆盖 prelude 的同名变体，构造表达式与模式使用相同声明。
+`Some(...)`、`None`、`Ok(...)`、`Err(...)` 按当前可见的变体解析；导入别名、
+重导出和限定路径也适用。详见[模式匹配](07-patterns-and-macros.md)。
+
 推荐使用项目模式。在项目根目录放置 `rils.toml`，文件名自动映射为模块路径，不需要再写
 `mod name;`：
 
 ```toml
 [project]
 name = "unity_game"
-script_paths = ["Assets/Res/rils-script"]
+src = "Assets/Res/rils-script"
 
 [host]
 manifest_dirs = [".rils/manifest"] # 可选；未配置时也是默认目录
@@ -49,19 +218,30 @@ manifests = ["generated/extra.rilhm"] # 可选的额外 fragment
 ```
 
 `player.rils` 映射为 `player`，`gameplay/player.rils` 映射为 `gameplay::player`，
-`gameplay/mod.rils` 映射为 `gameplay`。同一模块路径出现两个文件会直接报错。项目中的任意脚本都
-可以作为构建入口，但被选中的入口必须定义零参数 `fn main()`；入口的返回值就是脚本执行结果。
+`gameplay/mod.rils` 映射为 `gameplay`。同一模块路径出现两个文件会直接报错。项目中的任一 script 或自带零参数 `fn main()` 的 lib 都可以作为执行入口。
 项目加载器把脚本根目录中的模块链接进同一个字节码产物。
 
 项目路径支持 Rust 风格锚点：`crate::` 从当前项目根开始，`self::` 从当前文件模块开始，
 `super::` 返回父模块且可以重复。`use crate::gameplay::player as player;` 与完整限定调用都可使用。
+
+模块可以重导出其他模块的公开声明：
+
+```rils
+pub use crate::origin::{compute as calculate, Data};
+```
+
+其他模块可继续 `pub use crate::relay::*;`，调用方从最终模块导入 `calculate` 或 `Data`。
+Analyzer 的签名、字段信息、定义跳转和引用查找会沿公开重导出链追踪原声明；重导出不复制声明，
+也不能将私有声明变为公开声明。同名候选来自不同声明时会报告歧义。当前编辑器重导出边界详见
+[Analyzer 说明](../analyzer.md#当前边界)。
+
 `project.name` 是稳定的 crate 标识，为后续外部项目依赖预留；当前项目内部应使用 `crate::`。
 
 `.rils/manifest/**/*.rilhm` 会按规范化路径排序并合并成一个逻辑 Host Contract。相同声明可以在
 多个 fragment 中幂等出现；ABI/contract/module 版本、函数名称、签名或全局 function ID 冲突都会
 使整个项目加载失败。旧的 `[host].manifest` 单文件配置继续兼容。
 
-Host Manifest v2 可以声明命名宿主类型和单继承。类型路径可直接用于标注和推断，不需要在 Rils
+Host Manifest v5 可以声明命名宿主类型、opaque 对象单继承、固定布局 inline value、宿主 enum 和宿主函数 overload。类型路径可直接用于标注和推断，不需要在 Rils
 源码中重复声明：
 
 ```rils
@@ -84,8 +264,15 @@ fn inspect(object: GameObject) {
 显式导入、别名或完整限定名，不能按导入顺序静默选择。
 
 派生宿主类型可传给基类参数，并继承基类的 receiver 方法。它们在 Rils 中保持不同的逻辑类型，在
-宿主 ABI 上则按 manifest 声明降级到 transport；当前命名类型使用 `HostHandle`。这不会改变 Rils
+宿主 ABI 上则按 manifest 声明降级到 transport；对象使用 `HostHandle`，固定布局值使用
+`InlineValue`。这不会改变 Rils
 拥有型 struct/enum 的语义，也不允许脚本访问宿主 payload。
+
+具体宿主类型也可作为 Option/Result、集合和泛型记录的字段进入原生组合存储；None 或未激活的 Result 分支同样保留完整类型声明。布局使用注册的 Copy 策略，借用读取保留同一宿主对象身份。Rust 的 `Engine::register_host_contract_types()` 与 `BytecodeHost::register_host_contract()` 从同一契约安装类型；C API 在冻结契约时自动接入。自定义 `register_native_type()` 类型默认非 Copy，其身份为完整模块路径（例如 `host::Item`）。
+
+宿主 enum 是普通 Rils enum，可以构造枚举项、参与 `match`，也可以通过固有 `impl` 增加脚本侧方法。
+带 flags 标记的宿主 enum 仍保持 enum 身份，并自动实现内建 marker trait `BitFlags`；未知的组合位在
+跨宿主调用时会保留。`match` 须用通配或变量绑定分支覆盖这些组合。底层整数仅用于 ABI 传输。
 
 没有 `rils.toml` 时保留旧的单文件兼容模式：`mod name;` 依次查找同目录的 `name.rils` 与
 `name/mod.rils`。项目模式只保留 `mod name { ... }` 作为局部内联模块，外部 `mod name;` 会给出
@@ -99,26 +286,55 @@ use crate::api::*;
 use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 ```
 
-同一作用域中导入重名会报告冲突，不会按照书写顺序静默覆盖；私有成员不会由 `*` 暴露。
-`pub use path::item;` 可以从模块重新导出单个公开成员；通配重新导出的完整静态链接支持仍属于后续增强。
+同一作用域中不同声明的导入重名会报告冲突，不会按照书写顺序静默覆盖；私有成员不会由 `*` 暴露。
+`pub use` 支持单个名称、分组及通配重导出，共用声明身份、可见性和循环检查。
 
 当前内置模块骨架为：
 
 ```text
-core::{clone, iter, option, result}
+core::{boxed, clone, iter, option, rc, result}
 std::{collections, io, fs}
 prelude
 ```
 
-`core::option` 与 `core::result` 分别导出对应构造器、状态判断、`unwrap` 和 `unwrap_or`；
-同一组常用构造器也由 prelude 自动引入。
+`core::option` 与 `core::result` 分别导出对应类型、构造器和状态判断函数；
+同一组常用构造器也由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或
+`value.unwrap_or(default)`；旧全局函数及这两个模块中的同名函数导出已移除。
+
+`core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出。`core::rc::Rc<T>`
+使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；
+Weak 也支持显式 `clone`，`upgrade` 在仍有拥有者时返回 `Some(Rc<T>)`，否则返回 `None`。
+克隆 Rc/Weak 只复制句柄，不要求内部的 T 实现 Clone。
 
 常用 Option、Result、Vec 和迭代器名字仍由 prelude 自动提供。`std::io::print` 与
 `std::io::println` 当前是底层函数；日常输出仍推荐 `print!` 和 `println!` 宏。
 
+格式串必须是编译期字符串字面量，占位符与参数数量会在宏展开期检查：
+
+```rils
+println!("name = {}, count = {}", name, count);
+println!("state = {:?}", state);
+println!("state = {:#?}", state);
+println!("flags = {:#x}", flags);
+println!("escaped braces: {{}}");
+```
+
+`{}` 使用 `Display`，`{:?}` 与 `{:#?}` 使用 `Debug`；后者启用多行漂亮输出。整数支持
+`b`、`o`、`x`、`X`，浮点支持 `e`、`E`，并支持固定宽度、左右/居中对齐、填充、正号、
+零填充和精度。格式化参数只会被临时借用，不会因为输出而 move 非 `Copy` 值。
+Manifest 声明的 inline host value 与 handle 可以由嵌入宿主安装 formatter；Rils 会把逻辑
+类型、portable value 和格式说明交给宿主，再对返回文本应用宽度与对齐。未识别的宿主类型
+回退为 `<logical_type>`。
+自定义类型可实现 `core::fmt::Display` 或 `core::fmt::Debug`，并通过传入的
+`&mut core::fmt::Formatter` 的 `write_str` 方法产生文本；该方法返回
+`Result<(), core::fmt::FormatError>`。
+
 ### IO 与文件系统
 
 可失败的标准库 IO 使用 `std::io::Error`：
+
+解释器与字节码均支持读取错误字段和匹配 `std::io::ErrorKind`，从 `.rilbc` 加载后行为相同。
+字节码执行仍需启用对应的 `std::io` / `std::fs` 宿主能力。
 
 ```rust
 use std::io::Error;
@@ -161,3 +377,13 @@ Rust 宿主可通过 `register_module`、`register_module_function` 注册多层
 代码不能直接访问或下转 payload，只有宿主方法可以通过 `Value::host_payload<T>()` 读取它。
 需要公开精确签名时可使用 `register_module_typed_function` 与 `register_typed_method`。签名会被
 运行时用于参数和返回值校验；内置标准库的同一份签名也供类型推断和 Analyzer 使用。
+
+### IO 输出的格式化约束
+
+`std::io::write<T: Display>(value: T)` 和 `write_line<T: Display>(value: T)`
+返回 `Result<(), std::io::Error>`。字符串、数值、布尔值等可直接输出；用户类型需要实现
+`core::fmt::Display`。解释器和 VM 都调用该实现，格式化方法产生的执行错误会传回调用方。
+数组、Vec、Option 等只有 Debug 表示的值不能直接传入；请先使用 `format!("{:?}", value)`。
+
+Rust 导出签名不再使用 `rils_any` / `rils_ref_any` 将参数降为未知类型；不支持的导出类型
+会在宏展开时报错。标准库关联函数通过导出声明的原生符号调用，不再使用 `#[rils_import(...)]`。

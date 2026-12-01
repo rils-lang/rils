@@ -1,0 +1,7 @@
+mod factory;
+use factory::create as build;
+let number: i32 = build();
+let flag = factory::create::<bool>();
+let marker = crate::factory::create::<char>();
+assert!(number == 0 && !flag && marker == '\0');
+true

@@ -1,0 +1,24 @@
+struct Marker { value: i32 }
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 40 } }
+}
+
+fn run() -> i32 {
+    let success: Result<Marker, Marker> = Ok(Marker { value: 2 });
+    let failure: Result<Marker, Marker> = Err(Marker { value: 2 });
+    let copied_success = <Result<Marker, Marker> as Clone>::clone(&success);
+    let copied_failure = Clone::clone(&failure);
+    let copied_success_marker = copied_success.unwrap();
+    let copied_failure_marker = copied_failure.unwrap_err();
+    let original_success_marker = success.unwrap();
+    let original_failure_marker = failure.unwrap_err();
+    assert!(copied_success_marker.value == 42);
+    assert!(copied_failure_marker.value == 42);
+    assert!(original_success_marker.value == 2);
+    assert!(original_failure_marker.value == 2);
+    let inactive: Result<i32, Marker> = Ok(42);
+    let copied_inactive = inactive.clone();
+    assert!(copied_inactive.unwrap() == 42);
+    42
+}
+run()

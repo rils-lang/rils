@@ -1,0 +1,6 @@
+let left = 3.0f64;
+let right = 8.0f64;
+match <f64 as PartialOrd>::partial_cmp(&left, &right) {
+    Some(Ordering::Less) => true,
+    _ => false,
+}

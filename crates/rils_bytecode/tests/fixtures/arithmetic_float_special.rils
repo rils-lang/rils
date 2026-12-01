@@ -1,0 +1,6 @@
+let nan = __TYPE__::NAN.add(1.0__TYPE__);
+let infinite = <__TYPE__ as Mul>::mul(__TYPE__::MAX, 2.0__TYPE__);
+let negative_zero = (-0.0__TYPE__).add(-0.0__TYPE__);
+let negative_remainder = <__TYPE__ as Rem>::rem(-5.0__TYPE__, 2.0__TYPE__);
+nan.is_nan() && infinite.is_infinite() && negative_zero.is_sign_negative()
+    && negative_remainder == -1.0__TYPE__

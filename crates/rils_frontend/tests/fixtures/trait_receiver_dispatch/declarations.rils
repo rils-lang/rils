@@ -1,0 +1,14 @@
+trait Inspect {
+    fn inspect(&self) -> i32;
+    fn make(input: &i32) -> Self;
+}
+
+trait Rel<Rhs = Self> {
+    fn relates(&self, other: &Rhs) -> bool;
+}
+
+mod nested {
+    pub trait Clone {
+        fn clone(input: &i32) -> i32;
+    }
+}

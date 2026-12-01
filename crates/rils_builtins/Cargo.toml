@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "rils_builtins"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +8,19 @@ publish = ["crates-io"]
 description = "Shared built-in API metadata for the Rils toolchain"
 license.workspace = true
 repository.workspace = true
-include = ["/Cargo.toml", "/README.md", "/src/**"]
+include = ["/Cargo.toml", "/README.md", "/src/**", "/stdlib/**"]
 
 [dependencies]
+rils_builtins_macros.workspace = true
+rils_stdlib_macros.workspace = true
+rils_stdlib.workspace = true
+rils_syntax.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# Generated metadata intentionally resolves its schema through the crate root.
+[[test]]
+name = "mixed_definition"
+path = "tests/mixed_definition.rs"

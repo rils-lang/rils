@@ -28,7 +28,7 @@ fn run(counter: &Counter) -> Result<i32, string> {
 
 let mut counter = Counter { value: 0 };
 counter.increment();
-let output = unwrap(run(&counter));
+let output = run(&counter).unwrap();
 ```
 
 Blocks, `if`, `match`, and `loop` are expressions. A trailing semicolon changes an expression result to `()`.
@@ -63,7 +63,7 @@ let moved = text;
 // text is no longer usable
 
 let source = "world";
-let copied = clone(&source);
+let copied = source.clone();
 ```
 
 `clone` receives a reference. Passing or returning a non-Copy value and assigning it to another binding also move it.

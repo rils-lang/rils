@@ -1,0 +1,8 @@
+mod model;
+mod facade;
+use facade::Count as Number;
+let maximum: Number = Number::MAX;
+maximum == 32767i16 && facade::Count::BITS == 16u32
+    && Number::try_from(9i32).unwrap() == 9i16
+    && Number::add(2i16, 3i16) == 5i16
+    && facade::Real::EPSILON == f32::EPSILON

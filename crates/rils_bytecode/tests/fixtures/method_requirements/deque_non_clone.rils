@@ -1,0 +1,4 @@
+struct Item { value: i32 }
+
+let queue: VecDeque<Item> = VecDeque::new();
+queue.front_cloned()

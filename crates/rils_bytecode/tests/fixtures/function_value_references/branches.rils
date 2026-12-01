@@ -1,0 +1,9 @@
+fn answer() -> i32 { 40 }
+{
+    let read = if true { answer } else { answer };
+    let again = match true { true => answer, false => answer };
+    let value = 2;
+    let reference = &value;
+    let copied = answer;
+    read() + *reference == 42 && again() == 40 && copied() == 40
+}

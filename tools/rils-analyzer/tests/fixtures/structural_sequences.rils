@@ -1,0 +1,8 @@
+fn inspect(values: &[i32]) -> usize { values.len() }
+{
+let array = [1, 2];
+array.len();
+let borrowed = &array;
+borrowed.len();
+inspect(borrowed)
+}

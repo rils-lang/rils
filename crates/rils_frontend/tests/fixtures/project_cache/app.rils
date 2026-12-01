@@ -1,0 +1,2 @@
+use crate::library::produce;
+pub fn consume() -> i32 { produce() }

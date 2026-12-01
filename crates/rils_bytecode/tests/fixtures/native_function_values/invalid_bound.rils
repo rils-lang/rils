@@ -1,0 +1,1 @@
+let query = HashMap::<f64, i32>::get_cloned;

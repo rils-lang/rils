@@ -1,0 +1,112 @@
+use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
+use std::{num::NonZeroUsize, path::PathBuf};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "rils",
+    version,
+    about = "Command-line tooling for the Rils scripting language",
+    subcommand_precedence_over_arg = true
+)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Option<CliCommand>,
+
+    #[command(flatten)]
+    entry: RunArgs,
+
+    /// Limit execution steps per invocation (default: platform maximum).
+    #[arg(long, global = true, value_name = "STEPS")]
+    pub(crate) max_steps: Option<NonZeroUsize>,
+}
+
+impl Cli {
+    pub(crate) fn execution_limits(&self) -> rils::ExecutionLimits {
+        rils::ExecutionLimits {
+            max_steps: self.max_steps.map_or(usize::MAX, NonZeroUsize::get),
+            ..rils::ExecutionLimits::default()
+        }
+    }
+
+    pub(crate) fn into_command(self) -> Result<CliCommand, clap::Error> {
+        match self.command {
+            None => Ok(CliCommand::Run(self.entry)),
+            Some(CliCommand::Run(mut run)) if self.entry.path.is_none() => {
+                run.print_result |= self.entry.print_result;
+                Ok(CliCommand::Run(run))
+            }
+            Some(command) if self.entry.path.is_none() && !self.entry.print_result => Ok(command),
+            Some(_) => Err(Self::command().error(
+                ErrorKind::ArgumentConflict,
+                "use a path and --print-result with file or project execution",
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CliCommand {
+    /// Start an interactive Rils session.
+    Repl,
+    Compile {
+        #[command(flatten)]
+        output: OutputCommand,
+        /// Omit internal diagnostic symbols and source locations.
+        #[arg(long)]
+        strip: bool,
+    },
+    Verify {
+        path: String,
+    },
+    /// Run a script, bytecode file or project.
+    Run(RunArgs),
+    Library {
+        #[command(subcommand)]
+        command: LibraryCommand,
+    },
+    HostManifest {
+        #[command(subcommand)]
+        command: HostManifestCommand,
+    },
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RunArgs {
+    /// Script, bytecode file or project directory (defaults to the current directory).
+    #[arg(value_name = "PATH")]
+    pub(crate) path: Option<PathBuf>,
+
+    /// Print the non-unit return value after successful execution.
+    #[arg(long)]
+    pub(crate) print_result: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct OutputCommand {
+    pub(crate) input: String,
+
+    #[arg(short, long, value_name = "OUTPUT")]
+    pub(crate) output: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum LibraryCommand {
+    Compile(OutputCommand),
+    Verify { path: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum HostManifestCommand {
+    Compile(OutputCommand),
+    ExportJson(OutputCommand),
+    Link {
+        input: String,
+
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: String,
+    },
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/args.rs"]
+mod tests;

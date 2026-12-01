@@ -1,0 +1,16 @@
+mod api {
+    use core::collections::Vec as Hidden;
+    pub use self::Hidden as Numbers;
+    pub use core::option::Option as Maybe;
+    pub use core::result::Result as Outcome;
+}
+mod relay {
+    pub use crate::api::{Numbers as Items, Maybe, Outcome};
+}
+struct Vec { value: i32 }
+let local = Vec { value: 42 };
+let mut values: relay::Items<i32> = relay::Items::new();
+values.push(local.value);
+let maybe: relay::Maybe<i32> = Some(values[0]);
+let outcome: relay::Outcome<i32, string> = Ok(maybe.unwrap());
+outcome.unwrap() == 42

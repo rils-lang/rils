@@ -1,0 +1,541 @@
+//! Infer scoped statements and their explicit or inferred return types.
+
+use super::*;
+
+impl Inferencer<'_> {
+    pub(super) fn statements(&mut self, statements: &[Stmt], returns: &mut Vec<Type>) -> Type {
+        for statement in statements {
+            self.declaration_types
+                .collect_function_definition(statement, &self.module_path);
+        }
+        let mut result = Type::Unit;
+        for statement in statements {
+            result = self.statement(statement, returns);
+            if !matches!(
+                statement,
+                Stmt::Expr {
+                    terminated: false,
+                    ..
+                }
+            ) {
+                result = Type::Unit;
+            }
+        }
+        result
+    }
+
+    fn statement(&mut self, statement: &Stmt, returns: &mut Vec<Type>) -> Type {
+        match statement {
+            Stmt::Module {
+                name,
+                name_span,
+                statements,
+                ..
+            } => {
+                self.define_binding(
+                    name,
+                    *name_span,
+                    Binding {
+                        constructor: None,
+                        ty: Type::Unknown,
+                    },
+                );
+                if let Some(statements) = statements {
+                    self.module_path.push(name.clone());
+                    self.with_scope_value(|inferencer| inferencer.statements(statements, returns));
+                    self.module_path.pop();
+                }
+                Type::Unit
+            }
+            Stmt::Use { imports, .. } => {
+                for import in imports {
+                    if import.kind == crate::ast::UseImportKind::Glob {
+                        let prefix = format!("{}::", import.path.join("::"));
+                        let mut bindings = self
+                            .host_functions
+                            .iter()
+                            .filter_map(|(path, signature)| {
+                                let name = path.strip_prefix(&prefix)?;
+                                (!name.contains("::"))
+                                    .then(|| (name.to_owned(), signature.as_type()))
+                            })
+                            .collect::<Vec<_>>();
+                        for builtin in rils_builtins::BUILTINS.iter().filter(|builtin| {
+                            builtin.path.starts_with(&prefix)
+                                && !builtin.path[prefix.len()..].contains("::")
+                        }) {
+                            let name = builtin.path[prefix.len()..].to_owned();
+                            let ty =
+                                crate::standard_library::standard_function_signature(builtin.path)
+                                    .map_or(Type::Unknown, |signature| signature.as_type());
+                            bindings.push((name, ty));
+                        }
+                        let module = import.path.join("::");
+                        for name in rils_builtins::builtin_module_members(&module) {
+                            if let Some(ty) = crate::standard_library::standard_variant_type(
+                                &format!("{module}::{name}"),
+                            ) {
+                                bindings.push(((*name).into(), ty));
+                            }
+                        }
+                        if let Some(owner) =
+                            rils_builtins::builtin(rils_builtins::resolve_builtin_import(&module))
+                        {
+                            for member in owner.members.iter().filter(|member| {
+                                member.kind == rils_builtins::BuiltinMemberKind::Variant
+                            }) {
+                                if let Some(ty) = crate::standard_library::standard_variant_type(
+                                    &format!("{module}::{}", member.name),
+                                ) {
+                                    bindings.push((member.name.into(), ty));
+                                }
+                            }
+                        }
+                        bindings.extend(
+                            self.declaration_types
+                                .imported_variants(&import.path, &self.module_path),
+                        );
+                        for (name, ty) in bindings {
+                            let constructor =
+                                self.imported_sum_constructor(&format!("{prefix}{name}"));
+                            self.scopes
+                                .last_mut()
+                                .expect("scope exists")
+                                .insert(name.clone(), Binding { constructor, ty });
+                        }
+                        continue;
+                    }
+                    let name = import.binding_name().expect("single use import");
+                    let name_span = import.alias_span.unwrap_or(import.name_span);
+                    let path_name = import.path.join("::");
+                    let ty = self
+                        .function_bindings
+                        .external(name_span)
+                        .map(|(_, ty)| ty.clone())
+                        .or_else(|| {
+                            self.declaration_types
+                                .variant_value_type(&path_name, &self.module_path)
+                        })
+                        .or_else(|| {
+                            self.declaration_types
+                                .function(&path_name, &self.module_path)
+                                .map(|function| function.signature)
+                        })
+                        .or_else(|| {
+                            self.declaration_types
+                                .imported_value_type(&self.module_path, &import.path)
+                        })
+                        .or_else(|| crate::standard_library::standard_variant_type(&path_name))
+                        .unwrap_or(Type::Unknown);
+                    self.define_binding(
+                        name,
+                        name_span,
+                        Binding {
+                            constructor: self.imported_sum_constructor(&path_name),
+                            ty,
+                        },
+                    );
+                }
+                Type::Unit
+            }
+            Stmt::Let {
+                name,
+                name_span,
+                type_annotation,
+                initializer,
+                ..
+            } => {
+                let inferred = self.expression(initializer, returns);
+                if let Some(expected) = type_annotation {
+                    let expected = self.syntax_type(expected);
+                    self.unify(&inferred, &expected);
+                    self.apply_expected_type(initializer, &expected);
+                }
+                let ty = type_annotation
+                    .as_ref()
+                    .map(|ty| self.syntax_type(ty))
+                    .unwrap_or(inferred);
+                self.define_binding(
+                    name,
+                    *name_span,
+                    Binding {
+                        constructor: None,
+                        ty: ty.clone(),
+                    },
+                );
+                if type_annotation.is_none() {
+                    self.track_inferred_binding(
+                        name,
+                        *name_span,
+                        initializer.span(),
+                        Some(self.expression_ids.id(initializer)),
+                    );
+                    self.hint_sites.push(HintSite::Binding(*name_span));
+                } else if !ty.is_type_witness() {
+                    self.value_bindings
+                        .push((name.clone(), *name_span, initializer.span()));
+                }
+                Type::Unit
+            }
+            Stmt::Function {
+                name,
+                name_span,
+                generic_parameters,
+                parameters,
+                return_type,
+                body,
+                ..
+            } => {
+                let bound_types = generic_parameters
+                    .iter()
+                    .filter(|parameter| !parameter.bounds.is_empty())
+                    .map(|parameter| {
+                        (
+                            parameter.name.clone(),
+                            Type::BoundVariable {
+                                name: parameter.name.clone(),
+                                bounds: parameter.bounds.clone(),
+                            },
+                        )
+                    })
+                    .collect::<HashMap<_, _>>();
+                let parameter_types = parameters
+                    .iter()
+                    .map(|parameter| {
+                        self.declaration_types.resolve_canonical(
+                            &self
+                                .optional_syntax_type(parameter.type_annotation.as_ref())
+                                .substitute(&bound_types),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let bounds = generic_parameters
+                    .iter()
+                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                    .collect();
+                let declared_return = return_type.as_ref().map(|ty| {
+                    self.syntax_type(&self.declaration_types.qualify_projections(
+                        ty,
+                        &bounds,
+                        &self.module_path,
+                    ))
+                });
+                self.scopes.last_mut().expect("scope exists").insert(
+                    name.clone(),
+                    Binding {
+                        constructor: None,
+                        ty: Type::function(
+                            parameter_types.clone(),
+                            declared_return.clone().unwrap_or(Type::Unknown),
+                        ),
+                    },
+                );
+                let resolved = self.with_scope_value(|inferencer| {
+                    for parameter in generic_parameters {
+                        inferencer.scopes.last_mut().expect("scope exists").insert(
+                            parameter.name.clone(),
+                            Binding {
+                                constructor: None,
+                                ty: Type::BoundVariable {
+                                    name: parameter.name.clone(),
+                                    bounds: parameter.bounds.clone(),
+                                },
+                            },
+                        );
+                    }
+                    for parameter in parameters {
+                        let ty =
+                            inferencer.optional_syntax_type(parameter.type_annotation.as_ref());
+                        inferencer.define_binding(
+                            &parameter.name,
+                            parameter.span,
+                            Binding {
+                                constructor: None,
+                                ty,
+                            },
+                        );
+                        if parameter.type_annotation.is_none() {
+                            inferencer.track_inferred_binding(
+                                &parameter.name,
+                                parameter.span,
+                                parameter.span,
+                                None,
+                            );
+                        }
+                    }
+                    let mut explicit_returns = Vec::new();
+                    let tail = inferencer.block_contents(body, &mut explicit_returns);
+                    let resolved = declared_return.clone().unwrap_or_else(|| {
+                        inferencer.inferred_return(explicit_returns, tail, body.span)
+                    });
+                    inferencer.apply_function_return_type(body, &resolved);
+                    resolved
+                });
+                let parameter_types = parameters
+                    .iter()
+                    .zip(parameter_types)
+                    .map(|(parameter, ty)| {
+                        if parameter.type_annotation.is_none() {
+                            self.result.binding_types[&parameter.span].clone()
+                        } else {
+                            ty
+                        }
+                    })
+                    .collect();
+                let signature = Type::function(parameter_types, resolved.clone());
+                self.result
+                    .binding_types
+                    .insert(*name_span, signature.clone());
+                if return_type.is_none() {
+                    self.hint_sites.push(HintSite::Return {
+                        position: body.span.start,
+                        name: *name_span,
+                    });
+                }
+                if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name))
+                {
+                    binding.ty = signature;
+                }
+                Type::Unit
+            }
+            Stmt::Struct {
+                name, name_span, ..
+            }
+            | Stmt::Enum {
+                name, name_span, ..
+            } => {
+                let ty = self.syntax_type(&Type::named(name));
+                self.scopes.last_mut().expect("scope exists").insert(
+                    name.clone(),
+                    Binding {
+                        constructor: None,
+                        ty: ty.clone(),
+                    },
+                );
+                self.result.binding_types.insert(*name_span, ty);
+                Type::Unit
+            }
+            Stmt::TypeAlias { .. } => Type::Unit,
+            Stmt::Impl {
+                target,
+                methods,
+                generic_parameters,
+                ..
+            } => {
+                let target = self.syntax_type(target);
+                for method in methods {
+                    let saved_module = self.module_path.clone();
+                    if let Some(module) = &method.definition_module {
+                        self.module_path = module.clone();
+                    }
+                    self.with_scope_value(|inferencer| {
+                        if method.definition_module.is_some() {
+                            for (name, _, kind) in inferencer
+                                .declaration_types
+                                .lexical_symbols(&inferencer.module_path)
+                            {
+                                if kind == crate::analysis::SymbolKind::Function
+                                    && let Some(declaration) = inferencer
+                                        .declaration_types
+                                        .function(&name, &inferencer.module_path)
+                                {
+                                    inferencer.scopes.last_mut().expect("scope exists").insert(
+                                        name,
+                                        Binding {
+                                            constructor: None,
+                                            ty: declaration.signature,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        for parameter in generic_parameters.iter().chain(&method.generic_parameters)
+                        {
+                            inferencer.scopes.last_mut().expect("scope exists").insert(
+                                parameter.name.clone(),
+                                Binding {
+                                    constructor: None,
+                                    ty: Type::BoundVariable {
+                                        name: parameter.name.clone(),
+                                        bounds: parameter.bounds.clone(),
+                                    },
+                                },
+                            );
+                        }
+                        inferencer.scopes.last_mut().expect("scope exists").insert(
+                            "Self".into(),
+                            Binding {
+                                constructor: None,
+                                ty: target.clone(),
+                            },
+                        );
+                        for parameter in &method.parameters {
+                            let ty = inferencer.impl_parameter_type(parameter, &target);
+                            inferencer.define_binding(
+                                &parameter.name,
+                                parameter.span,
+                                Binding {
+                                    constructor: None,
+                                    ty,
+                                },
+                            );
+                            if parameter.name != "self" && parameter.type_annotation.is_none() {
+                                inferencer.track_inferred_binding(
+                                    &parameter.name,
+                                    parameter.span,
+                                    parameter.span,
+                                    None,
+                                );
+                            }
+                        }
+                        let mut method_returns = Vec::new();
+                        let tail = inferencer.block_contents(&method.body, &mut method_returns);
+                        let resolved = method
+                            .return_type
+                            .as_ref()
+                            .map(|ty| resolve_impl_self(&inferencer.syntax_type(ty), &target))
+                            .unwrap_or_else(|| {
+                                inferencer.inferred_return(method_returns, tail, method.body.span)
+                            });
+                        inferencer.apply_function_return_type(&method.body, &resolved);
+                        let parameter_types = method
+                            .parameters
+                            .iter()
+                            .map(|parameter| {
+                                inferencer.result.binding_types[&parameter.span].clone()
+                            })
+                            .collect();
+                        inferencer.result.binding_types.insert(
+                            method.name_span,
+                            Type::function(parameter_types, resolved.clone()),
+                        );
+                        if method.return_type.is_none() {
+                            inferencer.hint_sites.push(HintSite::Return {
+                                position: method.body.span.start,
+                                name: method.name_span,
+                            });
+                        }
+                    });
+                    self.module_path = saved_module;
+                }
+                Type::Unit
+            }
+            Stmt::Trait { methods, .. } => {
+                for method in methods {
+                    if let Some(return_type) = &method.return_type {
+                        self.result.binding_types.insert(
+                            method.name_span,
+                            Type::function(
+                                method
+                                    .parameters
+                                    .iter()
+                                    .map(|parameter| {
+                                        self.optional_syntax_type(
+                                            parameter.type_annotation.as_ref(),
+                                        )
+                                    })
+                                    .collect(),
+                                self.syntax_type(return_type),
+                            ),
+                        );
+                    }
+                }
+                Type::Unit
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                self.expression(condition, returns);
+                self.block(body, returns);
+                Type::Unit
+            }
+            Stmt::Loop { body, .. } => {
+                self.with_scope_value(|inferencer| inferencer.block_contents(body, returns));
+                Type::Unknown
+            }
+            Stmt::For {
+                binding,
+                binding_span,
+                iterable,
+                body,
+                ..
+            } => {
+                let iterable_type = self.expression(iterable, returns);
+                let item_type = self.iterable_item_type(&iterable_type);
+                if item_type == Type::Unknown {
+                    let ty = self.resolve_type(&iterable_type);
+                    if ty.is_type_witness()
+                        && !self
+                            .declaration_types
+                            .implements_trait(&ty, "core::iter::IntoIterator")
+                    {
+                        let span = iterable.span();
+                        let error = crate::analysis::AnalysisDiagnostic::error(
+                            format!(
+                                "type `{ty}` does not implement `core::iter::IntoIterator::into_iter`"
+                            ),
+                            span,
+                        );
+                        self.result.inference_diagnostics.push((span, error));
+                    }
+                }
+                self.with_scope_value(|inferencer| {
+                    inferencer.define_binding(
+                        binding,
+                        *binding_span,
+                        Binding {
+                            constructor: None,
+                            ty: item_type.clone(),
+                        },
+                    );
+                    inferencer.track_inferred_binding(
+                        binding,
+                        *binding_span,
+                        iterable.span(),
+                        None,
+                    );
+                    inferencer.hint_sites.push(HintSite::Binding(*binding_span));
+                    inferencer.block_contents(body, returns);
+                });
+                Type::Unit
+            }
+            Stmt::Return { value, .. } => {
+                let return_type = if let Some(value) = value {
+                    self.expression(value, returns)
+                } else {
+                    Type::Unit
+                };
+                returns.push(return_type);
+                Type::Unit
+            }
+            Stmt::Break { value, .. } => value
+                .as_ref()
+                .map(|value| self.expression(value, returns))
+                .unwrap_or(Type::Unit),
+            Stmt::Continue { .. } => Type::Unit,
+            Stmt::Expr {
+                expression,
+                terminated,
+                ..
+            } => {
+                let ty = self.expression(expression, returns);
+                if *terminated
+                    && !ty.is_type_witness()
+                    && (matches!(expression, Expr::Tuple { .. } | Expr::Array { .. })
+                        || self.sum_constructor(expression).is_some())
+                {
+                    self.require_value_type(expression, "expression");
+                }
+                ty
+            }
+        }
+    }
+
+    pub(super) fn block(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {
+        self.with_scope_value(|inferencer| inferencer.block_contents(block, returns))
+    }
+
+    pub(super) fn block_contents(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {
+        self.statements(&block.statements, returns)
+    }
+}

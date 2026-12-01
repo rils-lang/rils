@@ -1,0 +1,43 @@
+enum Event { Empty, Pair(i32, i32) }
+
+pub fn tag(count: i32) -> i32 {
+    let event: Option<Event> = Some(Event::Pair(7, 1));
+    let mut total = 0;
+    let mut i = 0;
+    while i < count {
+        total = total + match &event {
+            Some(Event::Pair(_, _)) => 1,
+            _ => 0,
+        };
+        i = i + 1;
+    }
+    total
+}
+
+pub fn miss(count: i32) -> i32 {
+    let event: Option<Event> = Some(Event::Pair(7, 1));
+    let mut total = 0;
+    let mut i = 0;
+    while i < count {
+        total = total + match &event {
+            Some(Event::Pair(0, _)) => 0,
+            _ => 1,
+        };
+        i = i + 1;
+    }
+    total
+}
+
+pub fn bind(count: i32) -> i32 {
+    let event: Option<Event> = Some(Event::Pair(7, 1));
+    let mut total = 0;
+    let mut i = 0;
+    while i < count {
+        total = total + match &event {
+            Some(Event::Pair(_, amount)) => *amount,
+            _ => 0,
+        };
+        i = i + 1;
+    }
+    total
+}

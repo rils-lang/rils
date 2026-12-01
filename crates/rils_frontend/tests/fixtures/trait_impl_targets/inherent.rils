@@ -1,0 +1,2 @@
+struct Local;
+impl TARGET { fn value(&self) -> i32 { 1 } }

@@ -1,0 +1,6 @@
+mod local {
+    pub struct Box { inner: Node }
+    pub struct Node { next: Option<Box> }
+}
+
+struct Node { next: Option<Box<Node>> }

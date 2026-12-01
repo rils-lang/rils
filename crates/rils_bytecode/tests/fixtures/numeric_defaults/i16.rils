@@ -1,0 +1,5 @@
+let value: i16 = i16::default();
+let qualified = <i16 as Default>::default();
+assert!(value == 0i16 && qualified == 0i16);
+assert!({ let _checked: i16 = value; true } && { let _checked: i16 = qualified; true });
+value

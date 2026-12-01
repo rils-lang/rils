@@ -1,5 +1,7 @@
 # 值与类型
 
+Rust 宿主读取兼容 HashMap/BTreeMap 的拥有型迭代条目时，也会得到原生 tuple（`Value::Dynamic`）。字段通过布局视图或 `NativeInstancePlace` 访问；自定义原生负载移出后保留注册方法和子值访问能力，Copy 仍须显式声明，未知条目类型在消费前报错。
+
 [← 返回语言手册目录](README.md)
 
 ## 值和类型
@@ -61,6 +63,11 @@ let approximate = 16_777_217i32.to_f32();
 整数还提供 `checked_add/sub/mul/div/rem`、`wrapping_add/sub/mul`、`saturating_add/sub/mul` 和
 `overflowing_add/sub/mul`。普通运算符始终检查溢出；这些方法用于显式选择其他 Rust 风格行为。
 
+整数方法的 `(T, bool)`、`Option<T>` 和 `Result<T, string>` 返回值直接使用原生布局，
+完整保留整数类型和 sum 的两侧类型。overflow tuple 可以 Copy，副本字段独立；
+`Result<T, string>` 因 string 不满足 Copy 而按 move 传递，即使当前分支为 Ok。
+Rust 宿主应通过原生布局视图或消费式 Result 接口读取这些结果，不能仅匹配旧 `Value` 变体。
+
 整数也支持 `count_ones/count_zeros/leading_zeros/trailing_zeros`、`rotate_left/rotate_right`、
 `pow`、`div_euclid/rem_euclid` 和有符号整数的 `abs`。`neg/abs/pow` 分别提供适用的
 `checked_*`、`wrapping_*`、`saturating_*` 与 `overflowing_*` 形式；幂和旋转量使用 `u32`。
@@ -88,7 +95,7 @@ let value = nil;
 
 ```rust
 fn log(message: string) -> () {
-    println!(message);
+    println!("{}", message);
 }
 
 let result: () = log("hello");
@@ -128,14 +135,14 @@ let inferred = Some(42); // Option<i32>
 
 当前内置操作如下：
 
-| 函数 | 结果 |
+| 构造与方法 | 结果 |
 | --- | --- |
 | `Some(value)` | 构造包含值的 Option |
 | `None` | 不包含值的 Option |
-| `is_some(option)` | 是否包含值 |
-| `is_none(option)` | 是否为空 |
-| `unwrap(option)` | 取出值，None 时产生错误 |
-| `unwrap_or(option, fallback)` | 取出值或返回同类型默认值 |
+| `option.is_some()` | 是否包含值 |
+| `option.is_none()` | 是否为空 |
+| `option.unwrap()` | 取出值，None 时产生错误 |
+| `option.unwrap_or(fallback)` | 取出值或返回同类型默认值 |
 | `option.expect(message)` | 取出值，None 时使用给定消息报错 |
 | `option.take()` | 移出值并将原 Option 置为 None |
 | `option.or(other)` / `option.xor(other)` | 选择备用 Option 或仅保留恰好一个 Some |
@@ -144,16 +151,32 @@ let inferred = Some(42); // Option<i32>
 | `option.and_then(fn)` | 仅对 Some 调用返回 Option 的函数，并展平结果 |
 | `option.or_else(fn)` | 仅对 None 调用零参数备用函数 |
 
+Option/Result 的消费式方法遵守显式所有权，非 Copy 内容无需 Clone 即可移出。
+
+原生组合值的 Display/Debug 直接读取借用视图，不因输出而移动或复制 payload。
+嵌套字符串在 Debug 输出中保留引号；含非 Clone 字段的记录和 Vec 也可沿字段视图输出。
+标准库注册各类型的格式化操作，未登记格式化的原生叶子显示其类型占位。
+
+原生 Option/Result、记录、enum 和 Vec 的相等比较直接读取活动负载及字段视图，
+不为比较重建旧值或复制内容。Vec 逐项比较并保留元素顺序；Vec、数组和切片的
+`contains(&value)` 要求元素实现 `PartialEq`，按顺序调用元素的相等方法，在找到匹配项时停止。
+查询借用原元素与查询值，非 Copy、非 Clone 的记录也可作为查询参数；引用元素比较被引用的值。
+数值比较由标准库生成注册，保留 NaN 不等于自身、正负零相等的浮点规则。比较不增加隐式 Clone，
+比较操作数按借用读取；其他表达式实参仍遵守现有所有权规则。比较方法中的错误、无法读取的已移出字段或缺少比较注册的叶子明确报错。
+
+`Option::take/replace` 支持局部变量、结构体字段及集合元素中的 Option，并通过原生路径
+写回；同一位置的多个可变引用仍允许共存，有存活子引用时不能替换父 Option。
+
 Option 不参与隐式真值转换。推荐使用模式匹配：
 
 ```rust
 match user {
-    Some(value) => println!(value),
+    Some(value) => println!("{}", value),
     None => println!("not found"),
 }
 ```
 
-直接写 `if user` 会产生运行时错误。`is_some`、`is_none`、`unwrap` 和 `unwrap_or` 仍可用于简单表达式。
+直接写 `if user` 会产生运行时错误。简单表达式可以使用 `user.is_some()`、`user.is_none()`、`user.unwrap()` 或 `user.unwrap_or(default)`。
 
 ### Result 与错误传播
 
@@ -165,9 +188,17 @@ fn load(success: bool) -> Result<i32, string> {
 }
 ```
 
-可以用 `Ok(pattern)` / `Err(pattern)` 解构，也可以使用函数或方法形式的
-`is_ok`、`is_err`、`unwrap`、`unwrap_or`。`is_ok()` 与 `is_err()` 共享借用变量，
+可以用 `Ok(pattern)` / `Err(pattern)` 解构，也可以使用方法
+`value.is_ok()`、`value.is_err()`、`value.unwrap()`、`value.unwrap_or(default)`。`is_ok()` 与 `is_err()` 共享借用变量，
 不会移动 Result；`unwrap()` 与 `unwrap_or()` 消费接收者。
+
+旧全局函数 `unwrap(value)`、`unwrap_or(value, default)` 及其 `core::option` / `core::result`
+导出已移除，分别迁移为 `value.unwrap()`、`value.unwrap_or(default)`。方法调用保留 Option 或 Result
+的声明身份，不按同名方法猜测接收者类型。
+
+也可以使用声明类型限定的方法路径，例如 `Option::unwrap(value)`、
+`Result::map(value, transform)` 或 `core::result::Result::unwrap(value)`；
+接收者作为第一个参数，解释器与字节码使用同一声明和实现。
 
 Result 还提供 `expect/ok/err/unwrap_err/expect_err`，以及拥有型高阶方法
 `map/map_err/and_then/or_else`。`map` 与 `and_then` 只在 Ok 分支调用回调，`map_err` 与

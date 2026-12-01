@@ -1,0 +1,16 @@
+type IntVec = Vec<i32>;
+type Deque<T> = VecDeque<T>;
+type ReversedMap<V, K> = HashMap<K, V>;
+mod aliases {
+    pub type Heap<T> = BinaryHeap<T>;
+    pub type Map<V> = BTreeMap<i32, V>;
+    pub type Set = HashSet<i32>;
+    pub type TreeSet<T> = BTreeSet<T>;
+}
+let vector = IntVec::new();
+let deque = Deque::<i32>::new();
+let heap = aliases::Heap::<i32>::new();
+let hash_map = ReversedMap::<bool, i32>::new();
+let tree_map = aliases::Map::<bool>::new();
+let hash_set = aliases::Set::new();
+let tree_set = aliases::TreeSet::<i32>::new();

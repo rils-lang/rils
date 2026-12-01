@@ -1,0 +1,14 @@
+struct Wrapper<T> { value: T }
+
+impl<T> Wrapper<T> {
+    fn clone(self) -> Self { self }
+}
+
+fn run() -> i32 {
+    let mut number = 1;
+    let value = Wrapper { value: &mut number };
+    let copied = value.clone();
+    *copied.value = 42;
+    number
+}
+run()

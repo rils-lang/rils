@@ -1,0 +1,2 @@
+let item = Wrapper { value: MutableValue { value: 'a' }, text: "immutable" };
+item.action()

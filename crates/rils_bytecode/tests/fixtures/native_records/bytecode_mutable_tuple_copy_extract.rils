@@ -1,0 +1,9 @@
+let mut item = 1;
+{
+    let mut pair = (&mut item, 0);
+    let view = &mut pair;
+    let copied = *view;
+    let alias = copied.0;
+    *alias = 42;
+}
+item

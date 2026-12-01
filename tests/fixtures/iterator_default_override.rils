@@ -1,0 +1,23 @@
+struct Counter { value: i32 }
+
+impl Iterator for Counter {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.value < 2 {
+            self.value = self.value + 1;
+            Some(self.value)
+        } else {
+            None
+        }
+    }
+
+    fn count(self) -> usize { 42usize }
+}
+
+fn count_items<I: Iterator>(items: I) -> usize { items.count() }
+fn count_qualified<I: Iterator>(items: I) -> usize { Iterator::count(items) }
+
+assert!(count_items(Counter { value: 0 }) == 42usize);
+assert!(count_qualified(Counter { value: 0 }) == 42usize);
+Counter { value: 0 }.count()

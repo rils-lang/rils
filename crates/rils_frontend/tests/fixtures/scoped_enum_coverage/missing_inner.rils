@@ -1,0 +1,7 @@
+mod nested { pub enum Kind { First, Second } }
+enum Kind { Root }
+use nested::Kind as Imported;
+type Alias = Imported;
+fn inspect(value: Alias) -> i32 {
+    match value { nested::Kind::First => 1 }
+}

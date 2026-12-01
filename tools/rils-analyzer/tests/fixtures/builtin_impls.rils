@@ -1,0 +1,28 @@
+use core::iter::IntoIterator as Convert;
+
+struct Counter { value: Option<i32> }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.value.take() }
+}
+
+mod local {
+    pub trait Iterator {
+        fn next(&mut self) -> i32;
+    }
+    pub struct Fake;
+}
+impl local::Iterator for local::Fake {
+    fn next(&mut self) -> i32 { 0 }
+}
+
+let range = 1i16..3i16;
+let range_result = range.into_iter();
+let declared = Counter { value: Some(42) };
+let declared_result = declared.into_iter();
+let cursor = Vec::from([1, 2]).into_iter();
+let cursor_result = cursor.into_iter();
+let qualified = <Counter as Convert>::into_iter(Counter { value: Some(7) });
+use local::Fake;
+let mut fake = (Fake {});
+fake.next();

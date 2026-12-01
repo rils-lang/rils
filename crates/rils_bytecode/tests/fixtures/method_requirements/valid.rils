@@ -1,0 +1,17 @@
+type IntCell = Cell<i32>;
+#[derive(Clone, Copy)]
+struct Item<T> { value: T }
+fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
+let cell = IntCell::new(21);
+let item = Cell::new(Item { value: 7 });
+let pair = Cell::new((true, 3));
+let text = Cell::new("before");
+let previous = text.replace("after");
+text.set("last");
+let copied_item = item.get();
+let copied_pair = pair.get();
+read(&cell) + IntCell::get(&cell) == 42
+    && Cell::get(&cell) == 21
+    && copied_item.value == 7
+    && copied_pair.0
+    && previous == "before"

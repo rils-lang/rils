@@ -1,0 +1,13 @@
+mod other {
+    pub trait Debug {
+        fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError>;
+    }
+    pub struct Label { pub value: i32 }
+    impl Debug for Label {
+        fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+            formatter.write_str("wrong trait")
+        }
+    }
+}
+let value = other::Label { value: 1 };
+println!("{:?}", &value);

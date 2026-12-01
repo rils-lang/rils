@@ -1,0 +1,8 @@
+struct Node { value: i32, children: Vec<Node> }
+let mut children: Vec<Node> = Vec::<Node>::new();
+children.push(Node { value: 20, children: Vec::<Node>::new() });
+children.push(Node { value: 22, children: Vec::<Node>::new() });
+let mut root = Node { value: 0, children: children };
+let second = root.children.pop().unwrap();
+let first = root.children.pop().unwrap();
+first.value + second.value

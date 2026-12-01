@@ -1,0 +1,152 @@
+//! Typed enum factories execute the declared Rust trait body.
+
+use crate::native_entries::Table;
+use quote::{format_ident, quote};
+use syn::{Error, ImplItem, ImplItemFn, ItemImpl, Path, ReturnType, Type};
+
+use crate::decl_rils::{Definition, Tokens, documentation, trait_impls::ConditionalImpl};
+
+pub(in crate::decl_rils) struct Factory {
+    pub trait_path: Path,
+    pub methods: Vec<ImplItemFn>,
+}
+
+impl Factory {
+    pub(in crate::decl_rils) fn parse(
+        implementation: &ItemImpl,
+        declaration: &ConditionalImpl,
+    ) -> syn::Result<Option<Self>> {
+        let methods = implementation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ImplItem::Fn(method) if method.sig.receiver().is_none() => Some(method.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if methods.is_empty() {
+            return Ok(None);
+        }
+        if !declaration.requirements.is_empty() {
+            return Err(Error::new_spanned(
+                implementation,
+                "enum trait factories with language trait bounds need a trait-aware bridge",
+            ));
+        }
+        for method in &methods {
+            if !method.sig.inputs.is_empty()
+                || !method.sig.generics.params.is_empty()
+                || method.sig.generics.where_clause.is_some()
+                || method.sig.asyncness.is_some()
+                || method.sig.unsafety.is_some()
+                || method.sig.abi.is_some()
+                || method.sig.variadic.is_some()
+                || !matches!(&method.sig.output, ReturnType::Type(_, ty)
+                    if matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")))
+                || method.block.stmts.is_empty()
+            {
+                return Err(Error::new_spanned(
+                    method,
+                    "enum trait factory requires a non-generic zero-argument function returning Self with a Rust body",
+                ));
+            }
+        }
+        Ok(Some(Self {
+            trait_path: implementation
+                .trait_
+                .as_ref()
+                .expect("marked trait impl")
+                .1
+                .clone(),
+            methods,
+        }))
+    }
+
+    pub(in crate::decl_rils) fn name(&self) -> String {
+        self.trait_path
+            .segments
+            .last()
+            .expect("trait path")
+            .ident
+            .to_string()
+    }
+
+    fn symbol(&self, definition: &Definition, method: &ImplItemFn) -> String {
+        let module = &definition.module;
+        format!(
+            "{}::{}::{}",
+            quote!(#module).to_string().replace(' ', ""),
+            self.name(),
+            method.sig.ident
+        )
+    }
+}
+
+pub(in crate::decl_rils) fn members(definition: &Definition) -> Vec<Tokens> {
+    definition
+        .factories
+        .iter()
+        .flat_map(|factory| {
+            factory.methods.iter().map(|method| {
+                let name = method.sig.ident.to_string();
+                let trait_name = factory.name();
+                let symbol = factory.symbol(definition, method);
+                let documentation = documentation(&method.attrs);
+                quote! {
+                    crate::BuiltinMember {
+                        name: #name,
+                        trait_name: Some(#trait_name),
+                        kind: crate::BuiltinMemberKind::AssociatedFunction,
+                        signature: Some(crate::BuiltinSignature {
+                            parameter_capabilities: &[],
+                            parameter_names: &[],
+                            parameters: &[], result: crate::TypePattern::SelfType, variadic: false,
+                        }),
+                        value_type: None,
+                        receiver: None,
+                        native_symbol: Some(#symbol),
+                        native_bridge: true,
+                        required: true,
+                        type_parameters: &[],
+                        documentation: #documentation,
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
+pub(super) fn native_tokens(definition: &Definition) -> Tokens {
+    let native_type = super::types::alias_use(
+        definition,
+        None,
+        &format_ident!("Owned"),
+        &syn::parse_quote!(Self),
+    );
+    let module = super::types::module_path(definition);
+    let calls = definition.factories.iter().flat_map(|factory| factory.methods.iter().map(|method| {
+        let symbol = factory.symbol(definition, method);
+        let site = crate::native_entries::member_site(&symbol);
+        let helper = helper_name(factory, method);
+        let module = &module;
+        let native_type = &native_type;
+        (symbol.clone(), quote!((|| {
+                if !arguments.is_empty() {
+                    return Err(format!("{} expects no arguments, found {}", #symbol, arguments.len()));
+                }
+                let call = super::super::enum_call::Call::prepare(#site, &arguments, context, expected)?;
+                let plan = call.plan::<#native_type>(call.result_type())?;
+                let result: #native_type = #module::#helper();
+                call.encode_with(result, &plan)
+            })()))
+    }));
+    Table::Constructor.emit(calls)
+}
+
+pub(super) fn helper_name(factory: &Factory, method: &ImplItemFn) -> syn::Ident {
+    format_ident!(
+        "factory_{}_{}",
+        factory.name().to_lowercase(),
+        method.sig.ident
+    )
+}

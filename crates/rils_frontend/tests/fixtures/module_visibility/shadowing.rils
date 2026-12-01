@@ -1,0 +1,14 @@
+mod api { fn hidden(value: i32) -> i32 { value } }
+use api::*;
+fn local_function() -> i32 {
+    fn hidden(value: i32) -> i32 { value + 1 }
+    hidden(41)
+}
+fn parameter(hidden: fn(i32) -> i32) -> i32 { hidden(42) }
+fn local_generic() -> i32 {
+    fn hidden<T>(value: T) -> T { value }
+    hidden::<i32>(42)
+}
+fn identity(value: i32) -> i32 { value }
+let hidden = identity;
+local_function() == 42 && parameter(hidden) == 42 && local_generic() == 42

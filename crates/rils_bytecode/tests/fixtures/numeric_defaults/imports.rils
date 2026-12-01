@@ -1,0 +1,5 @@
+(
+    i8::default(), i16::default(), i32::default(), i64::default(), i128::default(), isize::default(),
+    u8::default(), u16::default(), u32::default(), u64::default(), u128::default(), usize::default(),
+    f32::default(), f64::default()
+)

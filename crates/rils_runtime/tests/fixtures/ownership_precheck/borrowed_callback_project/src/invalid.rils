@@ -1,0 +1,8 @@
+struct Offset { amount: i32 }
+impl Offset {
+    fn apply(&self, value: i32) -> i32 { value + self.amount }
+}
+pub fn check() -> Vec<i32> {
+    let offset = Offset { amount: 2 };
+    (1..2).map(offset.apply).collect_vec()
+}

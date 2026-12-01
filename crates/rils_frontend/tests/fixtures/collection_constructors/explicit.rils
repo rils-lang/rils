@@ -1,0 +1,7 @@
+let vector = Vec::<i32>::new();
+let deque = VecDeque::<i32>::new();
+let heap = BinaryHeap::<i32>::new();
+let hash_map = HashMap::<i32, bool>::new();
+let tree_map = BTreeMap::<i32, bool>::new();
+let hash_set = HashSet::<i32>::new();
+let tree_set = BTreeSet::<i32>::new();

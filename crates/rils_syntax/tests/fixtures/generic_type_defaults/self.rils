@@ -1,0 +1,1 @@
+enum Invalid<T = Vec<T>> { Value(T) }

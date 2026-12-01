@@ -7,19 +7,21 @@
 ```ebnf
 program     = moduleStatement* EOF ;
 moduleStatement = itemDecl | blockStatement ;
-itemDecl    = attribute* (macroDecl | structDecl | enumDecl | implDecl | traitDecl
-            | typeAlias | moduleDecl | useDecl | publicDecl) ;
-attribute   = "#" "[" "derive" "(" IDENT ("," IDENT)* ")" "]" ;
-blockStatement = letDecl | fnDecl | whileStmt | loopStmt | forStmt
-               | returnStmt | breakStmt | continueStmt | exprStmt ;
+itemDecl    = attribute* visibility? (macroDecl | constDecl | staticDecl | fnDecl
+            | structDecl | enumDecl | implDecl | traitDecl
+            | typeAlias | moduleDecl | useDecl) ;
+visibility  = "pub" ("(" ("crate" | "super" | "self" | "in" path) ")")? ;
+attribute   = "#" "[" "derive" "(" IDENT ("," IDENT)* ","? ")" "]" ;
+blockStatement = letDecl | constDecl | staticDecl | fnDecl | whileStmt | loopStmt
+               | forStmt | returnStmt | breakStmt | continueStmt | exprStmt ;
 letDecl     = "let" "mut"? IDENT (":" type)? "=" expression ";" ;
-moduleDecl  = "mod" IDENT (";" | "{" moduleStatement* "}") ;
+constDecl   = "const" IDENT ":" type "=" expression ";" ;
+staticDecl  = "static" "mut"? IDENT ":" type "=" expression ";" ;
+moduleDecl  = "mod" IDENT (";" | "{" itemDecl* "}") ;
 useDecl     = "use" useTree ";" ;
 useTree     = path ("as" IDENT)?
             | path "::" "*"
             | path? "::"? "{" useTree ("," useTree)* ","? "}" ;
-publicDecl  = "pub" (fnDecl | structDecl | enumDecl | traitDecl
-            | typeAlias | moduleDecl | useDecl) ;
 path        = pathRoot? IDENT ("::" pathSegment)* ;
 pathRoot    = ("crate" | "self" | "super") "::" ;
 pathSegment = IDENT | "self" | "super" ;
@@ -36,21 +38,22 @@ macroArm    = "(" macroMatcher* ")" "=>"
 macroMatcher = macroCapture | macroRepeat | TOKEN ;
 macroCapture = "$" IDENT ":" ("expr" | "lit" | "ident") ;
 macroRepeat = "$(" macroMatcher* ")" TOKEN? ("*" | "+") ;
-genericParams = "<" genericParam ("," genericParam)* ">" ;
-genericParam = IDENT (":" IDENT ("+" IDENT)*)? ;
-parameters  = parameter ("," parameter)* ;
+genericParams = "<" genericParam ("," genericParam)* ","? ">" ;
+genericParam = "const" IDENT ":" "usize"
+             | IDENT (":" traitBounds)? ("=" type)? ;
+traitBounds = type ("+" type)* ;
+parameters  = parameter ("," parameter)* ","? ;
 parameter   = receiver | "mut"? IDENT (":" type)? ;
 receiver    = "self" | "mut" "self" | "&" "self" | "&" "mut" "self" ;
-type        = "&" "mut"? type
+type        = "&" "mut"? (type | "[" type "]")
             | "()" | "bool" | "char" | integerType | floatType | "string"
-            | "function" | "Option" "<" type ">"
-            | "Result" "<" type "," type ">"
+            | "function"
             | "(" type "," (type ",")* ")"
-            | "[" type ";" INTEGER "]"
-            | "fn" "(" (type ("," type)*)? ")" "->" type
-            | IDENT ("::" IDENT)* ("<" type ("," type)* ">")?
-            | "<" type "as" IDENT ">" "::" IDENT
-              ("<" type ("," type)* ">")? ;
+            | "[" type ";" (INTEGER | IDENT) "]"
+            | "fn" "(" (type ("," type)* ","?)? ")" "->" type
+            | path ("<" type ("," type)* ","? ">")?
+            | "<" type "as" type ">" "::" IDENT
+              ("<" type ("," type)* ","? ">")? ;
 integerType = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
             | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" ;
 floatType   = "f32" | "f64" ;
@@ -59,17 +62,18 @@ structDecl  = "struct" IDENT genericParams? (";" | "{" namedFields? "}") ;
 enumDecl    = "enum" IDENT genericParams? "{"
               enumVariant ("," enumVariant)* ","? "}" ;
 enumVariant = IDENT
-            | IDENT "(" (type ("," type)*)? ")"
-            | IDENT "{" namedFields "}" ;
-namedFields = IDENT ":" type ("," IDENT ":" type)* ","? ;
-traitDecl   = "trait" IDENT (":" IDENT ("+" IDENT)*)? "{"
+            | IDENT "(" (type ("," type)* ","?)? ")"
+            | IDENT "{" namedFields? "}" ;
+namedFields = namedField ("," namedField)* ","? ;
+namedField  = visibility? IDENT ":" type ;
+traitDecl   = "trait" IDENT genericParams? (":" traitBounds)? "{"
               (traitMethod | associatedType)* "}" ;
 traitMethod = "fn" IDENT genericParams?
-              "(" parameters? ")" ("->" type)? ";" ;
+              "(" parameters? ")" ("->" type)? (";" | block) ;
 associatedType = "type" IDENT genericParams? ("=" type)? ";" ;
 implDecl    = "impl" genericParams?
-              (type | IDENT "for" type) "{"
-              (fnDecl | associatedType)* "}" ;
+              (type | type "for" type) "{"
+              (visibility? fnDecl | associatedType)* "}" ;
 whileStmt   = "while" expression block ;
 loopStmt    = "loop" block ;
 forStmt     = "for" IDENT "in" expression block ;
@@ -77,7 +81,6 @@ returnStmt  = "return" expression? ";"? ;
 breakStmt   = "break" expression? ";"? ;
 continueStmt = "continue" ";" ;
 block       = "{" blockStatement* "}" ;
-castExpr    = unaryExpr ("as" integerType)* ;
 
 expression  = assignment ;
 assignment  = range ("=" assignment)? ;
@@ -87,17 +90,19 @@ logicAnd    = equality ("&&" equality)* ;
 equality    = comparison (("==" | "!=") comparison)* ;
 comparison  = term (("<" | "<=" | ">" | ">=") term)* ;
 term        = factor (("+" | "-") factor)* ;
-factor      = unary (("*" | "/" | "%") unary)* ;
+factor      = castExpr (("*" | "/" | "%") castExpr)* ;
+castExpr    = unary ("as" integerType)* ;
 unary       = ("!" | "-" | "*" | "&" "mut"?) unary | call ;
 call        = primary
               ("(" arguments? ")" | "." (IDENT | INTEGER)
-              | "[" expression "]" | recordFields)* ;
+              | "::" "<" type ("," type)* ","? ">"
+              | "[" expression "]" | "?" | recordFields)* ;
 recordFields = "{" IDENT ":" expression
                ("," IDENT ":" expression)* ","? "}" ;
-primary     = literal | IDENT | macroInvocation | "()" | "(" expression ")"
+primary     = literal | path | macroInvocation | "()" | "(" expression ")"
             | "(" expression "," (expression ",")* ")"
-            | "[" (expression ("," expression)* ",?" | expression ";" expression)? "]"
-            | "<" type "as" IDENT ">" "::" IDENT
+            | "[" (expression ("," expression)* ","? | expression ";" expression)? "]"
+            | "<" type "as" type ">" "::" IDENT
             | block | ifExpr | matchExpr ;
 macroInvocation = IDENT "!" "(" macroArguments? ")" ;
 macroArguments  = macroTokens ("," macroTokens)* ;
@@ -106,10 +111,7 @@ ifExpr      = "if" expression block ("else" (ifExpr | block))? ;
 matchExpr   = "match" expression "{"
               matchArm (","? matchArm)* ","? "}" ;
 matchArm    = pattern "=>" expression ;
-pattern     = "_" | IDENT | literal | "()"
-            | "Some" "(" pattern ")" | "None"
-            | IDENT "::" IDENT
-            | IDENT "::" IDENT "(" patterns? ")"
-            | path "{" recordPatterns "}"
+pattern     = "_" | literal | "-" numericLiteral | "()"
+            | path ("(" patterns? ")" | "{" recordPatterns "}")?
             | "(" pattern ")" ;
 ```

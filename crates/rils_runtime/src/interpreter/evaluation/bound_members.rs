@@ -1,0 +1,160 @@
+//! Generic calls retain their declaring trait after substituting the receiver.
+use super::super::*;
+
+impl Interpreter {
+    pub(super) fn evaluate_trait_call_member(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Expr],
+        environment: &EnvironmentRef,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let Expr::Member { object, name, span } = callee else {
+            return Ok(None);
+        };
+        let Some(target) = self.constructor_type(object, environment)? else {
+            return Ok(None);
+        };
+        let original = target.clone();
+        let target = environment
+            .borrow()
+            .declaration_types()
+            .member_target(&target, name)
+            .clone();
+        let borrowed = matches!(original, Type::Reference { .. }) && original != target;
+        {
+            let environment = environment.borrow();
+            let declarations = environment.declaration_types();
+            let Some(candidates) = declarations.member_candidates(&target, name) else {
+                return Ok(None);
+            };
+            if !candidates.windows(2).all(|pair| matches!((&pair[0].0, &pair[1].0), (Type::Named { name: left, .. }, Type::Named { name: right, .. }) if left == right)) {
+                return Ok(None);
+            }
+            if candidates.len() == 1
+                && (candidates.iter().any(|(_, result)| {
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                }) || candidates
+                    .iter()
+                    .all(|(required, _)| required.is_concrete_type()))
+            {
+                return Ok(None);
+            }
+        }
+        let arguments = arguments
+            .iter()
+            .map(|argument| self.constructor_type(argument, environment))
+            .collect::<Result<Option<Vec<_>>, _>>()?;
+        let Some(arguments) = arguments else {
+            return Ok(None);
+        };
+        let candidates = environment
+            .borrow()
+            .declaration_types()
+            .member_call_candidates(&target, name, &arguments);
+        let [(required, _)] = candidates.as_slice() else {
+            if candidates.len() > 1 {
+                return Err(RuntimeError::new(
+                    format!(
+                        "method `{name}` is ambiguous for `{target}`; use a qualified trait path"
+                    ),
+                    *span,
+                ));
+            }
+            return Ok(None);
+        };
+        if environment
+            .borrow()
+            .source_trait_method(&target, required, name)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let mode = environment
+            .borrow()
+            .declaration_types()
+            .trait_receiver_mode(required, name);
+        let receiver = self.evaluate_method_receiver(object, mode, borrowed, *span, environment)?;
+        let selector = TraitMethodSelector {
+            trait_name: required.clone(),
+            method_name: name.clone(),
+            target: Some(target),
+            environment: environment.clone(),
+        };
+        self.bind_qualified_trait_method(&selector, &receiver, *span)
+            .map(Some)
+    }
+
+    pub(super) fn evaluate_bound_member(
+        &mut self,
+        object: &Expr,
+        member: &str,
+        span: Span,
+        environment: &EnvironmentRef,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let Some(raw) = self
+            .semantic_expression_ids
+            .as_ref()
+            .and_then(|ids| ids.get(object))
+            .and_then(|id| self.typeck_results.as_ref()?.expression_type(id))
+        else {
+            return Ok(None);
+        };
+        let original = raw;
+        let declarations = environment.borrow().declaration_types();
+        let raw = declarations.member_target(raw, member);
+        let borrowed = matches!(original, Type::Reference { .. }) && original != raw;
+        let target = expand_source_type(raw, environment, span)?;
+        let mut candidates = environment
+            .borrow()
+            .generic_member_candidates(raw, member)
+            .into_iter()
+            .map(|(required, _)| required)
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            candidates = declarations
+                .member_candidates(&target, member)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, result)| {
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                })
+                .map(|(required, _)| required)
+                .collect();
+        }
+        let [required] = candidates.as_slice() else {
+            return Ok(None);
+        };
+        let Some(function) = environment
+            .borrow()
+            .source_trait_method(&target, required, member)
+        else {
+            return Ok(None);
+        };
+        let mode = declarations.trait_receiver_mode(required, member);
+        let receiver = self.evaluate_method_receiver(object, mode, borrowed, span, environment)?;
+        Ok(Some(Value::from_callable(Rc::new(BoundMethod {
+            receiver: Rc::new(receiver),
+            function,
+        }))))
+    }
+    fn evaluate_method_receiver(
+        &mut self,
+        object: &Expr,
+        mode: Option<rils_builtins::ReceiverMode>,
+        borrowed: bool,
+        span: Span,
+        environment: &EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
+        use rils_builtins::ReceiverMode;
+        let mutable = match mode {
+            Some(ReceiverMode::Shared | ReceiverMode::Mutable) if borrowed => {
+                return self.evaluate(object, environment.clone());
+            }
+            Some(ReceiverMode::Shared) => false,
+            Some(ReceiverMode::Mutable) => true,
+            _ => return self.evaluate(object, environment.clone()),
+        };
+        self.value_place(object, environment, span)?
+            .borrow(mutable, span)
+    }
+}

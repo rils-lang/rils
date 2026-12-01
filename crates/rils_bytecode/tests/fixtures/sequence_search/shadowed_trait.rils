@@ -1,0 +1,13 @@
+mod domain {
+    trait PartialEq {}
+    struct Digit { value: i32 }
+    impl core::cmp::PartialEq for Digit {
+        fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+    }
+    pub fn check() -> bool {
+        let values = Vec::from([Digit { value: 11 }]);
+        let query = Digit { value: 21 };
+        values.contains(&query)
+    }
+}
+domain::check()

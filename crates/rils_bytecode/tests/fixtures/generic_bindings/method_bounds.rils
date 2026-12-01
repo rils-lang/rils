@@ -1,0 +1,5 @@
+struct Holder<T> { value: T }
+impl<T> Holder<T> {
+    fn checked<U: Copy>(self, other: U) -> U { other }
+}
+Holder { value: 1 }.checked("owned")

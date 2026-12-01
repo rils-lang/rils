@@ -1,0 +1,5 @@
+enum Reply { Some(i32), None }
+use Reply::{Some, None};
+fn read(value: core::option::Option<i32>) -> i32 {
+    match value { Some(number) => number, None => 0, _ => -1 }
+}

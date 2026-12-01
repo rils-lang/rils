@@ -1,0 +1,18 @@
+struct Digit { value: i32 }
+impl PartialEq for Digit {
+    fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+}
+
+let option_left = Some(Digit { value: 11 });
+let option_right = Some(Digit { value: 21 });
+let vec_left = Vec::from([Digit { value: 12 }, Digit { value: 13 }]);
+let vec_right = Vec::from([Digit { value: 22 }, Digit { value: 23 }]);
+let array_left = [Digit { value: 14 }];
+let array_right = [Digit { value: 24 }];
+let result_left: Result<Digit, i32> = Ok(Digit { value: 15 });
+let result_right: Result<Digit, i32> = Ok(Digit { value: 25 });
+let tuple_left = (Digit { value: 16 }, true);
+let tuple_right = (Digit { value: 26 }, true);
+(option_left == option_right) && (vec_left == vec_right) && (array_left == array_right)
+    && (result_left == result_right) && (tuple_left == tuple_right)
+    && <Vec<Digit> as PartialEq>::eq(&vec_left, &vec_right)

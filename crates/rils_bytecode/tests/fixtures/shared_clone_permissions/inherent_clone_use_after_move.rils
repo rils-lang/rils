@@ -1,0 +1,12 @@
+struct Token { value: i32 }
+
+impl Token {
+    fn clone(self) -> Self { self }
+}
+
+fn run() -> i32 {
+    let original = Token { value: 21 };
+    let copied = original.clone();
+    original.value + copied.value
+}
+run()

@@ -1,0 +1,10 @@
+mod data {
+    pub static mut VALUES: [i32; 2] = [0; 2];
+    pub fn fill() {
+        let view = &mut self::VALUES;
+        view[0usize] = 41;
+        VALUES[1usize] = 1;
+    }
+}
+data::fill();
+data::VALUES[0usize] + data::VALUES[1usize]

@@ -28,7 +28,7 @@
           "patterns": [
             {
               "name": "entity.name.function.attribute.rils",
-              "match": "\\b(?:derive|Default)\\b"
+              "match": "\\b(?:derive|Default|Clone|Copy|Debug|PartialEq|Eq|Hash)\\b"
             }
           ]
         }
@@ -158,7 +158,24 @@
           }
         },
         {
-          "match": "\\b(struct|enum|trait)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "name": "meta.declaration.trait.rils",
+          "begin": "\\b(trait)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "end": "(?=\\{)",
+          "beginCaptures": {
+            "1": {"name": "storage.type.rils"},
+            "2": {"name": "entity.name.type.trait.rils"}
+          },
+          "patterns": [
+            {"include": "#comments"},
+            {"include": "#qualified-paths"},
+            {"include": "#keywords"},
+            {"include": "#types"},
+            {"include": "#operators"},
+            {"include": "#punctuation"}
+          ]
+        },
+        {
+          "match": "\\b(struct|enum)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
           "captures": {
             "1": {"name": "storage.type.rils"},
             "2": {"name": "entity.name.type.rils"}
@@ -188,7 +205,7 @@
           }
         },
         {
-          "match": "\\b(impl)\\s+(?:<[^>{}]+>\\s*)?([_\\p{L}][_\\p{L}\\p{N}]*)\\s+(for)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "match": "\\b(impl)\\s+(?:<[^>{}]+>\\s*)?([_\\p{L}][_\\p{L}\\p{N}]*)(?:<[^>{}]+>)?\\s+(for)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
           "captures": {
             "1": {"name": "keyword.declaration.rils"},
             "2": {"name": "entity.name.type.trait.rils"},
@@ -260,12 +277,22 @@
     "keywords": {
       "patterns": [
         {
+          "name": "meta.visibility.rils",
+          "match": "\\b(pub)\\s*\\(\\s*(?:(crate|super|self)|(in)\\s+(crate|super|self)(?:\\s*::\\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\\s*\\)",
+          "captures": {
+            "1": {"name": "keyword.declaration.rils"},
+            "2": {"name": "keyword.control.rils"},
+            "3": {"name": "keyword.control.rils"},
+            "4": {"name": "keyword.control.rils"}
+          }
+        },
+        {
           "name": "keyword.control.rils",
           "match": "\\b(?:if|else|while|loop|for|in|as|match|return|break|continue|use|crate|super)\\b"
         },
         {
           "name": "keyword.declaration.rils",
-          "match": "\\b(?:let|mut|fn|macro|struct|enum|impl|trait|type|mod|pub)\\b"
+          "match": "\\b(?:let|mut|const|static|fn|macro|struct|enum|impl|trait|type|mod|pub)\\b"
         },
         {
           "name": "keyword.other.self.rils",
@@ -284,7 +311,7 @@
           "match": "\\(\\)"
         },
         {
-          "name": "constant.language.option.rils",
+          "name": "support.constant.enum.rils",
           "match": "\\b(?:Some|None|Ok|Err)\\b"
         },
         {
@@ -301,7 +328,7 @@
         },
         {
           "name": "entity.name.type.rils",
-          "match": "\\b(?:Range|Vec|HashMap|HashSet|Copy|Clone|Default|Iterator|IntoIterator|Error|ErrorKind|core|std|prelude|io|fs|collections)\\b"
+          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|core|std|prelude|io|fs|collections)\\b"
         },
         {
           "name": "entity.name.type.rils",
@@ -312,10 +339,6 @@
     "functions": {
       "patterns": [
         {
-          "name": "support.function.builtin.rils",
-          "match": "\\b(?:clone|is_some|is_none|is_ok|is_err|unwrap|unwrap_or|type_of|read_line|write_line|flush|read_to_string|append|try_exists|read_dir|create_dir_all|remove_file|remove_dir)(?=\\s*\\()"
-        },
-        {
           "name": "entity.name.function.preprocessor.rils",
           "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*!\\s*\\()"
         },
@@ -325,7 +348,7 @@
         },
         {
           "name": "entity.name.function.call.rils",
-          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*\\()"
+          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*(?:\\(|::\\s*<))"
         },
         {
           "name": "variable.other.property.rils",

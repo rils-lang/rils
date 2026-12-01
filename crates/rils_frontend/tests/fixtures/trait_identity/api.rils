@@ -1,0 +1,4 @@
+pub struct Item { value: i32 }
+pub trait Source { fn read(self, value: Item) -> Item; }
+pub trait Parent {}
+pub trait Child: Parent {}

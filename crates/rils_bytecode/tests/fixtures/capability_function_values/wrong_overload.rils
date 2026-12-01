@@ -1,0 +1,2 @@
+let callback: fn(bool) -> i32 = host::convert;
+callback(true)

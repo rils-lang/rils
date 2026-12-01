@@ -1,0 +1,8 @@
+mod api {
+    fn seed() -> i32 { 42 }
+    pub trait Read { fn read(&self) -> i32 { seed() } }
+    pub struct Item { pub value: i32 }
+    impl Read for Item {}
+}
+let item = api::Item { value: 0 };
+item.read() == api::seed()

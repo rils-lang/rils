@@ -1,0 +1,6 @@
+fn choose<B, A>(first: A, second: B) -> (A, B) { (first, second) }
+fn make<T: Default>() -> T { T::default() }
+let pair = choose::<bool, i32>(42, true);
+let flag: bool = make();
+let factory: fn() -> char = make;
+let number: i32 = make();

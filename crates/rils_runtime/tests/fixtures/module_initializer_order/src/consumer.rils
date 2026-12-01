@@ -1,0 +1,7 @@
+use crate::provider::read;
+
+let initial = read();
+
+pub fn result() -> i32 {
+    initial
+}

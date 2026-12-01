@@ -1,12 +1,28 @@
+mod patterns;
+mod records;
+mod resolution;
+mod scalar_patterns;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::{
+    ExprId, SourceId,
     ast::{
         BinaryOp, Block, EnumVariant, Expr, Literal, Parameter, Pattern, Program, Stmt, UnaryOp,
     },
     source::Span,
     types::{FunctionSignature, Type, merge_types},
 };
+
+mod associated_methods;
+mod calls;
+mod constructors;
+mod expected;
+mod expressions;
+mod generic_members;
+mod numeric;
+mod operators;
+mod statements;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RawTypeHint {
@@ -16,16 +32,30 @@ pub(crate) struct RawTypeHint {
     pub prefix: &'static str,
 }
 
+/// Keep insertion sites in source traversal order. Later uses can still
+/// constrain a binding after its declaration has been visited.
+enum HintSite {
+    Binding(Span),
+    Return { name: Span, position: usize },
+}
+
 #[derive(Default)]
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
-    pub expression_types: HashMap<Span, Type>,
+    pub resolved_patterns: HashMap<ExprId, std::sync::Arc<Pattern>>,
+    pub inference_diagnostics: Vec<(Span, crate::analysis::AnalysisDiagnostic)>,
+    pub pattern_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
+    pub expression_types_by_id: HashMap<ExprId, Type>,
+    pub bound_receivers: HashMap<ExprId, Type>,
+    pub sum_constructors: HashMap<ExprId, &'static str>,
     pub hints: Vec<RawTypeHint>,
+    pub expression_ids: crate::semantic::ExpressionIdentityMap,
 }
 
 #[derive(Clone)]
 struct Binding {
     ty: Type,
+    constructor: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -33,7 +63,8 @@ struct TypeDefinition {
     generic_parameters: Vec<String>,
     fields: HashMap<String, Type>,
     variants: HashMap<String, VariantDefinition>,
-    methods: HashMap<String, Type>,
+    methods: HashMap<Span, Type>,
+    method_receivers: HashMap<Span, Type>,
     implemented_traits: HashSet<String>,
     associated_types: HashMap<(String, String), Type>,
 }
@@ -45,55 +76,85 @@ enum VariantDefinition {
     Record(HashMap<String, Type>),
 }
 
-pub(crate) fn infer_with_host_functions(
+fn qualified_type_name(prefix: &[String], name: &str) -> String {
+    crate::semantic::source_type_path(prefix, name)
+}
+
+pub(crate) fn infer_with_host_functions_and_host_types(
     program: &Program,
+    source: SourceId,
     host_functions: &HashMap<String, FunctionSignature>,
+    host_type_resolutions: &crate::HostTypeResolutionResults,
+    host_contract: Option<&rils_host::HostContract>,
+    declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+    analysis: &crate::analysis::DocumentAnalysis,
 ) -> InferenceResult {
-    Inferencer::new(program, host_functions).run(program)
+    Inferencer::new(
+        program,
+        source,
+        host_functions,
+        host_type_resolutions,
+        host_contract,
+        declarations,
+        analysis,
+    )
+    .run(program)
 }
 
-struct Inferencer {
+struct Inferencer<'a> {
+    pending_inherent_bounds: HashMap<ExprId, associated_methods::PendingInherentBounds>,
+    patterns: &'a crate::TypeckResults,
+    pending_patterns: Vec<scalar_patterns::PendingPattern>,
+    value_bindings: Vec<(String, Span, Span)>,
+    hint_sites: Vec<HintSite>,
+    value_expressions: Vec<(ExprId, Span, &'static str)>,
+    unresolved: std::collections::BTreeMap<ExprId, (Span, crate::analysis::AnalysisDiagnostic)>,
     scopes: Vec<HashMap<String, Binding>>,
+    inferred_bindings: Vec<HashMap<String, (Span, Option<ExprId>)>>,
     types: HashMap<String, TypeDefinition>,
-    variant_owners: HashMap<String, String>,
+    variant_references: HashSet<Span>,
     result: InferenceResult,
-    numeric_parents: HashMap<Span, Span>,
-    numeric_fixed: HashMap<Span, Type>,
+    expression_ids: crate::semantic::ExpressionIdentityMap,
+    numeric_parents: HashMap<ExprId, ExprId>,
+    numeric_fixed: HashMap<ExprId, Type>,
     host_functions: HashMap<String, FunctionSignature>,
+    host_types: crate::HostTypeResolutionView<'a>,
+    declaration_types: crate::semantic::DeclarationTypeResolver,
+    module_path: Vec<String>,
+    function_bindings: crate::semantic::FunctionReferences,
 }
 
-impl Inferencer {
-    fn new(program: &Program, host_functions: &HashMap<String, FunctionSignature>) -> Self {
+impl<'a> Inferencer<'a> {
+    fn new(
+        program: &Program,
+        source: SourceId,
+        host_functions: &HashMap<String, FunctionSignature>,
+        host_type_resolutions: &'a crate::HostTypeResolutionResults,
+        host_contract: Option<&rils_host::HostContract>,
+        declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+        analysis: &'a crate::analysis::DocumentAnalysis,
+    ) -> Self {
         let mut globals = HashMap::new();
-        for (name, return_type) in [
-            ("#rils_native_print", Type::Unit),
-            ("#rils_native_println", Type::Unit),
-            ("type_of", Type::String),
-            ("clone", Type::Unknown),
-            ("#rils_native_assert", Type::Unit),
-            ("is_some", Type::Bool),
-            ("is_none", Type::Bool),
-        ] {
+        for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+            let declaration =
+                rils_builtins::macro_function(definition.target).expect("macro declaration");
+            let signature = crate::standard_library::standard_function_signature(declaration.path)
+                .expect("macro signature");
             globals.insert(
-                name.into(),
+                definition.target.into(),
                 Binding {
-                    ty: Type::Function {
-                        parameters: None,
-                        return_type: Box::new(return_type),
-                    },
+                    constructor: None,
+                    ty: signature.as_type(),
                 },
             );
         }
-        for builtin in rils_builtins::BUILTINS.iter().filter(|builtin| {
-            builtin.kind == rils_builtins::BuiltinKind::Function && !builtin.path.contains("::")
-        }) {
-            if let Some(signature) =
-                crate::standard_library::standard_function_signature(builtin.path)
-            {
+        for name in rils_builtins::builtin_module_members("prelude") {
+            if let Some(ty) = crate::standard_library::standard_variant_type(name) {
                 globals.insert(
-                    builtin.path.into(),
+                    (*name).into(),
                     Binding {
-                        ty: signature.as_type(),
+                        constructor: constructors::standard_constructor(name),
+                        ty,
                     },
                 );
             }
@@ -103,6 +164,7 @@ impl Inferencer {
                 globals.insert(
                     name.clone(),
                     Binding {
+                        constructor: None,
                         ty: signature.as_type(),
                     },
                 );
@@ -112,6 +174,7 @@ impl Inferencer {
             globals.insert(
                 integer.name().into(),
                 Binding {
+                    constructor: None,
                     ty: Type::Integer(integer),
                 },
             );
@@ -120,22 +183,107 @@ impl Inferencer {
             globals.insert(
                 float.name().into(),
                 Binding {
+                    constructor: None,
                     ty: Type::Float(float),
                 },
             );
         }
 
+        let expression_ids = crate::semantic::ExpressionIdentityMap::allocate(program, source);
         let mut inferencer = Self {
+            pending_inherent_bounds: HashMap::new(),
+            patterns: &analysis.typeck_results,
+            pending_patterns: Vec::new(),
+            value_bindings: Vec::new(),
+            hint_sites: Vec::new(),
+            value_expressions: Vec::new(),
+            unresolved: Default::default(),
             scopes: vec![globals],
+            inferred_bindings: vec![HashMap::new()],
             types: HashMap::new(),
-            variant_owners: HashMap::new(),
+            variant_references: analysis
+                .symbols
+                .iter()
+                .filter(|symbol| !symbol.is_definition && symbol.kind == crate::SymbolKind::Variant)
+                .map(|symbol| symbol.span)
+                .collect(),
             result: InferenceResult::default(),
+            expression_ids,
             numeric_parents: HashMap::new(),
             numeric_fixed: HashMap::new(),
             host_functions: host_functions.clone(),
+            declaration_types: declarations.0.clone(),
+            module_path: declarations.1.to_vec(),
+            function_bindings: crate::semantic::FunctionReferences::new(&analysis.symbols),
+            host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
         };
-        inferencer.collect_type_definitions(&program.statements);
+        inferencer.collect_host_type_definitions(host_contract);
+        inferencer.collect_type_definitions(&program.statements, &mut declarations.1.to_vec());
         inferencer
+    }
+
+    fn collect_host_type_definitions(&mut self, host: Option<&rils_host::HostContract>) {
+        let Some(host) = host else {
+            return;
+        };
+        for declaration in host.types() {
+            let Some(host_enum) = declaration.enum_definition.as_ref() else {
+                continue;
+            };
+            let mut definition = TypeDefinition::default();
+            definition.variants.extend(
+                host_enum
+                    .variants
+                    .keys()
+                    .cloned()
+                    .map(|variant| (variant, VariantDefinition::Unit)),
+            );
+            if host_enum.flags {
+                definition.implemented_traits.insert("BitFlags".into());
+            }
+            self.types.insert(declaration.name.clone(), definition);
+        }
+    }
+
+    fn syntax_type(&self, ty: &Type) -> Type {
+        let bounds = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter_map(|(name, binding)| {
+                if let Type::BoundVariable { bounds, .. } = &binding.ty {
+                    Some((name.clone(), bounds.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let ty = self.declaration_types.qualify_projections(
+            &self.host_types.resolved_type(ty),
+            &bounds,
+            &self.module_path,
+        );
+        self.declaration_types.resolve(&ty, &self.module_path)
+    }
+
+    fn optional_syntax_type(&self, ty: Option<&Type>) -> Type {
+        ty.map_or(Type::Unknown, |ty| self.syntax_type(ty))
+    }
+
+    fn impl_parameter_type(&self, parameter: &Parameter, target: &Type) -> Type {
+        let ty = match parameter.type_annotation.as_ref() {
+            Some(ty) => resolve_impl_self(&self.syntax_type(ty), target),
+            None if parameter.name == "self" => target.clone(),
+            None => Type::Unknown,
+        };
+        let bindings = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter(|(_, binding)| matches!(binding.ty, Type::BoundVariable { .. }))
+            .map(|(name, binding)| (name.clone(), binding.ty.clone()))
+            .collect();
+        ty.substitute(&bindings)
     }
 
     fn run(mut self, program: &Program) -> InferenceResult {
@@ -153,179 +301,116 @@ impl Inferencer {
                 self.result.binding_types.insert(span, resolved);
             }
         }
-        let expression_spans = self
+        let expression_ids = self
             .result
-            .expression_types
+            .expression_types_by_id
             .keys()
             .copied()
             .collect::<Vec<_>>();
-        for span in expression_spans {
-            if let Some(ty) = self.result.expression_types.get(&span).cloned() {
+        for id in expression_ids {
+            if let Some(ty) = self.result.expression_types_by_id.get(&id).cloned() {
                 let resolved = self.resolve_type(&ty);
-                self.result.expression_types.insert(span, resolved);
+                self.result.expression_types_by_id.insert(id, resolved);
             }
         }
-        for index in 0..self.result.hints.len() {
-            let ty = self.result.hints[index].ty.clone();
-            self.result.hints[index].ty = self.resolve_type(&ty);
+        self.result.hints = self
+            .hint_sites
+            .iter()
+            .filter_map(|site| {
+                let (span, position, ty, prefix) = match *site {
+                    HintSite::Binding(span) => {
+                        (span, span.end, &self.result.binding_types[&span], ": ")
+                    }
+                    HintSite::Return { name, position } => {
+                        let Type::Function { return_type, .. } = &self.result.binding_types[&name]
+                        else {
+                            return None;
+                        };
+                        (name, position, return_type.as_ref(), " -> ")
+                    }
+                };
+                (ty.is_type_witness() && is_known(ty)).then(|| RawTypeHint {
+                    span,
+                    position,
+                    ty: ty.clone(),
+                    prefix,
+                })
+            })
+            .collect();
+        self.check_pending_inherent_bounds();
+        self.result
+            .inference_diagnostics
+            .extend(std::mem::take(&mut self.unresolved).into_values());
+        for (id, span, subject) in std::mem::take(&mut self.value_expressions) {
+            if !self.result.expression_types_by_id[&id].is_type_witness() {
+                let diagnostic = crate::analysis::AnalysisDiagnostic::error(
+                    format!("cannot infer the type of {subject}"),
+                    span,
+                );
+                self.result.inference_diagnostics.push((span, diagnostic));
+            }
         }
+        for (name, span, initializer) in &self.value_bindings {
+            let ty = &self.result.binding_types[span];
+            if !ty.is_type_witness() {
+                let message =
+                    format!("cannot infer the type of binding `{name}` (inferred `{ty}`)");
+                let error = crate::analysis::AnalysisDiagnostic::error(message, *span);
+                self.result
+                    .inference_diagnostics
+                    .push((*initializer, error));
+            }
+        }
+        self.finish_scalar_patterns();
+        self.result.expression_ids = self.expression_ids;
         self.result
     }
 
-    fn numeric_root(&mut self, span: Span) -> Span {
-        let parent = *self.numeric_parents.entry(span).or_insert(span);
-        if parent == span {
-            span
-        } else {
-            let root = self.numeric_root(parent);
-            self.numeric_parents.insert(span, root);
-            root
-        }
-    }
-
-    fn unify(&mut self, left: &Type, right: &Type) {
-        match (left, right) {
-            (Type::IntegerVariable(left), Type::IntegerVariable(right))
-            | (Type::FloatVariable(left), Type::FloatVariable(right)) => {
-                let left = self.numeric_root(*left);
-                let right = self.numeric_root(*right);
-                if left != right {
-                    let fixed = self
-                        .numeric_fixed
-                        .remove(&left)
-                        .or_else(|| self.numeric_fixed.remove(&right));
-                    self.numeric_parents.insert(right, left);
-                    if let Some(fixed) = fixed {
-                        self.numeric_fixed.insert(left, fixed);
-                    }
-                }
-            }
-            (Type::IntegerVariable(variable), fixed @ Type::Integer(_))
-            | (fixed @ Type::Integer(_), Type::IntegerVariable(variable))
-            | (Type::FloatVariable(variable), fixed @ Type::Float(_))
-            | (fixed @ Type::Float(_), Type::FloatVariable(variable)) => {
-                let root = self.numeric_root(*variable);
-                self.numeric_fixed
-                    .entry(root)
-                    .or_insert_with(|| fixed.clone());
-            }
-            (Type::Option(left), Type::Option(right)) => self.unify(left, right),
-            (Type::Result(left_ok, left_error), Type::Result(right_ok, right_error)) => {
-                self.unify(left_ok, right_ok);
-                self.unify(left_error, right_error);
-            }
-            (Type::Tuple(left), Type::Tuple(right)) if left.len() == right.len() => {
-                for (left, right) in left.iter().zip(right) {
-                    self.unify(left, right);
-                }
-            }
-            (Type::Array { element: left, .. }, Type::Array { element: right, .. }) => {
-                self.unify(left, right)
-            }
-            _ => {}
-        }
-    }
-
-    fn resolve_type(&mut self, ty: &Type) -> Type {
-        match ty {
-            Type::IntegerVariable(span) => {
-                let root = self.numeric_root(*span);
-                self.numeric_fixed.get(&root).cloned().unwrap_or(Type::I32)
-            }
-            Type::FloatVariable(span) => {
-                let root = self.numeric_root(*span);
-                self.numeric_fixed.get(&root).cloned().unwrap_or(Type::F64)
-            }
-            Type::Option(inner) => Type::Option(Box::new(self.resolve_type(inner))),
-            Type::Result(ok, error) => Type::Result(
-                Box::new(self.resolve_type(ok)),
-                Box::new(self.resolve_type(error)),
-            ),
-            Type::Tuple(elements) => Type::Tuple(
-                elements
-                    .iter()
-                    .map(|element| self.resolve_type(element))
-                    .collect(),
-            ),
-            Type::Array { element, length } => Type::Array {
-                element: Box::new(self.resolve_type(element)),
-                length: *length,
-            },
-            Type::Reference { mutable, inner } => Type::Reference {
-                mutable: *mutable,
-                inner: Box::new(self.resolve_type(inner)),
-            },
-            Type::Function {
-                parameters,
-                return_type,
-            } => Type::Function {
-                parameters: parameters.as_ref().map(|parameters| {
-                    parameters
-                        .iter()
-                        .map(|parameter| self.resolve_type(parameter))
-                        .collect()
-                }),
-                return_type: Box::new(self.resolve_type(return_type)),
-            },
-            Type::Named { name, arguments } => Type::Named {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| self.resolve_type(argument))
-                    .collect(),
-            },
-            Type::Associated {
-                base,
-                trait_name,
-                name,
-                arguments,
-            } => Type::Associated {
-                base: Box::new(self.resolve_type(base)),
-                trait_name: trait_name.clone(),
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| self.resolve_type(argument))
-                    .collect(),
-            },
-            other => other.clone(),
-        }
-    }
-
-    fn collect_type_definitions(&mut self, statements: &[Stmt]) {
+    fn collect_type_definitions(&mut self, statements: &[Stmt], prefix: &mut Vec<String>) {
         for statement in statements {
-            let statement = match statement {
-                Stmt::Public { statement, .. } => statement.as_ref(),
-                statement => statement,
-            };
             match statement {
                 Stmt::Module {
+                    name,
                     statements: Some(statements),
                     ..
-                } => self.collect_type_definitions(statements),
+                } => {
+                    prefix.push(name.clone());
+                    self.module_path.push(name.clone());
+                    self.collect_type_definitions(statements, prefix);
+                    self.module_path.pop();
+                    prefix.pop();
+                }
                 Stmt::Struct {
                     name,
                     generic_parameters,
                     fields,
                     ..
                 } => {
-                    self.types.insert(
-                        name.clone(),
-                        TypeDefinition {
-                            generic_parameters: generic_parameters
-                                .iter()
-                                .map(|parameter| parameter.name.clone())
-                                .collect(),
-                            fields: fields
-                                .iter()
-                                .map(|field| (field.name.clone(), field.type_annotation.clone()))
-                                .collect(),
-                            variants: HashMap::new(),
-                            methods: HashMap::new(),
-                            implemented_traits: HashSet::new(),
-                            associated_types: HashMap::new(),
-                        },
-                    );
+                    let definition = TypeDefinition {
+                        generic_parameters: generic_parameters
+                            .iter()
+                            .map(|parameter| parameter.name.clone())
+                            .collect(),
+                        fields: fields
+                            .iter()
+                            .map(|field| {
+                                (
+                                    field.name.clone(),
+                                    self.declaration_types.resolve(
+                                        &self.host_types.resolved_type(&field.type_annotation),
+                                        prefix,
+                                    ),
+                                )
+                            })
+                            .collect(),
+                        variants: HashMap::new(),
+                        methods: HashMap::new(),
+                        method_receivers: HashMap::new(),
+                        implemented_traits: HashSet::new(),
+                        associated_types: HashMap::new(),
+                    };
+                    let qualified = qualified_type_name(prefix, name);
+                    self.types.insert(qualified, definition);
                 }
                 Stmt::Enum {
                     name,
@@ -343,35 +428,43 @@ impl Inferencer {
                     for variant in variants {
                         let (variant_name, payload) = match variant {
                             EnumVariant::Unit { name, .. } => (name, VariantDefinition::Unit),
-                            EnumVariant::Tuple { name, fields, .. } => {
-                                (name, VariantDefinition::Tuple(fields.clone()))
-                            }
+                            EnumVariant::Tuple { name, fields, .. } => (
+                                name,
+                                VariantDefinition::Tuple(
+                                    fields.iter().map(|field| self.syntax_type(field)).collect(),
+                                ),
+                            ),
                             EnumVariant::Record { name, fields, .. } => (
                                 name,
                                 VariantDefinition::Record(
                                     fields
                                         .iter()
                                         .map(|field| {
-                                            (field.name.clone(), field.type_annotation.clone())
+                                            (
+                                                field.name.clone(),
+                                                self.syntax_type(&field.type_annotation),
+                                            )
                                         })
                                         .collect(),
                                 ),
                             ),
                         };
                         definition.variants.insert(variant_name.clone(), payload);
-                        self.variant_owners
-                            .insert(variant_name.clone(), name.clone());
                     }
-                    self.types.insert(name.clone(), definition);
+                    let qualified = qualified_type_name(prefix, name);
+                    self.types.insert(qualified, definition);
                 }
                 Stmt::Impl {
                     target,
                     trait_name,
+                    trait_arguments,
+                    generic_parameters,
                     associated_types,
                     methods,
                     ..
                 } => {
-                    let Type::Named { name, .. } = target else {
+                    let target = self.syntax_type(target);
+                    let Type::Named { name, .. } = &target else {
                         continue;
                     };
                     let Some(definition) = self.types.get_mut(name) else {
@@ -383,12 +476,61 @@ impl Inferencer {
                             if let Some(value) = &associated.value {
                                 definition.associated_types.insert(
                                     (trait_name.clone(), associated.name.clone()),
-                                    value.clone(),
+                                    self.declaration_types.resolve(
+                                        &self.host_types.resolved_type(value),
+                                        &self.module_path,
+                                    ),
                                 );
                             }
                         }
                     }
                     for method in methods {
+                        let mut bounds = generic_parameters
+                            .iter()
+                            .chain(&method.generic_parameters)
+                            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                            .collect::<HashMap<_, _>>();
+                        let bound_types = bounds
+                            .iter()
+                            .filter(|(_, bounds)| !bounds.is_empty())
+                            .map(|(name, bounds)| {
+                                (
+                                    name.clone(),
+                                    Type::BoundVariable {
+                                        name: name.clone(),
+                                        bounds: bounds.clone(),
+                                    },
+                                )
+                            })
+                            .collect();
+                        if let Some(name) = trait_name {
+                            bounds.insert(
+                                "Self".into(),
+                                vec![Type::Named {
+                                    name: name.clone(),
+                                    arguments: trait_arguments.clone(),
+                                }],
+                            );
+                        }
+                        let signature_type = |ty: &Type| {
+                            let ty = self.declaration_types.qualify_projections(
+                                &self.host_types.resolved_type(ty).substitute(&bound_types),
+                                &bounds,
+                                &self.module_path,
+                            );
+                            let ty = self.declaration_types.resolve(&ty, &self.module_path);
+                            resolve_impl_self(&ty, &target)
+                        };
+                        let receiver = method
+                            .parameters
+                            .first()
+                            .filter(|parameter| parameter.name == "self")
+                            .map(|parameter| {
+                                parameter
+                                    .type_annotation
+                                    .as_ref()
+                                    .map_or_else(|| target.clone(), signature_type)
+                            });
                         let parameters = method
                             .parameters
                             .iter()
@@ -397,19 +539,22 @@ impl Inferencer {
                                 parameter
                                     .type_annotation
                                     .as_ref()
-                                    .map_or(Type::Unknown, |ty| resolve_impl_self(ty, target))
+                                    .map_or(Type::Unknown, signature_type)
                             })
                             .collect();
-                        definition.methods.insert(
-                            method.name.clone(),
-                            Type::function(
-                                parameters,
-                                method
-                                    .return_type
-                                    .as_ref()
-                                    .map_or(Type::Unknown, |ty| resolve_impl_self(ty, target)),
-                            ),
+                        let function = Type::function(
+                            parameters,
+                            method
+                                .return_type
+                                .as_ref()
+                                .map_or(Type::Unknown, signature_type),
                         );
+                        definition.methods.insert(method.name_span, function);
+                        if let Some(receiver) = receiver {
+                            definition
+                                .method_receivers
+                                .insert(method.name_span, receiver);
+                        }
                     }
                 }
                 _ => {}
@@ -417,771 +562,37 @@ impl Inferencer {
         }
     }
 
-    fn statements(&mut self, statements: &[Stmt], returns: &mut Vec<Type>) -> Type {
-        let mut result = Type::Unit;
-        for statement in statements {
-            result = self.statement(statement, returns);
-            if !matches!(
-                statement,
-                Stmt::Expr {
-                    terminated: false,
-                    ..
-                }
-            ) {
-                result = Type::Unit;
-            }
-        }
-        result
-    }
-
-    fn statement(&mut self, statement: &Stmt, returns: &mut Vec<Type>) -> Type {
-        match statement {
-            Stmt::Public { statement, .. } => self.statement(statement, returns),
-            Stmt::Module {
-                name,
-                name_span,
-                statements,
-                ..
-            } => {
-                self.define_binding(name, *name_span, Binding { ty: Type::Unknown });
-                if let Some(statements) = statements {
-                    self.with_scope_value(|inferencer| inferencer.statements(statements, returns));
-                }
-                Type::Unit
-            }
-            Stmt::Use { imports, .. } => {
-                for import in imports {
-                    if import.kind == crate::ast::UseImportKind::Glob {
-                        let prefix = format!("{}::", import.path.join("::"));
-                        let mut bindings = self
-                            .host_functions
-                            .iter()
-                            .filter_map(|(path, signature)| {
-                                let name = path.strip_prefix(&prefix)?;
-                                (!name.contains("::"))
-                                    .then(|| (name.to_owned(), signature.as_type()))
-                            })
-                            .collect::<Vec<_>>();
-                        for builtin in rils_builtins::BUILTINS.iter().filter(|builtin| {
-                            builtin.path.starts_with(&prefix)
-                                && !builtin.path[prefix.len()..].contains("::")
-                        }) {
-                            let name = builtin.path[prefix.len()..].to_owned();
-                            let ty =
-                                crate::standard_library::standard_function_signature(builtin.path)
-                                    .map_or(Type::Unknown, |signature| signature.as_type());
-                            bindings.push((name, ty));
-                        }
-                        for (name, ty) in bindings {
-                            self.scopes
-                                .last_mut()
-                                .expect("scope exists")
-                                .insert(name, Binding { ty });
-                        }
-                        continue;
-                    }
-                    let name = import.binding_name().expect("single use import");
-                    let name_span = import.alias_span.unwrap_or(import.name_span);
-                    let path_name = import.path.join("::");
-                    let ty = self
-                        .host_functions
-                        .get(&path_name)
-                        .cloned()
-                        .or_else(|| {
-                            crate::standard_library::standard_function_signature(&path_name)
-                        })
-                        .map_or_else(
-                            || {
-                                if name.chars().next().is_some_and(char::is_uppercase) {
-                                    Type::named(path_name)
-                                } else {
-                                    Type::Unknown
-                                }
-                            },
-                            |signature| signature.as_type(),
-                        );
-                    self.define_binding(name, name_span, Binding { ty });
-                }
-                Type::Unit
-            }
-            Stmt::Let {
-                name,
-                name_span,
-                type_annotation,
-                initializer,
-                ..
-            } => {
-                let inferred = self.expression(initializer, returns);
-                if let Some(expected) = type_annotation {
-                    self.unify(&inferred, expected);
-                }
-                let ty = type_annotation.clone().unwrap_or(inferred);
-                self.define_binding(name, *name_span, Binding { ty: ty.clone() });
-                if type_annotation.is_none() {
-                    self.type_hint(*name_span, ty, ": ");
-                }
-                Type::Unit
-            }
-            Stmt::Function {
-                name,
-                name_span,
-                parameters,
-                return_type,
-                body,
-                ..
-            } => {
-                let parameter_types = parameters
-                    .iter()
-                    .map(|parameter| parameter.type_annotation.clone().unwrap_or(Type::Unknown))
-                    .collect::<Vec<_>>();
-                self.scopes.last_mut().expect("scope exists").insert(
-                    name.clone(),
-                    Binding {
-                        ty: Type::function(
-                            parameter_types.clone(),
-                            return_type.clone().unwrap_or(Type::Unknown),
-                        ),
-                    },
-                );
-                let resolved = self.with_scope_value(|inferencer| {
-                    for parameter in parameters {
-                        let ty = parameter.type_annotation.clone().unwrap_or(Type::Unknown);
-                        inferencer.define_binding(&parameter.name, parameter.span, Binding { ty });
-                    }
-                    let mut explicit_returns = Vec::new();
-                    let tail = inferencer.block_contents(body, &mut explicit_returns);
-                    return_type
-                        .clone()
-                        .unwrap_or_else(|| inferred_return(explicit_returns, tail))
-                });
-                let signature = Type::function(parameter_types, resolved.clone());
-                self.result
-                    .binding_types
-                    .insert(*name_span, signature.clone());
-                if return_type.is_none() && is_known(&resolved) {
-                    self.result.hints.push(RawTypeHint {
-                        position: body.span.start,
-                        span: *name_span,
-                        ty: resolved.clone(),
-                        prefix: " -> ",
-                    });
-                }
-                if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name))
-                {
-                    binding.ty = signature;
-                }
-                Type::Unit
-            }
-            Stmt::Struct {
-                name, name_span, ..
-            }
-            | Stmt::Enum {
-                name, name_span, ..
-            } => {
-                self.scopes.last_mut().expect("scope exists").insert(
-                    name.clone(),
-                    Binding {
-                        ty: Type::Named {
-                            name: name.clone(),
-                            arguments: Vec::new(),
-                        },
-                    },
-                );
-                self.result.binding_types.insert(
-                    *name_span,
-                    Type::Named {
-                        name: name.clone(),
-                        arguments: Vec::new(),
-                    },
-                );
-                Type::Unit
-            }
-            Stmt::TypeAlias { .. } => Type::Unit,
-            Stmt::Impl {
-                target, methods, ..
-            } => {
-                for method in methods {
-                    self.with_scope_value(|inferencer| {
-                        inferencer
-                            .scopes
-                            .last_mut()
-                            .expect("scope exists")
-                            .insert("Self".into(), Binding { ty: target.clone() });
-                        let parameter_types = method
-                            .parameters
-                            .iter()
-                            .map(|parameter| impl_parameter_type(parameter, target))
-                            .collect::<Vec<_>>();
-                        for parameter in &method.parameters {
-                            let ty = impl_parameter_type(parameter, target);
-                            inferencer.define_binding(
-                                &parameter.name,
-                                parameter.span,
-                                Binding { ty },
-                            );
-                        }
-                        let mut method_returns = Vec::new();
-                        let tail = inferencer.block_contents(&method.body, &mut method_returns);
-                        let resolved = method
-                            .return_type
-                            .clone()
-                            .unwrap_or_else(|| inferred_return(method_returns, tail));
-                        inferencer.result.binding_types.insert(
-                            method.name_span,
-                            Type::function(parameter_types, resolved.clone()),
-                        );
-                        if method.return_type.is_none() && is_known(&resolved) {
-                            inferencer.result.hints.push(RawTypeHint {
-                                position: method.body.span.start,
-                                span: method.name_span,
-                                ty: resolved,
-                                prefix: " -> ",
-                            });
-                        }
-                    });
-                }
-                Type::Unit
-            }
-            Stmt::Trait { methods, .. } => {
-                for method in methods {
-                    if let Some(return_type) = &method.return_type {
-                        self.result.binding_types.insert(
-                            method.name_span,
-                            Type::function(
-                                method
-                                    .parameters
-                                    .iter()
-                                    .map(|parameter| {
-                                        parameter.type_annotation.clone().unwrap_or(Type::Unknown)
-                                    })
-                                    .collect(),
-                                return_type.clone(),
-                            ),
-                        );
-                    }
-                }
-                Type::Unit
-            }
-            Stmt::While {
-                condition, body, ..
-            } => {
-                self.expression(condition, returns);
-                self.block(body, returns);
-                Type::Unit
-            }
-            Stmt::Loop { body, .. } => {
-                self.with_scope_value(|inferencer| inferencer.block_contents(body, returns));
-                Type::Unknown
-            }
-            Stmt::For {
-                binding,
-                binding_span,
-                iterable,
-                body,
-                ..
-            } => {
-                let iterable_type = self.expression(iterable, returns);
-                let item_type = self.iterable_item_type(&iterable_type);
-                self.with_scope_value(|inferencer| {
-                    inferencer.define_binding(
-                        binding,
-                        *binding_span,
-                        Binding {
-                            ty: item_type.clone(),
-                        },
-                    );
-                    inferencer.type_hint(*binding_span, item_type, ": ");
-                    inferencer.block_contents(body, returns);
-                });
-                Type::Unit
-            }
-            Stmt::Return { value, .. } => {
-                let return_type = if let Some(value) = value {
-                    self.expression(value, returns)
-                } else {
-                    Type::Unit
-                };
-                returns.push(return_type);
-                Type::Unit
-            }
-            Stmt::Break { value, .. } => value
-                .as_ref()
-                .map(|value| self.expression(value, returns))
-                .unwrap_or(Type::Unit),
-            Stmt::Continue { .. } => Type::Unit,
-            Stmt::Expr { expression, .. } => self.expression(expression, returns),
-        }
-    }
-
-    fn expression(&mut self, expression: &Expr, returns: &mut Vec<Type>) -> Type {
-        let ty = self.expression_inner(expression, returns);
-        self.result
-            .expression_types
-            .insert(expression.span(), ty.clone());
-        ty
-    }
-
-    fn expression_inner(&mut self, expression: &Expr, returns: &mut Vec<Type>) -> Type {
-        match expression {
-            Expr::Literal { value, span } => literal_type(value, *span),
-            Expr::Variable { name, .. } => self
-                .lookup(name)
-                .map_or(Type::Unknown, |binding| binding.ty.clone()),
-            Expr::Path { segments, .. } => self
-                .host_functions
-                .get(&segments.join("::"))
-                .cloned()
-                .or_else(|| {
-                    crate::standard_library::standard_function_signature(&segments.join("::"))
-                })
-                .map(|signature| signature.as_type())
-                .or_else(|| {
-                    let [type_name, member] = segments.as_slice() else {
-                        return None;
-                    };
-                    let owner = if type_name == "Self" {
-                        match self.lookup("Self").map(|binding| &binding.ty) {
-                            Some(Type::Named { name, .. }) => name.as_str(),
-                            _ => return None,
-                        }
-                    } else {
-                        type_name.as_str()
-                    };
-                    self.types.get(owner)?.methods.get(member).cloned()
-                })
-                .or_else(|| {
-                    segments
-                        .first()
-                        .and_then(|name| {
-                            if name == "Self" {
-                                self.lookup("Self").map(|binding| binding.ty.clone())
-                            } else {
-                                self.types.contains_key(name).then(|| Type::Named {
-                                    name: name.clone(),
-                                    arguments: Vec::new(),
-                                })
-                            }
-                        })
-                        .or_else(|| {
-                            segments.last().and_then(|variant| {
-                                self.variant_owners.get(variant).map(|owner| Type::Named {
-                                    name: owner.clone(),
-                                    arguments: Vec::new(),
-                                })
-                            })
-                        })
-                })
-                .or_else(|| {
-                    let [type_name, member] = segments.as_slice() else {
-                        return None;
-                    };
-                    if let Some(integer) = crate::types::IntegerType::from_name(type_name) {
-                        if let Some(constant) = rils_builtins::integer_constant(member) {
-                            return Some(match constant.value_type {
-                                rils_builtins::TypePattern::SelfType => Type::Integer(integer),
-                                rils_builtins::TypePattern::U32 => {
-                                    Type::Integer(crate::types::IntegerType::U32)
-                                }
-                                _ => Type::Unknown,
-                            });
-                        }
-                        let intrinsic = rils_builtins::integer_associated_function(member)?;
-                        return Some(crate::standard_library::integer_intrinsic_type(
-                            intrinsic, integer,
-                        ));
-                    }
-                    let float = crate::types::FloatType::from_name(type_name)?;
-                    rils_builtins::float_constant(member).map(|_| Type::Float(float))
-                })
-                .unwrap_or(Type::Unknown),
-            Expr::QualifiedPath { .. } => Type::opaque_function(),
-            Expr::Cast {
-                operand, target, ..
-            } => {
-                self.expression(operand, returns);
-                target.clone()
-            }
-            Expr::Member { object, name, .. } => {
-                let object_type = self.expression(object, returns);
-                self.field_type(&object_type, name)
-            }
-            Expr::Index { object, index, .. } => {
-                let object = self.expression(object, returns);
-                let index_type = self.expression(index, returns);
-                self.unify(&index_type, &Type::USIZE);
-                match object {
-                    Type::Array { element, .. } => *element,
-                    Type::Named { name, arguments } if name == "Vec" => {
-                        arguments.into_iter().next().unwrap_or(Type::Unknown)
-                    }
-                    _ => Type::Unknown,
-                }
-            }
-            Expr::Tuple { elements, .. } => Type::Tuple(
-                elements
-                    .iter()
-                    .map(|element| self.expression(element, returns))
-                    .collect(),
-            ),
-            Expr::Array {
-                elements, repeat, ..
-            } => {
-                let mut element_type: Option<Type> = None;
-                for element in elements {
-                    let actual = self.expression(element, returns);
-                    element_type = Some(if let Some(current) = element_type {
-                        if (current.is_integer() && actual.is_integer())
-                            || (current.is_float() && actual.is_float())
-                        {
-                            self.unify(&current, &actual);
-                            current
-                        } else {
-                            merge_types(&current, &actual).unwrap_or(Type::Unknown)
-                        }
-                    } else {
-                        actual
-                    });
-                }
-                let length = repeat
-                    .as_ref()
-                    .and_then(|repeat| match repeat.as_ref() {
-                        Expr::Literal {
-                            value: Literal::I32(value),
-                            ..
-                        } => usize::try_from(*value).ok(),
-                        Expr::Literal {
-                            value: Literal::Integer(value),
-                            ..
-                        } => usize::try_from(*value).ok(),
-                        Expr::Literal {
-                            value: Literal::Usize(value),
-                            ..
-                        } => Some(*value),
-                        _ => None,
-                    })
-                    .unwrap_or(elements.len());
-                if let Some(repeat) = repeat {
-                    let repeat_type = self.expression(repeat, returns);
-                    self.unify(&repeat_type, &Type::USIZE);
-                }
-                Type::Array {
-                    element: Box::new(element_type.unwrap_or(Type::Unknown)),
-                    length,
-                }
-            }
-            Expr::Try { operand, .. } => match self.expression(operand, returns) {
-                Type::Result(ok, _) => *ok,
-                _ => Type::Unknown,
-            },
-            Expr::RecordLiteral { path, fields, .. } => {
-                let actual_fields = fields
-                    .iter()
-                    .map(|field| (&field.name, self.expression(&field.value, returns)))
-                    .collect::<Vec<_>>();
-                let Some(path_name) = path.first() else {
-                    return Type::Unknown;
-                };
-                let self_name;
-                let name = if path_name == "Self" {
-                    let Some(Type::Named { name, .. }) =
-                        self.lookup("Self").map(|binding| &binding.ty)
-                    else {
-                        return Type::Unknown;
-                    };
-                    self_name = name.clone();
-                    &self_name
-                } else {
-                    path_name
-                };
-                let Some(definition) = self.types.get(name).cloned() else {
-                    return Type::Named {
-                        name: name.clone(),
-                        arguments: Vec::new(),
-                    };
-                };
-                let declared_fields = path
-                    .get(1)
-                    .and_then(|variant| definition.variants.get(variant))
-                    .and_then(|variant| match variant {
-                        VariantDefinition::Record(fields) => Some(fields),
-                        _ => None,
-                    })
-                    .unwrap_or(&definition.fields);
-                let mut substitutions = HashMap::new();
-                for (field, actual) in actual_fields {
-                    if let Some(expected) = declared_fields.get(field) {
-                        infer_type_variables(expected, &actual, &mut substitutions);
-                    }
-                }
-                Type::Named {
-                    name: name.clone(),
-                    arguments: definition
-                        .generic_parameters
-                        .iter()
-                        .map(|parameter| {
-                            substitutions
-                                .get(parameter)
-                                .cloned()
-                                .unwrap_or(Type::Unknown)
-                        })
-                        .collect(),
-                }
-            }
-            Expr::Assign { target, value, .. } => {
-                let target = self.expression(target, returns);
-                let value = self.expression(value, returns);
-                self.unify(&target, &value);
-                Type::Unit
-            }
-            Expr::Borrow {
-                mutable, target, ..
-            } => Type::Reference {
-                mutable: *mutable,
-                inner: Box::new(self.expression(target, returns)),
-            },
-            Expr::Unary {
-                operator, operand, ..
-            } => match operator {
-                UnaryOp::Not => {
-                    self.expression(operand, returns);
-                    Type::Bool
-                }
-                UnaryOp::Negate => self.expression(operand, returns),
-                UnaryOp::Dereference => match self.expression(operand, returns) {
-                    Type::Reference { inner, .. } => *inner,
-                    _ => Type::Unknown,
-                },
-            },
-            Expr::Binary {
-                left,
-                operator,
-                right,
-                ..
-            } => {
-                let left = self.expression(left, returns);
-                let right = self.expression(right, returns);
-                self.unify(&left, &right);
-                match operator {
-                    BinaryOp::Equal
-                    | BinaryOp::NotEqual
-                    | BinaryOp::Greater
-                    | BinaryOp::GreaterEqual
-                    | BinaryOp::Less
-                    | BinaryOp::LessEqual => Type::Bool,
-                    _ => merge_types(&left, &right).unwrap_or(Type::Unknown),
-                }
-            }
-            Expr::Logical { left, right, .. } => {
-                self.expression(left, returns);
-                self.expression(right, returns);
-                Type::Bool
-            }
-            Expr::Range { start, end, .. } => {
-                let start = self.expression(start, returns);
-                let end = self.expression(end, returns);
-                self.unify(&start, &end);
-                Type::Named {
-                    name: "Range".into(),
-                    arguments: vec![merge_types(&start, &end).unwrap_or(start)],
-                }
-            }
-            Expr::Call {
-                callee, arguments, ..
-            } => {
-                let callee_type = self.expression(callee, returns);
-                let argument_types = arguments
-                    .iter()
-                    .map(|argument| self.expression(argument, returns))
-                    .collect::<Vec<_>>();
-                if let Type::Function {
-                    parameters: Some(parameters),
-                    ..
-                } = &callee_type
-                {
-                    for (parameter, argument) in parameters.iter().zip(&argument_types) {
-                        self.unify(parameter, argument);
-                    }
-                }
-                if let Expr::Path { segments, .. } = callee.as_ref() {
-                    match segments.join("::").as_str() {
-                        "Vec::new" | "std::collections::Vec::new" => {
-                            return Type::Named {
-                                name: "Vec".into(),
-                                arguments: vec![Type::Unknown],
-                            };
-                        }
-                        "HashMap::new" | "std::collections::HashMap::new" => {
-                            return Type::Named {
-                                name: "HashMap".into(),
-                                arguments: vec![Type::Unknown, Type::Unknown],
-                            };
-                        }
-                        "HashSet::new" | "std::collections::HashSet::new" => {
-                            return Type::Named {
-                                name: "HashSet".into(),
-                                arguments: vec![Type::Unknown],
-                            };
-                        }
-                        "Vec::from" | "std::collections::Vec::from" => {
-                            let item = match argument_types.first() {
-                                Some(Type::Array { element, .. }) => (**element).clone(),
-                                _ => Type::Unknown,
-                            };
-                            return Type::Named {
-                                name: "Vec".into(),
-                                arguments: vec![item],
-                            };
-                        }
-                        _ => {}
-                    }
-                }
-                if let Expr::Variable { name, .. } = callee.as_ref() {
-                    return match name.as_str() {
-                        "Some" => Type::Option(Box::new(
-                            argument_types.first().cloned().unwrap_or(Type::Unknown),
-                        )),
-                        "Ok" => Type::Result(
-                            Box::new(argument_types.first().cloned().unwrap_or(Type::Unknown)),
-                            Box::new(Type::Unknown),
-                        ),
-                        "Err" => Type::Result(
-                            Box::new(Type::Unknown),
-                            Box::new(argument_types.first().cloned().unwrap_or(Type::Unknown)),
-                        ),
-                        "is_ok" | "is_err" => Type::Bool,
-                        "None" => Type::Option(Box::new(Type::Unknown)),
-                        "unwrap" => value_inner(argument_types.first().cloned()),
-                        "unwrap_or" => argument_types
-                            .get(1)
-                            .cloned()
-                            .unwrap_or_else(|| option_inner(argument_types.first().cloned())),
-                        "clone" => match argument_types.first() {
-                            Some(Type::Reference { inner, .. }) => (**inner).clone(),
-                            _ => Type::Unknown,
-                        },
-                        _ => function_call_result(&callee_type, &argument_types),
-                    };
-                }
-                function_call_result(&callee_type, &argument_types)
-            }
-            Expr::If {
-                condition,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                self.expression(condition, returns);
-                let then_type = self.block(then_branch, returns);
-                let else_type = else_branch
-                    .as_ref()
-                    .map_or(Type::Unit, |branch| self.expression(branch, returns));
-                merge_types(&then_type, &else_type).unwrap_or(Type::Unknown)
-            }
-            Expr::Match { value, arms, .. } => {
-                let value_type = self.expression(value, returns);
-                let mut arm_types = Vec::new();
-                for arm in arms {
-                    arm_types.push(self.with_scope_value(|inferencer| {
-                        inferencer.pattern(&arm.pattern, &value_type);
-                        inferencer.expression(&arm.expression, returns)
-                    }));
-                }
-                merge_all(arm_types)
-            }
-            Expr::Block(block) => self.block(block, returns),
-        }
-    }
-
-    fn pattern(&mut self, pattern: &Pattern, expected: &Type) {
-        match pattern {
-            Pattern::Binding { name, span } => {
-                self.define_binding(
-                    name,
-                    *span,
-                    Binding {
-                        ty: expected.clone(),
-                    },
-                );
-                self.type_hint(*span, expected.clone(), ": ");
-            }
-            Pattern::Some { inner, .. } => {
-                self.pattern(inner, &option_inner(Some(expected.clone())));
-            }
-            Pattern::Ok { inner, .. } => {
-                let ty = match expected {
-                    Type::Result(ok, _) => (**ok).clone(),
-                    _ => Type::Unknown,
-                };
-                self.pattern(inner, &ty);
-            }
-            Pattern::Err { inner, .. } => {
-                let ty = match expected {
-                    Type::Result(_, error) => (**error).clone(),
-                    _ => Type::Unknown,
-                };
-                self.pattern(inner, &ty);
-            }
-            Pattern::TupleVariant { path, fields, .. } => {
-                let payload = path
-                    .last()
-                    .and_then(|variant| {
-                        self.variant_owners
-                            .get(variant)
-                            .and_then(|owner| self.types.get(owner))
-                            .and_then(|definition| definition.variants.get(variant))
-                    })
-                    .and_then(|variant| match variant {
-                        VariantDefinition::Tuple(fields) => Some(fields.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                for (field, ty) in fields.iter().zip(payload.iter()) {
-                    self.pattern(field, ty);
-                }
-            }
-            Pattern::Record { path, fields, .. } => {
-                let record_fields = path.last().and_then(|name| {
-                    if let Some(owner) = self.variant_owners.get(name) {
-                        self.types
-                            .get(owner)
-                            .and_then(|definition| definition.variants.get(name))
-                            .and_then(|variant| match variant {
-                                VariantDefinition::Record(fields) => Some(fields.clone()),
-                                _ => None,
-                            })
-                    } else if let Type::Named { name, .. } = expected {
-                        self.types
-                            .get(name)
-                            .map(|definition| definition.fields.clone())
-                    } else {
-                        None
-                    }
-                });
-                for (name, pattern) in fields {
-                    let field_type = record_fields
-                        .as_ref()
-                        .and_then(|fields| fields.get(name))
-                        .cloned()
-                        .unwrap_or(Type::Unknown);
-                    self.pattern(pattern, &field_type);
-                }
-            }
-            Pattern::Wildcard { .. }
-            | Pattern::Literal { .. }
-            | Pattern::None { .. }
-            | Pattern::Path { .. } => {}
-        }
-    }
-
-    fn block(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {
-        self.with_scope_value(|inferencer| inferencer.block_contents(block, returns))
-    }
-
-    fn block_contents(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {
-        self.statements(&block.statements, returns)
-    }
-
     fn field_type(&self, object_type: &Type, field: &str) -> Type {
+        if let Some(owner) = crate::standard_library::builtin_owner_name(object_type)
+            && let Some(member) = rils_builtins::builtin_member(owner, field)
+            && !crate::standard_library::builtin_member_receiver_available(object_type, member)
+        {
+            return Type::Unknown;
+        }
+        if let Some(member) = self.bound_member_type(object_type, field) {
+            return member;
+        }
+        if let Type::Named { name, .. } = object_type
+            && !self
+                .types
+                .get(name)
+                .is_some_and(|definition| definition.fields.contains_key(field))
+            && let Some(ty) = self
+                .declaration_types
+                .record_fields(object_type)
+                .and_then(|fields| fields.into_iter().find(|(name, _)| name == field))
+                .map(|(_, ty)| ty)
+        {
+            return ty;
+        }
+        if !self.declaration_types.has_field(object_type, field)
+            && let Some(member) = self.selected_member_type(object_type, field, true)
+        {
+            return member;
+        }
+        if let Some(member) = self.blanket_member_type(object_type, field) {
+            return member;
+        }
         if let Type::Reference { inner, .. } = object_type {
             return self.field_type(inner, field);
         }
@@ -1196,106 +607,126 @@ impl Inferencer {
             return crate::standard_library::float_intrinsic_type(intrinsic, *float);
         }
         if let Type::Tuple(elements) = object_type {
-            return field
+            if let Some(ty) = field
                 .parse::<usize>()
                 .ok()
                 .and_then(|index| elements.get(index))
                 .cloned()
-                .unwrap_or(Type::Unknown);
+            {
+                return ty;
+            }
         }
         if let Some(member) = crate::standard_library::builtin_member_type(object_type, field) {
             return member;
         }
-        if let Type::Named { name, arguments } = object_type
-            && arguments.is_empty()
-            && let Some(signature) = self.host_functions.get(&format!("{name}::{field}"))
+        if field == "clone"
+            && crate::standard_library::builtin_owner_name(object_type).is_some()
+            && let Some(member) =
+                crate::standard_library::builtin_trait_member_type("Clone", object_type, field)
         {
-            let parameters = signature
-                .parameters
-                .as_ref()
-                .map(|parameters| parameters.iter().skip(1).cloned().collect())
-                .unwrap_or_default();
-            return FunctionSignature::fixed(parameters, signature.return_type.clone()).as_type();
+            // Infer Self from the receiver. Whether its concrete type satisfies
+            // Clone is a trait constraint, not a reason to erase the result type.
+            return member;
         }
-        let Type::Named { name, arguments } = object_type else {
-            return Type::Unknown;
-        };
-        self.types.get(name).map_or(Type::Unknown, |definition| {
+        if let Type::Named { name, arguments } = object_type
+            && let Some(definition) = self.types.get(name)
+            && let Some(ty) = definition.fields.get(field)
+        {
+            // Exported free functions can share a field's name and take this
+            // type as their first parameter. They must not shadow real fields.
             let substitutions = definition
                 .generic_parameters
                 .iter()
                 .cloned()
                 .zip(arguments.iter().cloned())
-                .collect::<HashMap<_, _>>();
-            let member = definition
-                .fields
-                .get(field)
-                .or_else(|| definition.methods.get(field))
-                .cloned()
-                .or_else(|| {
-                    (definition.implemented_traits.contains("Iterator")
-                        && rils_builtins::is_iterator_default_method(field))
-                    .then(|| {
-                        crate::standard_library::builtin_trait_member_type(
-                            "Iterator",
-                            object_type,
-                            field,
-                        )
-                    })
-                    .flatten()
-                });
-            member
-                .map(|member| member.substitute(&substitutions))
-                .unwrap_or(Type::Unknown)
-        })
+                .collect();
+            return ty.substitute(&substitutions);
+        }
+        if let Type::Named { name, arguments } = object_type
+            && arguments.is_empty()
+            && let Some(signature) = self.host_functions.get(&format!("{name}::{field}"))
+        {
+            return match signature.parameters.as_ref() {
+                Some(parameters) => FunctionSignature::fixed(
+                    parameters.iter().skip(1).cloned().collect(),
+                    signature.return_type.clone(),
+                ),
+                None => FunctionSignature::variadic(signature.return_type.clone()),
+            }
+            .as_type();
+        }
+        let Type::Named { name, .. } = object_type else {
+            return self
+                .native_trait_member_type(object_type, field)
+                .unwrap_or(Type::Unknown);
+        };
+        self.types
+            .get(name)
+            .and_then(|definition| {
+                let instance = self
+                    .declaration_types
+                    .source_method_instance(object_type, field)?;
+                Some(
+                    definition
+                        .methods
+                        .get(&instance.definition)?
+                        .substitute(&instance.bindings),
+                )
+            })
+            .or_else(|| {
+                let candidates = crate::standard_library::builtin_trait_default_candidates(
+                    field,
+                    |trait_name| self.has_declared_trait(object_type, trait_name),
+                );
+                let [(trait_name, _)] = candidates.as_slice() else {
+                    return None;
+                };
+                crate::standard_library::builtin_trait_member_type(trait_name, object_type, field)
+                    .map(|ty| self.syntax_type(&ty))
+            })
+            .or_else(|| self.blanket_member_type(object_type, field))
+            .or_else(|| self.native_trait_member_type(object_type, field))
+            .unwrap_or(Type::Unknown)
     }
 
     fn iterable_item_type(&self, iterable_type: &Type) -> Type {
-        self.iterable_item_type_inner(iterable_type, 0)
-    }
-
-    fn iterable_item_type_inner(&self, iterable_type: &Type, depth: usize) -> Type {
-        if depth >= 8 {
-            return Type::Unknown;
+        let bound = match iterable_type {
+            Type::Variable(name) => self
+                .lookup(name)
+                .map(|binding| &binding.ty)
+                .unwrap_or(iterable_type),
+            _ => iterable_type,
+        };
+        let projected = self.declaration_types.resolve_canonical(&Type::Associated {
+            base: Box::new(bound.clone()),
+            trait_name: Some("core::iter::IntoIterator".into()),
+            trait_arguments: Vec::new(),
+            name: "Item".into(),
+            arguments: Vec::new(),
+        });
+        if !matches!(projected, Type::Associated { .. }) {
+            return projected;
+        }
+        if matches!(bound, Type::BoundVariable { .. })
+            && self
+                .declaration_types
+                .implements_trait(bound, "core::iter::IntoIterator")
+        {
+            return projected;
         }
         match iterable_type {
-            Type::Reference { inner, .. } => self.iterable_item_type_inner(inner, depth + 1),
+            Type::Reference { inner, .. } => self.iterable_item_type(inner),
             Type::Array { element, .. } => (**element).clone(),
-            Type::Named { name, arguments } => match name.as_str() {
-                "Vec" | "HashSet" | "SequenceIterator" | "Range" => {
-                    arguments.first().cloned().unwrap_or(Type::Unknown)
-                }
-                "HashMap" if arguments.len() == 2 => Type::Tuple(arguments.clone()),
-                _ => {
-                    let Some(definition) = self.types.get(name) else {
-                        return Type::Unknown;
-                    };
-                    let substitutions = definition
-                        .generic_parameters
-                        .iter()
-                        .cloned()
-                        .zip(arguments.iter().cloned())
-                        .collect::<HashMap<_, _>>();
-                    if let Some(item) = definition
-                        .associated_types
-                        .get(&("Iterator".into(), "Item".into()))
-                    {
-                        return item.substitute(&substitutions);
-                    }
-                    let Some(iterator) = definition
-                        .associated_types
-                        .get(&("IntoIterator".into(), "IntoIter".into()))
-                    else {
-                        return Type::Unknown;
-                    };
-                    self.iterable_item_type_inner(&iterator.substitute(&substitutions), depth + 1)
-                }
-            },
-            _ => Type::Unknown,
+            _ => crate::standard_library::builtin_into_iterator_item_type(iterable_type)
+                .unwrap_or(Type::Unknown),
         }
     }
 
     fn define_binding(&mut self, name: &str, span: Span, binding: Binding) {
+        self.inferred_bindings
+            .last_mut()
+            .expect("scope exists")
+            .remove(name);
         self.result.binding_types.insert(span, binding.ty.clone());
         self.scopes
             .last_mut()
@@ -1303,15 +734,18 @@ impl Inferencer {
             .insert(name.into(), binding);
     }
 
-    fn type_hint(&mut self, span: Span, ty: Type, prefix: &'static str) {
-        if is_known(&ty) {
-            self.result.hints.push(RawTypeHint {
-                position: span.end,
-                span,
-                ty,
-                prefix,
-            });
-        }
+    fn track_inferred_binding(
+        &mut self,
+        name: &str,
+        span: Span,
+        origin: Span,
+        initializer: Option<ExprId>,
+    ) {
+        self.value_bindings.push((name.to_owned(), span, origin));
+        self.inferred_bindings
+            .last_mut()
+            .expect("scope exists")
+            .insert(name.to_owned(), (span, initializer));
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
@@ -1320,26 +754,11 @@ impl Inferencer {
 
     fn with_scope_value<T>(&mut self, action: impl FnOnce(&mut Self) -> T) -> T {
         self.scopes.push(HashMap::new());
+        self.inferred_bindings.push(HashMap::new());
         let result = action(self);
         self.scopes.pop();
+        self.inferred_bindings.pop();
         result
-    }
-}
-
-fn impl_parameter_type(parameter: &Parameter, target: &Type) -> Type {
-    if parameter.name != "self" {
-        return parameter.type_annotation.clone().unwrap_or(Type::Unknown);
-    }
-    match &parameter.type_annotation {
-        Some(Type::Reference { mutable, inner }) if matches!(inner.as_ref(), Type::Named { name, .. } if name == "Self") => {
-            Type::Reference {
-                mutable: *mutable,
-                inner: Box::new(target.clone()),
-            }
-        }
-        Some(Type::Named { name, .. }) if name == "Self" => target.clone(),
-        Some(ty) => ty.clone(),
-        None => target.clone(),
     }
 }
 
@@ -1387,11 +806,16 @@ fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
         Type::Associated {
             base,
             trait_name,
+            trait_arguments,
             name,
             arguments,
         } => Type::Associated {
             base: Box::new(resolve_impl_self(base, target)),
             trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
             name: name.clone(),
             arguments: arguments
                 .iter()
@@ -1402,7 +826,7 @@ fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
     }
 }
 
-fn literal_type(literal: &Literal, span: Span) -> Type {
+fn literal_type(literal: &Literal, id: ExprId) -> Type {
     match literal {
         Literal::Unit => Type::Unit,
         Literal::Bool(_) => Type::Bool,
@@ -1421,40 +845,9 @@ fn literal_type(literal: &Literal, span: Span) -> Type {
         Literal::F32(_) => Type::Float(crate::types::FloatType::F32),
         Literal::F64(_) => Type::F64,
         Literal::Char(_) => Type::Char,
-        Literal::Integer(_) => Type::IntegerVariable(span),
-        Literal::Float(_) => Type::FloatVariable(span),
+        Literal::Integer(_) => Type::IntegerInference(id),
+        Literal::Float(_) => Type::FloatInference(id),
         Literal::String(_) => Type::String,
-    }
-}
-
-fn option_inner(ty: Option<Type>) -> Type {
-    match ty {
-        Some(Type::Option(inner)) => *inner,
-        _ => Type::Unknown,
-    }
-}
-
-fn value_inner(ty: Option<Type>) -> Type {
-    match ty {
-        Some(Type::Option(inner)) | Some(Type::Result(inner, _)) => *inner,
-        _ => Type::Unknown,
-    }
-}
-
-fn merge_all(types: impl IntoIterator<Item = Type>) -> Type {
-    types
-        .into_iter()
-        .reduce(|left, right| merge_types(&left, &right).unwrap_or(Type::Unknown))
-        .unwrap_or(Type::Unit)
-}
-
-fn inferred_return(explicit_returns: Vec<Type>, tail: Type) -> Type {
-    if explicit_returns.is_empty() {
-        tail
-    } else if tail == Type::Unit {
-        merge_all(explicit_returns)
-    } else {
-        merge_all(explicit_returns.into_iter().chain([tail]))
     }
 }
 
@@ -1479,58 +872,15 @@ fn function_call_result(function: &Type, arguments: &[Type]) -> Type {
 }
 
 fn infer_type_variables(expected: &Type, actual: &Type, substitutions: &mut HashMap<String, Type>) {
-    match (expected, actual) {
-        (Type::Variable(name), actual) => {
-            let inferred = substitutions
-                .get(name)
-                .and_then(|current| merge_types(current, actual))
-                .unwrap_or_else(|| actual.clone());
-            substitutions.insert(name.clone(), inferred);
-        }
-        (Type::Option(expected), Type::Option(actual)) => {
-            infer_type_variables(expected, actual, substitutions);
-        }
-        (Type::Result(expected_ok, expected_error), Type::Result(actual_ok, actual_error)) => {
-            infer_type_variables(expected_ok, actual_ok, substitutions);
-            infer_type_variables(expected_error, actual_error, substitutions);
-        }
-        (
-            Type::Reference {
-                inner: expected, ..
-            },
-            Type::Reference { inner: actual, .. },
-        ) => infer_type_variables(expected, actual, substitutions),
-        (
-            Type::Function {
-                parameters: Some(expected_parameters),
-                return_type: expected_return,
-            },
-            Type::Function {
-                parameters: Some(actual_parameters),
-                return_type: actual_return,
-            },
-        ) => {
-            for (expected, actual) in expected_parameters.iter().zip(actual_parameters) {
-                infer_type_variables(expected, actual, substitutions);
-            }
-            infer_type_variables(expected_return, actual_return, substitutions);
-        }
-        (
-            Type::Named {
-                name: expected_name,
-                arguments: expected_arguments,
-            },
-            Type::Named {
-                name: actual_name,
-                arguments: actual_arguments,
-            },
-        ) if expected_name == actual_name => {
-            for (expected, actual) in expected_arguments.iter().zip(actual_arguments) {
-                infer_type_variables(expected, actual, substitutions);
+    // Static checking reports conflicts; inference keeps the last consistent bindings.
+    if let Type::BoundVariable { bounds, .. } = expected {
+        for bound in bounds {
+            if let Some(signature) = crate::semantic::callable_contract_signature(bound) {
+                let _ = crate::types::infer_generic_arguments(&signature, actual, substitutions);
             }
         }
-        _ => {}
     }
+    let _ = crate::types::infer_generic_arguments(expected, actual, substitutions);
 }
 
 fn is_known(ty: &Type) -> bool {

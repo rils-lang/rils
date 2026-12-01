@@ -1,0 +1,22 @@
+mod local {
+    fn seed() -> i32 { 42 }
+    pub trait Read {
+        fn read(&self) -> i32 { seed() }
+        fn number() -> i32 { seed() }
+    }
+    pub struct Item { pub value: i32 }
+    impl Read for Item {}
+    pub struct Override { pub value: i32 }
+    impl Read for Override {
+        fn read(&self) -> i32 { 7 }
+    }
+    pub fn check() -> bool {
+        let item = Item { value: 0 };
+        item.read() == 42 && Item::number() == 42
+    }
+}
+fn seed() -> bool { false }
+let item = local::Item { value: 0 };
+let other = local::Override { value: 0 };
+local::check() && item.read() == 42 && <local::Item as local::Read>::read(&item) == 42
+    && other.read() == 7 && local::Override::number() == 42

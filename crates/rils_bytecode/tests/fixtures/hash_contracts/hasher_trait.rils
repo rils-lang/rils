@@ -1,0 +1,19 @@
+use core::hash::Hasher as HashState;
+
+struct Counter { value: u64 }
+
+impl HashState for Counter {
+    fn finish(&self) -> u64 { self.value }
+    fn write(&mut self, input: &[u8]) {
+        self.value = self.value + input[0] as u64;
+    }
+}
+
+fn add<H: HashState>(state: &mut H, bytes: &[u8]) {
+    state.write(bytes);
+}
+
+let mut state = Counter { value: 0u64 };
+let bytes = [7u8];
+add(&mut state, &bytes);
+state.finish() == 7u64

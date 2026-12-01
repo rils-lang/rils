@@ -1,0 +1,4 @@
+struct Item { value: i32 }
+let mut map = HashMap::new();
+map.insert(1, Item { value: 42 });
+map.get_cloned(&1)

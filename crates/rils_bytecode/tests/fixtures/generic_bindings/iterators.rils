@@ -1,0 +1,13 @@
+struct Once<T> { value: Option<T> }
+impl<T> Iterator for Once<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.value.take() }
+}
+let mut total = 0;
+for value in Once { value: Some(7) } { total = total + value; }
+let mut flags = 0;
+for value in Once { value: Some(true) } { if value { flags = flags + 1; } }
+fn twice(value: i32) -> i32 { value * 2 }
+let values = (0..4).map(twice).collect_vec();
+let mut iter = [false, true].into_iter();
+total == 7 && flags == 1 && values == Vec::from([0, 2, 4, 6]) && iter.nth(1) == Some(true)

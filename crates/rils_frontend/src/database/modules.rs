@@ -1,0 +1,281 @@
+//! Project module topology and semantic definitions.
+use super::*;
+use crate::ast::Stmt;
+use std::collections::HashSet;
+mod history;
+pub(crate) use history::ModuleHistory;
+
+impl ProjectSemanticIndex {
+    pub(super) fn reconcile_modules(
+        &mut self,
+        history: &mut ModuleHistory,
+    ) -> HashMap<ModuleId, ModuleId> {
+        history.reconcile(&mut self.modules)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleData {
+    pub id: ModuleId,
+    pub path: String,
+    pub parent: Option<ModuleId>,
+    pub source: Option<SourceId>,
+}
+
+/// Stable module identities and parent relationships for one project session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModuleGraph {
+    pub(crate) source_packages: std::sync::Arc<HashMap<SourceId, String>>,
+    modules: BTreeMap<ModuleId, ModuleData>,
+    next: u32,
+    by_path: HashMap<String, ModuleId>,
+    by_source: HashMap<SourceId, ModuleId>,
+}
+
+/// Module identities shared by every consumer of one project's sources.
+///
+/// File discovery remains outside the frontend. Callers register the module
+/// paths and stable source identities supplied by their project loader, then
+/// use this index for path resolution instead of rebuilding string maps.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectSemanticIndex {
+    modules: ModuleGraph,
+    definitions: HashMap<DefId, DefinitionData>,
+    entry_source: Option<SourceId>,
+    dependencies: Vec<ProjectId>,
+}
+
+impl ProjectSemanticIndex {
+    pub fn register_dependency_source(&mut self, source: SourceId, dependency: &str) {
+        std::sync::Arc::make_mut(&mut self.modules.source_packages)
+            .insert(source, dependency.to_owned());
+    }
+
+    pub fn register(&mut self, path: &str, source: SourceId) -> ModuleId {
+        self.modules.register(path, source)
+    }
+
+    pub fn module(&self, source: SourceId) -> Option<&ModuleData> {
+        self.modules.module_for_source(source)
+    }
+
+    pub fn resolve(&self, source: SourceId, qualifier: &str) -> Option<&ModuleData> {
+        let current = self.module(source)?;
+        self.modules.resolve(current.id, qualifier)
+    }
+
+    pub fn children(&self, module: ModuleId) -> impl Iterator<Item = &ModuleData> {
+        self.modules.children(module)
+    }
+
+    pub fn modules(&self) -> impl ExactSizeIterator<Item = &ModuleData> {
+        self.modules.modules()
+    }
+
+    pub fn module_graph(&self) -> &ModuleGraph {
+        &self.modules
+    }
+
+    pub fn index_def_map(&mut self, def_map: &DefMap) {
+        self.definitions.extend(
+            def_map
+                .definitions()
+                .map(|definition| (definition.id, definition.clone())),
+        );
+    }
+
+    pub(crate) fn replace_def_map(&mut self, def_map: &DefMap) {
+        self.definitions.clear();
+        self.index_def_map(def_map);
+    }
+
+    pub fn definition(&self, id: DefId) -> Option<&DefinitionData> {
+        self.definitions.get(&id)
+    }
+
+    pub fn set_entry_source(&mut self, source: SourceId) {
+        self.entry_source = Some(source);
+    }
+
+    pub fn entry_source(&self) -> Option<SourceId> {
+        self.entry_source
+    }
+
+    pub fn add_dependency(&mut self, dependency: ProjectId) {
+        if !self.dependencies.contains(&dependency) {
+            self.dependencies.push(dependency);
+        }
+    }
+
+    pub fn dependencies(&self) -> impl ExactSizeIterator<Item = ProjectId> + '_ {
+        self.dependencies.iter().copied()
+    }
+}
+
+impl ProjectSyntax {
+    /// Visit dependencies of top-level imports before their consumers. A cycle
+    /// uses the declarations already linked by both execution backends.
+    pub fn modules_in_initialization_order(
+        &self,
+        graph: &ModuleGraph,
+    ) -> Vec<(ModuleId, &Program)> {
+        let mut visited = HashSet::new();
+        let mut order = Vec::with_capacity(self.modules().len());
+        for (module, program) in self.modules() {
+            let mut stack = vec![(module, program, false)];
+            while let Some((module, program, expanded)) = stack.pop() {
+                if expanded {
+                    order.push((module, program));
+                    continue;
+                }
+                if !visited.insert(module) {
+                    continue;
+                }
+                stack.push((module, program, true));
+                for statement in program.statements.iter().rev() {
+                    let Stmt::Use { imports, .. } = statement else {
+                        continue;
+                    };
+                    for import in imports.iter().rev() {
+                        let dependency = (1..=import.path.len())
+                            .rev()
+                            .find_map(|len| graph.resolve(module, &import.path[..len].join("::")));
+                        if let Some(dependency) = dependency
+                            && let Some(body) = self.module(dependency.id)
+                        {
+                            stack.push((dependency.id, body, false));
+                        }
+                    }
+                }
+            }
+        }
+        order
+    }
+}
+
+impl ModuleGraph {
+    pub fn register(&mut self, path: &str, source: SourceId) -> ModuleId {
+        let root = self.ensure_root();
+        let mut parent = Some(root);
+        let mut current = String::new();
+        for segment in path.split("::").filter(|segment| !segment.is_empty()) {
+            if !current.is_empty() {
+                current.push_str("::");
+            }
+            current.push_str(segment);
+            let id = if let Some(id) = self.by_path.get(&current).copied() {
+                id
+            } else {
+                let id = self.next_id();
+                self.by_path.insert(current.clone(), id);
+                self.modules.insert(
+                    id,
+                    ModuleData {
+                        id,
+                        path: current.clone(),
+                        parent,
+                        source: None,
+                    },
+                );
+                id
+            };
+            parent = Some(id);
+        }
+        let id = if current.is_empty() {
+            root
+        } else {
+            parent.expect("non-empty module has a final segment")
+        };
+        if let Some(previous) = self
+            .modules
+            .get_mut(&id)
+            .expect("registered module")
+            .source
+            .replace(source)
+        {
+            self.by_source.remove(&previous);
+        }
+        if let Some(previous) = self.by_source.insert(source, id) {
+            assert_eq!(previous, id, "source registered for multiple modules");
+        }
+        id
+    }
+
+    pub fn module(&self, id: ModuleId) -> Option<&ModuleData> {
+        self.modules.get(&id)
+    }
+
+    pub fn module_by_path(&self, path: &str) -> Option<&ModuleData> {
+        self.by_path.get(path).and_then(|id| self.module(*id))
+    }
+
+    pub fn module_for_source(&self, source: SourceId) -> Option<&ModuleData> {
+        self.by_source.get(&source).and_then(|id| self.module(*id))
+    }
+
+    pub fn resolve(&self, current: ModuleId, qualifier: &str) -> Option<&ModuleData> {
+        let mut segments = qualifier.split("::").filter(|segment| !segment.is_empty());
+        let first = segments.next()?;
+        let mut resolved = match first {
+            "crate" => Vec::new(),
+            "self" => module_path_segments(&self.module(current)?.path),
+            "super" => {
+                let mut path = module_path_segments(&self.module(current)?.path);
+                path.pop()?;
+                path
+            }
+            name => vec![name.to_owned()],
+        };
+        for segment in segments {
+            match segment {
+                "crate" | "self" => {}
+                "super" => {
+                    resolved.pop()?;
+                }
+                name => resolved.push(name.to_owned()),
+            }
+        }
+        self.module_by_path(&resolved.join("::"))
+    }
+
+    pub fn children(&self, parent: ModuleId) -> impl Iterator<Item = &ModuleData> {
+        self.modules
+            .values()
+            .filter(move |module| module.parent == Some(parent))
+    }
+
+    pub fn modules(&self) -> impl ExactSizeIterator<Item = &ModuleData> {
+        self.modules.values()
+    }
+
+    fn next_id(&mut self) -> ModuleId {
+        let id = ModuleId::new(self.next);
+        self.next = self.next.checked_add(1).expect("module ID overflow");
+        id
+    }
+
+    fn ensure_root(&mut self) -> ModuleId {
+        if let Some(id) = self.by_path.get("").copied() {
+            return id;
+        }
+        let id = self.next_id();
+        self.by_path.insert(String::new(), id);
+        self.modules.insert(
+            id,
+            ModuleData {
+                id,
+                path: String::new(),
+                parent: None,
+                source: None,
+            },
+        );
+        id
+    }
+}
+
+fn module_path_segments(path: &str) -> Vec<String> {
+    path.split("::")
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect()
+}

@@ -1,0 +1,37 @@
+use core::cmp::PartialOrd as Compare;
+struct Left { value: i32 }
+struct Right { value: i32 }
+struct Other { value: i32 }
+impl PartialEq<Right> for Left {
+    fn eq(&self, rhs: &Right) -> bool { self.value == rhs.value }
+}
+impl Compare<Right> for Left {
+    fn partial_cmp(&self, rhs: &Right) -> Option<Ordering> {
+        self.value.partial_cmp(&rhs.value)
+    }
+}
+impl PartialEq<Other> for Left {
+    fn eq(&self, rhs: &Other) -> bool { self.value == rhs.value }
+}
+impl Compare<Other> for Left {
+    fn partial_cmp(&self, rhs: &Other) -> Option<Ordering> { None }
+    fn lt(&self, rhs: &Other) -> bool { true }
+    fn le(&self, rhs: &Other) -> bool { false }
+    fn gt(&self, rhs: &Other) -> bool { true }
+    fn ge(&self, rhs: &Other) -> bool { false }
+}
+fn before<T: Compare<U>, U>(left: &T, right: &U) -> bool { *left < *right }
+fn equal_from_order_bound<T: Compare<U>, U>(left: &T, right: &U) -> bool { *left == *right }
+let left = Left { value: 2 };
+let right = Right { value: 3 };
+let equal = Right { value: 2 };
+let other = Other { value: 4 };
+let direct = left < right && left <= right && !(left > right) && !(left >= right);
+let qualified = <Left as Compare<Right>>::lt(&left, &right)
+    && <Left as Compare<Right>>::le(&left, &right)
+    && !<Left as Compare<Right>>::gt(&left, &right)
+    && !<Left as Compare<Right>>::ge(&left, &right);
+let overrides = left < other && !(left <= other) && left > other && !(left >= other);
+direct && qualified && overrides && before(&left, &right)
+    && equal_from_order_bound(&left, &equal)
+    && left.value == 2 && right.value == 3 && other.value == 4

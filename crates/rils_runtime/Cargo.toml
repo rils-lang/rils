@@ -1,0 +1,25 @@
+[package]
+autotests = false
+name = "rils_runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Runtime values, interpreter, and host execution for the Rils scripting language"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rils_host.workspace = true
+rils_frontend.workspace = true
+rils_builtins.workspace = true
+rils_project.workspace = true
+rils_driver.workspace = true
+rils_execution.workspace = true
+rils_stdlib.workspace = true
+rils_value.workspace = true
+stacker = "0.1"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

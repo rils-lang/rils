@@ -1,0 +1,19 @@
+struct Counter { current: i32 }
+impl Counter {
+    fn next(&mut self) -> Option<i32> { None }
+}
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= 3 { return None; }
+        self.current = self.current + 1;
+        Some(self.current)
+    }
+}
+let mut explicit = Counter { current: 0 };
+let inherent = explicit.next().is_none();
+let qualified = <Counter as core::iter::Iterator>::next(&mut explicit).unwrap();
+let mut total = 0;
+for value in Counter { current: 0 } { total = total + value; }
+let count = (Counter { current: 0 }).count();
+inherent && qualified == 1 && total == 6 && count == 3usize

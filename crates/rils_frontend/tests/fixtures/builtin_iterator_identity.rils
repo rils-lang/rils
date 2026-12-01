@@ -1,0 +1,15 @@
+struct NextOnly {}
+impl NextOnly {
+    fn next(&mut self) -> Option<i32> { Some(1) }
+    fn into_iter(self) -> i32 { 7 }
+}
+
+struct Entries {}
+impl Iterator for Entries {
+    type Item = (i32, string);
+    fn next(&mut self) -> Option<(i32, string)> { None }
+}
+
+let inherent_result = (NextOnly {}).into_iter();
+let mut entries = (Entries {}).take(1usize).into_iter();
+let declared_item = entries.next();

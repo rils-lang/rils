@@ -1,0 +1,3 @@
+pub use std::fs::try_exists as available;
+pub use host::increment as advance;
+pub fn query() -> fn(string) -> Result<bool, std::io::Error> { available }

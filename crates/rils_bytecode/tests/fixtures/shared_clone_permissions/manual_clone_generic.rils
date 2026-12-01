@@ -1,0 +1,18 @@
+struct Holder<T> { item: Option<T> }
+
+impl<T> Clone for Holder<T> {
+    fn clone(&self) -> Self { Holder { item: None } }
+}
+
+fn duplicate<T: Clone>(value: &T) -> T {
+    Clone::clone(value)
+}
+
+fn run() -> i32 {
+    let mut number = 1;
+    let value = Holder { item: Some(&mut number) };
+    let copied = duplicate(&value);
+    assert!(copied.item.is_none());
+    42
+}
+run()

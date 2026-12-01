@@ -1,0 +1,14 @@
+mod application {
+    struct Box { next: Box }
+    struct Rc { next: Rc }
+    struct Weak { next: Weak }
+    struct RefCell { next: RefCell }
+    struct VecDeque { next: VecDeque }
+    struct BinaryHeap { next: BinaryHeap }
+    struct BTreeMap { next: BTreeMap }
+    struct BTreeSet { next: BTreeSet }
+    struct Vec { next: Vec }
+    struct HashMap { next: HashMap }
+    struct HashSet { next: HashSet }
+    struct Iter { next: Iter }
+}

@@ -1,0 +1,21 @@
+mod nested {
+    use core::clone::Clone as Duplicate;
+
+    trait Clone {
+        fn clone(&self) -> Self;
+    }
+
+    pub fn run() -> i32 {
+        let number = 42;
+        let value: Option<&i32> = Some(&number);
+        let first = <Option<&i32> as core::clone::Clone>::clone(&value);
+        let second = core::clone::Clone::clone(&value);
+        let third = Duplicate::clone(&value);
+        assert!(*first.unwrap() == 42);
+        assert!(*second.unwrap() == 42);
+        assert!(*third.unwrap() == 42);
+        42
+    }
+}
+
+nested::run()

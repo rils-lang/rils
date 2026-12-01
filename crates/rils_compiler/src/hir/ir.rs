@@ -3,9 +3,8 @@ use std::collections::HashMap;
 use crate::{
     ast::{BinaryOp, EnumVariant, GenericParameter, LogicalOp, NamedField, UnaryOp},
     source::{SourceFile, Span},
-    types::{FunctionSignature, IntegerType},
+    types::{FunctionSignature, IntegerType, Type},
 };
-use rils_builtins::IntrinsicId;
 
 pub type LocalId = usize;
 pub type FunctionId = usize;
@@ -18,10 +17,13 @@ pub struct HirPlace {
 
 pub enum HirProjection {
     Field(String),
+    RecordField { type_id: TypeId, index: usize },
     Index(Box<HirExpression>),
 }
 
 pub struct HirProgram {
+    pub data: Vec<rils_frontend::constant_data::DataSlot>,
+    pub module_slots: HashMap<rils_frontend::DefId, usize>,
     pub sources: Vec<SourceFile>,
     pub functions: Vec<HirFunction>,
     pub types: Vec<HirTypeDefinition>,
@@ -36,6 +38,7 @@ pub struct HirTraitImplementation {
     pub trait_name: String,
     pub source: crate::source::SourceId,
     pub methods: HashMap<String, FunctionId>,
+    pub generic_methods: Vec<(String, FunctionId)>,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +50,7 @@ pub struct HirIteratorMethods {
 pub enum HirTypeDefinition {
     Struct {
         name: String,
+        opaque_native: bool,
         generic_parameters: Vec<GenericParameter>,
         fields: Vec<NamedField>,
     },
@@ -58,9 +62,14 @@ pub enum HirTypeDefinition {
 }
 
 pub struct HirFunction {
+    pub module_locals: HashMap<usize, LocalId>,
+    pub capability: rils_frontend::semantic::CallableKind,
+    pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     pub name: String,
     pub exported: bool,
     pub parameter_count: usize,
+    pub parameter_types: Vec<Option<Type>>,
+    pub return_type: Option<Type>,
     pub capture_count: usize,
     pub local_count: usize,
     pub local_mutability: Vec<bool>,
@@ -76,8 +85,10 @@ pub enum HirStatement {
         span: Span,
     },
     Let {
+        definition: Option<rils_frontend::DefId>,
         local: LocalId,
         initializer: HirExpression,
+        type_annotation: Option<Type>,
         span: Span,
     },
     While {
@@ -118,6 +129,11 @@ pub enum HirStatement {
 }
 
 pub enum HirExpression {
+    ApplyStorage {
+        value: Box<HirExpression>,
+        expected: Type,
+        span: Span,
+    },
     Literal {
         value: HirLiteral,
         span: Span,
@@ -147,6 +163,12 @@ pub enum HirExpression {
     },
     Place {
         place: HirPlace,
+        span: Span,
+    },
+    ProjectTemporary {
+        owner: Box<HirExpression>,
+        projections: Vec<HirProjection>,
+        borrow: Option<bool>,
         span: Span,
     },
     Assign {
@@ -188,6 +210,7 @@ pub enum HirExpression {
         left: Box<HirExpression>,
         operator: BinaryOp,
         right: Box<HirExpression>,
+        integer: Option<IntegerType>,
         span: Span,
     },
     Logical {
@@ -213,9 +236,9 @@ pub enum HirExpression {
         arguments: Vec<HirExpression>,
         span: Span,
     },
-    CallIntrinsic {
-        intrinsic: IntrinsicId,
-        target: Option<IntegerType>,
+    CallNative {
+        symbol: String,
+        return_type: Option<Type>,
         arguments: Vec<HirExpression>,
         span: Span,
     },
@@ -225,26 +248,31 @@ pub enum HirExpression {
     },
     ConstructRecord {
         type_id: TypeId,
+        expected: Type,
         variant: Option<String>,
         fields: Vec<(String, HirExpression)>,
         span: Span,
     },
     ConstructTupleVariant {
         type_id: TypeId,
+        expected: Type,
         variant: String,
         fields: Vec<HirExpression>,
         span: Span,
     },
     ConstructUnitVariant {
         type_id: TypeId,
+        expected: Type,
         variant: String,
         span: Span,
     },
     Tuple {
+        expected: Type,
         elements: Vec<HirExpression>,
         span: Span,
     },
     Array {
+        expected: Type,
         elements: Vec<HirExpression>,
         repeat: Option<Box<HirExpression>>,
         span: Span,
@@ -255,18 +283,22 @@ pub enum HirExpression {
         span: Span,
     },
     OptionNone {
+        item_type: Type,
         span: Span,
     },
     OptionSome {
         value: Box<HirExpression>,
+        item_type: Type,
         span: Span,
     },
     ResultOk {
         value: Box<HirExpression>,
+        result_type: Type,
         span: Span,
     },
     ResultErr {
         value: Box<HirExpression>,
+        result_type: Type,
         span: Span,
     },
     Try {
@@ -296,44 +328,6 @@ pub struct HirMatchArm {
     pub span: Span,
 }
 
-#[derive(Clone)]
-pub enum HirPattern {
-    Wildcard,
-    Binding(LocalId),
-    Literal(HirLiteral),
-    Some(Box<HirPattern>),
-    None,
-    Ok(Box<HirPattern>),
-    Err(Box<HirPattern>),
-    TupleVariant {
-        path: Vec<String>,
-        fields: Vec<HirPattern>,
-    },
-    Record {
-        path: Vec<String>,
-        fields: Vec<(String, HirPattern)>,
-    },
-    Path(Vec<String>),
-}
+pub type HirPattern = rils_frontend::semantic::MatchPattern<TypeId, LocalId, HirLiteral>;
 
-#[derive(Clone)]
-pub enum HirLiteral {
-    Unit,
-    Bool(bool),
-    I8(i8),
-    I16(i16),
-    I32(i32),
-    I64(i64),
-    I128(i128),
-    Isize(isize),
-    U8(u8),
-    U16(u16),
-    U32(u32),
-    U64(u64),
-    U128(u128),
-    Usize(usize),
-    F32(f32),
-    F64(f64),
-    Char(char),
-    String(String),
-}
+pub use rils_frontend::constant_data::Scalar as HirLiteral;

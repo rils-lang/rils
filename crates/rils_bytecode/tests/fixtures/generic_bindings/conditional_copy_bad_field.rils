@@ -1,0 +1,5 @@
+#[derive(Clone)]
+struct Holder<T> { value: T, text: string }
+impl<T: Copy> Copy for Holder<T> {}
+fn main() {}
+main()

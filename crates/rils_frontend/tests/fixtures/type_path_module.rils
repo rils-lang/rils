@@ -1,0 +1,2 @@
+mod api { pub mod nested {} }
+fn invalid(value: api::nested) {}

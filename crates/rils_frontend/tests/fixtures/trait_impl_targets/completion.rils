@@ -1,0 +1,8 @@
+trait Inspect { fn inspect(&self) -> i32; }
+impl Inspect for bool { fn inspect(&self) -> i32 { 1 } }
+impl Inspect for Vec<i32> { fn inspect(&self) -> i32 { 2 } }
+let flag = true;
+let integer = 3;
+let result = flag.inspect();
+let values = Vec::from([1, 2]);
+let count = values.inspect();

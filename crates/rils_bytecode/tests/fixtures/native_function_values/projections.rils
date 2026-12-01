@@ -1,0 +1,8 @@
+{
+    let get = RefCell::<i32>::borrow_mut;
+    let cell = RefCell::new(1);
+    let a = get(&cell);
+    let b = get(&cell);
+    *a = 42;
+    *b == 42
+}

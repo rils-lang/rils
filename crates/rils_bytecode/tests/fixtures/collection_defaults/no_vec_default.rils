@@ -1,0 +1,2 @@
+struct Vec<T> { item: T }
+<Vec<i32> as Default>::default()

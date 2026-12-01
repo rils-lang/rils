@@ -1,0 +1,7 @@
+trait Convert<U> { fn convert(self) -> U; }
+struct Holder<T> { value: T }
+impl<T: Clone> Convert<bool> for Holder<T> {
+    fn convert(self) -> bool { true }
+}
+fn convert<T: Convert<bool>>(value: T) -> bool { value.convert() }
+convert(Holder { value: 42 })

@@ -9,7 +9,7 @@ Rils 项目通过项目根目录的 `rils.toml` 描述脚本根目录、项目�
 ```toml
 [project]
 name = "game_scripts"
-script_paths = ["Assets/Res/rils-script"]
+src = "Assets/Res/rils-script"
 
 [dependencies.rils_for_unity]
 path = "Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
@@ -19,14 +19,24 @@ prelude = true
 manifest_dirs = [".rils/manifest"]
 ```
 
-`name` 是项目对外的逻辑名称；`script_paths` 可以指定一个或多个脚本根目录。脚本根目录下
-的文件按相对路径映射为模块：`gameplay/player.rils` 对应 `gameplay::player`，目录模块使用
+`name` 是项目对外的逻辑名称；`src` 可以使用字符串指定一个脚本根目录，也可以使用字符串列表指定多个脚本根目录。脚本根目录下
+的库文件按相对路径映射为模块：`gameplay/player.rils` 对应 `gameplay::player`，目录模块使用
 `mod.rils`。项目中的脚本不需要通过外部 `mod name;` 互相挂接。
 
 ## 入口与路径
 
-项目模式默认根据源码根目录下是否存在 `main.rils` 判断：存在时按可执行项目处理，并要求零参数
-`fn main()`；不存在时按库项目处理。库项目也可以通过 `[lib]` 显式声明。模块引用支持：
+源码沿用 `.rils` 后缀。文件最外层只有函数、类型、trait、impl、模块、导入或 `const`、`static` 等数据声明时是 **lib**。含有顶层 `let`、表达式或控制流的文件是 **script**。
+
+| 操作 | 入口选择 |
+| --- | --- |
+| 在项目目录运行 `rils` 或 `rils run` | 运行源码根下的 `main.rils`。缺少该文件会报错；多个根提供同一模块路径时，诊断列出冲突文件。 |
+| `rils run src/tools/seed.rils` | 运行指定文件。script 从上到下执行，尾表达式为结果；lib 调用该文件自己声明的零参数、无泛型 `fn main()`。 |
+| 导入文件模块 | 只能导入 lib。带 `main` 的 lib 也可以导入，导入不会调用 `main`。 |
+| 编译宿主资产 | 没有 `main` 的 lib 也能编译、加载、按名调用导出函数；直接执行该资产会报缺少入口。 |
+
+同一项目可以放多个 script，选择一个入口只运行该 script。script 中可以定义辅助函数。顶层 `let` 是该次执行的局部变量，普通函数通过参数取得它。一个文件同时包含可执行顶层语句和 `fn main()` 会报错。迁移旧的 `fn main() { ... }` 加末行 `main()` 时，删除末行即可。
+
+没有默认入口的项目仍可作为库打包，也可通过 `[lib]` 显式声明库项目。模块引用支持：
 
 - `crate::`：项目脚本根；
 - `self::`：当前模块；

@@ -1,0 +1,7 @@
+enum Direct { Next(Direct), End }
+enum Record { Next { node: Record }, End }
+enum Wrap<T> { Value(T), Empty }
+struct Bad { payload: Wrap<Bad> }
+struct Link { next: Chain }
+enum Chain { Next(Link), End }
+enum Growing<T> { Next(Growing<Vec<T>>), End }

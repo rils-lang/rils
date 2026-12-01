@@ -1,0 +1,15 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+struct Digit { value: u8 }
+impl Hash for Digit {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [self.value % 5u8];
+        state.write(&bytes);
+    }
+}
+
+let value = Some(Digit { value: 7u8 });
+let mut state = HashBuilder::new();
+<Option<Digit> as Hash>::hash(&value, &mut state);
+state.finish()

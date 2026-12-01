@@ -1,0 +1,5 @@
+#[derive(PartialEq, Eq, Hash)]
+pub struct Leaf { value: i32 }
+#[derive(PartialEq, Eq, Hash)]
+pub struct Key { item: Option<Leaf> }
+pub fn make() -> Key { Key { item: Some(Leaf { value: 7 }) } }

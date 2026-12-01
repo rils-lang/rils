@@ -1,0 +1,24 @@
+struct Ranked { value: i32 }
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}
+impl Eq for Ranked {}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Ranked as Ord>::cmp(self, other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.value < other.value {
+            Ordering::Less
+        } else if self.value > other.value {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}

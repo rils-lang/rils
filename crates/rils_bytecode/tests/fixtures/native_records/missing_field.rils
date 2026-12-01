@@ -1,0 +1,4 @@
+struct Entry { present: i32 }
+fn read(entry: &Entry) -> i32 { entry.missing }
+let entry = Entry { present: 1 };
+read(&entry)

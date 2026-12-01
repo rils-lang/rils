@@ -1,0 +1,3 @@
+use crate::bridge::Selected as Chosen;
+struct Holder;
+impl Chosen for Holder {}

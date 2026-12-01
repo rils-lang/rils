@@ -1,0 +1,4 @@
+mod inner {
+    type Name = i32;
+    type Name = bool;
+}

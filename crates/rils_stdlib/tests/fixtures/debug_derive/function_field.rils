@@ -1,0 +1,2 @@
+#[derive(Debug)]
+enum Choice { Callback(fn() -> i32) }

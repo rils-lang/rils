@@ -1,0 +1,4 @@
+struct Missing { value: i32 }
+#[derive(PartialEq)]
+struct Invalid { field: Missing }
+true

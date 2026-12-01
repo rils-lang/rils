@@ -1,0 +1,11 @@
+fn make() -> fn() -> i32 {
+    let value = 40;
+    fn read() -> i32 { value }
+    read
+}
+{
+    let read = make();
+    let value = 2;
+    let reference = &value;
+    read() + *reference == 42
+}

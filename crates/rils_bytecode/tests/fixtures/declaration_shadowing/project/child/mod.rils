@@ -1,0 +1,5 @@
+pub type Item = string;
+enum Choice { Inner }
+pub fn check(value: Item) -> bool {
+    value == "text" && match Choice::Inner { Choice::Inner => true }
+}

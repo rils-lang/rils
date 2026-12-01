@@ -1,0 +1,9 @@
+mod first { pub use core::collections::Vec as Items; }
+mod second { pub use std::collections::Vec as Items; }
+mod api {
+    pub use crate::first::*;
+    pub use crate::second::*;
+}
+let mut values = api::Items::<i32>::new();
+values.push(42);
+values[0] == 42

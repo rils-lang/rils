@@ -1,0 +1,6 @@
+let mut values: BinaryHeap<i32> = BinaryHeap::new();
+values.push(5);
+values.push(3);
+values.push(4);
+values.push(1);
+values

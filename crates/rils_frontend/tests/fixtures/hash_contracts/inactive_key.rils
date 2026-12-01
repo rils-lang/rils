@@ -1,0 +1,2 @@
+let mut set: HashSet<Option<f64>> = HashSet::new();
+set.insert(None);

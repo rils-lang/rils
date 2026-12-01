@@ -1,0 +1,7 @@
+struct Holder<T> { value: T }
+impl<T: Default + Copy> Clone for Holder<T> {
+    fn clone(&self) -> Self { Holder { value: self.value } }
+}
+impl<T: Copy> Copy for Holder<T> {}
+fn main() {}
+main()

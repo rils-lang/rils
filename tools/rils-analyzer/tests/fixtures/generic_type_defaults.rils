@@ -1,0 +1,5 @@
+struct Slot<T = i32> { value: T }
+type Stored<T = i32> = Slot<T>;
+fn read(slot: Stored) -> i32 { slot.value }
+let slot: Stored = Slot { value: 7 };
+read(slot)

@@ -2,6 +2,30 @@
 
 [← 返回语言手册目录](README.md)
 
+`<`、`<=`、`>`、`>=` 要求左操作数实现对应右侧类型的 `PartialOrd<Rhs>`，分别调用其 `lt`、`le`、`gt`、`ge` 方法并借用操作数，比较后仍可使用非 Copy 值。默认方法基于 `partial_cmp`；返回 `None` 表示不可比较，四种默认运算结果均为 `false`，例如浮点数与 `NaN` 比较。同型泛型比较声明 `T: PartialOrd`，异型比较声明 `T: PartialOrd<U>`；该约束同时提供 `PartialEq<U>`。`==` 和 `!=` 要求 `PartialEq<Rhs>`，分别调用 `eq` 和 `ne`，默认 `ne` 取反 `eq`。用户结构体和枚举可显式实现或派生 `PartialEq`；组合值比较递归调用元素的实现。
+
+二元算术遵循 `core::ops` 的声明，结果类型来自实际 impl 的 `Output`，泛型函数需要相应约束：
+
+| 运算符 | Trait | 方法 |
+| --- | --- | --- |
+| `+` | `Add<Rhs = Self>` | `add(self, rhs)` |
+| `-` | `Sub<Rhs = Self>` | `sub(self, rhs)` |
+| `*` | `Mul<Rhs = Self>` | `mul(self, rhs)` |
+| `/` | `Div<Rhs = Self>` | `div(self, rhs)` |
+| `%` | `Rem<Rhs = Self>` | `rem(self, rhs)` |
+
+这五种运算消费两侧操作数，非 Copy 值不能在运算后继续使用。数值的 `a + b`、`a.add(b)` 和 `<i32 as Add>::add(a, b)` 等写法执行相同标准库方法体；混合数值类型需要显式转换。整数溢出、整数和浮点除零（包括余数及负零除数）返回执行错误，浮点 NaN、无穷和有符号零保持 IEEE-754 行为。字符串实现 `Add`，拼接消费两侧字符串。自定义固有方法仍优先于同名 trait 方法，运算符始终选择对应 trait。
+
+单目 `-value` 调用 `core::ops::Neg::neg(self)`，`!value` 调用 `core::ops::Not::not(self)`，结果均来自实现的 `Output`。有符号整数与浮点支持 Neg，无符号整数不支持；bool 的 Not 返回逻辑反值，全部整数的 Not 返回同宽度按位反值，浮点不支持 Not。例如 `!0u8 == 255u8`、`!0i16 == -1i16`。整数最小值取负报溢出，浮点取负保留 NaN、无穷及正负零的符号语义。这两种操作消费操作数；自定义非 Copy 值运算后不能继续使用，泛型函数须声明相应 trait 约束。
+
+```rils
+fn invert<T: Not>(value: T) -> T::Output { !value }
+let bits: u8 = invert(0u8);
+assert!(bits == 255u8 && !false);
+assert!((-20i32) == 20i32.neg());
+assert!(<i16 as Neg>::neg(20i16) == -20i16);
+```
+
 ## 表达式与分号
 
 代码块最后一个没有分号的表达式是该块的值：
@@ -49,7 +73,7 @@ let label = if score >= 60 {
 ```rust
 let mut index = 0;
 while index < 3 {
-    println!(index);
+    println!("{}", index);
     index = index + 1;
 }
 ```
@@ -79,6 +103,10 @@ for value in 0..5 {
 ```
 
 区间两端必须是同一种整数类型；起点大于或等于终点时产生空区间。
+也可以通过 `Range::from_bounds(start, end)` 构造相同的区间；`range.current()` 返回当前游标，
+`clone()` 得到独立的迭代状态，`==` 比较当前游标与终点。支持的具体实例来自标准库声明。
+`1..3` 的类型是 `Range<i32>`；显式指定其他整数类型时，泛型参数也会保留，例如
+`1u8..3u8` 的类型是 `Range<u8>`。
 
 `if` 与 `while` 的条件必须为 `bool`。数字、字符串、函数、`()`、`Option` 等值不会
 进行隐式真值转换，以避免把“没有结果”或“可选值”静默解释为条件。

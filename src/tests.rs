@@ -1,9 +1,31 @@
 use super::*;
 
 fn integer(source: &str) -> i32 {
-    match eval(source).unwrap() {
-        Value::I32(value) => value,
-        value => panic!("expected integer, found {value:?}"),
+    let value = eval_value(source).unwrap();
+    value
+        .get_cloned::<i32>()
+        .ok()
+        .unwrap_or_else(|| panic!("expected integer, found {value:?}"))
+}
+
+#[test]
+fn native_integer_method_matches_in_interpreter_and_vm() {
+    for (source, expected) in [
+        (
+            "2147483647i32.wrapping_add(1i32)",
+            Value::from(crate::value::native_i32(i32::MIN)),
+        ),
+        (
+            "255u8.wrapping_add(1u8)",
+            Value::from(crate::value::native_u8(0)),
+        ),
+        (
+            "1usize.saturating_sub(2usize)",
+            Value::from(crate::value::native_usize(0)),
+        ),
+    ] {
+        assert_eq!(eval_value(source).unwrap(), expected);
+        assert_eq!(compile(source).unwrap().execute_value().unwrap(), expected);
     }
 }
 
@@ -28,8 +50,14 @@ fn derives_default_from_field_defaults() {
         assert!(settings.selected == None);
         <i64 as Default>::default()
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I64(0));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I64(0));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i64(0))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i64(0))
+    );
 }
 
 #[test]
@@ -37,13 +65,98 @@ fn derives_default_for_unit_structs() {
     let source = r#"
         #[derive(Default)]
         struct Marker;
+        #[derive(Default)]
+        struct Empty {}
+        let empty = <Empty as Default>::default();
+        assert!({ let _checked: Empty = empty; true });
         let marker = <Marker as Default>::default();
-        type_of(marker)
+        marker
     "#;
-    assert_eq!(eval(source).unwrap(), Value::String("Marker".into()));
     assert_eq!(
-        compile(source).unwrap().execute().unwrap(),
-        Value::String("Marker".into())
+        Type::of_value(&eval_value(source).unwrap()),
+        Some(Type::named("Marker"))
+    );
+    assert_eq!(
+        Type::of_value(&compile(source).unwrap().execute_value().unwrap()),
+        Some(Type::named("Marker"))
+    );
+}
+
+#[test]
+fn empty_record_constructors_work_in_interpreter_and_bytecode() {
+    let source = "struct Marker; let marker = (Marker {}); marker";
+    assert_eq!(
+        Type::of_value(&eval_value(source).unwrap()),
+        Some(Type::named("Marker"))
+    );
+    assert_eq!(
+        Type::of_value(&compile(source).unwrap().execute_value().unwrap()),
+        Some(Type::named("Marker"))
+    );
+}
+
+#[test]
+fn derives_debug_for_structs_and_enums() {
+    let source = r#"
+        #[derive(Debug)]
+        struct Point { x: i32, y: i32 }
+        #[derive(Debug)]
+        enum Shape { Empty, Point(Point) }
+        let point = Point { x: 1, y: 2 };
+        println!("point = {:#?}", &point);
+        point.x
+    "#;
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(1))
+    );
+    let module = crate::compile(source).expect("Debug derives should compile to bytecode");
+    let mut host = crate::BytecodeHost::standard();
+    host.enable_standard_io().unwrap();
+    assert_eq!(
+        module.execute_value_with_host(&host).unwrap(),
+        Value::from(crate::value::native_i32(1))
+    );
+}
+
+#[test]
+fn bytecode_formatting_calls_custom_traits_and_nested_debug() {
+    let source = r#"
+        struct Label { value: i32 }
+        impl core::fmt::Display for Label {
+            fn fmt(&self, formatter: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+                formatter.write_str("custom label")
+            }
+        }
+        impl core::fmt::Debug for Label {
+            fn fmt(&self, formatter: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+                formatter.write_str("debug label")
+            }
+        }
+        #[derive(Debug)]
+        struct Wrapper { label: Label }
+        let label = Label { value: 1 };
+        println!("{}", label);
+        let wrapper = Wrapper { label: Label { value: 2 } };
+        println!("{:?}", wrapper);
+    "#;
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_unit())
+    );
+    let module = compile(source).unwrap();
+    let captured = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = captured.clone();
+    let mut host = BytecodeHost::standard();
+    host.set_output_handler(move |text, _newline| {
+        output.borrow_mut().push(text.to_owned());
+        Ok(())
+    })
+    .unwrap();
+    module.execute_value_with_host(&host).unwrap();
+    assert_eq!(
+        captured.borrow().as_slice(),
+        ["custom label", "Wrapper { label: debug label }"]
     );
 }
 
@@ -58,8 +171,14 @@ fn self_paths_resolve_to_the_current_impl_type() {
         let counter = Counter::answer();
         counter.value
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(42));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(42));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
 }
 
 #[test]
@@ -75,10 +194,13 @@ fn default_is_available_for_builtin_composite_types() {
         let _items = items;
         pair.0
     "#;
-    assert_eq!(eval(source).unwrap(), Value::Bool(false));
     assert_eq!(
-        compile(source).unwrap().execute().unwrap(),
-        Value::Bool(false)
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_bool(false))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_bool(false))
     );
 }
 
@@ -96,8 +218,8 @@ fn supports_explicit_default_impls_in_derived_fields() {
     "#;
     assert_eq!(integer(source), 8080);
     assert_eq!(
-        compile(source).unwrap().execute().unwrap(),
-        Value::I32(8080)
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(8080))
     );
 }
 
@@ -110,11 +232,17 @@ fn trait_supertraits_are_required_by_interpreter_and_compiler() {
         impl Behaviour for State {}
         <State as Default>::default();
     "#;
-    assert_eq!(eval(valid).unwrap(), Value::Unit);
-    assert_eq!(compile(valid).unwrap().execute().unwrap(), Value::Unit);
+    assert_eq!(
+        eval_value(valid).unwrap(),
+        Value::from(crate::value::native_unit())
+    );
+    assert_eq!(
+        compile(valid).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_unit())
+    );
 
     let missing = "trait Behaviour: Default {} struct State; impl Behaviour for State {}";
-    let interpreted = eval(missing).unwrap_err().to_string();
+    let interpreted = eval_value(missing).unwrap_err().to_string();
     assert!(interpreted.contains("must implement supertrait `Default`"));
     let compiled = match compile(missing) {
         Ok(_) => panic!("missing supertrait unexpectedly compiled"),
@@ -126,29 +254,35 @@ fn trait_supertraits_are_required_by_interpreter_and_compiler() {
 #[test]
 fn supports_concrete_numeric_types_char_and_contextual_usize_inference() {
     let source = r#"
-        assert!(type_of(1i8) == "i8");
-        assert!(type_of(1i16) == "i16");
-        assert!(type_of(1i32) == "i32");
-        assert!(type_of(1i64) == "i64");
-        assert!(type_of(1i128) == "i128");
-        assert!(type_of(1isize) == "isize");
-        assert!(type_of(1u8) == "u8");
-        assert!(type_of(1u16) == "u16");
-        assert!(type_of(1u32) == "u32");
-        assert!(type_of(1u64) == "u64");
-        assert!(type_of(1u128) == "u128");
-        assert!(type_of(1usize) == "usize");
-        assert!(type_of(1.5f32) == "f32");
-        assert!(type_of(1.5f64) == "f64");
-        assert!(type_of('你') == "char");
+        assert!({ let _checked: i8 = 1i8; true });
+        assert!({ let _checked: i16 = 1i16; true });
+        assert!({ let _checked: i32 = 1i32; true });
+        assert!({ let _checked: i64 = 1i64; true });
+        assert!({ let _checked: i128 = 1i128; true });
+        assert!({ let _checked: isize = 1isize; true });
+        assert!({ let _checked: u8 = 1u8; true });
+        assert!({ let _checked: u16 = 1u16; true });
+        assert!({ let _checked: u32 = 1u32; true });
+        assert!({ let _checked: u64 = 1u64; true });
+        assert!({ let _checked: u128 = 1u128; true });
+        assert!({ let _checked: usize = 1usize; true });
+        assert!({ let _checked: f32 = 1.5f32; true });
+        assert!({ let _checked: f64 = 1.5f64; true });
+        assert!({ let _checked: char = '你'; true });
 
         let values = [20, 22];
         let index = 1;
-        assert!(type_of(index) == "usize");
+        assert!({ let _checked: usize = index; true });
         values[index]
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(22));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(22));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(22))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(22))
+    );
 }
 
 #[test]
@@ -158,8 +292,14 @@ fn casts_integers_without_silent_information_loss() {
         let index = 1_i32;
         values[index as usize]
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(22));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(22));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(22))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(22))
+    );
 
     let narrowing = match compile("let value = 1usize; value as i32") {
         Ok(_) => panic!("lossy cast unexpectedly compiled"),
@@ -172,11 +312,11 @@ fn casts_integers_without_silent_information_loss() {
         "{narrowing}"
     );
 
-    let negative = eval("let value = -1i32; value as usize").unwrap_err();
+    let negative = eval_value("let value = -1i32; value as usize").unwrap_err();
     assert!(negative.to_string().contains("without losing information"));
     let negative = compile("let value = -1i32; value as usize")
         .unwrap()
-        .execute()
+        .execute_value()
         .unwrap_err();
     assert!(negative.to_string().contains("without losing information"));
 }
@@ -185,21 +325,24 @@ fn casts_integers_without_silent_information_loss() {
 fn integer_intrinsics_cover_fallible_conversion_and_overflow_modes() {
     let source = r#"
         let narrowed = i16::try_from(123usize);
-        assert!(is_ok(narrowed));
-        assert!(is_err(i16::try_from(100000usize)));
+        assert!((narrowed).is_ok());
+        assert!((i16::try_from(100000usize)).is_err());
         assert!(255u8.checked_add(1u8) == None);
         assert!(255u8.wrapping_add(1u8) == 0u8);
         assert!(255u8.saturating_add(1u8) == 255u8);
         let overflowed = 255u8.overflowing_add(1u8);
         assert!(overflowed.0 == 0u8);
         assert!(overflowed.1);
-        assert!(type_of(42i32.to_f32()) == "f32");
+        assert!({ let _checked: f32 = 42i32.to_f32(); true });
         42i32.to_f64()
     "#;
-    assert_eq!(eval(source).unwrap(), Value::F64(42.0));
     assert_eq!(
-        compile(source).unwrap().execute().unwrap(),
-        Value::F64(42.0)
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_f64(42.0))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_f64(42.0))
     );
 }
 
@@ -248,7 +391,7 @@ fn integer_intrinsics_cover_bits_powers_euclidean_and_unary_overflow() {
     );
 
     for source in ["20i8.pow(2u32)", "1i32.div_euclid(0)", "1i32.rem_euclid(0)"] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("overflow")
                 || error.to_string().contains("division by zero"),
@@ -300,7 +443,7 @@ fn float_intrinsics_cover_classification_rounding_and_bounds() {
         let infinity = 0f64.recip();
         assert!(infinity.is_infinite());
         assert!(!infinity.is_normal());
-        assert!(type_of(2f32.sqrt()) == "f32");
+        assert!({ let _checked: f32 = 2f32.sqrt(); true });
         assert!(f32::NAN.is_nan());
         assert!(f64::INFINITY.is_infinite());
         assert!(f64::NEG_INFINITY.is_sign_negative());
@@ -310,10 +453,16 @@ fn float_intrinsics_cover_classification_rounding_and_bounds() {
         assert!(f32::MIN_POSITIVE.is_normal());
         42
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(42));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(42));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
 
-    let error = eval("1f64.clamp(2f64, 0f64)").unwrap_err();
+    let error = eval_value("1f64.clamp(2f64, 0f64)").unwrap_err();
     assert!(error.to_string().contains("min <= max"), "{error}");
 }
 
@@ -326,8 +475,14 @@ fn integer_ranges_preserve_their_concrete_type() {
         }
         total
     "#;
-    assert_eq!(eval(source).unwrap(), Value::U16(6));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::U16(6));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_u16(6))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_u16(6))
+    );
 }
 
 #[test]
@@ -340,9 +495,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
                 }
 
                 let success = answer(true);
-                assert!(is_ok(success));
+                assert!((success).is_ok());
                 let failure = answer(false);
-                assert!(is_err(failure));
+                assert!((failure).is_err());
 
                 match answer(true) {
                     Ok(value) => value,
@@ -353,8 +508,14 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
 
-    assert_eq!(integer("unwrap(Ok(42))"), 42);
-    assert_eq!(integer("unwrap_or(Err(\"failed\"), 42)"), 42);
+    assert_eq!(
+        integer("let value: Result<i32, string> = Ok(42); value.unwrap()"),
+        42
+    );
+    assert_eq!(
+        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
+        42
+    );
     assert_eq!(
         integer(
             r#"
@@ -369,13 +530,16 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
         42
     );
-    assert_eq!(integer("core::result::unwrap(core::result::Ok(42))"), 42);
+    assert_eq!(
+        integer("let value: Result<i32, string> = core::result::Ok(42); value.unwrap()"),
+        42
+    );
 }
 
 #[test]
 fn result_supports_error_side_extraction() {
     assert_eq!(
-        eval(
+        eval_value(
             r#"
                 let first: Result<i32, string> = Err("missing");
                 assert!(first.unwrap_err() == "missing");
@@ -384,9 +548,9 @@ fn result_supports_error_side_extraction() {
             "#
         )
         .unwrap(),
-        Value::String("invalid".into())
+        Value::from(crate::value::native_string("invalid"))
     );
-    let error = eval("let value: Result<i32, string> = Ok(42); value.unwrap_err();")
+    let error = eval_value("let value: Result<i32, string> = Ok(42); value.unwrap_err();")
         .expect_err("unwrap_err on Ok must fail");
     assert!(error.to_string().contains("Ok(42)"));
 }
@@ -429,7 +593,7 @@ fn standard_fs_uses_result_and_structured_io_errors() {
                 Ok(())
             }}
 
-            let value = unwrap(roundtrip());
+            let value = roundtrip().unwrap();
             match missing_file() {{
                 Ok(_) => 0,
                 Err(error) => match error.kind {{
@@ -439,11 +603,11 @@ fn standard_fs_uses_result_and_structured_io_errors() {
             }}
         "#
     );
-    let result = eval(&source);
+    let result = eval_value(&source);
     if directory.exists() {
         std::fs::remove_dir_all(&directory).unwrap();
     }
-    assert_eq!(result.unwrap(), Value::I32(42));
+    assert_eq!(result.unwrap(), Value::from(crate::value::native_i32(42)));
 }
 
 #[test]
@@ -460,7 +624,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
                     Ok(value + 2)
                 }
 
-                unwrap(add_two(true))
+                add_two(true).unwrap()
             "#,
         ),
         42
@@ -487,17 +651,17 @@ fn question_mark_unwraps_ok_and_propagates_err() {
 
 #[test]
 fn question_mark_reports_invalid_context_and_return_type() {
-    let top_level = eval("Ok(1)?").unwrap_err();
+    let top_level = eval_value("Ok(1)?").unwrap_err();
     assert!(
         top_level
             .to_string()
             .contains("can only be used inside a function")
     );
 
-    let non_result = eval("fn bad() -> i32 { 1? } bad()").unwrap_err();
+    let non_result = eval_value("fn bad() -> i32 { 1? } bad()").unwrap_err();
     assert!(non_result.to_string().contains("requires Result"));
 
-    let incompatible_error = eval(
+    let incompatible_error = eval_value(
         r#"
             fn source() -> Result<i32, string> { Err("failed") }
             fn bad() -> Result<i32, i32> {
@@ -593,11 +757,11 @@ fn loops_support_break_values_and_continue() {
 #[test]
 fn loop_control_is_lexically_scoped() {
     for source in ["break;", "continue;"] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(error.to_string().contains("inside a loop"), "{error}");
     }
 
-    let nested_function = eval(
+    let nested_function = eval_value(
         r#"
             loop {
                 fn invalid() { break; }
@@ -648,7 +812,7 @@ fn struct_fields_are_assignable_places() {
 
 #[test]
 fn field_places_enforce_mutability_types_and_active_references() {
-    let immutable = eval(
+    let immutable = eval_value(
         r#"
             struct Point { x: i32 }
             let point = Point { x: 1 };
@@ -658,7 +822,7 @@ fn field_places_enforce_mutability_types_and_active_references() {
     .unwrap_err();
     assert!(immutable.to_string().contains("immutable place `point`"));
 
-    let mismatch = eval(
+    let mismatch = eval_value(
         r#"
             struct Point { x: i32 }
             let mut point = Point { x: 1 };
@@ -668,7 +832,7 @@ fn field_places_enforce_mutability_types_and_active_references() {
     .unwrap_err();
     assert!(mismatch.to_string().contains("field `x` of type i32"));
 
-    let borrowed = eval(
+    let borrowed = eval_value(
         r#"
             struct Inner { value: i32 }
             struct Outer { inner: Inner }
@@ -688,7 +852,7 @@ fn field_places_enforce_mutability_types_and_active_references() {
 
 #[test]
 fn indexing_rejects_non_collection_values() {
-    let error = eval(
+    let error = eval_value(
         r#"
             let mut value = 42;
             value[0] = 1;
@@ -762,6 +926,7 @@ fn for_loops_use_into_iterator_when_available() {
                 }
 
                 impl IntoIterator for CountTo {
+                    type Item = i32;
                     type IntoIter = CounterRange;
 
                     fn into_iter(self) -> CounterRange {
@@ -773,17 +938,123 @@ fn for_loops_use_into_iterator_when_available() {
                 for value in CountTo { end: 5 } {
                     total = total + value;
                 }
-                total
+                let declared: <CountTo as IntoIterator>::Item = 5;
+                total + declared
             "#
         ),
-        10
+        15
     );
 }
 
 #[test]
+fn into_iterator_requires_item_associated_type() {
+    let source = r#"
+        struct Values;
+        impl IntoIterator for Values {
+            type IntoIter = Range<i32>;
+            fn into_iter(self) -> Range<i32> { 0..1 }
+        }
+    "#;
+    let interpreted = eval_value(source).unwrap_err().to_string();
+    let compiled = match compile(source) {
+        Ok(_) => panic!("missing IntoIterator::Item should not compile"),
+        Err(error) => error.to_string(),
+    };
+    for message in [interpreted, compiled] {
+        assert!(
+            message.contains("missing associated type `Item`"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn into_iterator_item_matches_its_iterator() {
+    for source in [
+        r#"
+            struct Values;
+            impl IntoIterator for Values {
+                type Item = string;
+                type IntoIter = Range<i32>;
+                fn into_iter(self) -> Range<i32> { 0..1 }
+            }
+        "#,
+        r#"
+            struct Numbers;
+            impl Iterator for Numbers {
+                type Item = i32;
+                fn next(&mut self) -> Option<i32> { None }
+            }
+            struct Values;
+            impl IntoIterator for Values {
+                type Item = string;
+                type IntoIter = Numbers;
+                fn into_iter(self) -> Numbers { (Numbers {}) }
+            }
+        "#,
+    ] {
+        let interpreted = eval_value(source).unwrap_err().to_string();
+        let compiled = match compile(source) {
+            Ok(_) => panic!("mismatched IntoIterator::Item should not compile"),
+            Err(error) => error.to_string(),
+        };
+        for message in [interpreted, compiled] {
+            assert!(
+                message.contains("IntoIterator::Item must match IntoIter::Item"),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn into_iterator_requires_an_iterator_result() {
+    let source = r#"
+        struct Plain;
+        struct Values;
+        impl IntoIterator for Values {
+            type Item = i32;
+            type IntoIter = Plain;
+            fn into_iter(self) -> Plain { (Plain {}) }
+        }
+    "#;
+    let interpreted = eval_value(source).unwrap_err().to_string();
+    let compiled = match compile(source) {
+        Ok(_) => panic!("non-iterator IntoIter should not compile"),
+        Err(error) => error.to_string(),
+    };
+    for message in [interpreted, compiled] {
+        assert!(message.contains("must implement Iterator"), "{message}");
+    }
+}
+
+#[test]
+fn project_into_iterator_item_contract_matches_across_files() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_iterator_item_mismatch/src/main.rils");
+    let interpreted = Engine::new()
+        .eval_file_value(&entry)
+        .unwrap_err()
+        .to_string();
+    let compiled = match compile_file(&entry) {
+        Ok(_) => panic!("mismatched project IntoIterator::Item should not compile"),
+        Err(error) => error.to_string(),
+    };
+    for message in [interpreted, compiled] {
+        assert!(
+            message.contains("IntoIterator::Item must match IntoIter::Item"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn for_loops_reject_values_without_iterator_traits() {
-    let error = eval("for value in 42 {}").unwrap_err();
-    assert!(error.to_string().contains("does not implement Iterator"));
+    let error = eval_value("for value in 42 {}").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "runtime error: type `i32` does not implement `core::iter::IntoIterator::into_iter`"
+    );
 }
 
 #[test]
@@ -795,21 +1066,26 @@ fn integer_ranges_work_with_for_loops() {
                 for value in 0..5 {
                     total = total + value;
                 }
-                assert!(type_of(2..4) == "Range");
+                assert!({ let _checked: Range<i32> = 2..4; true });
                 let mut range = 2..4;
                 assert!(range.next() == Some(2));
                 assert!(range.next() == Some(3));
                 assert!(range.next() == None);
                 let iterator = (0..1).into_iter();
-                assert!(type_of(iterator) == "Range");
+                assert!({ let _checked: Range<i32> = iterator; true });
                 total
             "#
         ),
         10
     );
 
-    let error = eval("for value in 0..2.5 {}").unwrap_err();
-    assert!(error.to_string().contains("range bounds"));
+    let error = eval_value("for value in 0..2.5 {}").unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("range bounds do not match a declared native instance"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -830,7 +1106,7 @@ fn generic_type_aliases_expand_in_annotations() {
         42
     );
 
-    let error = eval(
+    let error = eval_value(
         r#"
             struct Box<T> { value: T }
             type ValueBox<T> = Box<T>;
@@ -869,7 +1145,7 @@ fn associated_types_participate_in_trait_signatures() {
         42
     );
 
-    let missing = eval(
+    let missing = eval_value(
         r#"
             trait Source { type Item; }
             struct Number { value: i32 }
@@ -883,7 +1159,7 @@ fn associated_types_participate_in_trait_signatures() {
             .contains("missing associated type `Item`")
     );
 
-    let mismatch = eval(
+    let mismatch = eval_value(
         r#"
             trait Source {
                 type Item;
@@ -969,7 +1245,7 @@ fn trait_methods_keep_their_trait_identity_and_support_ufcs() {
         42
     );
 
-    let ambiguous = eval(
+    let ambiguous = eval_value(
         r#"
             trait Left { fn value(&self) -> i32; }
             trait Right { fn value(&self) -> i32; }
@@ -1016,8 +1292,9 @@ fn inherent_methods_take_priority_over_trait_methods() {
 
 #[test]
 fn builtin_clone_trait_provides_clone_method_for_owned_values() {
-    let value = eval(
+    let value = eval_value(
         r#"
+            #[derive(Clone)]
             struct Label { text: string }
 
             let text = "Rils";
@@ -1030,7 +1307,10 @@ fn builtin_clone_trait_provides_clone_method_for_owned_values() {
         "#,
     )
     .unwrap();
-    assert_eq!(value, Value::String("RilsRilsRilsRilsRils".into()));
+    assert_eq!(
+        value,
+        Value::from(crate::value::native_string("RilsRilsRilsRilsRils"))
+    );
 
     assert_eq!(
         integer(
@@ -1095,7 +1375,7 @@ fn interpreter_reports_the_configured_call_depth_limit() {
     let mut engine = Engine::new();
     engine.set_max_call_depth(8);
     let error = engine
-        .eval(
+        .eval_value(
             r#"
                 fn countdown(n: i32) -> i32 {
                     if n == 0 { 0 } else { countdown(n - 1) }
@@ -1130,13 +1410,16 @@ fn function_types_preserve_higher_order_signatures() {
             }
 
             let getter: fn() -> i32 = make_value();
-            assert!(type_of(getter) == "fn() -> i32");
+            assert!({ let _checked: fn() -> i32 = getter; true });
             assert!(getter() == 42);
             apply(double, 21)
         "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(42));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
 
-    let mismatch = eval(
+    let mismatch = eval_value(
         r#"
                 fn text(value: string) -> string { value }
                 let invalid: fn(i32) -> i32 = text;
@@ -1191,13 +1474,13 @@ fn return_works_inside_nested_blocks() {
 
 #[test]
 fn immutable_bindings_reject_assignment() {
-    let error = eval("let answer = 42; answer = 0;").unwrap_err();
+    let error = eval_value("let answer = 42; answer = 0;").unwrap_err();
     assert!(error.to_string().contains("immutable variable"));
 }
 
 #[test]
 fn owned_values_move_while_copy_values_remain_available() {
-    let moved = eval(r#"let text = "hello"; let owned = text; text"#).unwrap_err();
+    let moved = eval_value(r#"let text = "hello"; let owned = text; text"#).unwrap_err();
     assert!(moved.to_string().contains("moved value `text`"));
 
     assert_eq!(
@@ -1208,16 +1491,20 @@ fn owned_values_move_while_copy_values_remain_available() {
 
 #[test]
 fn clone_explicitly_duplicates_owned_values() {
-    let value = eval(
+    let value = eval_value(
         r#"
+            #[derive(Clone)]
             struct Message { text: string }
             let original = Message { text: "hello" };
-            let copied = clone(&original);
+            let copied = Clone::clone(&original);
             original.text + copied.text
         "#,
     )
     .unwrap();
-    assert_eq!(value, Value::String("hellohello".into()));
+    assert_eq!(
+        value,
+        Value::from(crate::value::native_string("hellohello"))
+    );
 }
 
 #[test]
@@ -1225,6 +1512,7 @@ fn copy_structs_duplicate_their_storage() {
     assert_eq!(
         integer(
             r#"
+                #[derive(Clone, Copy)]
                 struct Counter { value: i32 }
                 let mut first = Counter { value: 1 };
                 let second = first;
@@ -1280,7 +1568,7 @@ fn multiple_mutable_references_can_target_a_struct_field() {
 
 #[test]
 fn field_references_keep_the_owner_storage_stable() {
-    let moved = eval(
+    let moved = eval_value(
         r#"
             struct Message { text: string }
             let message = Message { text: "hello" };
@@ -1293,7 +1581,7 @@ fn field_references_keep_the_owner_storage_stable() {
     .unwrap_err();
     assert!(moved.to_string().contains("while it is referenced"));
 
-    let replaced = eval(
+    let replaced = eval_value(
         r#"
             struct Counter { value: i32 }
             let mut counter = Counter { value: 1 };
@@ -1394,7 +1682,7 @@ fn self_receivers_are_restricted_to_the_first_method_parameter() {
         "fn invalid(&self) {}",
         "struct Value { inner: i32 } impl Value { fn invalid(value: i32, &self) {} }",
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(error.to_string().contains("self"));
     }
 }
@@ -1418,7 +1706,8 @@ fn reference_parameters_can_mutate_their_owner() {
 
 #[test]
 fn references_prevent_moves_but_not_in_place_assignment() {
-    let borrowed = eval(r#"let text = "hello"; { let reference = &text; text; }"#).unwrap_err();
+    let borrowed =
+        eval_value(r#"let text = "hello"; { let reference = &text; text; }"#).unwrap_err();
     assert!(borrowed.to_string().contains("while it is referenced"));
 
     assert_eq!(
@@ -1429,7 +1718,8 @@ fn references_prevent_moves_but_not_in_place_assignment() {
 
 #[test]
 fn immutable_references_reject_writes() {
-    let error = eval("let mut value = 1; { let reference = &value; *reference = 2; }").unwrap_err();
+    let error =
+        eval_value("let mut value = 1; { let reference = &value; *reference = 2; }").unwrap_err();
     assert!(error.to_string().contains("immutable reference"));
 }
 
@@ -1437,14 +1727,11 @@ fn immutable_references_reject_writes() {
 fn references_cannot_escape_or_enter_owned_types() {
     for source in [
         "let value = 1; let global = &value;",
-        "fn invalid(value: &i32) -> &i32 { value }",
         "struct Invalid { value: &i32 }",
-        "let value = 1; let invalid: Option<&i32> = None;",
-        "let value = 1; let invalid = Some(&value);",
         "let escaped = { let value = 1; &value };",
         "fn outer() { let value = 1; let reference = &value; fn nested() {} } outer()",
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("reference") || error.to_string().contains("references"),
             "unexpected error: {error}"
@@ -1455,22 +1742,28 @@ fn references_cannot_escape_or_enter_owned_types() {
 #[test]
 fn engine_keeps_globals_between_evaluations() {
     let mut engine = Engine::new();
-    engine.eval("let answer = 42;").unwrap();
-    assert_eq!(engine.eval("answer").unwrap(), Value::I32(42));
+    engine.eval_value("let answer = 42;").unwrap();
+    assert_eq!(
+        engine.eval_value("answer").unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
 }
 
 #[test]
 fn unit_is_distinct_and_is_the_default_function_result() {
-    assert_eq!(eval("()").unwrap(), Value::Unit);
     assert_eq!(
-        eval(
+        eval_value("()").unwrap(),
+        Value::from(crate::value::native_unit())
+    );
+    assert_eq!(
+        eval_value(
             r#"
                 fn do_nothing() -> () {}
                 do_nothing()
                 "#
         )
         .unwrap(),
-        Value::Unit
+        Value::from(crate::value::native_unit())
     );
 }
 
@@ -1484,7 +1777,7 @@ fn option_represents_present_and_absent_values() {
                 fn maybe(value: i32) -> Option<i32> {
                     if value > 0 { Some(value) } else { None }
                 }
-                unwrap_or(missing, 2) + unwrap(present) + unwrap_or(maybe(0), 0)
+                missing.unwrap_or(2) + present.unwrap() + maybe(0).unwrap_or(0)
                 "#
         ),
         42
@@ -1503,7 +1796,7 @@ fn option_methods_follow_shared_builtin_declarations() {
         ),
         7
     );
-    let error = eval("let value: Option<i32> = None; value.unwrap()").unwrap_err();
+    let error = eval_value("let value: Option<i32> = None; value.unwrap()").unwrap_err();
     assert!(error.to_string().contains("called `unwrap` on `None`"));
 }
 
@@ -1593,7 +1886,7 @@ fn option_result_combinators_are_lazy_and_type_checked() {
         "fn wrong() -> i32 { 1 } let value: Option<i32> = None; value.or_else(wrong)",
         "fn wrong(value: i32) -> Option<i32> { Some(value) } let value: Result<i32, string> = Ok(1); value.and_then(wrong)",
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("type mismatch")
                 || error.to_string().contains("callback must return"),
@@ -1611,9 +1904,9 @@ fn annotations_check_initializers_assignments_parameters_and_returns() {
         "let mut value: i32 = 1; value = Some(1);",
         "fn identity(value: i32) -> i32 { value } identity(None)",
         "fn wrong() -> Option<i32> { 42 } wrong()",
-        "let missing: Option<i32> = None; unwrap_or(missing, \"wrong\")",
+        "let missing: Option<i32> = None; missing.unwrap_or(\"wrong\")",
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("type mismatch")
                 || error.to_string().contains("cannot assign")
@@ -1626,7 +1919,7 @@ fn annotations_check_initializers_assignments_parameters_and_returns() {
 
 #[test]
 fn option_cannot_be_used_as_an_implicit_nullable_condition() {
-    let error = eval("if None { 1 } else { 2 }").unwrap_err();
+    let error = eval_value("let value: Option<i32> = None; if value { 1 } else { 2 }").unwrap_err();
     assert!(
         error
             .to_string()
@@ -1635,9 +1928,9 @@ fn option_cannot_be_used_as_an_implicit_nullable_condition() {
 }
 
 #[test]
-fn nil_reports_an_option_migration_error() {
-    let error = eval("nil").unwrap_err();
-    assert!(error.to_string().contains("use `None`"));
+fn nil_is_no_longer_a_literal() {
+    let error = eval_value("nil").unwrap_err();
+    assert!(error.to_string().contains("undefined name `nil`"));
 }
 
 #[test]
@@ -1677,7 +1970,7 @@ fn match_supports_literals_and_wildcards() {
 
 #[test]
 fn match_bindings_are_scoped_to_the_selected_arm() {
-    let error = eval(
+    let error = eval_value(
         r#"
             match Some(1) {
                 Some(value) => value,
@@ -1687,12 +1980,13 @@ fn match_bindings_are_scoped_to_the_selected_arm() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("undefined variable `value`"));
+    assert!(error.to_string().contains("undefined name `value`"));
 }
 
 #[test]
 fn match_reports_non_exhaustive_values() {
-    let error = eval("match None { Some(value) => value }").unwrap_err();
+    let error = eval_value("let item: Option<i32> = None; match item { Some(value) => value }")
+        .unwrap_err();
     assert!(error.to_string().contains("non-exhaustive match"));
 }
 
@@ -1764,8 +2058,14 @@ fn empty_struct_declarations_work_in_interpreter_and_bytecode() {
 
         Unit::answer() + Empty::answer()
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(42));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(42));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
 }
 
 #[test]
@@ -1846,7 +2146,7 @@ fn record_construction_checks_missing_unknown_and_invalid_fields() {
         "struct Point { x: i32, y: i32 } Point { x: 1, y: 2, z: 3 };",
         "struct Point { x: i32, y: i32 } Point { x: \"wrong\", y: 2 };",
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("field") || error.to_string().contains("type mismatch"),
             "unexpected error: {error}"
@@ -1873,14 +2173,18 @@ fn generic_functions_infer_and_reuse_type_parameters() {
         40
     );
 
-    let error = eval(
+    let error = eval_value(
         r#"
             fn choose<T>(left: T, right: T) -> T { left }
             choose(1, "wrong")
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("inferred as both"));
+    let message = error.to_string();
+    assert!(
+        message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1963,7 +2267,7 @@ fn generic_enums_support_partial_inference_and_annotations() {
 
 #[test]
 fn generic_record_fields_must_infer_consistently() {
-    let error = eval(
+    let error = eval_value(
         r#"
             struct Same<T> {
                 left: T,
@@ -1973,7 +2277,11 @@ fn generic_record_fields_must_infer_consistently() {
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("inferred as both"));
+    let message = error.to_string();
+    assert!(
+        message.contains("field") && message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1985,28 +2293,32 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
                     value: Option<T>,
                 }
                 let holder: Holder<i32> = Holder { value: None };
-                unwrap_or(holder.value, 42)
+                holder.value.unwrap_or(42)
                 "#
         ),
         42
     );
 
-    let error = eval(
+    let error = eval_value(
         r#"
             struct Holder<T> {
                 value: Option<T>,
             }
             let holder: Holder<i32> = Holder { value: None };
-            unwrap_or(holder.value, "wrong")
+            holder.value.unwrap_or("wrong")
             "#,
     )
     .unwrap_err();
-    assert!(error.to_string().contains("default must be i32"));
+    let message = error.to_string();
+    assert!(
+        message.contains("type mismatch") && message.contains("i32") && message.contains("string"),
+        "{message}"
+    );
 }
 
 #[test]
 fn traits_define_and_dispatch_required_methods() {
-    let value = eval(
+    let value = eval_value(
         r#"
             trait Describe {
                 fn describe(self) -> string;
@@ -2027,7 +2339,7 @@ fn traits_define_and_dispatch_required_methods() {
             "#,
     )
     .unwrap();
-    assert_eq!(value, Value::String("point".into()));
+    assert_eq!(value, Value::from(crate::value::native_string("point")));
 }
 
 #[test]
@@ -2050,12 +2362,14 @@ fn generic_trait_bounds_are_enforced() {
         "#;
 
     let mut engine = Engine::new();
-    engine.eval(source).unwrap();
+    engine.eval_value(source).unwrap();
     assert_eq!(
-        engine.eval("describe(Point { value: 1 })").unwrap(),
-        Value::String("point".into())
+        engine.eval_value("describe(Point { value: 1 })").unwrap(),
+        Value::from(crate::value::native_string("point"))
     );
-    let error = engine.eval("describe(Hidden { value: 1 })").unwrap_err();
+    let error = engine
+        .eval_value("describe(Hidden { value: 1 })")
+        .unwrap_err();
     assert!(
         error
             .to_string()
@@ -2089,7 +2403,7 @@ fn trait_self_types_are_checked() {
 
 #[test]
 fn generic_types_can_implement_traits_for_all_arguments() {
-    let value = eval(
+    let value = eval_value(
         r#"
             trait Describe {
                 fn describe(self) -> string;
@@ -2113,7 +2427,7 @@ fn generic_types_can_implement_traits_for_all_arguments() {
             "#,
     )
     .unwrap();
-    assert_eq!(value, Value::String("wrapper".into()));
+    assert_eq!(value, Value::from(crate::value::native_string("wrapper")));
 }
 
 #[test]
@@ -2140,7 +2454,7 @@ fn trait_impl_rejects_missing_and_wrong_methods() {
             }
             "#,
     ] {
-        let error = eval(source).unwrap_err();
+        let error = eval_value(source).unwrap_err();
         assert!(
             error.to_string().contains("missing method")
                 || error.to_string().contains("does not match")
@@ -2152,7 +2466,7 @@ fn trait_impl_rejects_missing_and_wrong_methods() {
 
 #[test]
 fn duplicate_trait_impls_are_rejected() {
-    let error = eval(
+    let error = eval_value(
         r#"
             trait Describe { fn describe(self) -> string; }
             struct Point { value: i32 }
@@ -2174,17 +2488,17 @@ fn generic_parameters_support_multiple_trait_bounds() {
         integer(
             r#"
                 trait Left {
-                    fn left(self) -> i32;
+                    fn left(&self) -> i32;
                 }
                 trait Right {
-                    fn right(self) -> i32;
+                    fn right(&self) -> i32;
                 }
                 struct Both { value: i32 }
                 impl Left for Both {
-                    fn left(self) -> i32 { self.value }
+                    fn left(&self) -> i32 { self.value }
                 }
                 impl Right for Both {
-                    fn right(self) -> i32 { self.value }
+                    fn right(&self) -> i32 { self.value }
                 }
                 fn sum<T: Left + Right>(value: T) -> i32 {
                     value.left() + value.right()
@@ -2201,22 +2515,20 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
     assert_eq!(
         integer(
             r#"
-                fn add_twice<T: Copy>(value: T) -> i32 {
+                fn add_twice<T: Copy + Add>(value: T) -> T::Output {
                     value + value
                 }
 
-                fn type_name<T: Clone>(value: T) -> string {
-                    type_of(value)
-                }
+                fn duplicate<T: Clone>(value: T) -> T { value.clone() }
 
-                assert!(type_name("hello") == "string");
+                assert!(duplicate("hello") == "hello");
                 add_twice(21)
             "#
         ),
         42
     );
 
-    let error = eval(
+    let error = eval_value(
         r#"
             fn require_copy<T: Copy>(value: T) -> T { value }
             require_copy("not copy")
@@ -2232,13 +2544,13 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
 
 #[test]
 fn nominal_types_can_implement_builtin_clone_and_copy() {
-    let cloned = eval(
+    let cloned = eval_value(
         r#"
             struct Label { text: string }
 
             impl Clone for Label {
                 fn clone(&self) -> Self {
-                    clone(self)
+                    Label { text: self.text.clone() }
                 }
             }
 
@@ -2248,11 +2560,12 @@ fn nominal_types_can_implement_builtin_clone_and_copy() {
         "#,
     )
     .unwrap();
-    assert_eq!(cloned, Value::String("RilsRils".into()));
+    assert_eq!(cloned, Value::from(crate::value::native_string("RilsRils")));
 
     assert_eq!(
         integer(
             r#"
+                #[derive(Clone)]
                 struct Number { value: i32 }
                 impl Copy for Number {}
                 let number = Number { value: 21 };
@@ -2263,8 +2576,9 @@ fn nominal_types_can_implement_builtin_clone_and_copy() {
         42
     );
 
-    let invalid = eval(
+    let invalid = eval_value(
         r#"
+            #[derive(Clone)]
             struct Label { text: string }
             impl Copy for Label {}
         "#,
@@ -2325,7 +2639,7 @@ fn macro_branches_and_repetitions_execute() {
 
 #[test]
 fn plus_repetition_requires_at_least_one_match() {
-    let error = eval(
+    let error = eval_value(
         r#"
             macro one_or_more {
                 ($($value:expr),+) => { $($value),+ }
@@ -2342,44 +2656,74 @@ fn rust_helper_forwards_native_functions_as_rils_macros() {
     fn host_sum(arguments: &[Value]) -> Result<Value, String> {
         let mut total = 0_i32;
         for value in arguments {
-            let Value::I32(value) = value else {
-                return Err("host_sum expects integers".into());
-            };
+            let value = value
+                .get_cloned::<i32>()
+                .ok()
+                .ok_or("host_sum expects integers")?;
             total += value;
         }
-        Ok(Value::I32(total))
+        Ok(Value::from(crate::value::native_i32(total)))
     }
 
     let mut engine = Engine::new();
     rils_forward_macro!(engine, host_sum, 1, usize::MAX, host_sum).unwrap();
-    assert_eq!(engine.eval("host_sum!(20, 22)").unwrap(), Value::I32(42));
-    let error = engine.eval("host_sum!()").unwrap_err();
+    assert_eq!(
+        engine.eval_value("host_sum!(20, 22)").unwrap(),
+        Value::from(crate::value::native_i32(42))
+    );
+    let error = engine.eval_value("host_sum!()").unwrap_err();
     assert!(error.to_string().contains("expects at least 1 argument"));
 }
 
 #[test]
 fn former_print_functions_require_macro_invocation_syntax() {
-    let error = eval("println(42)").unwrap_err();
-    assert!(error.to_string().contains("undefined variable `println`"));
+    let error = eval_value("println(42)").unwrap_err();
+    assert!(error.to_string().contains("undefined name `println`"));
+}
+
+#[test]
+fn engine_output_handler_receives_formatted_print_boundaries() {
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let captured = events.clone();
+    let mut engine = Engine::new();
+    engine.set_output_handler(move |text, newline| {
+        captured.borrow_mut().push((text.to_owned(), newline));
+        Ok(())
+    });
+    engine
+        .eval_value(r#"print!("value={}", 7); println!(" done"); println!();"#)
+        .unwrap();
+    assert_eq!(
+        events.borrow().as_slice(),
+        [
+            ("value=7".to_string(), false),
+            (" done".to_string(), true),
+            (String::new(), true),
+        ]
+    );
 }
 
 #[test]
 fn standard_native_assert_macro_executes() {
-    assert_eq!(eval("assert!(true)").unwrap(), Value::Unit);
-    let error = eval("macro println($value) { $value }").unwrap_err();
+    assert_eq!(
+        eval_value("assert!(true)").unwrap(),
+        Value::from(crate::value::native_unit())
+    );
+    let error = eval_value("macro println($value) { $value }").unwrap_err();
     assert!(error.to_string().contains("duplicate macro `println`"));
 }
 
 #[test]
 fn macros_report_invalid_parameters_and_argument_counts() {
-    let unknown_parameter = eval("macro bad($value) { $missing } bad!(1)").unwrap_err();
+    let unknown_parameter = eval_value("macro bad($value) { $missing } bad!(1)").unwrap_err();
     assert!(
         unknown_parameter
             .to_string()
             .contains("unknown macro parameter")
     );
 
-    let wrong_arity = eval("macro add($left, $right) { $left + $right } add!(1)").unwrap_err();
+    let wrong_arity =
+        eval_value("macro add($left, $right) { $left + $right } add!(1)").unwrap_err();
     assert!(wrong_arity.to_string().contains("expects 2 argument(s)"));
 }
 
@@ -2429,7 +2773,7 @@ fn vec_supports_core_methods_and_owned_iteration() {
                 values.push(10);
                 values.push(20);
                 values.push(12);
-                let last = unwrap(values.pop());
+                let last = values.pop().unwrap();
                 assert!(values.len() == 2);
                 let mut total = last + 2;
                 for value in values {
@@ -2508,7 +2852,7 @@ fn hash_set_supports_membership_and_set_algebra() {
 #[test]
 fn collections_support_search_and_owned_vec_mutation() {
     assert_eq!(
-        eval(
+        eval_value(
             r#"
                 let values = [1, 2, 3];
                 let two = 2;
@@ -2525,14 +2869,14 @@ fn collections_support_search_and_owned_vec_mutation() {
             "#
         )
         .unwrap(),
-        Value::Usize(5)
+        Value::from(crate::value::native_usize(5))
     );
 
-    let error = eval("let mut values = Vec::from([1, 2]); values.insert(3usize, 4);")
+    let error = eval_value("let mut values = Vec::from([1, 2]); values.insert(3usize, 4);")
         .expect_err("out-of-bounds insertion must fail");
     assert!(error.to_string().contains("out of bounds"));
 
-    let error = eval(
+    let error = eval_value(
         "fn mutate() { let mut values = Vec::from([1, 2]); let item = &values[0usize]; values.remove(0usize); } mutate();",
     )
     .expect_err("reordering with an active element reference must fail");
@@ -2549,8 +2893,8 @@ fn collection_iterators_support_trait_qualified_calls() {
             r#"
                 let values = [20, 22];
                 let mut iterator = <[i32; 2] as IntoIterator>::into_iter(values);
-                let first = unwrap(Iterator::next(&mut iterator));
-                let second = unwrap(Iterator::next(&mut iterator));
+                let first = Iterator::next(&mut iterator).unwrap();
+                let second = Iterator::next(&mut iterator).unwrap();
                 first + second
             "#,
         ),
@@ -2567,17 +2911,17 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
         assert!("Straße".to_uppercase() == "STRASSE");
         assert!("RILS".to_lowercase() == "rils");
         assert!("ab".repeat(3usize) == "ababab");
-        assert!(unwrap("éaé".rfind("é")) == 3usize);
-        assert!(unwrap("prefix".strip_prefix("pre")) == "fix");
-        assert!(unwrap("suffix".strip_suffix("fix")) == "suf");
+        assert!("éaé".rfind("é").unwrap() == 3usize);
+        assert!("prefix".strip_prefix("pre").unwrap() == "fix");
+        assert!("suffix".strip_suffix("fix").unwrap() == "suf");
         assert!("value".strip_prefix("x").is_none());
 
         let mut chars = "R世".chars();
-        assert!(unwrap(chars.nth(1usize)) == '世');
+        assert!(chars.nth(1usize).unwrap() == '世');
         assert!(chars.next().is_none());
         assert!("R世".chars().count() == 2usize);
         assert!("R世".bytes().count() == 4usize);
-        assert!(unwrap("abc".chars().last()) == 'c');
+        assert!("abc".chars().last().unwrap() == 'c');
 
         let mut pieces = "a,b,c,d".split(",").skip(1usize).take(2usize).collect_vec();
         assert!(pieces.len() == 2usize);
@@ -2593,16 +2937,28 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
         }
         lines
     "#;
-    assert_eq!(eval(source).unwrap(), Value::Usize(2));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::Usize(2));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_usize(2))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_usize(2))
+    );
 }
 
 #[test]
-fn assert_macro_reports_non_copy_string_index_moves_without_overflowing() {
+fn equality_borrows_string_index_but_explicit_move_is_rejected() {
+    let borrowed = r#"
+        let values = ["first", "second"];
+        assert!(values[0usize] == "first");
+    "#;
+    eval_value(borrowed).unwrap();
+    compile(borrowed).unwrap().execute_value().unwrap();
     let error = match compile(
         r#"
             let values = ["first", "second"];
-            assert!(values[0usize] == "first");
+            let value = values[0usize];
         "#,
     ) {
         Ok(_) => panic!("moving a string through indexing should be rejected"),
@@ -2651,8 +3007,14 @@ fn iterator_default_methods_cover_transform_query_and_fold_workflows() {
         [1, 2, 3].into_iter().for_each(validate_positive);
         6
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(6));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(6));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(6))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(6))
+    );
 }
 
 #[test]
@@ -2686,8 +3048,14 @@ fn custom_iterators_inherit_iterator_default_methods() {
         assert!(collected.len() == 4usize);
         Counter { current: 1, end: 5 }.map(square).fold(0, add)
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(30));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(30));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(30))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(30))
+    );
 }
 
 #[test]
@@ -2713,13 +3081,19 @@ fn iterator_predicates_short_circuit_and_filter_owned_values_by_reference() {
         }
         run()
     "#;
-    assert_eq!(eval(source).unwrap(), Value::I32(2));
-    assert_eq!(compile(source).unwrap().execute().unwrap(), Value::I32(2));
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(crate::value::native_i32(2))
+    );
+    assert_eq!(
+        compile(source).unwrap().execute_value().unwrap(),
+        Value::from(crate::value::native_i32(2))
+    );
 }
 
 #[test]
 fn collection_mutation_respects_active_element_references() {
-    let assign = eval(
+    let assign = eval_value(
         r#"
             {
                 let mut values = [1, 2];
@@ -2731,7 +3105,7 @@ fn collection_mutation_respects_active_element_references() {
     .unwrap_err();
     assert!(assign.to_string().contains("while it is referenced"));
 
-    let pop = eval(
+    let pop = eval_value(
         r#"
             {
                 let mut values = Vec::from([1]);
@@ -2743,7 +3117,7 @@ fn collection_mutation_respects_active_element_references() {
     .unwrap_err();
     assert!(
         pop.to_string()
-            .contains("cannot pop a referenced Vec element")
+            .contains("cannot structurally mutate a sequence while an element is referenced")
     );
 }
 
@@ -2766,14 +3140,18 @@ fn inline_modules_enforce_visibility_and_support_use_aliases() {
         42
     );
 
-    let private = eval(
+    let private = eval_value(
         r#"
             mod math { fn hidden() -> i32 { 42 } }
             math::hidden()
         "#,
     )
     .unwrap_err();
-    assert!(private.to_string().contains("no public member `hidden`"));
+    assert!(
+        private
+            .to_string()
+            .contains("function path `math::hidden` is private")
+    );
 }
 
 #[test]
@@ -2788,8 +3166,8 @@ fn nested_modules_and_builtin_module_paths_execute() {
                 }
                 let value = outer::inner::answer();
                 let optional = core::option::Some(value);
-                std::io::println("module answer:", value);
-                unwrap(optional)
+                std::io::println("module answer: {}", value);
+                optional.unwrap()
             "#,
         ),
         42
@@ -2802,7 +3180,7 @@ fn public_nominal_types_construct_through_module_paths() {
         integer(
             r#"
                 mod model {
-                    pub struct Point { value: i32 }
+                    pub struct Point { pub value: i32 }
                     pub enum Message { Value { value: i32 } }
                 }
                 let point = model::Point { value: 20 };
@@ -2826,8 +3204,8 @@ fn eval_file_loads_external_modules() {
     std::fs::write(&root, "mod math; use math::answer; answer()").unwrap();
     std::fs::write(&module, "pub fn answer() -> i32 { 42 }").unwrap();
 
-    let value = Engine::new().eval_file(&root).unwrap();
-    assert_eq!(value, Value::I32(42));
+    let value = Engine::new().eval_file_value(&root).unwrap();
+    assert_eq!(value, Value::from(crate::value::native_i32(42)));
 
     std::fs::remove_file(root).unwrap();
     std::fs::remove_file(module).unwrap();
@@ -2844,17 +3222,17 @@ fn host_modules_accept_stateful_function_closures() {
         .register_module_function("host::counter", "next", 0, 0, move |_| {
             let next = captured.get() + 1;
             captured.set(next);
-            Ok(Value::I32(next))
+            Ok(Value::from(crate::value::native_i32(next)))
         })
         .unwrap();
 
     assert_eq!(
-        engine.eval("host::counter::next()").unwrap(),
-        Value::I32(41)
+        engine.eval_value("host::counter::next()").unwrap(),
+        Value::from(crate::value::native_i32(41))
     );
     assert_eq!(
-        engine.eval("host::counter::next()").unwrap(),
-        Value::I32(42)
+        engine.eval_value("host::counter::next()").unwrap(),
+        Value::from(crate::value::native_i32(42))
     );
 }
 
@@ -2871,10 +3249,12 @@ fn typed_host_functions_validate_arguments_and_returns() {
         )
         .unwrap();
     assert_eq!(
-        engine.eval("host::math::identity(42)").unwrap(),
-        Value::I32(42)
+        engine.eval_value("host::math::identity(42)").unwrap(),
+        Value::from(crate::value::native_i32(42))
     );
-    let argument_error = engine.eval("host::math::identity(\"wrong\")").unwrap_err();
+    let argument_error = engine
+        .eval_value("host::math::identity(\"wrong\")")
+        .unwrap_err();
     assert!(
         argument_error
             .to_string()
@@ -2885,10 +3265,10 @@ fn typed_host_functions_validate_arguments_and_returns() {
     let mut engine = Engine::new();
     engine
         .register_module_typed_function("host", "wrong_return", Vec::new(), Type::I32, |_| {
-            Ok(Value::String("wrong".into()))
+            Ok(Value::from(crate::value::native_string("wrong")))
         })
         .unwrap();
-    let return_error = engine.eval("host::wrong_return()").unwrap_err();
+    let return_error = engine.eval_value("host::wrong_return()").unwrap_err();
     assert!(
         return_error
             .to_string()
@@ -2905,51 +3285,78 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
     let mut engine = Engine::new();
     let counter_type = engine.register_native_type("host", "Counter").unwrap();
     counter_type
-        .register_method("next", 0, 0, |arguments| {
+        .register_typed_method("next", vec![], Type::I32, |arguments| {
             let counter = arguments[0]
                 .host_payload::<std::cell::Cell<i32>>()
                 .ok_or_else(|| "invalid Counter receiver".to_string())?;
             let next = counter.get() + 1;
             counter.set(next);
-            Ok(Value::I32(next))
+            Ok(Value::from(crate::value::native_i32(next)))
         })
         .unwrap();
     let constructor_type = counter_type.clone();
     engine
-        .register_module_function("host", "counter", 1, 1, move |arguments| {
-            let Value::I32(initial) = arguments[0] else {
-                return Err("counter expects i32".into());
-            };
-            Ok(constructor_type.value(std::cell::Cell::new(initial)))
-        })
+        .register_module_typed_function(
+            "host",
+            "counter",
+            vec![Type::I32],
+            Type::named("host::Counter"),
+            move |arguments| {
+                let initial = arguments[0]
+                    .get_cloned::<i32>()
+                    .ok()
+                    .ok_or("counter expects i32")?;
+                Ok(constructor_type.value(std::cell::Cell::new(initial)))
+            },
+        )
         .unwrap();
 
     assert_eq!(
         engine
-            .eval(
+            .eval_value(
                 r#"
                     use host::Counter;
-                    let counter: Counter = host::counter(40);
+                    let counter = host::counter(40);
                     counter.next();
-                    counter.next()
+                    let count = counter.next();
+                    count
                 "#,
             )
             .unwrap(),
-        Value::I32(42)
+        Value::from(crate::value::native_i32(42))
     );
 }
 
 fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
     vec![
-        ("collections_and_closures.rils", Value::I32(42)),
-        ("domain_model.rils", Value::I32(42)),
-        ("fallible_pipeline.rils", Value::I32(42)),
-        ("hello.rils", Value::I32(720)),
-        ("iterators.rils", Value::I32(20)),
-        ("macros.rils", Value::I32(42)),
-        ("references.rils", Value::I32(7)),
-        ("task_board/src/main.rils", Value::I32(1222)),
-        ("telemetry_pipeline/src/main.rils", Value::I32(7703)),
+        (
+            "base64/src/main.rils",
+            Value::from(crate::value::native_string("-_8A-g")),
+        ),
+        (
+            "collections_and_closures.rils",
+            Value::from(crate::value::native_i32(42)),
+        ),
+        (
+            "domain_model.rils",
+            Value::from(crate::value::native_i32(42)),
+        ),
+        (
+            "fallible_pipeline.rils",
+            Value::from(crate::value::native_i32(42)),
+        ),
+        ("hello.rils", Value::from(crate::value::native_i32(720))),
+        ("iterators.rils", Value::from(crate::value::native_i32(20))),
+        ("macros.rils", Value::from(crate::value::native_i32(42))),
+        ("references.rils", Value::from(crate::value::native_i32(7))),
+        (
+            "task_board/src/main.rils",
+            Value::from(crate::value::native_i32(1222)),
+        ),
+        (
+            "telemetry_pipeline/src/main.rils",
+            Value::from(crate::value::native_i32(7703)),
+        ),
     ]
 }
 
@@ -3018,7 +3425,15 @@ fn bundled_examples_match_interpreter_and_vm() {
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     for (relative_path, expected) in bundled_example_expectations() {
         let path = examples.join(relative_path);
-        let interpreted = Engine::new().eval_file(&path).unwrap_or_else(|error| {
+        let output = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = output.clone();
+        let print = move |text: &str, newline: bool| {
+            captured.borrow_mut().push((text.to_owned(), newline));
+            Ok(())
+        };
+        let mut engine = Engine::new();
+        engine.set_output_handler(print.clone());
+        let interpreted = engine.eval_file_value(&path).unwrap_or_else(|error| {
             panic!(
                 "example `{}` failed in the interpreter: {error}",
                 path.display()
@@ -3027,27 +3442,28 @@ fn bundled_examples_match_interpreter_and_vm() {
         let module = compile_file(&path).unwrap_or_else(|error| {
             panic!("example `{}` failed to compile: {error}", path.display())
         });
-        let mut host = BytecodeHost::standard();
-        host.enable_standard_io().unwrap();
-        let executed = module.execute_with_host(&host).unwrap_or_else(|error| {
-            panic!(
-                "example `{}` failed in the VM at {:?}: {error}",
-                path.display(),
-                error.span
-            )
-        });
+        let expected_output = output.take();
         assert_eq!(
             interpreted,
             expected,
             "interpreter returned an unexpected value for example `{}`",
             path.display()
         );
-        assert_eq!(
-            executed,
-            expected,
-            "VM returned an unexpected value for example `{}`",
-            path.display()
-        );
+        let mut host = BytecodeHost::standard();
+        host.set_output_handler(print).unwrap();
+        let full = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+        let stripped = BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap()).unwrap();
+        for (mode, image) in [("memory", module), ("full", full), ("stripped", stripped)] {
+            let value = image
+                .execute_value_with_host(&host)
+                .unwrap_or_else(|error| panic!("{relative_path} ({mode}): {error}"));
+            assert_eq!(value, expected, "{relative_path} ({mode})");
+            assert_eq!(
+                output.take(),
+                expected_output,
+                "{relative_path} ({mode}) output"
+            );
+        }
     }
 }
 
@@ -3068,7 +3484,7 @@ fn project_files_are_modules_and_entry_main_uses_anchored_paths() {
         r#"
             [project]
             name = "unity_game"
-            script_paths = ["Assets/Res/rils-script"]
+            src = "Assets/Res/rils-script"
         "#,
     )
     .unwrap();
@@ -3084,10 +3500,190 @@ fn project_files_are_modules_and_entry_main_uses_anchored_paths() {
     )
     .unwrap();
 
-    let interpreted = Engine::new().eval_file(&entry).unwrap();
-    let compiled = compile_file(&entry).unwrap().execute().unwrap();
-    assert_eq!(interpreted, Value::I32(42));
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let compiled = compile_file(&entry).unwrap().execute_value().unwrap();
+    assert_eq!(interpreted, Value::from(crate::value::native_i32(42)));
     assert_eq!(compiled, interpreted);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn project_module_initialization_and_enum_identity_match_between_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_module_correctness/src/main.rils");
+
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let compiled = compile_file(&entry).unwrap().execute_value().unwrap();
+
+    assert_eq!(interpreted, Value::from(crate::value::native_i32(42)));
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn project_module_function_import_cycle_agrees_in_all_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_module_cycle/src/main.rils");
+
+    let compiled = compile_file(&entry).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for value in [
+        Engine::new().eval_file_value(&entry).unwrap(),
+        compiled.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(1));
+    }
+}
+
+#[test]
+fn configured_projects_reject_frontend_errors_before_execution() {
+    let unique = format!(
+        "rils-project-static-error-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    let scripts = root.join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(
+        root.join("rils.toml"),
+        "[project]\nname = \"static_error\"\nsrc = \"scripts\"\n",
+    )
+    .unwrap();
+    let entry = scripts.join("main.rils");
+    std::fs::write(&entry, "pub fn main() -> i32 { missing() }").unwrap();
+
+    let error = Engine::new().eval_file_value(&entry).unwrap_err();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert!(error.to_string().contains("undefined name `missing`"));
+}
+
+#[test]
+fn project_trait_associated_type_contracts_are_shared_by_both_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_trait_contract_invalid/src/main.rils");
+
+    let interpreted = Engine::new()
+        .eval_file_value(&entry)
+        .unwrap_err()
+        .to_string();
+    let compiled = match compile_file(&entry) {
+        Ok(_) => panic!("invalid trait contract should not compile"),
+        Err(error) => error.to_string(),
+    };
+
+    for message in [interpreted, compiled] {
+        assert!(message.contains("missing associated type `Item`"));
+    }
+}
+
+#[test]
+fn project_conditional_trait_impls_use_shared_bounds_in_both_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_conditional_trait_impl/src/main.rils");
+
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let module = compile_file(&entry).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true));
+    }
+}
+
+#[test]
+fn project_duplicate_trait_impls_are_rejected_by_both_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_trait_duplicate/src/main.rils");
+
+    let interpreted = Engine::new()
+        .eval_file_value(&entry)
+        .unwrap_err()
+        .to_string();
+    let compiled = match compile_file(&entry) {
+        Ok(_) => panic!("duplicate trait impl should not compile"),
+        Err(error) => error.to_string(),
+    };
+
+    for message in [interpreted, compiled] {
+        assert!(
+            message.contains("trait `api::Tagged` is already implemented for `model::State`"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn project_orphan_trait_impls_are_rejected_by_both_backends() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_trait_orphan/src/main.rils");
+
+    let interpreted = Engine::new()
+        .eval_file_value(&entry)
+        .unwrap_err()
+        .to_string();
+    let compiled = match compile_file(&entry) {
+        Ok(_) => panic!("orphan trait impl should not compile"),
+        Err(error) => error.to_string(),
+    };
+
+    for message in [interpreted, compiled] {
+        assert!(message.contains("violates the orphan rule"));
+    }
+}
+
+#[test]
+fn project_trait_coherence_distinguishes_same_named_local_definitions() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/project_trait_distinct/src/main.rils");
+
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let compiled = compile_file(&entry).unwrap().execute_value().unwrap();
+
+    assert_eq!(interpreted, Value::from(crate::value::native_i32(42)));
+    assert_eq!(compiled, interpreted);
+}
+
+#[test]
+fn project_modules_can_use_standard_native_macros() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "rils-project-native-macro-test-{}-{unique}",
+        std::process::id()
+    ));
+    let scripts = root.join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(
+        root.join("rils.toml"),
+        "[project]\nname = \"native_macros\"\nsrc = \"scripts\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        scripts.join("checks.rils"),
+        r#"
+            pub fn verify() {
+                assert!(true, "assert should expand outside the entry module");
+                print!("print should expand outside the entry module");
+                println!("println should expand outside the entry module");
+            }
+        "#,
+    )
+    .unwrap();
+    let entry = scripts.join("main.rils");
+    std::fs::write(&entry, "fn main() { crate::checks::verify(); }").unwrap();
+
+    compile_file(&entry).expect("standard native macros should compile in project modules");
+
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -3105,7 +3701,7 @@ fn project_entries_support_grouped_and_glob_imports() {
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         root.join("rils.toml"),
-        "[project]\nname = \"use_tree\"\nscript_paths = [\"scripts\"]\n",
+        "[project]\nname = \"use_tree\"\nsrc = \"scripts\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -3130,9 +3726,9 @@ fn project_entries_support_grouped_and_glob_imports() {
     )
     .unwrap();
 
-    let interpreted = Engine::new().eval_file(&entry).unwrap();
-    let compiled = compile_file(&entry).unwrap().execute().unwrap();
-    assert_eq!(interpreted, Value::I32(42));
+    let interpreted = Engine::new().eval_file_value(&entry).unwrap();
+    let compiled = compile_file(&entry).unwrap().execute_value().unwrap();
+    assert_eq!(interpreted, Value::from(crate::value::native_i32(42)));
     assert_eq!(compiled, interpreted);
 
     std::fs::remove_dir_all(root).unwrap();
@@ -3152,7 +3748,7 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         root.join("rils.toml"),
-        "[project]\nname = \"source_ids\"\nscript_paths = [\"scripts\"]\n",
+        "[project]\nname = \"source_ids\"\nsrc = \"scripts\"\n",
     )
     .unwrap();
     let entry = scripts.join("entry.rils");
@@ -3162,7 +3758,14 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     std::fs::write(&dependency, "pub fn fail() -> i32 { 1 / 0 }").unwrap();
 
     let module = compile_file(&entry).unwrap();
-    assert_eq!(module.sources().len(), 3);
+    assert_eq!(
+        module
+            .sources()
+            .iter()
+            .filter(|source| !source.id.is_generated())
+            .count(),
+        3
+    );
     assert!(
         module
             .sources()
@@ -3172,7 +3775,7 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     let bytes = module.to_bytes().unwrap();
     let loaded = BytecodeModule::from_bytes(&bytes).unwrap();
     assert_eq!(loaded.sources(), module.sources());
-    let error = loaded.execute().unwrap_err();
+    let error = loaded.execute_value().unwrap_err();
     assert_eq!(
         loaded.source_name(error.span.source),
         Some(dependency.to_string_lossy().as_ref())
@@ -3195,7 +3798,7 @@ fn project_compile_and_interpreter_errors_retain_dependency_source() {
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         root.join("rils.toml"),
-        "[project]\nname = \"source_diagnostics\"\nscript_paths = [\"scripts\"]\n",
+        "[project]\nname = \"source_diagnostics\"\nsrc = \"scripts\"\n",
     )
     .unwrap();
     let entry = scripts.join("entry.rils");
@@ -3217,7 +3820,7 @@ fn project_compile_and_interpreter_errors_retain_dependency_source() {
     );
 
     std::fs::write(&dependency, "pub fn broken() -> i32 { @ }").unwrap();
-    let error = Engine::new().eval_file(&entry).unwrap_err();
+    let error = Engine::new().eval_file_value(&entry).unwrap_err();
     let rendered = error.render(entry.to_string_lossy().as_ref(), "");
     assert!(rendered.contains(dependency.to_string_lossy().as_ref()));
     assert!(rendered.contains("pub fn broken() -> i32 { @ }"));
@@ -3238,7 +3841,7 @@ fn projects_without_main_are_library_projects() {
     std::fs::create_dir_all(root.join("scripts")).unwrap();
     std::fs::write(
         root.join("rils.toml"),
-        "[project]\nname = \"game\"\nscript_paths = [\"scripts\"]\n",
+        "[project]\nname = \"game\"\nsrc = \"scripts\"\n",
     )
     .unwrap();
     let entry = root.join("scripts/no_main.rils");

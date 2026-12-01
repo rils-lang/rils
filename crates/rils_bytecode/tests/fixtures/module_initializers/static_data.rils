@@ -1,0 +1,12 @@
+mod state {
+    pub static mut COUNT: i32 = START;
+    const START: i32 = 40;
+    pub const OFFSETS: (i32, [u8; 2]) = (1, [2, 3]);
+}
+use state::COUNT as counter;
+pub fn tick() -> i32 {
+    state::COUNT = counter + state::OFFSETS.0;
+    counter
+}
+tick();
+tick()

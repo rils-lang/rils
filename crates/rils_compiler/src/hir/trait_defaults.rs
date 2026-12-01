@@ -1,0 +1,149 @@
+//! Lower declaration-selected trait bodies through ordinary generic functions.
+
+use super::*;
+
+impl FunctionLowerer<'_> {
+    pub(super) fn resolved_trait_default_call(
+        &mut self,
+        call: &Expr,
+    ) -> Result<Option<HirExpression>, CompileError> {
+        let Some(id) = self.expression_ids.get(call) else {
+            return Ok(None);
+        };
+        match self.typeck_results.resolved_call(id) {
+            Some(rils_frontend::semantic::ResolvedCall::TraitDefault {
+                trait_name,
+                method,
+                receiver,
+            }) => self
+                .trait_default_call(call, trait_name, method, *receiver)
+                .map(Some),
+            Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                implementation,
+                method,
+                receiver,
+                ..
+            }) => {
+                let name = rils_frontend::builtin_impl_function_name(implementation, method);
+                self.declared_body_call(call, &name, *receiver).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn trait_default_call(
+        &mut self,
+        call: &Expr,
+        trait_name: &str,
+        method: &str,
+        receiver: rils_builtins::ReceiverMode,
+    ) -> Result<HirExpression, CompileError> {
+        let name = rils_frontend::builtin_default_function_name(trait_name, method);
+        self.declared_body_call(call, &name, receiver)
+    }
+
+    pub(super) fn declared_body_call(
+        &mut self,
+        call: &Expr,
+        name: &str,
+        receiver: rils_builtins::ReceiverMode,
+    ) -> Result<HirExpression, CompileError> {
+        let Expr::Call {
+            callee,
+            arguments,
+            span,
+        } = call
+        else {
+            unreachable!("trait default resolution belongs to a call")
+        };
+        let (object, arguments, implicit_receiver) = match callee.as_ref() {
+            Expr::Member { object, .. } => (object.as_ref(), arguments.as_slice(), true),
+            Expr::Path { .. } | Expr::QualifiedPath { .. } => {
+                let (object, arguments) = arguments.split_first().ok_or_else(|| {
+                    CompileError::new("trait default call requires a receiver", *span)
+                })?;
+                (object, arguments, false)
+            }
+            _ => {
+                return Err(CompileError::unsupported(
+                    "trait default call requires a method or qualified trait path",
+                    *span,
+                ));
+            }
+        };
+        let function = self.symbol_id(self.functions, name).ok_or_else(|| {
+            CompileError::unsupported(
+                format!("exported declaration `{name}` has no compiled body"),
+                *span,
+            )
+        })?;
+        let mut object_type = self.expression_type(object).unwrap_or(Type::Unknown);
+        if receiver == rils_builtins::ReceiverMode::Mutable
+            && matches!(object_type, Type::Reference { mutable: false, .. })
+        {
+            return Err(CompileError::new(
+                "mutable trait method cannot borrow through a shared reference",
+                object.span(),
+            ));
+        }
+        if !implicit_receiver
+            && receiver != rils_builtins::ReceiverMode::Owned
+            && !matches!(object_type, Type::Reference { .. })
+        {
+            return Err(CompileError::new(
+                "trait path calls require an explicit receiver reference",
+                object.span(),
+            ));
+        }
+        if implicit_receiver && receiver != rils_builtins::ReceiverMode::Owned {
+            while let Type::Reference { inner, .. } = object_type {
+                object_type = *inner;
+            }
+            object_type = Type::Reference {
+                mutable: receiver == rils_builtins::ReceiverMode::Mutable,
+                inner: Box::new(object_type),
+            };
+        }
+        let mut actual = vec![object_type];
+        actual.extend(
+            arguments
+                .iter()
+                .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown)),
+        );
+        let function = self.instantiate_function(
+            function,
+            &actual,
+            self.expression_type(call).as_ref(),
+            &[],
+            *span,
+        )?;
+        let object = if implicit_receiver {
+            self.method_receiver(
+                object,
+                match receiver {
+                    rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
+                    rils_builtins::ReceiverMode::Shared => {
+                        ReceiverMode::Reference { mutable: false }
+                    }
+                    rils_builtins::ReceiverMode::Mutable => {
+                        ReceiverMode::Reference { mutable: true }
+                    }
+                },
+            )?
+        } else {
+            self.expression(object)?
+        };
+        let mut lowered = vec![object];
+        lowered.extend(
+            arguments
+                .iter()
+                .map(|argument| self.expression(argument))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        Ok(HirExpression::Call {
+            function,
+            arguments: lowered,
+            span: *span,
+        })
+    }
+}

@@ -1,0 +1,5 @@
+mod model;
+let mut values: HashMap<model::Key, i32> = HashMap::new();
+values.insert(model::make(), 42);
+let key = model::make();
+values.get_cloned(&key).unwrap() == 42

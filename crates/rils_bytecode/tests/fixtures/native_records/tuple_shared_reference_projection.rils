@@ -1,0 +1,8 @@
+struct Item { value: i32 }
+fn run() {
+    let item = Item { value: 1 };
+    let mut pair = (&item, 0);
+    let field = &mut pair.0.value;
+    *field = 42;
+}
+run();

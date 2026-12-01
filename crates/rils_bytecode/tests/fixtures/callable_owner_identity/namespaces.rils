@@ -1,0 +1,27 @@
+struct Item { value: i32 }
+impl Item { fn read(&self) -> i32 { self.value } }
+mod other {
+    pub struct Item { pub value: i32 }
+    impl Item {
+        fn read(&self) -> i32 { self.value + 100 }
+        fn take(self) -> i32 { self.value + 100 }
+    }
+}
+mod app {
+    use crate::Item as Root;
+    use crate::other::Item as Nested;
+    type Alias = Nested;
+    pub fn check() -> bool {
+        let root = Root { value: 10 };
+        let nested = Nested { value: 20 };
+        let owned = Nested { value: 20 };
+        let bound = owned.take;
+        let root_read = Root::read;
+        let nested_read = Alias::read;
+        root_read(&root) == 10 && nested_read(&nested) == 120
+            && root.read() == 10 && nested.read() == 120 && bound() == 120
+    }
+}
+let read = Item::read;
+let root = Item { value: 30 };
+read(&root) == 30 && app::check()

@@ -1,0 +1,11 @@
+{
+    let value = 42;
+    let mut again = true;
+    while again {
+        fn nested() -> i32 { value }
+        nested();
+        again = false;
+    }
+    let reference = &value;
+    *reference
+}

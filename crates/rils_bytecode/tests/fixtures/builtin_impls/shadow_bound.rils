@@ -1,0 +1,13 @@
+mod custom {
+    pub trait Iterator {
+        type Item;
+        fn next(&mut self) -> Option<i32>;
+    }
+    pub struct Fake;
+    impl Iterator for Fake {
+        type Item = i32;
+        fn next(&mut self) -> Option<i32> { None }
+    }
+}
+use custom::Fake;
+<custom::Fake as core::iter::IntoIterator>::into_iter((Fake {}))

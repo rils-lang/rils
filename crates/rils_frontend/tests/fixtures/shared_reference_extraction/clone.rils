@@ -1,0 +1,11 @@
+fn copy_mutable_reference() {
+    let mut number = 1;
+    let item: Option<&mut i32> = Some(&mut number);
+    let copied = item.clone();
+}
+
+fn copy_shared_reference() {
+    let number = 1;
+    let item: Option<&i32> = Some(&number);
+    let copied = item.clone();
+}

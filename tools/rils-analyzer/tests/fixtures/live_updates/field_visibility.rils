@@ -1,0 +1,17 @@
+mod model {
+    pub struct Packet { pub value: i32, pub(crate) timestamp: i32, hidden: i32 }
+    pub fn make() -> Packet { Packet { value: 20, timestamp: 22, hidden: 0 } }
+    fn inside(packet: &Packet) -> i32 { packet.hidden }
+    pub mod helpers {
+        pub(super) fn internal() -> i32 { 1 }
+        pub(in crate::model) fn scoped() -> i32 { 2 }
+        pub(self) fn secret() -> i32 { 3 }
+    }
+    fn local_call() -> i32 { helpers::internal() }
+    fn unpack(packet: Packet) -> i32 {
+        match packet { Packet { value: _, timestamp: stamp, hidden: _ } => stamp }
+    }
+}
+use model::Packet as Reading;
+fn outside(packet: &Reading) -> i32 { packet.timestamp + packet.value }
+fn describe(error: std::io::Error) -> string { error.message }

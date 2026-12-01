@@ -1,0 +1,6 @@
+fn repeat<F: FnOnce<(), i32>>(callback: F, condition: bool) -> i32 {
+    if condition { callback(); }
+    callback()
+}
+fn number() -> i32 { 7 }
+repeat(number, false)

@@ -1,0 +1,3 @@
+mod model { pub struct BTreeSet<T> { item: T } }
+use model::BTreeSet as UserSet;
+<UserSet<i32> as Default>::default()

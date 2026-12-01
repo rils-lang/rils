@@ -1,0 +1,71 @@
+trait SharedTag {}
+trait OwnedTag {}
+trait MutableTag {}
+struct SharedValue { value: i32 }
+struct OwnedValue { value: bool }
+struct MutableValue { value: char }
+impl SharedTag for SharedValue {}
+impl OwnedTag for OwnedValue {}
+impl MutableTag for MutableValue {}
+struct Wrapper<T> { value: T, text: string }
+mod actions {
+    pub trait Observe { fn action(&self) -> i32 { 1 } }
+    pub trait Consume { fn action(self) -> i32; }
+    pub trait Change { fn action(&mut self) -> i32; }
+}
+use actions::Observe as Inspect;
+use actions::Consume as Take;
+use actions::Change as Edit;
+// receiver impls
+impl<T: SharedTag> Inspect for Wrapper<T> {}
+// next receiver
+impl<T: OwnedTag> Take for Wrapper<T> {
+    fn action(self) -> i32 { 2 }
+}
+// next receiver
+impl<T: MutableTag> Edit for Wrapper<T> {
+    fn action(&mut self) -> i32 { self.text = "changed"; 3 }
+}
+// receiver uses
+trait Child: Inspect {}
+impl<T: SharedTag> Child for Wrapper<T> {}
+fn observe_twice<T: Child>(item: T) -> T {
+    item.action();
+    item.action();
+    item
+}
+type Alias = Wrapper<SharedValue>;
+let item: Alias = Wrapper { value: SharedValue { value: 1 }, text: "kept" };
+assert!(item.action() == 1);
+assert!(Alias::action(&item) == 1);
+assert!(<Alias as Inspect>::action(&item) == 1);
+let kept = observe_twice(item);
+assert!(kept.text == "kept");
+
+let owned = Wrapper { value: OwnedValue { value: true }, text: "moved" };
+assert!(owned.action() == 2);
+let bound_owned = Wrapper { value: OwnedValue { value: false }, text: "bound" };
+let callback = bound_owned.action;
+assert!(callback() == 2);
+
+{
+let mut changed = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
+let first = &mut changed;
+let second = &mut changed;
+assert!(first.action() == 3);
+assert!(second.action() == 3);
+assert!(changed.text == "changed");
+}
+
+mod neighbor {
+    pub struct Wrapper { pub text: string }
+    impl Wrapper { fn action(self) -> i32 { 8 } }
+}
+assert!(neighbor::Wrapper { text: "neighbor" }.action() == 8);
+
+struct Local { text: string }
+impl Take for Local { fn action(self) -> i32 { 2 } }
+impl Local { fn action(&self) -> i32 { 4 } }
+let local = Local { text: "retained" };
+assert!(local.action() == 4);
+local.text == "retained"

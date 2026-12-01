@@ -1,0 +1,10 @@
+let flag = bool::default();
+let character = char::default();
+let empty = <() as Default>::default();
+let qualified_flag = <bool as Default>::default();
+let qualified_character = <char as Default>::default();
+assert!(!flag && !qualified_flag);
+assert!(character == '\0' && qualified_character == '\0');
+assert!(empty == ());
+assert!({ let _checked: bool = flag; true } && { let _checked: char = character; true } && { let _checked: () = empty; true });
+true

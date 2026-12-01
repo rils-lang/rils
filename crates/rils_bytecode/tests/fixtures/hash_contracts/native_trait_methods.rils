@@ -1,0 +1,7 @@
+let first = (1i32, 2u8);
+let second = (1i32, 2u8);
+let array = [1i32, 2i32];
+let other_array = [1i32, 3i32];
+let option = Some(1i32);
+let other_option = Some(2i32);
+first.eq(&second) && array.ne(&other_array) && option.ne(&other_option)

@@ -1,0 +1,8 @@
+type Entry<T> = Vec<T>;
+mod nested {
+    pub type Entry = bool;
+    pub fn keep(value: Entry) -> Entry { value }
+}
+let outer: Entry<i32> = Entry::new();
+let inner: nested::Entry = true;
+outer.is_empty() && nested::keep(inner)

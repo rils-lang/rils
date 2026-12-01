@@ -1,0 +1,19 @@
+#[derive(Debug)]
+struct Wrapper<T> { nested: (Option<T>, [T; 2]), leaf: Leaf }
+
+#[derive(Debug)]
+enum Choice<T> { Unit, Tuple(T), Record { nested: Wrapper<T> } }
+
+struct Leaf { value: i32 }
+impl Debug for Leaf {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("leaf")
+    }
+}
+
+mod nested {
+    #[derive(Debug)]
+    struct Wrapper { leaf: Leaf }
+    #[derive(Debug)]
+    struct Leaf { text: string }
+}

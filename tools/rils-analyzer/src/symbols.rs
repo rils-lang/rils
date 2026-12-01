@@ -1,59 +1,6 @@
 use super::*;
 
 impl Server {
-    pub(super) fn inlay_hints(&self, params: &Value) -> Result<Value, AnyError> {
-        let (_, document) = self.document(params)?;
-        let Some(analysis) = analysis(document) else {
-            return Ok(json!([]));
-        };
-        let start = params
-            .pointer("/range/start")
-            .map(|position| {
-                offset(
-                    &document.text,
-                    position.get("line").and_then(Value::as_u64).unwrap_or(0) as u32,
-                    position
-                        .get("character")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u32,
-                )
-            })
-            .unwrap_or(0);
-        let end = params
-            .pointer("/range/end")
-            .map(|position| {
-                offset(
-                    &document.text,
-                    position
-                        .get("line")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(u64::MAX) as u32,
-                    position
-                        .get("character")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(u64::MAX) as u32,
-                )
-            })
-            .unwrap_or(document.text.len());
-        let hints = analysis
-            .inlay_hints
-            .iter()
-            .filter(|hint| start <= hint.position && hint.position <= end)
-            .map(|hint| {
-                json!({
-                    "position": {
-                        "line": position(&document.text, hint.position)[0],
-                        "character": position(&document.text, hint.position)[1]
-                    },
-                    "label": hint.label,
-                    "kind": 1,
-                    "tooltip": format!("Inferred type for `{}`", text_at(&document.text, hint.span))
-                })
-            })
-            .collect::<Vec<_>>();
-        Ok(json!(hints))
-    }
-
     pub(super) fn document_symbols(&self, params: &Value) -> Result<Value, AnyError> {
         let (_, document) = self.document(params)?;
         let Some(analysis) = analysis(document) else {
@@ -77,7 +24,7 @@ impl Server {
 
     pub(super) fn semantic_tokens(&self, params: &Value) -> Result<Value, AnyError> {
         let (_, document) = self.document(params)?;
-        let Some(analysis) = analysis(document) else {
+        let Some(analysis) = self.editor_analysis(document) else {
             return Ok(json!({ "data": [] }));
         };
         let mut symbols = analysis.symbols.iter().collect::<Vec<_>>();

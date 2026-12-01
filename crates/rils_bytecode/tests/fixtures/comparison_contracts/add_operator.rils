@@ -1,0 +1,17 @@
+struct Distance { value: i32 }
+struct Step { value: i32 }
+struct ResultValue { value: i32 }
+impl Add<Step> for Distance {
+    type Output = ResultValue;
+    fn add(self, rhs: Step) -> ResultValue { ResultValue { value: self.value + rhs.value } }
+}
+impl Add for Distance {
+    type Output = Distance;
+    fn add(self, rhs: Distance) -> Distance { Distance { value: self.value + rhs.value } }
+}
+fn combine<T: Add<U>, U>(left: T, right: U) -> T::Output { left + right }
+let result = Distance { value: 3 } + Step { value: 4 };
+let same = Distance { value: 2 } + Distance { value: 5 };
+let generic = combine(Distance { value: 3 }, Step { value: 4 });
+let numeric = combine(3i32, 4i32);
+result.value == 7 && same.value == 7 && generic.value == 7 && numeric == 7

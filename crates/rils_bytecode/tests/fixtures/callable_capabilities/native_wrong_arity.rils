@@ -1,0 +1,1 @@
+let apply = core::ops::apply_twice::<i32, i32>;

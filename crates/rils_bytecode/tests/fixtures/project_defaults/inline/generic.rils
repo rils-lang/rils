@@ -1,0 +1,25 @@
+mod api {
+    fn seed() -> i32 { 42 }
+    pub struct Payload { pub value: i32 }
+    pub trait Pass<T> {
+        type Item;
+        fn pass(value: T) -> T { value }
+        fn associated(value: Self::Item) -> Self::Item { value }
+        fn identity(value: Payload) -> Payload { value }
+        fn set(&mut self, value: i32);
+        fn reset(&mut self) { self.set(seed()); }
+    }
+    pub struct Holder<T> { pub value: T, pub number: i32 }
+    impl<T> Pass<T> for Holder<T> {
+        type Item = T;
+        fn set(&mut self, value: i32) { self.number = value; }
+    }
+}
+fn seed() -> bool { false }
+struct Payload { value: bool }
+let mut holder = api::Holder { value: "owned", number: 0 };
+holder.reset();
+let text = api::Holder::<string>::pass("text");
+let associated = api::Holder::<string>::associated("associated");
+let payload = api::Holder::<string>::identity(api::Payload { value: 12 });
+holder.number == 42 && text == "text" && associated == "associated" && payload.value == 12

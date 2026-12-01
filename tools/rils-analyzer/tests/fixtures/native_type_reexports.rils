@@ -1,0 +1,8 @@
+mod api { pub use core::collections::Vec as Items; }
+mod relay { pub use crate::api::Items as Numbers; }
+struct Vec { value: i32 }
+fn answer(own: Vec) -> i32 {
+    let mut native = relay::Numbers::<i32>::new();
+    native.push(own.value);
+    native[0]
+}

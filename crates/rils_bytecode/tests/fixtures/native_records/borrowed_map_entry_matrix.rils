@@ -1,0 +1,19 @@
+struct Item { value: i32 }
+impl Item {
+    fn read(&self) -> i32 { self.value }
+}
+
+let mut hash: HashMap<i32, Item> = HashMap::new();
+hash.insert(1, Item { value: 10 });
+hash.insert(2, Item { value: 11 });
+let mut tree: BTreeMap<i32, Item> = BTreeMap::new();
+tree.insert(2, Item { value: 22 });
+tree.insert(1, Item { value: 41 });
+let mut result = 0;
+for entry in hash.iter() {
+    result = result + entry.1.read();
+}
+for entry in tree.iter() {
+    result = result + entry.1.read();
+}
+result

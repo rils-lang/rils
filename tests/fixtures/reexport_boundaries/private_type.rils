@@ -1,0 +1,6 @@
+mod origin {
+    struct Secret { value: i32 }
+    pub use Secret as Leaked;
+}
+let value = origin::Leaked { value: 42 };
+value.value

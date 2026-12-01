@@ -1,0 +1,4 @@
+struct Missing { value: i32 }
+let left = Vec::from([Missing { value: 1 }]);
+let right = Vec::from([Missing { value: 1 }]);
+<Vec<Missing> as PartialEq>::eq(&left, &right)

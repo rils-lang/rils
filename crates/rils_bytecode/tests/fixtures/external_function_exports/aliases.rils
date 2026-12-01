@@ -1,0 +1,14 @@
+let found = origin::exists_here();
+pub mod origin {
+    pub use std::fs as files;
+    pub use host::increment as advance;
+    pub fn exists_here() -> bool { files::try_exists("Cargo.toml").unwrap() }
+}
+mod relay {
+    pub use crate::origin as api;
+    pub use crate::origin::advance as next;
+}
+use relay::api::files::try_exists as exists;
+use relay::next;
+let saved = relay::api::advance;
+found && exists("Cargo.toml").unwrap() && next(40) == 41 && saved(41) == 42

@@ -1,0 +1,16 @@
+mod model {
+    pub type Scores<K> = HashMap<K, i32>;
+    pub fn reader() -> fn(&Scores<string>, &string) -> Option<i32> {
+        Scores::<string>::get_cloned
+    }
+}
+use model::Scores as Points;
+type Reversed<V, K> = HashMap<K, V>;
+let make = Points::<string>::new;
+let insert = Points::<string>::insert;
+let query = Reversed::<i32, string>::get_cloned;
+let mut scores = make();
+insert(&mut scores, "score", 42);
+let key = "score";
+let exported = model::reader();
+query(&scores, &key).unwrap() == 42 && exported(&scores, &key).unwrap() == 42

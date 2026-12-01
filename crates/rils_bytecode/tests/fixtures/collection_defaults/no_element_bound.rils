@@ -1,0 +1,19 @@
+#[derive(PartialEq, Eq, Hash)]
+struct Item { value: i32 }
+
+#[derive(Default)]
+struct EmptyCollections {
+    vector: Vec<Item>,
+    deque: VecDeque<Item>,
+    heap: BinaryHeap<Item>,
+    hash_map: HashMap<Item, Item>,
+    tree_map: BTreeMap<Item, Item>,
+    hash_set: HashSet<Item>,
+    tree_set: BTreeSet<Item>,
+}
+
+let values = <EmptyCollections as Default>::default();
+assert!(values.vector.is_empty() && values.deque.is_empty() && values.heap.is_empty());
+assert!(values.hash_map.is_empty() && values.tree_map.is_empty());
+assert!(values.hash_set.is_empty() && values.tree_set.is_empty());
+42

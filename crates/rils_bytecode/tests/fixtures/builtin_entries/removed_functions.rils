@@ -1,0 +1,14 @@
+type_of(1i32);
+clone(&1i32);
+is_some(Some(1i32));
+is_none(Some(1i32));
+is_ok(Result::<i32, bool>::Ok(1i32));
+is_err(Result::<i32, bool>::Err(false));
+core::clone::clone(&1i32);
+core::option::is_some(Some(1i32));
+core::option::is_none(Some(1i32));
+core::result::is_ok(Result::<i32, bool>::Ok(1i32));
+core::result::is_err(Result::<i32, bool>::Err(false));
+print("hello");
+println("hello");
+assert(true);

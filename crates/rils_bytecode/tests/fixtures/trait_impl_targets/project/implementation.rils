@@ -1,0 +1,2 @@
+use crate::contract::Inspect;
+impl Inspect for bool { fn inspect(&self) -> i32 { 7 } }

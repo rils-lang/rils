@@ -1,0 +1,7 @@
+let mut x: i32 = 1;
+let mut i: i32 = 0;
+while i < 10 {
+    x = (x * 17 + 11) % 1000003;
+    i = i + 1;
+}
+x

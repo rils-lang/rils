@@ -1,0 +1,19 @@
+use core::clone::Clone as Duplicate;
+type Maybe<T> = Option<T>;
+
+fn rejected_clone_calls() {
+    let mut number = 1;
+    let value: Maybe<&mut i32> = Some(&mut number);
+    let first = Clone::clone(&value);
+    let second = Duplicate::clone(&value);
+    let third = <Maybe<&mut i32> as Duplicate>::clone(&value);
+    let fourth = <Option<&mut i32> as Clone>::clone(&value);
+}
+
+fn safe_clone_calls() {
+    let number = 1;
+    let value: Maybe<&i32> = Some(&number);
+    let first = Clone::clone(&value);
+    let second = Duplicate::clone(&value);
+    let third = <Maybe<&i32> as Duplicate>::clone(&value);
+}

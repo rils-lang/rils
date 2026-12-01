@@ -1,0 +1,2 @@
+fn answer() -> bool { false }
+fn main() -> bool { crate::model::check() }

@@ -1,0 +1,21 @@
+mod application {
+    pub fn status() -> string { "ready" }
+    pub fn duplicate(value: i32) -> Option<i32> { Some(value) }
+}
+
+mod consumer {
+    use crate::application::status as is_ok;
+    use crate::application::status as is_err;
+    use crate::application::duplicate as clone;
+    use core::clone::Clone as CopyValue;
+    use core::result::Result as Outcome;
+
+    fn check() {
+        let ok = is_ok();
+        let error = is_err();
+        let copied = clone(7i32);
+        let native_copy = CopyValue::clone(&Some(42i32));
+        let success: Result<i32, bool> = Ok(3i32);
+        let status = Outcome::is_ok(&success);
+    }
+}

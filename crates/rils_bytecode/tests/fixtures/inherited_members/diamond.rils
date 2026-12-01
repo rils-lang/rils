@@ -1,0 +1,26 @@
+trait Root {
+    type Item;
+    fn read(self) -> Self::Item;
+    fn seed() -> i32;
+}
+trait Left: Root {}
+trait Right: Root {}
+trait Leaf: Left + Right {}
+trait Unrelated { fn read(self) -> i32; fn seed() -> i32; }
+struct Holder<T> { value: T }
+impl<T> Root for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+    fn seed() -> i32 { 17 }
+}
+impl<T> Left for Holder<T> {}
+impl<T> Right for Holder<T> {}
+impl<T> Leaf for Holder<T> {}
+impl<T> Unrelated for Holder<T> {
+    fn read(self) -> i32 { 99 }
+    fn seed() -> i32 { 99 }
+}
+fn read<T: Leaf + Root>(value: T) -> T::Item { value.read() }
+fn seed<T: Leaf + Right>() -> i32 { T::seed() }
+read(Holder { value: 42 }) == 42 && read(Holder { value: true })
+    && seed::<Holder<i32>>() == 17

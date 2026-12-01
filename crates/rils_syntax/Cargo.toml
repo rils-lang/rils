@@ -1,0 +1,18 @@
+[package]
+autotests = false
+name = "rils_syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Shared lexer, parser, AST, and syntax types for Rils"
+license.workspace = true
+repository.workspace = true
+include = ["/Cargo.toml", "/README.md", "/src/**"]
+
+[dependencies]
+rils_syntax_macros.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

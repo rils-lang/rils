@@ -1,0 +1,16 @@
+mod domain {
+    use core::option::Option as Maybe;
+    use core::result::Result as Outcome;
+    #[derive(PartialEq, Eq, Hash)]
+    struct Leaf { value: i32 }
+    type Wrapped = Maybe<Outcome<Leaf, string>>;
+    #[derive(PartialEq, Eq, Hash)]
+    struct Key { item: Wrapped, extra: (i32, bool) }
+    pub fn check() -> bool {
+        let mut values: HashMap<Key, i32> = HashMap::new();
+        values.insert(Key { item: Some(Ok(Leaf { value: 7 })), extra: (1, true) }, 42);
+        let key = Key { item: Some(Ok(Leaf { value: 7 })), extra: (1, true) };
+        values.get_cloned(&key).unwrap() == 42
+    }
+}
+domain::check()

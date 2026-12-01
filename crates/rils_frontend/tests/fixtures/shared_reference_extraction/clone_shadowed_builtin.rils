@@ -1,0 +1,10 @@
+mod nested {
+trait Clone { fn clone(&self) -> i32; }
+
+fn standard_trait_remains_distinct() {
+    let mut number = 1;
+    let value: Option<&mut i32> = Some(&mut number);
+    let first = core::clone::Clone::clone(&value);
+    let second = <Option<&mut i32> as core::clone::Clone>::clone(&value);
+}
+}

@@ -1,0 +1,6 @@
+pub use crate::api::{Items as Numbers, Maybe};
+pub fn answer() -> Maybe<i32> {
+    let mut values = Numbers::<i32>::new();
+    values.push(42);
+    Some(values[0])
+}

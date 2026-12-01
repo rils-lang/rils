@@ -1,0 +1,6 @@
+use core::hash::DefaultHasher as HashBuilder;
+let value = Some(1i32);
+let tuple = (1i32, 2u8);
+let mut state = HashBuilder::new();
+value.hash(&mut state);
+tuple.hash(&mut state);

@@ -1,0 +1,10 @@
+mod payload;
+use payload::Packet;
+fn hit(packet: &Packet<u8>) -> bool {
+    match packet { Packet { code: 2, number: 4294967296 } => true, _ => false }
+}
+fn main() -> bool {
+    let yes = payload::packet(2u8);
+    let no = payload::packet(3u8);
+    hit(&yes) && !hit(&no)
+}

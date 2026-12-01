@@ -1,0 +1,3 @@
+impl OwnedTag for SharedValue {}
+let item = Wrapper { value: SharedValue { value: 1 }, text: "kept" };
+item.action()

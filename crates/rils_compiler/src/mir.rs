@@ -2,13 +2,21 @@ use crate::{
     ast::{LogicalOp, UnaryOp},
     bytecode::CompileError,
     hir::{
-        HirExpression, HirFunction, HirLiteral, HirMatchArm, HirPlace, HirProgram, HirProjection,
+        HirExpression, HirFunction, HirLiteral, HirMatchArm, HirProgram, HirProjection,
         HirStatement, LocalId,
     },
     source::Span,
 };
 
+mod cleanup;
+mod control_flow;
 mod ir;
+mod places;
+mod results;
+mod statements;
+
+use cleanup::ScopeCleanup;
+use results::ResultTarget;
 
 pub use ir::*;
 
@@ -16,9 +24,12 @@ pub(crate) fn lower(program: HirProgram) -> Result<MirProgram, CompileError> {
     let functions = program
         .functions
         .into_iter()
-        .map(|function| Builder::new(function.local_count).function(function))
+        .map(|function| {
+            Builder::new(&program.module_slots, function.local_count).function(function)
+        })
         .collect::<Result<_, _>>()?;
     Ok(MirProgram {
+        data: program.data,
         sources: program.sources,
         functions,
         types: program.types,
@@ -31,21 +42,31 @@ pub(crate) fn lower(program: HirProgram) -> Result<MirProgram, CompileError> {
 struct LoopContext {
     continue_block: BlockId,
     break_block: BlockId,
-    result: Register,
+    result: ResultTarget,
+    cleanup_depth: usize,
 }
 
-struct Builder {
+struct Builder<'a> {
+    module_slots: &'a std::collections::HashMap<rils_frontend::DefId, usize>,
+    module_aliases: std::collections::HashMap<LocalId, usize>,
     blocks: Vec<BasicBlock>,
     current: BlockId,
     constants: Vec<HirLiteral>,
     register_count: usize,
+    unused_results: Vec<Option<Register>>,
     local_count: usize,
     loops: Vec<LoopContext>,
+    scope_cleanups: Vec<Vec<ScopeCleanup>>,
 }
 
-impl Builder {
-    fn new(local_count: usize) -> Self {
+impl<'a> Builder<'a> {
+    fn new(
+        module_slots: &'a std::collections::HashMap<rils_frontend::DefId, usize>,
+        local_count: usize,
+    ) -> Self {
         Self {
+            module_slots,
+            module_aliases: Default::default(),
             blocks: vec![BasicBlock {
                 instructions: Vec::new(),
                 terminator: None,
@@ -53,17 +74,63 @@ impl Builder {
             current: 0,
             constants: Vec::new(),
             register_count: 0,
+            unused_results: Vec::new(),
             local_count,
             loops: Vec::new(),
+            scope_cleanups: Vec::new(),
         }
     }
 
-    fn function(mut self, function: HirFunction) -> Result<MirFunction, CompileError> {
-        let result = self.statements(&function.statements)?;
+    fn function(mut self, mut function: HirFunction) -> Result<MirFunction, CompileError> {
+        self.module_aliases = function
+            .module_locals
+            .into_iter()
+            .map(|(slot, local)| (local, slot))
+            .collect();
+        for (parameter, annotation) in function.parameter_types.iter().enumerate() {
+            let Some(annotation) = annotation else {
+                continue;
+            };
+            if !matches!(
+                annotation,
+                crate::types::Type::Option(_)
+                    | crate::types::Type::Result(_, _)
+                    | crate::types::Type::Named { .. }
+            ) {
+                continue;
+            }
+            let local = function.capture_count + parameter;
+            let source = self.register();
+            self.emit(
+                MirInstruction::TakeLocal {
+                    destination: source,
+                    local,
+                },
+                function.span,
+            );
+            self.emit(
+                MirInstruction::InitLocal {
+                    module_slot: None,
+                    local,
+                    source,
+                    type_annotation: Some(annotation.clone()),
+                },
+                function.span,
+            );
+        }
+        let result = self.register();
+        self.statements(
+            &function.statements,
+            ResultTarget::Register(result),
+            function.span,
+        )?;
         if self.is_open() {
             self.terminate(MirTerminator::Return(result), function.span);
         }
+        function.local_mutability.resize(self.local_count, false);
         Ok(MirFunction {
+            capability: function.capability,
+            parameter_capabilities: function.parameter_capabilities,
             name: function.name,
             exported: function.exported,
             blocks: self.blocks,
@@ -72,153 +139,71 @@ impl Builder {
             local_count: self.local_count,
             local_mutability: function.local_mutability,
             parameter_count: function.parameter_count,
+            parameter_types: function.parameter_types,
+            return_type: function.return_type,
             capture_count: function.capture_count,
             span: function.span,
         })
     }
 
-    fn statements(&mut self, statements: &[HirStatement]) -> Result<Register, CompileError> {
-        let mut result = self.unit(Span::default());
-        for statement in statements {
-            if !self.is_open() {
-                break;
-            }
-            let value = self.statement(statement)?;
-            if !matches!(statement, HirStatement::DropLocal { .. }) {
-                result = value;
-            }
+    fn dereference_operand(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Register, CompileError> {
+        if let HirExpression::Unary {
+            operator: UnaryOp::Dereference,
+            operand,
+            span,
+        } = expression
+        {
+            let source = self.dereference_operand(operand)?;
+            let destination = self.register();
+            self.emit(
+                MirInstruction::FollowReference {
+                    destination,
+                    source,
+                },
+                *span,
+            );
+            Ok(destination)
+        } else {
+            self.expression(expression)
         }
-        Ok(result)
-    }
-
-    fn statement(&mut self, statement: &HirStatement) -> Result<Register, CompileError> {
-        match statement {
-            HirStatement::DefineFunction {
-                local,
-                function,
-                captures,
-                span,
-            } => {
-                let destination = self.register();
-                self.emit(
-                    MirInstruction::CreateClosure {
-                        destination,
-                        function: *function,
-                        captures: captures.clone(),
-                    },
-                    *span,
-                );
-                self.emit(
-                    MirInstruction::InitLocal {
-                        local: *local,
-                        source: destination,
-                    },
-                    *span,
-                );
-                Ok(self.unit(*span))
-            }
-            HirStatement::Let {
-                local,
-                initializer,
-                span,
-            } => {
-                let value = self.expression(initializer)?;
-                self.emit(
-                    MirInstruction::InitLocal {
-                        local: *local,
-                        source: value,
-                    },
-                    *span,
-                );
-                Ok(self.unit(*span))
-            }
-            HirStatement::While {
-                condition,
-                body,
-                span,
-            } => self.while_statement(condition, body, *span),
-            HirStatement::Loop { body, span } => self.loop_statement(body, *span),
-            HirStatement::For {
-                binding,
-                iterable,
-                body,
-                span,
-            } => self.for_statement(*binding, iterable, body, *span),
-            HirStatement::Return { value, span } => {
-                let value = value
-                    .as_ref()
-                    .map(|value| self.expression(value))
-                    .transpose()?
-                    .unwrap_or_else(|| self.unit(*span));
-                self.terminate(MirTerminator::Return(value), *span);
-                Ok(value)
-            }
-            HirStatement::Break { value, span } => {
-                let Some(context) = self.loops.last() else {
-                    return Err(CompileError::unsupported("`break` outside a loop", *span));
-                };
-                let result = context.result;
-                let break_block = context.break_block;
-                let value = value
-                    .as_ref()
-                    .map(|value| self.expression(value))
-                    .transpose()?
-                    .unwrap_or_else(|| self.unit(*span));
-                self.emit(
-                    MirInstruction::Move {
-                        destination: result,
-                        source: value,
-                    },
-                    *span,
-                );
-                self.terminate(MirTerminator::Goto(break_block), *span);
-                Ok(result)
-            }
-            HirStatement::Continue { span } => {
-                let Some(context) = self.loops.last() else {
-                    return Err(CompileError::unsupported(
-                        "`continue` outside a loop",
-                        *span,
-                    ));
-                };
-                let continue_block = context.continue_block;
-                self.terminate(MirTerminator::Goto(continue_block), *span);
-                Ok(self.unit(*span))
-            }
-            HirStatement::DropLocal { local, span } => {
-                self.emit(MirInstruction::DropLocal { local: *local }, *span);
-                Ok(self.unit(*span))
-            }
-            HirStatement::Expression {
-                expression,
-                terminated,
-                span,
-            } => {
-                let value = self.expression(expression)?;
-                Ok(if *terminated { self.unit(*span) } else { value })
-            }
-        }
-    }
-
-    fn place(&mut self, place: &HirPlace) -> Result<MirPlace, CompileError> {
-        let mut projections = Vec::with_capacity(place.projections.len());
-        for projection in &place.projections {
-            projections.push(match projection {
-                HirProjection::Field(field) => MirProjection::Field(field.clone()),
-                HirProjection::Index(index) => MirProjection::Index(self.expression(index)?),
-            });
-        }
-        Ok(MirPlace {
-            local: place.local,
-            projections,
-        })
     }
 
     fn expression(&mut self, expression: &HirExpression) -> Result<Register, CompileError> {
+        let result = self.register();
+        self.expression_into(expression, ResultTarget::Register(result))?;
+        Ok(result)
+    }
+
+    fn expression_into(
+        &mut self,
+        expression: &HirExpression,
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
         match expression {
-            HirExpression::Literal { value, span } => Ok(self.constant(value.clone(), *span)),
+            HirExpression::ApplyStorage {
+                value,
+                expected,
+                span,
+            } => {
+                let source = self.expression(value)?;
+                let destination = self.result_register(target);
+                self.emit(
+                    MirInstruction::ApplyStorage {
+                        destination,
+                        source,
+                        expected: expected.clone(),
+                    },
+                    *span,
+                );
+            }
+            HirExpression::Literal { value, span } => {
+                self.write_constant(target, value, *span);
+            }
             HirExpression::Local { local, span } => {
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::TakeLocal {
                         destination,
@@ -226,10 +211,9 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Function { function, span } => {
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::LoadFunction {
                         destination,
@@ -237,7 +221,6 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::BindMethod {
                 function,
@@ -245,7 +228,7 @@ impl Builder {
                 span,
             } => {
                 let receiver = self.expression(receiver)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BindMethod {
                         destination,
@@ -254,7 +237,6 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::BorrowTemporary {
                 value,
@@ -262,7 +244,7 @@ impl Builder {
                 span,
             } => {
                 let source = self.expression(value)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BorrowTemporary {
                         destination,
@@ -271,7 +253,6 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Reborrow {
                 reference,
@@ -279,7 +260,7 @@ impl Builder {
                 span,
             } => {
                 let source = self.expression(reference)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::Reborrow {
                         destination,
@@ -288,14 +269,18 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Place { place, span } => {
-                let place = self.place(place)?;
-                let destination = self.register();
+                let place = self.place(place.local, &place.projections)?;
+                let destination = self.result_register(target);
                 self.emit(MirInstruction::TakePlace { destination, place }, *span);
-                Ok(destination)
             }
+            HirExpression::ProjectTemporary {
+                owner,
+                projections,
+                borrow,
+                span,
+            } => self.project_temporary(owner, projections, *borrow, *span, target)?,
             HirExpression::Assign { local, value, span } => {
                 let value = self.expression(value)?;
                 self.emit(
@@ -305,13 +290,13 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(self.unit(*span))
+                self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::AssignPlace { place, value, span } => {
-                let place = self.place(place)?;
+                let place = self.place(place.local, &place.projections)?;
                 let source = self.expression(value)?;
                 self.emit(MirInstruction::StorePlace { place, source }, *span);
-                Ok(self.unit(*span))
+                self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::AssignDereference {
                 reference,
@@ -327,14 +312,14 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(self.unit(*span))
+                self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::BorrowLocal {
                 local,
                 mutable,
                 span,
             } => {
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BorrowLocal {
                         destination,
@@ -343,15 +328,14 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::BorrowPlace {
                 place,
                 mutable,
                 span,
             } => {
-                let place = self.place(place)?;
-                let destination = self.register();
+                let place = self.place(place.local, &place.projections)?;
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BorrowPlace {
                         destination,
@@ -360,15 +344,18 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Unary {
                 operator,
                 operand,
                 span,
             } => {
-                let operand = self.expression(operand)?;
-                let destination = self.register();
+                let operand = if *operator == UnaryOp::Dereference {
+                    self.dereference_operand(operand)?
+                } else {
+                    self.expression(operand)?
+                };
+                let destination = self.result_register(target);
                 if *operator == UnaryOp::Dereference {
                     self.emit(
                         MirInstruction::Dereference {
@@ -387,51 +374,50 @@ impl Builder {
                         *span,
                     );
                 }
-                Ok(destination)
             }
             HirExpression::Cast {
                 operand,
-                target,
+                target: integer,
                 span,
             } => {
                 let source = self.expression(operand)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::Cast {
                         destination,
                         source,
-                        target: *target,
+                        target: *integer,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Binary {
                 left,
                 operator,
                 right,
+                integer,
                 span,
             } => {
                 let left = self.expression(left)?;
                 let right = self.expression(right)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::Binary {
                         destination,
                         left,
                         operator: *operator,
                         right,
+                        integer: *integer,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Logical {
                 left,
                 operator,
                 right,
                 span,
-            } => self.logical_expression(left, *operator, right, *span),
+            } => self.logical_expression(left, *operator, right, *span, target)?,
             HirExpression::Call {
                 function,
                 arguments,
@@ -441,7 +427,7 @@ impl Builder {
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::Call {
                         destination,
@@ -450,7 +436,6 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::CallValue {
                 callee,
@@ -462,7 +447,7 @@ impl Builder {
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::CallValue {
                         destination,
@@ -471,7 +456,6 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::CallImport {
                 name,
@@ -484,7 +468,7 @@ impl Builder {
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::CallImport {
                         destination,
@@ -495,11 +479,10 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::CallIntrinsic {
-                intrinsic,
-                target,
+            HirExpression::CallNative {
+                symbol,
+                return_type,
                 arguments,
                 span,
             } => {
@@ -507,21 +490,20 @@ impl Builder {
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
-                    MirInstruction::CallIntrinsic {
+                    MirInstruction::CallNative {
                         destination,
-                        intrinsic: *intrinsic,
-                        target: *target,
+                        symbol: symbol.clone(),
+                        return_type: return_type.clone(),
                         arguments,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::IntoIterator { value, span } => {
                 let source = self.expression(value)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::IntoIterator {
                         destination,
@@ -529,10 +511,10 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::ConstructRecord {
                 type_id,
+                expected,
                 variant,
                 fields,
                 span,
@@ -541,20 +523,21 @@ impl Builder {
                     .iter()
                     .map(|(name, value)| Ok((name.clone(), self.expression(value)?)))
                     .collect::<Result<_, CompileError>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::ConstructRecord {
                         destination,
                         type_id: *type_id,
+                        expected: expected.clone(),
                         variant: variant.clone(),
                         fields,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::ConstructTupleVariant {
                 type_id,
+                expected,
                 variant,
                 fields,
                 span,
@@ -563,50 +546,56 @@ impl Builder {
                     .iter()
                     .map(|value| self.expression(value))
                     .collect::<Result<_, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::ConstructTupleVariant {
                         destination,
                         type_id: *type_id,
+                        expected: expected.clone(),
                         variant: variant.clone(),
                         fields,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::ConstructUnitVariant {
                 type_id,
+                expected,
                 variant,
                 span,
             } => {
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::ConstructUnitVariant {
                         destination,
                         type_id: *type_id,
+                        expected: expected.clone(),
                         variant: variant.clone(),
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::Tuple { elements, span } => {
+            HirExpression::Tuple {
+                elements,
+                expected,
+                span,
+            } => {
                 let elements = elements
                     .iter()
                     .map(|element| self.expression(element))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BuildTuple {
+                        expected: expected.clone(),
                         destination,
                         elements,
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Array {
+                expected,
                 elements,
                 repeat,
                 span,
@@ -615,11 +604,12 @@ impl Builder {
                     .iter()
                     .map(|element| self.expression(element))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 if let Some(count) = repeat {
                     let count = self.expression(count)?;
                     self.emit(
                         MirInstruction::BuildRepeatArray {
+                            expected: expected.clone(),
                             destination,
                             value: elements[0],
                             count,
@@ -629,18 +619,18 @@ impl Builder {
                 } else {
                     self.emit(
                         MirInstruction::BuildArray {
+                            expected: expected.clone(),
                             destination,
                             elements,
                         },
                         *span,
                     );
                 }
-                Ok(destination)
             }
             HirExpression::Range { start, end, span } => {
                 let start = self.expression(start)?;
                 let end = self.expression(end)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BuildRange {
                         destination,
@@ -649,52 +639,68 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::OptionNone { span } => {
-                let destination = self.register();
-                self.emit(MirInstruction::BuildOptionNone { destination }, *span);
-                Ok(destination)
+            HirExpression::OptionNone { item_type, span } => {
+                let destination = self.result_register(target);
+                self.emit(
+                    MirInstruction::BuildOptionNone {
+                        destination,
+                        item_type: item_type.clone(),
+                    },
+                    *span,
+                );
             }
-            HirExpression::OptionSome { value, span } => {
+            HirExpression::OptionSome {
+                value,
+                item_type,
+                span,
+            } => {
                 let source = self.expression(value)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BuildOptionSome {
                         destination,
                         source,
+                        item_type: item_type.clone(),
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::ResultOk { value, span } => {
+            HirExpression::ResultOk {
+                value,
+                result_type,
+                span,
+            } => {
                 let source = self.expression(value)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BuildResultOk {
                         destination,
                         source,
+                        result_type: result_type.clone(),
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::ResultErr { value, span } => {
+            HirExpression::ResultErr {
+                value,
+                result_type,
+                span,
+            } => {
                 let source = self.expression(value)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::BuildResultErr {
                         destination,
                         source,
+                        result_type: result_type.clone(),
                     },
                     *span,
                 );
-                Ok(destination)
             }
             HirExpression::Try { operand, span } => {
                 let source = self.expression(operand)?;
-                let destination = self.register();
+                let destination = self.result_register(target);
                 self.emit(
                     MirInstruction::TryResult {
                         destination,
@@ -702,340 +708,29 @@ impl Builder {
                     },
                     *span,
                 );
-                Ok(destination)
             }
-            HirExpression::Match { value, arms, span } => self.match_expression(value, arms, *span),
+            HirExpression::Match { value, arms, span } => {
+                self.match_expression(value, arms, *span, target)?;
+            }
             HirExpression::If {
                 condition,
                 then_branch,
                 else_branch,
                 span,
-            } => self.if_expression(condition, then_branch, else_branch.as_deref(), *span),
+            } => {
+                self.if_expression(
+                    condition,
+                    then_branch,
+                    else_branch.as_deref(),
+                    *span,
+                    target,
+                )?;
+            }
             HirExpression::Block { statements, span } => {
-                if statements.is_empty() {
-                    Ok(self.unit(*span))
-                } else {
-                    self.statements(statements)
-                }
+                self.statements(statements, target, *span)?;
             }
         }
-    }
-
-    fn logical_expression(
-        &mut self,
-        left: &HirExpression,
-        operator: LogicalOp,
-        right: &HirExpression,
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let result = self.register();
-        let left = self.expression(left)?;
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: left,
-            },
-            span,
-        );
-        let right_block = self.block();
-        let exit_block = self.block();
-        let (then_block, else_block) = match operator {
-            LogicalOp::And => (right_block, exit_block),
-            LogicalOp::Or => (exit_block, right_block),
-        };
-        self.terminate(
-            MirTerminator::Branch {
-                condition: result,
-                then_block,
-                else_block,
-            },
-            span,
-        );
-        self.current = right_block;
-        let right = self.expression(right)?;
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: right,
-            },
-            span,
-        );
-        self.terminate(MirTerminator::Goto(exit_block), span);
-        self.current = exit_block;
-        Ok(result)
-    }
-
-    fn match_expression(
-        &mut self,
-        value: &HirExpression,
-        arms: &[HirMatchArm],
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let value = self.expression(value)?;
-        let result = self.register();
-        let join_block = self.block();
-
-        for arm in arms {
-            let matched = self.register();
-            self.emit(
-                MirInstruction::MatchPattern {
-                    destination: matched,
-                    source: value,
-                    pattern: arm.pattern.clone(),
-                },
-                arm.span,
-            );
-            let body_block = self.block();
-            let next_block = self.block();
-            self.terminate(
-                MirTerminator::Branch {
-                    condition: matched,
-                    then_block: body_block,
-                    else_block: next_block,
-                },
-                arm.span,
-            );
-
-            self.current = body_block;
-            self.emit(
-                MirInstruction::BindPattern {
-                    source: value,
-                    pattern: arm.pattern.clone(),
-                },
-                arm.span,
-            );
-            let arm_value = self.expression(&arm.expression)?;
-            if self.is_open() {
-                self.emit(
-                    MirInstruction::Move {
-                        destination: result,
-                        source: arm_value,
-                    },
-                    arm.span,
-                );
-                self.terminate(MirTerminator::Goto(join_block), arm.span);
-            }
-            self.current = next_block;
-        }
-
-        self.terminate(MirTerminator::MatchFail, span);
-        self.current = join_block;
-        Ok(result)
-    }
-
-    fn if_expression(
-        &mut self,
-        condition: &HirExpression,
-        then_branch: &[HirStatement],
-        else_branch: Option<&HirExpression>,
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let condition = self.expression(condition)?;
-        let then_block = self.block();
-        let else_block = self.block();
-        let join_block = self.block();
-        let result = self.register();
-        self.terminate(
-            MirTerminator::Branch {
-                condition,
-                then_block,
-                else_block,
-            },
-            span,
-        );
-
-        self.current = then_block;
-        let then_value = self.statements(then_branch)?;
-        if self.is_open() {
-            self.emit(
-                MirInstruction::Move {
-                    destination: result,
-                    source: then_value,
-                },
-                span,
-            );
-            self.terminate(MirTerminator::Goto(join_block), span);
-        }
-
-        self.current = else_block;
-        let else_value = else_branch
-            .map(|branch| self.expression(branch))
-            .transpose()?
-            .unwrap_or_else(|| self.unit(span));
-        if self.is_open() {
-            self.emit(
-                MirInstruction::Move {
-                    destination: result,
-                    source: else_value,
-                },
-                span,
-            );
-            self.terminate(MirTerminator::Goto(join_block), span);
-        }
-
-        self.current = join_block;
-        Ok(result)
-    }
-
-    fn while_statement(
-        &mut self,
-        condition: &HirExpression,
-        body: &[HirStatement],
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let condition_block = self.block();
-        let body_block = self.block();
-        let normal_exit = self.block();
-        let exit_block = self.block();
-        let result = self.register();
-        self.terminate(MirTerminator::Goto(condition_block), span);
-
-        self.current = condition_block;
-        let condition = self.expression(condition)?;
-        self.terminate(
-            MirTerminator::Branch {
-                condition,
-                then_block: body_block,
-                else_block: normal_exit,
-            },
-            span,
-        );
-
-        self.current = normal_exit;
-        let unit = self.unit(span);
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: unit,
-            },
-            span,
-        );
-        self.terminate(MirTerminator::Goto(exit_block), span);
-
-        self.loops.push(LoopContext {
-            continue_block: condition_block,
-            break_block: exit_block,
-            result,
-        });
-        self.current = body_block;
-        self.statements(body)?;
-        if self.is_open() {
-            self.terminate(MirTerminator::Goto(condition_block), span);
-        }
-        self.loops.pop();
-        self.current = exit_block;
-        Ok(result)
-    }
-
-    fn for_statement(
-        &mut self,
-        binding: LocalId,
-        iterable: &HirExpression,
-        body: &[HirStatement],
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let iterable = self.expression(iterable)?;
-        let iterator = self.register();
-        self.emit(
-            MirInstruction::IntoIterator {
-                destination: iterator,
-                source: iterable,
-            },
-            span,
-        );
-
-        let next_block = self.block();
-        let body_block = self.block();
-        let normal_exit = self.block();
-        let exit_block = self.block();
-        let item = self.register();
-        let result = self.register();
-        self.terminate(MirTerminator::Goto(next_block), span);
-
-        self.current = next_block;
-        self.terminate(
-            MirTerminator::IteratorNext {
-                iterator,
-                destination: item,
-                some_block: body_block,
-                none_block: normal_exit,
-            },
-            span,
-        );
-
-        self.current = normal_exit;
-        let unit = self.unit(span);
-        self.emit(
-            MirInstruction::Move {
-                destination: result,
-                source: unit,
-            },
-            span,
-        );
-        self.terminate(MirTerminator::Goto(exit_block), span);
-
-        self.loops.push(LoopContext {
-            continue_block: next_block,
-            break_block: exit_block,
-            result,
-        });
-        self.current = body_block;
-        self.emit(
-            MirInstruction::InitLocal {
-                local: binding,
-                source: item,
-            },
-            span,
-        );
-        self.statements(body)?;
-        if self.is_open() {
-            self.terminate(MirTerminator::Goto(next_block), span);
-        }
-        self.loops.pop();
-        self.current = exit_block;
-        Ok(result)
-    }
-
-    fn loop_statement(
-        &mut self,
-        body: &[HirStatement],
-        span: Span,
-    ) -> Result<Register, CompileError> {
-        let body_block = self.block();
-        let exit_block = self.block();
-        let result = self.register();
-        self.terminate(MirTerminator::Goto(body_block), span);
-        self.loops.push(LoopContext {
-            continue_block: body_block,
-            break_block: exit_block,
-            result,
-        });
-        self.current = body_block;
-        self.statements(body)?;
-        if self.is_open() {
-            self.terminate(MirTerminator::Goto(body_block), span);
-        }
-        self.loops.pop();
-        self.current = exit_block;
-        Ok(result)
-    }
-
-    fn unit(&mut self, span: Span) -> Register {
-        self.constant(HirLiteral::Unit, span)
-    }
-
-    fn constant(&mut self, value: HirLiteral, span: Span) -> Register {
-        let constant = self.constants.len();
-        self.constants.push(value);
-        let destination = self.register();
-        self.emit(
-            MirInstruction::LoadConstant {
-                destination,
-                constant,
-            },
-            span,
-        );
-        destination
+        Ok(())
     }
 
     fn register(&mut self) -> Register {
@@ -1055,6 +750,26 @@ impl Builder {
 
     fn emit(&mut self, instruction: MirInstruction, span: Span) {
         if self.is_open() {
+            // Link at the access, so an untaken branch may mention a later initializer.
+            let root = match &instruction {
+                MirInstruction::TakeLocal { local, .. }
+                | MirInstruction::StoreLocal { local, .. }
+                | MirInstruction::BorrowLocal { local, .. } => Some(*local),
+                MirInstruction::TakePlace { place, .. }
+                | MirInstruction::StorePlace { place, .. }
+                | MirInstruction::BorrowPlace { place, .. } => Some(place.local),
+                _ => None,
+            };
+            if let Some(local) = root
+                && let Some(&slot) = self.module_aliases.get(&local)
+            {
+                self.blocks[self.current]
+                    .instructions
+                    .push(SpannedInstruction {
+                        instruction: MirInstruction::BindModuleLocal { local, slot },
+                        span,
+                    });
+            }
             self.blocks[self.current]
                 .instructions
                 .push(SpannedInstruction { instruction, span });

@@ -1,0 +1,3 @@
+mod model { pub struct HashSet<T> { item: T } }
+use model::HashSet as UserSet;
+<UserSet<i32> as Default>::default()

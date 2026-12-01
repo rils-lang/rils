@@ -1,0 +1,8 @@
+#[derive(Clone, Copy)]
+struct Holder<T> { value: T }
+fn main() {
+    let value = Holder { value: "owned" };
+    let first = value;
+    let second = value;
+}
+main()

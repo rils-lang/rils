@@ -1,0 +1,16 @@
+use core::hash::Hasher as HashState;
+struct Key { value: u8 }
+impl PartialEq for Key { fn eq(&self, other: &Self) -> bool { self.value % 5u8 == other.value % 5u8 } }
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [self.value % 5u8];
+        state.write(&bytes);
+    }
+}
+let insert = HashMap::<Key, i32>::insert;
+let query = HashMap::<Key, i32>::get_cloned;
+let mut map = HashMap::<Key, i32>::new();
+insert(&mut map, Key { value: 2u8 }, 11);
+let key = Key { value: 7u8 };
+query(&map, &key).unwrap() == 11

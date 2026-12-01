@@ -1,0 +1,7 @@
+fn Some(value: i32) -> i32 { value + 20 }
+fn check() -> bool {
+    let value = Some(22);
+    let native: Option<i32> = core::option::Option::Some(value);
+    native.unwrap() == 42
+}
+check()

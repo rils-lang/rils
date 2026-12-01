@@ -1,0 +1,21 @@
+impl CounterStatus for Counter {
+    fn remaining(&self) -> i32 { self.end - self.current }
+}
+
+impl Iterator for Counter {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= self.end { return None; }
+        let current = self.current;
+        self.current = current + 1;
+        Some(current)
+    }
+}
+
+let counter = Counter { current: 1, end: 4 };
+let remaining = counter.remaining();
+let converted = counter.into_iter();
+let mut total = 0;
+for item in converted { total = total + item; }
+remaining == 3 && total == 6

@@ -1,14 +1,19 @@
 pub mod hir;
-mod host;
 pub mod mir;
 
-pub use host::{
-    HOST_CONTRACT_ABI_VERSION, HOST_CONTRACT_HASH_ALGORITHM, HOST_MANIFEST_FORMAT_VERSION,
-    HOST_MANIFEST_HEADER_SIZE, HOST_MANIFEST_JSON_FORMAT_VERSION, HOST_MANIFEST_JSON_MAX_BYTES,
-    HOST_MANIFEST_MAGIC, HOST_MANIFEST_MAX_BYTES, HOST_MANIFEST_MAX_FUNCTIONS,
+pub use rils_frontend::{
+    analyze_program_with_host_and_source_id_and_external_exports, analyze_with_host,
+    analyze_with_host_and_source_id_and_external_exports,
+};
+pub use rils_host::{
+    HOST_CONTRACT_ABI_VERSION, HOST_CONTRACT_HASH_ALGORITHM, HOST_INLINE_VALUE_MAX_BYTES,
+    HOST_INLINE_VALUE_MAX_FIELDS, HOST_MANIFEST_FORMAT_VERSION, HOST_MANIFEST_HEADER_SIZE,
+    HOST_MANIFEST_JSON_FORMAT_VERSION, HOST_MANIFEST_JSON_MAX_BYTES, HOST_MANIFEST_MAGIC,
+    HOST_MANIFEST_MAX_BYTES, HOST_MANIFEST_MAX_ENUM_VARIANTS, HOST_MANIFEST_MAX_FUNCTIONS,
     HOST_MANIFEST_MAX_MODULES, HOST_MANIFEST_MAX_PARAMETERS, HOST_MANIFEST_MAX_TYPES, HostCallKind,
-    HostContract, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver, HostThreadAffinity,
-    HostTypeDeclaration, HostTypeTransport,
+    HostContract, HostEnumDefinition, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver,
+    HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueFieldType,
+    HostValueLayout,
 };
 
 mod ast {
@@ -27,9 +32,8 @@ mod types {
 use std::{error::Error, fmt};
 
 use rils_frontend::{
-    analysis::DiagnosticSeverity,
     ast::Program,
-    source::{SourceFile, Span},
+    source::{SourceFile, SourceId, Span},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,169 +127,193 @@ pub fn compile_program_with_host_and_sources(
     host: &HostContract,
     sources: Vec<SourceFile>,
 ) -> Result<mir::MirProgram, CompileError> {
+    compile_program_with_host_and_sources_and_entry(program, host, sources, None)
+}
+
+fn check_loaded_modules(statements: &[ast::Stmt]) -> Result<(), CompileError> {
+    for statement in statements {
+        if let ast::Stmt::Module {
+            name,
+            statements,
+            span,
+            ..
+        } = statement
+        {
+            let statements = statements.as_ref().ok_or_else(|| {
+                CompileError::unsupported(
+                    format!(
+                        "external module '{}' has not been loaded; use compile_file",
+                        name
+                    ),
+                    *span,
+                )
+            })?;
+            check_loaded_modules(statements)?;
+        }
+    }
+    Ok(())
+}
+
+fn compile_program_with_host_and_sources_and_entry(
+    program: &Program,
+    host: &HostContract,
+    mut sources: Vec<SourceFile>,
+    entry: Option<(rils_frontend::SourceId, String)>,
+) -> Result<mir::MirProgram, CompileError> {
+    check_loaded_modules(&program.statements)?;
     let mut program = program.clone();
-    let signatures = host.signatures();
-    let host_types = host
-        .types()
-        .map(|declaration| declaration.name.clone())
-        .collect();
-    if let Some(error) = rils_frontend::resolve_host_type_names(&mut program, &host_types)
-        .into_iter()
-        .next()
-    {
-        return Err(CompileError::new(error.message, error.span));
-    }
-    rils_frontend::resolve_numeric_literals_with_host_functions(&mut program, &signatures)
-        .map_err(|error| CompileError::new(error.message, error.span))?;
-    let analysis = rils_frontend::analysis::analyze_program_with_host_declarations(
+    rils_frontend::append_bytecode_builtin_impls(&mut program, SourceId::UNKNOWN);
+    let mut analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
         &program,
-        &signatures,
-        &host_types,
-    );
-    if let Some(diagnostic) = analysis
-        .diagnostics
-        .into_iter()
-        .find(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
-    {
-        return Err(CompileError::new(diagnostic.message, diagnostic.span));
-    }
-    mir::lower(hir::lower_with_host(
-        &program,
+        SourceId::UNKNOWN,
         host,
-        &analysis.expression_types,
+        &std::collections::HashMap::new(),
+    );
+    if let Some(error) = analysis.host_type_resolutions.errors().first() {
+        return Err(CompileError::new(error.message.clone(), error.span));
+    }
+    if let Some(diagnostic) = analysis.first_error() {
+        return Err(CompileError::new(
+            diagnostic.message.clone(),
+            diagnostic.span,
+        ));
+    }
+    if analysis.typeck_results.has_trait_default_calls() {
+        rils_frontend::append_bytecode_trait_defaults(&mut program, SourceId::UNKNOWN);
+        analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
+            &program,
+            SourceId::UNKNOWN,
+            host,
+            &std::collections::HashMap::new(),
+        );
+        if let Some(error) = analysis.host_type_resolutions.errors().first() {
+            return Err(CompileError::new(error.message.clone(), error.span));
+        }
+        if let Some(diagnostic) = analysis.first_error() {
+            return Err(CompileError::new(
+                diagnostic.message.clone(),
+                diagnostic.span,
+            ));
+        }
+    }
+    sources.extend(program.generated_sources.iter().cloned());
+    let entry = entry
+        .map(|(source, module_path)| {
+            analysis
+                .def_map
+                .definitions()
+                .find(|definition| {
+                    definition.name == "main"
+                        && definition.span.source == source
+                        && definition.kind == rils_frontend::semantic::SymbolKind::Function
+                        && definition.container
+                            == Some(rils_frontend::SymbolContainer::Module(module_path.clone()))
+                })
+                .map(|definition| definition.id)
+                .ok_or_else(|| {
+                    CompileError::new(
+                        "project entry definition was not preserved during analysis",
+                        Span::default(),
+                    )
+                })
+        })
+        .transpose()?;
+    mir::lower(hir::lower_with_host(
+        &program, host, &analysis, sources, entry,
+    )?)
+}
+
+pub fn compile_program_with_host_and_session(
+    host: &HostContract,
+    session: &rils_frontend::CompilationSession,
+    project: rils_frontend::ProjectId,
+) -> Result<mir::MirProgram, CompileError> {
+    let Some(semantics) = session.project(project) else {
+        return Err(CompileError::new(
+            "compilation project is not registered in this session",
+            Span::default(),
+        ));
+    };
+    let syntax = session.project_syntax(project).ok_or_else(|| {
+        CompileError::new(
+            "compilation project has no registered syntax state",
+            Span::default(),
+        )
+    })?;
+    let original_analysis = session.project_analysis(project, host).ok_or_else(|| {
+        CompileError::new(
+            "compilation session has no current project analysis for this host contract",
+            Span::default(),
+        )
+    })?;
+    if let Some(error) = original_analysis.host_type_resolutions.errors().first() {
+        return Err(CompileError::new(error.message.clone(), error.span));
+    }
+    if let Some(diagnostic) = original_analysis.first_error() {
+        return Err(CompileError::new(
+            diagnostic.message.clone(),
+            diagnostic.span,
+        ));
+    }
+    let mut syntax = syntax.clone();
+    if syntax.roots().len() == 0 {
+        syntax.push_root(Program {
+            statements: Vec::new(),
+            language_declaration_spans: Vec::new(),
+            type_references: Vec::new(),
+            macros: Vec::new(),
+            generated_sources: Vec::new(),
+        });
+    }
+    let analysis = {
+        if let Some(root) = syntax.roots_mut().next() {
+            rils_frontend::append_bytecode_builtin_impls(root, SourceId::UNKNOWN);
+            if original_analysis.typeck_results.has_trait_default_calls() {
+                rils_frontend::append_bytecode_trait_defaults(root, SourceId::UNKNOWN);
+            }
+        }
+        for (module, unit) in syntax.modules_mut() {
+            let source = semantics
+                .module_graph()
+                .module(module)
+                .and_then(|module| module.source)
+                .unwrap_or(SourceId::UNKNOWN);
+            if original_analysis.typeck_results.has_trait_default_calls() {
+                rils_frontend::append_bytecode_trait_defaults(unit, source);
+            }
+        }
+        let analysis =
+            rils_frontend::analyze_project_with_host(&syntax, semantics.module_graph(), host);
+        if let Some(error) = analysis.host_type_resolutions.errors().first() {
+            return Err(CompileError::new(error.message.clone(), error.span));
+        }
+        if let Some(diagnostic) = analysis.first_error() {
+            return Err(CompileError::new(
+                diagnostic.message.clone(),
+                diagnostic.span,
+            ));
+        }
+        analysis
+    };
+    let entry = rils_frontend::source_file::project_entry(semantics, &syntax, &analysis)
+        .map_err(|e| CompileError::new(e.message, e.span))?;
+    let mut sources = session.sources().source_files();
+    sources.extend(syntax.root_program().generated_sources);
+    sources.extend(
+        syntax
+            .modules()
+            .flat_map(|(_, program)| program.generated_sources.iter().cloned()),
+    );
+    mir::lower(hir::lower_project_with_host(
+        &syntax,
+        semantics.module_graph(),
+        host,
+        &analysis,
         sources,
+        entry,
     )?)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{compile, compile_with_host};
-    use crate::{HostContract, HostReceiver, HostTypeTransport};
-    use rils_frontend::{FunctionSignature, IntegerType, Type};
-
-    #[test]
-    fn compiles_source_through_static_analysis_hir_and_mir() {
-        let program = compile("fn add(left: i32, right: i32) -> i32 { left + right } add(1, 2)")
-            .expect("source should lower to MIR");
-
-        assert_eq!(program.entry, 0);
-        assert_eq!(program.functions.len(), 2);
-        assert!(
-            program
-                .functions
-                .iter()
-                .all(|function| !function.blocks.is_empty())
-        );
-    }
-
-    #[test]
-    fn rejects_static_errors_before_lowering() {
-        let error = match compile("let value = 1; value = 2;") {
-            Ok(_) => panic!("assignment should fail"),
-            Err(error) => error,
-        };
-
-        assert!(error.message.contains("immutable"));
-    }
-
-    #[test]
-    fn lowers_host_receiver_method_calls() {
-        let mut host = HostContract::new();
-        host.register_function_with_options_and_receiver(
-            900,
-            "unity::game_object::active_self",
-            FunctionSignature::fixed(vec![Type::named("HostHandle")], Type::Bool),
-            "unity.game_object",
-            crate::HostCallKind::Direct,
-            crate::HostThreadAffinity::MainThread,
-            Some(HostReceiver::Ref),
-        )
-        .unwrap();
-        compile_with_host(
-            "fn check(object: HostHandle) -> bool { object.active_self() }",
-            &host,
-        )
-        .expect("host receiver calls should lower");
-    }
-
-    #[test]
-    fn lowers_inherited_named_host_receiver_methods() {
-        let mut host = HostContract::new();
-        host.register_type(
-            "unity_engine::Object",
-            None::<&str>,
-            HostTypeTransport::HostHandle,
-        )
-        .unwrap();
-        host.register_type(
-            "unity_engine::GameObject",
-            Some("unity_engine::Object"),
-            HostTypeTransport::HostHandle,
-        )
-        .unwrap();
-        host.register_function_with_options_and_receiver(
-            901,
-            "unity_engine::object::instance_id",
-            FunctionSignature::fixed(
-                vec![Type::named("unity_engine::Object")],
-                Type::Integer(IntegerType::I64),
-            ),
-            "unity_engine.object",
-            crate::HostCallKind::Direct,
-            crate::HostThreadAffinity::MainThread,
-            Some(HostReceiver::Ref),
-        )
-        .unwrap();
-        compile_with_host(
-            "fn id(object: unity_engine::GameObject) -> i64 { object.instance_id() }",
-            &host,
-        )
-        .expect("derived host types should inherit receiver methods");
-
-        for source in [
-            "use unity_engine::*; fn id(object: GameObject) -> i64 { object.instance_id() }",
-            "use unity_engine::GameObject; fn id(object: GameObject) -> i64 { object.instance_id() }",
-            "use unity_engine::GameObject as Go; fn id(object: Go) -> i64 { object.instance_id() }",
-            "fn id(object: GameObject) -> i64 { object.instance_id() } use unity_engine::*;",
-            "mod nested { use unity_engine::*; fn id(object: GameObject) -> i64 { object.instance_id() } }",
-            "use unity_engine::GameObject as Go; struct Holder { object: Go }",
-        ] {
-            compile_with_host(source, &host)
-                .expect("imported host type identities should be canonical before lowering");
-        }
-    }
-
-    #[test]
-    fn reports_missing_and_ambiguous_host_type_imports_before_lowering() {
-        let mut host = HostContract::new();
-        for name in ["alpha::Object", "beta::Object"] {
-            host.register_type(name, None::<&str>, HostTypeTransport::HostHandle)
-                .unwrap();
-        }
-
-        let missing = match compile_with_host("fn inspect(value: Object) {}", &host) {
-            Ok(_) => panic!("unimported host type should fail"),
-            Err(error) => error,
-        };
-        assert!(
-            missing
-                .message
-                .contains("host type `Object` is not in scope")
-        );
-
-        let ambiguous = match compile_with_host(
-            "use alpha::*; use beta::*; fn inspect(value: Object) {}",
-            &host,
-        ) {
-            Ok(_) => panic!("ambiguous host type should fail"),
-            Err(error) => error,
-        };
-        assert!(
-            ambiguous
-                .message
-                .contains("host type `Object` is ambiguous")
-        );
-        assert!(ambiguous.message.contains("alpha::Object"));
-        assert!(ambiguous.message.contains("beta::Object"));
-    }
-}
+#[path = "../tests/unit/compiler.rs"]
+mod tests;

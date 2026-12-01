@@ -1,0 +1,11 @@
+let counter = 10;
+use self::counter as local_alias;
+fn helper() -> i32 { counter }
+mod child {
+    fn parameter(counter: i32) -> i32 { counter }
+    fn check() {
+        let before = helper();
+        let counter = 20;
+        let after = counter;
+    }
+}

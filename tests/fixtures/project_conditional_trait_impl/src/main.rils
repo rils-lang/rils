@@ -1,0 +1,11 @@
+use crate::api::Tagged;
+
+struct Wrapper<T> {
+    value: T,
+}
+
+impl<T: Clone> Tagged for Wrapper<T> {}
+
+fn require<T: Tagged>(value: T) -> bool { true }
+
+fn main() -> bool { require(Wrapper { value: 42 }) }

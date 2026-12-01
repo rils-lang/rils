@@ -1,0 +1,10 @@
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    struct Key { value: i32 }
+    pub fn check() {
+        let mut map = NativeMap::<Key, i32>::new();
+        map.insert(Key { value: 1 }, 42);
+    }
+}
+custom::check()

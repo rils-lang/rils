@@ -1,0 +1,6 @@
+mod other { pub trait Hash {} }
+#[derive(Eq)]
+struct Key { value: i32 }
+impl other::Hash for Key {}
+let mut map = HashMap::new();
+map.insert(Key { value: 1 }, 42);

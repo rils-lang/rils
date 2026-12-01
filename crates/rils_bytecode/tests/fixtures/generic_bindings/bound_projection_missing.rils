@@ -1,0 +1,2 @@
+fn invalid<T>(value: T::Item) -> T::Item { value }
+true

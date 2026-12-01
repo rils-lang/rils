@@ -1,0 +1,5 @@
+trait Convert<U> { type Item; }
+struct Holder<T> { value: T }
+impl<T> Convert<bool> for Holder<T> { type Item = T; }
+fn identity<T: Convert<bool>>(value: T::Item) -> T::Item { value }
+identity::<Holder<i32>>(42) == 42

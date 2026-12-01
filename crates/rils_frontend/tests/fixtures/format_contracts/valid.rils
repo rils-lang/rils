@@ -1,0 +1,16 @@
+mod model {
+    pub struct Label { pub value: i32 }
+    impl core::fmt::Debug for Label {
+        fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+            formatter.write_str("label")
+        }
+    }
+}
+struct Show<T> { item: T }
+impl<T: Debug> Show<T> {
+    fn show(&self) { println!("{:?}", &self.item); }
+}
+let value = model::Label { value: 1 };
+println!("{:?} {:x} {:e}", &value, 255i32, 1.5f64);
+let show = Show { item: "text" };
+show.show();

@@ -1,0 +1,6 @@
+[project]
+name = "client"
+src = "src"
+
+[dependencies.libdata]
+path = "../libdata"

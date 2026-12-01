@@ -1,0 +1,19 @@
+struct Digit { value: i32 }
+impl PartialEq for Digit {
+    fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+}
+#[derive(PartialEq)]
+struct Pair { digit: Digit, text: string }
+#[derive(PartialEq)]
+struct Generic<T> { value: T }
+#[derive(PartialEq)]
+enum Choice { Empty, Number(Digit), Named { value: Digit } }
+let left = Pair { digit: Digit { value: 11 }, text: "same" };
+let right = Pair { digit: Digit { value: 21 }, text: "same" };
+let a = Choice::Number(Digit { value: 12 });
+let b = Choice::Number(Digit { value: 22 });
+let c = Choice::Named { value: Digit { value: 12 } };
+let d = Choice::Named { value: Digit { value: 22 } };
+let generic_left = Generic { value: Digit { value: 11 } };
+let generic_right = Generic { value: Digit { value: 21 } };
+(left == right) && (generic_left == generic_right) && (a == b) && (c == d) && (a != c) && (Choice::Empty == Choice::Empty)

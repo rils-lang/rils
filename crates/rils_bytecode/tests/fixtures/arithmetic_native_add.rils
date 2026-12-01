@@ -1,0 +1,6 @@
+let a: i32 = 20;
+let b: i32 = 22;
+let operator = a + b;
+let method = a.add(b);
+let qualified = <i32 as core::ops::Add>::add(a, b);
+operator == 42 && method == operator && qualified == operator

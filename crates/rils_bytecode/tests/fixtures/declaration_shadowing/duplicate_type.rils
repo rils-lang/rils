@@ -1,0 +1,4 @@
+mod inner {
+    struct Item { value: i32 }
+    struct Item { value: bool }
+}

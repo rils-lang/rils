@@ -1,0 +1,15 @@
+mod api {
+    pub trait Source { type Item; }
+    impl Source for i32 { type Item = bool; }
+    pub struct Projected<T: Source = i32, U = T::Item> { first: T, second: U }
+    pub struct Item { value: i32 }
+    pub struct Pair<T = Item, U = Vec<T>> { first: T, rest: U }
+    pub enum Choice<T = Item, E = bool> { Value(T), Error(E), Empty }
+    pub type Alias<T = Item> = Pair<T>;
+    pub trait Pick<T = Item> { fn pick(&self, value: T) -> i32; }
+}
+mod consumer {
+    struct Item { value: bool }
+    use crate::api::Alias as Imported;
+    type Local = Imported;
+}

@@ -1,0 +1,6 @@
+mod foreign {
+    pub struct string { value: i32 }
+}
+use foreign::string as ForeignString;
+
+let value: ForeignString = string::default();

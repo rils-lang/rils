@@ -1,0 +1,20 @@
+enum Counter { Next(i32), Done }
+impl Counter {
+    fn next(&mut self) -> Option<i32> { None }
+}
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        let value = match self { Counter::Next(value) => *value, Counter::Done => 3 };
+        if value < 3 {
+            *self = Counter::Next(value + 1);
+            Some(value)
+        } else {
+            *self = Counter::Done;
+            None
+        }
+    }
+}
+let mut total = 0;
+for value in Counter::Next(1) { total = total + value; }
+total == 3

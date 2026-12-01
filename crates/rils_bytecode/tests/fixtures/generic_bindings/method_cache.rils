@@ -1,0 +1,7 @@
+struct Holder<T> { value: T }
+impl<T> Holder<T> {
+    fn new(value: T) -> Self { Holder { value: value } }
+    fn into_inner(self) -> T { self.value }
+    fn unused<U>(self, other: U) -> U { other }
+}
+Holder::new(1).into_inner() == 1 && Holder::new(true).into_inner() && Holder::new(2).into_inner() == 2

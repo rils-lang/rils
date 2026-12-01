@@ -1,0 +1,13 @@
+use bridge::*;
+use other::*;
+let result = read();
+mod bridge { pub use crate::api::*; }
+mod other { pub use crate::api::read; }
+mod api { pub use crate::implementation::answer as read; }
+mod implementation {
+    use super::number as seed;
+    fn hidden() -> i32 { 2 }
+    pub fn answer() -> i32 { seed() + hidden() }
+}
+fn number() -> i32 { 40 }
+result == 42

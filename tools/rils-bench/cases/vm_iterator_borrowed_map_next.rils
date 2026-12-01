@@ -1,0 +1,26 @@
+// Eight inserts occur once per invocation, outside the work loop.
+// The measured loop creates and consumes iterators, not repeatedly growing a map.
+pub fn run(limit: i32) -> i32 {
+    let mut values: HashMap<i32, i32> = HashMap::new();
+    values.insert(1, 1);
+    values.insert(2, 2);
+    values.insert(3, 3);
+    values.insert(4, 4);
+    values.insert(5, 5);
+    values.insert(6, 6);
+    values.insert(7, 7);
+    values.insert(8, 8);
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        let mut iterator = values.iter();
+        loop {
+            let item = iterator.next();
+            if item.is_none() { break; }
+            let value = item.unwrap();
+            total = total + (*value.1);
+        }
+        round = round + 1;
+    }
+    total
+}

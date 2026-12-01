@@ -1,0 +1,6 @@
+impl<T, const N: usize> [T; N] {
+    fn len(&self) -> usize {}
+}
+impl<T> [T] {
+    fn len(&self) -> usize {}
+}

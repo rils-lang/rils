@@ -1,0 +1,16 @@
+use std::collections::HashSet as Keys;
+mod api { pub use std::collections::HashSet as Tags; }
+
+mod local {
+    pub struct HashSet { pub value: i32 }
+    pub fn make() -> HashSet { HashSet { value: 0 } }
+}
+
+fn main() {
+    let mut set = HashSet::new();
+    set.insert(9);
+    let explicit = HashSet::<i32>::new();
+    let annotated: HashSet<i32> = Keys::new();
+    let exported = api::Tags::<i32>::new();
+    let other: local::HashSet = local::make();
+}

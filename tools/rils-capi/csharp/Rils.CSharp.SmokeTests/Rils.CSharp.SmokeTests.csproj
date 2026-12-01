@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Rils.CSharp\Rils.CSharp.csproj" />
+    <None Update="Fixtures\BytecodeCounter\*.rils" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\dist\win-x64\rils_capi.dll"
           Link="rils_capi.dll"
           CopyToOutputDirectory="PreserveNewest" />

@@ -1,0 +1,194 @@
+//! Discharge an omitted associated owner's impl bounds at the path that introduced them.
+use super::*;
+
+pub(super) struct PendingInherentBounds {
+    span: Span,
+    member: String,
+    signature: Type,
+    requirements: Vec<(Type, Type)>,
+    assumptions: HashMap<String, Type>,
+    pub(super) call: Option<(ExprId, Vec<(ExprId, Type)>)>,
+}
+
+impl Inferencer<'_> {
+    pub(super) fn declared_associated_function_type(
+        &mut self,
+        id: ExprId,
+        span: Span,
+        segments: &[String],
+        arguments: &[Type],
+    ) -> Option<Type> {
+        let member = segments.last()?;
+        let mut owner = self.with_parameter_bounds(&self.associated_owner(segments, arguments)?);
+        if let Type::Named { name, arguments } = &mut owner
+            && arguments.is_empty()
+            && let Some(definition) = self.types.get(name)
+        {
+            arguments.extend(
+                definition
+                    .generic_parameters
+                    .iter()
+                    .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+            );
+        }
+        let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
+        if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
+            return Some(signature);
+        }
+        if !trait_owner
+            && let Some(signature) = self.builtin_impl_function_type(&owner, None, member, false)
+        {
+            return Some(signature);
+        }
+        let instance = match self
+            .declaration_types
+            .source_method_instance(&owner, member)
+        {
+            Some(instance) => instance,
+            None if arguments.is_empty() && segments[..segments.len() - 1] != ["Self"] => self
+                .declaration_types
+                .inherent_method_template(&owner, member)?,
+            None => return None,
+        };
+        let Type::Named { name, .. } = owner else {
+            return None;
+        };
+        if !self.declaration_types.is_declared_type(&name) {
+            return None;
+        }
+        let definition = self.types.get(&name)?;
+        let method = definition
+            .methods
+            .get(&instance.definition)?
+            .substitute(&instance.bindings);
+        let signature = if let Some(receiver) =
+            definition.method_receivers.get(&instance.definition)
+            && let Type::Function {
+                parameters: Some(parameters),
+                return_type,
+            } = method
+        {
+            let mut parameters = parameters;
+            parameters.insert(0, receiver.substitute(&instance.bindings));
+            Type::function(parameters, *return_type)
+        } else {
+            method
+        };
+        if !instance.missing_bounds.is_empty() {
+            self.defer_inherent_bounds(id, span, member, &signature, instance.missing_bounds);
+        }
+        Some(signature)
+    }
+
+    pub(super) fn with_parameter_bounds(&self, ty: &Type) -> Type {
+        calls::map_type(ty, &mut |ty| {
+            let name = match ty {
+                Type::BoundVariable { .. } => return Some(ty.clone()),
+                Type::Variable(name) => name,
+                Type::Named { name, arguments } if arguments.is_empty() => name,
+                _ => return None,
+            };
+            let binding = &self.lookup(name)?.ty;
+            matches!(binding, Type::BoundVariable { name: parameter, .. } if parameter == name)
+                .then(|| self.syntax_type(binding))
+        })
+    }
+
+    fn defer_inherent_bounds(
+        &mut self,
+        id: ExprId,
+        span: Span,
+        member: &str,
+        signature: &Type,
+        requirements: Vec<(Type, Type)>,
+    ) {
+        let assumptions = self
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.iter())
+            .filter(|(name, b)| matches!(&b.ty, Type::BoundVariable { name: p, .. } if p == *name))
+            .map(|(name, b)| (name.clone(), self.syntax_type(&b.ty)))
+            .collect();
+        self.pending_inherent_bounds.insert(
+            id,
+            PendingInherentBounds {
+                span: crate::analysis::member_name_span(span, member),
+                member: member.into(),
+                signature: signature.clone(),
+                requirements,
+                assumptions,
+                call: None,
+            },
+        );
+    }
+
+    pub(super) fn check_pending_inherent_bounds(&mut self) {
+        for (id, mut pending) in std::mem::take(&mut self.pending_inherent_bounds) {
+            let types = &self.result.expression_types_by_id;
+            let signature = match pending.call.take() {
+                Some((result, args)) => Type::function(
+                    args.into_iter()
+                        .map(|(id, original)| {
+                            if known_owner_arguments(&original).is_type_witness() {
+                                original
+                            } else {
+                                types[&id].clone()
+                            }
+                        })
+                        .collect(),
+                    known_owner_arguments(&types[&result]),
+                ),
+                None => types[&id].clone(),
+            };
+            if let Err(message) = pending.check_signature(&signature, &self.declaration_types) {
+                let span = pending.span;
+                let error = crate::analysis::AnalysisDiagnostic::error(message, span);
+                self.unresolved.insert(id, (span, error));
+            }
+        }
+    }
+}
+
+impl PendingInherentBounds {
+    fn check_signature(
+        &self,
+        actual: &Type,
+        declarations: &crate::semantic::DeclarationTypeResolver,
+    ) -> Result<(), String> {
+        let bindings = crate::semantic::associated_signature_bindings(&self.signature, actual)
+            .ok_or_else(|| {
+                format!(
+                    "cannot infer consistent owner type arguments for method `{}`",
+                    self.member
+                )
+            })?;
+        let instantiate = |ty: &Type| {
+            known_owner_arguments(&ty.substitute(&bindings).substitute(&self.assumptions))
+        };
+        for (actual, required) in &self.requirements {
+            let actual = instantiate(actual);
+            let required = instantiate(required);
+            if !actual.is_type_witness() || !required.is_type_witness() {
+                return Err(format!(
+                    "cannot infer the owner type arguments for method `{}`",
+                    self.member
+                ));
+            }
+            if declarations.trait_obligation(&actual, &required)
+                != crate::semantic::TraitObligation::Satisfied
+            {
+                return Err(format!(
+                    "type `{actual}` does not implement required trait `{required}` for method `{}`",
+                    self.member
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn known_owner_arguments(ty: &Type) -> Type {
+    calls::map_type(ty, &mut |ty| {
+        matches!(ty, Type::Variable(name) if name.starts_with('#')).then_some(Type::Unknown)
+    })
+}

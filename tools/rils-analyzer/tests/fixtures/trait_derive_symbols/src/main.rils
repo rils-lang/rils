@@ -1,0 +1,65 @@
+use core::iter::Iterator as Steps;
+use core::ops::Add as Sum;
+use core::clone::Clone as Duplicate;
+
+#[derive(Clone, Debug)]
+struct Ticket { number: i32 }
+
+#[derive(Clone, Debug)]
+enum Mode {
+    Idle,
+    Busy(i32),
+}
+
+fn iter<I: Iterator>(items: I) {}
+fn into<C: IntoIterator>(items: C) {}
+fn alias<I: Steps>(items: I) {}
+fn qualified<I: core::iter::Iterator>(items: I) {}
+fn add_bound<T: Sum<i32>>(value: T) {}
+fn duplicate<T: Clone>(value: T) -> T { value.clone() }
+
+trait Inspect { fn inspect(&self) -> i32; }
+struct Envelope<T> { value: T }
+impl<T: Clone> Inspect for Envelope<T> {
+    fn inspect(&self) -> i32 { 1 }
+}
+struct Meter { value: i32 }
+impl Inspect for Meter { fn inspect(&self) -> i32 { self.value } }
+impl Meter { fn inspect(&self) -> bool { true } }
+trait Echo { fn echo<U>(&self, item: U) -> U; }
+impl Echo for Meter { fn echo<U>(&self, item: U) -> U { item } }
+fn from_bound<T: Echo>(value: T) -> bool { value.echo(true) }
+
+impl Iterator for Ticket {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+}
+
+mod local {
+    pub struct Iterator { count: i32 }
+    fn peek(value: Iterator) -> i32 { value.count }
+    fn generic<IntoIterator>(value: IntoIterator) {}
+}
+
+fn main() {
+    let item: Option<i32> = Some(42);
+    let direct = Clone::clone(&item);
+    let dotted = item.clone();
+    let qualified = <Option<i32> as Clone>::clone(&item);
+    let aliased = Duplicate::clone(&item);
+    let pair: Result<i32, bool> = Ok(7);
+    let other = pair.clone();
+    let envelope = Envelope { value: 4i32 };
+    let inspected = envelope.inspect();
+    let also_inspected = Inspect::inspect(&envelope);
+    let meter = Meter { value: 1 };
+    let inherent = meter.inspect();
+    let via_trait = Inspect::inspect(&meter);
+    let echoed = meter.echo(true);
+    let explicit = Echo::echo(&meter, true);
+    let array = [1i32, 2i32];
+    let iterator = array.into_iter();
+    let ticket = Ticket { number: 7 };
+    let copy = Clone::clone(&ticket);
+    let another = ticket.clone();
+}

@@ -1,0 +1,6 @@
+struct Wrapper<T> { value: T }
+impl<T> PartialEq<T> for Wrapper<T> {
+    fn eq(&self, other: &T) -> bool { true }
+}
+let value = Wrapper { value: 3i32 };
+(value == 4i32) && !(value != 4i32) && value.value == 3

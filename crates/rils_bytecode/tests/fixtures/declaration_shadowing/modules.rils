@@ -1,0 +1,7 @@
+mod values { pub fn answer() -> i32 { 42 } }
+mod inner {
+    pub mod values { pub fn answer() -> bool { true } }
+    pub fn answer() -> bool { values::answer() }
+    pub fn outer_answer() -> i32 { crate::values::answer() }
+}
+values::answer() == 42 && inner::values::answer() && inner::answer() && inner::outer_answer() == 42

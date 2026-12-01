@@ -1,0 +1,71 @@
+[package]
+autotests = false
+name = "rils_stdlib_macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Procedural macros for Rust-backed Rils standard-library declarations"
+license.workspace = true
+repository.workspace = true
+include = ["/Cargo.toml", "/README.md", "/src/**"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1.0"
+quote = "1.0"
+rils_syntax.workspace = true
+syn = { version = "2.0", features = ["full", "fold"] }
+
+[dev-dependencies]
+rils_stdlib.workspace = true
+rils_native.workspace = true
+rils_value.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+# These fixtures impersonate incompatible crate roots to verify macro expansion.
+
+[[test]]
+name = "default_native"
+path = "tests/default_native.rs"
+
+[[test]]
+name = "enum_factories"
+path = "tests/enum_factories.rs"
+
+[[test]]
+name = "multi_parameter_storage"
+path = "tests/multi_parameter_storage.rs"
+
+[[test]]
+name = "opaque_storage"
+path = "tests/opaque_storage.rs"
+
+[[test]]
+name = "owning_storage"
+path = "tests/owning_storage.rs"
+
+[[test]]
+name = "parameter_mapping"
+path = "tests/parameter_mapping.rs"
+
+[[test]]
+name = "primitive_mapping"
+path = "tests/primitive_mapping.rs"
+
+[[test]]
+name = "primitive_traits"
+path = "tests/primitive_traits.rs"
+
+[[test]]
+name = "string_traits"
+path = "tests/string_traits.rs"
+
+[[test]]
+name = "trait_constructor"
+path = "tests/trait_constructor.rs"

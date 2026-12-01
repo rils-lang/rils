@@ -1,0 +1,16 @@
+mod left;
+mod right;
+use left::Entry as Tagged;
+
+fn main() -> i32 {
+    let mut narrow = Tagged { text: "first", tag: 1u8, value: 0 };
+    let mut wide = Tagged { value: 0, tag: 2u64, text: "second" };
+    let other = right::Entry { tag: 99, value: 7 };
+    let moved = wide.text;
+    wide.text = "restored";
+    left::write(&mut narrow, 10);
+    left::write(&mut wide, 20);
+    left::write(&mut narrow, 15);
+    assert!(moved == "second" && wide.text == "restored");
+    narrow.value + wide.value + other.value
+}

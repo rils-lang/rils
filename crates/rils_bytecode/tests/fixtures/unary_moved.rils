@@ -1,0 +1,8 @@
+struct Owned { value: i32 }
+impl __TRAIT__ for Owned {
+    type Output = i32;
+    fn __METHOD__(self) -> i32 { self.value }
+}
+let value = Owned { value: 10 };
+let result = __EXPRESSION__;
+value.value

@@ -1,0 +1,14 @@
+struct Node {
+    boxed: Option<Box<Node>>,
+    shared: Option<Rc<Node>>,
+    weak: Option<Weak<Node>>,
+    slot: Option<RefCell<Node>>,
+    cell: Option<Cell<Node>>,
+    vector: Vec<Node>,
+    deque: VecDeque<Node>,
+    heap: BinaryHeap<Node>,
+    tree_map: BTreeMap<string, Node>,
+    tree_set: BTreeSet<Node>,
+    hash_map: HashMap<string, Node>,
+    iterator: Iter<Node>,
+}

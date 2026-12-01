@@ -1,0 +1,7 @@
+mod model;
+trait Left { type Item; }
+use model::{Holder, Left as Selected, Right as Other, read};
+fn local<T: Selected + Other>(value: T) -> <T as Selected>::Item {
+    value.read()
+}
+read(Holder { value: 42 }) == 42 && local(Holder { value: 17 }) == 17

@@ -1,0 +1,7 @@
+struct Node { value: i32, children: HashMap<i32, Node> }
+let mut children: HashMap<i32, Node> = HashMap::<i32, Node>::new();
+children.insert(1, Node { value: 42, children: HashMap::<i32, Node>::new() });
+let mut root = Node { value: 0, children: children };
+let key = 1;
+let child = root.children.remove(&key).unwrap();
+child.value

@@ -1,0 +1,10 @@
+fn zero() -> i32 { 0 }
+{
+    let value = 42;
+    let read = match true {
+        true => { fn nested() -> i32 { value } nested },
+        false => zero,
+    };
+    let reference = &value;
+    read() + *reference
+}

@@ -1,0 +1,2 @@
+struct Vec { value: i32 }
+struct Vec { other: i32 }

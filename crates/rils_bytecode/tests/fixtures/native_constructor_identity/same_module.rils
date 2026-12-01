@@ -1,0 +1,16 @@
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    impl HashMap {
+        fn new(value: i32) -> Self { HashMap { value: value } }
+        fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+    }
+    pub fn check() -> bool {
+        let own = HashMap::new(40);
+        let mut native = NativeMap::<i32, i32>::new();
+        native.insert(2, 72);
+        let key = 2;
+        own.get_cloned(&key).unwrap() == 42 && native.get_cloned(&key).unwrap() == 72
+    }
+}
+custom::check()

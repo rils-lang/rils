@@ -1,0 +1,6 @@
+struct Wrap<T> { value: T }
+struct Growing<T> { value: T }
+struct Node { value: i32 }
+struct Cross { next: Choice<i32> }
+enum Choice<T> { Empty, Tuple(T), Record { item: T } }
+0

@@ -1,0 +1,6 @@
+pub fn reader() -> fn() -> i32 {
+    let value = 9;
+    fn read() -> i32 { value }
+    read
+}
+pub fn twice<F: Fn<(), i32>>(callback: F) -> i32 { callback() + callback() }

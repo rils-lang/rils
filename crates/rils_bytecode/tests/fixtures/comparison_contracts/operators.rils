@@ -1,0 +1,32 @@
+#[derive(PartialEq)]
+struct Ranked { value: i32 }
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        if self.value == 0 || other.value == 0 { None }
+        else if self.value > other.value { Some(Ordering::Less) }
+        else if self.value < other.value { Some(Ordering::Greater) }
+        else { Some(Ordering::Equal) }
+    }
+}
+fn less<T: PartialOrd>(left: T, right: T) -> bool { left < right }
+fn less_ref(left: &Ranked, right: &Ranked) -> bool { *left < *right }
+fn index(counter: &mut i32) -> usize { *counter = *counter + 1; 0usize }
+let left = Ranked { value: 3 };
+let right = Ranked { value: 8 };
+let zero = Ranked { value: 0 };
+let ordering = right < left && right <= left && left > right && left >= right;
+let equal = left <= left && left >= left && !(left < left) && !(left > left);
+let incomparable = !(zero < left) && !(zero <= left) && !(zero > left) && !(zero >= left);
+let generic = less(Ranked { value: 5 }, Ranked { value: 1 }) && less(1i32, 2i32) && less(1.0f64, 2.0f64);
+let borrowed = less_ref(&right, &left);
+let mut values: Vec<Ranked> = Vec::new();
+values.push(Ranked { value: 3 });
+values.push(Ranked { value: 8 });
+let indexed = values[1] < values[0] && values[0].value == 3;
+let mut calls = 0;
+let counted = values[index(&mut calls)] > values[1] && calls == 1;
+let nan = f64::NAN;
+let finite = 1.0f64;
+let floats = !(nan < finite) && !(nan <= finite) && !(nan > finite) && !(nan >= finite);
+let primitives = false < true && 'a' < 'z' && "alpha" < "beta";
+ordering && equal && incomparable && generic && borrowed && indexed && counted && floats && primitives && left.value == 3 && right.value == 8

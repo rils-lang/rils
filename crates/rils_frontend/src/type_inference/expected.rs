@@ -1,0 +1,364 @@
+//! Propagate a checked context type to constructors that cannot infer it alone.
+
+use super::*;
+
+mod calls;
+mod returns;
+
+impl Inferencer<'_> {
+    pub(super) fn apply_expected_type(&mut self, expression: &Expr, expected: &Type) {
+        let expected = self.resolve_numeric_type(expected, false);
+        if self.sum_constructor(expression) == Some("None") {
+            if matches!(expected, Type::Option(_)) && is_known(&expected) {
+                let id = self.expression_ids.id(expression);
+                self.result.expression_types_by_id.insert(id, expected);
+            }
+            return;
+        }
+        if let Expr::Call {
+            callee, arguments, ..
+        } = expression
+        {
+            self.apply_expected_call(expression, callee, arguments, &expected);
+        }
+        match (expression, &expected) {
+            (Expr::Literal { .. }, _) => self.record_compatible_type(expression, &expected),
+            (
+                Expr::Path { .. }
+                | Expr::GenericPath { .. }
+                | Expr::QualifiedPath { .. }
+                | Expr::Member { .. },
+                Type::Function { .. },
+            ) => {
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Variable { name, .. }, _) => {
+                if self.variant_references.contains(&expression.span())
+                    && self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_some()
+                {
+                    // Specialize an imported generic constructor at this use;
+                    // another use can construct a different enum instantiation.
+                    self.record_compatible_type(expression, &expected);
+                    return;
+                }
+                let Some(index) = self
+                    .scopes
+                    .iter()
+                    .rposition(|scope| scope.contains_key(name))
+                else {
+                    return;
+                };
+                let actual = self.scopes[index][name].ty.clone();
+                if matches!(
+                    (&actual, &expected),
+                    (Type::Function { .. }, Type::Function { .. })
+                ) && !self.inferred_bindings[index].contains_key(name)
+                    && (matches!(
+                        &actual,
+                        Type::Function {
+                            parameters: None,
+                            ..
+                        }
+                    ) || self
+                        .declaration_types
+                        .function(name, &self.module_path)
+                        .is_some())
+                {
+                    // A declaration with no fixed parameter list (for example
+                    // a host overload set) specializes at each use, not in the
+                    // imported binding shared by subsequent contexts.
+                    self.record_compatible_type(expression, &expected);
+                    return;
+                }
+                let Some(ty) = self.merge_inferred_types(&actual, &expected) else {
+                    return;
+                };
+                self.scopes[index]
+                    .get_mut(name)
+                    .expect("resolved binding")
+                    .ty = ty.clone();
+                self.record_compatible_type(expression, &ty);
+                if let Some((span, initializer)) = self.inferred_bindings[index].get(name).copied()
+                {
+                    if let Some(initializer) = initializer {
+                        self.result
+                            .expression_types_by_id
+                            .insert(initializer, ty.clone());
+                    }
+                    self.result.binding_types.insert(span, ty);
+                }
+            }
+            (Expr::Try { operand, .. }, _) => {
+                let id = self.expression_ids.id(operand);
+                if let Some(Type::Result(_, error)) =
+                    self.result.expression_types_by_id.get(&id).cloned()
+                {
+                    self.apply_expected_type(
+                        operand,
+                        &Type::Result(Box::new(expected.clone()), error),
+                    );
+                    self.record_compatible_type(expression, &expected);
+                }
+            }
+            (Expr::RecordLiteral { path, fields, .. }, Type::Named { name, arguments })
+                if is_known(&expected) =>
+            {
+                let id = self.expression_ids.id(expression);
+                if self
+                    .result
+                    .expression_types_by_id
+                    .get(&id)
+                    .is_none_or(|actual| merge_types(actual, &expected).is_none())
+                {
+                    return;
+                }
+                let Some(definition) = self.types.get(name).cloned() else {
+                    return;
+                };
+                let substitutions = definition
+                    .generic_parameters
+                    .iter()
+                    .cloned()
+                    .zip(arguments.iter().cloned())
+                    .collect();
+                let declared = path
+                    .last()
+                    .and_then(|variant| definition.variants.get(variant))
+                    .and_then(|variant| match variant {
+                        VariantDefinition::Record(fields) => Some(fields),
+                        _ => None,
+                    })
+                    .unwrap_or(&definition.fields);
+                for field in fields {
+                    if let Some(ty) = declared.get(&field.name) {
+                        self.apply_expected_type(&field.value, &ty.substitute(&substitutions));
+                    }
+                }
+                self.result.expression_types_by_id.insert(id, expected);
+            }
+            (
+                Expr::Call {
+                    callee,
+                    arguments: values,
+                    ..
+                },
+                Type::Named { name, arguments },
+            ) if is_known(&expected)
+                && self
+                    .nominal_variant_type(callee)
+                    .is_some_and(|actual| merge_types(&actual, &expected).is_some()) =>
+            {
+                let Some(definition) = self.types.get(name).cloned() else {
+                    return;
+                };
+                let path = match callee.as_ref() {
+                    Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => segments,
+                    _ => return,
+                };
+                let Some(VariantDefinition::Tuple(fields)) = path
+                    .last()
+                    .and_then(|variant| definition.variants.get(variant))
+                else {
+                    return;
+                };
+                let substitutions = definition
+                    .generic_parameters
+                    .iter()
+                    .cloned()
+                    .zip(arguments.iter().cloned())
+                    .collect();
+                for (value, ty) in values.iter().zip(fields) {
+                    self.apply_expected_type(value, &ty.substitute(&substitutions));
+                }
+                let id = self.expression_ids.id(expression);
+                self.result.expression_types_by_id.insert(id, expected);
+            }
+            (Expr::Path { .. } | Expr::GenericPath { .. }, Type::Named { .. })
+                if is_known(&expected)
+                    && self
+                        .nominal_variant_type(expression)
+                        .is_some_and(|actual| merge_types(&actual, &expected).is_some()) =>
+            {
+                let id = self.expression_ids.id(expression);
+                self.result.expression_types_by_id.insert(id, expected);
+            }
+            (
+                Expr::Call {
+                    callee, arguments, ..
+                },
+                _,
+            ) if arguments.is_empty() && self.native_self_factory_matches(callee, &expected) => {
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Call { arguments, .. }, Type::Option(inner))
+                if self
+                    .result
+                    .sum_constructors
+                    .get(&self.expression_ids.id(expression))
+                    == Some(&"Some") =>
+            {
+                if let Some(argument) = arguments.first() {
+                    self.apply_expected_type(argument, inner);
+                }
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Call { arguments, .. }, Type::Result(ok, error)) => {
+                let ty = match self
+                    .result
+                    .sum_constructors
+                    .get(&self.expression_ids.id(expression))
+                {
+                    Some(&"Ok") => ok,
+                    Some(&"Err") => error,
+                    _ => return,
+                };
+                if let Some(argument) = arguments.first() {
+                    self.apply_expected_type(argument, ty);
+                }
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Tuple { elements, .. }, Type::Tuple(types)) => {
+                for (element, expected) in elements.iter().zip(types) {
+                    self.apply_expected_type(element, expected);
+                }
+                self.record_compatible_type(expression, &expected);
+            }
+            (
+                Expr::Array { elements, .. },
+                Type::Array { element, .. }
+                | Type::ArrayParameter { element, .. }
+                | Type::Slice(element),
+            ) => {
+                for value in elements {
+                    self.apply_expected_type(value, element);
+                }
+                let id = self.expression_ids.id(expression);
+                let expected = match self.result.expression_types_by_id.get(&id) {
+                    Some(Type::Array { length, .. }) => Type::Array {
+                        element: element.clone(),
+                        length: *length,
+                    },
+                    _ => expected.clone(),
+                };
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Block(block), _) => {
+                self.apply_expected_block_tail(block, &expected);
+                if let Some(Stmt::Expr {
+                    expression: tail,
+                    terminated: false,
+                }) = block.statements.last()
+                {
+                    let tail_type =
+                        self.result.expression_types_by_id[&self.expression_ids.id(tail)].clone();
+                    self.result
+                        .expression_types_by_id
+                        .insert(self.expression_ids.id(expression), tail_type);
+                }
+            }
+            (
+                Expr::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                },
+                _,
+            ) => {
+                self.apply_expected_block_tail(then_branch, &expected);
+                if let Some(else_branch) = else_branch {
+                    self.apply_expected_type(else_branch, &expected);
+                }
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Match { arms, .. }, _) => {
+                for arm in arms {
+                    self.apply_expected_type(&arm.expression, &expected);
+                }
+                self.record_compatible_type(expression, &expected);
+            }
+            _ => {}
+        }
+    }
+
+    fn native_self_factory_matches(&self, callee: &Expr, expected: &Type) -> bool {
+        let (segments, arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::GenericPath {
+                segments,
+                arguments,
+                ..
+            } => (segments, arguments.as_slice()),
+            _ => return false,
+        };
+        let Some(method) = segments.last() else {
+            return false;
+        };
+        let Some(owner) = self.associated_owner(segments, arguments) else {
+            return false;
+        };
+        if let Type::Named { name, .. } = &owner
+            && self.declaration_types.is_declared_type(name)
+        {
+            return false;
+        }
+        crate::standard_library::builtin_owner_name(&owner)
+            .and_then(|name| {
+                crate::standard_library::empty_native_self_factory_symbol(name, method)
+            })
+            .is_some_and(|symbol| {
+                crate::standard_library::empty_native_self_factory_result_matches(symbol, expected)
+            })
+    }
+
+    fn record_compatible_type(&mut self, expression: &Expr, expected: &Type) {
+        if !is_known(expected) {
+            return;
+        }
+        let id = self.expression_ids.id(expression);
+        let Some(actual) = self.result.expression_types_by_id.get(&id).cloned() else {
+            return;
+        };
+        if let Some(merged) = self.merge_inferred_types(expected, &actual) {
+            let retained = if expected.is_type_witness() {
+                expected.clone()
+            } else {
+                merged
+            };
+            self.result.expression_types_by_id.insert(id, retained);
+        }
+    }
+
+    pub(super) fn apply_expected_block_tail(&mut self, block: &Block, expected: &Type) {
+        if let Some(Stmt::Expr {
+            expression,
+            terminated: false,
+        }) = block.statements.last()
+        {
+            self.apply_expected_type(expression, expected);
+        }
+    }
+
+    pub(super) fn apply_expected_returns(&mut self, block: &Block, expected: &Type) {
+        returns::visit_block(block, &mut |value| {
+            self.apply_expected_type(value, expected)
+        });
+    }
+
+    pub(super) fn apply_function_return_type(&mut self, block: &Block, expected: &Type) {
+        self.apply_expected_block_tail(block, expected);
+        self.apply_expected_returns(block, expected);
+        if let Type::Result(_, error_type) = expected {
+            returns::visit_try_operands(block, &mut |operand| {
+                let id = self.expression_ids.id(operand);
+                if let Some(Type::Result(ok, _)) =
+                    self.result.expression_types_by_id.get(&id).cloned()
+                {
+                    self.apply_expected_type(operand, &Type::Result(ok, error_type.clone()));
+                }
+            });
+        }
+    }
+}

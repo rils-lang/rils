@@ -1,0 +1,9 @@
+mod api {
+    use core::collections::Vec as Internal;
+    pub use self::Internal as Numbers;
+    pub use core::option::Option as Maybe;
+    pub use core::clone::Clone as Duplicable;
+}
+mod relay { pub use crate::api::{Numbers as Items, Maybe, Duplicable}; }
+struct Vec<T> { value: T }
+fn read(value: Vec<i32>) -> i32 { value.value }

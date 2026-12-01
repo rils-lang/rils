@@ -1,0 +1,18 @@
+use core::clone::Clone as Duplicate;
+type Number = i32;
+const BASE: Number = 3i32;
+struct Marker;
+trait Scored {
+    type Score;
+    fn score(&self) -> Self::Score;
+}
+struct Sample { score: Number }
+fn add(left: Number, right: Number) -> Number { left + right }
+fn main() {
+    let item = Sample { score: BASE };
+    let parts = [item.score; 2];
+    let sum = parts[0]
+        + parts[1];
+    item.score;
+    let after = add(sum, 1i32);
+}

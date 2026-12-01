@@ -1,0 +1,22 @@
+#[derive(Default)]
+struct Numbers {
+    small: i8,
+    wide: u128,
+    real: f32,
+    pair: (i16, [f64; 2]),
+    rows: [(u64, f32); 2],
+}
+
+let mut numbers = <Numbers as Default>::default();
+assert!(numbers.small == 0i8 && numbers.wide == 0u128);
+assert!(numbers.real == 0.0f32 && numbers.real.is_sign_positive());
+assert!(numbers.pair.0 == 0i16 && numbers.pair.1[0] == 0.0f64);
+assert!(numbers.pair.1[0].is_sign_positive() && numbers.pair.1[1].is_sign_positive());
+assert!(numbers.rows[0].0 == 0u64 && numbers.rows[1].1 == 0.0f32);
+numbers.pair.1[0] = 7.0f64;
+numbers.rows[0].0 = 9u64;
+assert!(numbers.pair.1[1] == 0.0f64 && numbers.rows[1].0 == 0u64);
+let tuple = <(i128, [f32; 2], usize) as Default>::default();
+assert!(tuple.0 == 0i128 && tuple.2 == 0usize);
+assert!(tuple.1[0].is_sign_positive() && tuple.1[1].is_sign_positive());
+true

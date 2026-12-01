@@ -1,0 +1,7 @@
+trait OtherObserve { fn action(&self) -> i32; }
+impl OtherObserve for Wrapper<SharedValue> {
+    fn action(&self) -> i32 { 5 }
+}
+let item = Wrapper { value: SharedValue { value: 1 }, text: "kept" };
+let callback = item.action;
+callback()

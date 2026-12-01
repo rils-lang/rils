@@ -1,0 +1,3 @@
+mod api { use std::fs::try_exists as hidden; }
+use api::hidden as query;
+query("Cargo.toml").unwrap()

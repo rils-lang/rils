@@ -1,0 +1,6 @@
+use crate::z_provider::value;
+pub fn answer() -> i32 {
+    let initial = value();
+    println!("consumer {}", initial);
+    initial
+}

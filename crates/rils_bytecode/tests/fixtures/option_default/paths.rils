@@ -1,0 +1,7 @@
+let contextual: Option<i32> = Option::default();
+let explicit = Option::<string>::default();
+let qualified = <Option<i32> as Default>::default();
+assert!(contextual.is_none() && explicit.is_none() && qualified.is_none());
+assert!({ let _checked: Option<i32> = contextual; true });
+assert!({ let _checked: Option<string> = explicit; true });
+true

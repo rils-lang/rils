@@ -1,0 +1,21 @@
+#[derive(Clone, Copy)]
+struct Holder<T> { value: T }
+
+#[derive(Clone, Copy)]
+enum Choice<T> { Empty, Value(T) }
+
+fn duplicate<T: Copy>(value: T) -> (T, T) { (value, value) }
+
+fn main() -> bool {
+    let holder = Holder { value: 21 };
+    let pair = duplicate(holder);
+    let again = holder;
+    let nested = Holder { value: Holder { value: 7 } };
+    let nested_pair = duplicate(nested);
+    let choice: Choice<i32> = Choice::Empty;
+    let choice_pair = duplicate(choice);
+    let present: Choice<i32> = Choice::Value(4);
+    let present_pair = duplicate(present);
+    pair.0.value + again.value == 42 && nested_pair.1.value.value == 7
+}
+main()

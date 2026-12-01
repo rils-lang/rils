@@ -1,0 +1,4 @@
+pub struct HashMap { pub value: i32 }
+impl HashMap {
+    fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+}

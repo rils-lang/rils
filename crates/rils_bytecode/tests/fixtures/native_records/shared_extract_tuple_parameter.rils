@@ -1,0 +1,11 @@
+struct Item { value: i32 }
+fn update(view: &(&mut Item, i32)) {
+    let alias = view.0;
+    alias.value = 42;
+}
+{
+    let mut item = Item { value: 1 };
+    let pair = (&mut item, 0);
+    update(&pair);
+    item.value
+}

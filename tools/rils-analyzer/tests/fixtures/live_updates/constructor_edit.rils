@@ -1,0 +1,31 @@
+use Clone as Duplicate;
+
+mod model {
+    pub struct Pair<T, U> {
+        pub first: T,
+        pub(crate) second: U,
+    }
+    pub enum Reading<T> {
+        Value(T),
+        Named { value: T },
+        Missing,
+    }
+    pub trait Label {
+        type Item;
+        fn label(&self) -> string;
+    }
+}
+
+use model::{Pair, Reading, Label};
+type Numbers = Pair<i32, i32>;
+type Half<T> = Pair<T, i32>;
+type Sample = Reading<i32>;
+struct Point { x: i32, y: i32 }
+enum Direction { North, South }
+
+fn main() {
+    let local_value = 42;
+    let edit = 0;
+}
+
+struct Later { tail: i32 }

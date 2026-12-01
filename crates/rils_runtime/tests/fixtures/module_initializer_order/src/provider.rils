@@ -1,0 +1,5 @@
+let seed = 42;
+
+pub fn read() -> i32 {
+    seed
+}

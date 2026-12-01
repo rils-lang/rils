@@ -1,0 +1,6 @@
+use crate::helpers::seed as answer;
+use crate::helpers::*;
+use crate::helpers as local;
+pub trait Read {
+    fn read(&self) -> i32 { answer() + seed() - local::seed() }
+}

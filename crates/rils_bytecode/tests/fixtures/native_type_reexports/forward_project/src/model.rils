@@ -1,0 +1,2 @@
+pub use self::Option as Input;
+pub struct Option { pub value: i32 }

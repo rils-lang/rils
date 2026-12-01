@@ -1,0 +1,12 @@
+struct Item { value: i32 }
+let make = Vec::<Item>::new;
+let push = Vec::<Item>::push;
+let count = Vec::<Item>::len;
+let pop = Vec::<Item>::pop;
+let mut items = make();
+push(&mut items, Item { value: 42 });
+let length = count(&items);
+let item = pop(&mut items).unwrap();
+let unwrap = Option::<Item>::unwrap;
+let owned = unwrap(Some(item));
+length == 1 && owned.value == 42 && count(&items) == 0

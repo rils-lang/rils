@@ -5,9 +5,9 @@ pub struct Board {
 }
 
 pub struct Summary {
-    active: i32,
-    completed: i32,
-    total_score: i32,
+    pub(crate) active: i32,
+    pub(crate) completed: i32,
+    pub(crate) total_score: i32,
 }
 
 impl Board {

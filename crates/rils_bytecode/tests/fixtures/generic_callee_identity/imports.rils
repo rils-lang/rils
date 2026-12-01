@@ -1,0 +1,22 @@
+mod api {
+    pub fn choose<T: Copy>(value: T) -> T { value }
+    pub fn hidden(value: i32) -> i32 { value }
+}
+use api::choose as select;
+use api as source;
+use api::*;
+use std::io::println as report;
+fn native_alias() -> bool {
+    fn report<T>(value: T) -> T { value }
+    report::<bool>(true)
+}
+fn from_alias() -> string {
+    fn select<T>(value: T) -> T { value }
+    select::<string>("alias")
+}
+fn from_glob() -> bool {
+    fn hidden<T>(value: T) -> T { value }
+    hidden::<bool>(true)
+}
+from_alias() == "alias" && from_glob() && native_alias() && select::<i32>(42) == 42
+    && source::choose::<i32>(42) == 42

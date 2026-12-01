@@ -1,0 +1,16 @@
+use core::fmt::Formatter as Output;
+use core::fmt::FormatError as Error;
+
+mod other {
+    pub struct Formatter;
+}
+
+struct Label;
+
+impl Display for Label {
+    fn fmt(&self, formatter: &mut Output) -> Result<(), Error> {
+        formatter.write_str("label")
+    }
+}
+
+7

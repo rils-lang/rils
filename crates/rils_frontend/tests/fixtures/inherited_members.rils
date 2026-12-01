@@ -1,0 +1,10 @@
+mod api {
+    pub trait Root { type Item; fn read(&self) -> Self::Item; }
+    pub trait Left: Root {}
+    pub trait Right: Root {}
+    pub trait Child: Left + Right {}
+    pub trait CycleA: CycleB { fn a(&self) -> i32; }
+    pub trait CycleB: CycleA { fn b(&self) -> bool; }
+}
+trait Root { type Item; fn read(&self) -> bool; }
+use api::Child as Imported;

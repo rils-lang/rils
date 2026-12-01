@@ -1,0 +1,16 @@
+// Declared native Range is a control for the Iter adapter changes.
+pub fn run(limit: i32) -> i32 {
+    let mut round = 0;
+    let mut total = 0;
+    while round < limit {
+        let mut iterator = 1..9;
+        loop {
+            let item = iterator.next();
+            if item.is_none() { break; }
+            let value = item.unwrap();
+            total = total + (value);
+        }
+        round = round + 1;
+    }
+    total
+}

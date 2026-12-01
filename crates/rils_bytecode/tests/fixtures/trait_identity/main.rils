@@ -1,0 +1,13 @@
+mod api;
+mod bridge;
+use bridge::Selected as Chosen;
+use api::Item as Input;
+struct Item { value: bool }
+trait Source { fn unrelated(self); }
+struct Holder { marker: bool }
+impl Chosen for Holder {
+    fn read(self, value: Input) -> Input { value }
+}
+let holder = Holder { marker: true };
+let item = holder.read(Input { value: 42 });
+item.value == 42

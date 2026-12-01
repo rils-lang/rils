@@ -1,0 +1,60 @@
+mod custom {
+    pub trait Iterator {
+        fn count(self) -> usize;
+        fn nth(&mut self, index: usize) -> usize;
+    }
+    pub struct Record { marker: i32 }
+    impl Iterator for Record {
+        fn count(self) -> usize { 41usize }
+        fn nth(&mut self, index: usize) -> usize { index + 40usize }
+    }
+    pub fn make() -> Record { Record { marker: 0 } }
+}
+
+struct Counter { next_value: i32, end: i32 }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.next_value < self.end {
+            let value = self.next_value;
+            self.next_value = value + 1;
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+impl Counter {
+    fn count(self) -> usize { 42usize }
+    fn nth(&mut self, index: usize) -> i32 {
+        if index == 2usize { 42 } else { -1 }
+    }
+}
+
+enum EnumCounter { Empty }
+impl Iterator for EnumCounter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { None }
+    fn count(self) -> usize { 42usize }
+}
+
+trait Measure {
+    fn count(self) -> usize { 43usize }
+}
+struct Measured { marker: i32 }
+impl Measure for Measured {}
+
+let mut custom_value = custom::make();
+assert!(custom_value.nth(2usize) == 42usize);
+assert!(custom_value.count() == 41usize);
+let mut counter = Counter { next_value: 1, end: 4 };
+assert!(counter.nth(2usize) == 42);
+assert!(counter.next() == Some(1));
+assert!(counter.count() == 42usize);
+assert!(<Counter as Iterator>::count(Counter { next_value: 1, end: 4 }) == 3usize);
+assert!(EnumCounter::Empty.count() == 42usize);
+assert!(Iterator::count(EnumCounter::Empty) == 42usize);
+assert!(<EnumCounter as Iterator>::count(EnumCounter::Empty) == 42usize);
+assert!(Measured { marker: 0 }.count() == 43usize);
+assert!(Vec::from([1, 2]).into_iter().count() == 2usize);
+true

@@ -1,0 +1,28 @@
+struct Counter { current: i32 }
+impl Iterator for Counter {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> {
+        if self.current == 0 { return None; }
+        let result = self.current;
+        self.current = 0;
+        Some(result)
+    }
+}
+impl Counter {
+    fn into_iter(self) -> i32 { 99 }
+}
+mod other {
+    pub trait IntoIterator { fn into_iter(self) -> i32; }
+}
+impl other::IntoIterator for Counter {
+    fn into_iter(self) -> i32 { 17 }
+}
+fn check() -> bool {
+    let inherent = Counter { current: 1 }.into_iter();
+    let other = <Counter as other::IntoIterator>::into_iter(Counter { current: 1 });
+    let mut declared = <Counter as core::iter::IntoIterator>::into_iter(Counter { current: 42 });
+    let mut total = 0;
+    for value in (Counter { current: 3 }) { total = total + value; }
+    inherent == 99 && other == 17 && declared.next().unwrap() == 42 && total == 3
+}
+check()

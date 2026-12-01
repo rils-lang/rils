@@ -1,0 +1,26 @@
+mod origin;
+mod api;
+use crate::api::{Empty, Value, Record, calculate};
+fn score(event: crate::api::Event) -> i32 {
+    match event {
+        Empty => 0,
+        Value(value) => value,
+        Record { value } => value,
+    }
+}
+fn borrowed(event: &crate::api::Event) -> i32 {
+    match event {
+        Empty => 0,
+        Value(value) => *value,
+        Record { value } => *value,
+    }
+}
+fn main() -> i32 {
+    let empty = Empty;
+    let item = Value(20);
+    let record = Record { value: 22 };
+    assert!(borrowed(&empty) == 0);
+    assert!(borrowed(&item) == 20);
+    assert!(borrowed(&record) == 22);
+    score(Empty) + score(Value(20)) + score(Record { value: calculate(21) })
+}

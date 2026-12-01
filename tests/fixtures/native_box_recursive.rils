@@ -1,0 +1,17 @@
+struct Node { value: i32, next: Option<Box<Node>> }
+
+let tail: Node = Node { value: 42, next: None };
+let nested = Box::new(Box::new(tail));
+assert!({ let _checked: &Box<Box<Node>> = &nested; true });
+let head: Node = Node { value: 1, next: Some(nested.into_inner()) };
+let boxed = head.next.unwrap();
+assert!({ let _checked: &Box<Node> = &boxed; true });
+let pair = (boxed, "owned");
+let mut values: Vec<Box<Node>> = Vec::new();
+values.push(pair.0);
+let recovered = values.pop().unwrap();
+assert!({ let _checked: &Box<Node> = &recovered; true });
+let restored = recovered.into_inner();
+assert!({ let _checked: &Node = &restored; true });
+assert!(restored.next.is_none());
+restored.value

@@ -1,0 +1,8 @@
+{
+let mut item = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
+let first = &mut item;
+let second = &mut item;
+first.action();
+second.action();
+item.text == "changed"
+}

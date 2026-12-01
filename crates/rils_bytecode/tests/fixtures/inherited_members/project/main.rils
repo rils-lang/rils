@@ -1,0 +1,11 @@
+mod api;
+mod bridge;
+use api::Root as Parent;
+use bridge::Constraint;
+trait Root { fn read(self) -> i32; }
+struct Holder { value: i32 }
+impl Parent for Holder { fn read(self) -> i32 { self.value } }
+impl Constraint for Holder {}
+impl Root for Holder { fn read(self) -> i32 { 99 } }
+fn read<T: Constraint>(value: T) -> i32 { value.read() }
+read(Holder { value: 42 }) == 42

@@ -1,0 +1,16 @@
+use core::default::Default as Empty;
+mod model {
+    pub type Text = string;
+}
+mod exported {
+    pub use crate::model::Text;
+}
+use exported::Text as Imported;
+type Message = Imported;
+
+let direct = string::default();
+let qualified = <string as Default>::default();
+let associated_alias = Message::default();
+let trait_alias = <Message as Empty>::default();
+let imported_alias = Imported::default();
+let annotated: Message = string::default();

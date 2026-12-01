@@ -1,0 +1,57 @@
+struct Holder<T> { value: T }
+enum Choice<T> { Empty, Value(T) }
+
+fn tuple() {
+    let mut n = 0;
+    let pair = (&mut n, 0);
+    let shared = &pair;
+    let alias = shared.0;
+    *alias = 1;
+}
+
+fn array() {
+    let mut n = 0;
+    let array = [&mut n];
+    let shared = &array;
+    let alias = shared[0];
+    *alias = 1;
+}
+
+fn generic_struct() {
+    let mut n = 0;
+    let holder = Holder { value: &mut n };
+    let shared = &holder;
+    let alias = shared.value;
+    *alias = 1;
+}
+
+fn dereference() {
+    let mut n = 0;
+    let value = &mut n;
+    let shared = &value;
+    let alias = *shared;
+    *alias = 1;
+}
+
+fn nested_aggregate() {
+    let mut n = 0;
+    let pair = ((&mut n, 0), 0);
+    let shared = &pair;
+    let alias = shared.0;
+}
+
+fn aggregate_generic_struct() {
+    let mut n = 0;
+    let holder = Holder { value: &mut n };
+    let pair = (holder, 0);
+    let shared = &pair;
+    let alias = shared.0;
+}
+
+fn aggregate_generic_enum() {
+    let mut n = 0;
+    let choice = Choice::Value(&mut n);
+    let pair = (choice, 0);
+    let shared = &pair;
+    let alias = shared.0;
+}

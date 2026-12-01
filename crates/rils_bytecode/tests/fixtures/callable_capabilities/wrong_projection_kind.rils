@@ -1,0 +1,8 @@
+struct State { count: i32 }
+fn counter() -> fn() -> i32 {
+    let mut state = State { count: 0 };
+    fn next() -> i32 { state.count = state.count + 1; state.count }
+    next
+}
+fn shared<F: Fn<(), i32>>(callback: F) -> i32 { callback() }
+shared(counter())

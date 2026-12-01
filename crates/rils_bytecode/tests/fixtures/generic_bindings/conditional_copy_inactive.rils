@@ -1,0 +1,8 @@
+#[derive(Clone, Copy)]
+enum Choice<T> { Empty, Value(T) }
+fn main() {
+    let value: Choice<string> = Choice::Empty;
+    let first = value;
+    let second = value;
+}
+main()

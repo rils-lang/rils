@@ -21,11 +21,43 @@ fn value_or_zero(value: Option<i32>) -> i32 {
 - `Ok(pattern)` 与 `Err(pattern)`
 - `_` 通配模式
 - 标识符绑定
+- 标量常量模式，例如 `OK`、`codes::OK` 或通过 `use` 导入的别名
 - `()`、布尔、整数、浮点数和字符串字面量
 - 括号模式
 - 嵌套模式，例如 `Some(Some(value))`
 - Struct 模式，例如 `Point { x, y }`
 - Enum unit、tuple 和 record variant 模式
+
+数值模式根据待匹配值的类型推导无后缀字面量。整数模式推导为对应的整数类型，浮点模式推导为对应的浮点类型。例如 `match 1u8 { 1 => true, _ => false }` 返回 `true`。在 `Option<u8>` 中，`Some(1)` 里的 `1` 同样是 `u8`。带后缀的字面量和命名常量保留原有类型。匹配 `u8` 时，`256` 越界，`1i32` 类型不匹配，两者都会在模式处报错。重复分支按推导后的值检查。
+
+`Some`、`None`、`Ok`、`Err` 是 prelude 引入的枚举变体，不是模式关键字。
+简写、`use` 别名、跨模块重导出和限定路径使用同一套声明解析；透明类型别名也可用于变体路径。
+显式导入的用户变体可以遮蔽同名 prelude 变体，字段类型与数量按实际声明检查：
+
+```rust
+enum Reply { Some(i32, i32), None }
+use Reply::{Some, None};
+let reply = Some(20, 22);
+match reply {
+    Some(left, right) => left + right,
+    None => 0,
+}
+```
+
+此时仍可用 `core::option::Option::Some(value)` 匹配标准库的变体。
+导入的无字段变体（例如 `use Reply::None as Empty` 后的 `Empty`）只匹配该变体，
+不会变成捕获任意值的变量绑定；未覆盖的分支仍会收到穷尽性诊断。
+
+模式名解析到可见的 `const` 时，可以按常量值匹配 `()`、布尔、字符、整数、浮点数和字符串。下面的 `classify(2)` 返回 `false`。
+
+```rust
+const OK: i32 = 1;
+fn classify(code: i32) -> bool {
+    match code { OK => true, _ => false }
+}
+```
+
+短名遵循词法作用域。若局部变量或参数遮蔽了常量，同名标识符模式会创建分支绑定。要匹配被遮蔽的常量，可以写 `crate::OK`。常量别名和字面量按相同的值参与重复分支与穷尽性检查。元组和数组常量，以及 `static` 和 `static mut`，用于模式时会报错。
 
 变量绑定只存在于对应分支：
 
@@ -46,14 +78,25 @@ match message {
 }
 ```
 
-Record 模式当前必须列出全部字段；尚未支持 Rust 的 `..` 剩余字段语法。
+Struct 和 enum 变体的具名模式可以按任意顺序书写字段，每个字段都必须出现一次。剩余字段语法 `..` 仍在规划中。匹配 `&record` 时，字段绑定是指向原字段的局部共享引用；匹配 `&mut record` 时，字段绑定保留可变权限。两者都能观察其他局部可变引用的写入；匹配拥有型 record 时，在整个分支匹配成功后按字段的 Copy/move 规则取得绑定值。泛型字段保留实例的具体类型。
+
+直接匹配原生 enum 的引用时，tuple/record 变体绑定也投影原字段，不先还原整个 enum。
+拥有型 enum 模式先检查整条分支，再按字段的 Copy/move 规则取得绑定；失败分支不会消耗字段。
+模式绑定及未返回的匹配引用在分支结束后释放，包括 break/continue 提前退出；被丢弃的临时匹配结果也释放引用。泛型 enum 模式从 scrutinee 的具体类型推导字段类型，
+不按变体的末尾名称从其他 enum 选取声明。
+
+原生 Option/Result 的借用模式直接检查分支标签，`Some` / `Ok` / `Err` 绑定投影原负载，
+嵌套 sum、用户 struct/enum 及集合沿同一路径访问，不要求负载实现 Clone。
+绑定保留引用来源和词法作用域；仍有子引用时不能替换整个父容器，子引用释放后可以替换。
+同一位置允许多个局部可变引用，子引用可以观察通过其他可变引用进行的写入。
+小型 Copy 容器保持内联存储；需要持久子值投影时才转移到共享原生存储，不复制负载。
 
 普通表达式分支之间必须使用逗号。块、`if` 和嵌套 `match` 分支可以省略逗号：
 
 ```rust
 match value {
     Some(number) => {
-        println!(number);
+        println!("{}", number);
         number
     }
     None => 0,
@@ -63,6 +106,15 @@ match value {
 分支按照从上到下的顺序选择第一个匹配项。独立静态分析会检查 `bool`、Option、Result 和已知用户
 enum 的穷尽性，并报告重复或已被完整覆盖的不可达分支；未知或开放类型仍保守处理。VM 和解释器
 都保留运行时非穷尽保护，建议开放类型使用 `_` 兜底。
+宿主声明为 flags 的枚举可以携带未命名的位组合。列出所有命名变体后，仍须用 `_` 或变量绑定覆盖其余组合。
+枚举的穷尽检查使用完整模块身份；同名枚举不会覆盖彼此的变体集合，导入别名和嵌套
+`Option` / `Result` 仍检查实际枚举的全部变体。
+
+穷尽检查也会合并不同分支对字段的覆盖。例如，`Both(true, _)` 和 `Both(false, _)`
+一起覆盖 `Both(bool, bool)` 的全部取值。若写成 `Both(true, _)` 和 `Both(_, false)`，
+诊断会指出缺少 `Both(false, true)`。结构体解构同样按字段判断。`Some(Packet { code })`
+覆盖每个携带 `Packet` 的 `Some`，而 `Some(Packet { code: 7 })` 只覆盖字段等于 `7` 的情况。
+整数字段只列出部分字面量时，诊断用 `_` 表示该字段还有其他取值需要处理。
 
 当前暂不支持模式守卫、`|` 或模式和 `@` 绑定。
 
@@ -127,7 +179,7 @@ fn host_log(values: &[rils::Value]) -> Result<rils::Value, String> {
     for value in values {
         eprintln!("{value}");
     }
-    Ok(rils::Value::Unit)
+    Ok(rils::Value::from(rils::value::native_unit()))
 }
 
 let mut engine = rils::Engine::new();
@@ -138,4 +190,4 @@ engine.eval(r#"log!("hello", 42)"#)?;
 参数依次为 Engine、Rils 宏名、最小参数数量、最大参数数量和原生函数。原生函数必须是
 `fn(&[Value]) -> Result<Value, String>`，也可以使用不捕获环境的闭包。Rust 宏本身不能作为
 运行时函数指针传入；需要在这个原生函数中调用对应的 Rust `println!` 等宏。辅助宏生成的
-Rils matcher 是 `$($argument:expr),*`，参数数量在调用原生函数前检查。
+Rils matcher 是 `$($argument:expr),*`，参数数量在宏展开时按注册声明检查。

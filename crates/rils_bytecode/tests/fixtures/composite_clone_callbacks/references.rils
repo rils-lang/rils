@@ -1,0 +1,30 @@
+struct Marker { value: i32 }
+
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 100 } }
+}
+
+fn run() -> i32 {
+    let original = Marker { value: 42 };
+    let reference: &Marker = &original;
+    let cloned: &Marker = Clone::clone(&reference);
+    assert!(cloned.value == 42);
+    let nested: Option<&Marker> = Some(&original);
+    let copied = Clone::clone(&nested);
+    let nested_ref = copied.unwrap();
+    assert!(nested_ref.value == 42);
+    let deeper: Option<Option<&Marker>> = Some(Some(&original));
+    let copied_deeper = Clone::clone(&deeper);
+    let inner = copied_deeper.unwrap();
+    let deeper_ref = inner.unwrap();
+    assert!(deeper_ref.value == 42);
+    let pair: (&Marker, &Marker) = (&original, &original);
+    let copied_pair = Clone::clone(&pair);
+    assert!(copied_pair.0.value == 42 && copied_pair.1.value == 42);
+    let mut queue: VecDeque<&Marker> = VecDeque::new();
+    queue.push_back(&original);
+    let queue_ref = queue.front_cloned().unwrap();
+    assert!(queue_ref.value == 42);
+    42
+}
+run()

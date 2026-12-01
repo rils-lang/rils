@@ -1,0 +1,13 @@
+struct Node { value: i32, next: Option<RefCell<Node>> }
+{
+    let leaf: RefCell<Node> = RefCell::new(Node { value: 40, next: None });
+    let root: RefCell<Node> = RefCell::new(Node { value: 2, next: Some(leaf) });
+    let node = root.borrow();
+    match &node.next {
+        Some(child) => {
+            let value = child.borrow();
+            value.value + node.value
+        },
+        None => 0,
+    }
+}

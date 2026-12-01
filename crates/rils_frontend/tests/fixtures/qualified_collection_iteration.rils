@@ -1,0 +1,4 @@
+let values = [20, 22];
+let mut iterator = <[i32; 2] as IntoIterator>::into_iter(values);
+let first = Iterator::next(&mut iterator);
+first.unwrap()

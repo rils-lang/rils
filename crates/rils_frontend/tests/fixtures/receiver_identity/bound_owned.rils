@@ -1,0 +1,3 @@
+let item = Wrapper { value: OwnedValue { value: true }, text: "moved" };
+let callback = item.action;
+callback()

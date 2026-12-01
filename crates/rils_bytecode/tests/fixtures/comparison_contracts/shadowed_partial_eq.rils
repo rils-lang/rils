@@ -1,0 +1,13 @@
+mod domain {
+    trait PartialEq {}
+    struct Digit { value: i32 }
+    impl core::cmp::PartialEq for Digit {
+        fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+    }
+    #[derive(PartialEq)]
+    struct Item { value: Digit }
+    pub fn check() -> bool {
+        Item { value: Digit { value: 11 } } == Item { value: Digit { value: 21 } }
+    }
+}
+domain::check()

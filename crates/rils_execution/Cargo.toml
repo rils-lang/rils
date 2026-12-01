@@ -1,0 +1,23 @@
+[package]
+autotests = false
+name = "rils_execution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Shared runtime values and execution primitives for Rils backends"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rils_host.workspace = true
+rils_frontend.workspace = true
+rils_builtins.workspace = true
+rils_stdlib_macros.workspace = true
+rils_stdlib.workspace = true
+rils_native.workspace = true
+rils_value.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

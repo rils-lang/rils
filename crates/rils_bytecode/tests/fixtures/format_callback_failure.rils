@@ -1,0 +1,12 @@
+struct Leaf { value: i32 }
+impl Debug for Leaf {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("partial")?;
+        assert!(false, "context callback failure");
+        Ok(())
+    }
+}
+#[derive(Debug)]
+struct Wrapper { leaf: Leaf }
+let value = Wrapper { leaf: Leaf { value: 42 } };
+println!("{:#?}", &value);

@@ -1,0 +1,22 @@
+mod outer {
+    fn seed() -> i32 { 20 }
+    pub trait Parent {
+        fn parent(&self) -> i32 { seed() }
+    }
+    pub mod inner {
+        fn seed() -> i32 { 22 }
+        pub trait Read {
+            fn read(&self) -> i32 { self::seed() }
+        }
+        pub struct Item { pub value: i32 }
+        impl Read for Item {}
+        impl super::Parent for Item {}
+        pub fn check() -> bool {
+            let item = Item { value: 0 };
+            item.read() + item.parent() == 42
+        }
+    }
+}
+fn seed() -> bool { false }
+let item = outer::inner::Item { value: 0 };
+outer::inner::check() && item.read() == 22 && item.parent() == 20

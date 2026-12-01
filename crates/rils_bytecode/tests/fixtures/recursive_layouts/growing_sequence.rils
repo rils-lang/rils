@@ -1,0 +1,7 @@
+struct Node<T> { value: T, children: Vec<Node<(T,)>> }
+let mut children: Vec<Node<(i32,)>> = Vec::<Node<(i32,)>>::new();
+let leaf: Node<(i32,)> = Node { value: (42,), children: Vec::<Node<((i32,),)>>::new() };
+children.push(leaf);
+let mut root: Node<i32> = Node { value: 0, children: children };
+let child = root.children.pop().unwrap();
+child.value.0

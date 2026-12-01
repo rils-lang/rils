@@ -1,0 +1,8 @@
+struct Item { number: i32 }
+fn wrap(item: Item) -> (Item, i32) { (item, 0) }
+fn bad() -> i32 {
+    let item = Item { number: 42 };
+    let number = wrap(item).1;
+    item.number + number
+}
+bad()

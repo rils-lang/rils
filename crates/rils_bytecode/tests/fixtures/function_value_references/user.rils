@@ -1,0 +1,8 @@
+fn identity(value: &mut i32) -> &mut i32 { value }
+{
+    let get = identity;
+    let mut value = 1;
+    let reference = get(&mut value);
+    *reference = 42;
+    *reference == 42
+}

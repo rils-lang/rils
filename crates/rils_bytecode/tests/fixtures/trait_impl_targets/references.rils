@@ -1,0 +1,21 @@
+trait ReadReference { fn read_reference(self) -> i32; }
+impl ReadReference for &i32 { fn read_reference(self) -> i32 { *self } }
+trait Indirect { fn indirect(&self) -> i32; }
+impl Indirect for &i32 { fn indirect(&self) -> i32 { **self } }
+trait Toggle { fn toggle(&mut self); }
+impl Toggle for bool { fn toggle(&mut self) { *self = !*self; } }
+{
+    let value = 42;
+    let borrowed = &value;
+    assert!(<&i32 as ReadReference>::read_reference(borrowed) == 42);
+    assert!(borrowed.read_reference() == 42);
+    assert!(ReadReference::read_reference(borrowed) == 42);
+    assert!(borrowed.indirect() == 42);
+    let mut flag = false;
+    let first = &mut flag;
+    let second = &mut flag;
+    first.toggle();
+    assert!(flag);
+    second.toggle();
+    !flag
+}

@@ -1,0 +1,5 @@
+[project]
+name = "one"
+src = "src"
+[host]
+manifest = "selected.rilhm"

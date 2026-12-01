@@ -1,0 +1,9 @@
+fn seed() -> i32 { 42 }
+trait Read { fn read(&self) -> i32 { seed() } }
+mod model {
+    fn seed() -> bool { false }
+    pub struct Item { pub value: i32 }
+    impl crate::Read for Item {}
+}
+let item = model::Item { value: 0 };
+item.read() == 42

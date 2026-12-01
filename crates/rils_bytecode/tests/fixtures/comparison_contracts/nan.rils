@@ -1,0 +1,6 @@
+let nan = f64::NAN;
+let finite = 1.0f64;
+match <f64 as PartialOrd>::partial_cmp(&nan, &finite) {
+    None => true,
+    Some(_) => false,
+}

@@ -1,0 +1,5 @@
+let mut values: BTreeSet<i32> = BTreeSet::new();
+values.insert(3);
+values.insert(1);
+values.insert(5);
+values

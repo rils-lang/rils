@@ -1,0 +1,8 @@
+struct Message { value: i32 }
+impl Display for Message {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("custom assertion")
+    }
+}
+let message = Message { value: 1i32 };
+assert!(false, message);

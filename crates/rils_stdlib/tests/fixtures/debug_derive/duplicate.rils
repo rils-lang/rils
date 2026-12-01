@@ -1,0 +1,7 @@
+#[derive(Debug)]
+enum Choice { Unit }
+impl Debug for Choice {
+    fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError> {
+        formatter.write_str("choice")
+    }
+}

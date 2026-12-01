@@ -1,0 +1,7 @@
+enum Reading<T> { Value(T), Named { value: T } }
+type IntReading = Reading<i32>;
+let make = IntReading::Value;
+let reading = make(21);
+let named = IntReading::Named { value: 21 };
+let first = match reading { Reading::Value(value) => value, _ => 0 };
+first + match named { Reading::Named { value } => value, _ => 0 }

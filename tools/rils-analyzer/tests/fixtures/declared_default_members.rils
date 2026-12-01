@@ -1,0 +1,28 @@
+use core::iter::Iterator as Sequence;
+
+mod real {
+    pub struct Counter { value: i32 }
+}
+
+impl Sequence for real::Counter {
+    type Item = string;
+    fn next(&mut self) -> Option<string> { None }
+}
+
+mod custom {
+    pub trait Iterator {
+        fn next(&mut self) -> i32;
+    }
+    pub struct Counter { value: i32 }
+}
+
+impl custom::Iterator for custom::Counter {
+    fn next(&mut self) -> i32 { self.value }
+}
+
+let mut native = Vec::from(["one", "two"]).into_iter();
+native.next();
+let mut declared = real::Counter { value: 0 };
+declared.next();
+let mut impostor = custom::Counter { value: 0 };
+impostor.next();

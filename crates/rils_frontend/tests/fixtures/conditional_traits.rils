@@ -1,0 +1,21 @@
+mod declarations {
+    pub trait Convert<U> { type Item; }
+    pub trait Tagged {}
+    pub struct Holder<T> { value: T }
+    pub struct Missing {}
+    impl<T: Clone> Tagged for Holder<T> {}
+    pub trait Child: Tagged {}
+    impl<T> Child for Holder<T> {}
+    impl<T: Tagged> Convert<bool> for Holder<T> { type Item = T; }
+    pub trait Cycle {}
+    impl<T: Cycle> Cycle for Holder<T> {}
+    impl Cycle for Missing {}
+    pub trait Grow {}
+    impl<T> Grow for Holder<T> {}
+    pub trait Left: Right {}
+    pub trait Right: Left {}
+    pub struct Cyclic {}
+    impl Left for Cyclic {}
+    impl Right for Cyclic {}
+}
+use declarations::Tagged as Imported;

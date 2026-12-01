@@ -1,0 +1,5 @@
+let value: u32 = u32::default();
+let qualified = <u32 as Default>::default();
+assert!(value == 0u32 && qualified == 0u32);
+assert!({ let _checked: u32 = value; true } && { let _checked: u32 = qualified; true });
+value

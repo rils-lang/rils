@@ -1,0 +1,6 @@
+trait Source { fn read(self) -> bool; }
+struct Holder<T> { value: T }
+struct Missing { value: i32 }
+impl<T: Clone> Source for Holder<T> { fn read(self) -> bool { true } }
+let value = Holder { value: Missing { value: 0 } };
+value.read()

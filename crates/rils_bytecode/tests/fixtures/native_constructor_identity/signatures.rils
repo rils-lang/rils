@@ -1,0 +1,30 @@
+mod custom {
+    use core::collections::HashMap as NativeMap;
+    pub struct HashMap { value: i32 }
+    pub enum Choice { First, Second }
+    impl HashMap {
+        fn select(choice: Choice, map: NativeMap<i32, i32>) -> NativeMap<i32, i32> {
+            map
+        }
+    }
+    type Scores = NativeMap<i32, i32>;
+    type Nested<T> = NativeMap<i32, T>;
+    fn make() -> Scores { NativeMap::new() }
+    fn inferred() { NativeMap::<i32, i32>::new() }
+    fn accept(map: NativeMap<i32, i32>) -> NativeMap<i32, i32> { map }
+    fn keep<T>(value: T) -> T { value }
+    pub fn check() -> bool {
+        let mut map: Scores = HashMap::select(Choice::First, make());
+        map.insert(1, 42);
+        let make_value = NativeMap::<i32, i32>::new;
+        let mut other = accept(keep(make_value()));
+        other.insert(2, 72);
+        let mut nested = Nested::<Scores>::new();
+        nested.insert(1, map);
+        let key = 1;
+        let other_key = 2;
+        nested.remove(&key).unwrap().get_cloned(&key).unwrap() == 42
+            && other.get_cloned(&other_key).unwrap() == 72 && inferred().is_empty()
+    }
+}
+custom::check()

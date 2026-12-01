@@ -2,47 +2,77 @@
 
 use std::collections::HashMap;
 
-use crate::{
-    ast::{Stmt, UseImport, UseImportKind},
-    source::Span,
-};
+use crate::ast::{Stmt, UseImport, UseImportKind};
 
 use super::{
     AnalysisDiagnostic, Analyzer, Definition, SymbolContainer, SymbolKind, SymbolOccurrence,
 };
 
-#[derive(Clone)]
-pub(super) struct ModuleExport {
-    pub(super) name: String,
-    pub(super) span: Span,
-    pub(super) kind: SymbolKind,
-    pub(super) inferred_type: Option<crate::types::Type>,
-    pub(super) detail: Option<String>,
-    pub(super) module_path: String,
-}
+pub(super) type ModuleExport = super::ExternalModuleExport;
 
 pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
     for import in imports {
+        if let Some(error) = analyzer.declaration_types.script_access(
+            &analyzer.module_path,
+            &import.path,
+            import.span,
+        ) {
+            analyzer.result.diagnostics.push(error);
+            continue;
+        }
         let exported = imported_export(analyzer, import);
+        let path = import.path.join("::");
+        let local = analyzer
+            .declaration_types
+            .direct_module_let(&path, &analyzer.module_path);
+        let kind = exported
+            .as_ref()
+            .map(|export| export.kind)
+            .or_else(|| local.map(|_| SymbolKind::Variable));
+        if import.kind == UseImportKind::Single && kind.is_none() {
+            if let Some(private) = analyzer.declaration_types.inaccessible_import_path(
+                &path,
+                &analyzer.module_path,
+                None,
+            ) {
+                analyzer.resolution_error(
+                    format!("import path `{private}` is private"),
+                    import.name_span,
+                );
+            } else {
+                analyzer
+                    .resolution_error(format!("cannot resolve import `{path}`"), import.name_span);
+            }
+            continue;
+        }
         for (index, (segment, segment_span)) in
             import.path.iter().zip(&import.path_spans).enumerate()
         {
             let is_imported_item =
                 index + 1 == import.path.len() && import.kind == UseImportKind::Single;
             if index == 0 && !is_imported_item {
-                analyzer.reference(segment, *segment_span, SymbolKind::Module);
+                analyzer.reference(segment, *segment_span);
             } else {
                 analyzer.result.symbols.push(SymbolOccurrence {
+                    is_derive_generated: analyzer.inside_derive,
+                    external_function: is_imported_item
+                        .then(|| {
+                            exported
+                                .as_ref()
+                                .and_then(|export| export.external_function.clone())
+                        })
+                        .flatten(),
                     name: segment.clone(),
                     span: *segment_span,
-                    definition_span: None,
+                    definition_span: is_imported_item
+                        .then(|| exported.as_ref().and_then(|export| export.span))
+                        .flatten(),
                     symbol_id: None,
-                    definition_id: None,
+                    definition_id: is_imported_item
+                        .then(|| exported.as_ref().and_then(|export| export.definition_id))
+                        .flatten(),
                     kind: if is_imported_item {
-                        exported
-                            .as_ref()
-                            .map(|export| export.kind)
-                            .unwrap_or(SymbolKind::Function)
+                        kind.expect("resolved single import")
                     } else {
                         SymbolKind::Module
                     },
@@ -72,48 +102,93 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
             continue;
         };
         let name_span = import.alias_span.unwrap_or(import.name_span);
-        let kind = exported.as_ref().map_or_else(
-            || {
-                if name.chars().next().is_some_and(char::is_uppercase) {
-                    SymbolKind::Type
-                } else {
-                    SymbolKind::Function
-                }
-            },
-            |export| export.kind,
-        );
-        analyzer.define(name, name_span, kind);
+        analyzer.define(name, name_span, kind.expect("resolved single import"));
         if let Some(exported) = exported {
-            if let Some(detail) = exported.detail {
+            if let Some(detail) = exported.detail.clone() {
                 analyzer.set_last_detail(detail);
             }
-            analyzer.set_last_container(SymbolContainer::Module(exported.module_path));
+            analyzer.set_last_container(SymbolContainer::Module(exported.module_path.clone()));
+            let definition = analyzer
+                .scopes
+                .last_mut()
+                .expect("scope")
+                .get_mut(name)
+                .expect("import binding");
+            definition.span = exported.span;
+            definition.canonical_path = Some(exported.canonical_path.clone());
+            definition.external_function = exported.external_function.clone();
+            definition.id = exported.definition_id;
+            let symbol = analyzer
+                .result
+                .symbols
+                .last_mut()
+                .expect("import occurrence");
+            symbol.definition_id = exported.definition_id;
+            symbol.definition_span = exported.span;
+            symbol.external_function = exported.external_function;
+            symbol.inferred_type = exported.inferred_type;
         }
     }
 }
 
 fn imported_export(analyzer: &Analyzer, import: &UseImport) -> Option<ModuleExport> {
-    let name = import.path.last()?;
-    module_candidates(
+    path_export(
+        &analyzer.module_exports,
         &analyzer.module_path,
-        &import.path[..import.path.len().saturating_sub(1)],
+        &import.path,
     )
-    .iter()
-    .find_map(|module| analyzer.module_exports.get(module))
-    .and_then(|exports| exports.iter().find(|export| export.name == *name))
-    .cloned()
+}
+
+pub(super) fn path_export(
+    exports: &HashMap<String, Vec<ModuleExport>>,
+    prefix: &[String],
+    path: &[String],
+) -> Option<ModuleExport> {
+    crate::exports::resolve_export(exports, prefix, path).cloned()
 }
 
 fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
-    let exports = module_candidates(&analyzer.module_path, &import.path)
-        .iter()
-        .find_map(|module| analyzer.module_exports.get(module))
+    let module = crate::exports::resolve_module_path(
+        &analyzer.module_exports,
+        &analyzer.module_path,
+        &import.path,
+    );
+    let exports = module
+        .and_then(|module| analyzer.module_exports.get(&module))
         .cloned();
     let Some(exports) = exports else {
-        *analyzer.glob_imports.last_mut().expect("scope exists") = true;
+        analyzer.resolution_error(
+            format!(
+                "cannot resolve wildcard import `{}::*`",
+                import.path.join("::")
+            ),
+            import.span,
+        );
         return;
     };
     for export in exports {
+        if !export.visibility.glob_visible_from(&analyzer.module_path)
+            && !(export.kind == SymbolKind::Variant
+                && export.visibility.visible_from(&analyzer.module_path))
+        {
+            continue;
+        }
+        if analyzer
+            .scopes
+            .last()
+            .and_then(|scope| scope.get(&export.name))
+            .is_some_and(|existing| {
+                existing.kind == export.kind
+                    && (export.external_function.is_some()
+                        && existing.external_function == export.external_function
+                        || export.span.is_some() && existing.span == export.span
+                        || export.span.is_none()
+                            && existing.span.is_none()
+                            && existing.canonical_path.as_ref() == Some(&export.canonical_path))
+            })
+        {
+            continue;
+        }
         if analyzer
             .scopes
             .last()
@@ -128,8 +203,10 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
         analyzer.scopes.last_mut().expect("scope exists").insert(
             export.name,
             Definition {
-                span: Some(export.span),
-                id: None,
+                canonical_path: Some(export.canonical_path),
+                external_function: export.external_function,
+                span: export.span,
+                id: export.definition_id,
                 kind: export.kind,
                 container: Some(SymbolContainer::Module(export.module_path)),
             },
@@ -137,109 +214,18 @@ fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
     }
 }
 
-pub(super) fn collect_module_exports(statements: &[Stmt]) -> HashMap<String, Vec<ModuleExport>> {
-    fn visit(
-        statements: &[Stmt],
-        prefix: &mut Vec<String>,
-        output: &mut HashMap<String, Vec<ModuleExport>>,
-    ) {
-        for statement in statements {
-            let statement = match statement {
-                Stmt::Public { statement, .. } => statement.as_ref(),
-                statement => statement,
-            };
-            let Stmt::Module {
-                name,
-                statements: Some(module_statements),
-                ..
-            } = statement
-            else {
-                continue;
-            };
-            prefix.push(name.clone());
-            output.insert(
-                prefix.join("::"),
-                module_statements
-                    .iter()
-                    .filter_map(|statement| public_export(statement, &prefix.join("::")))
-                    .collect(),
-            );
-            visit(module_statements, prefix, output);
-            prefix.pop();
-        }
-    }
-
-    let mut output = HashMap::new();
-    visit(statements, &mut Vec::new(), &mut output);
-    output
-}
-
-fn public_export(statement: &Stmt, module_path: &str) -> Option<ModuleExport> {
-    let Stmt::Public { statement, .. } = statement else {
-        return None;
-    };
-    let (name, span, kind) = match statement.as_ref() {
-        Stmt::Function {
-            name, name_span, ..
-        } => (name, *name_span, SymbolKind::Function),
-        Stmt::Struct {
-            name, name_span, ..
-        }
-        | Stmt::Enum {
-            name, name_span, ..
-        }
-        | Stmt::TypeAlias {
-            name, name_span, ..
-        } => (name, *name_span, SymbolKind::Type),
-        Stmt::Trait {
-            name, name_span, ..
-        } => (name, *name_span, SymbolKind::Trait),
-        Stmt::Module {
-            name, name_span, ..
-        } => (name, *name_span, SymbolKind::Module),
-        _ => return None,
-    };
-    Some(ModuleExport {
-        name: name.clone(),
-        span,
-        kind,
-        inferred_type: None,
-        detail: None,
-        module_path: module_path.to_owned(),
-    })
-}
-
-fn module_candidates(prefix: &[String], path: &[String]) -> Vec<String> {
-    let Some(first) = path.first().map(String::as_str) else {
-        return Vec::new();
-    };
-    if matches!(first, "crate" | "self" | "super") {
-        let mut output = match first {
-            "crate" => Vec::new(),
-            "self" => prefix.to_vec(),
-            "super" => {
-                let mut output = prefix.to_vec();
-                output.pop();
-                output
-            }
-            _ => unreachable!(),
-        };
-        for segment in path.iter().skip(1) {
-            match segment.as_str() {
-                "crate" => output.clear(),
-                "self" => {}
-                "super" => {
-                    output.pop();
-                }
-                _ => output.push(segment.clone()),
-            }
-        }
-        return vec![output.join("::")];
-    }
-    let absolute = path.join("::");
-    if prefix.is_empty() {
-        vec![absolute]
-    } else {
-        vec![format!("{}::{absolute}", prefix.join("::")), absolute]
-    }
+pub(super) fn collect_module_exports(
+    statements: &[Stmt],
+    module_path: &[String],
+    packages: &crate::exports::PackageScopes,
+) -> HashMap<String, Vec<ModuleExport>> {
+    let mut exports = HashMap::new();
+    crate::exports::collect_package_statements(
+        statements,
+        module_path,
+        None,
+        &mut exports,
+        packages,
+    );
+    exports
 }

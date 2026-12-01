@@ -1,0 +1,13 @@
+mod outer {
+    pub fn run(n: i32) {
+        println!("outer {}", n);
+        inner::run();
+        println!("outer {}", n);
+    }
+    mod inner { pub fn run() { println!("inner 3"); } }
+}
+let n = 1;
+println!("root {}", n);
+outer::run(2);
+println!("root {}", n);
+42

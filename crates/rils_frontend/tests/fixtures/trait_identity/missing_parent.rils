@@ -1,0 +1,5 @@
+use crate::api::Child as Selected;
+trait Parent {}
+struct Holder;
+impl Parent for Holder {}
+impl Selected for Holder {}

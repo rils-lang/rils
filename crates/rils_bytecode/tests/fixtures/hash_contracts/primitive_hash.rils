@@ -1,0 +1,7 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+let mut state = HashBuilder::new();
+let value = 7i32;
+<i32 as Hash>::hash(&value, &mut state);
+state.finish()

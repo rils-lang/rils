@@ -1,0 +1,3 @@
+struct Missing { value: i32 }
+impl Eq for Missing {}
+true

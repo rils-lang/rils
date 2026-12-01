@@ -1,0 +1,2 @@
+struct Pair<T, U = bool> { first: T, second: U }
+fn invalid(value: Pair) {}

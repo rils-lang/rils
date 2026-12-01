@@ -1,0 +1,14 @@
+mod domain {
+    struct Digit { value: i32 }
+    impl PartialEq for Digit {
+        fn eq(&self, other: &Self) -> bool { self.value % 10 == other.value % 10 }
+    }
+    #[derive(PartialEq)]
+    struct Container { item: Digit }
+    pub fn check() -> bool {
+        let a = Container { item: Digit { value: 11 } };
+        let b = Container { item: Digit { value: 21 } };
+        a == b
+    }
+}
+domain::check()

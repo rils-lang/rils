@@ -1,0 +1,2 @@
+fn calculate<T>(left: T, right: T) -> T { left __OP__ right }
+calculate(20i32, 3i32)

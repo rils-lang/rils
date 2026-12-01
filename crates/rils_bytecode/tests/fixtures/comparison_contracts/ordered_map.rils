@@ -1,0 +1,29 @@
+#[derive(Clone)]
+struct Key { rank: i32, ignored: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.rank == other.rank }
+}
+impl Eq for Key {}
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(<Key as Ord>::cmp(self, other))
+    }
+}
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.rank > other.rank { Ordering::Less }
+        else if self.rank < other.rank { Ordering::Greater }
+        else { Ordering::Equal }
+    }
+}
+let mut map: BTreeMap<Key, i32> = BTreeMap::new();
+map.insert(Key { rank: 1, ignored: 10 }, 3);
+map.insert(Key { rank: 2, ignored: 20 }, 4);
+let old = map.insert(Key { rank: 1, ignored: 99 }, 7).unwrap();
+let original = map.last_key_cloned().unwrap();
+let query = Key { rank: 1, ignored: 42 };
+let found = map.contains_key(&query);
+let current = map.get_cloned(&query).unwrap();
+let removed = map.remove(&query).unwrap();
+let key = map.first_key_cloned().unwrap();
+old == 3 && original.ignored == 10 && found && current == 7 && removed == 7 && key.rank == 2 && map.len() == 1usize

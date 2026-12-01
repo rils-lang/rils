@@ -1,0 +1,5 @@
+let value: u64 = u64::default();
+let qualified = <u64 as Default>::default();
+assert!(value == 0u64 && qualified == 0u64);
+assert!({ let _checked: u64 = value; true } && { let _checked: u64 = qualified; true });
+value

@@ -1,0 +1,11 @@
+fn increment(value: i32) -> i32 { value + 1 }
+fn keep(value: &i32) -> bool { *value > 2 }
+fn sum(left: i32, right: i32) -> i32 { left + right }
+fn identity<T>(value: T) -> T { value }
+fn infer<U, F: Fn<(), U>>(callback: F) -> U { callback() }
+fn answer() -> i32 { 42 }
+let values = [1, 2, 3].into_iter().map(increment).filter(keep).map(identity).collect_vec();
+assert!(values.len() == 2usize && values[0] == 3 && values[1] == 4);
+assert!([1, 2, 3].into_iter().fold(0, sum) == 6);
+assert!(infer(answer) == 42);
+true

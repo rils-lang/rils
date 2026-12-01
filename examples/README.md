@@ -20,13 +20,31 @@
 运行单文件示例：
 
 ```console
-cargo run -- examples/domain_model.rils
+rils examples/domain_model.rils
 ```
 
 `standard_fs.rils` 会在当前目录短暂创建并删除 `rils-standard-library-example.txt`，因此自动测试只
 验证其能够编译，不执行文件系统副作用。
 
 ## 项目示例
+
+### base64
+
+把同一份二进制附件（十六进制 `FB FF 00 FA`）嵌入 data URL、放进下载路径、写入使用自定义字母表的设备报文。运行入口会打印三种表示，并逐个解码、核对原始字节。[示例入口](base64/src/main.rils)
+
+```console
+rils run examples/base64
+```
+
+```text
+data:application/octet-stream;base64,+/8A+g==
+/attachments/-_8A-g
+device payload: .~y0.W==
+```
+
+`standard()` 使用标准字母表，尾组按需补 `=`。`url_safe()` 选用 `-` 和 `_`，这个下载路径约定省略填充。接入其他协议时，可以用 `with_alphabet(table, Padding::Required)` 或 `Padding::Omitted` 独立选择填充规则。表中依次列出数值 0 至 63 对应的符号，必须是互不重复、排除空格和 `=` 的可打印 ASCII 字符。[编解码实现](base64/src/codec.rils)
+
+`encode` 接受字节切片，固定数组和 `Vec<u8>` 都可以直接借用。处理文本时，可用 `text.bytes().collect_vec()` 取得 UTF-8 字节。`decode` 返回 `Result<Vec<u8>, string>`，可用 `?` 向上传递非法字符、填充错误或非零末尾填充位等错误。示例覆盖空输入及各种尾组长度。[验证用例](base64/src/vectors.rils) · [RFC 4648 测试向量](https://www.rfc-editor.org/rfc/rfc4648.html#section-10)
 
 ### task_board
 
@@ -45,7 +63,7 @@ task_board/
 ```
 
 ```console
-cargo run -- examples/task_board/src/main.rils
+rils run examples/task_board
 ```
 
 入口返回 `1222`。
@@ -66,7 +84,7 @@ telemetry_pipeline/
 ```
 
 ```console
-cargo run -- examples/telemetry_pipeline/src/main.rils
+rils run examples/telemetry_pipeline
 ```
 
 入口返回 `7703`。

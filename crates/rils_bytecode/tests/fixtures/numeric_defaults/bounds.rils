@@ -1,0 +1,19 @@
+fn retain<T: Default>(value: T) -> T { value }
+
+assert!(retain(i8::default()) == 0i8);
+assert!(retain(i16::default()) == 0i16);
+assert!(retain(i32::default()) == 0i32);
+assert!(retain(i64::default()) == 0i64);
+assert!(retain(i128::default()) == 0i128);
+assert!(retain(isize::default()) == 0isize);
+assert!(retain(u8::default()) == 0u8);
+assert!(retain(u16::default()) == 0u16);
+assert!(retain(u32::default()) == 0u32);
+assert!(retain(u64::default()) == 0u64);
+assert!(retain(u128::default()) == 0u128);
+assert!(retain(usize::default()) == 0usize);
+let single = retain(f32::default());
+let double = retain(f64::default());
+assert!(single == 0.0f32 && single.is_sign_positive());
+assert!(double == 0.0f64 && double.is_sign_positive());
+true

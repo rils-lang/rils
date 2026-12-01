@@ -41,7 +41,7 @@ pub unsafe extern "C" fn rils_script_value_create_default(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn rils_script_value_create_default(
         };
         let value = match module
             .bytecode
-            .construct_default_with_host_and_limit(&target, &host, max_steps)
+            .construct_default_value_with_host_and_limit(&target, &host, max_steps)
         {
             Ok(value) => value,
             Err(error) => {
@@ -171,6 +171,12 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
                 Span::default(),
             );
         }
+        let raw_arguments = if argument_count == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(arguments, argument_count) }
+        };
+        let _string_guard = FfiStringInputGuard(raw_arguments);
         let trait_name = match unsafe { read_utf8(trait_name, "trait name") } {
             Ok(value) => value,
             Err(status) => return status,
@@ -178,11 +184,6 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
         let method_name = match unsafe { read_utf8(method_name, "method name") } {
             Ok(value) => value,
             Err(status) => return status,
-        };
-        let raw_arguments = if argument_count == 0 {
-            &[]
-        } else {
-            unsafe { slice::from_raw_parts(arguments, argument_count) }
         };
         let argument_types = if argument_count == 0 {
             &[]
@@ -200,7 +201,7 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((
                 runtime_value.max_steps,
                 runtime_value.host.clone(),
@@ -251,8 +252,8 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
                 Type::Named { name, arguments }
                     if arguments.is_empty() && host_contract.host_type(&name).is_some() =>
                 {
-                    match host_contract.type_lineage(&name) {
-                        Ok(lineage) => Some((name, lineage)),
+                    match logical_host_type(&host_contract, &name) {
+                        Ok(logical) => Some(logical),
                         Err(message) => {
                             return fail(
                                 RILS_STATUS_INVALID_ARGUMENT,
@@ -270,7 +271,7 @@ pub unsafe extern "C" fn rils_script_value_call_trait(
                 Err(status) => return status,
             }
         }
-        let result = match module.bytecode.call_trait_method_with_host_and_limit(
+        let result = match module.bytecode.call_trait_method_value_with_host_and_limit(
             &script_value.target,
             trait_name,
             method_name,

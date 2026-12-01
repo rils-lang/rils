@@ -1,0 +1,17 @@
+use core::hash::Hasher as HashState;
+use core::hash::DefaultHasher as HashBuilder;
+
+fn digest<T: Hash>(value: &T) -> u64 {
+    let mut state = HashBuilder::new();
+    <T as Hash>::hash(value, &mut state);
+    state.finish()
+}
+
+let a = -12i8; let b = -123i16; let c = -1234i32; let d = -12345i64;
+let e = -123456i128; let f = -17isize;
+let g = 12u8; let h = 123u16; let i = 1234u32; let j = 12345u64;
+let k = 123456u128; let l = 17usize;
+let flag = true; let scalar = '中'; let text = "hello"; let empty = ();
+(digest(&a), digest(&b), digest(&c), digest(&d), digest(&e), digest(&f),
+ digest(&g), digest(&h), digest(&i), digest(&j), digest(&k), digest(&l),
+ digest(&flag), digest(&scalar), digest(&text), digest(&empty))

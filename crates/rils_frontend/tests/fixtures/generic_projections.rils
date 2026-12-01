@@ -1,0 +1,14 @@
+mod source {
+    pub trait First { type Item; type Pair<U>; }
+    pub trait Second { type Item; }
+    pub struct Holder<T> { value: T }
+    impl<T> First for Holder<T> {
+        type Item = T;
+        type Pair<U> = (T, U);
+    }
+    impl<T> Second for Holder<T> { type Item = i32; }
+    pub trait Recursive { type Item; }
+    pub struct Cycle {}
+    impl Recursive for Cycle { type Item = <Cycle as Recursive>::Item; }
+}
+use source::First as Imported;

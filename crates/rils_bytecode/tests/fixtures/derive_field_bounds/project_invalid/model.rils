@@ -1,0 +1,4 @@
+#[derive(PartialEq)]
+struct Leaf { value: f32 }
+#[derive(PartialEq, Eq, Hash)]
+pub struct Key { item: Option<Leaf> }

@@ -35,7 +35,14 @@ pub unsafe extern "C" fn rils_instance_create(
                     Span::default(),
                 );
             }
+            let template = state.modules.get(module).expect("validated module");
+            let bound_module = std::rc::Rc::new(Module {
+                runtime,
+                bytecode: template.bytecode.instantiate(),
+                source_name: template.source_name.clone(),
+            });
             let instance = state.instances.insert(Instance {
+                bound_module,
                 runtime,
                 module,
                 script_values: Vec::new(),
@@ -121,7 +128,7 @@ pub unsafe extern "C" fn rils_instance_execute(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {
@@ -132,10 +139,13 @@ pub unsafe extern "C" fn rils_instance_execute(
                 Span::default(),
             );
         };
-        let value = match module
-            .bytecode
-            .execute_with_host_and_limit(&host, max_steps)
-        {
+        let value = match module.bytecode.execute_value_with_host_and_limits(
+            &host,
+            rils_runtime::ExecutionLimits {
+                max_steps,
+                ..rils_runtime::ExecutionLimits::default()
+            },
+        ) {
             Ok(value) => value,
             Err(error) => {
                 let source_name = module_source_name(&module, error.span).to_owned();
@@ -180,16 +190,17 @@ pub unsafe extern "C" fn rils_instance_call(
                 Span::default(),
             );
         }
-        // SAFETY: The function-name range is read only during this call.
-        let function_name = match unsafe { read_utf8(function_name, "function name") } {
-            Ok(value) => value,
-            Err(status) => return status,
-        };
         // SAFETY: Null is accepted only for an empty slice; otherwise the caller promises readability.
         let arguments = if argument_count == 0 {
             &[]
         } else {
             unsafe { slice::from_raw_parts(arguments, argument_count) }
+        };
+        let _string_guard = FfiStringInputGuard(arguments);
+        // SAFETY: The function-name range is read only during this call.
+        let function_name = match unsafe { read_utf8(function_name, "function name") } {
+            Ok(value) => value,
+            Err(status) => return status,
         };
         let arguments = match arguments
             .iter()
@@ -207,7 +218,7 @@ pub unsafe extern "C" fn rils_instance_call(
                 return None;
             }
             let runtime_value = state.runtimes.get(runtime)?;
-            let module = state.modules.get(instance_value.module)?.clone();
+            let module = instance_value.bound_module.clone();
             Some((runtime_value.max_steps, runtime_value.host.clone(), module))
         });
         let Some((max_steps, host, module)) = resolved else {
@@ -218,11 +229,14 @@ pub unsafe extern "C" fn rils_instance_call(
                 Span::default(),
             );
         };
-        let value = match module.bytecode.call_with_host_and_limit(
+        let value = match module.bytecode.call_value_with_host_and_limits(
             function_name,
             arguments,
             &host,
-            max_steps,
+            rils_runtime::ExecutionLimits {
+                max_steps,
+                ..rils_runtime::ExecutionLimits::default()
+            },
         ) {
             Ok(value) => value,
             Err(error) => {

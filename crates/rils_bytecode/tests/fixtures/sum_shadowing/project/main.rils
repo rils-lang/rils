@@ -1,0 +1,4 @@
+mod model;
+use model::Result as UserResult;
+let value = model::make().unwrap().unwrap();
+match model::wrap(value) { UserResult::Value(item) => item.value == 42 }

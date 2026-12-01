@@ -1,0 +1,38 @@
+use core::hash::Hasher as HashState;
+
+struct Key { id: i32 }
+impl Clone for Key {
+    fn clone(&self) -> Self { Key { id: self.id + 10 } }
+}
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.id == other.id }
+}
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: HashState>(&self, state: &mut H) {
+        let bytes = [1u8];
+        state.write(&bytes);
+    }
+}
+
+struct Item<T> { value: T }
+impl<T: Clone> Clone for Item<T> {
+    fn clone(&self) -> Self { Item { value: self.value.clone() } }
+}
+struct Marker { value: i32 }
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 20 } }
+}
+
+let mut map: HashMap<Key, Option<Item<Marker>>> = HashMap::new();
+map.insert(Key { id: 1 }, Some(Item { value: Marker { value: 2 } }));
+let mut keys = map.keys_cloned();
+let mut values = map.values_cloned();
+map.clear();
+let key = keys.next().unwrap();
+let value = values.next().unwrap().unwrap();
+let empty: HashMap<i32, Option<Marker>> = HashMap::new();
+let mut no_keys = empty.keys_cloned();
+let mut no_values = empty.values_cloned();
+key.id == 11 && value.value.value == 22 && keys.next().is_none() &&
+values.next().is_none() && no_keys.next().is_none() && no_values.next().is_none()

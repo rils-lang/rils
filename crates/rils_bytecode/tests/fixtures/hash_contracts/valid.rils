@@ -1,0 +1,22 @@
+use core::collections::HashMap as Map;
+type Scores<K> = HashMap<K, i32>;
+fn put<K: Eq + Hash>(map: &mut Scores<K>, key: K) { map.insert(key, 42); }
+fn lookup<T: Eq + Hash>(set: &HashSet<T>, key: &T) -> bool { set.contains(key) }
+#[derive(PartialEq, Eq, Hash)]
+struct Key { value: i32 }
+let mut empty_map: Map<f64, i32> = Map::new();
+empty_map.clear();
+let empty_set: HashSet<f64> = HashSet::default();
+let mut map: Scores<Key> = Scores::<Key>::new();
+put(&mut map, Key { value: 1 });
+let key = Key { value: 1 };
+let found = map.get_cloned(&key).unwrap();
+let mut set = HashSet::new();
+set.insert((1, Some("key")));
+let query = (1, Some("key"));
+let present = lookup(&set, &query);
+let mut flags = HashSet::new();
+flags.insert(true);
+let copy = flags.union(&flags);
+let flag = true;
+found == 42 && present && copy.contains(&flag) && empty_map.len() == 0 && empty_set.is_empty()

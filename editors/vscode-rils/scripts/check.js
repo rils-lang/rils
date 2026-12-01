@@ -22,6 +22,15 @@ const grammar = fs.readFileSync(
 );
 const cargoVersion = cargoManifest.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 const bundledExtension = path.join(root, manifest.main);
+const fieldVisibility = JSON.parse(grammar).repository.keywords.patterns.find(
+  (pattern) => pattern.name === "meta.visibility.rils",
+);
+for (const source of ["pub(crate)", "pub ( crate )", "pub(super)", "pub(self)", "pub(in crate::area)", "pub(in super::super)"]) {
+  const match = new RegExp(fieldVisibility.match, "u").exec(source);
+  if (match?.[0] !== source || match[1] !== "pub") {
+    throw new Error(`Visibility highlighting does not recognize ${source}.`);
+  }
+}
 
 if (!fs.existsSync(bundledExtension)) {
   throw new Error(`Bundled extension was not generated: ${bundledExtension}`);
@@ -56,4 +65,27 @@ for (const requiredSyntax of [
 }
 
 new Function(fs.readFileSync(bundledExtension, "utf8"));
+const callPattern = JSON.parse(grammar).repository.functions.patterns.find(
+  (pattern) => pattern.name === "entity.name.function.call.rils",
+);
+const callRegex = new RegExp(callPattern.match, "u");
+for (const source of ["make()", "make::<bool>()", "factory::<Vec<i32>>"]) {
+  if (!callRegex.test(source)) {
+    throw new Error(`Function highlighting does not recognize ${source}.`);
+  }
+}
 console.log("VS Code extension files are valid.");
+
+const traitHeader = JSON.parse(grammar).repository.declarations.patterns.find(
+  (pattern) => pattern.name === "meta.declaration.trait.rils",
+);
+for (const source of [
+  "trait Ordered<Rhs>: core::cmp::PartialOrd<Rhs> {",
+  "trait Nested<T>: Parent<Vec<T>> + Clone {",
+]) {
+  if (!new RegExp(traitHeader.begin, "u").test(source) ||
+      !new RegExp(traitHeader.end, "u").test(source) ||
+      !traitHeader.patterns.some((pattern) => pattern.include === "#qualified-paths")) {
+    throw new Error(`Trait highlighting does not recognize ${source}.`);
+  }
+}

@@ -1,0 +1,7 @@
+use crate::api::choose as select;
+fn run() -> i32 {
+    fn select<T>(value: T) -> T { value }
+    select::<i32, bool>(42)
+}
+let valid = crate::api::choose::<i32, bool>(42, true);
+run()

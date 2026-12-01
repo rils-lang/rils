@@ -1,0 +1,17 @@
+mod api;
+mod bridge;
+use bridge::Selected as Readable;
+fn seed() -> bool { false }
+trait Read { fn read(&self) -> bool { false } }
+struct Holder { value: i32 }
+impl Readable for Holder {}
+struct Override { value: i32 }
+impl Readable for Override {
+    fn read(&self) -> i32 { 7 }
+}
+struct Generic<T> { value: T }
+impl<T> api::Pass for Generic<T> { type Item = T; }
+let holder = Holder { value: 0 };
+let other = Override { value: 0 };
+let payload = Holder::identity(api::Payload { value: 12 });
+holder.read() == 42 && other.read() == 7 && payload.value == 12 && Generic::<i32>::pass(23) == 23

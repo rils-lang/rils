@@ -1,0 +1,23 @@
+struct Cursor<T> { item: T }
+impl<T: Copy> Iterator for Cursor<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { Some(self.item) }
+}
+struct Missing;
+
+fn convert<I: Iterator>(value: I) -> <I as IntoIterator>::IntoIter {
+    value.into_iter()
+}
+
+let converted = convert(Cursor { item: 7 });
+let direct = Cursor { item: 8 }.into_iter();
+let qualified = <Cursor<i32> as IntoIterator>::into_iter(Cursor { item: 9 });
+let convert_cursor = Iter::<i32>::into_iter;
+let owned = Vec::from([3]).into_iter();
+let mut cursor_result = convert_cursor(owned);
+let cursor_item = cursor_result.next();
+let convert_range = <Range<i32> as IntoIterator>::into_iter;
+let mut range_result = convert_range(1..3);
+let range_item = range_result.next();
+let mut inferred_range = (0..3).into_iter();
+let inferred_range_item = inferred_range.next().unwrap();

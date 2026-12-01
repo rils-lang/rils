@@ -1,0 +1,16 @@
+struct Marker { value: i32 }
+
+impl Clone for Marker {
+    fn clone(&self) -> Self { Marker { value: self.value + 40 } }
+}
+
+let mut hashed: HashMap<i32, Option<Option<Marker>>> = HashMap::new();
+hashed.insert(1, Some(Some(Marker { value: 2 })));
+let key = 1;
+let from_hash = hashed.get_cloned(&key).unwrap().unwrap().unwrap();
+
+let mut ordered: BTreeMap<i32, Option<Option<Marker>>> = BTreeMap::new();
+ordered.insert(1, Some(Some(Marker { value: 2 })));
+let from_tree = ordered.get_cloned(&key).unwrap().unwrap().unwrap();
+
+from_hash.value == 42 && from_tree.value == 42

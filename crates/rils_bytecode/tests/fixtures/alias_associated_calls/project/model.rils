@@ -1,0 +1,2 @@
+pub type Number = i16;
+pub type Decimal = f32;

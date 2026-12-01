@@ -5,9 +5,8 @@ use crate::{
         HirTypeDefinition, LocalId, TypeId,
     },
     source::{SourceFile, Span},
-    types::IntegerType,
+    types::{IntegerType, Type},
 };
-use rils_builtins::IntrinsicId;
 
 pub type BlockId = usize;
 pub type Register = usize;
@@ -20,10 +19,12 @@ pub struct MirPlace {
 
 pub enum MirProjection {
     Field(String),
+    RecordField { type_id: TypeId, index: usize },
     Index(Register),
 }
 
 pub struct MirProgram {
+    pub data: Vec<rils_frontend::constant_data::DataSlot>,
     pub sources: Vec<SourceFile>,
     pub functions: Vec<MirFunction>,
     pub types: Vec<HirTypeDefinition>,
@@ -33,6 +34,8 @@ pub struct MirProgram {
 }
 
 pub struct MirFunction {
+    pub capability: rils_frontend::semantic::CallableKind,
+    pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     pub name: String,
     pub exported: bool,
     pub blocks: Vec<BasicBlock>,
@@ -41,6 +44,8 @@ pub struct MirFunction {
     pub local_count: usize,
     pub local_mutability: Vec<bool>,
     pub parameter_count: usize,
+    pub parameter_types: Vec<Option<Type>>,
+    pub return_type: Option<Type>,
     pub capture_count: usize,
     pub span: Span,
 }
@@ -56,6 +61,11 @@ pub struct SpannedInstruction {
 }
 
 pub enum MirInstruction {
+    ApplyStorage {
+        destination: Register,
+        source: Register,
+        expected: Type,
+    },
     LoadConstant {
         destination: Register,
         constant: ConstantId,
@@ -96,9 +106,15 @@ pub enum MirInstruction {
         local: LocalId,
         source: Register,
     },
+    BindModuleLocal {
+        local: LocalId,
+        slot: usize,
+    },
     InitLocal {
+        module_slot: Option<usize>,
         local: LocalId,
         source: Register,
+        type_annotation: Option<Type>,
     },
     DropLocal {
         local: LocalId,
@@ -114,6 +130,11 @@ pub enum MirInstruction {
         mutable: bool,
     },
     Dereference {
+        destination: Register,
+        source: Register,
+    },
+    /// Follow an intermediate reference in a nested dereference expression.
+    FollowReference {
         destination: Register,
         source: Register,
     },
@@ -148,6 +169,7 @@ pub enum MirInstruction {
         left: Register,
         operator: BinaryOp,
         right: Register,
+        integer: Option<IntegerType>,
     },
     Call {
         destination: Register,
@@ -166,38 +188,44 @@ pub enum MirInstruction {
         capability: String,
         arguments: Vec<Register>,
     },
-    CallIntrinsic {
+    CallNative {
         destination: Register,
-        intrinsic: IntrinsicId,
-        target: Option<IntegerType>,
+        symbol: String,
+        return_type: Option<crate::types::Type>,
         arguments: Vec<Register>,
     },
     ConstructRecord {
         destination: Register,
         type_id: TypeId,
+        expected: Type,
         variant: Option<String>,
         fields: Vec<(String, Register)>,
     },
     ConstructTupleVariant {
         destination: Register,
         type_id: TypeId,
+        expected: Type,
         variant: String,
         fields: Vec<Register>,
     },
     ConstructUnitVariant {
         destination: Register,
         type_id: TypeId,
+        expected: Type,
         variant: String,
     },
     BuildTuple {
+        expected: Type,
         destination: Register,
         elements: Vec<Register>,
     },
     BuildArray {
+        expected: Type,
         destination: Register,
         elements: Vec<Register>,
     },
     BuildRepeatArray {
+        expected: Type,
         destination: Register,
         value: Register,
         count: Register,
@@ -209,18 +237,22 @@ pub enum MirInstruction {
     },
     BuildOptionNone {
         destination: Register,
+        item_type: Type,
     },
     BuildOptionSome {
         destination: Register,
         source: Register,
+        item_type: Type,
     },
     BuildResultOk {
         destination: Register,
         source: Register,
+        result_type: Type,
     },
     BuildResultErr {
         destination: Register,
         source: Register,
+        result_type: Type,
     },
     TryResult {
         destination: Register,
@@ -228,10 +260,6 @@ pub enum MirInstruction {
     },
     MatchPattern {
         destination: Register,
-        source: Register,
-        pattern: HirPattern,
-    },
-    BindPattern {
         source: Register,
         pattern: HirPattern,
     },

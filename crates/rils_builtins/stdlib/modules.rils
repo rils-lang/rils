@@ -1,0 +1,138 @@
+/// Host-independent core APIs.
+pub mod core {
+    pub use Box;
+    pub use Rc;
+    pub use Weak;
+    pub use Cell;
+    pub use RefCell;
+    pub use VecDeque;
+    pub use BinaryHeap;
+    pub use BTreeMap;
+    pub use BTreeSet;
+    pub mod rc {
+        pub use Rc;
+        pub use Weak;
+    }
+    pub mod weak {
+        pub use Weak;
+    }
+    pub mod cell {
+        pub use Cell;
+    }
+    pub mod ref_cell {
+        pub use RefCell;
+    }
+    pub mod collections {
+        pub use VecDeque;
+        pub use BinaryHeap;
+        pub use BTreeMap;
+        pub use BTreeSet;
+    }
+    pub mod option {
+        pub use Option;
+        pub use Option::Some;
+        pub use Option::None;
+    }
+
+    pub mod result {
+        pub use Result;
+        pub use Result::Ok;
+        pub use Result::Err;
+    }
+
+    pub mod iter {
+        pub use Iterator;
+        pub use IntoIterator;
+        pub use Iter;
+        pub use Range;
+    }
+
+    pub mod ops {
+        pub use Add;
+        pub use Fn;
+        pub use FnMut;
+        pub use FnOnce;
+        pub use apply_twice;
+        pub use combine;
+        pub use chain;
+    }
+
+    pub mod clone {
+        pub use Copy;
+        pub use Clone;
+    }
+
+    pub mod default {
+        pub use Default;
+    }
+
+    pub mod fmt {
+        pub use Display;
+        pub use Debug;
+        pub use Formatter;
+        pub use FormatError;
+    }
+
+    pub mod cmp {
+        pub use PartialEq;
+        pub use Eq;
+        pub use Ord;
+        pub use PartialOrd;
+        pub use Ordering;
+    }
+
+    pub mod hash {
+        pub use Hash;
+    }
+}
+
+/// Host and platform APIs.
+pub mod std {
+    pub mod collections {
+        pub use VecDeque;
+        pub use BinaryHeap;
+        pub use BTreeMap;
+        pub use BTreeSet;
+        pub use Vec;
+        pub use HashMap;
+        pub use HashSet;
+    }
+
+    pub mod io {
+        pub use Error;
+        pub use ErrorKind;
+    }
+    pub mod fs;
+}
+
+/// Names imported into every script.
+pub mod prelude {
+    pub use Box;
+    pub use Rc;
+    pub use Weak;
+    pub use Cell;
+    pub use RefCell;
+    pub use VecDeque;
+    pub use BinaryHeap;
+    pub use BTreeMap;
+    pub use BTreeSet;
+    pub use Option;
+    pub use Result;
+    pub use Vec;
+    pub use HashMap;
+    pub use HashSet;
+    pub use Copy;
+    pub use Clone;
+    pub use Default;
+    pub use Eq;
+    pub use PartialEq;
+    pub use Ord;
+    pub use PartialOrd;
+    pub use Hash;
+    pub use Iterator;
+    pub use IntoIterator;
+    pub use Fn;
+    pub use FnMut;
+    pub use FnOnce;
+    pub use Add;
+}

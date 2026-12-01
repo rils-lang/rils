@@ -1,0 +1,13 @@
+use core::hash::Hasher as HashState;
+
+struct Broken { count: u8 }
+impl HashState for Broken {
+    fn finish(&self) -> u64 { 0u64 }
+    fn write(&mut self, input: &[u8]) {
+        self.count = input[42];
+    }
+}
+
+let value = 7u8;
+let mut state = Broken { count: 0u8 };
+<u8 as Hash>::hash(&value, &mut state);

@@ -1,0 +1,283 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::{
+    DefId, Type,
+    analysis::AnalysisDiagnostic,
+    ast::{Program, Stmt},
+};
+
+use super::TraitCheckResult;
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum CoherenceIdentity {
+    Definition(DefId),
+    LocalPath(String),
+    Foreign(String),
+}
+
+impl CoherenceIdentity {
+    fn is_local(&self) -> bool {
+        !matches!(self, Self::Foreign(_))
+    }
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(super) struct CoherenceKey {
+    trait_id: CoherenceIdentity,
+    trait_arguments: Vec<Type>,
+    target: Type,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_project_coherence(
+    trait_name: &str,
+    trait_arguments: &[Type],
+    target: &Type,
+    span: crate::Span,
+    trait_ids: &HashMap<String, DefId>,
+    types: &HashMap<String, DefId>,
+    host_types: &HashSet<String>,
+    implementations: &mut HashMap<CoherenceKey, crate::Span>,
+    result: &mut TraitCheckResult,
+    resolver: &crate::semantic::DeclarationTypeResolver,
+) -> bool {
+    let trait_id = trait_ids
+        .get(trait_name)
+        .copied()
+        .map(CoherenceIdentity::Definition)
+        .or_else(|| builtin_identity(trait_name, rils_builtins::BuiltinKind::Trait));
+    let target_id = match target {
+        Type::Named { name, .. } => types
+            .get(name)
+            .copied()
+            .map(CoherenceIdentity::Definition)
+            .or_else(|| builtin_type_identity(name))
+            .or_else(|| host_type_identity(name, host_types)),
+        target => foreign_type_identity(target),
+    };
+    check_coherence_pair(
+        (trait_name, trait_arguments),
+        target,
+        span,
+        trait_id,
+        target_id,
+        implementations,
+        result,
+        resolver,
+        &|name| types.contains_key(name) && !host_types.contains(name),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_coherence_pair(
+    trait_instance: (&str, &[Type]),
+    target: &Type,
+    span: crate::Span,
+    trait_id: Option<CoherenceIdentity>,
+    target_id: Option<CoherenceIdentity>,
+    implementations: &mut HashMap<CoherenceKey, crate::Span>,
+    result: &mut TraitCheckResult,
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    local: &dyn Fn(&str) -> bool,
+) -> bool {
+    let (trait_name, trait_arguments) = trait_instance;
+    let (Some(trait_id), Some(_target_id)) = (trait_id, target_id) else {
+        return true;
+    };
+    if matches!(&trait_id, CoherenceIdentity::Foreign(path) if rils_builtins::callable_trait_kind(path).is_some())
+    {
+        result.coherence_error(AnalysisDiagnostic::error(
+            format!("callable trait `{trait_name}` is sealed and cannot be implemented manually"),
+            span,
+        ));
+        return false;
+    }
+    if !trait_id.is_local() && !super::orphan::permits(target, trait_arguments, local) {
+        result.coherence_error(AnalysisDiagnostic::error(
+            "trait impl violates the orphan rule: a local trait or a local Self/trait argument is required, with no preceding uncovered type parameters",
+            span,
+        ));
+        return false;
+    }
+    let key = CoherenceKey {
+        trait_id,
+        trait_arguments: trait_arguments.to_vec(),
+        target: target.clone(),
+    };
+    if matches!(key.trait_id, CoherenceIdentity::Foreign(_))
+        && resolver.overlaps_builtin_impl(
+            target,
+            &Type::Named {
+                name: trait_name.into(),
+                arguments: trait_arguments.to_vec(),
+            },
+        )
+    {
+        result.coherence_error(AnalysisDiagnostic::error(
+            format!("trait `{trait_name}` overlaps a standard-library blanket implementation for `{target}`"), span,
+        ));
+        return false;
+    }
+    let overlaps = implementations.keys().any(|existing| {
+        existing.trait_id == key.trait_id
+            && super::overlap::headers(
+                (&existing.target, &existing.trait_arguments),
+                (&key.target, &key.trait_arguments),
+            )
+    });
+    if overlaps {
+        result.coherence_error(AnalysisDiagnostic::error(
+            format!("trait `{trait_name}` is already implemented for `{target}`"),
+            span,
+        ));
+        return false;
+    }
+    implementations.insert(key, span);
+    true
+}
+
+fn builtin_identity(name: &str, kind: rils_builtins::BuiltinKind) -> Option<CoherenceIdentity> {
+    if kind == rils_builtins::BuiltinKind::Trait
+        && rils_builtins::callable_trait_kind(name).is_some()
+    {
+        return Some(CoherenceIdentity::Foreign(
+            name.rsplit("::").next().unwrap_or(name).to_owned(),
+        ));
+    }
+    rils_builtins::BUILTINS
+        .iter()
+        .find(|declaration| {
+            declaration.kind == kind
+                && (declaration.path == name || declaration.path.rsplit("::").next() == Some(name))
+        })
+        .map(|declaration| CoherenceIdentity::Foreign(declaration.path.to_owned()))
+}
+
+fn builtin_type_identity(name: &str) -> Option<CoherenceIdentity> {
+    rils_builtins::BUILTINS
+        .iter()
+        .find(|declaration| {
+            matches!(
+                declaration.kind,
+                rils_builtins::BuiltinKind::Primitive
+                    | rils_builtins::BuiltinKind::Struct
+                    | rils_builtins::BuiltinKind::Enum
+            ) && (declaration.path == name || declaration.path.rsplit("::").next() == Some(name))
+        })
+        .map(|declaration| CoherenceIdentity::Foreign(declaration.path.to_owned()))
+}
+
+fn host_type_identity(name: &str, host_types: &HashSet<String>) -> Option<CoherenceIdentity> {
+    host_types
+        .iter()
+        .find(|candidate| candidate.as_str() == name || candidate.rsplit("::").next() == Some(name))
+        .map(|name| CoherenceIdentity::Foreign(name.clone()))
+}
+
+fn foreign_type_identity(target: &Type) -> Option<CoherenceIdentity> {
+    Some(CoherenceIdentity::Foreign(target.to_string()))
+}
+
+pub(super) fn check_local_coherence(
+    program: &Program,
+    module: &[String],
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    host_types: &HashSet<String>,
+    result: &mut TraitCheckResult,
+) {
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        statements: &[Stmt],
+        module: &[String],
+        resolver: &crate::semantic::DeclarationTypeResolver,
+        host_types: &HashSet<String>,
+        implementations: &mut HashMap<CoherenceKey, crate::Span>,
+        invalid_impls: &mut HashSet<crate::Span>,
+        result: &mut TraitCheckResult,
+    ) {
+        for statement in statements {
+            match statement {
+                Stmt::Module {
+                    name,
+                    statements: Some(children),
+                    ..
+                } => {
+                    let mut child = module.to_vec();
+                    child.push(name.clone());
+                    visit(
+                        children,
+                        &child,
+                        resolver,
+                        host_types,
+                        implementations,
+                        invalid_impls,
+                        result,
+                    );
+                }
+                Stmt::Impl {
+                    trait_name: Some(name),
+                    trait_arguments,
+                    target,
+                    span,
+                    ..
+                } => {
+                    let name = resolver.resolve(&Type::named(name), module).to_string();
+                    let target = resolver.resolve(target, module);
+                    let required = Type::Named {
+                        name: name.clone(),
+                        arguments: trait_arguments
+                            .iter()
+                            .map(|ty| resolver.resolve(ty, module))
+                            .collect(),
+                    };
+                    let arguments = match resolver.trait_instance(&target, &required) {
+                        Some(Type::Named { arguments, .. }) => arguments,
+                        _ => trait_arguments.clone(),
+                    };
+                    let local =
+                        |name: &str| resolver.is_declared_type(name) && !host_types.contains(name);
+                    let trait_id = if local(&name) {
+                        Some(CoherenceIdentity::LocalPath(name.clone()))
+                    } else {
+                        builtin_identity(&name, rils_builtins::BuiltinKind::Trait)
+                    };
+                    let target_id = match &target {
+                        Type::Named { name, .. } if local(name) => {
+                            Some(CoherenceIdentity::LocalPath(name.clone()))
+                        }
+                        Type::Named { name, .. } => builtin_type_identity(name)
+                            .or_else(|| host_type_identity(name, host_types)),
+                        target => foreign_type_identity(target),
+                    };
+                    if !check_coherence_pair(
+                        (&name, &arguments),
+                        &target,
+                        *span,
+                        trait_id,
+                        target_id,
+                        implementations,
+                        result,
+                        resolver,
+                        &local,
+                    ) {
+                        invalid_impls.insert(*span);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut invalid_impls = HashSet::new();
+    visit(
+        &program.statements,
+        module,
+        resolver,
+        host_types,
+        &mut HashMap::new(),
+        &mut invalid_impls,
+        result,
+    );
+    result
+        .verified_impls
+        .retain(|span| !invalid_impls.contains(span));
+}

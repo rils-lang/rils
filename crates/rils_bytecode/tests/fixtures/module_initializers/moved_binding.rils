@@ -1,0 +1,5 @@
+mod data {
+    static NAME: string = "Rils";
+    pub fn take() -> string { self::NAME }
+}
+data::take()

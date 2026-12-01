@@ -1,0 +1,13 @@
+struct Source<Key, Value> { key: Key, value: Option<Value> }
+impl<Key, Value> Iterator for Source<Key, Value> {
+    type Item = Value;
+    fn next(&mut self) -> Option<Value> { self.value.take() }
+}
+
+let words = Source { key: 7, value: Some("payload") }.collect_vec();
+assert!(words.len() == 1usize);
+let mut word_iter = words.into_iter();
+assert!(word_iter.nth(0usize).unwrap() == "payload");
+let number = Source { key: "key", value: Some(42i16) }.last();
+assert!(number == Some(42i16));
+true

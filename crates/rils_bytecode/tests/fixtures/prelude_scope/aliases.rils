@@ -1,0 +1,10 @@
+type Option = i32;
+type Result<T> = (T, i32);
+fn identity<Option>(value: Option) -> Option { value }
+fn make() -> Result<Option> { (20, 22) }
+pub fn check() -> bool {
+    let pair = make();
+    let value: self::Option = identity(pair.0);
+    value + pair.1 == 42
+}
+check()

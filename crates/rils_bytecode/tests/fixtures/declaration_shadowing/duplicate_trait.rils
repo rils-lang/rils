@@ -1,0 +1,4 @@
+mod inner {
+    trait Marker {}
+    trait Marker {}
+}

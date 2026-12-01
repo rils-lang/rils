@@ -1,0 +1,7 @@
+let left = 3i32;
+let right = 8i32;
+match <i32 as Ord>::cmp(&left, &right) {
+    Ordering::Less => true,
+    Ordering::Equal => false,
+    Ordering::Greater => false,
+}

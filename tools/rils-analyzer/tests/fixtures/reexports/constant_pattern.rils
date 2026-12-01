@@ -1,0 +1,4 @@
+use crate::origin::ENABLED as On;
+fn main() -> bool {
+    match true { On => true, false => false }
+}

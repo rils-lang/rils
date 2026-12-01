@@ -1,0 +1,10 @@
+struct Key { value: i32 }
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}
+fn find<T: PartialEq>(values: &Vec<T>, query: &T) -> bool {
+    values.contains(query)
+}
+let values = [Key { value: 1 }];
+let query = Key { value: 1 };
+values.contains(&query)

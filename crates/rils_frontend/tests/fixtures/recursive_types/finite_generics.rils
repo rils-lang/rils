@@ -1,0 +1,8 @@
+struct Wrap<T> { value: T }
+struct Select<A, B> { selected: B }
+struct Phantom<T> { value: i32 }
+struct Unused { item: Select<Unused, i32> }
+struct Finite { phantom: Phantom<Finite>, nested: Wrap<Wrap<i32>> }
+enum Tree<T> { Leaf(T), Branch(Box<Tree<T>>), Empty }
+enum Forest<T> { Trees(Vec<Tree<T>>), Empty }
+struct Callback { value: fn(Callback) -> Callback }

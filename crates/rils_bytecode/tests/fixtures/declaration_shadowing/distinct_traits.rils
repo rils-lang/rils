@@ -1,0 +1,8 @@
+trait Marker {}
+mod inner {
+    pub trait Marker {}
+    pub struct Item { value: i32 }
+    impl Marker for Item {}
+}
+fn accept<T: Marker>(value: T) -> i32 { 42 }
+accept(inner::Item { value: 42 })

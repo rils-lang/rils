@@ -6,10 +6,17 @@
 - tools/ 放各类辅助工具项目或脚本
 - 新增辅助工具时优先使用 Python，并从仓库根目录提供稳定入口；不要再增加只适用于单个平台的临时 shell 脚本。
 - 按职责拆分模块，`lib.rs`/`main.rs` 只保留模块声明、公共导出和薄入口；不要持续向单文件堆叠互不相关的声明、实现、协议编解码或工具处理逻辑。文件接近千行或已经同时承担多类职责时，应在继续扩展前拆成命名清晰的子模块，并用测试保证机械迁移不改变行为。
+- 新建或扩展 crate/工具时，应从一开始按职责安排子模块；`lib.rs`/`main.rs` 默认作为转发层，可保留跨模块通用的小型辅助函数或对子模块的简单封装，但不得承载具体领域流程、配置解析或文件处理实现。
+- crate 的测试应优先放在其自身的 `tests/` 目录，不依赖主 crate 的测试目录；涉及项目配置、文件扫描或输入样例的测试，应将可复用用例作为 `tests/fixtures/` 下留存的真实文件，而非在测试代码中临时拼接全部输入。仅适合纯函数的极小单元测试可例外。
 
 # Git 与提交规范
 
-- 忽略规则应放在拥有生成物的最近目录中，例如 `crates/rils_capi/.gitignore` 管理该 crate 的 `dist/`、`bin/` 和 `obj/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
+- 开发采用“版本分支 -> feature 分支 -> 版本分支 -> 主分支”的流转方式：每个 feature 分支必须从当前版本分支拉出，开发完成后合并回对应版本分支；不得绕过版本分支直接合并到主分支。
+- 当前版本的全部迭代完成并通过发布前验证后，才将版本分支合并回主分支；发包必须在该合并完成后进行。
+- 每完成一个可独立验收的小任务（包括修复、文档整理和测试收尾），都要检查当前分支的原定目标、已有改动、验证结果及真正阻塞项，判断是否已完成当前分支的使命，不能只判断本次改动是否完成。
+- feature 目标已完成且相关验证通过时，应在完成汇报中明确建议合回对应版本分支，并询问用户是否合并；先完成已授权的实现、文档和验证，让确认面向可审阅的具体结果。已有明确合并授权时不重复询问。未经授权不自动合并，也不得直接合到主分支。
+- 后续优化、相邻重构与新能力应记入 `TODO.md`，合入后从更新的版本分支另开短分支；除当前改动引入的回归或保证原目标正确所必需的工作外，不得用开放式清理持续延长 feature。具体流程见 `docs/release-process.md`。
+- 忽略规则应放在拥有生成物的最近目录中，例如 `tools/rils-capi/.gitignore` 管理该工具的 `dist/`、`bin/` 和 `obj/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
 - 不提交本地构建产物、生成的 Unity 导出目录、NuGet/target 缓存或编辑器临时文件；需要提交的生成源码必须能由仓库脚本重现并通过 `--check` 校验。
 - 不相关能力分成依赖顺序明确的提交。一个文件包含多个主题时使用 hunk 级暂存，不要为了方便把语言破坏性变更、字节码格式、C API 和 Unity 打包混在同一提交。
 - 提交信息使用现有 Conventional Commits 风格，例如 `feat(bytecode): ...`；破坏性更新使用 `!`，并在提交正文写明 `BREAKING CHANGE:` 和迁移方式。
@@ -18,6 +25,9 @@
 # 版本规范
 
 - 主 crate、主项目依赖的本地 crate、Analyzer 和编辑器插件以主项目版本为基线保持一致。
+- `rils-up` 是全局单例的工具链管理器，使用独立版本线，不跟随 Rils toolchain 版本自动递增；其版本
+  更新同样必须先获得同意。各版本 toolchain 只包含 `rils`、`rils-analyzer` 及对应资源，不重复
+  携带 `rils-up`。
 - 不要因为本地构建、重新打包或尚未发布的实现自动修改版本号。
 - 任何 crate 或插件的版本号更新都必须先获得同意。
 - 尚未正式发布的变化记录在根目录 `CHANGELOG.md` 的 `Unreleased` 中，不因写入 changelog 自动修改版本号。
@@ -31,20 +41,22 @@
 
 - Rils 使用显式所有权：非 Copy 值默认 move，不采用默认引用或隐式深拷贝；复制非 Copy 值必须显式 Clone。
 - `&T` 和 `&mut T` 是词法局部引用。允许同一 place 同时存在多个 `&mut T`，不要引入 Rust 式唯一可变借用检查。
-- 当前不实现生命周期参数或引用生命周期提升。引用不能从函数返回、被闭包捕获，或存入 tuple、数组、Option、Result、struct、enum 等拥有型值。
-- Struct/enum 字段默认持有 `T` 的所有权；不要允许字段直接保存有限生命周期的 `&T` / `&mut T`。
+- 当前不实现生命周期参数或引用生命周期提升。引用不能被闭包捕获或成为全局绑定；来自函数参数的引用可以返回，来自局部值的引用不能返回。
+- 引用可以在词法作用域内存入 tuple、数组、Option、Result、Vec、HashMap value 和泛型 struct/enum 实例，但容器不能跨越引用来源的作用域。
+- Struct/enum 字段默认持有 `T` 的所有权；禁止直接声明 `&T` / `&mut T` 字段，泛型字段实例可以携带受词法作用域约束的引用。
 - 方法 receiver 使用 Rust 风格的 `self`、`mut self`、`&self`、`&mut self`，不要求写成 `self: Type`；`Self` 指代当前 impl/trait 的具体类型。
 - Trait 方法必须保留 trait 身份。固有方法优先；多个 trait 的同名候选不能静默任选，应报告歧义或要求 UFCS。
 - 新语法和语义应尽量保持 Rust 风格，但应服从脚本语言的易用性、快速验证和宿主嵌入需求，不机械复制 Rust 的限制。
 
 # 标准库结构
 
+- 标准库普通函数必须放在明确模块下，不自动注入全局环境或通过 prelude 导入；全局可以提供宏、类型、trait 和真正的枚举变体。用户显式 `use` 导入函数不受此限制。不要用独立函数重复包装已有方法。
 - 标准库采用 Rust 风格的分层路径：语言无关的基础能力放在 `core`，需要宿主或平台能力的内容放在 `std`，常用名称由 prelude 引入。
 - `rils_builtins` 是内建声明的唯一事实来源。内建类型、函数、成员、签名、文档、稳定 intrinsic ID 和实现后端不能在运行时、frontend、Analyzer 或 C API 中另建彼此独立的手写目录；新增能力应增加声明到实现、类型检查和编辑器可见性的自动一致性测试。
 - IO 和文件系统分别通过 `std::io`、`std::fs` 等明确路径访问；可失败操作返回结构化 `Result<T, E>`，不要用隐式异常替代。
 - 集合以数组、`Vec<T>`、`HashMap<K, V>`、`HashSet<T>` 等拥有型类型为基础，并通过 `Iterator` / `IntoIterator` 接入 `for`。
 - 新增标准库模块时，同步维护运行时签名、类型推断、Analyzer 可见符号和语言文档，避免解释器与编辑器各自维护不一致的接口。
-- 参考 Rust 基础类型 API 时必须适配 Rils 的引用约束；不能直接加入会把局部引用返回、存入 `Option`/容器或提升生命周期的方法。必要时提供 Copy、Clone 或消费式替代接口。
+- 参考 Rust 基础类型 API 时必须适配 Rils 的词法引用约束；引用返回或进入容器时必须保留来源和作用域，不能返回局部值的引用或提升生命周期。必要时提供 Copy、Clone 或消费式替代接口。
 
 # 编译器与字节码
 
@@ -63,7 +75,7 @@
 - C ABI 不跨边界暴露 Rust enum、`String`、`Vec`、trait object 或 Rust 分配器所有权。可变长度输出优先使用“查询长度 + 写入调用方 buffer”或调用方明确提供的文件路径。
 - 核心 C ABI 的能力面以 Rils 运行时和宿主扩展模型为准，不能因当前 C#、Unity 或单一业务暂时不用而只暴露示例所需子集；C# 与 Unity facade 可以有意选择较小的高层封装面。复杂值应使用带明确所有权和销毁规则的 opaque handle 或调用方 buffer，不能暴露内部布局。
 - Host Manifest、内建声明和 Analyzer 的类型/成员描述应复用兼容的共享模型；新增 host type、method、constant、enum 等扩展点时，不要为各入口设计互不兼容的元数据体系。
-- `crates/rils_capi/include/rils.h` 是 ABI 与绑定生成器的输入，不是 Unity 运行时产物；修改后运行 `python tools/generate-csharp-bindings.py`，并用 `--check` 验证生成代码同步。
+- `tools/rils-capi/include/rils.h` 是 ABI 与绑定生成器的输入，不是 Unity 运行时产物；修改后运行 `python tools/generate-csharp-bindings.py`，并用 `--check` 验证生成代码同步。
 - `Rils.CSharp` 保持 `.NET Standard 2.1`、不依赖 Unity API。业务项目通过该 facade 使用 P/Invoke，不要重复声明原生入口。
 - Unity drop-in 包固定为 `Rils.CSharp/` 根目录放 C# 源码和 asmdef，原生库放 `Internal/<architecture>/`；当前只支持 `Internal/x86_64/rils_capi.dll`。
 - Unity Editor 可执行 `Compile/CompileFile -> GetBytecode/WriteBytecodeFile` 并把 `.bytes` 交给 Addressables；Player 默认只用 `LoadBytecode(byte[])`，不要求发布源码或还原模块目录。
@@ -81,7 +93,9 @@
 
 - 语言语义、编译后端或 Analyzer 改动完成后，至少运行 `cargo fmt --check`、`cargo test --workspace` 和 `cargo clippy --workspace --all-targets -- -D warnings`。
 - VS Code 插件改动后运行其 `npm run check`；需要生成安装包时，从仓库根目录运行 `python tools/release-vscode.py`。
-- 用户可见语法或语义同步更新 `docs/language/` 中对应章节及目录；当前能力和使用入口同步更新 `README.md`；未来优化和新需求统一记录在根目录 `TODO.md`；字节码边界和格式设计同步更新 `docs/bytecode.md`。
+- 用户可见语法或语义同步更新 `docs/language/` 中对应章节；其他能力、接口和实现细节更新 `docs/` 下对应专题或所属 crate/工具文档，新增专题同步更新 `docs/README.md`。未来优化和新需求统一记录在根目录 `TODO.md`；字节码边界和格式设计同步更新 `docs/bytecode.md`。
+- 根 `README.md` 保持简洁，只承担基础介绍、最小使用方式与主要文档入口；只有这些内容变化才更新，不因每次新增能力或修复而追加细节。不要堆积 API 清单、迁移进展、测试结果和性能数据；详细内容通过链接引到专题文档。内容分工见 `docs/documentation.md`。
+- 纯文案、链接和导航整理检查路径、链接、示例及当前状态即可，复用已有有效的代码验证，不重新构建整个工作区；涉及未验证的示例或行为变化时，再运行相应检查。
 - 文档中的“当前支持”“暂不支持”和后续计划必须与实现一致。已经完成的能力要及时从待办列表移除。
 - 用户可见升级同时更新根 `CHANGELOG.md` 的 `Unreleased`；破坏性类型、语法、ABI 或格式变化必须给出迁移说明。
 - C API/C# 改动至少运行绑定生成 `--check`、对应 Rust 测试、C# build 和真实动态库冒烟测试；Unity 导出改动还要核对导出源码与原生库和源产物一致。

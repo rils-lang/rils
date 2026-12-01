@@ -1,0 +1,3 @@
+trait Eligible: Clone {}
+struct Item<T> { value: T }
+impl<T: Eligible> Copy for Item<T> {}

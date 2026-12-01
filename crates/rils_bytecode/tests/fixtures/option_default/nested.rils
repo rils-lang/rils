@@ -1,0 +1,17 @@
+struct NoDefault { value: i32 }
+#[derive(Default)]
+struct Record {
+    entry: Option<NoDefault>,
+    entries: [Option<NoDefault>; 2],
+    tuple: (Option<fn(i32) -> i32>, Option<Result<string, i32>>),
+}
+let mut record = <Record as Default>::default();
+assert!(record.entry.is_none() && record.entries[0].is_none());
+assert!(record.entries[1].is_none());
+assert!(record.tuple.0.is_none() && record.tuple.1.is_none());
+record.entries[0] = Some(NoDefault { value: 7 });
+assert!(record.entries[0].is_some() && record.entries[1].is_none());
+fn retain<T: Default>(value: T) -> T { value }
+let retained = retain(Option::<NoDefault>::default());
+assert!(retained.is_none());
+true

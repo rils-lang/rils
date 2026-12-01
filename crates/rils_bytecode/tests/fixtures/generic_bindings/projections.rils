@@ -1,0 +1,15 @@
+trait Source {
+    type Item;
+    fn read(self) -> Self::Item;
+}
+struct Holder<T> { value: T }
+impl<T> Source for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+fn read<T: Source>(value: T) -> T::Item { <T as Source>::read(value) }
+fn member_read<T: Source>(value: T) -> T::Item { value.read() }
+let value = Holder { value: 42 };
+let other = Holder { value: true };
+let callable: fn(Holder<i32>) -> i32 = <Holder<i32> as Source>::read;
+read(value) == 42 && read(other) && <Holder<i32> as Source>::read(Holder { value: 42 }) == 42 && member_read(Holder { value: true }) && callable(Holder { value: 9 }) == 9

@@ -1,0 +1,27 @@
+pub mod area {
+    pub(in crate::area) mod store {
+        pub(super) struct Record {
+            pub(in crate::area) value: i32,
+            pub(self) secret: i32,
+        }
+        pub(in self::super) const BASE: i32 = 40;
+        pub(in crate::area) static OFFSET: i32 = 0;
+        pub(super) type Count = i32;
+        pub(super) enum Status { Ready }
+        pub(in crate::area) trait Counted { fn count(&self) -> Count; }
+        impl Counted for Status { fn count(&self) -> Count { OFFSET } }
+        pub(super) fn build() -> Record { Record { value: BASE, secret: 1 } }
+        pub(self) fn hidden() -> i32 { 7 }
+        pub fn hook() -> i32 { 3 }
+        pub(super) mod nested {
+            pub(in super::super) fn extra() -> i32 { 2 }
+        }
+    }
+    pub(in self) use self::store::nested::extra as adjustment;
+    pub mod reader {
+        use super::store::*;
+        pub fn external() -> i32 { 42 }
+        pub fn run() -> i32 { let packet: Record = build(); let count: Count = Status::Ready.count(); packet.value + super::adjustment() + count }
+    }
+}
+BODY

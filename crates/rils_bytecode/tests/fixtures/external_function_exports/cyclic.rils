@@ -1,0 +1,2 @@
+mod first { pub use crate::second::exists; }
+mod second { pub use crate::first::exists; }

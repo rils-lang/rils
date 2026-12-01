@@ -1,0 +1,4 @@
+type Map = core::collections::HashMap<f64, i32>;
+let map = Map::new();
+let key = 1.5f64;
+Map::contains_key(&map, &key)

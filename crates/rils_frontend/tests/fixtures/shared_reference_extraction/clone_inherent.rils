@@ -1,0 +1,12 @@
+struct Wrapper<T> { value: T }
+
+impl<T> Wrapper<T> {
+    fn clone(self) -> Self { self }
+}
+
+fn owned_same_name() {
+    let mut number = 1;
+    let value = Wrapper { value: &mut number };
+    let moved = value.clone();
+    *moved.value = 42;
+}

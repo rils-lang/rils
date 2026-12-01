@@ -1,0 +1,4 @@
+type Number = __TYPE__;
+let a: Number = __LEFT__;
+let b: Number = __RIGHT__;
+__EXPRESSION__

@@ -1,0 +1,17 @@
+trait Left { type Item; fn read(self) -> Self::Item; }
+trait Right { type Item; }
+struct Holder<T> { value: T }
+impl<T> Left for Holder<T> {
+    type Item = T;
+    fn read(self) -> Self::Item { self.value }
+}
+impl<T> Right for Holder<T> { type Item = bool; }
+struct Reader { marker: bool }
+impl Reader {
+    fn read<T: Left>(self, value: T) -> T::Item {
+        let item: T::Item = value.read();
+        item
+    }
+}
+let reader = Reader { marker: true };
+reader.read(Holder { value: 42 }) == 42

@@ -1,0 +1,19 @@
+mod custom {
+    pub trait Iterator { fn next(&mut self) -> i32; }
+    pub struct Counter { current: i32 }
+    impl Iterator for Counter { fn next(&mut self) -> i32 { 99 } }
+    impl core::iter::Iterator for Counter {
+        type Item = i32;
+        fn next(&mut self) -> Option<i32> {
+            if self.current >= 2 { return None; }
+            self.current = self.current + 1;
+            Some(self.current)
+        }
+    }
+    pub fn sum() -> i32 {
+        let mut total = 0;
+        for value in Counter { current: 0 } { total = total + value; }
+        total
+    }
+}
+custom::sum() == 3

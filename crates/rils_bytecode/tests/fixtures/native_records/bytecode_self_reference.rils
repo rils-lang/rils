@@ -1,0 +1,6 @@
+fn run() -> i32 {
+    let mut item = 1;
+    let view = &mut item;
+    *view
+}
+run()
