@@ -1,0 +1,95 @@
+// Tier 1 integer & float raw native ABI matrix across signed/unsigned widths and boundaries.
+
+fn test_integers() -> bool {
+    let a: i8 = 120;
+    let seven: i8 = 7;
+    let eight: i8 = 8;
+    let ten: i8 = 10;
+    let min_i8: i8 = -127i8 - 1i8;
+    let neg_42: i8 = -42;
+    assert!(a.checked_add(seven) == Some(127i8));
+    assert!(a.checked_add(eight).is_none());
+    let ov = a.overflowing_add(ten);
+    assert!(ov.0 == -126i8 && ov.1);
+    assert!(a.wrapping_add(ten) == -126i8);
+    assert!(a.saturating_add(ten) == 127i8);
+    assert!(min_i8.checked_neg().is_none());
+    assert!(min_i8.saturating_abs() == 127i8);
+    assert!(min_i8.wrapping_neg() == min_i8);
+    assert!(neg_42.abs() == 42i8);
+
+    let b: u16 = 4660;
+    let exp_swap: u16 = 13330;
+    let exp_rotl: u16 = 9025;
+    let exp_rotr: u16 = 16675;
+    assert!(b.swap_bytes() == exp_swap);
+    assert!(b.count_ones() == 5u32);
+    assert!(b.count_zeros() == 11u32);
+    assert!(b.leading_zeros() == 3u32);
+    assert!(b.trailing_zeros() == 2u32);
+    assert!(b.rotate_left(4u32) == exp_rotl);
+    assert!(b.rotate_right(4u32) == exp_rotr);
+
+    let c: i32 = -7;
+    assert!(c.div_euclid(4i32) == -2i32);
+    assert!(c.rem_euclid(4i32) == 1i32);
+    assert!(2i32.pow(10u32) == 1024i32);
+    assert!(2i32.checked_pow(31u32).is_none());
+    let shl = 1u32.overflowing_shl(32u32);
+    assert!(shl.0 == 1u32 && shl.1);
+    assert!(1u32.checked_shl(32u32).is_none());
+
+    let d: i64 = -9000000000;
+    assert!(d.abs() == 9000000000i64);
+    assert!(d.to_f64() == -9000000000.0f64);
+    assert!(42i32.to_f32() == 42.0f32);
+
+    let e: u128 = 300;
+    assert!(u8::try_from(e).is_err());
+    assert!(u16::try_from(e) == Ok(300u16));
+    let neg_128: i64 = -128;
+    let neg_129: i64 = -129;
+    assert!(i8::try_from(neg_128) == Ok(min_i8));
+    assert!(i8::try_from(neg_129).is_err());
+
+    let f: usize = 22usize;
+    assert!(f.count_ones() == 3u32);
+    assert!(f.saturating_sub(100usize) == 0usize);
+    assert!(i128::default() == 0i128);
+    let x: i32 = 77;
+    assert!(x.clone() == 77);
+    assert!(bool::default() == false);
+    assert!(true.clone());
+    true
+}
+
+fn test_floats() -> bool {
+    let x: f64 = -3.75f64;
+    assert!(x.is_finite() && !x.is_nan() && !x.is_infinite());
+    assert!(x.abs() == 3.75f64);
+    assert!(x.signum() == -1.0f64);
+    assert!(x.floor() == -4.0f64);
+    assert!(x.ceil() == -3.0f64);
+    assert!(x.round() == -4.0f64);
+    assert!(x.trunc() == -3.0f64);
+    assert!(x.fract() == -0.75f64);
+    assert!(9.0f64.sqrt() == 3.0f64);
+    assert!(4.0f64.recip() == 0.25f64);
+    assert!(2.0f64.copysign(-1.0f64) == -2.0f64);
+    assert!(2.0f64.min(5.0f64) == 2.0f64);
+    assert!(2.0f64.max(5.0f64) == 5.0f64);
+    assert!(10.0f64.clamp(0.0f64, 5.0f64) == 5.0f64);
+    assert!(2.0f64.mul_add(3.0f64, 4.0f64) == 10.0f64);
+
+    let y: f32 = 16.0f32;
+    assert!(y.sqrt() == 4.0f32);
+    assert!(y.clamp(0.0f32, 10.0f32) == 10.0f32);
+    assert!(f64::default() == 0.0f64);
+    let nan = (-1.0f64).sqrt();
+    assert!(nan.is_nan() && !nan.is_finite());
+    let inf = 0.0f64.recip();
+    assert!(inf.is_infinite() && !inf.is_finite());
+    true
+}
+
+test_integers() && test_floats()

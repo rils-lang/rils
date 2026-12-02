@@ -1,0 +1,76 @@
+// Tier 2/3 Option<T> & Result<T, E> raw plans and zero-boxing higher-order callbacks.
+
+fn test_option() -> bool {
+    let mut slot: Option<i32> = Option::default();
+    assert!(slot.is_none() && !slot.is_some());
+    assert!(slot.replace(10).is_none());
+    assert!(slot.is_some() && !slot.is_none());
+    assert!(slot.take() == Some(10));
+    assert!(slot.is_none());
+
+    let base = 5;
+    fn scale_add(x: i32) -> i32 { x * 2 + base }
+    let mapped = Some(7).map(scale_add);
+    assert!(mapped.unwrap() == 19);
+
+    fn inc(x: i32) -> i32 { x + 1 }
+    let none_i: Option<i32> = None;
+    assert!(none_i.map(inc).unwrap_or(99) == 99);
+
+    fn add_ten_if_pos(x: i32) -> Option<i32> {
+        if x > 0 { Some(x + 10) } else { None }
+    }
+    fn is_fourteen(x: &i32) -> bool { *x == 14 }
+    fn fallback_zero() -> Option<i32> { Some(0) }
+    let chained = Some(4)
+        .and_then(add_ten_if_pos)
+        .filter(is_fourteen)
+        .or_else(fallback_zero);
+    assert!(chained.expect("must be 14") == 14);
+
+    fn gt_ten(x: &i32) -> bool { *x > 10 }
+    let filtered_out = Some(4).filter(gt_ten);
+    assert!(filtered_out.is_none());
+    assert!(filtered_out.or(Some(42)) == Some(42));
+    assert!(Some(1).xor(Some(2)).is_none());
+    assert!(Some(1).xor(None) == Some(1));
+
+    // FnOnce callback moving an owned String capture
+    let prefix = "val:".clone();
+    fn prepend(s: string) -> string { prefix + s }
+    let moved_res = Some("ok".clone()).map(prepend);
+    assert!(moved_res.unwrap() == "val:ok");
+    true
+}
+
+fn test_result() -> bool {
+    fn double(x: i32) -> i32 { x * 2 }
+    fn add_one_ok(x: i32) -> Result<i32, string> { Ok(x + 1) }
+    let ok_val: Result<i32, string> = Ok(21);
+    assert!(ok_val.is_ok() && !ok_val.is_err());
+    let doubled = ok_val.map(double).and_then(add_one_ok);
+    assert!(doubled.expect("ok") == 43);
+
+    fn exclaim(e: string) -> string { e + "!".clone() }
+    let err_val: Result<i32, string> = Err("bad".clone());
+    assert!(err_val.is_err() && !err_val.is_ok());
+    let remapped = err_val.map_err(exclaim);
+    assert!(remapped.unwrap_err() == "bad!");
+
+    fn recover_len(e: string) -> Result<i32, usize> { Ok(i32::try_from(e.len()).unwrap()) }
+    let recovered_in: Result<i32, string> = Err("retry".clone());
+    let recovered = recovered_in.or_else(recover_len);
+    assert!(recovered.unwrap() == 5);
+
+    let ok_opt: Result<i32, string> = Ok(9);
+    assert!(ok_opt.ok() == Some(9));
+    let err_opt: Result<i32, string> = Err("e".clone());
+    assert!(err_opt.err() == Some("e"));
+    let fallback: Result<i32, string> = Err("no".clone());
+    assert!(fallback.unwrap_or(77) == 77);
+    let err_exp: Result<i32, string> = Err("boom".clone());
+    assert!(err_exp.expect_err("expected err") == "boom");
+    true
+}
+
+test_option() && test_result()
