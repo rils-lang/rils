@@ -122,6 +122,7 @@ struct Inferencer<'a> {
     declaration_types: crate::semantic::DeclarationTypeResolver,
     module_path: Vec<String>,
     function_bindings: crate::semantic::FunctionReferences,
+    loop_breaks: Vec<Option<Vec<Type>>>,
 }
 
 impl<'a> Inferencer<'a> {
@@ -216,6 +217,7 @@ impl<'a> Inferencer<'a> {
             module_path: declarations.1.to_vec(),
             function_bindings: crate::semantic::FunctionReferences::new(&analysis.symbols),
             host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
+            loop_breaks: Vec::new(),
         };
         inferencer.collect_host_type_definitions(host_contract);
         inferencer.collect_type_definitions(&program.statements, &mut declarations.1.to_vec());
