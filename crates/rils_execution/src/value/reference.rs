@@ -6,6 +6,8 @@ use crate::environment::{AssignError, EnvironmentRef, StorageRef};
 
 use super::record_codec::NativeRecordCodec;
 
+#[path = "reference/external.rs"]
+mod external;
 #[path = "reference/host_view.rs"]
 mod host_view;
 #[path = "reference/inspection.rs"]
@@ -17,6 +19,7 @@ mod operations;
 #[path = "reference/value.rs"]
 mod value;
 use super::{DynamicObject, EnumType, StructType, Value};
+pub use external::ExternalReference;
 use native_path::NativePath;
 
 pub struct ReferenceValue {
@@ -54,9 +57,30 @@ enum ReferenceTarget {
         codec: Option<Rc<NativeRecordCodec>>,
     },
     DynamicField(Box<NativePath>),
+    External(Rc<dyn ExternalReference>),
 }
 
 impl ReferenceValue {
+    pub fn new_external(external: Rc<dyn ExternalReference>, mutable: bool) -> Self {
+        Self {
+            mutable,
+            target: ReferenceTarget::External(external),
+            _guard: None,
+            owns_storage_lease: false,
+        }
+    }
+
+    pub fn as_external(&self) -> Option<&Rc<dyn ExternalReference>> {
+        match &self.target {
+            ReferenceTarget::External(external) => Some(external),
+            _ => None,
+        }
+    }
+
+    pub fn external_frame_depth(&self) -> Option<u16> {
+        self.as_external().map(|ext| ext.frame_depth())
+    }
+
     pub fn is_local_to(&self, environment: &EnvironmentRef) -> bool {
         self._guard.as_ref().is_some_and(|guard| {
             guard.outer.is_local_to(environment)
@@ -66,9 +90,9 @@ impl ReferenceValue {
                     .is_some_and(|inner| inner.is_local_to(environment))
         }) || match &self.target {
             ReferenceTarget::Storage(target) => environment.borrow().owns_storage(target),
-            ReferenceTarget::DynamicIndexedElement { .. } | ReferenceTarget::DynamicField(_) => {
-                false
-            }
+            ReferenceTarget::DynamicIndexedElement { .. }
+            | ReferenceTarget::DynamicField(_)
+            | ReferenceTarget::External(_) => false,
         }
     }
 
@@ -243,6 +267,12 @@ impl ReferenceValue {
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
             }),
+            ReferenceTarget::External(external) => Ok(Self {
+                mutable,
+                target: ReferenceTarget::External(external.reborrow(mutable)?),
+                _guard: self._guard.clone(),
+                owns_storage_lease: false,
+            }),
         }
     }
 
@@ -274,6 +304,9 @@ impl ReferenceValue {
                     let copied = value.clone_owned()?;
                     self.check_shared_read(copied)
                 });
+        }
+        if let ReferenceTarget::External(external) = &self.target {
+            return external.read_copy(self.mutable);
         }
         let codec = self.native_codec()?.unwrap_or_default();
         let copied = self.with_native_view(|view| view.copy_owned())??;
@@ -369,6 +402,10 @@ impl ReferenceValue {
                 })
             })??,
             ReferenceTarget::DynamicField(path) => path.with_view(callback),
+            ReferenceTarget::External(external) => {
+                let value = external.snapshot()?;
+                crate::host_value::with_native_value(&value, callback)
+            }
         }
     }
 
@@ -405,6 +442,7 @@ impl ReferenceValue {
                 Ok(())
             }
             ReferenceTarget::DynamicField(path) => path.write(value),
+            ReferenceTarget::External(external) => external.write(value),
         }
     }
 }
@@ -419,6 +457,7 @@ impl Drop for ReferenceValue {
 
             ReferenceTarget::DynamicIndexedElement { .. } => {}
             ReferenceTarget::DynamicField(_) => {}
+            ReferenceTarget::External(_) => {}
         }
     }
 }

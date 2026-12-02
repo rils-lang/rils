@@ -62,7 +62,7 @@ pub mod storage;
 
 #[path = "value/reference.rs"]
 mod reference;
-pub use reference::ReferenceValue;
+pub use reference::{ExternalReference, ReferenceValue};
 
 #[path = "value/iterator.rs"]
 mod iterator;

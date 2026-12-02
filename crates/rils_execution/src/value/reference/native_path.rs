@@ -258,6 +258,10 @@ impl ReferenceValue {
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(Self::native_root_layout);
         }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            return Self::native_root_layout(&value);
+        }
         self.native_path()?
             .map(|path| path.with_view(|view| view.layout())?)
             .transpose()
@@ -279,6 +283,10 @@ impl ReferenceValue {
                 .try_borrow()
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(super::super::borrowed::native_codec),
+            ReferenceTarget::External(external) => {
+                let value = external.snapshot()?;
+                super::super::borrowed::native_codec(&value)
+            }
         }
     }
 

@@ -146,6 +146,10 @@ impl ReferenceValue {
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(|value| super::super::native_ops::has_method(value, symbol));
         }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            return super::super::native_ops::has_method(&value, symbol);
+        }
         if let Some(result) =
             self.with_nested_reference(|reference| reference.has_native_method(symbol))?
         {
@@ -187,6 +191,19 @@ impl ReferenceValue {
                 return Ok(result);
             }
         }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            if let Some(reference) = value.as_reference() {
+                return self.with_reference_permission(&reference, |reference| {
+                    reference.call_native(symbol, arguments)
+                });
+            }
+            if let Value::Native(object) = value {
+                return object
+                    .call(symbol, arguments)
+                    .ok_or_else(|| format!("native receiver does not implement {symbol}"))?;
+            }
+        }
         if let Some(result) =
             self.with_nested_reference(|reference| reference.call_native(symbol, arguments))?
         {
@@ -211,6 +228,9 @@ impl ReferenceValue {
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(Value::clone_owned)?;
             return self.check_shared_read(cloned);
+        }
+        if let ReferenceTarget::External(external) = &self.target {
+            return external.clone_value(self.mutable);
         }
         let codec = self.native_codec()?.unwrap_or_default();
         let cloned = self.with_native_view(|view| codec.clone_view(view))??;

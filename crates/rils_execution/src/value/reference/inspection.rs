@@ -40,6 +40,10 @@ impl ReferenceValue {
         &self,
         inspect: impl FnOnce(&crate::Type) -> R,
     ) -> Result<R, String> {
+        if let ReferenceTarget::External(external) = &self.target {
+            let ty = external.referent_type()?;
+            return Ok(inspect(&ty));
+        }
         self.with_borrowed_target(|value| match value {
             Read::View(view) => Ok(inspect(view.layout()?.rils_type())),
             Read::Leaf(leaf) => Ok(inspect(leaf.rils_type())),
@@ -67,6 +71,10 @@ impl ReferenceValue {
                 .with_value(|value| with_raw_read(value, callback)),
             ReferenceTarget::DynamicIndexedElement { .. } | ReferenceTarget::DynamicField(_) => {
                 self.with_native_view(|view| callback(Read::View(view)))
+            }
+            ReferenceTarget::External(external) => {
+                let value = external.snapshot()?;
+                with_raw_read(&value, callback)
             }
         }
     }

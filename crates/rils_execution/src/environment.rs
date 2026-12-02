@@ -134,6 +134,18 @@ impl StorageSlot {
         self.value.take().ok_or(AccessError::Moved)
     }
 
+    /// Unconditionally extracts the stored value when dismantling a temporary bridge slot.
+    #[inline]
+    pub fn into_inner_value(self) -> Option<Value> {
+        self.value
+    }
+
+    /// Returns a raw reference to the stored value without traversing children.
+    #[inline]
+    pub fn peek_raw(&self) -> Option<&Value> {
+        self.value.as_ref()
+    }
+
     pub fn is_mutable(&self) -> bool {
         self.mutable
     }
