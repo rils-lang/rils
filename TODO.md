@@ -3,33 +3,27 @@
 本文档记录尚未完成的优化、新特性和生态工作。条目按主题归类，不绑定具体版本；实际排期
 会根据使用场景、兼容性和测试结果调整。已完成的能力应从这里移除，并同步到正式文档。
 
-当前 0.4 已完成标准库声明解耦、新值存储层、模块/声明身份和各后端正确性收尾，进入发布准备阶段。
-0.5 主线聚焦**底层无 `Value` 字节码 VM 重构、强类型宿主接口与扩展基准矩阵**，并在 0.4 正式发版后
-推进工具链与宿主绑定的独立仓库拆分。
+当前 0.5 已完成底层无 `Value` 字节码 VM（线性 `VmStack`、`LayoutTable` 与函数级 `DropFlags`）、
+`LinkedBytecode` / `VmInstance` 实例复用、静态化原生标准库调用 ABI 与强类型 Rust 宿主绑定接口
+（`TypedFn` / `BytecodeHost::register_typed` / `register_raw_host_function`），相关说明见
+[字节码文档](docs/bytecode.md)与[Rust 嵌入文档](docs/rust-embedding.md)。
 
-## 0.5 架构与性能主线
+## 0.5 后续与生态收尾
 
-### 底层无 `Value` 字节码 VM 与强类型宿主接口
+### 宿主绑定、宏与基准门禁
 
-- **将字节码 VM 物理执行模型与对外 `Value` 解耦**：当前 `Value` 兼任执行槽位、类型描述、借用账本与反射载体，
-  内联 `DynamicObject`/`InitState` 导致单个 `Value` 达 `0xB0`（176 字节），成为非标量热路径、函数调用与原生桥接的
-  核心带宽和分配瓶颈。0.5 规划引入统一线性帧栈（按编译/链接期布局偏移直接存放标量、浮点与小型聚合体，句柄仅占
-  1–2 个机器字）、函数级静态 drop-flag 位图替代逐值 `InitState`，将 `Value`/`RilsValue` 收敛为对外反射/边界载体。
-- **静态化原生标准库调用 ABI**：扩展 `rils_stdlib_macros` 生成直接面向底层栈槽/原生 Rust 类型的调用桩，
-  避免高频标准库调用（`HashMap`、`string::split`、`Vec`、迭代游标）反复构造 `Vec<Value>` 与临时描述符。
-- **强类型 Rust 宿主绑定接口**：在保留动态 `RilsValue` 边界视图的基础上，为 Rust 宿主提供静态强类型调用与
-  转换协议（如 typed function handle 与类型化参数/返回值编解码），减少边界装箱。
-- **0.5 基准矩阵与对比入口已就位**（`tools/rils-bench` + `python tools/benchmark.py --suite 0.5-core / --compare` +
-  `tools/benchmark-analyzer.py --include-large`）：已覆盖浮点（`f32`/`f64`）、递归/深调用栈、闭包与高阶回调、
-  `HashMap<string, _>`、有序集合/队列/堆、递归树常驻内存、编译/链接/冷启动拆解、Rust 宿主高频调用、大项目 Analyzer RSS
-  以及跨版本 JSON 对比报告。后续待 C ABI 独立仓库（`rils-lang/rils-capi`）升级至 0.5 后补齐 C ABI 吞吐基准，并在性能目标冻结后评估 CI 阈值。
+- **用户结构体强类型派生宏**：为自定义 Rust 结构体提供可选派生（规划置于 `rils_host_macros`），
+  自动生成 `RilsType` / `IntoRilsSlot` / `FromRilsSlot` 编解码实现，保持主 crate 无额外过程宏耦合。
+- **0.5 基准矩阵与 CI 门禁**：`tools/rils-bench`（含 `0.5-core` 套件中的强类型宿主调用与标量/容器/迭代/编译场景）
+  和 `tools/benchmark-analyzer.py --include-large` 已就位。后续待 C ABI 独立仓库（`rils-lang/rils-capi`）
+  适配 0.5 `RawHostFn` / `VmInstance` 后补齐 C ABI 吞吐基准，并在性能目标冻结后评估宽松 CI 回归阈值。
 
 ### 外部工具与宿主绑定仓库演进
 
 - `rils-up` 已拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)，`rils-capi` 与
-  `Rils.CSharp` 已拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)（当前跟踪
-  `v0.4.0` tag）。后续在核心 crate 发布至 crates.io 后，将下游依赖切换为 crates.io 版本号，并按需在
-  `rils-capi` 中补齐 `--strip` 裁剪字节码导出接口。
+  `Rils.CSharp` 已拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)。后续在 0.5
+  核心 crate 发布后同步升级 `rils-capi` / `RilsForUnity` 接入 0.5 强类型与 raw ABI，并按需补齐 `--strip`
+  裁剪字节码导出接口。
 
 ## 文件声明与静态存储
 
@@ -221,10 +215,10 @@
 
 ## 建议迭代拆分
 
-近期顺序：0.4 已完成标准库声明解耦、受限可见性、`const`/`static`、工作区容错、公开重导出查询、声明跨修订身份、
-项目声明/导出缓存及文件语义复用。0.4 发布后按主线拆分为独立短分支推进：先扩展基准矩阵并推进 0.5 底层无 `Value` VM
-与仓库拆分；增量模块级失效、`.rilslib` 声明表和链接、解释器清理继续各自独立迭代。源码路径依赖、模块图基础结构及语言包
-依赖边已存在，后续项目模型工作应聚焦跨项目身份、二进制依赖、workspace/lockfile 和缓存边界。
+近期顺序：0.5 已完成底层无 `Value` 字节码 VM（线性帧栈、原生容器、静态标准库 ABI）、`VmInstance` 复用、
+强类型 Rust 宿主 API 与扩展基准矩阵。后续按主线拆分为独立短分支推进：下游 `rils-capi` / `RilsForUnity`
+适配 0.5 raw ABI、用户结构体强类型派生宏、增量模块级失效、`.rilslib` 声明表和链接以及解释器清理各自独立迭代。
+源码路径依赖、模块图基础结构及语言包依赖边已存在，后续项目模型工作应聚焦跨项目身份、二进制依赖、workspace/lockfile 和缓存边界。
 
 以下工作存在依赖关系，但不应继续堆叠在同一个长期 feature 分支中。每组应从最新版本分支拉出
 独立短分支，满足本组验收条件后及时合回：

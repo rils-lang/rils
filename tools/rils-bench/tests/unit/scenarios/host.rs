@@ -8,6 +8,9 @@ fn host_call_scenarios_match_rust_for_scalars_strings_and_script_loop() {
         Case::HostCallsScript,
         Case::VmInstanceCallLoop,
         Case::VmInstanceHandleLoop,
+        Case::TypedScalars,
+        Case::TypedStrings,
+        Case::VmTypedFnLoop,
     ] {
         let bench = benchmark(25, case).expect("build host benchmark");
         bench.run().expect("run host benchmark");

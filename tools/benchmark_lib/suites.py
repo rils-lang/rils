@@ -84,6 +84,9 @@ CORE_0_5_SUITE: tuple[SuiteEntry, ...] = (
     SuiteEntry("host-call-script-loop", "host-call-script-loop", work=1_000, warmups=2, iterations=11),
     SuiteEntry("vm-instance-call-loop", "vm-instance-call-loop", work=1_000, warmups=2, iterations=11),
     SuiteEntry("vm-instance-handle-loop", "vm-instance-handle-loop", work=1_000, warmups=2, iterations=11),
+    SuiteEntry("vm-typed-host-call-scalars", "vm-typed-host-call-scalars", work=10_000, warmups=2, iterations=11),
+    SuiteEntry("vm-typed-host-call-strings", "vm-typed-host-call-strings", work=5_000, warmups=2, iterations=11),
+    SuiteEntry("vm-typed-fn-loop", "vm-typed-fn-loop", work=1_000, warmups=2, iterations=11),
 )
 
 FULL_0_5_SUITE: tuple[SuiteEntry, ...] = CORE_0_5_SUITE + (
