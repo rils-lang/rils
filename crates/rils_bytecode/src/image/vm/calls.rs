@@ -42,6 +42,7 @@ impl VirtualMachine<'_> {
         }
         Ok(first)
     }
+
     pub(super) fn invoke_owned_trait(
         &mut self,
         receiver: Value,
@@ -53,24 +54,32 @@ impl VirtualMachine<'_> {
         let Some(ty) = Type::of_value(&receiver) else {
             return Ok(None);
         };
-        let trait_name = trait_type.to_string();
-        let target = match &ty {
-            Type::Named { name, .. } => name.clone(),
-            ty => ty.to_string(),
-        };
-        let implementation = self
-            .module
-            .trait_implementations
-            .iter()
-            .find(|implementation| {
-                (implementation.target == ty.to_string() || implementation.target == target)
-                    && crate::runtime_builtins::same_trait(&implementation.trait_name, &trait_name)
-            });
-        let function = match implementation {
-            Some(implementation) => {
-                self.callback_function(implementation, method, &arguments, span)?
+        let function = if self.module.trait_implementations.is_empty() {
+            None
+        } else {
+            let trait_name = trait_type.to_string();
+            let target = match &ty {
+                Type::Named { name, .. } => name.clone(),
+                ty => ty.to_string(),
+            };
+            let ty_text = ty.to_string();
+            let implementation = self
+                .module
+                .trait_implementations
+                .iter()
+                .find(|implementation| {
+                    (implementation.target == ty_text || implementation.target == target)
+                        && crate::runtime_builtins::same_trait(
+                            &implementation.trait_name,
+                            &trait_name,
+                        )
+                });
+            match implementation {
+                Some(implementation) => {
+                    self.callback_function(implementation, method, &arguments, span)?
+                }
+                None => None,
             }
-            None => None,
         };
         if function.is_none()
             && let Some(symbol) =
@@ -87,21 +96,10 @@ impl VirtualMachine<'_> {
             return Ok(None);
         };
         arguments.insert(0, receiver);
-        let callee = &self.module.functions[function];
-        let callable = Value::from_callable(Rc::new(crate::value::BytecodeFunctionValue {
-            capability: callee.capability,
-            invocation: Default::default(),
-            function,
-            name: callee.name.clone(),
-            parameter_count: callee.parameter_count,
-            signature: returns::callable_signature(callee, &[]),
-            captures: Vec::new(),
-            bound_arguments: Vec::new(),
-            type_bindings: HashMap::new(),
-        }));
-        self.invoke_native_callback(&callable, arguments, span)
+        self.invoke_reentrant_function(function, arguments, &[], HashMap::new(), span)
             .map(Some)
     }
+
     pub(in crate::image) fn invoke_context_trait(
         &mut self,
         receiver: &Value,
@@ -110,6 +108,9 @@ impl VirtualMachine<'_> {
         mut arguments: Vec<Value>,
         span: Span,
     ) -> Result<Option<Value>, BytecodeError> {
+        if self.module.trait_implementations.is_empty() {
+            return Ok(None);
+        }
         let Some(ty) = rils_execution::runtime_type::receiver_type(receiver) else {
             return Ok(None);
         };
@@ -117,13 +118,14 @@ impl VirtualMachine<'_> {
             Type::Named { name, .. } => name.clone(),
             ty => ty.to_string(),
         };
+        let ty_text = ty.to_string();
         let trait_name = trait_type.to_string();
         let implementation = self
             .module
             .trait_implementations
             .iter()
             .find(|implementation| {
-                (implementation.target == ty.to_string() || implementation.target == target)
+                (implementation.target == ty_text || implementation.target == target)
                     && crate::runtime_builtins::same_trait(&implementation.trait_name, &trait_name)
             });
         let function = match implementation {
@@ -140,19 +142,7 @@ impl VirtualMachine<'_> {
             crate::runtime_builtins::receiver_reference(receiver)
                 .map_err(|message| BytecodeError::new(message, span))?,
         );
-        let callee = &self.module.functions[function];
-        let callable = Value::from_callable(Rc::new(crate::value::BytecodeFunctionValue {
-            capability: callee.capability,
-            invocation: Default::default(),
-            function,
-            name: callee.name.clone(),
-            parameter_count: callee.parameter_count,
-            signature: returns::callable_signature(callee, &[]),
-            captures: Vec::new(),
-            bound_arguments: Vec::new(),
-            type_bindings: HashMap::new(),
-        }));
-        self.invoke_native_callback(&callable, arguments, span)
+        self.invoke_reentrant_function(function, arguments, &[], HashMap::new(), span)
             .map(Some)
     }
 
@@ -162,10 +152,9 @@ impl VirtualMachine<'_> {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let binding = self.imports[import].clone();
-        let value = if let Some((symbol, mut services)) = binding.context {
+        let value = if let Some((symbol, mut services)) = self.imports[import].context.clone() {
             services.formatter = self.host_value_formatter.clone();
-            let context = self.native_context.clone();
+            let context = Rc::clone(self.native_context);
             crate::runtime_builtins::call_native_context_symbol_with_services(
                 symbol,
                 &arguments,
@@ -185,7 +174,8 @@ impl VirtualMachine<'_> {
                 crate::runtime_builtins::NativeCallError::Callback(error) => error,
             })?
         } else {
-            (binding.function)(arguments).map_err(|message| BytecodeError::new(message, span))?
+            (self.imports[import].function)(arguments)
+                .map_err(|message| BytecodeError::new(message, span))?
         };
         Ok(value)
     }
@@ -197,7 +187,7 @@ impl VirtualMachine<'_> {
         expected: Option<&Type>,
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let declarations = Rc::clone(&self.native_context);
+        let declarations = Rc::clone(self.native_context);
         let services = crate::runtime_builtins::NativeServices {
             output: None,
             formatter: self.host_value_formatter.clone(),
@@ -251,8 +241,13 @@ impl VirtualMachine<'_> {
                 span,
             ));
         }
-        let mut call_arguments = function.bound_arguments.clone();
-        call_arguments.extend(arguments);
+        let call_arguments = if function.bound_arguments.is_empty() {
+            arguments
+        } else {
+            let mut call_arguments = function.bound_arguments.clone();
+            call_arguments.extend(arguments);
+            call_arguments
+        };
         returns::check_callable_arguments(callee, &call_arguments, span)?;
         function
             .invocation
@@ -260,32 +255,46 @@ impl VirtualMachine<'_> {
                 function.as_ref(),
             ))
             .map_err(|message| BytecodeError::new(message, span))?;
-        let active_depth = self.frames.len() - usize::from(self.root_is_module_entry);
-        let mut nested = VirtualMachine {
-            record_layouts: RefCell::default(),
-            field_lookups: RefCell::default(),
-            constructors: HashMap::new(),
-            module_slots: self.module_slots.clone(),
-            module: self.module,
-            linked_types: std::borrow::Cow::Borrowed(&self.linked_types),
-            imports: self.imports.clone(),
-            host_value_formatter: self.host_value_formatter.clone(),
-            native_context: self.native_context.clone(),
-            frames: vec![Frame::new(
-                function.function,
-                callee,
-                call_arguments,
-                &function.captures,
-                ReturnAction::Complete,
-                function.type_bindings.clone(),
-            )],
-            steps: self.steps,
-            max_steps: self.max_steps,
-            max_call_depth: self.max_call_depth - active_depth,
-            root_is_module_entry: false,
-        };
-        let result = nested.execute();
-        self.steps = nested.steps;
+        self.invoke_reentrant_function(
+            function.function,
+            call_arguments,
+            &function.captures,
+            function.type_bindings.clone(),
+            span,
+        )
+    }
+
+    fn invoke_reentrant_function(
+        &mut self,
+        function: usize,
+        arguments: Vec<Value>,
+        captures: &[StorageRef],
+        type_bindings: HashMap<String, Type>,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        self.ensure_call_capacity(span)?;
+        let callee = &self.module.functions[function];
+        if captures.len() != callee.capture_count || arguments.len() != callee.parameter_count {
+            return Err(BytecodeError::new(
+                "closure environment does not match function layout",
+                span,
+            ));
+        }
+        returns::check_callable_arguments(callee, &arguments, span)?;
+        let base_depth = self.state.frames.len();
+        let frame = Frame::new(
+            function,
+            callee,
+            arguments,
+            captures,
+            ReturnAction::Complete,
+            type_bindings,
+        );
+        self.state.frames.push(frame);
+        let result = self.execute();
+        if result.is_err() {
+            self.state.frames.truncate(base_depth);
+        }
         result
     }
 
@@ -340,7 +349,7 @@ impl VirtualMachine<'_> {
         if callee.capture_count != 0 || callee.parameter_count != arguments.len() {
             return Err(BytecodeError::new("invalid iterator method layout", span));
         }
-        self.frames.push(Frame::new(
+        self.state.frames.push(Frame::new(
             function,
             callee,
             arguments,
@@ -352,12 +361,12 @@ impl VirtualMachine<'_> {
     }
 
     pub(super) fn ensure_call_capacity(&self, span: Span) -> Result<(), BytecodeError> {
-        let call_depth = self.frames.len() - usize::from(self.root_is_module_entry);
-        if call_depth >= self.max_call_depth {
+        let call_depth = self.state.frames.len() - usize::from(self.state.root_is_module_entry);
+        if call_depth >= self.state.max_call_depth {
             return Err(BytecodeError::new(
                 format!(
                     "call stack exceeded the {} frame limit",
-                    self.max_call_depth
+                    self.state.max_call_depth
                 ),
                 span,
             ));
@@ -370,7 +379,7 @@ impl VirtualMachine<'_> {
         value: Value,
         span: Span,
     ) -> Result<Option<Value>, BytecodeError> {
-        let frame = self.frames.pop().expect("return has an active frame");
+        let frame = self.state.frames.pop().expect("return has an active frame");
         let value = if let Some(expected) = frame.return_type {
             self.native_context
                 .storage()

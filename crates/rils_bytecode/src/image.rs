@@ -23,6 +23,7 @@ mod error;
 mod format;
 mod formatting;
 mod host;
+mod instance;
 mod instruction;
 mod native_import;
 mod operators;
@@ -38,6 +39,7 @@ use core_imports::*;
 pub use error::BytecodeError;
 pub use format::{BYTECODE_FORMAT_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeFormatError};
 pub use host::{BYTECODE_HOST_ABI_VERSION, BytecodeHost, BytecodeHostHandler, BytecodeImport};
+pub use instance::{FunctionHandle, LinkedBytecode, VmInstance};
 use instruction::Instruction;
 use operators::*;
 use vm::VirtualMachine;
@@ -160,6 +162,27 @@ impl BytecodeModule {
         if let Some(existing) = self.instance_data.as_ref().and_then(|cell| cell.get()) {
             return Ok(Some(existing.clone()));
         }
+        let slots = self.materialize_data_slots(context)?;
+        if let Some(cell) = &self.instance_data {
+            let _ = cell.set(slots.clone());
+        }
+        Ok(Some(slots))
+    }
+
+    fn materialize_fresh_slots(
+        &self,
+        context: &crate::runtime_builtins::NativeOwnedContext,
+    ) -> Result<Option<ModuleSlots>, BytecodeError> {
+        if self.data.is_empty() {
+            return Ok(None);
+        }
+        self.materialize_data_slots(context).map(Some)
+    }
+
+    fn materialize_data_slots(
+        &self,
+        context: &crate::runtime_builtins::NativeOwnedContext,
+    ) -> Result<ModuleSlots, BytecodeError> {
         let slots = self
             .data
             .iter()
@@ -177,11 +200,7 @@ impl BytecodeModule {
                 ))))
             })
             .collect::<Result<Vec<_>, BytecodeError>>()?;
-        let slots = Rc::new(slots);
-        if let Some(cell) = &self.instance_data {
-            let _ = cell.set(slots.clone());
-        }
-        Ok(Some(slots))
+        Ok(Rc::new(slots))
     }
 
     pub fn sources(&self) -> &[SourceFile] {
@@ -343,20 +362,27 @@ impl BytecodeModule {
                 bytecode_function.span,
             ));
         }
-        let imports = self.link(host)?;
-        VirtualMachine::new_call(
-            self,
-            imports,
-            host.host_value_formatter.clone(),
-            host.declarations.clone(),
+        self.verify()?;
+        let imports = self.resolve_imports(host)?;
+        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
+        let native_context = Rc::new(native_context);
+        let slots = self.initial_slots(&native_context)?;
+        let mut state = vm::VmState::new(
+            slots,
             crate::ExecutionLimits {
                 max_steps,
                 ..crate::ExecutionLimits::default()
             },
-            function,
-            arguments,
-        )?
-        .execute()
+        );
+        VirtualMachine::from_parts(
+            self,
+            &linked_types,
+            &imports,
+            &host.host_value_formatter,
+            &native_context,
+            &mut state,
+        )
+        .run_function(function, arguments)
     }
 
     pub fn execute(&self) -> Result<rils_execution::RilsValue, BytecodeError> {
@@ -455,15 +481,20 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        let imports = self.link(host)?;
-        VirtualMachine::new(
+        let imports = self.resolve_imports(host)?;
+        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
+        let native_context = Rc::new(native_context);
+        let slots = self.initial_slots(&native_context)?;
+        let mut state = vm::VmState::new(slots, limits);
+        VirtualMachine::from_parts(
             self,
-            imports,
-            host.host_value_formatter.clone(),
-            host.declarations.clone(),
-            limits,
-        )?
-        .execute()
+            &linked_types,
+            &imports,
+            &host.host_value_formatter,
+            &native_context,
+            &mut state,
+        )
+        .run_entry()
     }
 
     /// Calls a named bytecode function without executing the module entry point.
@@ -552,6 +583,7 @@ impl BytecodeModule {
         limits: crate::ExecutionLimits,
     ) -> Result<Value, BytecodeError> {
         self.verify()?;
+        let imports = self.resolve_imports(host)?;
         let function = self
             .functions
             .iter()
@@ -568,17 +600,19 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        let imports = self.link(host)?;
-        VirtualMachine::new_call(
+        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
+        let native_context = Rc::new(native_context);
+        let slots = self.initial_slots(&native_context)?;
+        let mut state = vm::VmState::new(slots, limits);
+        VirtualMachine::from_parts(
             self,
-            imports,
-            host.host_value_formatter.clone(),
-            host.declarations.clone(),
-            limits,
-            function,
-            arguments,
-        )?
-        .execute()
+            &linked_types,
+            &imports,
+            &host.host_value_formatter,
+            &native_context,
+            &mut state,
+        )
+        .run_function(function, arguments)
     }
 
     pub fn imports(&self) -> &[BytecodeImport] {
@@ -589,7 +623,7 @@ impl BytecodeModule {
     /// executing module code.
     pub fn validate_host(&self, host: &BytecodeHost) -> Result<(), BytecodeError> {
         self.verify()?;
-        self.link(host).map(|_| ())
+        self.resolve_imports(host).map(|_| ())
     }
 
     pub fn instruction_count(&self) -> usize {
@@ -617,7 +651,10 @@ impl BytecodeModule {
         self.functions.len().saturating_sub(1)
     }
 
-    fn link(&self, host: &BytecodeHost) -> Result<Vec<host::HostBinding>, BytecodeError> {
+    fn resolve_imports(
+        &self,
+        host: &BytecodeHost,
+    ) -> Result<Vec<host::HostBinding>, BytecodeError> {
         self.imports
             .iter()
             .map(|import| {

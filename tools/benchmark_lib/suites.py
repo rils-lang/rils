@@ -31,6 +31,7 @@ SMOKE_SUITE: tuple[SuiteEntry, ...] = (
     SuiteEntry("vm-hash-map-strings", "vm-hash-map-strings", work=500, warmups=1, iterations=5),
     SuiteEntry("vm-recursive-tree", "vm-recursive-tree", work=7, warmups=1, iterations=5),
     SuiteEntry("vm-host-call-scalars", "vm-host-call-scalars", work=1_000, warmups=1, iterations=5),
+    SuiteEntry("vm-instance-handle-loop", "vm-instance-handle-loop", work=1_000, warmups=1, iterations=5),
     SuiteEntry("cold-start-probe", "cold-start-probe", work=10, warmups=0, iterations=3, cold_subprocess=True),
 )
 
@@ -81,6 +82,8 @@ CORE_0_5_SUITE: tuple[SuiteEntry, ...] = (
     SuiteEntry("vm-host-call-scalars", "vm-host-call-scalars", work=10_000, warmups=2, iterations=11),
     SuiteEntry("vm-host-call-strings", "vm-host-call-strings", work=5_000, warmups=2, iterations=11),
     SuiteEntry("host-call-script-loop", "host-call-script-loop", work=1_000, warmups=2, iterations=11),
+    SuiteEntry("vm-instance-call-loop", "vm-instance-call-loop", work=1_000, warmups=2, iterations=11),
+    SuiteEntry("vm-instance-handle-loop", "vm-instance-handle-loop", work=1_000, warmups=2, iterations=11),
 )
 
 FULL_0_5_SUITE: tuple[SuiteEntry, ...] = CORE_0_5_SUITE + (

@@ -5,6 +5,10 @@
 
 ## Unreleased
 
+### Added
+
+- 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用栈帧容量与布局/构造器缓存；同时将原生/trait 回调改为同 VM 可重入帧执行，共享统一 `ExecutionLimits`。
+
 ### Changed
 
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。

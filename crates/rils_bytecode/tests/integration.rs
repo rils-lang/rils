@@ -86,3 +86,4 @@ mod trait_contract_identity;
 mod trait_impl_targets;
 mod unary_contracts;
 mod vec_native_receiver;
+mod vm_instance;

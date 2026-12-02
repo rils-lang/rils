@@ -128,7 +128,8 @@ impl VirtualMachine<'_> {
             ResolvedProjection::Field { name, position } => {
                 let frame = self.frame();
                 let site = (frame.function, frame.instruction, *position);
-                self.field_lookups
+                self.state
+                    .field_lookups
                     .borrow_mut()
                     .entry(site)
                     .or_default()
@@ -136,7 +137,7 @@ impl VirtualMachine<'_> {
                     .ok_or_else(|| BytecodeError::new(format!("unknown field `{name}`"), span))
             }
             ResolvedProjection::RecordField { type_id, index } => {
-                let mut layouts = self.record_layouts.borrow_mut();
+                let mut layouts = self.state.record_layouts.borrow_mut();
                 let verified = layouts
                     .entry(*type_id)
                     .or_default()

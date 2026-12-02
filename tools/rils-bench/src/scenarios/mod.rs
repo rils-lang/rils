@@ -147,6 +147,8 @@ pub(crate) fn build(args: &Args) -> Result<Benchmark, String> {
         Scenario::HostCallScalars => host::benchmark(work, host::Case::Scalars),
         Scenario::HostCallStrings => host::benchmark(work, host::Case::Strings),
         Scenario::HostCallScriptLoop => host::benchmark(work, host::Case::HostCallsScript),
+        Scenario::VmInstanceCallLoop => host::benchmark(work, host::Case::VmInstanceCallLoop),
+        Scenario::VmInstanceHandleLoop => host::benchmark(work, host::Case::VmInstanceHandleLoop),
         Scenario::ModularLoop => vm::modular_loop(work),
         Scenario::NativeLen => {
             vm::benchmark_image("native_len.rils", work, "vm-native-len", false, false)

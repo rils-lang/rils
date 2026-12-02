@@ -70,6 +70,7 @@ pub use compile::{
 pub use image::{
     BYTECODE_FORMAT_VERSION, BYTECODE_HOST_ABI_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeError,
     BytecodeFormatError, BytecodeHost, BytecodeImport, BytecodeModule, CompileError,
+    FunctionHandle, LinkedBytecode, VmInstance,
 };
 pub use library::{LibraryFormatError, RilsLibrary};
 pub use rils_host::{

@@ -1,4 +1,4 @@
-use std::hint::black_box;
+use std::{cell::RefCell, hint::black_box};
 
 use rils_bytecode::{BytecodeHost, HostContract, compile_with_host};
 use rils_execution::{
@@ -14,6 +14,8 @@ pub(super) enum Case {
     Scalars,
     Strings,
     HostCallsScript,
+    VmInstanceCallLoop,
+    VmInstanceHandleLoop,
 }
 
 const CAPABILITY: &str = "bench::host";
@@ -161,6 +163,53 @@ pub(super) fn benchmark(work: usize, case: Case) -> Result<Benchmark, String> {
             run_once()?;
             Ok(Benchmark {
                 name: "host-call-script-loop",
+                case: "vm_host_calls.rils".into(),
+                integer_type: Some("i32"),
+                float_type: None,
+                image_bytes: None,
+                storage: None,
+                phase_runner: None,
+                run: Box::new(run_once),
+            })
+        }
+        Case::VmInstanceCallLoop | Case::VmInstanceHandleLoop => {
+            let expected = (0..count).fold(1_i32, |acc, _| (acc * 17 + 11) % 1_000_003);
+            let linked = module.link(&host).map_err(|error| error.to_string())?;
+            let handle = linked
+                .function_handle("step")
+                .map_err(|error| error.to_string())?;
+            let instance = RefCell::new(
+                linked
+                    .instantiate_with_limits(limits)
+                    .map_err(|error| error.to_string())?,
+            );
+            let use_handle = matches!(case, Case::VmInstanceHandleLoop);
+            let name = if use_handle {
+                "vm-instance-handle-loop"
+            } else {
+                "vm-instance-call-loop"
+            };
+            let run_once = move || {
+                let mut vm = instance.borrow_mut();
+                let mut acc = 1_i32;
+                for _ in 0..count {
+                    let result = if use_handle {
+                        vm.call_handle_value(handle, vec![Value::from(native_i32(acc))])
+                    } else {
+                        vm.call_value("step", vec![Value::from(native_i32(acc))])
+                    }
+                    .map_err(|error| error.to_string())?;
+                    acc = result.get_cloned::<i32>()?;
+                }
+                if acc != expected {
+                    return Err(format!("expected {expected}, received {acc}"));
+                }
+                black_box(acc);
+                Ok(())
+            };
+            run_once()?;
+            Ok(Benchmark {
+                name,
                 case: "vm_host_calls.rils".into(),
                 integer_type: Some("i32"),
                 float_type: None,

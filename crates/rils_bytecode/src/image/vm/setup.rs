@@ -1,5 +1,24 @@
 use super::*;
 
+impl VmState {
+    pub(in crate::image) fn new(
+        module_slots: Option<ModuleSlots>,
+        limits: crate::ExecutionLimits,
+    ) -> Self {
+        Self {
+            module_slots,
+            frames: Vec::new(),
+            steps: 0,
+            max_steps: limits.max_steps,
+            max_call_depth: limits.max_call_depth,
+            record_layouts: RefCell::default(),
+            field_lookups: RefCell::default(),
+            constructors: HashMap::new(),
+            root_is_module_entry: false,
+        }
+    }
+}
+
 impl<'a> VirtualMachine<'a> {
     pub(super) fn type_definitions(
         &self,
@@ -13,56 +32,78 @@ impl<'a> VirtualMachine<'a> {
         )
     }
 
-    pub(in crate::image) fn new(
+    pub(in crate::image) fn from_linked(
+        linked: &'a instance::LinkedBytecodeInner,
+        state: &'a mut VmState,
+    ) -> Self {
+        Self {
+            module: &linked.module,
+            linked_types: linked.linked_types(),
+            imports: &linked.imports,
+            host_value_formatter: &linked.host_value_formatter,
+            native_context: &linked.native_context,
+            state,
+        }
+    }
+
+    pub(in crate::image) fn from_parts(
         module: &'a BytecodeModule,
-        imports: Vec<host::HostBinding>,
-        host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
-        mut native_context: crate::runtime_builtins::NativeOwnedContext,
-        limits: crate::ExecutionLimits,
-    ) -> Result<Self, BytecodeError> {
-        register_type_traits(module)?;
-        let linked_types = extend_module_types(&mut native_context, module)?;
-        validate_copy_types(module, &native_context)?;
+        linked_types: &'a [RuntimeType],
+        imports: &'a [host::HostBinding],
+        host_value_formatter: &'a Option<Rc<crate::HostValueFormatter>>,
+        native_context: &'a Rc<crate::runtime_builtins::NativeOwnedContext>,
+        state: &'a mut VmState,
+    ) -> Self {
+        Self {
+            module,
+            linked_types,
+            imports,
+            host_value_formatter,
+            native_context,
+            state,
+        }
+    }
+
+    pub(in crate::image) fn run_entry(&mut self) -> Result<Value, BytecodeError> {
+        if !self.module.executable {
+            return Err(BytecodeError::new(
+                "a library without an execution entry cannot run; select a script or a library with `fn main()`",
+                Span::default(),
+            ));
+        }
+        let data_len = self.module.data.len();
+        if let Some(slots) = self.state.module_slots.as_mut()
+            && slots.len() > data_len
+        {
+            Rc::make_mut(slots).truncate(data_len);
+        }
+        let entry_index = self.module.entry;
         let mut entry = Frame::new(
-            module.entry,
-            &module.functions[module.entry],
+            entry_index,
+            &self.module.functions[entry_index],
             Vec::new(),
             &[],
             ReturnAction::Complete,
             HashMap::new(),
         );
         entry.return_type = None;
-        Ok(Self {
-            module_slots: module.initial_slots(&native_context)?,
-            module,
-            linked_types,
-            imports,
-            host_value_formatter,
-            native_context: Rc::new(native_context),
-            frames: vec![entry],
-            steps: 0,
-            max_steps: limits.max_steps,
-            max_call_depth: limits.max_call_depth,
-            record_layouts: RefCell::default(),
-            field_lookups: RefCell::default(),
-            constructors: HashMap::new(),
-            root_is_module_entry: true,
-        })
+        self.state.steps = 0;
+        self.state.frames.clear();
+        self.state.frames.push(entry);
+        self.state.root_is_module_entry = true;
+        let result = self.execute();
+        self.state.frames.clear();
+        result
     }
 
-    pub(in crate::image) fn new_call(
-        module: &'a BytecodeModule,
-        imports: Vec<host::HostBinding>,
-        host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
-        mut native_context: crate::runtime_builtins::NativeOwnedContext,
-        limits: crate::ExecutionLimits,
+    pub(in crate::image) fn run_function(
+        &mut self,
         function: usize,
         arguments: Vec<Value>,
-    ) -> Result<Self, BytecodeError> {
-        register_type_traits(module)?;
-        let linked_types = extend_module_types(&mut native_context, module)?;
-        validate_copy_types(module, &native_context)?;
-        let callee = &module.functions[function];
+    ) -> Result<Value, BytecodeError> {
+        let callee = self.module.functions.get(function).ok_or_else(|| {
+            BytecodeError::new("function index is out of bounds", Span::default())
+        })?;
         if callee.capture_count != 0 {
             return Err(BytecodeError::new(
                 format!("function `{}` requires a closure environment", callee.name),
@@ -81,30 +122,39 @@ impl<'a> VirtualMachine<'a> {
             ));
         }
         returns::check_callable_arguments(callee, &arguments, callee.span)?;
-        Ok(Self {
-            module_slots: module.initial_slots(&native_context)?,
-            module,
-            linked_types,
-            imports,
-            host_value_formatter,
-            native_context: Rc::new(native_context),
-            frames: vec![Frame::new(
-                function,
-                callee,
-                arguments,
-                &[],
-                ReturnAction::Complete,
-                HashMap::new(),
-            )],
-            steps: 0,
-            max_steps: limits.max_steps,
-            max_call_depth: limits.max_call_depth,
-            record_layouts: RefCell::default(),
-            field_lookups: RefCell::default(),
-            constructors: HashMap::new(),
-            root_is_module_entry: false,
-        })
+        let frame = Frame::new(
+            function,
+            callee,
+            arguments,
+            &[],
+            ReturnAction::Complete,
+            HashMap::new(),
+        );
+        self.state.steps = 0;
+        self.state.frames.clear();
+        self.state.frames.push(frame);
+        self.state.root_is_module_entry = false;
+        let result = self.execute();
+        self.state.frames.clear();
+        result
     }
+}
+
+pub(in crate::image) fn prepare_linked_types<'a>(
+    module: &'a BytecodeModule,
+    host: &BytecodeHost,
+) -> Result<
+    (
+        std::borrow::Cow<'a, [RuntimeType]>,
+        crate::runtime_builtins::NativeOwnedContext,
+    ),
+    BytecodeError,
+> {
+    register_type_traits(module)?;
+    let mut native_context = host.declarations.clone();
+    let linked_types = extend_module_types(&mut native_context, module)?;
+    validate_copy_types(module, &native_context)?;
+    Ok((linked_types, native_context))
 }
 
 fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
@@ -114,7 +164,13 @@ fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
             RuntimeType::Struct(definition) => (&definition.name, &definition.copy_policy),
             RuntimeType::Enum(definition) => (&definition.name, &definition.copy_policy),
         };
-        let applicable = targets.iter().filter(|target| matches!(target, Type::Named { name: target_name, .. } if target_name == name)).cloned().collect::<HashSet<_>>();
+        let applicable = targets
+            .iter()
+            .filter(
+                |target| matches!(target, Type::Named { name: target_name, .. } if target_name == name),
+            )
+            .cloned()
+            .collect::<HashSet<_>>();
         *policy.borrow_mut() = if applicable.iter().any(|ty| !ty.is_concrete_type()) {
             rils_execution::value::copy_policy::CopyPolicy::Nominal
         } else {

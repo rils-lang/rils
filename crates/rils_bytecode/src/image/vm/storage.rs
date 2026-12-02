@@ -11,6 +11,7 @@ impl VirtualMachine<'_> {
         match *instruction {
             Instruction::BindModuleLocal { local, slot } => {
                 let storage = self
+                    .state
                     .module_slots
                     .as_ref()
                     .and_then(|slots| slots.get(slot))
@@ -37,7 +38,8 @@ impl VirtualMachine<'_> {
                 }
                 if let Some(slot) = module_slot {
                     let storage = self.frame().locals[local].clone();
-                    let slots = Rc::make_mut(self.module_slots.get_or_insert_with(Rc::default));
+                    let slots =
+                        Rc::make_mut(self.state.module_slots.get_or_insert_with(Rc::default));
                     if slot >= slots.len() {
                         slots.resize_with(slot + 1, || None);
                     }
