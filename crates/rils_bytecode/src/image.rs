@@ -32,6 +32,7 @@ mod native_import;
 mod operators;
 mod raw_native;
 mod raw_ops;
+mod typed_host;
 mod verifier;
 mod vm;
 mod vm_op;
@@ -52,6 +53,13 @@ pub use layout::{
     SlotPlan, VariantCaseLayout, VmLayout, VmLayoutKind,
 };
 use operators::*;
+pub use rils_native::{
+    RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
+};
+pub use typed_host::{
+    FromRilsRef, FromRilsSlot, IntoRilsSlot, MAX_TYPED_ARGS, RawHostFn, RefArg, RilsArgs,
+    RilsHostArgs, RilsType, TypedFallibleHostHandler, TypedFn, TypedHostHandler,
+};
 use vm::VirtualMachine;
 
 pub use rils_compiler::CompileError;

@@ -70,8 +70,11 @@ pub use compile::{
 pub use image::{
     BYTECODE_FORMAT_VERSION, BYTECODE_HOST_ABI_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeError,
     BytecodeFormatError, BytecodeHost, BytecodeImport, BytecodeModule, CompileError,
-    DropLocalEntry, FieldLayout, FramePlan, FunctionHandle, LayoutFlags, LayoutId, LayoutTable,
-    LinkedBytecode, SlotPlan, VariantCaseLayout, VmInstance, VmLayout, VmLayoutKind,
+    DropLocalEntry, FieldLayout, FramePlan, FromRilsRef, FromRilsSlot, FunctionHandle,
+    IntoRilsSlot, LayoutFlags, LayoutId, LayoutTable, LinkedBytecode, MAX_TYPED_ARGS,
+    RawCursorVTable, RawHostFn, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
+    RefArg, RilsArgs, RilsHostArgs, RilsType, SlotPlan, TypedFallibleHostHandler, TypedFn,
+    TypedHostHandler, VariantCaseLayout, VmInstance, VmLayout, VmLayoutKind,
 };
 pub use library::{LibraryFormatError, RilsLibrary};
 pub use rils_host::{

@@ -53,7 +53,7 @@ impl VirtualMachine<'_> {
         Ok(())
     }
 
-    pub(super) fn alloc_and_init_frame(
+    pub(in crate::image) fn alloc_and_init_frame(
         &mut self,
         function: usize,
         span: Span,
@@ -234,7 +234,7 @@ impl VirtualMachine<'_> {
         }
     }
 
-    pub(super) fn pop_and_drop_frame(&mut self) {
+    pub(in crate::image) fn pop_and_drop_frame(&mut self) {
         let frame = self
             .state
             .frames
@@ -306,7 +306,7 @@ impl VirtualMachine<'_> {
         self.state.stack.restore(frame.mark);
     }
 
-    pub(super) fn unwind_to(&mut self, base_depth: usize) {
+    pub(in crate::image) fn unwind_to(&mut self, base_depth: usize) {
         while self.state.frames.len() > base_depth {
             self.pop_and_drop_frame();
         }

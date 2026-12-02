@@ -463,6 +463,13 @@ impl VirtualMachine<'_> {
                 return Err(BytecodeError::new("assertion failed", span));
             }
         }
+        // Zero-`Value` fast path for strongly-typed and raw host functions.
+        if let crate::image::host::HostBindingKind::TypedRaw(ref raw_fn) =
+            self.linked.imports[import_idx].kind
+        {
+            let raw_fn = Rc::clone(raw_fn);
+            return self.exec_call_import_raw(base, dst, raw_fn.as_ref(), args, span);
+        }
         let flags = base.cast::<u64>();
         let mut value_args = Vec::with_capacity(args.len());
         for &arg in args {
@@ -521,6 +528,78 @@ impl VirtualMachine<'_> {
             .map_err(|msg| BytecodeError::new(msg, span))?;
             self.mark_slot_init(base, dst);
         }
+        Ok(())
+    }
+
+    fn exec_call_import_raw(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        raw_fn: &crate::image::typed_host::RawHostFn,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        use rils_native::RawSlot;
+
+        let layouts = &self.linked.layout_table;
+        let flags = base.cast::<u64>();
+        let mut stack_slots: [RawSlot; 8] = [RawSlot {
+            ptr: ptr::null_mut(),
+            layout_id: LayoutId(0),
+            is_ref: false,
+        }; 8];
+        let mut overflow_slots = Vec::new();
+        let raw_slots: &[RawSlot] = if args.len() <= stack_slots.len() {
+            for (i, &arg) in args.iter().enumerate() {
+                let is_ref = matches!(layouts.get(arg.layout_id).kind, VmLayoutKind::VmRef { .. });
+                if !is_ref && arg.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
+                    }
+                }
+                stack_slots[i] = RawSlot {
+                    ptr: unsafe { base.add(arg.byte_offset as usize) },
+                    layout_id: arg.layout_id,
+                    is_ref,
+                };
+            }
+            &stack_slots[..args.len()]
+        } else {
+            for &arg in args {
+                let is_ref = matches!(layouts.get(arg.layout_id).kind, VmLayoutKind::VmRef { .. });
+                if !is_ref && arg.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
+                    }
+                }
+                overflow_slots.push(RawSlot {
+                    ptr: unsafe { base.add(arg.byte_offset as usize) },
+                    layout_id: arg.layout_id,
+                    is_ref,
+                });
+            }
+            &overflow_slots
+        };
+        let dst_slot = RawSlot {
+            ptr: unsafe { base.add(dst.byte_offset as usize) },
+            layout_id: dst.layout_id,
+            is_ref: false,
+        };
+        let result = {
+            let mut ctx = crate::image::raw_native::VmRawContext { vm: self, span };
+            raw_fn(&mut ctx, raw_slots, dst_slot)
+        };
+        for &arg in args {
+            if matches!(
+                self.layouts().get(arg.layout_id).kind,
+                VmLayoutKind::VmRef { .. }
+            ) && arg.drop_bit_len > 0
+            {
+                self.exec_drop_register(base, arg);
+            }
+        }
+        result.map_err(|err| BytecodeError::new(err.message, span))?;
+        unsafe { self.mark_slot_init(base, dst) };
         Ok(())
     }
 
@@ -1233,8 +1312,14 @@ impl VirtualMachine<'_> {
                 crate::runtime_builtins::NativeCallError::Callback(error) => error,
             })
         } else {
-            (self.linked.imports[import].function)(arguments)
-                .map_err(|msg| BytecodeError::new(msg, span))
+            match &self.linked.imports[import].kind {
+                crate::image::host::HostBindingKind::DynamicValue(func) => {
+                    func(arguments).map_err(|msg| BytecodeError::new(msg, span))
+                }
+                crate::image::host::HostBindingKind::TypedRaw(_) => unreachable!(
+                    "TypedRaw host bindings are dispatched directly by exec_call_import_raw"
+                ),
+            }
         }
     }
 

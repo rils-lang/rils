@@ -22,6 +22,7 @@
 - `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）、每函数 16 字节对齐的 `FramePlan` 与扁平偏移寻址的 `VmOp` 指令流。
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。
 - `rils_native` 新增面向线性栈帧的零装箱原生 ABI 原语（`RawSlot`、`RawLayoutView`、`RawNativeError`、`RawCursorVTable`、`RawVmContext`、`RawNativeFn`），解释器继续沿用既有 `NativeCallContext`。
+- 新增零 `Value` 装箱强类型 Rust 宿主嵌入 API：`RilsType`、`IntoRilsSlot`、`FromRilsSlot`、`FromRilsRef`、`RefArg<T>`、`RilsArgs`、`RilsHostArgs`、`TypedFn<Args, Ret>`（通过 `LinkedBytecode::typed_fn` / `VmInstance::typed_fn` 查找期一次校验签名并缓存布局）、`VmInstance::call_dynamic`，以及 `BytecodeHost::register_typed`、`register_typed_fallible` 与面向底层宿主/下游 C ABI 的 `register_raw_host_function`（支持标量、`String`/`&str`、`Option`/`Result`、元组、`Vec<T>`、`RilsValue` 混用及同栈可重入脚本调用）。
 
 ### Changed
 

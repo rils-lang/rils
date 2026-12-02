@@ -53,7 +53,7 @@ impl LinkedBytecodeInner {
             .unwrap_or(self.module.types.as_slice())
     }
 
-    fn function_handle(&self, name: &str) -> Result<FunctionHandle, BytecodeError> {
+    pub(super) fn function_handle(&self, name: &str) -> Result<FunctionHandle, BytecodeError> {
         let &function = self.exported_functions.get(name).ok_or_else(|| {
             BytecodeError::new(
                 format!("unknown exported function `{name}`"),
@@ -83,8 +83,17 @@ impl LinkedBytecodeInner {
 /// Pre-resolved handle to an exported function inside a specific [`LinkedBytecode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionHandle {
-    linked_id: u64,
-    function: usize,
+    pub(super) linked_id: u64,
+    pub(super) function: usize,
+}
+
+impl FunctionHandle {
+    /// Returns the numeric function index within the owning [`LinkedBytecode`], suitable for
+    /// re-entrant [`rils_native::RawVmContext::call_fn_reentrant`] invocations.
+    #[inline]
+    pub fn raw_id(self) -> u32 {
+        self.function as u32
+    }
 }
 
 /// Reusable virtual machine instance bound to a [`LinkedBytecode`].
@@ -93,8 +102,8 @@ pub struct FunctionHandle {
 /// frame vector and layout/constructor caches across repeated calls without
 /// re-verifying or re-linking the bytecode image.
 pub struct VmInstance {
-    linked: Rc<LinkedBytecodeInner>,
-    state: vm::VmState,
+    pub(super) linked: Rc<LinkedBytecodeInner>,
+    pub(super) state: vm::VmState,
 }
 
 impl BytecodeModule {

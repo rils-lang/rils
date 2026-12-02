@@ -103,6 +103,12 @@ pub(crate) enum Scenario {
     VmInstanceCallLoop,
     #[value(name = "vm-instance-handle-loop")]
     VmInstanceHandleLoop,
+    #[value(name = "vm-typed-host-call-scalars")]
+    TypedHostCallScalars,
+    #[value(name = "vm-typed-host-call-strings")]
+    TypedHostCallStrings,
+    #[value(name = "vm-typed-fn-loop")]
+    VmTypedFnLoop,
     #[value(name = "vm-native-number-returns")]
     NativeNumberReturns,
     #[value(name = "vm-native-len")]
@@ -200,7 +206,10 @@ impl Scenario {
             | Self::HostCallStrings
             | Self::HostCallScriptLoop
             | Self::VmInstanceCallLoop
-            | Self::VmInstanceHandleLoop => ("host", 10_000),
+            | Self::VmInstanceHandleLoop
+            | Self::TypedHostCallScalars
+            | Self::TypedHostCallStrings
+            | Self::VmTypedFnLoop => ("host", 10_000),
             Self::NativeNumberReturns
             | Self::NativeLen
             | Self::NativeStringReturns

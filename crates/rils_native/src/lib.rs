@@ -24,7 +24,10 @@ pub use format::{
 pub use hash::HashRegistration;
 pub use instance::NativeInstance;
 pub use opaque::OpaqueNative;
-pub use raw::{RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext};
+pub use raw::{
+    RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVecElemReader,
+    RawVecElemWriter, RawVmContext,
+};
 pub use registry::{
     ElementRegistration, LayoutContext, LayoutFactory, LayoutRegistration, NativeRegistry,
 };

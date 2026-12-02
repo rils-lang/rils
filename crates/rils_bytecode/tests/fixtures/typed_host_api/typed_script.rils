@@ -1,0 +1,104 @@
+// Fixture exercising Stage 5 strongly-typed Rust host API (TypedFn, register_typed,
+// register_typed_fallible, register_raw_host_function, overloads, and RilsValue).
+
+static mut COUNTER: i32 = 0;
+
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub fn zero_arg() -> i32 {
+    COUNTER = COUNTER + 1;
+    COUNTER
+}
+
+pub fn step(value: i32) -> i32 {
+    (value * 17 + 11) % 1000003
+}
+
+pub fn format_multi(a: i32, b: f64, flag: bool, ch: char, tag: string) -> string {
+    if flag {
+        let bonus: i32 = host::scale(a);
+        let scaled: f64 = host::scale(b);
+        assert!(scaled > 4.0f64);
+        let suffix = host::join_tag(tag, bonus);
+        let _ = ch;
+        suffix
+    } else {
+        tag
+    }
+}
+
+pub fn add_with_captured_param(base: i32, delta: i32) -> i32 {
+    fn apply(x: i32) -> i32 {
+        base + x
+    }
+    apply(delta)
+}
+
+pub fn roundtrip_option(v: Option<i32>) -> Option<string> {
+    match v {
+        Some(n) => Some(host::join_tag("n".clone(), n)),
+        None => None,
+    }
+}
+
+pub fn roundtrip_result(v: Result<i32, string>) -> Result<i32, string> {
+    match v {
+        Ok(n) => Ok(host::checked_div(n, 2)),
+        Err(e) => Err(e + "!".clone()),
+    }
+}
+
+pub fn roundtrip_tuple(pair: (i32, string), invert: bool) -> (string, i32) {
+    let out_n: i32 = if invert {
+        let scaled: i32 = host::scale(pair.0);
+        scaled
+    } else {
+        pair.0
+    };
+    (pair.1, out_n)
+}
+
+pub fn sum_and_double_vec(nums: Vec<i32>) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    for n in nums {
+        let scaled: i32 = host::scale(n);
+        out.push(scaled);
+    }
+    out
+}
+
+pub fn echo_strings(items: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new();
+    for item in items {
+        out.push(host::join_tag(item, 1));
+    }
+    out
+}
+
+pub fn make_point(x: i32, y: i32) -> Point {
+    Point { x: x, y: y }
+}
+
+pub fn shift_point(p: Point, dx: i32) -> Point {
+    Point { x: p.x + dx, y: p.y }
+}
+
+pub fn call_fallible_div(a: i32, b: i32) -> i32 {
+    host::checked_div(a, b)
+}
+
+pub fn call_host_as_fn_value(x: i32) -> i32 {
+    let opt: Option<i32> = Some(x);
+    opt.map(host::inc).unwrap_or(0)
+}
+
+pub fn call_raw_reentrant(x: i32) -> i32 {
+    host::raw_double_via_script(x)
+}
+
+pub fn helper_add_ten(x: i32) -> i32 {
+    x + 10
+}
