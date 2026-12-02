@@ -21,6 +21,16 @@ impl RilsValue {
         Self { value }
     }
 
+    #[doc(hidden)]
+    pub fn as_inner_value(&self) -> &Value {
+        &self.value
+    }
+
+    #[doc(hidden)]
+    pub fn into_inner_value(self) -> Value {
+        self.value
+    }
+
     pub fn is_unit(&self) -> bool {
         self.value.is_unit()
     }

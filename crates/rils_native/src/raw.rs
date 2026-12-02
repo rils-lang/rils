@@ -1,6 +1,6 @@
 //! Raw linear-slot ABI shared by the bytecode VM, standard library, and typed Rust host adapters.
 
-use std::fmt;
+use std::{any::Any, fmt};
 
 use rils_syntax::format::FormatSpec;
 
@@ -79,6 +79,14 @@ pub struct RawCursorVTable {
     pub drop_cursor: unsafe fn(cursor_ptr: *mut u8),
 }
 
+/// Callback writing element `index` into aligned uninitialized destination `dst`.
+pub type RawVecElemWriter<'a> =
+    &'a mut dyn FnMut(usize, *mut u8, &mut dyn RawVmContext) -> Result<(), String>;
+
+/// Callback reading and consuming one initialized element from `src`.
+pub type RawVecElemReader<'a> =
+    &'a mut dyn FnMut(*mut u8, &mut dyn RawVmContext) -> Result<(), String>;
+
 /// VM services exposed to raw native stubs and re-entrant host/stdlib callbacks.
 pub trait RawVmContext {
     /// Returns target-platform size, alignment, and ownership flags for `id`.
@@ -145,6 +153,91 @@ pub trait RawVmContext {
         layout: LayoutId,
         spec: &FormatSpec,
     ) -> Result<String, RawNativeError>;
+
+    /// Returns `(item_layout, item_offset)` when `id` is an `Option<T>` layout.
+    fn option_layout(&self, _id: LayoutId) -> Option<(LayoutId, u32)> {
+        None
+    }
+
+    /// Returns `(ok_layout, err_layout, payload_offset)` when `id` is a `Result<T, E>` layout.
+    fn result_layout(&self, _id: LayoutId) -> Option<(LayoutId, LayoutId, u32)> {
+        None
+    }
+
+    /// Returns `(field_layout, field_offset)` for field `index` when `id` is a tuple layout.
+    fn tuple_field_layout(&self, _id: LayoutId, _index: usize) -> Option<(LayoutId, u32)> {
+        None
+    }
+
+    /// Returns the element `LayoutId` when `id` is a raw VM `Vec<T>` layout.
+    fn vec_elem_layout(&self, _id: LayoutId) -> Option<LayoutId> {
+        None
+    }
+
+    /// Returns the inner target `LayoutId` when `id` is a `VmRef` layout.
+    fn ref_inner_layout(&self, _id: LayoutId) -> Option<LayoutId> {
+        None
+    }
+
+    /// Drops an initialized value at `ptr` described by `id`.
+    ///
+    /// # Safety
+    /// `ptr` must point to a fully initialized aligned value of `id` and must not be dropped again.
+    unsafe fn drop_slot_in_place(&self, _ptr: *mut u8, _id: LayoutId) {}
+
+    /// Moves a raw slot value out as a type-erased dynamic runtime value (`rils_execution::Value`).
+    ///
+    /// # Safety
+    /// `src` must point to a fully initialized aligned value of `id`; ownership is consumed on `Ok`.
+    unsafe fn take_opaque_value(
+        &mut self,
+        _src: *mut u8,
+        _id: LayoutId,
+    ) -> Result<Box<dyn Any>, RawNativeError> {
+        Err(RawNativeError::from("opaque value bridge is unavailable"))
+    }
+
+    /// Writes a type-erased dynamic runtime value (`rils_execution::Value`) into uninitialized `dst`.
+    ///
+    /// # Safety
+    /// `dst` must point to properly aligned uninitialized storage for `id`.
+    unsafe fn write_opaque_value(
+        &mut self,
+        _value: Box<dyn Any>,
+        _dst: *mut u8,
+        _id: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        Err(RawNativeError::from("opaque value bridge is unavailable"))
+    }
+
+    /// Initializes a raw VM `Vec<T>` slot at `dst` of length `len` by invoking `write_elem`
+    /// for each element index `0..len` with its aligned destination pointer.
+    ///
+    /// # Safety
+    /// `dst` must point to uninitialized aligned storage for `vec_layout`.
+    unsafe fn init_vec_slot(
+        &mut self,
+        _dst: *mut u8,
+        _vec_layout: LayoutId,
+        _len: usize,
+        _write_elem: RawVecElemWriter<'_>,
+    ) -> Result<(), RawNativeError> {
+        Err(RawNativeError::from("raw Vec slot bridge is unavailable"))
+    }
+
+    /// Consumes a raw VM `Vec<T>` slot at `src`, invoking `read_elem` with each element's
+    /// initialized aligned pointer in index order.
+    ///
+    /// # Safety
+    /// `src` must point to an initialized raw VM `Vec<T>` of `vec_layout`; ownership is consumed.
+    unsafe fn take_vec_slot(
+        &mut self,
+        _src: *mut u8,
+        _vec_layout: LayoutId,
+        _read_elem: RawVecElemReader<'_>,
+    ) -> Result<(), RawNativeError> {
+        Err(RawNativeError::from("raw Vec slot bridge is unavailable"))
+    }
 }
 
 /// Function pointer signature for static zero-boxing native stubs and raw host functions.
