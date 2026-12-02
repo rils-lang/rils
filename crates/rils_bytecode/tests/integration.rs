@@ -84,6 +84,7 @@ mod sum_shadowing;
 mod sum_symbol_identity;
 mod trait_contract_identity;
 mod trait_impl_targets;
+mod typed_mir_v9;
 mod unary_contracts;
 mod vec_native_receiver;
 mod vm_instance;

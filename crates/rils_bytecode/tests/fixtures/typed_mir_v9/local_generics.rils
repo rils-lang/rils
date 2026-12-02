@@ -1,0 +1,68 @@
+struct Boxed { value: i32 }
+
+fn run_local_generics() -> bool {
+    // Captureless local generic instantiated at multiple concrete types
+    fn id<T>(value: T) -> T {
+        value
+    }
+    let a: i32 = id(21);
+    let b: f64 = id(2.5);
+    let c: string = id("ok");
+    let d: Boxed = id(Boxed { value: 9 });
+
+    // Local generic function value at concrete contextual signature
+    let int_id: fn(i32) -> i32 = id;
+    let e = int_id(11);
+
+    // Capturing local generic function
+    let mut counter = 10;
+    fn tag_and_bump<T>(item: T) -> (i32, T) {
+        counter = counter + 1;
+        (counter, item)
+    }
+    let first = tag_and_bump(true);
+    let second = tag_and_bump("hi");
+
+    // Captureless recursive local function (must not self-capture)
+    fn fact(n: i32) -> i32 {
+        if n <= 1 { 1 } else { n * fact(n - 1) }
+    }
+
+    // Trait-bounded & return-position generic local
+    fn zero_of<T: Default>() -> T {
+        T::default()
+    }
+    let z_i32: i32 = zero_of();
+    let z_str: string = zero_of();
+
+    // Callable-bounded local generic
+    fn apply<T, F: Fn<(T,), T>>(value: T, f: F) -> T {
+        f(value)
+    }
+    fn double(x: i32) -> i32 { x * 2 }
+    let doubled = apply(21, double);
+
+    // Nested shadowing of local generic name
+    let shadowed = {
+        fn id<T>(x: T, _y: i32) -> T { x }
+        id(77, 0)
+    };
+
+    a == 21
+        && b == 2.5
+        && c == "ok"
+        && d.value == 9
+        && e == 11
+        && first.0 == 11
+        && first.1
+        && second.0 == 12
+        && second.1 == "hi"
+        && counter == 12
+        && fact(5) == 120
+        && z_i32 == 0
+        && z_str == ""
+        && doubled == 42
+        && shadowed == 77
+}
+
+run_local_generics()

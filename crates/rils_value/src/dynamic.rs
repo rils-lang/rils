@@ -186,6 +186,10 @@ impl DynamicLayout {
         self.copy
     }
 
+    pub fn is_bitwise_copy(&self) -> bool {
+        self.bitwise_copy
+    }
+
     /// Whether this layout stores one concrete Rust value rather than a
     /// runtime-composed option, record, variant, or sequence.
     pub fn is_rust_value(&self) -> bool {
@@ -200,6 +204,13 @@ impl DynamicLayout {
     pub fn option_item(&self) -> Option<Rc<Self>> {
         match &self.drop_kind {
             DropKind::Option { item, .. } => Some(item.retained()),
+            _ => None,
+        }
+    }
+
+    pub fn option_item_offset(&self) -> Option<usize> {
+        match &self.drop_kind {
+            DropKind::Option { item_offset, .. } => Some(*item_offset),
             _ => None,
         }
     }

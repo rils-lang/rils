@@ -27,6 +27,7 @@ mod formatting;
 mod host;
 mod instance;
 mod instruction;
+pub mod layout;
 mod native_import;
 mod operators;
 mod scalar;
@@ -43,6 +44,10 @@ pub use format::{BYTECODE_FORMAT_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeFor
 pub use host::{BYTECODE_HOST_ABI_VERSION, BytecodeHost, BytecodeHostHandler, BytecodeImport};
 pub use instance::{FunctionHandle, LinkedBytecode, VmInstance};
 use instruction::Instruction;
+pub use layout::{
+    DropLocalEntry, FieldLayout, FramePlan, LayoutFlags, LayoutId, LayoutTable, SlotPlan,
+    VariantCaseLayout, VmLayout, VmLayoutKind,
+};
 use operators::*;
 use vm::VirtualMachine;
 
