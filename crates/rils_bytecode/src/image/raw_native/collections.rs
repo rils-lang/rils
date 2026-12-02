@@ -1,0 +1,349 @@
+//! Tier 2 link-time specialized raw plans for `Vec<T>`, `VecDeque<T>`, and `BinaryHeap<T>`.
+
+use std::{ptr, rc::Rc};
+
+use rils_native::LayoutId;
+
+use crate::image::{
+    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    borrow::{BorrowHeader, VmRef, VmRefKind},
+    containers::{
+        RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
+        key_ops::{CloneDispatch, EqDispatch, OrdDispatch},
+    },
+    raw_ops,
+    vm_op::SlotRef,
+};
+
+mod deque_heap;
+mod vec_ops;
+
+pub(in crate::image) enum SeqCollectionPlan {
+    New {
+        kind: VmCollectionKind,
+        entry_layout: LayoutId,
+    },
+    Len {
+        fallback_import: u32,
+    },
+    IsEmpty {
+        fallback_import: u32,
+    },
+    Clear {
+        fallback_import: u32,
+    },
+    // --- Vec<T> ---
+    VecPush {
+        fallback_import: u32,
+    },
+    VecPop {
+        item_offset: u32,
+        fallback_import: u32,
+    },
+    VecInsert {
+        fallback_import: u32,
+    },
+    VecRemove {
+        fallback_import: u32,
+    },
+    VecSwapRemove {
+        fallback_import: u32,
+    },
+    VecTruncate {
+        fallback_import: u32,
+    },
+    VecExtend {
+        fallback_import: u32,
+    },
+    VecFromArray {
+        elem_layout: LayoutId,
+        length: usize,
+        stride: u32,
+    },
+    VecContains {
+        eq: EqDispatch,
+        fallback_import: u32,
+    },
+    VecEq {
+        eq: EqDispatch,
+        fallback_import: u32,
+    },
+    VecIter {
+        fallback_import: u32,
+    },
+    VecIntoIter,
+    // --- VecDeque<T> ---
+    DequePushBack {
+        fallback_import: u32,
+    },
+    DequePushFront {
+        fallback_import: u32,
+    },
+    DequePopFront {
+        item_offset: u32,
+        fallback_import: u32,
+    },
+    DequePopBack {
+        item_offset: u32,
+        fallback_import: u32,
+    },
+    DequeFrontCloned {
+        item_offset: u32,
+        clone: CloneDispatch,
+        fallback_import: u32,
+    },
+    DequeBackCloned {
+        item_offset: u32,
+        clone: CloneDispatch,
+        fallback_import: u32,
+    },
+    DequeIntoIter,
+    // --- BinaryHeap<T> ---
+    HeapPush {
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
+    HeapPop {
+        item_offset: u32,
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
+    HeapPeekCloned {
+        item_offset: u32,
+        clone: CloneDispatch,
+        fallback_import: u32,
+    },
+    HeapIntoIter,
+}
+
+pub(super) fn collection_layout(
+    layout_id: LayoutId,
+    layouts: &LayoutTable,
+) -> Option<(VmCollectionKind, LayoutId)> {
+    match layouts.get(layout_id).kind {
+        VmLayoutKind::VmCollection {
+            kind,
+            entry_layout: Some(entry_layout),
+            ..
+        } => Some((kind, entry_layout)),
+        _ => None,
+    }
+}
+
+pub(super) fn ref_to_collection(
+    slot: SlotRef,
+    require_mut: bool,
+    expected_kind: VmCollectionKind,
+    layouts: &LayoutTable,
+) -> Option<LayoutId> {
+    let VmLayoutKind::VmRef { mutable, inner } = layouts.get(slot.layout_id).kind else {
+        return None;
+    };
+    if require_mut && !mutable {
+        return None;
+    }
+    let (kind, entry_layout) = collection_layout(inner, layouts)?;
+    (kind == expected_kind).then_some(entry_layout)
+}
+
+pub(in crate::image) fn link_seq_collection(
+    owner_name: &str,
+    member_name: &str,
+    dst: SlotRef,
+    args: &[SlotRef],
+    layouts: &LayoutTable,
+    module: &BytecodeModule,
+    fallback_import: u32,
+) -> Option<SeqCollectionPlan> {
+    let expected_kind = match owner_name {
+        "Vec" => VmCollectionKind::Vec,
+        "VecDeque" => VmCollectionKind::VecDeque,
+        "BinaryHeap" => VmCollectionKind::BinaryHeap,
+        _ => return None,
+    };
+
+    match member_name {
+        "new" | "default" if args.is_empty() => {
+            let (kind, entry_layout) = collection_layout(dst.layout_id, layouts)?;
+            if kind == expected_kind {
+                return Some(SeqCollectionPlan::New { kind, entry_layout });
+            }
+            None
+        }
+        "len"
+            if args.len() == 1
+                && ref_to_collection(args[0], false, expected_kind, layouts).is_some()
+                && matches!(
+                    layouts.get(dst.layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                ) =>
+        {
+            Some(SeqCollectionPlan::Len { fallback_import })
+        }
+        "is_empty"
+            if args.len() == 1
+                && ref_to_collection(args[0], false, expected_kind, layouts).is_some()
+                && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) =>
+        {
+            Some(SeqCollectionPlan::IsEmpty { fallback_import })
+        }
+        "clear"
+            if args.len() == 1
+                && ref_to_collection(args[0], true, expected_kind, layouts).is_some() =>
+        {
+            Some(SeqCollectionPlan::Clear { fallback_import })
+        }
+        _ => match expected_kind {
+            VmCollectionKind::Vec => {
+                vec_ops::link_vec_specific(member_name, dst, args, layouts, module, fallback_import)
+            }
+            VmCollectionKind::VecDeque => deque_heap::link_deque_specific(
+                member_name,
+                dst,
+                args,
+                layouts,
+                module,
+                fallback_import,
+            ),
+            VmCollectionKind::BinaryHeap => deque_heap::link_heap_specific(
+                member_name,
+                dst,
+                args,
+                layouts,
+                module,
+                fallback_import,
+            ),
+            _ => None,
+        },
+    }
+}
+
+pub(super) struct IterBorrowGuard {
+    cell: Rc<RawCollectionCell>,
+}
+
+impl IterBorrowGuard {
+    pub(super) fn acquire(cell: &Rc<RawCollectionCell>, span: Span) -> Result<Self, BytecodeError> {
+        cell.inc_iter_borrow()
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+        Ok(Self {
+            cell: Rc::clone(cell),
+        })
+    }
+}
+
+impl Drop for IterBorrowGuard {
+    fn drop(&mut self) {
+        self.cell.dec_iter_borrow();
+    }
+}
+
+#[inline]
+pub(super) fn extract_root_header(vm_ref: VmRef) -> Option<*const BorrowHeader> {
+    match vm_ref.kind() {
+        VmRefKind::Stack(h) => Some(h),
+        VmRefKind::Container(lease) => unsafe { (*lease).root_header },
+        VmRefKind::HeapTemp(_) | VmRefKind::Dynamic(_) => None,
+    }
+}
+
+#[inline]
+pub(super) unsafe fn take_collection_reg(base: *mut u8, slot: SlotRef) -> VmCollection {
+    let col = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<VmCollection>()) };
+    if slot.drop_bit_len > 0 {
+        unsafe {
+            raw_ops::bits_clear_range(base.cast::<u64>(), slot.drop_bit_start, slot.drop_bit_len);
+        }
+    }
+    col
+}
+
+impl VirtualMachine<'_> {
+    pub(in crate::image) fn exec_seq_collection_raw(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        plan: &SeqCollectionPlan,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        match plan {
+            SeqCollectionPlan::New { kind, entry_layout } => {
+                let col = VmCollection::new_empty(
+                    *kind,
+                    *entry_layout,
+                    Rc::clone(&self.linked.layout_table),
+                );
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCollection>(), col);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            SeqCollectionPlan::Len { fallback_import } => {
+                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let len = unsafe { &*col.cell().data.get() }.len();
+                self.exec_drop_register(base, args[0]);
+                unsafe { ptr::write(dst_ptr.cast::<usize>(), len) };
+                Ok(())
+            }
+            SeqCollectionPlan::IsEmpty { fallback_import } => {
+                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let empty = unsafe { &*col.cell().data.get() }.is_empty();
+                self.exec_drop_register(base, args[0]);
+                unsafe { ptr::write(dst_ptr.cast::<bool>(), empty) };
+                Ok(())
+            }
+            SeqCollectionPlan::Clear { fallback_import } => {
+                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                if !vm_ref.is_mutable() {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                }
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let cell = col.cell();
+                if let Err(msg) = cell.check_structural_mutation() {
+                    self.exec_drop_register(base, args[0]);
+                    return Err(BytecodeError::new(msg, span));
+                }
+                let data = unsafe { &mut *cell.data.get() };
+                match data {
+                    RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => unsafe {
+                        b.truncate(0, &cell.layouts)
+                    },
+                    RawCollectionData::Deque(d) => unsafe { d.clear(&cell.layouts) },
+                    RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                        t.clear(&cell.layouts)
+                    }
+                    RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                        o.clear(&cell.layouts)
+                    }
+                }
+                self.exec_drop_register(base, args[0]);
+                Ok(())
+            }
+            SeqCollectionPlan::VecPush { .. }
+            | SeqCollectionPlan::VecPop { .. }
+            | SeqCollectionPlan::VecInsert { .. }
+            | SeqCollectionPlan::VecRemove { .. }
+            | SeqCollectionPlan::VecSwapRemove { .. }
+            | SeqCollectionPlan::VecTruncate { .. }
+            | SeqCollectionPlan::VecExtend { .. }
+            | SeqCollectionPlan::VecFromArray { .. }
+            | SeqCollectionPlan::VecContains { .. }
+            | SeqCollectionPlan::VecEq { .. }
+            | SeqCollectionPlan::VecIter { .. }
+            | SeqCollectionPlan::VecIntoIter
+            | SeqCollectionPlan::HeapIntoIter => self.exec_vec_raw(base, dst, plan, args, span),
+            _ => self.exec_deque_heap_raw(base, dst, plan, args, span),
+        }
+    }
+}

@@ -19,6 +19,7 @@ use crate::{
 mod borrow;
 mod bridge;
 mod compiler;
+mod containers;
 mod copy_targets;
 mod core_imports;
 mod error;
@@ -29,6 +30,7 @@ mod instruction;
 pub mod layout;
 mod native_import;
 mod operators;
+mod raw_native;
 mod raw_ops;
 mod verifier;
 mod vm;

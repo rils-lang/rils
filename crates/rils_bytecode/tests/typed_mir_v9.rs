@@ -221,7 +221,8 @@ fn link_time_layout_table_and_frame_plans_match_target_invariants() {
             })
             .unwrap(),
     );
-    assert!(matches!(vec_tree.kind, VmLayoutKind::Sequence { .. }));
+    assert!(matches!(vec_tree.kind, VmLayoutKind::VmCollection { .. }));
+    assert_eq!(vec_tree.size, 8);
     assert!(!vec_tree.contains_refs());
 
     let list_node = table.get(table.layout_id(&Type::named("ListNode")).unwrap());

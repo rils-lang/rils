@@ -8,6 +8,7 @@ use rils_native::LayoutId;
 use super::{
     LayoutTable, VmLayoutKind,
     borrow::{VmCallable, VmRef},
+    containers::{RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, VmCursor},
 };
 
 /// Reads bit `bit` from the drop-flag bitmap at `words`.
@@ -212,6 +213,22 @@ pub(in crate::image) unsafe fn drop_in_place(
                 }
             }
         }
+        VmLayoutKind::VmCollection { .. } => {
+            if unsafe { bit_get(flags, bit_start) } {
+                unsafe {
+                    bit_clear(flags, bit_start);
+                    ptr::drop_in_place(ptr.cast::<VmCollection>());
+                }
+            }
+        }
+        VmLayoutKind::VmCursor { .. } => {
+            if unsafe { bit_get(flags, bit_start) } {
+                unsafe {
+                    bit_clear(flags, bit_start);
+                    ptr::drop_in_place(ptr.cast::<VmCursor>());
+                }
+            }
+        }
         VmLayoutKind::Tuple {
             fields,
             has_header_bit,
@@ -340,6 +357,12 @@ pub(in crate::image) unsafe fn drop_fully_initialized(
         VmLayoutKind::Host { .. } => unsafe { ptr::drop_in_place(ptr.cast::<Rc<HostObject>>()) },
         VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque => unsafe {
             ptr::drop_in_place(ptr.cast::<Value>());
+        },
+        VmLayoutKind::VmCollection { .. } => unsafe {
+            ptr::drop_in_place(ptr.cast::<VmCollection>());
+        },
+        VmLayoutKind::VmCursor { .. } => unsafe {
+            ptr::drop_in_place(ptr.cast::<VmCursor>());
         },
         VmLayoutKind::Tuple { fields, .. } | VmLayoutKind::Record { fields, .. } => {
             for field in fields.iter().rev() {
@@ -649,6 +672,65 @@ pub(in crate::image) unsafe fn clone_constant_in_place(
             unsafe { ptr::write(dst.cast::<Value>(), cloned) };
             Ok(())
         }
+        VmLayoutKind::VmCollection {
+            kind, entry_layout, ..
+        } => {
+            let src_col = unsafe { &*src.cast::<VmCollection>() };
+            let src_cell = src_col.cell();
+            let entry_id = entry_layout.unwrap_or_else(|| layouts.opaque_value_layout());
+            let mut new_data = RawCollectionData::new_empty(*kind, entry_id, layouts);
+            let elem_size = layouts.get(entry_id).size as usize;
+            let mut tmp_stack = [0u128; 8];
+            let mut tmp_heap = Vec::new();
+            let tmp_ptr = if elem_size <= std::mem::size_of_val(&tmp_stack) {
+                tmp_stack.as_mut_ptr().cast::<u8>()
+            } else {
+                tmp_heap.resize(elem_size.div_ceil(16), 0u128);
+                tmp_heap.as_mut_ptr().cast::<u8>()
+            };
+            let src_data = unsafe { &*src_cell.data.get() };
+            let clone_res: Result<(), &'static str> = unsafe {
+                src_data.for_each_entry_ptr(|entry_ptr| {
+                    clone_constant_in_place(entry_ptr, tmp_ptr, entry_id, layouts)?;
+                    match &mut new_data {
+                        RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => {
+                            b.push_raw(tmp_ptr);
+                        }
+                        RawCollectionData::Deque(d) => d.push_back_raw(tmp_ptr),
+                        RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                            t.entries.push_raw(tmp_ptr);
+                            t.indexed = false;
+                        }
+                        RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                            o.push_sorted_back(tmp_ptr, layouts);
+                        }
+                    }
+                    Ok(())
+                })
+            };
+            if let Err(err) = clone_res {
+                match &mut new_data {
+                    RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => unsafe {
+                        b.drop_all(layouts)
+                    },
+                    RawCollectionData::Deque(d) => unsafe { d.drop_all(layouts) },
+                    RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                        t.drop_all(layouts)
+                    }
+                    RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                        o.drop_all(layouts)
+                    }
+                }
+                return Err(err);
+            }
+            let _ = VmCollectionKind::Vec;
+            let cloned = VmCollection(RawCollectionCell::new(
+                new_data,
+                Rc::clone(&src_cell.layouts),
+            ));
+            unsafe { ptr::write(dst.cast::<VmCollection>(), cloned) };
+            Ok(())
+        }
         VmLayoutKind::Tuple { fields, .. } | VmLayoutKind::Record { fields, .. } => {
             for (index, field) in fields.iter().enumerate() {
                 if let Err(err) = unsafe {
@@ -868,8 +950,34 @@ pub(in crate::image) unsafe fn check_no_ref_escape(
             let value = unsafe { &*ptr.cast::<Value>() };
             check_value_ref_escape(value, max_allowed_depth)
         }
+        VmLayoutKind::VmCollection { entry_layout, .. } => {
+            let Some(entry_id) = *entry_layout else {
+                return Ok(());
+            };
+            if !layouts.get(entry_id).contains_refs() {
+                return Ok(());
+            }
+            let col = unsafe { &*ptr.cast::<VmCollection>() };
+            let data = unsafe { &*col.cell().data.get() };
+            unsafe {
+                data.for_each_entry_ptr(|entry_ptr| {
+                    check_no_ref_escape(entry_ptr, entry_id, max_allowed_depth, layouts)
+                })
+            }
+        }
+        VmLayoutKind::VmCursor { .. } => {
+            let cursor = unsafe { &*ptr.cast::<VmCursor>() };
+            cursor.check_ref_escape(max_allowed_depth)
+        }
         _ => Ok(()),
     }
+}
+
+pub(in crate::image) fn check_value_ref_escape_pub(
+    value: &Value,
+    max_allowed_depth: u16,
+) -> Result<(), &'static str> {
+    check_value_ref_escape(value, max_allowed_depth)
 }
 
 fn check_value_ref_escape(value: &Value, max_allowed_depth: u16) -> Result<(), &'static str> {
@@ -1037,12 +1145,32 @@ pub(in crate::image) unsafe fn contains_mutable_ref(
         VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque => unsafe {
             (*ptr.cast::<Value>()).contains_mutable_reference()
         },
+        VmLayoutKind::VmCollection { entry_layout, .. } => {
+            let Some(entry_id) = *entry_layout else {
+                return false;
+            };
+            if !layouts.get(entry_id).contains_refs() {
+                return false;
+            }
+            let col = unsafe { &*ptr.cast::<VmCollection>() };
+            let data = unsafe { &*col.cell().data.get() };
+            let mut found = false;
+            let _ = unsafe {
+                data.for_each_entry_ptr::<()>(|entry_ptr| {
+                    if !found && contains_mutable_ref(entry_ptr, entry_id, layouts) {
+                        found = true;
+                    }
+                    Ok(())
+                })
+            };
+            found
+        }
         _ => false,
     }
 }
 
-/// Returns `true` iff any `Value`-backed dynamic container (`Vec`/`HashMap`/`Box` etc.)
-/// stored inside `ptr` currently holds an active lease/iterator borrow.
+/// Returns `true` iff any dynamic/raw container stored inside `ptr` currently holds an active
+/// element or iterator borrow.
 ///
 /// # Safety
 /// `ptr` must hold an initialized value (or partially initialized aggregate per `flags`).
@@ -1059,6 +1187,42 @@ pub(in crate::image) unsafe fn has_active_dynamic_borrows(
         VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque => unsafe {
             (*ptr.cast::<Value>()).has_active_references()
         },
+        VmLayoutKind::VmCollection { entry_layout, .. } => {
+            let col = unsafe { &*ptr.cast::<VmCollection>() };
+            if col.cell().has_active_borrows() {
+                return true;
+            }
+            let Some(entry_id) = *entry_layout else {
+                return false;
+            };
+            // Skip scanning primitive / String elements that cannot themselves hold container borrows.
+            if matches!(
+                layouts.get(entry_id).kind,
+                VmLayoutKind::Unit
+                    | VmLayoutKind::Bool
+                    | VmLayoutKind::Integer(_)
+                    | VmLayoutKind::Float(_)
+                    | VmLayoutKind::Char
+                    | VmLayoutKind::String
+                    | VmLayoutKind::VmRef { .. }
+                    | VmLayoutKind::Callable
+                    | VmLayoutKind::Host { .. }
+            ) || !layouts.get(entry_id).needs_drop()
+            {
+                return false;
+            }
+            let data = unsafe { &*col.cell().data.get() };
+            let mut active = false;
+            let _ = unsafe {
+                data.for_each_entry_ptr::<()>(|entry_ptr| {
+                    if !active && has_active_dynamic_borrows(entry_ptr, entry_id, layouts) {
+                        active = true;
+                    }
+                    Ok(())
+                })
+            };
+            active
+        }
         VmLayoutKind::Tuple { fields, .. } | VmLayoutKind::Record { fields, .. } => {
             fields.iter().any(|field| unsafe {
                 has_active_dynamic_borrows(ptr.add(field.offset as usize), field.layout_id, layouts)

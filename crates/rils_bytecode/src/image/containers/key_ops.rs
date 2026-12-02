@@ -1,0 +1,756 @@
+//! Link-time bound `Hash`, `PartialEq`, `Ord`, and `Clone` dispatchers for VM containers.
+//!
+//! Built-in types (all 12 integers, floats, `bool`, `char`, `String`, and pure built-in
+//! `Tuple`/`Array`/`Option`/`Result` compositions) execute directly on raw slot bytes with
+//! zero heap allocation and zero VM re-entry. User types bind their compiled trait method
+//! `fn_idx` at link time and re-enter via `VirtualMachine::call_fn_raw`.
+
+use std::{
+    hash::{Hash, Hasher},
+    ptr::{self, NonNull},
+};
+
+use rils_execution::value::Value;
+use rils_native::LayoutId;
+use rils_stdlib::stdlib::hash::DefaultHasher as RilsDefaultHasher;
+use rils_value::DynamicValue;
+
+use crate::{
+    image::{
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+        borrow::{BorrowHeader, VmRef},
+        bridge::{self, SlotReadMode},
+    },
+    types::{FloatType, IntegerType, Type},
+};
+
+// ---------------------------------------------------------------------------
+// Fast non-cryptographic mixing for internal HashMap/HashSet built-in buckets.
+// Entry iteration order is stored densely in `RawHashTable::entries`, so bucket
+// hash values are strictly internal and never observable by user code.
+// ---------------------------------------------------------------------------
+
+const FX_K: u64 = 0x517cc1b727220a95;
+
+#[inline(always)]
+fn fx_mix(acc: u64, word: u64) -> u64 {
+    (acc.rotate_left(5) ^ word).wrapping_mul(FX_K)
+}
+
+#[inline(always)]
+fn fx_hash_bytes(mut acc: u64, bytes: &[u8]) -> u64 {
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+        acc = fx_mix(acc, word);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..rem.len()].copy_from_slice(rem);
+        acc = fx_mix(acc, u64::from_ne_bytes(tail));
+    }
+    fx_mix(acc, bytes.len() as u64)
+}
+
+// ---------------------------------------------------------------------------
+// Link-time trait method lookup helper
+// ---------------------------------------------------------------------------
+
+fn find_trait_impl_method(
+    module: &BytecodeModule,
+    ty: &Type,
+    trait_name: &str,
+    method: &str,
+    param_check: impl Fn(&crate::image::BytecodeFunction) -> bool,
+) -> Option<usize> {
+    let ty_text = ty.to_string();
+    let short_target = match ty {
+        Type::Named { name, .. } => Some(name.as_str()),
+        _ => None,
+    };
+    // Exact concrete target match takes precedence over generic base-name match.
+    for pass in 0..2 {
+        for implementation in &module.trait_implementations {
+            let target_matches = if pass == 0 {
+                implementation.target == ty_text
+            } else {
+                short_target.is_some_and(|short| implementation.target == short)
+            };
+            if !target_matches
+                || !crate::runtime_builtins::same_trait(&implementation.trait_name, trait_name)
+            {
+                continue;
+            }
+            if let Some(&fn_idx) = implementation.methods.get(method)
+                && param_check(&module.functions[fn_idx])
+            {
+                return Some(fn_idx);
+            }
+            let mut matched = None;
+            for (name, fn_idx) in &implementation.generic_methods {
+                let fn_idx = *fn_idx;
+                if name == method && param_check(&module.functions[fn_idx]) {
+                    if matched.is_some() {
+                        return None; // ambiguous -> dynamic fallback
+                    }
+                    matched = Some(fn_idx);
+                }
+            }
+            if matched.is_some() {
+                return matched;
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// HashDispatch
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub(in crate::image) enum HashDispatch {
+    Unit,
+    Bool,
+    Char,
+    Int(IntegerType),
+    String,
+    Tuple(Box<[(u32, HashDispatch)]>),
+    Array {
+        length: usize,
+        stride: u32,
+        item: Box<HashDispatch>,
+    },
+    Option {
+        item_offset: u32,
+        item: Box<HashDispatch>,
+    },
+    Result {
+        payload_offset: u32,
+        ok: Box<HashDispatch>,
+        err: Box<HashDispatch>,
+    },
+    Script {
+        fn_idx: usize,
+        key_ref_layout: LayoutId,
+        hasher_ref_layout: LayoutId,
+    },
+    DynamicFallback(LayoutId),
+}
+
+impl HashDispatch {
+    pub(in crate::image) fn resolve(
+        layout_id: LayoutId,
+        layouts: &LayoutTable,
+        module: &BytecodeModule,
+    ) -> Self {
+        let layout = layouts.get(layout_id);
+        // Check user trait impls first for named records/enums.
+        if matches!(
+            layout.kind,
+            VmLayoutKind::Record { .. } | VmLayoutKind::Variant { .. }
+        ) {
+            if let Some(fn_idx) = find_trait_impl_method(
+                module,
+                &layout.ty,
+                "core::hash::Hash",
+                "hash",
+                |f| {
+                    f.parameter_count == 2
+                        && matches!(
+                            &f.parameter_types[1],
+                            Type::Reference { mutable: true, inner }
+                                if matches!(inner.as_ref(), Type::Named { name, .. } if name == "DefaultHasher")
+                        )
+                },
+            ) {
+                let f = &module.functions[fn_idx];
+                if let (Some(key_ref_layout), Some(hasher_ref_layout)) = (
+                    layouts.layout_id(&f.parameter_types[0]),
+                    layouts.layout_id(&f.parameter_types[1]),
+                ) {
+                    return Self::Script {
+                        fn_idx,
+                        key_ref_layout,
+                        hasher_ref_layout,
+                    };
+                }
+            }
+            return Self::DynamicFallback(layout_id);
+        }
+        match &layout.kind {
+            VmLayoutKind::Unit => Self::Unit,
+            VmLayoutKind::Bool => Self::Bool,
+            VmLayoutKind::Char => Self::Char,
+            VmLayoutKind::Integer(kind) => Self::Int(*kind),
+            VmLayoutKind::String => Self::String,
+            VmLayoutKind::Tuple { fields, .. } => {
+                let mut parts = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let sub = Self::resolve(f.layout_id, layouts, module);
+                    if !sub.is_builtin() {
+                        return Self::DynamicFallback(layout_id);
+                    }
+                    parts.push((f.offset, sub));
+                }
+                Self::Tuple(parts.into_boxed_slice())
+            }
+            VmLayoutKind::Array {
+                item,
+                length,
+                stride,
+                ..
+            } => {
+                let sub = Self::resolve(*item, layouts, module);
+                if sub.is_builtin() {
+                    Self::Array {
+                        length: *length,
+                        stride: *stride,
+                        item: Box::new(sub),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            VmLayoutKind::Option { item, item_offset } => {
+                let sub = Self::resolve(*item, layouts, module);
+                if sub.is_builtin() {
+                    Self::Option {
+                        item_offset: *item_offset,
+                        item: Box::new(sub),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } => {
+                let ok_d = Self::resolve(*ok, layouts, module);
+                let err_d = Self::resolve(*err, layouts, module);
+                if ok_d.is_builtin() && err_d.is_builtin() {
+                    Self::Result {
+                        payload_offset: *payload_offset,
+                        ok: Box::new(ok_d),
+                        err: Box::new(err_d),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            _ => Self::DynamicFallback(layout_id),
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn is_builtin(&self) -> bool {
+        !matches!(self, Self::Script { .. } | Self::DynamicFallback(_))
+    }
+
+    #[inline]
+    pub(in crate::image) unsafe fn hash_builtin(&self, ptr: *const u8) -> u64 {
+        unsafe { self.hash_builtin_acc(0, ptr) }
+    }
+
+    unsafe fn hash_builtin_acc(&self, acc: u64, ptr: *const u8) -> u64 {
+        match self {
+            Self::Unit => fx_mix(acc, 0),
+            Self::Bool => fx_mix(acc, u64::from(unsafe { *ptr.cast::<bool>() })),
+            Self::Char => fx_mix(
+                acc,
+                u64::from(unsafe { ptr::read(ptr.cast::<char>()) as u32 }),
+            ),
+            Self::Int(kind) => {
+                let w = match kind {
+                    IntegerType::I8 => (unsafe { *ptr.cast::<i8>() }) as i64 as u64,
+                    IntegerType::I16 => (unsafe { ptr::read(ptr.cast::<i16>()) }) as i64 as u64,
+                    IntegerType::I32 => (unsafe { ptr::read(ptr.cast::<i32>()) }) as i64 as u64,
+                    IntegerType::I64 => (unsafe { ptr::read(ptr.cast::<i64>()) }) as u64,
+                    IntegerType::Isize => (unsafe { ptr::read(ptr.cast::<isize>()) }) as i64 as u64,
+                    IntegerType::U8 => u64::from(unsafe { *ptr }),
+                    IntegerType::U16 => u64::from(unsafe { ptr::read(ptr.cast::<u16>()) }),
+                    IntegerType::U32 => u64::from(unsafe { ptr::read(ptr.cast::<u32>()) }),
+                    IntegerType::U64 => unsafe { ptr::read(ptr.cast::<u64>()) },
+                    IntegerType::Usize => (unsafe { ptr::read(ptr.cast::<usize>()) }) as u64,
+                    IntegerType::I128 => {
+                        let v = (unsafe { ptr::read(ptr.cast::<i128>()) }) as u128;
+                        return fx_mix(fx_mix(acc, v as u64), (v >> 64) as u64);
+                    }
+                    IntegerType::U128 => {
+                        let v = unsafe { ptr::read(ptr.cast::<u128>()) };
+                        return fx_mix(fx_mix(acc, v as u64), (v >> 64) as u64);
+                    }
+                };
+                fx_mix(acc, w)
+            }
+            Self::String => {
+                let s = unsafe { &*ptr.cast::<String>() };
+                fx_hash_bytes(acc, s.as_bytes())
+            }
+            Self::Tuple(fields) => {
+                let mut h = acc;
+                for (off, sub) in fields {
+                    h = unsafe { sub.hash_builtin_acc(h, ptr.add(*off as usize)) };
+                }
+                h
+            }
+            Self::Array {
+                length,
+                stride,
+                item,
+            } => {
+                let mut h = fx_mix(acc, *length as u64);
+                for i in 0..*length {
+                    h = unsafe { item.hash_builtin_acc(h, ptr.add(i * (*stride as usize))) };
+                }
+                h
+            }
+            Self::Option { item_offset, item } => {
+                let tag = unsafe { *ptr };
+                let h = fx_mix(acc, u64::from(tag));
+                if tag == 1 {
+                    unsafe { item.hash_builtin_acc(h, ptr.add(*item_offset as usize)) }
+                } else {
+                    h
+                }
+            }
+            Self::Result {
+                payload_offset,
+                ok,
+                err,
+            } => {
+                let tag = unsafe { ptr::read(ptr.cast::<u32>()) };
+                let h = fx_mix(acc, u64::from(tag));
+                let payload = unsafe { ptr.add(*payload_offset as usize) };
+                if tag == 0 {
+                    unsafe { ok.hash_builtin_acc(h, payload) }
+                } else {
+                    unsafe { err.hash_builtin_acc(h, payload) }
+                }
+            }
+            Self::Script { .. } | Self::DynamicFallback(_) => unreachable!(),
+        }
+    }
+
+    pub(in crate::image) unsafe fn hash_vm(
+        &self,
+        vm: &mut VirtualMachine<'_>,
+        ptr: *const u8,
+        span: Span,
+    ) -> Result<u64, BytecodeError> {
+        match self {
+            Self::Script {
+                fn_idx,
+                key_ref_layout,
+                hasher_ref_layout,
+            } => {
+                let hasher_dyn_layout = vm
+                    .linked
+                    .native_context
+                    .layout(&Type::named("DefaultHasher"))
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let mut hasher_val = crate::runtime_builtins::publish_native(
+                    DynamicValue::from_rust(hasher_dyn_layout, RilsDefaultHasher::new())
+                        .map_err(|msg| BytecodeError::new(msg, span))?,
+                )
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let cur_depth = vm.frame().depth;
+                let key_hdr = BorrowHeader::with_coarse(cur_depth, 0, true);
+                let hasher_hdr = BorrowHeader::with_coarse(cur_depth, 0, true);
+                let key_ref = unsafe {
+                    VmRef::new_stack(
+                        NonNull::new_unchecked(ptr.cast_mut()),
+                        &key_hdr as *const BorrowHeader,
+                        false,
+                    )
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let hasher_ref = unsafe {
+                    VmRef::new_stack(
+                        NonNull::new_unchecked((&mut hasher_val as *mut Value).cast::<u8>()),
+                        &hasher_hdr as *const BorrowHeader,
+                        true,
+                    )
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let mut unit = 0u8;
+                unsafe {
+                    vm.call_fn_raw(
+                        *fn_idx,
+                        &[
+                            ((&key_ref as *const VmRef).cast::<u8>(), *key_ref_layout),
+                            (
+                                (&hasher_ref as *const VmRef).cast::<u8>(),
+                                *hasher_ref_layout,
+                            ),
+                        ],
+                        &[],
+                        &mut unit as *mut u8,
+                        span,
+                    )?;
+                }
+                let digest = crate::runtime_builtins::read_native(&hasher_val, |read| {
+                    read.with_rust::<RilsDefaultHasher, _>(Hasher::finish)
+                })
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                Ok(digest)
+            }
+            Self::DynamicFallback(layout_id) => {
+                let val = unsafe {
+                    bridge::slot_to_value_mode(ptr, *layout_id, SlotReadMode::Snapshot, vm.linked)
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                // Prefer script Hash impl if present via invoke_context_trait.
+                let hasher_dyn_layout = vm
+                    .linked
+                    .native_context
+                    .layout(&Type::named("DefaultHasher"))
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let state = crate::runtime_builtins::publish_native(
+                    DynamicValue::from_rust(hasher_dyn_layout, RilsDefaultHasher::new())
+                        .map_err(|msg| BytecodeError::new(msg, span))?,
+                )
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let state_slot = std::rc::Rc::new(std::cell::RefCell::new(
+                    rils_execution::environment::StorageSlot::uninitialized(true),
+                ));
+                state_slot.borrow_mut().initialize(state);
+                let state_ref = Value::from_reference(std::rc::Rc::new(
+                    rils_execution::value::ReferenceValue::new_storage(
+                        std::rc::Rc::clone(&state_slot),
+                        true,
+                    ),
+                ));
+                if vm
+                    .invoke_context_trait(
+                        &val,
+                        &Type::named("core::hash::Hash"),
+                        "hash",
+                        vec![state_ref],
+                        span,
+                    )?
+                    .is_some()
+                {
+                    let finished = {
+                        let guard = state_slot.borrow();
+                        let state_val = guard.peek_raw().ok_or_else(|| {
+                            BytecodeError::new("hasher state uninitialized", span)
+                        })?;
+                        crate::runtime_builtins::read_native(state_val, |read| {
+                            read.with_rust::<RilsDefaultHasher, _>(Hasher::finish)
+                        })
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    return Ok(finished);
+                }
+                val.type_name().hash(&mut hasher);
+                Ok(hasher.finish())
+            }
+            _ => Ok(unsafe { self.hash_builtin(ptr) }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EqDispatch
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub(in crate::image) enum EqDispatch {
+    Unit,
+    Bool,
+    Char,
+    Int(IntegerType),
+    Float(FloatType),
+    String,
+    Tuple(Box<[(u32, EqDispatch)]>),
+    Array {
+        length: usize,
+        stride: u32,
+        item: Box<EqDispatch>,
+    },
+    Option {
+        item_offset: u32,
+        item: Box<EqDispatch>,
+    },
+    Result {
+        payload_offset: u32,
+        ok: Box<EqDispatch>,
+        err: Box<EqDispatch>,
+    },
+    Script {
+        fn_idx: usize,
+        ref_layout: LayoutId,
+    },
+    DynamicFallback(LayoutId),
+}
+
+impl EqDispatch {
+    pub(in crate::image) fn resolve(
+        layout_id: LayoutId,
+        layouts: &LayoutTable,
+        module: &BytecodeModule,
+    ) -> Self {
+        let layout = layouts.get(layout_id);
+        if matches!(
+            layout.kind,
+            VmLayoutKind::Record { .. } | VmLayoutKind::Variant { .. }
+        ) {
+            if let Some(fn_idx) =
+                find_trait_impl_method(module, &layout.ty, "core::cmp::PartialEq", "eq", |f| {
+                    f.parameter_count == 2
+                        && f.parameter_types[0] == f.parameter_types[1]
+                        && f.return_type == Type::Bool
+                })
+            {
+                if let Some(ref_layout) =
+                    layouts.layout_id(&module.functions[fn_idx].parameter_types[0])
+                {
+                    return Self::Script { fn_idx, ref_layout };
+                }
+            }
+            return Self::DynamicFallback(layout_id);
+        }
+        match &layout.kind {
+            VmLayoutKind::Unit => Self::Unit,
+            VmLayoutKind::Bool => Self::Bool,
+            VmLayoutKind::Char => Self::Char,
+            VmLayoutKind::Integer(kind) => Self::Int(*kind),
+            VmLayoutKind::Float(kind) => Self::Float(*kind),
+            VmLayoutKind::String => Self::String,
+            VmLayoutKind::Tuple { fields, .. } => {
+                let mut parts = Vec::with_capacity(fields.len());
+                for f in fields {
+                    let sub = Self::resolve(f.layout_id, layouts, module);
+                    if !sub.is_builtin() {
+                        return Self::DynamicFallback(layout_id);
+                    }
+                    parts.push((f.offset, sub));
+                }
+                Self::Tuple(parts.into_boxed_slice())
+            }
+            VmLayoutKind::Array {
+                item,
+                length,
+                stride,
+                ..
+            } => {
+                let sub = Self::resolve(*item, layouts, module);
+                if sub.is_builtin() {
+                    Self::Array {
+                        length: *length,
+                        stride: *stride,
+                        item: Box::new(sub),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            VmLayoutKind::Option { item, item_offset } => {
+                let sub = Self::resolve(*item, layouts, module);
+                if sub.is_builtin() {
+                    Self::Option {
+                        item_offset: *item_offset,
+                        item: Box::new(sub),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } => {
+                let ok_d = Self::resolve(*ok, layouts, module);
+                let err_d = Self::resolve(*err, layouts, module);
+                if ok_d.is_builtin() && err_d.is_builtin() {
+                    Self::Result {
+                        payload_offset: *payload_offset,
+                        ok: Box::new(ok_d),
+                        err: Box::new(err_d),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            _ => Self::DynamicFallback(layout_id),
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn is_builtin(&self) -> bool {
+        !matches!(self, Self::Script { .. } | Self::DynamicFallback(_))
+    }
+
+    #[inline]
+    pub(in crate::image) unsafe fn eq_builtin(&self, a: *const u8, b: *const u8) -> bool {
+        match self {
+            Self::Unit => true,
+            Self::Bool => unsafe { *a.cast::<bool>() == *b.cast::<bool>() },
+            Self::Char => unsafe { ptr::read(a.cast::<char>()) == ptr::read(b.cast::<char>()) },
+            Self::Int(kind) => match kind {
+                IntegerType::I8 => unsafe { *a.cast::<i8>() == *b.cast::<i8>() },
+                IntegerType::I16 => unsafe {
+                    ptr::read(a.cast::<i16>()) == ptr::read(b.cast::<i16>())
+                },
+                IntegerType::I32 => unsafe {
+                    ptr::read(a.cast::<i32>()) == ptr::read(b.cast::<i32>())
+                },
+                IntegerType::I64 => unsafe {
+                    ptr::read(a.cast::<i64>()) == ptr::read(b.cast::<i64>())
+                },
+                IntegerType::I128 => unsafe {
+                    ptr::read(a.cast::<i128>()) == ptr::read(b.cast::<i128>())
+                },
+                IntegerType::Isize => unsafe {
+                    ptr::read(a.cast::<isize>()) == ptr::read(b.cast::<isize>())
+                },
+                IntegerType::U8 => unsafe { *a == *b },
+                IntegerType::U16 => unsafe {
+                    ptr::read(a.cast::<u16>()) == ptr::read(b.cast::<u16>())
+                },
+                IntegerType::U32 => unsafe {
+                    ptr::read(a.cast::<u32>()) == ptr::read(b.cast::<u32>())
+                },
+                IntegerType::U64 => unsafe {
+                    ptr::read(a.cast::<u64>()) == ptr::read(b.cast::<u64>())
+                },
+                IntegerType::U128 => unsafe {
+                    ptr::read(a.cast::<u128>()) == ptr::read(b.cast::<u128>())
+                },
+                IntegerType::Usize => unsafe {
+                    ptr::read(a.cast::<usize>()) == ptr::read(b.cast::<usize>())
+                },
+            },
+            Self::Float(FloatType::F32) => unsafe {
+                ptr::read(a.cast::<f32>()) == ptr::read(b.cast::<f32>())
+            },
+            Self::Float(FloatType::F64) => unsafe {
+                ptr::read(a.cast::<f64>()) == ptr::read(b.cast::<f64>())
+            },
+            Self::String => unsafe { *a.cast::<String>() == *b.cast::<String>() },
+            Self::Tuple(fields) => fields.iter().all(|(off, sub)| unsafe {
+                sub.eq_builtin(a.add(*off as usize), b.add(*off as usize))
+            }),
+            Self::Array {
+                length,
+                stride,
+                item,
+            } => (0..*length).all(|i| unsafe {
+                let off = i * (*stride as usize);
+                item.eq_builtin(a.add(off), b.add(off))
+            }),
+            Self::Option { item_offset, item } => {
+                let ta = unsafe { *a };
+                let tb = unsafe { *b };
+                ta == tb
+                    && (ta == 0
+                        || unsafe {
+                            item.eq_builtin(
+                                a.add(*item_offset as usize),
+                                b.add(*item_offset as usize),
+                            )
+                        })
+            }
+            Self::Result {
+                payload_offset,
+                ok,
+                err,
+            } => {
+                let ta = unsafe { ptr::read(a.cast::<u32>()) };
+                let tb = unsafe { ptr::read(b.cast::<u32>()) };
+                if ta != tb {
+                    return false;
+                }
+                let off = *payload_offset as usize;
+                if ta == 0 {
+                    unsafe { ok.eq_builtin(a.add(off), b.add(off)) }
+                } else {
+                    unsafe { err.eq_builtin(a.add(off), b.add(off)) }
+                }
+            }
+            Self::Script { .. } | Self::DynamicFallback(_) => unreachable!(),
+        }
+    }
+
+    pub(in crate::image) unsafe fn eq_vm(
+        &self,
+        vm: &mut VirtualMachine<'_>,
+        a: *const u8,
+        b: *const u8,
+        span: Span,
+    ) -> Result<bool, BytecodeError> {
+        match self {
+            Self::Script { fn_idx, ref_layout } => {
+                let cur_depth = vm.frame().depth;
+                let hdr_a = BorrowHeader::with_coarse(cur_depth, 0, true);
+                let hdr_b = BorrowHeader::with_coarse(cur_depth, 0, true);
+                let ref_a = unsafe {
+                    VmRef::new_stack(
+                        NonNull::new_unchecked(a.cast_mut()),
+                        &hdr_a as *const BorrowHeader,
+                        false,
+                    )
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let ref_b = unsafe {
+                    VmRef::new_stack(
+                        NonNull::new_unchecked(b.cast_mut()),
+                        &hdr_b as *const BorrowHeader,
+                        false,
+                    )
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let mut result = false;
+                unsafe {
+                    vm.call_fn_raw(
+                        *fn_idx,
+                        &[
+                            ((&ref_a as *const VmRef).cast::<u8>(), *ref_layout),
+                            ((&ref_b as *const VmRef).cast::<u8>(), *ref_layout),
+                        ],
+                        &[],
+                        (&mut result as *mut bool).cast::<u8>(),
+                        span,
+                    )?;
+                }
+                Ok(result)
+            }
+            Self::DynamicFallback(layout_id) => {
+                let va = unsafe {
+                    bridge::slot_to_value_mode(a, *layout_id, SlotReadMode::Snapshot, vm.linked)
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let vb = unsafe {
+                    bridge::slot_to_value_mode(b, *layout_id, SlotReadMode::Snapshot, vm.linked)
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let decls = std::rc::Rc::clone(&vm.linked.native_context);
+                crate::runtime_builtins::test_partial_equal(
+                    &va,
+                    &vb,
+                    false,
+                    &decls,
+                    &mut |receiver, trait_name, method, arguments| {
+                        vm.invoke_context_trait(receiver, trait_name, method, arguments, span)
+                    },
+                )
+                .map_err(|err| match err {
+                    crate::runtime_builtins::NativeCallError::Bridge(msg) => {
+                        BytecodeError::new(msg, span)
+                    }
+                    crate::runtime_builtins::NativeCallError::Callback(e) => e,
+                })
+            }
+            _ => Ok(unsafe { self.eq_builtin(a, b) }),
+        }
+    }
+}
+
+mod ord_clone;
+pub(in crate::image) use ord_clone::{CloneDispatch, OrdDispatch};

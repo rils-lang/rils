@@ -28,7 +28,12 @@ impl VirtualMachine<'_> {
     /// Moves a register slot `src` directly into uninitialized destination bytes `dst_ptr`,
     /// clearing `src`'s drop bits in the active frame.
     #[inline]
-    pub(super) unsafe fn move_reg_into(&self, base: *mut u8, src: SlotRef, dst_ptr: *mut u8) {
+    pub(in crate::image) unsafe fn move_reg_into(
+        &self,
+        base: *mut u8,
+        src: SlotRef,
+        dst_ptr: *mut u8,
+    ) {
         let size = self.layouts().get(src.layout_id).size as usize;
         if src.drop_bit_len > 0 {
             unsafe {
@@ -42,7 +47,7 @@ impl VirtualMachine<'_> {
 
     /// Marks register `dst` as fully initialized in the active frame's drop-flag bitmap.
     #[inline]
-    pub(super) unsafe fn mark_slot_init(&self, base: *mut u8, dst: SlotRef) {
+    pub(in crate::image) unsafe fn mark_slot_init(&self, base: *mut u8, dst: SlotRef) {
         if dst.drop_bit_len > 0 {
             unsafe {
                 raw_ops::bits_set_range(base.cast::<u64>(), dst.drop_bit_start, dst.drop_bit_len)
@@ -332,14 +337,13 @@ impl VirtualMachine<'_> {
     }
 
     /// Executes `?` (`TryResult`): moves `Ok` into `dst` or propagates `Err` via `Return`.
-    /// Returns `Ok(Some(value))` when propagating `Err` completes the root execution frame.
     pub(super) fn exec_try_result(
         &mut self,
         base: *mut u8,
         dst: SlotRef,
         src: SlotRef,
         span: Span,
-    ) -> Result<Option<Value>, BytecodeError> {
+    ) -> Result<ReturnOutcome, BytecodeError> {
         let layouts = self.layouts();
         let VmLayoutKind::Result {
             ok,
@@ -376,7 +380,7 @@ impl VirtualMachine<'_> {
                 }
             }
             unsafe { self.mark_slot_init(base, dst) };
-            return Ok(None);
+            return Ok(ReturnOutcome::Continue);
         }
         // Propagate Err(err_val) into the enclosing function's Result<U, E> return type!
         let fn_idx = self.frame().function as usize;

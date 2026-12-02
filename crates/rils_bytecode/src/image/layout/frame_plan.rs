@@ -176,7 +176,7 @@ impl FramePlan {
         let mut register_specs = Vec::with_capacity(function.register_count);
         for (register, &is_iterator) in iterator_regs.iter().enumerate() {
             let layout_id = if is_iterator {
-                layouts.opaque_value_layout()
+                layouts.opaque_cursor_layout()
             } else {
                 let ty = &function.register_types[register];
                 layouts.layout_id(ty).ok_or_else(|| {
