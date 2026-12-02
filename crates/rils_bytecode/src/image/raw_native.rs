@@ -4,14 +4,21 @@
 //! symbol ownership and signatures, falling back to the `Value` bridge for any
 //! unspecialized symbol.
 
-use std::ptr;
+use std::{any::Any, ptr, rc::Rc};
 
-use rils_native::{LayoutId, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext};
+use rils_execution::value::Value;
+use rils_native::{
+    LayoutId, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVecElemReader,
+    RawVecElemWriter, RawVmContext,
+};
 
 use super::{
     BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
     borrow::{VmRef, VmRefKind},
     bridge::{self, SlotReadMode},
+    containers::{
+        RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, raw_buf::RawBuf,
+    },
     raw_ops,
     vm_op::SlotRef,
 };
@@ -232,6 +239,149 @@ impl RawVmContext for VmRawContext<'_, '_> {
         self.vm
             .format_value(&value, spec, self.span)
             .map_err(|err| RawNativeError::new(err.message))
+    }
+
+    fn option_layout(&self, id: LayoutId) -> Option<(LayoutId, u32)> {
+        match self.vm.layouts().get(id).kind {
+            VmLayoutKind::Option { item, item_offset } => Some((item, item_offset)),
+            _ => None,
+        }
+    }
+
+    fn result_layout(&self, id: LayoutId) -> Option<(LayoutId, LayoutId, u32)> {
+        match self.vm.layouts().get(id).kind {
+            VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } => Some((ok, err, payload_offset)),
+            _ => None,
+        }
+    }
+
+    fn tuple_field_layout(&self, id: LayoutId, index: usize) -> Option<(LayoutId, u32)> {
+        match &self.vm.layouts().get(id).kind {
+            VmLayoutKind::Tuple { fields, .. } => {
+                fields.get(index).map(|f| (f.layout_id, f.offset))
+            }
+            _ => None,
+        }
+    }
+
+    fn vec_elem_layout(&self, id: LayoutId) -> Option<LayoutId> {
+        match self.vm.layouts().get(id).kind {
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                entry_layout: Some(elem),
+                ..
+            } => Some(elem),
+            _ => None,
+        }
+    }
+
+    fn ref_inner_layout(&self, id: LayoutId) -> Option<LayoutId> {
+        match self.vm.layouts().get(id).kind {
+            VmLayoutKind::VmRef { inner, .. } => Some(inner),
+            _ => None,
+        }
+    }
+
+    unsafe fn drop_slot_in_place(&self, ptr: *mut u8, id: LayoutId) {
+        unsafe { raw_ops::drop_fully_initialized(ptr, id, self.vm.layouts()) };
+    }
+
+    unsafe fn take_opaque_value(
+        &mut self,
+        src: *mut u8,
+        id: LayoutId,
+    ) -> Result<Box<dyn Any>, RawNativeError> {
+        let value =
+            unsafe { bridge::slot_to_value_mode(src, id, SlotReadMode::Move, self.vm.linked) }
+                .map_err(RawNativeError::from)?;
+        Ok(Box::new(value))
+    }
+
+    unsafe fn write_opaque_value(
+        &mut self,
+        value: Box<dyn Any>,
+        dst: *mut u8,
+        id: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        let value = value
+            .downcast::<Value>()
+            .map_err(|_| RawNativeError::from("expected opaque Rils runtime Value"))?;
+        unsafe { bridge::value_to_slot(*value, dst, id, self.vm.linked) }
+            .map_err(RawNativeError::from)
+    }
+
+    unsafe fn init_vec_slot(
+        &mut self,
+        dst: *mut u8,
+        vec_layout: LayoutId,
+        len: usize,
+        write_elem: RawVecElemWriter<'_>,
+    ) -> Result<(), RawNativeError> {
+        let Some(elem_layout) = self.vec_elem_layout(vec_layout) else {
+            return Err(RawNativeError::from("target slot is not a raw Vec layout"));
+        };
+        let layouts = Rc::clone(&self.vm.linked.layout_table);
+        let mut buf = RawBuf::with_capacity(elem_layout, &layouts, len);
+        for i in 0..len {
+            let elem_ptr = unsafe { buf.elem_ptr(i) };
+            if let Err(msg) = write_elem(i, elem_ptr, self) {
+                unsafe { buf.drop_all(&layouts) };
+                return Err(RawNativeError::from(msg));
+            }
+            unsafe { buf.set_len(i + 1) };
+        }
+        let col = VmCollection(RawCollectionCell::new(RawCollectionData::Vec(buf), layouts));
+        unsafe { ptr::write(dst.cast::<VmCollection>(), col) };
+        Ok(())
+    }
+
+    unsafe fn take_vec_slot(
+        &mut self,
+        src: *mut u8,
+        vec_layout: LayoutId,
+        read_elem: RawVecElemReader<'_>,
+    ) -> Result<(), RawNativeError> {
+        let Some(elem_layout) = self.vec_elem_layout(vec_layout) else {
+            return Err(RawNativeError::from("source slot is not a raw Vec layout"));
+        };
+        let layouts = Rc::clone(&self.vm.linked.layout_table);
+        let col = unsafe { ptr::read(src.cast::<VmCollection>()) };
+        col.cell()
+            .check_structural_mutation()
+            .map_err(RawNativeError::from)?;
+        let mut buf = {
+            let data = unsafe { &mut *col.cell().data.get() };
+            match data {
+                RawCollectionData::Vec(existing) => {
+                    std::mem::replace(existing, RawBuf::new(elem_layout, &layouts))
+                }
+                _ => {
+                    return Err(RawNativeError::from(
+                        "source collection slot does not hold Vec storage",
+                    ));
+                }
+            }
+        };
+        drop(col);
+        let len = buf.len();
+        for i in 0..len {
+            let elem_ptr = unsafe { buf.elem_ptr(i) };
+            if let Err(msg) = read_elem(elem_ptr, self) {
+                if i + 1 < len {
+                    unsafe { buf.drop_range(i + 1, len, &layouts) };
+                }
+                buf.set_len_zero();
+                unsafe { buf.drop_all(&layouts) };
+                return Err(RawNativeError::from(msg));
+            }
+        }
+        buf.set_len_zero();
+        unsafe { buf.drop_all(&layouts) };
+        Ok(())
     }
 }
 

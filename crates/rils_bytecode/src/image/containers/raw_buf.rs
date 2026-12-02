@@ -322,6 +322,12 @@ impl RawBuf {
         }
     }
 
+    /// Sets `len` directly after externally initializing `0..len` slots.
+    #[inline]
+    pub(in crate::image) unsafe fn set_len(&mut self, len: usize) {
+        self.len = len;
+    }
+
     /// Sets `len = 0` without running element destructors (after moving elements out).
     #[inline]
     pub(in crate::image) fn set_len_zero(&mut self) {

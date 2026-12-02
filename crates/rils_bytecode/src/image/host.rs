@@ -3,19 +3,32 @@ use std::{
     rc::Rc,
 };
 
+use rils_native::{RawNativeError, RawSlot, RawVmContext};
+
 use crate::{types::FunctionSignature, value::Value};
 
-use super::{call_core_import, core_imports, resolve_core_import};
+use super::{
+    call_core_import, core_imports, resolve_core_import,
+    typed_host::{
+        IntoRilsSlot, RawHostFn, RilsHostArgs, TypedFallibleHostHandler, TypedHostHandler,
+    },
+};
 
 pub const BYTECODE_HOST_ABI_VERSION: u32 = rils_host::HOST_CONTRACT_ABI_VERSION;
 
 pub type BytecodeHostHandler = rils_execution::value::HostFunctionHandler;
 
 #[derive(Clone)]
+pub(super) enum HostBindingKind {
+    TypedRaw(Rc<RawHostFn>),
+    DynamicValue(Rc<BytecodeHostHandler>),
+}
+
+#[derive(Clone)]
 pub(super) struct HostBinding {
     pub signature: FunctionSignature,
     pub capability: String,
-    pub function: Rc<BytecodeHostHandler>,
+    pub kind: HostBindingKind,
     pub context: Option<(&'static str, crate::runtime_builtins::NativeServices)>,
 }
 
@@ -273,10 +286,80 @@ impl BytecodeHost {
         self.functions.entry(name).or_default().push(HostBinding {
             signature,
             capability: capability.into(),
-            function: Rc::new(move |arguments| function(&arguments)),
+            kind: HostBindingKind::DynamicValue(Rc::new(move |arguments| function(&arguments))),
             context: None,
         });
         Ok(())
+    }
+
+    /// Registers a low-level zero-`Value` host function receiving raw linear [`RawSlot`]
+    /// arguments and writing directly into the destination [`RawSlot`].
+    pub fn register_raw_host_function<F>(
+        &mut self,
+        name: impl Into<String>,
+        signature: FunctionSignature,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&mut dyn RawVmContext, &[RawSlot], RawSlot) -> Result<(), RawNativeError> + 'static,
+    {
+        let name = name.into();
+        if self.functions.get(&name).is_some_and(|bindings| {
+            bindings
+                .iter()
+                .any(|binding| binding.signature == signature)
+        }) {
+            return Err(format!(
+                "bytecode host function `{name}` is already registered with that signature"
+            ));
+        }
+        self.functions.entry(name).or_default().push(HostBinding {
+            signature,
+            capability: capability.into(),
+            kind: HostBindingKind::TypedRaw(Rc::new(function)),
+            context: None,
+        });
+        Ok(())
+    }
+
+    /// Registers a strongly-typed infallible Rust closure or function whose [`FunctionSignature`]
+    /// is derived from `Args` and `Ret` at compile time, executing directly on linear VM slots
+    /// without `Value` boxing.
+    pub fn register_typed<Args, Ret, F>(
+        &mut self,
+        name: impl Into<String>,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        Args: RilsHostArgs + 'static,
+        Ret: IntoRilsSlot + 'static,
+        F: TypedHostHandler<Args, Ret> + 'static,
+    {
+        let signature = FunctionSignature::fixed(Args::param_types(), Ret::rils_type());
+        self.register_raw_host_function(name, signature, capability, move |ctx, args, ret| unsafe {
+            function.invoke_raw(ctx, args, ret)
+        })
+    }
+
+    /// Fallible variant of [`BytecodeHost::register_typed`] for Rust functions returning
+    /// `Result<Ret, String>`.
+    pub fn register_typed_fallible<Args, Ret, F>(
+        &mut self,
+        name: impl Into<String>,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        Args: RilsHostArgs + 'static,
+        Ret: IntoRilsSlot + 'static,
+        F: TypedFallibleHostHandler<Args, Ret> + 'static,
+    {
+        let signature = FunctionSignature::fixed(Args::param_types(), Ret::rils_type());
+        self.register_raw_host_function(name, signature, capability, move |ctx, args, ret| unsafe {
+            function.invoke_raw_fallible(ctx, args, ret)
+        })
     }
 
     fn enable_standard_capability(&mut self, capability: &str) -> Result<(), String> {
@@ -301,7 +384,7 @@ impl BytecodeHost {
                 context,
                 signature,
                 capability: capability.into(),
-                function: function.function.clone(),
+                kind: HostBindingKind::DynamicValue(function.function.clone()),
             });
         }
         Ok(())
