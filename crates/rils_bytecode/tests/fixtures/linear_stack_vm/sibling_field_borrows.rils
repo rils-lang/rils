@@ -1,0 +1,29 @@
+struct Pair {
+    a: usize,
+    b: string,
+}
+
+pub fn sibling_mutation_works() -> usize {
+    let mut p = Pair { a: 10usize, b: "init" };
+    {
+        let ra = &mut p.a;
+        p.b = "updated";
+        *ra = *ra + p.b.len();
+    }
+    p = Pair { a: p.a + 3usize, b: "replaced" };
+    p.a + p.b.len()
+}
+
+fn overwrite_pair(whole: &mut Pair, field: &mut usize) -> usize {
+    *whole = Pair { a: 2usize, b: "y" };
+    *field
+}
+
+pub fn overwrite_while_field_borrowed() -> usize {
+    let mut p = Pair { a: 1usize, b: "x" };
+    let whole = &mut p;
+    let field = &mut p.a;
+    overwrite_pair(whole, field)
+}
+
+sibling_mutation_works()

@@ -18,14 +18,19 @@
 
 ### Added
 
-- 支持块尾 `loop { break expr; }` 的结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。
-- `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）与每函数 16 字节对齐的 `FramePlan`，为线性栈帧执行奠定基础。
-- 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用栈帧容量与布局/构造器缓存；同时将原生/trait 回调改为同 VM 可重入帧执行，共享统一 `ExecutionLimits`。
+- 支持块尾 `loop` / `while` / `for` 的 `break expr` 结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。
+- `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）、每函数 16 字节对齐的 `FramePlan` 与扁平偏移寻址的 `VmOp` 指令流。
+- 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。
 
 ### Changed
 
+- **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎：** 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader` 与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM，仅在标准库原生调用与公开宿主 `Value` 边界通过 `ExternalReference` 与缓存桥接互转。
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。
 - 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
+
+### Fixed
+
+- 修复共享前端符号分析将已解析推导类型（如导入别名指向的标准库类型）按外层模块同名用户声明错误重绑定的问题，以及 HIR 在未标注返回类型的派生方法上因共享合成源码范围误取同位置其他方法返回类型的问题。
 
 ## 0.4.0 - 2026-12-01
 

@@ -38,6 +38,7 @@ mod hasher_trait;
 mod host_native_storage;
 mod inherited_members;
 mod iterator_dispatch;
+mod linear_stack_vm;
 mod map_clone_iterators;
 mod method_requirements;
 mod module_initializers;
