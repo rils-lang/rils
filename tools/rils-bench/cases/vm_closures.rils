@@ -1,0 +1,50 @@
+fn make_accumulator(bias: i32) -> fn(i32) -> i32 {
+    let mut total = bias;
+    fn step(delta: i32) -> i32 {
+        total = (total + delta) % 1000003;
+        total
+    }
+    step
+}
+
+fn apply_loop<F: FnMut<(i32,), i32>>(mut callback: F, count: i32) -> i32 {
+    let mut i = 0;
+    let mut last = 0;
+    while i < count {
+        last = callback((i % 97) + 1);
+        i = i + 1;
+    }
+    last
+}
+
+pub fn closure_capture(count: i32) -> i32 {
+    let mut step = make_accumulator(7);
+    let mut i = 0;
+    let mut last = 0;
+    while i < count {
+        last = step((i % 97) + 1);
+        i = i + 1;
+    }
+    last
+}
+
+pub fn hof_callback(count: i32) -> i32 {
+    let step = make_accumulator(7);
+    apply_loop(step, count)
+}
+
+pub fn native_callback(count: i32) -> i32 {
+    let bias = 3;
+    fn transform(value: i32) -> i32 {
+        (value * 5 + bias) % 1000003
+    }
+    let mut i = 0;
+    let mut acc = 0;
+    while i < count {
+        let item: Option<i32> = Some(i % 251);
+        let mapped = item.map(transform).unwrap_or(0);
+        acc = (acc + mapped) % 1000003;
+        i = i + 1;
+    }
+    acc
+}

@@ -16,22 +16,12 @@ pub(super) enum Operation {
     IntoIter,
 }
 
+#[derive(serde::Serialize)]
 pub(crate) struct StorageMetrics {
     pub(crate) element_stride_bytes: Option<usize>,
     pub(crate) element_span_bytes: usize,
     pub(crate) retained_heap_bytes: u64,
     pub(crate) header_bytes: usize,
-}
-impl StorageMetrics {
-    pub(crate) fn json(&self) -> String {
-        let stride = self
-            .element_stride_bytes
-            .map_or_else(|| "null".into(), |n| n.to_string());
-        format!(
-            "{{\"element_stride_bytes\":{stride},\"element_span_bytes\":{},\"retained_heap_bytes\":{},\"header_bytes\":{}}}",
-            self.element_span_bytes, self.retained_heap_bytes, self.header_bytes
-        )
-    }
 }
 
 pub(super) fn benchmark(work: usize, operation: Operation) -> Result<Benchmark, String> {
@@ -62,8 +52,10 @@ pub(super) fn benchmark(work: usize, operation: Operation) -> Result<Benchmark, 
         name,
         case: "native-sequence-i32".into(),
         integer_type: Some("i32"),
+        float_type: None,
         image_bytes: None,
         storage: Some(storage),
+        phase_runner: None,
         run: Box::new(move || {
             if matches!(operation, Operation::Index) {
                 let mut sum = 0i64;

@@ -10,6 +10,33 @@ Run it from the repository root through the stable Python entry point:
 
 ```console
 python tools/benchmark.py vm-integer-loop
+python tools/benchmark.py --list-scenarios
+python tools/benchmark.py --suite 0.5-core --output target/benchmarks/baseline-0.5.json
+python tools/benchmark.py --compare target/benchmarks/base.json target/benchmarks/head.json
+```
+
+### 0.5 Benchmark Matrix & Suites
+
+`rils-bench` emits Schema v2 JSON (`min_ns`, `median_ns`, `p95_ns`, `max_ns`, `mean_ns`,
+heap allocation counts/bytes, `median_peak_live_bytes`, OS process `rss_bytes`/`peak_rss_bytes`,
+optional `storage` metrics, and per-phase `phases` for cold-start probes).
+
+Curated suites (`--suite smoke`, `--suite 0.5-core`, `--suite 0.5-full`) cover:
+- **Float arithmetic**: `vm-float-loop`, `vm-float-dot` (`--float-type f32|f64`)
+- **Recursion & deep stacks**: `vm-fib-recursive`, `vm-deep-recursion`
+- **Closures & higher-order callbacks**: `vm-closure-capture`, `vm-hof-callback`, `vm-native-callback`
+- **Collections**: `vm-hash-map-counts`, `vm-hash-map-strings`, `vm-btree-map-ints`,
+  `vm-btree-map-strings`, `vm-btree-set-ints`, `vm-vec-deque`, `vm-binary-heap`, `vm-vec-push`,
+  `vm-record-vec-push`
+- **Recursive tree resident memory**: `vm-recursive-tree` (reports retained heap bytes and traversal time)
+- **Lifecycle & cold start**: `compile-small`, `compile-medium`, `load-record-fields`, `link-host`,
+  `cold-start-probe` (runs fresh subprocesses in suites via `--cold-subprocess` / `--image-file`)
+- **Rust host boundary**: `vm-host-call-scalars`, `vm-host-call-strings`, `host-call-script-loop`
+
+For Analyzer latency and resident memory on multi-module workspaces:
+
+```console
+python tools/benchmark-analyzer.py --executable target/release/rils-analyzer --label baseline --include-large --large-modules 60
 ```
 
 `python tools/benchmark.py vm-hash-map-counts --work 1000` runs 1000 read/update pairs

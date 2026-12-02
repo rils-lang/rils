@@ -1,5 +1,6 @@
 mod args;
 mod metrics;
+mod process_memory;
 mod runner;
 mod scenarios;
 

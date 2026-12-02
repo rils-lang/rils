@@ -1,0 +1,49 @@
+pub fn float_loop(count: i32) -> FLOAT {
+    let mut i = 0;
+    let mut x: FLOAT = 1.0FLOAT;
+    let mut acc: FLOAT = 0.0FLOAT;
+    while i < count {
+        x = x * 0.75FLOAT + 0.5FLOAT;
+        if x > 1.9FLOAT {
+            x = x - 1.0FLOAT;
+        }
+        acc = acc + x * 0.25FLOAT - 0.125FLOAT;
+        i = i + 1;
+    }
+    acc
+}
+
+pub fn float_dot(count: i32) -> FLOAT {
+    let mut i = 0;
+    let mut ax: FLOAT = 0.25FLOAT;
+    let mut ay: FLOAT = 0.5FLOAT;
+    let mut az: FLOAT = 0.75FLOAT;
+    let mut aw: FLOAT = 1.0FLOAT;
+    let bx: FLOAT = 1.125FLOAT;
+    let by: FLOAT = 0.875FLOAT;
+    let bz: FLOAT = 0.625FLOAT;
+    let bw: FLOAT = 0.375FLOAT;
+    let mut sum: FLOAT = 0.0FLOAT;
+    while i < count {
+        let dot = ax * bx + ay * by + az * bz + aw * bw;
+        sum = sum + dot * 0.0625FLOAT;
+        ax = ax + 0.125FLOAT;
+        if ax > 2.0FLOAT {
+            ax = ax - 1.5FLOAT;
+        }
+        ay = ay + 0.0625FLOAT;
+        if ay > 2.0FLOAT {
+            ay = ay - 1.5FLOAT;
+        }
+        az = az + 0.03125FLOAT;
+        if az > 2.0FLOAT {
+            az = az - 1.5FLOAT;
+        }
+        aw = aw + 0.015625FLOAT;
+        if aw > 2.0FLOAT {
+            aw = aw - 1.5FLOAT;
+        }
+        i = i + 1;
+    }
+    sum
+}

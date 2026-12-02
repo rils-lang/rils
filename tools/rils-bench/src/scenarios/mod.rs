@@ -1,35 +1,72 @@
+use std::{collections::BTreeMap, path::Path};
+
+mod closures;
+mod collections;
+mod float;
 mod headers;
+mod host;
 mod interpreter;
 mod iterator;
+mod lifecycle;
 mod native_returns;
 mod projection;
 mod records;
+mod recursion;
 mod sequence;
+mod tree;
 mod vm;
 pub(crate) use sequence::StorageMetrics;
 
 use crate::args::{Args, Scenario};
 
+type PhaseRunner = Box<dyn Fn() -> Result<BTreeMap<String, u128>, String>>;
+
 pub(crate) struct Benchmark {
     pub(crate) name: &'static str,
     pub(crate) case: String,
     pub(crate) integer_type: Option<&'static str>,
+    pub(crate) float_type: Option<&'static str>,
     pub(crate) image_bytes: Option<usize>,
     pub(crate) storage: Option<StorageMetrics>,
+    pub(crate) phase_runner: Option<PhaseRunner>,
     run: Box<dyn Fn() -> Result<(), String>>,
 }
 
 impl Benchmark {
+    #[cfg(test)]
     pub(crate) fn run(&self) -> Result<(), String> {
-        (self.run)()
+        self.run_sample().map(|_| ())
+    }
+
+    pub(crate) fn run_sample(&self) -> Result<Option<BTreeMap<String, u128>>, String> {
+        if let Some(phase_runner) = &self.phase_runner {
+            return phase_runner().map(Some);
+        }
+        (self.run)().map(|()| None)
     }
 }
 
+pub(crate) fn write_cold_start_image(path: &Path) -> Result<usize, String> {
+    lifecycle::write_cold_start_image(path)
+}
+
 pub(crate) fn build(args: &Args) -> Result<Benchmark, String> {
+    let scenario = args
+        .scenario
+        .ok_or_else(|| "a benchmark scenario is required".to_owned())?;
     let work = args.work;
-    match args.scenario {
+    match scenario {
         Scenario::EmptyCall => vm::empty_call(work),
         Scenario::HashMapCounts => vm::hash_map_counts(work),
+        Scenario::HashMapStrings => collections::benchmark(work, collections::Case::HashMapStrings),
+        Scenario::BTreeMapInts => collections::benchmark(work, collections::Case::BTreeMapInts),
+        Scenario::BTreeMapStrings => {
+            collections::benchmark(work, collections::Case::BTreeMapStrings)
+        }
+        Scenario::BTreeSetInts => collections::benchmark(work, collections::Case::BTreeSetInts),
+        Scenario::VecDequeOps => collections::benchmark(work, collections::Case::VecDequeOps),
+        Scenario::BinaryHeapOps => collections::benchmark(work, collections::Case::BinaryHeapOps),
+        Scenario::RecursiveTree => tree::benchmark(work),
         Scenario::VecPush => vm::vec_push(work, "push_integers", "vm-vec-push"),
         Scenario::RecordVecPush => vm::vec_push(work, "push_records", "vm-record-vec-push"),
         Scenario::RecordBorrows => vm::benchmark_image(
@@ -43,6 +80,13 @@ pub(crate) fn build(args: &Args) -> Result<Benchmark, String> {
         Scenario::FamilyLoop => vm::family_loop(work, args.integer_type, false),
         Scenario::MixedFamilyLoop => vm::family_loop(work, args.integer_type, true),
         Scenario::IntegerLoop => vm::integer_loop(work),
+        Scenario::FloatLoop => float::benchmark(work, args.float_type, float::Operation::Loop),
+        Scenario::FloatDot => float::benchmark(work, args.float_type, float::Operation::Dot),
+        Scenario::FibRecursive => recursion::fib_recursive(work),
+        Scenario::DeepRecursion => recursion::deep_recursion(work),
+        Scenario::ClosureCapture => closures::benchmark(work, closures::Case::ClosureCapture),
+        Scenario::HofCallback => closures::benchmark(work, closures::Case::HofCallback),
+        Scenario::NativeCallback => closures::benchmark(work, closures::Case::NativeCallback),
         Scenario::RecordFields => vm::benchmark_image(
             "vm_record_fields.rils",
             work,
@@ -94,6 +138,15 @@ pub(crate) fn build(args: &Args) -> Result<Benchmark, String> {
             true,
             true,
         ),
+        Scenario::CompileSmall => lifecycle::compile_benchmark(work, lifecycle::CompileCase::Small),
+        Scenario::CompileMedium => {
+            lifecycle::compile_benchmark(work, lifecycle::CompileCase::Medium)
+        }
+        Scenario::LinkHost => lifecycle::link_host(work),
+        Scenario::ColdStartProbe => lifecycle::cold_start_probe(work, args.image_file.as_deref()),
+        Scenario::HostCallScalars => host::benchmark(work, host::Case::Scalars),
+        Scenario::HostCallStrings => host::benchmark(work, host::Case::Strings),
+        Scenario::HostCallScriptLoop => host::benchmark(work, host::Case::HostCallsScript),
         Scenario::ModularLoop => vm::modular_loop(work),
         Scenario::NativeLen => {
             vm::benchmark_image("native_len.rils", work, "vm-native-len", false, false)

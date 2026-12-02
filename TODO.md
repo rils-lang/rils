@@ -19,9 +19,10 @@
   避免高频标准库调用（`HashMap`、`string::split`、`Vec`、迭代游标）反复构造 `Vec<Value>` 与临时描述符。
 - **强类型 Rust 宿主绑定接口**：在保留动态 `RilsValue` 边界视图的基础上，为 Rust 宿主提供静态强类型调用与
   转换协议（如 typed function handle 与类型化参数/返回值编解码），减少边界装箱。
-- **补齐 0.5 起步基准矩阵**：在 `tools/rils-bench` 与外部跨语言性能测试中补齐浮点运算（`f32`/`f64`）、
-  递归/深调用栈、闭包捕获与高阶回调、`HashMap<string, _>`、有序集合/队列/堆、递归树常驻内存、编译期与冷启动拆解、
-  高频宿主/C ABI 吞吐、大项目 Analyzer RSS，以及自动化跨版本对比脚本。
+- **0.5 基准矩阵与对比入口已就位**（`tools/rils-bench` + `python tools/benchmark.py --suite 0.5-core / --compare` +
+  `tools/benchmark-analyzer.py --include-large`）：已覆盖浮点（`f32`/`f64`）、递归/深调用栈、闭包与高阶回调、
+  `HashMap<string, _>`、有序集合/队列/堆、递归树常驻内存、编译/链接/冷启动拆解、Rust 宿主高频调用、大项目 Analyzer RSS
+  以及跨版本 JSON 对比报告。后续待 C ABI 独立仓库（`rils-lang/rils-capi`）升级至 0.5 后补齐 C ABI 吞吐基准，并在性能目标冻结后评估 CI 阈值。
 
 ### 外部工具与宿主绑定仓库演进
 
