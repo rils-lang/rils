@@ -1,4 +1,3 @@
-use super::scalar_frames::{function, generic};
 use super::*;
 
 const FAMILY: &str = include_str!("../fixtures/integer_frame_family.rils");
@@ -11,20 +10,37 @@ fn all_integer_slots_preserve_checked_results_and_use_the_declared_width() {
     macro_rules! check_family {
         ($(($variant:ident, $ty:ty, $native:ident)),*) => { $({
             let module = compile(&FAMILY.replace("i32", stringify!($ty))).unwrap();
-            let ordinary = generic(&module);
+            let linked = module.link_standard().unwrap();
             let value = |n| Value::from(crate::numeric::$native(n));
             let hi = <$ty>::MAX;
             let lo = <$ty>::MIN;
             let minus_one = (0 as $ty).wrapping_sub(1);
             for name in names {
-                let fun = function(&module, name);
-                let plan = fun.scalar_plan.as_ref().expect("typed integer function");
-                let slots = plan.frame(&[value(1), value(2)]).unwrap();
-                assert!(slots.len() <= (fun.register_count + fun.local_count) * size_of::<$ty>());
-                assert!(plan.managed_registers.iter().all(|&index| index == scalar::NO_SLOT));
-                for (a,b) in [(7,3), (0,0), (hi,1), (lo,minus_one), (hi,hi), (lo,hi)] {
-                    let call = |image: &BytecodeModule| image.call_value(name, vec![value(a), value(b)]);
-                    assert_eq!(call(&module), call(&ordinary), "{} {a} {name} {b}", stringify!($ty));
+                let handle = linked.function_handle(name).unwrap();
+                let plan = linked.frame_plan(handle).unwrap();
+                assert_eq!(plan.drop_flag_words, 0, "{} {name}", stringify!($ty));
+                assert_eq!(plan.borrow_header_count, 0, "{} {name}", stringify!($ty));
+                let mut vm = linked.instantiate().unwrap();
+                for (a, b) in [(7, 3), (0, 0), (hi, 1), (lo, minus_one), (hi, hi), (lo, hi)] {
+                    let actual = vm.call_handle_value(handle, vec![value(a), value(b)]);
+                    let expected = match name {
+                        "add" => a.checked_add(b).map(value),
+                        "sub" => a.checked_sub(b).map(value),
+                        "mul" => a.checked_mul(b).map(value),
+                        "div" => a.checked_div(b).map(value),
+                        "rem" => a.checked_rem(b).map(value),
+                        "eq" => Some(Value::from(crate::value::native_bool(a == b))),
+                        "ne" => Some(Value::from(crate::value::native_bool(a != b))),
+                        "lt" => Some(Value::from(crate::value::native_bool(a < b))),
+                        "le" => Some(Value::from(crate::value::native_bool(a <= b))),
+                        "gt" => Some(Value::from(crate::value::native_bool(a > b))),
+                        "ge" => Some(Value::from(crate::value::native_bool(a >= b))),
+                        _ => unreachable!(),
+                    };
+                    match expected {
+                        Some(v) => assert_eq!(actual.unwrap(), v, "{} {a} {name} {b}", stringify!($ty)),
+                        None => assert!(actual.is_err(), "{} {a} {name} {b}", stringify!($ty)),
+                    }
                 }
             }
         })* };
@@ -38,26 +54,14 @@ fn mixed_storage_preserves_aliased_writes_pattern_bindings_iteration_and_early_r
     let expected = Value::from(crate::numeric::native_u16(28));
     assert_eq!(crate::eval(source).unwrap(), expected);
     let compiled = compile(source).unwrap();
-    let measure = compiled
-        .functions
-        .iter()
-        .position(|f| f.name == "measure")
-        .unwrap();
     for module in [
         compiled.clone(),
         BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap(),
         BytecodeModule::from_bytes(&compiled.to_stripped_bytes().unwrap()).unwrap(),
     ] {
-        assert!(module.functions[measure].scalar_plan.is_some());
-        let ordinary = generic(&module);
         let mut finished = false;
         for limit in 0..300 {
             let result = module.execute_value_with_limit(limit);
-            assert_eq!(
-                result,
-                ordinary.execute_value_with_limit(limit),
-                "budget {limit}"
-            );
             if let Ok(value) = result {
                 assert_eq!(value, expected);
                 finished = true;
@@ -76,8 +80,6 @@ fn mixed_storage_preserves_aliased_writes_pattern_bindings_iteration_and_early_r
 fn managed_integer_inputs_keep_custom_host_payload_conversion_and_errors() {
     let source = include_str!("../fixtures/mixed_frames.rils");
     let image = compile(source).unwrap();
-    assert!(function(&image, "boundary").scalar_plan.is_some());
-    let ordinary = generic(&image);
     let integer = Type::Integer(IntegerType::I32);
     let native = |n| Value::from(crate::numeric::native_i32(n));
     let host_i32 =
@@ -90,8 +92,7 @@ fn managed_integer_inputs_keep_custom_host_payload_conversion_and_errors() {
         crate::value::native_bool(true).into(),
     ];
     for (index, arg) in inputs.into_iter().enumerate() {
-        let actual = image.call_value("boundary", vec![arg.clone()]);
-        assert_eq!(actual, ordinary.call_value("boundary", vec![arg]));
+        let actual = image.call_value("boundary", vec![arg]);
         if index < 2 {
             assert_eq!(actual.unwrap(), native(42));
         } else {

@@ -1,4 +1,15 @@
+//! VM initialization, module-slot materialization, and linked type preparation.
+
+use std::{cell::RefCell, rc::Rc};
+
 use super::*;
+use crate::image::{
+    borrow::{ModuleSlot, ModuleSlotOrigin, ModuleSlots},
+    bridge,
+    instance::LinkedBytecodeInner,
+    raw_ops,
+    vm_stack::VmStack,
+};
 
 impl VmState {
     pub(in crate::image) fn new(
@@ -6,93 +17,51 @@ impl VmState {
         limits: crate::ExecutionLimits,
     ) -> Self {
         Self {
-            module_slots,
+            stack: VmStack::new(),
             frames: Vec::new(),
+            module_slots,
             steps: 0,
             max_steps: limits.max_steps,
             max_call_depth: limits.max_call_depth,
-            record_layouts: RefCell::default(),
-            field_lookups: RefCell::default(),
-            constructors: HashMap::new(),
             root_is_module_entry: false,
         }
     }
 }
 
 impl<'a> VirtualMachine<'a> {
-    pub(super) fn type_definitions(
-        &self,
-    ) -> (
-        Vec<Rc<rils_execution::value::StructType>>,
-        Vec<Rc<rils_execution::value::EnumType>>,
-    ) {
-        (
-            self.native_context.structs.clone(),
-            self.native_context.enums.clone(),
-        )
-    }
-
     pub(in crate::image) fn from_linked(
-        linked: &'a instance::LinkedBytecodeInner,
+        linked: &'a Rc<LinkedBytecodeInner>,
         state: &'a mut VmState,
     ) -> Self {
-        Self {
-            module: &linked.module,
-            linked_types: linked.linked_types(),
-            imports: &linked.imports,
-            host_value_formatter: &linked.host_value_formatter,
-            native_context: &linked.native_context,
-            state,
-        }
-    }
-
-    pub(in crate::image) fn from_parts(
-        module: &'a BytecodeModule,
-        linked_types: &'a [RuntimeType],
-        imports: &'a [host::HostBinding],
-        host_value_formatter: &'a Option<Rc<crate::HostValueFormatter>>,
-        native_context: &'a Rc<crate::runtime_builtins::NativeOwnedContext>,
-        state: &'a mut VmState,
-    ) -> Self {
-        Self {
-            module,
-            linked_types,
-            imports,
-            host_value_formatter,
-            native_context,
-            state,
-        }
+        Self { linked, state }
     }
 
     pub(in crate::image) fn run_entry(&mut self) -> Result<Value, BytecodeError> {
-        if !self.module.executable {
+        if !self.linked.module.executable {
             return Err(BytecodeError::new(
                 "a library without an execution entry cannot run; select a script or a library with `fn main()`",
                 Span::default(),
             ));
         }
-        let data_len = self.module.data.len();
-        if let Some(slots) = self.state.module_slots.as_mut()
-            && slots.len() > data_len
-        {
-            Rc::make_mut(slots).truncate(data_len);
+        let data_len = self.linked.module.data.len();
+        if let Some(slots) = self.state.module_slots.as_ref() {
+            let mut borrow = slots.borrow_mut();
+            if borrow.len() > data_len {
+                borrow.truncate(data_len);
+            }
         }
-        let entry_index = self.module.entry;
-        let mut entry = Frame::new(
+        let entry_index = self.linked.module.entry;
+        self.state.steps = 0;
+        self.state.root_is_module_entry = true;
+        self.unwind_to(0);
+        self.push_value_call(
             entry_index,
-            &self.module.functions[entry_index],
             Vec::new(),
             &[],
             ReturnAction::Complete,
-        );
-        entry.coerce_return = false;
-        self.state.steps = 0;
-        self.state.frames.clear();
-        self.state.frames.push(entry);
-        self.state.root_is_module_entry = true;
-        let result = self.execute();
-        self.state.frames.clear();
-        result
+            Span::default(),
+        )?;
+        self.run_until_depth(0)
     }
 
     pub(in crate::image) fn run_function(
@@ -100,36 +69,62 @@ impl<'a> VirtualMachine<'a> {
         function: usize,
         arguments: Vec<Value>,
     ) -> Result<Value, BytecodeError> {
-        let callee = self.module.functions.get(function).ok_or_else(|| {
+        let callee = self.linked.module.functions.get(function).ok_or_else(|| {
             BytecodeError::new("function index is out of bounds", Span::default())
         })?;
-        if callee.capture_count != 0 {
-            return Err(BytecodeError::new(
-                format!("function `{}` requires a closure environment", callee.name),
-                callee.span,
-            ));
-        }
-        if arguments.len() != callee.parameter_count {
-            return Err(BytecodeError::new(
-                format!(
-                    "function `{}` expects {} arguments, found {}",
-                    callee.name,
-                    callee.parameter_count,
-                    arguments.len()
-                ),
-                callee.span,
-            ));
-        }
-        returns::check_callable_arguments(callee, &arguments, callee.span)?;
-        let frame = Frame::new(function, callee, arguments, &[], ReturnAction::Complete);
+        let span = callee.span;
         self.state.steps = 0;
-        self.state.frames.clear();
-        self.state.frames.push(frame);
         self.state.root_is_module_entry = false;
-        let result = self.execute();
-        self.state.frames.clear();
-        result
+        self.unwind_to(0);
+        self.push_value_call(function, arguments, &[], ReturnAction::Complete, span)?;
+        self.run_until_depth(0)
     }
+}
+
+pub(in crate::image) fn materialize_module_slots(
+    linked: &Rc<LinkedBytecodeInner>,
+) -> Result<Option<ModuleSlots>, BytecodeError> {
+    if linked.module.data.is_empty() {
+        return Ok(None);
+    }
+    let mut slots = Vec::with_capacity(linked.module.data.len());
+    for item in &linked.module.data {
+        let value = rils_execution::constant_data::materialize(
+            &item.value,
+            &item.ty,
+            &linked.native_context,
+        )
+        .map_err(|msg| BytecodeError::new(msg, Span::default()))?;
+        let layout_id = linked.layout_table.layout_id(&item.ty).ok_or_else(|| {
+            BytecodeError::new(
+                format!("missing layout for module data slot type `{}`", item.ty),
+                Span::default(),
+            )
+        })?;
+        let origin = if item.constant {
+            ModuleSlotOrigin::Constant
+        } else {
+            ModuleSlotOrigin::Static
+        };
+        let ms = ModuleSlot::new_uninitialized(
+            layout_id,
+            Rc::clone(&linked.layout_table),
+            item.mutable,
+            origin,
+            Span::default(),
+        )?;
+        unsafe {
+            bridge::value_to_slot(value, ms.data.as_ptr(), layout_id, linked)
+                .map_err(|msg| BytecodeError::new(msg, Span::default()))?;
+        }
+        let drop_bits = linked.layout_table.get(layout_id).drop_bits;
+        if drop_bits > 0 {
+            unsafe { raw_ops::bits_set_range(ms.drop_flags_ptr(), 0, drop_bits) };
+        }
+        ms.initialized.set(true);
+        slots.push(Some(ms));
+    }
+    Ok(Some(Rc::new(RefCell::new(slots))))
 }
 
 pub(in crate::image) fn prepare_linked_types<'a>(

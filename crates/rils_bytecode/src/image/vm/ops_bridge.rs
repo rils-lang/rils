@@ -1,0 +1,1405 @@
+//! Stage 3 boundary bridge for `CallNative`, `CallImport`, `BuildRange`, non-numeric
+//! `Unary`/`Binary` trait dispatch, `IntoIterator`, `IteratorNext`, and formatting.
+//!
+//! Includes zero-`Value` fast paths for common `Option` / `Result` / `String` / primitive
+//! operations, and zero-clone in-place `StorageSlot` write-back for `&mut` native receivers.
+
+use std::{cell::RefCell, ptr, rc::Rc};
+
+use rils_execution::{
+    environment::StorageSlot,
+    value::{ReferenceValue, Value},
+};
+use rils_frontend::format::FormatSpec;
+use rils_native::LayoutId;
+
+use super::*;
+use crate::{
+    ast::{BinaryOp, UnaryOp},
+    image::{
+        BytecodeTraitImplementation, VmLayoutKind,
+        borrow::{BorrowHeader, VmRef, VmRefKind},
+        bridge::{self, SlotReadMode},
+        instance::LinkedBytecodeInner,
+        raw_ops,
+        vm_op::SlotRef,
+    },
+    types::Type,
+};
+
+thread_local! {
+    static PLACEHOLDER_UNIT: Value = Value::from(crate::value::native_unit());
+}
+
+#[inline]
+fn placeholder_unit() -> Value {
+    PLACEHOLDER_UNIT.with(Value::clone)
+}
+
+struct WriteBackEntry {
+    target: *mut u8,
+    layout_id: LayoutId,
+    slot: Rc<RefCell<StorageSlot>>,
+    inline_value: bool,
+}
+
+/// RAII guard restoring every mutable linear-stack receiver moved into a temporary `StorageSlot`
+/// for a `CallNative` invocation, even if the call or a re-entrant callback returns an error.
+///
+/// Uses an inline slot for the common 1-receiver case (`&mut self`) to avoid heap `Vec` allocation.
+struct NativeWriteBackGuard<'a> {
+    first: Option<WriteBackEntry>,
+    extra: Vec<WriteBackEntry>,
+    linked: &'a Rc<LinkedBytecodeInner>,
+    committed: bool,
+}
+
+impl<'a> NativeWriteBackGuard<'a> {
+    #[inline]
+    fn new(linked: &'a Rc<LinkedBytecodeInner>) -> Self {
+        Self {
+            first: None,
+            extra: Vec::new(),
+            linked,
+            committed: false,
+        }
+    }
+
+    #[inline]
+    fn find_existing(
+        &self,
+        target: *mut u8,
+        layout_id: LayoutId,
+    ) -> Option<Rc<RefCell<StorageSlot>>> {
+        if let Some(e) = &self.first
+            && e.target == target
+            && e.layout_id == layout_id
+        {
+            return Some(Rc::clone(&e.slot));
+        }
+        self.extra
+            .iter()
+            .find(|e| e.target == target && e.layout_id == layout_id)
+            .map(|e| Rc::clone(&e.slot))
+    }
+
+    #[inline]
+    fn push(&mut self, entry: WriteBackEntry) {
+        if self.first.is_none() {
+            self.first = Some(entry);
+        } else {
+            self.extra.push(entry);
+        }
+    }
+
+    #[inline]
+    fn commit(&mut self, span: Span) -> Result<(), BytecodeError> {
+        self.committed = true;
+        let mut first_err: Option<BytecodeError> = None;
+        if let Some(entry) = self.first.take()
+            && let Err(msg) = write_back_entry(entry, self.linked)
+        {
+            first_err = Some(BytecodeError::new(msg, span));
+        }
+        if !self.extra.is_empty() {
+            for entry in std::mem::take(&mut self.extra) {
+                if let Err(msg) = write_back_entry(entry, self.linked)
+                    && first_err.is_none()
+                {
+                    first_err = Some(BytecodeError::new(msg, span));
+                }
+            }
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for NativeWriteBackGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            if let Some(entry) = self.first.take() {
+                let _ = write_back_entry(entry, self.linked);
+            }
+            for entry in std::mem::take(&mut self.extra) {
+                let _ = write_back_entry(entry, self.linked);
+            }
+        }
+    }
+}
+
+fn write_back_entry(entry: WriteBackEntry, linked: &Rc<LinkedBytecodeInner>) -> Result<(), String> {
+    let value = match Rc::try_unwrap(entry.slot) {
+        Ok(cell) => cell
+            .into_inner()
+            .into_inner_value()
+            .ok_or_else(|| "native call left mutable receiver uninitialized".to_owned())?,
+        Err(shared) => shared
+            .borrow()
+            .peek_raw()
+            .cloned()
+            .ok_or_else(|| "native call left mutable receiver uninitialized".to_owned())?,
+    };
+    if entry.inline_value {
+        // Target holds a temporary `unit` placeholder while moved out; replace it back.
+        unsafe {
+            *entry.target.cast::<Value>() = value;
+        }
+        Ok(())
+    } else {
+        unsafe { bridge::value_to_slot(value, entry.target, entry.layout_id, linked) }
+    }
+}
+
+/// Computes a 64-bit bitmask once at link time where bit `i` is `1` iff parameter `i` of native
+/// `symbol` expects a reference receiver/parameter (vs. a generic by-value parameter `T`
+/// instantiated with `&T` / `&mut T`).
+pub(in crate::image) fn native_ref_param_mask(symbol: &str) -> u64 {
+    let mut mask = 0u64;
+    if let Some(member) = rils_builtins::native_member(symbol) {
+        if let Some(receiver) = member.receiver {
+            if matches!(
+                receiver,
+                rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable
+            ) {
+                mask |= 1u64;
+            }
+            if let Some(sig) = member.signature {
+                for (i, param) in sig.parameters.iter().enumerate().take(63) {
+                    if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                        mask |= 1u64 << (i + 1);
+                    }
+                }
+            }
+            return mask;
+        }
+        if let Some(sig) = member.signature {
+            for (i, param) in sig.parameters.iter().enumerate().take(64) {
+                if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                    mask |= 1u64 << i;
+                }
+            }
+        }
+        return mask;
+    }
+    if let Some(func) = rils_builtins::native_function(symbol) {
+        if let Some(sig) = func.signature {
+            for (i, param) in sig.parameters.iter().enumerate().take(64) {
+                if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                    mask |= 1u64 << i;
+                }
+            }
+        }
+        return mask;
+    }
+    if let Some((intrinsic, _)) = rils_builtins::intrinsic_by_symbol(symbol) {
+        if intrinsic.kind == rils_builtins::IntrinsicKind::Method {
+            mask |= 1u64;
+            for (i, param) in intrinsic.signature.parameters.iter().enumerate().take(63) {
+                if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                    mask |= 1u64 << (i + 1);
+                }
+            }
+            return mask;
+        }
+        for (i, param) in intrinsic.signature.parameters.iter().enumerate().take(64) {
+            if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                mask |= 1u64 << i;
+            }
+        }
+        return mask;
+    }
+    u64::MAX
+}
+
+#[inline]
+fn is_native_ref_param(mask: u64, arg_idx: usize) -> bool {
+    arg_idx < 64 && ((mask >> arg_idx) & 1) != 0
+}
+
+#[inline]
+fn merge_ref_depth(acc: Option<u16>, depth: u16) -> Option<u16> {
+    if depth == BorrowHeader::STATIC_DEPTH {
+        acc.or(Some(BorrowHeader::STATIC_DEPTH))
+    } else {
+        match acc {
+            None | Some(BorrowHeader::STATIC_DEPTH) => Some(depth),
+            Some(prev) => Some(prev.max(depth)),
+        }
+    }
+}
+
+impl VirtualMachine<'_> {
+    /// Attempts zero-`Value` linear-frame execution for hot `Option`/`Result`/`String` native methods.
+    fn try_fast_call_native(
+        &self,
+        base: *mut u8,
+        dst: SlotRef,
+        symbol: &str,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<bool, BytecodeError> {
+        let layouts = self.layouts();
+        match symbol {
+            "core::option::option::is_some" | "core::option::option::is_none"
+                if args.len() == 1 =>
+            {
+                let arg = args[0];
+                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
+                    return Ok(false);
+                };
+                if !matches!(layouts.get(inner).kind, VmLayoutKind::Option { .. }) {
+                    return Ok(false);
+                }
+                let vm_ref =
+                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
+                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
+                    return Ok(false);
+                }
+                let is_some = unsafe { *vm_ref.target.as_ptr() } == 1;
+                let result = if symbol.ends_with("is_some") {
+                    is_some
+                } else {
+                    !is_some
+                };
+                self.exec_drop_register(base, arg);
+                unsafe { ptr::write(base.add(dst.byte_offset as usize).cast::<bool>(), result) };
+                Ok(true)
+            }
+            "core::option::option::take" if args.len() == 1 => {
+                let arg = args[0];
+                let VmLayoutKind::VmRef {
+                    mutable: true,
+                    inner,
+                } = layouts.get(arg.layout_id).kind
+                else {
+                    return Ok(false);
+                };
+                let VmLayoutKind::Option { item, item_offset } = layouts.get(inner).kind else {
+                    return Ok(false);
+                };
+                let vm_ref =
+                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
+                if !vm_ref.is_mutable()
+                    || !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_))
+                {
+                    return Ok(false);
+                }
+                if let Some(h) = unsafe { vm_ref.stack_header() }
+                    && !unsafe { BorrowHeader::can_overwrite(h) }
+                {
+                    return Err(BytecodeError::new(
+                        "cannot replace a value while part of it is referenced",
+                        span,
+                    ));
+                }
+                let target = vm_ref.target.as_ptr();
+                if unsafe { raw_ops::has_active_dynamic_borrows(target, inner, layouts) } {
+                    return Err(BytecodeError::new(
+                        "cannot replace a value while part of it is referenced",
+                        span,
+                    ));
+                }
+                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+                let tag = unsafe { *target };
+                unsafe {
+                    *dst_ptr = tag;
+                    if tag == 1 {
+                        let item_size = layouts.get(item).size as usize;
+                        if item_size > 0 {
+                            ptr::copy_nonoverlapping(
+                                target.add(item_offset as usize),
+                                dst_ptr.add(item_offset as usize),
+                                item_size,
+                            );
+                        }
+                        *target = 0;
+                    }
+                }
+                self.exec_drop_register(base, arg);
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(true)
+            }
+            "core::option::option::replace" if args.len() == 2 => {
+                let arg_ref = args[0];
+                let arg_val = args[1];
+                let VmLayoutKind::VmRef {
+                    mutable: true,
+                    inner,
+                } = layouts.get(arg_ref.layout_id).kind
+                else {
+                    return Ok(false);
+                };
+                let VmLayoutKind::Option { item, item_offset } = layouts.get(inner).kind else {
+                    return Ok(false);
+                };
+                let vm_ref =
+                    unsafe { ptr::read(base.add(arg_ref.byte_offset as usize).cast::<VmRef>()) };
+                if !vm_ref.is_mutable()
+                    || !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_))
+                {
+                    return Ok(false);
+                }
+                if let Some(h) = unsafe { vm_ref.stack_header() }
+                    && !unsafe { BorrowHeader::can_overwrite(h) }
+                {
+                    return Err(BytecodeError::new(
+                        "cannot replace a value while part of it is referenced",
+                        span,
+                    ));
+                }
+                let target = vm_ref.target.as_ptr();
+                if unsafe { raw_ops::has_active_dynamic_borrows(target, inner, layouts) } {
+                    return Err(BytecodeError::new(
+                        "cannot replace a value while part of it is referenced",
+                        span,
+                    ));
+                }
+                let val_ptr = unsafe { base.add(arg_val.byte_offset as usize) };
+                let target_depth = unsafe { vm_ref.frame_depth() };
+                unsafe {
+                    raw_ops::check_no_ref_escape(val_ptr, arg_val.layout_id, target_depth, layouts)
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                }
+                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+                let old_tag = unsafe { *target };
+                let item_size = layouts.get(item).size as usize;
+                unsafe {
+                    *dst_ptr = old_tag;
+                    if old_tag == 1 && item_size > 0 {
+                        ptr::copy_nonoverlapping(
+                            target.add(item_offset as usize),
+                            dst_ptr.add(item_offset as usize),
+                            item_size,
+                        );
+                    }
+                    self.move_reg_into(base, arg_val, target.add(item_offset as usize));
+                    *target = 1;
+                }
+                self.exec_drop_register(base, arg_ref);
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(true)
+            }
+            "core::result::result::is_ok" | "core::result::result::is_err" if args.len() == 1 => {
+                let arg = args[0];
+                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
+                    return Ok(false);
+                };
+                if !matches!(layouts.get(inner).kind, VmLayoutKind::Result { .. }) {
+                    return Ok(false);
+                }
+                let vm_ref =
+                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
+                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
+                    return Ok(false);
+                }
+                let is_ok = unsafe { ptr::read(vm_ref.target.as_ptr().cast::<u32>()) } == 0;
+                let result = if symbol.ends_with("is_ok") {
+                    is_ok
+                } else {
+                    !is_ok
+                };
+                self.exec_drop_register(base, arg);
+                unsafe { ptr::write(base.add(dst.byte_offset as usize).cast::<bool>(), result) };
+                Ok(true)
+            }
+            "core::string::string::len" | "core::string::string::is_empty" if args.len() == 1 => {
+                let arg = args[0];
+                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
+                    return Ok(false);
+                };
+                if !matches!(layouts.get(inner).kind, VmLayoutKind::String) {
+                    return Ok(false);
+                }
+                let vm_ref =
+                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
+                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
+                    return Ok(false);
+                }
+                let s = unsafe { &*vm_ref.target.as_ptr().cast::<String>() };
+                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+                if symbol.ends_with("len") {
+                    unsafe { ptr::write(dst_ptr.cast::<usize>(), s.len()) };
+                } else {
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), s.is_empty()) };
+                }
+                self.exec_drop_register(base, arg);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub(super) fn exec_call_native(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        import: u32,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let import_idx = import as usize;
+        let symbol = self.linked.module.native_imports[import_idx]
+            .symbol
+            .as_str();
+        if self.try_fast_call_native(base, dst, symbol, args, span)? {
+            return Ok(());
+        }
+
+        let layouts = &self.linked.layout_table;
+        let ref_param_mask = self.linked.native_ref_param_masks[import_idx];
+        let flags = base.cast::<u64>();
+        let mut ref_depth_acc: Option<u16> = None;
+        let mut inline_ref_slots: [Option<SlotRef>; 4] = [None; 4];
+        let mut inline_ref_len = 0usize;
+        let mut extra_ref_slots: Vec<SlotRef> = Vec::new();
+        let mut value_args: Vec<Value> = Vec::with_capacity(args.len());
+        let mut write_backs = NativeWriteBackGuard::new(self.linked);
+
+        for (arg_idx, &arg) in args.iter().enumerate() {
+            let arg_ptr = unsafe { base.add(arg.byte_offset as usize) };
+            match layouts.get(arg.layout_id).kind {
+                VmLayoutKind::VmRef { mutable, inner }
+                    if is_native_ref_param(ref_param_mask, arg_idx) =>
+                {
+                    let vm_ref = unsafe { ptr::read(arg_ptr.cast::<VmRef>()) };
+                    ref_depth_acc = merge_ref_depth(ref_depth_acc, unsafe { vm_ref.frame_depth() });
+                    if inline_ref_len < inline_ref_slots.len() {
+                        inline_ref_slots[inline_ref_len] = Some(arg);
+                        inline_ref_len += 1;
+                    } else {
+                        extra_ref_slots.push(arg);
+                    }
+
+                    if let Some(guard) = unsafe { vm_ref.dynamic_guard() } {
+                        let eff_ref = if guard.reference.mutable != vm_ref.is_mutable() {
+                            Rc::new(
+                                guard
+                                    .reference
+                                    .reborrow(vm_ref.is_mutable())
+                                    .map_err(|msg| BytecodeError::new(msg, span))?,
+                            )
+                        } else {
+                            Rc::clone(&guard.reference)
+                        };
+                        value_args.push(Value::from_reference(eff_ref));
+                    } else {
+                        let target = vm_ref.target.as_ptr();
+                        let eff_mut = mutable && vm_ref.is_mutable();
+                        if let Some(existing) = write_backs.find_existing(target, inner) {
+                            value_args.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(existing, eff_mut),
+                            )));
+                            continue;
+                        }
+                        let is_inline_val = matches!(
+                            layouts.get(inner).kind,
+                            VmLayoutKind::Sequence { .. }
+                                | VmLayoutKind::RustLeaf
+                                | VmLayoutKind::Opaque
+                        );
+                        if eff_mut {
+                            if !is_inline_val
+                                && let Some(header) = unsafe { vm_ref.stack_header() }
+                                && !unsafe { BorrowHeader::can_overwrite(header) }
+                            {
+                                return Err(BytecodeError::new(
+                                    "cannot replace a value while part of it is referenced",
+                                    span,
+                                ));
+                            }
+                            if !is_inline_val
+                                && unsafe {
+                                    raw_ops::has_active_dynamic_borrows(target, inner, layouts)
+                                }
+                            {
+                                return Err(BytecodeError::new(
+                                    "cannot replace a value while part of it is referenced",
+                                    span,
+                                ));
+                            }
+                            let val = if is_inline_val {
+                                unsafe { ptr::replace(target.cast::<Value>(), placeholder_unit()) }
+                            } else {
+                                unsafe {
+                                    bridge::slot_to_value_mode(
+                                        target,
+                                        inner,
+                                        SlotReadMode::Move,
+                                        self.linked,
+                                    )
+                                    .map_err(|msg| BytecodeError::new(msg, span))?
+                                }
+                            };
+                            let tmp_slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+                            tmp_slot.borrow_mut().initialize(val);
+                            write_backs.push(WriteBackEntry {
+                                target,
+                                layout_id: inner,
+                                slot: Rc::clone(&tmp_slot),
+                                inline_value: is_inline_val,
+                            });
+                            value_args.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(tmp_slot, true),
+                            )));
+                        } else if is_inline_val {
+                            // Promote inline DynamicObject to Shared in place so shared `&self`
+                            // iterators/refs (`v.iter()`, `v.get(0)`) share the exact same
+                            // DynamicObject handle and propagate `has_active_references()` back!
+                            let target_val = unsafe { &mut *target.cast::<Value>() };
+                            if let Value::Dynamic(object) = target_val
+                                && object.is_inline()
+                            {
+                                let Value::Dynamic(object) =
+                                    std::mem::replace(target_val, placeholder_unit())
+                                else {
+                                    unreachable!()
+                                };
+                                *target_val = Value::Dynamic(object.into_shared());
+                            }
+                            let tmp_slot = Rc::new(RefCell::new(StorageSlot::uninitialized(false)));
+                            tmp_slot.borrow_mut().initialize(target_val.clone());
+                            value_args.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(tmp_slot, false),
+                            )));
+                        } else {
+                            let val = unsafe {
+                                bridge::slot_to_value_mode(
+                                    target,
+                                    inner,
+                                    SlotReadMode::Snapshot,
+                                    self.linked,
+                                )
+                                .map_err(|msg| BytecodeError::new(msg, span))?
+                            };
+                            let tmp_slot = Rc::new(RefCell::new(StorageSlot::uninitialized(false)));
+                            tmp_slot.borrow_mut().initialize(val);
+                            value_args.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(tmp_slot, false),
+                            )));
+                        }
+                    }
+                }
+                _ => {
+                    let val = unsafe {
+                        bridge::slot_to_value_mode(
+                            arg_ptr,
+                            arg.layout_id,
+                            SlotReadMode::Move,
+                            self.linked,
+                        )
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    if arg.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
+                        }
+                    }
+                    value_args.push(val);
+                }
+            }
+        }
+
+        let linked_clone = Rc::clone(self.linked);
+        let target = &linked_clone.module.native_targets[import_idx];
+        let expected = target.needs_result_type().then_some(
+            &linked_clone.module.native_imports[import_idx]
+                .signature
+                .return_type,
+        );
+        let call_result = self.invoke_native(target, value_args, expected, span);
+
+        // Always write back mutable receivers BEFORE dropping reference args or checking errors.
+        let commit_result = write_backs.commit(span);
+        for slot in inline_ref_slots.into_iter().take(inline_ref_len).flatten() {
+            self.exec_drop_register(base, slot);
+        }
+        for arg in extra_ref_slots {
+            self.exec_drop_register(base, arg);
+        }
+        let value = call_result?;
+        commit_result?;
+
+        let default_ref_depth = ref_depth_acc.unwrap_or(BorrowHeader::STATIC_DEPTH);
+        unsafe {
+            bridge::value_to_slot_with_depth(
+                value,
+                base.add(dst.byte_offset as usize),
+                dst.layout_id,
+                self.linked,
+                default_ref_depth,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_call_import(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        import: u32,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let import_idx = import as usize;
+        let flags = base.cast::<u64>();
+        let mut value_args = Vec::with_capacity(args.len());
+        for &arg in args {
+            let arg_ptr = unsafe { base.add(arg.byte_offset as usize) };
+            let val = unsafe {
+                bridge::slot_to_value_mode(arg_ptr, arg.layout_id, SlotReadMode::Move, self.linked)
+                    .map_err(|msg| BytecodeError::new(msg, span))?
+            };
+            if arg.drop_bit_len > 0 {
+                unsafe { raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len) };
+            }
+            value_args.push(val);
+        }
+
+        let linked_clone = Rc::clone(self.linked);
+        let declaration = &linked_clone.module.imports[import_idx];
+        if let Some(parameters) = &declaration.signature.parameters {
+            for (parameter, argument) in parameters.iter().zip(&value_args) {
+                if !parameter.accepts(argument) {
+                    return Err(BytecodeError::new(
+                        format!(
+                            "import `{}` argument expects {}, found {}",
+                            declaration.name,
+                            parameter,
+                            argument.type_name()
+                        ),
+                        span,
+                    ));
+                }
+            }
+        }
+        let prepared = rils_execution::native_arguments::prepare(
+            Some(&declaration.signature),
+            value_args,
+            |value, spec| self.format_value(value, spec, span),
+        )?;
+        let result = self.invoke_import(import_idx, prepared, span)?;
+        if !declaration.signature.return_type.accepts(&result) {
+            return Err(BytecodeError::new(
+                format!(
+                    "import `{}` returned {}, expected {}",
+                    declaration.name,
+                    result.type_name(),
+                    declaration.signature.return_type
+                ),
+                span,
+            ));
+        }
+        unsafe {
+            bridge::value_to_slot(
+                result,
+                base.add(dst.byte_offset as usize),
+                dst.layout_id,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_build_range(
+        &self,
+        base: *mut u8,
+        dst: SlotRef,
+        start: SlotRef,
+        end: SlotRef,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let flags = base.cast::<u64>();
+        let s = unsafe {
+            bridge::slot_to_value_mode(
+                base.add(start.byte_offset as usize),
+                start.layout_id,
+                SlotReadMode::Move,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?
+        };
+        if start.drop_bit_len > 0 {
+            unsafe { raw_ops::bits_clear_range(flags, start.drop_bit_start, start.drop_bit_len) };
+        }
+        let e = unsafe {
+            bridge::slot_to_value_mode(
+                base.add(end.byte_offset as usize),
+                end.layout_id,
+                SlotReadMode::Move,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?
+        };
+        if end.drop_bit_len > 0 {
+            unsafe { raw_ops::bits_clear_range(flags, end.drop_bit_start, end.drop_bit_len) };
+        }
+        let range = self
+            .linked
+            .native_context
+            .syntax_constructor("range", vec![s, e])
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+        unsafe {
+            bridge::value_to_slot(
+                range,
+                base.add(dst.byte_offset as usize),
+                dst.layout_id,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_unary_fallback(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        operator: UnaryOp,
+        operand: SlotRef,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let flags = base.cast::<u64>();
+        let val = unsafe {
+            bridge::slot_to_value_mode(
+                base.add(operand.byte_offset as usize),
+                operand.layout_id,
+                SlotReadMode::Move,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?
+        };
+        if operand.drop_bit_len > 0 {
+            unsafe {
+                raw_ops::bits_clear_range(flags, operand.drop_bit_start, operand.drop_bit_len);
+            }
+        }
+        let (trait_name, method) = rils_builtins::unary_operator_contract(operator)
+            .ok_or_else(|| BytecodeError::new("dereference requires a place instruction", span))?;
+        let out = self
+            .invoke_owned_trait(val, &Type::named(trait_name), method, vec![], span)?
+            .ok_or_else(|| {
+                BytecodeError::new(format!("no applicable `{trait_name}` implementation"), span)
+            })?;
+        unsafe {
+            bridge::value_to_slot(
+                out,
+                base.add(dst.byte_offset as usize),
+                dst.layout_id,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_binary_fallback(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        left: SlotRef,
+        operator: BinaryOp,
+        right: SlotRef,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let layouts = self.layouts();
+        let left_ptr = unsafe { base.add(left.byte_offset as usize) };
+        let right_ptr = unsafe { base.add(right.byte_offset as usize) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+
+        // Fast paths on raw linear slots for bool, char, and String (0 Value boxing!).
+        match (
+            &layouts.get(left.layout_id).kind,
+            &layouts.get(right.layout_id).kind,
+        ) {
+            (VmLayoutKind::Bool, VmLayoutKind::Bool) => {
+                let a = unsafe { *left_ptr.cast::<bool>() };
+                let b = unsafe { *right_ptr.cast::<bool>() };
+                let res = match operator {
+                    BinaryOp::Equal => Some(a == b),
+                    BinaryOp::NotEqual => Some(a != b),
+                    BinaryOp::Less => Some(!a && b),
+                    BinaryOp::LessEqual => Some(a <= b),
+                    BinaryOp::Greater => Some(a && !b),
+                    BinaryOp::GreaterEqual => Some(a >= b),
+                    _ => None,
+                };
+                if let Some(r) = res {
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                    return Ok(());
+                }
+            }
+            (VmLayoutKind::Char, VmLayoutKind::Char) => {
+                let a = unsafe { ptr::read(left_ptr.cast::<char>()) };
+                let b = unsafe { ptr::read(right_ptr.cast::<char>()) };
+                let res = match operator {
+                    BinaryOp::Equal => Some(a == b),
+                    BinaryOp::NotEqual => Some(a != b),
+                    BinaryOp::Less => Some(a < b),
+                    BinaryOp::LessEqual => Some(a <= b),
+                    BinaryOp::Greater => Some(a > b),
+                    BinaryOp::GreaterEqual => Some(a >= b),
+                    _ => None,
+                };
+                if let Some(r) = res {
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                    return Ok(());
+                }
+            }
+            (VmLayoutKind::String, VmLayoutKind::String) => {
+                let flags = base.cast::<u64>();
+                match operator {
+                    BinaryOp::Add => {
+                        let mut a = unsafe { ptr::read(left_ptr.cast::<String>()) };
+                        if left.drop_bit_len > 0 {
+                            unsafe {
+                                raw_ops::bits_clear_range(
+                                    flags,
+                                    left.drop_bit_start,
+                                    left.drop_bit_len,
+                                );
+                            }
+                        }
+                        let b = unsafe { &*right_ptr.cast::<String>() };
+                        a.push_str(b);
+                        self.exec_drop_register(base, right);
+                        unsafe {
+                            ptr::write(dst_ptr.cast::<String>(), a);
+                            self.mark_slot_init(base, dst);
+                        }
+                        return Ok(());
+                    }
+                    BinaryOp::Equal
+                    | BinaryOp::NotEqual
+                    | BinaryOp::Less
+                    | BinaryOp::LessEqual
+                    | BinaryOp::Greater
+                    | BinaryOp::GreaterEqual => {
+                        let a = unsafe { &*left_ptr.cast::<String>() };
+                        let b = unsafe { &*right_ptr.cast::<String>() };
+                        let r = match operator {
+                            BinaryOp::Equal => a == b,
+                            BinaryOp::NotEqual => a != b,
+                            BinaryOp::Less => a < b,
+                            BinaryOp::LessEqual => a <= b,
+                            BinaryOp::Greater => a > b,
+                            BinaryOp::GreaterEqual => a >= b,
+                            _ => unreachable!(),
+                        };
+                        self.exec_drop_register(base, left);
+                        self.exec_drop_register(base, right);
+                        unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+
+        // General trait / Value binary fallback.
+        // For borrowed operands (`&T`), wrap stack targets in a `ReferenceTarget::Storage`
+        // so `test_comparison` / `context_call::project` can project nested Option/Result/Tuple/Array/Vec fields.
+        let flags = base.cast::<u64>();
+        let mut ref_slots_to_drop: Vec<SlotRef> = Vec::new();
+        let lhs = self.binary_operand_to_value(base, flags, left, &mut ref_slots_to_drop, span)?;
+        let rhs = self.binary_operand_to_value(base, flags, right, &mut ref_slots_to_drop, span)?;
+        let out_res = self.binary_value(lhs, operator, rhs, span);
+        for slot in ref_slots_to_drop {
+            self.exec_drop_register(base, slot);
+        }
+        let out = out_res?;
+        unsafe {
+            bridge::value_to_slot(out, dst_ptr, dst.layout_id, self.linked)
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    fn binary_operand_to_value(
+        &self,
+        base: *mut u8,
+        flags: *mut u64,
+        slot: SlotRef,
+        ref_slots_to_drop: &mut Vec<SlotRef>,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        let ptr = unsafe { base.add(slot.byte_offset as usize) };
+        if let VmLayoutKind::VmRef { inner, .. } = self.layouts().get(slot.layout_id).kind {
+            let vm_ref = unsafe { ptr::read(ptr.cast::<VmRef>()) };
+            ref_slots_to_drop.push(slot);
+            if let Some(guard) = unsafe { vm_ref.dynamic_guard() } {
+                let eff_ref = if guard.reference.mutable != vm_ref.is_mutable() {
+                    Rc::new(
+                        guard
+                            .reference
+                            .reborrow(vm_ref.is_mutable())
+                            .map_err(|msg| BytecodeError::new(msg, span))?,
+                    )
+                } else {
+                    Rc::clone(&guard.reference)
+                };
+                return Ok(Value::from_reference(eff_ref));
+            }
+            let val = unsafe {
+                bridge::slot_to_value_mode(
+                    vm_ref.target.as_ptr(),
+                    inner,
+                    SlotReadMode::Snapshot,
+                    self.linked,
+                )
+                .map_err(|msg| BytecodeError::new(msg, span))?
+            };
+            let tmp_slot = Rc::new(RefCell::new(StorageSlot::uninitialized(false)));
+            tmp_slot.borrow_mut().initialize(val);
+            return Ok(Value::from_reference(Rc::new(ReferenceValue::new_storage(
+                tmp_slot, false,
+            ))));
+        }
+        let val = unsafe {
+            bridge::slot_to_value_mode(ptr, slot.layout_id, SlotReadMode::Move, self.linked)
+                .map_err(|msg| BytecodeError::new(msg, span))?
+        };
+        if slot.drop_bit_len > 0 {
+            unsafe { raw_ops::bits_clear_range(flags, slot.drop_bit_start, slot.drop_bit_len) };
+        }
+        Ok(val)
+    }
+
+    pub(super) fn exec_into_iterator(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        src: SlotRef,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let flags = base.cast::<u64>();
+        let source = unsafe {
+            bridge::slot_to_value_mode(
+                base.add(src.byte_offset as usize),
+                src.layout_id,
+                SlotReadMode::Move,
+                self.linked,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?
+        };
+        if src.drop_bit_len > 0 {
+            unsafe { raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len) };
+        }
+        match rils_execution::iteration::into_iterator_with_context(
+            source,
+            &self.linked.native_context,
+        )
+        .map_err(|msg| BytecodeError::new(msg, span))?
+        {
+            rils_execution::iteration::IntoIteratorResult::Ready(iterator) => {
+                unsafe {
+                    bridge::value_to_slot(
+                        iterator,
+                        base.add(dst.byte_offset as usize),
+                        dst.layout_id,
+                        self.linked,
+                    )
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            rils_execution::iteration::IntoIteratorResult::UserDefined(value) => {
+                let methods = self.iterator_methods(&value).ok_or_else(|| {
+                    BytecodeError::new(
+                        format!("{} does not implement IntoIterator", value.type_name()),
+                        span,
+                    )
+                })?;
+                let function = methods.into_iter.ok_or_else(|| {
+                    BytecodeError::new(
+                        format!("{} has no IntoIterator method", value.type_name()),
+                        span,
+                    )
+                })?;
+                self.push_script_call(
+                    function,
+                    vec![value],
+                    ReturnAction::IntoIterator { dst },
+                    span,
+                )
+            }
+        }
+    }
+
+    pub(super) fn exec_iterator_next(
+        &mut self,
+        base: *mut u8,
+        iter: SlotRef,
+        dst: SlotRef,
+        some_target: u32,
+        none_target: u32,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let iter_val = unsafe { &mut *base.add(iter.byte_offset as usize).cast::<Value>() };
+        let script_iterator = match iter_val {
+            Value::Native(object) => object.with::<BytecodeIteratorValue, _>(Clone::clone).ok(),
+            _ => None,
+        };
+        if let Some(script_iter) = script_iterator {
+            let reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(
+                script_iter.storage.clone(),
+                true,
+            )));
+            return self.push_script_call(
+                script_iter.next_function,
+                vec![reference],
+                ReturnAction::IteratorNext {
+                    dst,
+                    some_target,
+                    none_target,
+                },
+                span,
+            );
+        }
+        let item = rils_execution::iteration::next_builtin(iter_val)
+            .ok_or_else(|| {
+                BytecodeError::new(format!("{} is not an iterator", iter_val.type_name()), span)
+            })?
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+        if let Some(item) = item {
+            unsafe {
+                bridge::value_to_slot(
+                    item,
+                    base.add(dst.byte_offset as usize),
+                    dst.layout_id,
+                    self.linked,
+                )
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                self.mark_slot_init(base, dst);
+            }
+            self.frame_mut().pc = some_target;
+        } else {
+            self.frame_mut().pc = none_target;
+        }
+        Ok(())
+    }
+
+    fn binary_value(
+        &mut self,
+        left: Value,
+        operator: BinaryOp,
+        right: Value,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        let numeric = Type::of_value(&left)
+            .is_some_and(|ty| ty.is_numeric() && Type::of_value(&right).as_ref() == Some(&ty));
+        if !numeric
+            && let Some((trait_name, method)) = rils_builtins::binary_operator_contract(operator)
+            && let Some(rhs) = Type::of_value(&right)
+        {
+            let trait_instance = Type::Named {
+                name: trait_name.into(),
+                arguments: vec![rhs],
+            };
+            return self
+                .invoke_owned_trait(left, &trait_instance, method, vec![right], span)?
+                .ok_or_else(|| {
+                    BytecodeError::new(
+                        format!("no applicable `{trait_instance}` implementation"),
+                        span,
+                    )
+                });
+        }
+        if numeric || rils_builtins::comparison_contract(operator).is_none() {
+            return binary(left, operator, right, span);
+        }
+        let declarations = Rc::clone(&self.linked.native_context);
+        let result = crate::runtime_builtins::test_comparison(
+            &left,
+            operator,
+            &right,
+            &declarations,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        )
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                BytecodeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })?;
+        Ok(Value::from(rils_execution::value::native_bool(result)))
+    }
+
+    fn callback_function(
+        &self,
+        implementation: &BytecodeTraitImplementation,
+        method: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Option<usize>, BytecodeError> {
+        if let Some(function) = implementation.methods.get(method) {
+            return Ok(Some(*function));
+        }
+        let mut matches = implementation
+            .generic_methods
+            .iter()
+            .filter(|(name, function)| {
+                let callee = &self.linked.module.functions[*function];
+                name == method
+                    && callee.parameter_count == arguments.len() + 1
+                    && callee
+                        .parameter_types
+                        .iter()
+                        .skip(1)
+                        .zip(arguments)
+                        .all(|(ty, value)| ty.accepts(value))
+            });
+        let first = matches.next().map(|(_, function)| *function);
+        if matches.next().is_some() {
+            return Err(BytecodeError::new("ambiguous generic trait callback", span));
+        }
+        if first.is_none()
+            && implementation
+                .generic_methods
+                .iter()
+                .any(|(name, _)| name == method)
+        {
+            return Err(BytecodeError::new(
+                "no compiled generic trait callback matches the arguments",
+                span,
+            ));
+        }
+        Ok(first)
+    }
+
+    fn invoke_owned_trait(
+        &mut self,
+        receiver: Value,
+        trait_type: &Type,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Option<Value>, BytecodeError> {
+        let Some(ty) = Type::of_value(&receiver) else {
+            return Ok(None);
+        };
+        let function = if self.linked.module.trait_implementations.is_empty() {
+            None
+        } else {
+            let trait_name = trait_type.to_string();
+            let target = match &ty {
+                Type::Named { name, .. } => name.clone(),
+                ty => ty.to_string(),
+            };
+            let ty_text = ty.to_string();
+            let implementation =
+                self.linked
+                    .module
+                    .trait_implementations
+                    .iter()
+                    .find(|implementation| {
+                        (implementation.target == ty_text || implementation.target == target)
+                            && crate::runtime_builtins::same_trait(
+                                &implementation.trait_name,
+                                &trait_name,
+                            )
+                    });
+            match implementation {
+                Some(implementation) => {
+                    self.callback_function(implementation, method, &arguments, span)?
+                }
+                None => None,
+            }
+        };
+        if function.is_none()
+            && let Some(symbol) =
+                crate::runtime_builtins::native_owned_trait_symbol(&ty, trait_type, method)
+        {
+            arguments.insert(0, receiver);
+            let target =
+                crate::runtime_builtins::LinkedNative::resolve(symbol).ok_or_else(|| {
+                    BytecodeError::new(format!("native method `{symbol}` is unavailable"), span)
+                })?;
+            return self.invoke_native(&target, arguments, None, span).map(Some);
+        }
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(0, receiver);
+        self.invoke_reentrant_value(function, arguments, &[], span)
+            .map(Some)
+    }
+
+    pub(in crate::image) fn invoke_context_trait(
+        &mut self,
+        receiver: &Value,
+        trait_type: &Type,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Option<Value>, BytecodeError> {
+        if self.linked.module.trait_implementations.is_empty() {
+            return Ok(None);
+        }
+        let Some(ty) = rils_execution::runtime_type::receiver_type(receiver) else {
+            return Ok(None);
+        };
+        let target = match &ty {
+            Type::Named { name, .. } => name.clone(),
+            ty => ty.to_string(),
+        };
+        let ty_text = ty.to_string();
+        let trait_name = trait_type.to_string();
+        let implementation =
+            self.linked
+                .module
+                .trait_implementations
+                .iter()
+                .find(|implementation| {
+                    (implementation.target == ty_text || implementation.target == target)
+                        && crate::runtime_builtins::same_trait(
+                            &implementation.trait_name,
+                            &trait_name,
+                        )
+                });
+        let function = match implementation {
+            Some(implementation) => {
+                self.callback_function(implementation, method, &arguments, span)?
+            }
+            None => None,
+        };
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(
+            0,
+            crate::runtime_builtins::receiver_reference(receiver)
+                .map_err(|msg| BytecodeError::new(msg, span))?,
+        );
+        self.invoke_reentrant_value(function, arguments, &[], span)
+            .map(Some)
+    }
+
+    fn invoke_import(
+        &mut self,
+        import: usize,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        if let Some((symbol, mut services)) = self.linked.imports[import].context.clone() {
+            services.formatter = self.linked.host_value_formatter.clone();
+            let context = Rc::clone(&self.linked.native_context);
+            crate::runtime_builtins::call_native_context_symbol_with_services(
+                symbol,
+                &arguments,
+                &context,
+                services,
+                &mut |receiver, trait_name, method, arguments| {
+                    self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+                },
+            )
+            .ok_or_else(|| {
+                BytecodeError::new(format!("native entry `{symbol}` is unavailable"), span)
+            })?
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    BytecodeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            })
+        } else {
+            (self.linked.imports[import].function)(arguments)
+                .map_err(|msg| BytecodeError::new(msg, span))
+        }
+    }
+
+    fn invoke_native(
+        &mut self,
+        target: &crate::runtime_builtins::LinkedNative<BytecodeError>,
+        arguments: Vec<Value>,
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Result<Value, BytecodeError> {
+        let declarations = Rc::clone(&self.linked.native_context);
+        let services = crate::runtime_builtins::NativeServices {
+            output: None,
+            formatter: self.linked.host_value_formatter.clone(),
+        };
+        target
+            .call(
+                arguments,
+                &declarations,
+                expected,
+                services,
+                &mut NativeCallbacks { vm: self, span },
+            )
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    BytecodeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            })
+    }
+
+    pub(super) fn format_value(
+        &mut self,
+        value: &Value,
+        spec: &FormatSpec,
+        span: Span,
+    ) -> Result<String, BytecodeError> {
+        if let Some(formatter) = &self.linked.host_value_formatter
+            && let Some(rendered) = crate::formatting::format_host(value, spec, formatter.as_ref())
+                .map_err(|msg| BytecodeError::new(msg, span))?
+        {
+            return Ok(rendered);
+        }
+        let rendered = crate::formatting::format_script(
+            value,
+            spec,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        )
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                BytecodeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })?;
+        match rendered {
+            Some(rendered) => Ok(rendered),
+            None => crate::formatting::format_value(value, spec)
+                .map_err(|msg| BytecodeError::new(msg, span)),
+        }
+    }
+}
+
+struct NativeCallbacks<'vm, 'linked> {
+    vm: &'vm mut VirtualMachine<'linked>,
+    span: Span,
+}
+
+impl crate::runtime_builtins::NativeCallbacks<BytecodeError> for NativeCallbacks<'_, '_> {
+    fn invoke(&mut self, function: &Value, args: Vec<Value>) -> Result<Value, BytecodeError> {
+        self.vm.invoke_native_callback(function, args, self.span)
+    }
+
+    fn invoke_trait(
+        &mut self,
+        receiver: &Value,
+        trait_type: &Type,
+        method: &str,
+        args: Vec<Value>,
+    ) -> Result<Option<Value>, BytecodeError> {
+        self.vm
+            .invoke_context_trait(receiver, trait_type, method, args, self.span)
+    }
+}

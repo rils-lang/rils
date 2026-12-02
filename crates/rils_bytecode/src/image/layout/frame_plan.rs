@@ -4,23 +4,35 @@ use std::mem::{align_of, size_of};
 
 use rils_native::LayoutId;
 
-use super::table::LayoutTable;
+use super::table::{BorrowNodeSpec, LayoutTable};
 use crate::image::{BytecodeError, BytecodeFunction, Instruction, Span};
 
-/// Physical placement of a single local or register slot inside a linear VM stack frame.
+/// Backing storage strategy for a local slot inside a linear VM stack frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalStorageKind {
+    /// Value bytes live directly inline inside the linear stack frame.
+    Inline,
+    /// Local is captured by a nested closure; slot stores an 8-byte `Rc<CaptureCell>`.
+    Captured,
+    /// Local aliases a module-level `const`/`static` slot; frame slot stores its `u32` index.
+    ModuleSlot,
+}
+
+/// Physical placement of a single local, temporary, or register slot inside a linear VM stack frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotPlan {
     pub byte_offset: u32,
     pub layout_id: LayoutId,
     pub drop_bit_start: u16,
     pub drop_bit_len: u16,
-    /// Index into the frame's `BorrowHeaders` table, or `u16::MAX` if never borrowed.
+    /// Starting index into the frame's `BorrowHeaders` table, or `u16::MAX` if never borrowed.
     pub borrow_header_index: u16,
     /// `true` when captured by a nested closure; the slot stores an 8-byte `CaptureCell` handle.
     pub captured: bool,
+    pub storage_kind: LocalStorageKind,
 }
 
-/// Entry in a function's reverse-declaration-order local destructor schedule.
+/// Entry in a function's reverse-declaration-order destructor schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DropLocalEntry {
     pub local: u32,
@@ -39,10 +51,18 @@ pub struct FramePlan {
     pub borrow_header_count: u16,
     pub drop_flags_offset: u32,
     pub borrow_headers_offset: u32,
+    pub borrow_node_specs: Box<[BorrowNodeSpec]>,
     pub local_slots: Box<[SlotPlan]>,
     pub register_slots: Box<[SlotPlan]>,
+    pub temp_slots: Box<[SlotPlan]>,
     pub param_slots: Box<[u32]>,
     pub reverse_drop_order: Box<[DropLocalEntry]>,
+    pub reverse_register_drops: Box<[DropLocalEntry]>,
+    pub reverse_temp_drops: Box<[DropLocalEntry]>,
+    pub return_layout: LayoutId,
+    pub local_mutability: Box<[bool]>,
+    pub capture_count: usize,
+    pub parameter_count: usize,
 }
 
 impl FramePlan {
@@ -51,6 +71,9 @@ impl FramePlan {
         layouts: &LayoutTable,
     ) -> Result<Self, BytecodeError> {
         let mut borrowed_locals = vec![false; function.local_count];
+        let mut module_bound = vec![false; function.local_count];
+        let mut iterator_regs = vec![false; function.register_count];
+        let mut temp_sources = Vec::new();
         for item in &function.instructions {
             match &item.instruction {
                 Instruction::BorrowLocal { local, .. } => {
@@ -60,6 +83,29 @@ impl FramePlan {
                 }
                 Instruction::BorrowPlace { place, .. } => {
                     if let Some(slot) = borrowed_locals.get_mut(place.local) {
+                        *slot = true;
+                    }
+                }
+                Instruction::BindModuleLocal { local, .. }
+                | Instruction::InitLocal {
+                    module_slot: Some(_),
+                    local,
+                    ..
+                } => {
+                    if let Some(slot) = module_bound.get_mut(*local) {
+                        *slot = true;
+                    }
+                }
+                Instruction::BorrowTemporary { source, .. } => {
+                    temp_sources.push(*source);
+                }
+                Instruction::IntoIterator { destination, .. } => {
+                    if let Some(slot) = iterator_regs.get_mut(*destination) {
+                        *slot = true;
+                    }
+                }
+                Instruction::IteratorNext { iterator, .. } => {
+                    if let Some(slot) = iterator_regs.get_mut(*iterator) {
                         *slot = true;
                     }
                 }
@@ -78,10 +124,18 @@ impl FramePlan {
             *slot = true;
         }
 
-        // First pass: resolve layout IDs, drop-bit spans, and borrow-header indices.
+        let return_layout = layouts.layout_id(&function.return_type).ok_or_else(|| {
+            BytecodeError::new(
+                format!("missing layout for return type `{}`", function.return_type),
+                function.span,
+            )
+        })?;
+
+        // First pass: resolve layout IDs, drop-bit spans, and borrow-header trees.
         let mut total_drop_bits: u16 = 0;
-        let mut borrow_header_count: u16 = 0;
+        let mut borrow_node_specs: Vec<BorrowNodeSpec> = Vec::new();
         let mut local_specs = Vec::with_capacity(function.local_count);
+
         for local in 0..function.local_count {
             let ty = &function.local_types[local];
             let layout_id = layouts.layout_id(ty).ok_or_else(|| {
@@ -91,90 +145,80 @@ impl FramePlan {
                 )
             })?;
             let layout = layouts.get(layout_id);
-            let captured = is_captured[local];
-            let drop_bit_len = if captured { 1 } else { layout.drop_bits };
-            let drop_bit_start = if drop_bit_len > 0 {
-                let start = total_drop_bits;
-                total_drop_bits = total_drop_bits.checked_add(drop_bit_len).ok_or_else(|| {
-                    BytecodeError::new(
-                        format!(
-                            "function `{}` exceeds drop-flag bit capacity",
-                            function.name
-                        ),
-                        function.span,
-                    )
-                })?;
-                start
+            let storage_kind = if module_bound[local] {
+                LocalStorageKind::ModuleSlot
+            } else if is_captured[local] {
+                LocalStorageKind::Captured
             } else {
-                0
+                LocalStorageKind::Inline
             };
-            let borrow_header_index = if !captured && borrowed_locals[local] {
-                let index = borrow_header_count;
-                borrow_header_count = borrow_header_count.checked_add(1).ok_or_else(|| {
-                    BytecodeError::new(
-                        format!(
-                            "function `{}` exceeds borrow-header capacity",
-                            function.name
-                        ),
-                        function.span,
-                    )
-                })?;
-                if borrow_header_count == u16::MAX {
-                    return Err(BytecodeError::new(
-                        format!(
-                            "function `{}` exceeds borrow-header capacity",
-                            function.name
-                        ),
-                        function.span,
-                    ));
-                }
-                index
-            } else {
-                u16::MAX
+            let drop_bit_len = match storage_kind {
+                LocalStorageKind::ModuleSlot => 0,
+                LocalStorageKind::Captured => 1,
+                LocalStorageKind::Inline => layout.drop_bits,
             };
+            let drop_bit_start = alloc_drop_bits(&mut total_drop_bits, drop_bit_len, function)?;
+            let borrow_header_index =
+                if storage_kind == LocalStorageKind::Inline && borrowed_locals[local] {
+                    alloc_borrow_headers(&mut borrow_node_specs, layout_id, layouts, function)?
+                } else {
+                    u16::MAX
+                };
             local_specs.push((
                 layout_id,
                 drop_bit_start,
                 drop_bit_len,
                 borrow_header_index,
-                captured,
+                storage_kind,
             ));
         }
 
         let mut register_specs = Vec::with_capacity(function.register_count);
-        for register in 0..function.register_count {
-            let ty = &function.register_types[register];
-            let layout_id = layouts.layout_id(ty).ok_or_else(|| {
-                BytecodeError::new(
-                    format!("missing layout for register type `{ty}`"),
-                    function.span,
-                )
-            })?;
-            let layout = layouts.get(layout_id);
-            let drop_bit_len = layout.drop_bits;
-            let drop_bit_start = if drop_bit_len > 0 {
-                let start = total_drop_bits;
-                total_drop_bits = total_drop_bits.checked_add(drop_bit_len).ok_or_else(|| {
+        for (register, &is_iterator) in iterator_regs.iter().enumerate() {
+            let layout_id = if is_iterator {
+                layouts.opaque_value_layout()
+            } else {
+                let ty = &function.register_types[register];
+                layouts.layout_id(ty).ok_or_else(|| {
                     BytecodeError::new(
-                        format!(
-                            "function `{}` exceeds drop-flag bit capacity",
-                            function.name
-                        ),
+                        format!("missing layout for register type `{ty}`"),
                         function.span,
                     )
-                })?;
-                start
-            } else {
-                0
+                })?
             };
+            let layout = layouts.get(layout_id);
+            let drop_bit_len = layout.drop_bits;
+            let drop_bit_start = alloc_drop_bits(&mut total_drop_bits, drop_bit_len, function)?;
             register_specs.push((layout_id, drop_bit_start, drop_bit_len));
         }
+
+        let mut temp_specs = Vec::with_capacity(temp_sources.len());
+        for source in temp_sources {
+            let (layout_id, _, _) = register_specs[source];
+            let layout = layouts.get(layout_id);
+            let drop_bit_len = layout.drop_bits;
+            let drop_bit_start = alloc_drop_bits(&mut total_drop_bits, drop_bit_len, function)?;
+            let borrow_header_index =
+                alloc_borrow_headers(&mut borrow_node_specs, layout_id, layouts, function)?;
+            temp_specs.push((layout_id, drop_bit_start, drop_bit_len, borrow_header_index));
+        }
+
+        let borrow_header_count = u16::try_from(borrow_node_specs.len()).map_err(|_| {
+            BytecodeError::new(
+                format!(
+                    "function `{}` exceeds borrow-header capacity",
+                    function.name
+                ),
+                function.span,
+            )
+        })?;
 
         // Second pass: lay out frame regions in order:
         // 1. DropFlagWords ([u64; drop_flag_words]) at offset 0
         // 2. BorrowHeaders ([BorrowHeader; borrow_header_count], 8 B each)
-        // 3. Locals (including captures and params)
+        // 3. Locals (including captures, module slots, and params)
         // 4. Registers / temporaries
+        // 5. Anonymous BorrowTemporary storage slots
         let drop_flag_words = total_drop_bits.div_ceil(64);
         let drop_flags_offset = 0u32;
         let mut cursor = u32::from(drop_flag_words)
@@ -191,13 +235,18 @@ impl FramePlan {
             .ok_or_else(|| BytecodeError::new("frame size overflow", function.span))?;
 
         let mut local_slots = Vec::with_capacity(function.local_count);
-        for (layout_id, drop_bit_start, drop_bit_len, borrow_header_index, captured) in local_specs
+        for (layout_id, drop_bit_start, drop_bit_len, borrow_header_index, storage_kind) in
+            local_specs
         {
-            let (size, align) = if captured {
-                (size_of::<usize>() as u32, align_of::<usize>() as u32)
-            } else {
-                let layout = layouts.get(layout_id);
-                (layout.size, u32::from(layout.align))
+            let (size, align) = match storage_kind {
+                LocalStorageKind::Captured => {
+                    (size_of::<usize>() as u32, align_of::<usize>() as u32)
+                }
+                LocalStorageKind::ModuleSlot => (size_of::<u32>() as u32, align_of::<u32>() as u32),
+                LocalStorageKind::Inline => {
+                    let layout = layouts.get(layout_id);
+                    (layout.size, u32::from(layout.align))
+                }
             };
             let byte_offset = align_up(cursor, align, function.span)?;
             cursor = byte_offset
@@ -209,7 +258,8 @@ impl FramePlan {
                 drop_bit_start,
                 drop_bit_len,
                 borrow_header_index,
-                captured,
+                captured: storage_kind == LocalStorageKind::Captured,
+                storage_kind,
             });
         }
 
@@ -227,6 +277,25 @@ impl FramePlan {
                 drop_bit_len,
                 borrow_header_index: u16::MAX,
                 captured: false,
+                storage_kind: LocalStorageKind::Inline,
+            });
+        }
+
+        let mut temp_slots = Vec::with_capacity(temp_specs.len());
+        for (layout_id, drop_bit_start, drop_bit_len, borrow_header_index) in temp_specs {
+            let layout = layouts.get(layout_id);
+            let byte_offset = align_up(cursor, u32::from(layout.align), function.span)?;
+            cursor = byte_offset
+                .checked_add(layout.size)
+                .ok_or_else(|| BytecodeError::new("frame size overflow", function.span))?;
+            temp_slots.push(SlotPlan {
+                byte_offset,
+                layout_id,
+                drop_bit_start,
+                drop_bit_len,
+                borrow_header_index,
+                captured: false,
+                storage_kind: LocalStorageKind::Inline,
             });
         }
 
@@ -236,21 +305,9 @@ impl FramePlan {
             .collect::<Vec<_>>()
             .into_boxed_slice();
 
-        let reverse_drop_order = local_slots
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, slot)| slot.drop_bit_len > 0)
-            .map(|(local, slot)| DropLocalEntry {
-                local: local as u32,
-                byte_offset: slot.byte_offset,
-                layout_id: slot.layout_id,
-                drop_bit_start: slot.drop_bit_start,
-                drop_bit_len: slot.drop_bit_len,
-                captured: slot.captured,
-            })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+        let reverse_drop_order = build_reverse_drops(&local_slots);
+        let reverse_register_drops = build_reverse_drops(&register_slots);
+        let reverse_temp_drops = build_reverse_drops(&temp_slots);
 
         Ok(Self {
             total_bytes,
@@ -258,12 +315,99 @@ impl FramePlan {
             borrow_header_count,
             drop_flags_offset,
             borrow_headers_offset,
+            borrow_node_specs: borrow_node_specs.into_boxed_slice(),
             local_slots: local_slots.into_boxed_slice(),
             register_slots: register_slots.into_boxed_slice(),
+            temp_slots: temp_slots.into_boxed_slice(),
             param_slots,
             reverse_drop_order,
+            reverse_register_drops,
+            reverse_temp_drops,
+            return_layout,
+            local_mutability: function.local_mutability.clone().into_boxed_slice(),
+            capture_count: function.capture_count,
+            parameter_count: function.parameter_count,
         })
     }
+}
+
+fn build_reverse_drops(slots: &[SlotPlan]) -> Box<[DropLocalEntry]> {
+    slots
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, slot)| slot.drop_bit_len > 0)
+        .map(|(index, slot)| DropLocalEntry {
+            local: index as u32,
+            byte_offset: slot.byte_offset,
+            layout_id: slot.layout_id,
+            drop_bit_start: slot.drop_bit_start,
+            drop_bit_len: slot.drop_bit_len,
+            captured: slot.captured,
+        })
+        .collect::<Vec<_>>()
+        .into_boxed_slice()
+}
+
+fn alloc_drop_bits(
+    total_drop_bits: &mut u16,
+    drop_bit_len: u16,
+    function: &BytecodeFunction,
+) -> Result<u16, BytecodeError> {
+    if drop_bit_len == 0 {
+        return Ok(0);
+    }
+    let start = *total_drop_bits;
+    *total_drop_bits = total_drop_bits.checked_add(drop_bit_len).ok_or_else(|| {
+        BytecodeError::new(
+            format!(
+                "function `{}` exceeds drop-flag bit capacity",
+                function.name
+            ),
+            function.span,
+        )
+    })?;
+    Ok(start)
+}
+
+fn alloc_borrow_headers(
+    specs: &mut Vec<BorrowNodeSpec>,
+    layout_id: LayoutId,
+    layouts: &LayoutTable,
+    function: &BytecodeFunction,
+) -> Result<u16, BytecodeError> {
+    let start = u16::try_from(specs.len()).map_err(|_| {
+        BytecodeError::new(
+            format!(
+                "function `{}` exceeds borrow-header capacity",
+                function.name
+            ),
+            function.span,
+        )
+    })?;
+    let expected_end = specs
+        .len()
+        .checked_add(usize::from(layouts.get(layout_id).borrow_nodes))
+        .ok_or_else(|| {
+            BytecodeError::new(
+                format!(
+                    "function `{}` exceeds borrow-header capacity",
+                    function.name
+                ),
+                function.span,
+            )
+        })?;
+    if expected_end >= usize::from(u16::MAX) {
+        return Err(BytecodeError::new(
+            format!(
+                "function `{}` exceeds borrow-header capacity",
+                function.name
+            ),
+            function.span,
+        ));
+    }
+    layouts.populate_borrow_node_specs(layout_id, specs);
+    Ok(start)
 }
 
 fn align_up(offset: u32, align: u32, span: Span) -> Result<u32, BytecodeError> {

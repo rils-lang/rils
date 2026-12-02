@@ -117,7 +117,9 @@ fn link_time_layout_table_and_frame_plans_match_target_invariants() {
 
     let owned_pair = table.get(table.layout_id(&Type::named("OwnedPair")).unwrap());
     assert!(!owned_pair.is_copy() && owned_pair.needs_drop());
-    assert_eq!(owned_pair.drop_bits, 1);
+    // Bit 0 tracks whole-struct liveness while bit 1 tracks `label: string`,
+    // keeping `count: i32` readable after a partial move of `label`.
+    assert_eq!(owned_pair.drop_bits, 2);
 
     // 4. Generic struct carrying reference propagates CONTAINS_REFS
     let ref_holder_ty = Type::Named {

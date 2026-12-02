@@ -655,7 +655,6 @@ fn encode_function(
         })
         .collect();
     Ok(BytecodeFunction {
-        scalar_plan: None,
         capability: program.capability,
         parameter_capabilities: program.parameter_capabilities,
         name: program.name,

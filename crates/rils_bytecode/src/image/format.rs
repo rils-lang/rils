@@ -538,7 +538,6 @@ fn read_function(reader: &mut Reader<'_>, canonical: &[Type]) -> Result<Bytecode
     let captured_locals =
         reader.collection_limited(Reader::index, MAX_LOCALS_PER_FUNCTION, "captured locals")?;
     Ok(BytecodeFunction {
-        scalar_plan: None,
         name,
         exported,
         constants,
