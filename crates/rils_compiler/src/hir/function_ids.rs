@@ -91,7 +91,9 @@ impl Remap<'_> {
     fn expression(&self, expression: &mut HirExpression) -> Result<(), CompileError> {
         use HirExpression::*;
         match expression {
-            Function { function, span } => self.id(function, *span)?,
+            Function { function, span } | CreateClosure { function, span, .. } => {
+                self.id(function, *span)?
+            }
             Call {
                 function,
                 arguments,
@@ -108,8 +110,7 @@ impl Remap<'_> {
                 self.id(function, *span)?;
                 self.expression(receiver)?;
             }
-            ApplyStorage { value, .. }
-            | BorrowTemporary { value, .. }
+            BorrowTemporary { value, .. }
             | Assign { value, .. }
             | IntoIterator { value, .. }
             | OptionSome { value, .. }

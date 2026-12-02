@@ -1,0 +1,345 @@
+//! Exact free-variable capture analysis for local functions.
+
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+use crate::ast::{Block, Expr, Parameter, Pattern, Stmt};
+
+use super::{FunctionId, LocalId, ScopedBinding, local_functions::LocalGenericTemplate};
+
+pub(super) struct FreeVariables<'a> {
+    pub(super) locals: Vec<(String, LocalId)>,
+    pub(super) references_self: bool,
+    pub(super) direct_functions: Vec<(String, FunctionId)>,
+    pub(super) templates: Vec<(String, Rc<LocalGenericTemplate<'a>>)>,
+}
+
+pub(super) fn collect<'a>(
+    self_name: &'a str,
+    parameters: &'a [Parameter],
+    body: &'a Block,
+    outer_scopes: &[HashMap<String, ScopedBinding<'a>>],
+    expression_ids: &rils_frontend::semantic::ExpressionIdentityMap,
+    typeck_results: &rils_frontend::semantic::TypeckResults,
+) -> FreeVariables<'a> {
+    let initial_bound = parameters
+        .iter()
+        .map(|parameter| parameter.name.as_str())
+        .collect();
+    let mut collector = Collector {
+        self_name,
+        outer_scopes,
+        expression_ids,
+        typeck_results,
+        bound: vec![initial_bound],
+        locals: HashMap::new(),
+        direct_functions: HashMap::new(),
+        templates: HashMap::new(),
+        references_self: false,
+    };
+    collector.block_contents(body);
+    let mut locals = collector
+        .locals
+        .into_iter()
+        .map(|(local, name)| (name, local))
+        .collect::<Vec<_>>();
+    locals.sort_by_key(|(_, local)| *local);
+    let mut direct_functions = collector.direct_functions.into_iter().collect::<Vec<_>>();
+    direct_functions.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut templates = collector.templates.into_iter().collect::<Vec<_>>();
+    templates.sort_by(|(a, _), (b, _)| a.cmp(b));
+    FreeVariables {
+        locals,
+        references_self: collector.references_self,
+        direct_functions,
+        templates,
+    }
+}
+
+struct Collector<'a, 'b> {
+    self_name: &'a str,
+    outer_scopes: &'b [HashMap<String, ScopedBinding<'a>>],
+    expression_ids: &'b rils_frontend::semantic::ExpressionIdentityMap,
+    typeck_results: &'b rils_frontend::semantic::TypeckResults,
+    bound: Vec<HashSet<&'a str>>,
+    locals: HashMap<LocalId, String>,
+    direct_functions: HashMap<String, FunctionId>,
+    templates: HashMap<String, Rc<LocalGenericTemplate<'a>>>,
+    references_self: bool,
+}
+
+impl<'a> Collector<'a, '_> {
+    fn is_bound(&self, name: &str) -> bool {
+        self.bound.iter().rev().any(|scope| scope.contains(name))
+    }
+
+    fn record_name(&mut self, name: &str) {
+        if self.is_bound(name) {
+            return;
+        }
+        if name == self.self_name {
+            self.references_self = true;
+            return;
+        }
+        let Some(binding) = self
+            .outer_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+        else {
+            return;
+        };
+        match binding {
+            ScopedBinding::Local(local) => {
+                self.locals.entry(*local).or_insert_with(|| name.to_owned());
+            }
+            ScopedBinding::DirectFunction(function) => {
+                self.direct_functions
+                    .entry(name.to_owned())
+                    .or_insert(*function);
+            }
+            ScopedBinding::GenericTemplate(template) => {
+                self.templates
+                    .entry(name.to_owned())
+                    .or_insert_with(|| Rc::clone(template));
+                for (capture_name, capture_local) in &template.outer_captures {
+                    self.locals
+                        .entry(*capture_local)
+                        .or_insert_with(|| capture_name.clone());
+                }
+            }
+        }
+    }
+
+    fn block(&mut self, block: &'a Block) {
+        self.bound.push(HashSet::new());
+        self.block_contents(block);
+        self.bound.pop();
+    }
+
+    fn block_contents(&mut self, block: &'a Block) {
+        for statement in &block.statements {
+            self.statement(statement);
+        }
+    }
+
+    fn statement(&mut self, statement: &'a Stmt) {
+        match statement {
+            Stmt::Let {
+                name, initializer, ..
+            } => {
+                self.expression(initializer);
+                self.bound.last_mut().unwrap().insert(name.as_str());
+            }
+            Stmt::Function {
+                name,
+                parameters,
+                body,
+                ..
+            } => {
+                self.bound.last_mut().unwrap().insert(name.as_str());
+                let parameter_names = parameters
+                    .iter()
+                    .map(|parameter| parameter.name.as_str())
+                    .collect();
+                self.bound.push(parameter_names);
+                self.block_contents(body);
+                self.bound.pop();
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                self.expression(condition);
+                self.block(body);
+            }
+            Stmt::Loop { body, .. } => self.block(body),
+            Stmt::For {
+                binding,
+                iterable,
+                body,
+                ..
+            } => {
+                self.expression(iterable);
+                let mut scope = HashSet::new();
+                scope.insert(binding.as_str());
+                self.bound.push(scope);
+                self.block_contents(body);
+                self.bound.pop();
+            }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
+                if let Some(value) = value {
+                    self.expression(value);
+                }
+            }
+            Stmt::Expr { expression, .. } => self.expression(expression),
+            Stmt::Continue { .. }
+            | Stmt::Module { .. }
+            | Stmt::Use { .. }
+            | Stmt::Struct { .. }
+            | Stmt::Enum { .. }
+            | Stmt::TypeAlias { .. }
+            | Stmt::Impl { .. }
+            | Stmt::Trait { .. } => {}
+        }
+    }
+
+    fn expression(&mut self, expression: &'a Expr) {
+        match expression {
+            Expr::Variable { name, .. } => self.record_name(name),
+            Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
+                if let [name] = segments.as_slice() {
+                    self.record_name(name);
+                }
+            }
+            Expr::Member { object, .. }
+            | Expr::Try {
+                operand: object, ..
+            }
+            | Expr::Borrow { target: object, .. }
+            | Expr::Unary {
+                operand: object, ..
+            }
+            | Expr::Cast {
+                operand: object, ..
+            } => self.expression(object),
+            Expr::Index { object, index, .. }
+            | Expr::Assign {
+                target: object,
+                value: index,
+                ..
+            }
+            | Expr::Binary {
+                left: object,
+                right: index,
+                ..
+            }
+            | Expr::Logical {
+                left: object,
+                right: index,
+                ..
+            }
+            | Expr::Range {
+                start: object,
+                end: index,
+                ..
+            } => {
+                self.expression(object);
+                self.expression(index);
+            }
+            Expr::Call {
+                callee, arguments, ..
+            } => {
+                self.expression(callee);
+                for argument in arguments {
+                    self.expression(argument);
+                }
+            }
+            Expr::RecordLiteral { fields, .. } => {
+                for field in fields {
+                    self.expression(&field.value);
+                }
+            }
+            Expr::Tuple { elements, .. } => {
+                for element in elements {
+                    self.expression(element);
+                }
+            }
+            Expr::Array {
+                elements, repeat, ..
+            } => {
+                for element in elements {
+                    self.expression(element);
+                }
+                if let Some(repeat) = repeat {
+                    self.expression(repeat);
+                }
+            }
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(condition);
+                self.block(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.expression(else_branch);
+                }
+            }
+            Expr::Match { value, arms, .. } => {
+                self.expression(value);
+                for arm in arms {
+                    let mut scope = HashSet::new();
+                    if let Some(arm_id) = self.expression_ids.get(&arm.expression)
+                        && let Some(resolved) = self.typeck_results.executable_pattern(arm_id)
+                    {
+                        collect_resolved_pattern_bindings(&arm.pattern, resolved, &mut scope);
+                    } else {
+                        collect_ast_pattern_bindings(&arm.pattern, &mut scope);
+                    }
+                    self.bound.push(scope);
+                    self.expression(&arm.expression);
+                    self.bound.pop();
+                }
+            }
+            Expr::Block(block) => self.block(block),
+            Expr::Literal { .. } | Expr::QualifiedPath { .. } => {}
+        }
+    }
+}
+
+fn collect_resolved_pattern_bindings<'a>(
+    ast: &'a Pattern,
+    resolved: &rils_frontend::semantic::ResolvedPattern,
+    bindings: &mut HashSet<&'a str>,
+) {
+    use rils_frontend::semantic::ResolvedPattern;
+    match (ast, resolved) {
+        (Pattern::Binding { name, .. }, ResolvedPattern::Binding(_)) => {
+            bindings.insert(name.as_str());
+        }
+        (
+            Pattern::TupleVariant { fields, .. },
+            ResolvedPattern::Variant {
+                fields: Some(resolved_fields),
+                ..
+            },
+        ) => {
+            for (field, resolved_field) in fields.iter().zip(resolved_fields) {
+                collect_resolved_pattern_bindings(field, resolved_field, bindings);
+            }
+        }
+        (
+            Pattern::Record { fields, .. },
+            ResolvedPattern::Record {
+                fields: resolved, ..
+            },
+        ) => {
+            for ((_, field), (_, resolved_field)) in fields.iter().zip(resolved) {
+                collect_resolved_pattern_bindings(field, resolved_field, bindings);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_ast_pattern_bindings<'a>(pattern: &'a Pattern, bindings: &mut HashSet<&'a str>) {
+    match pattern {
+        Pattern::Binding { name, .. } => {
+            bindings.insert(name.as_str());
+        }
+        Pattern::TupleVariant { fields, .. } => {
+            for field in fields {
+                collect_ast_pattern_bindings(field, bindings);
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for (_, field) in fields {
+                collect_ast_pattern_bindings(field, bindings);
+            }
+        }
+        Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+    }
+}

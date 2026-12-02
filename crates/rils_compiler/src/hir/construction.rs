@@ -1,6 +1,6 @@
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn variant_constructor_value(
         &mut self,
         expression: &Expr,
@@ -59,11 +59,13 @@ impl FunctionLowerer<'_> {
                 name: format!("<constructor {variant}>"),
                 exported: false,
                 parameter_count: count,
-                parameter_types: parameters.into_iter().map(Some).collect(),
-                return_type: Some(return_type),
+                parameter_types: parameters.clone(),
+                return_type,
                 capture_count: 0,
+                captured_locals: Vec::new(),
                 local_count: count,
                 local_mutability: vec![false; count],
+                local_types: parameters,
                 statements: vec![HirStatement::Return {
                     value: Some(body),
                     span,
@@ -76,9 +78,9 @@ impl FunctionLowerer<'_> {
 
     pub(super) fn sum_constructor(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
         name: &str,
-        arguments: &[Expr],
+        arguments: &'a [Expr],
         span: Span,
     ) -> Result<HirExpression, CompileError> {
         let [argument] = arguments else {

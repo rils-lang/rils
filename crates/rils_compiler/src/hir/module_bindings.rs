@@ -4,7 +4,7 @@ use rils_frontend::DefId;
 
 pub(super) struct ModuleBindings {
     pub(super) data: Vec<rils_frontend::constant_data::DataSlot>,
-    declarations: HashMap<DefId, bool>,
+    declarations: HashMap<DefId, (bool, Type)>,
     pub(super) slots: HashMap<DefId, usize>,
 }
 
@@ -15,7 +15,15 @@ impl ModuleBindings {
     ) -> Self {
         let mut declarations: HashMap<_, _> = resolver
             .module_let_declarations()
-            .filter_map(|(span, mutable)| Some((definitions.resolution(span)?, mutable)))
+            .filter_map(|(span, mutable)| {
+                let id = definitions.resolution(span)?;
+                let ty = definitions
+                    .definition(id)
+                    .and_then(|def| def.inferred_type.clone())
+                    .map(|ty| resolver.resolve_canonical(&ty))
+                    .unwrap_or(Type::Unit);
+                Some((id, (mutable, ty)))
+            })
             .collect();
         let mut data = Vec::new();
         let mut slots = HashMap::new();
@@ -24,7 +32,7 @@ impl ModuleBindings {
                 continue;
             };
             slots.insert(id, data.len());
-            declarations.insert(id, item.mutable);
+            declarations.insert(id, (item.mutable, item.ty.clone()));
             data.push(rils_frontend::constant_data::DataSlot {
                 mutable: item.mutable,
                 constant: matches!(item.kind, crate::ast::BindingKind::Const(_)),
@@ -36,6 +44,14 @@ impl ModuleBindings {
             data,
             declarations,
             slots,
+        }
+    }
+
+    pub(super) fn update_let_type(&mut self, id: DefId, ty: Type) {
+        if let Some((_, existing)) = self.declarations.get_mut(&id)
+            && ty.is_concrete_type()
+        {
+            *existing = ty;
         }
     }
 }
@@ -65,14 +81,13 @@ impl FunctionLowerer<'_> {
     pub(super) fn module_local(&mut self, span: Span) -> Option<LocalId> {
         let id = self.def_map.resolution(span)?;
         let mut bindings = self.generated.module_bindings.borrow_mut();
-        let mutable = *bindings.declarations.get(&id)?;
+        let (mutable, ty) = bindings.declarations.get(&id)?.clone();
         let next = bindings.slots.len();
         let slot = *bindings.slots.entry(id).or_insert(next);
         Some(*self.module_locals.entry(slot).or_insert_with(|| {
             let local = self.mutable.len();
             self.mutable.push(mutable);
-            // A lexical block must not clear the module's shared storage on exit.
-            self.captured.insert(local);
+            self.local_types.push(ty);
             local
         }))
     }

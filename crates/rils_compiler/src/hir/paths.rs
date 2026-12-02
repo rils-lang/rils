@@ -1,10 +1,10 @@
 //! Lower function, constant and variant paths after lexical resolution.
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn path_expression(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
         expression_id: rils_frontend::ExprId,
         segments: &[String],
         span: Span,
@@ -20,19 +20,33 @@ impl FunctionLowerer<'_> {
         {
             return Ok(HirExpression::Local { local, span });
         }
-        if let [name] = segments
-            && let Some(local) = self.value_local(name, span)
-        {
-            return Ok(HirExpression::Local { local, span });
+        if let [name] = segments {
+            match self.lookup_binding(name) {
+                Some(ScopedBinding::Local(local)) => {
+                    return Ok(HirExpression::Local { local, span });
+                }
+                Some(ScopedBinding::DirectFunction(function)) => {
+                    return Ok(HirExpression::Function { function, span });
+                }
+                Some(ScopedBinding::GenericTemplate(template)) => {
+                    return self.local_generic_value(&template, expression);
+                }
+                None => {
+                    if let Some(local) = self.module_local(span) {
+                        return Ok(HirExpression::Local { local, span });
+                    }
+                }
+            }
         }
         let segments = self.resolve_self_path(segments);
         if let Some(member) = self.native_associated_member(&segments, expression)
             && member.kind == rils_builtins::BuiltinMemberKind::Constant
             && let Some(symbol) = member.native_symbol
         {
+            let return_type = self.resolve_native_return_type(symbol, Some(expression));
             return Ok(HirExpression::CallNative {
                 symbol: symbol.into(),
-                return_type: None,
+                return_type,
                 arguments: Vec::new(),
                 span,
             });

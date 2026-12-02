@@ -7,7 +7,7 @@ impl FunctionLowerer<'_> {
         name: String,
         signature: &Type,
         parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
-        mut body: HirExpression,
+        body: HirExpression,
         span: Span,
     ) -> FunctionId {
         let Type::Function {
@@ -20,13 +20,6 @@ impl FunctionLowerer<'_> {
         self.remember_concrete_type(signature);
         let function = self.generated.next_id.get();
         self.generated.next_id.set(function + 1);
-        if rils_frontend::semantic::requires_storage_declaration(return_type) {
-            body = HirExpression::ApplyStorage {
-                value: Box::new(body),
-                expected: *return_type.clone(),
-                span,
-            };
-        }
         let count = parameters.len();
         self.generated.functions.borrow_mut().push((
             function,
@@ -37,11 +30,13 @@ impl FunctionLowerer<'_> {
                 name,
                 exported: false,
                 parameter_count: count,
-                parameter_types: parameters.iter().cloned().map(Some).collect(),
-                return_type: Some(*return_type.clone()),
+                parameter_types: parameters.clone(),
+                return_type: *return_type.clone(),
                 capture_count: 0,
+                captured_locals: Vec::new(),
                 local_count: count,
                 local_mutability: vec![false; count],
+                local_types: parameters.clone(),
                 statements: vec![HirStatement::Return {
                     value: Some(body),
                     span,

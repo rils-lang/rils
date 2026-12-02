@@ -38,6 +38,7 @@ impl<'a> FunctionLowerer<'a> {
             return_type: None,
             scopes: vec![HashMap::new()],
             mutable: Vec::new(),
+            local_types: Vec::new(),
             in_function: false,
             capture_count: 0,
             generated,
@@ -48,13 +49,15 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    pub(super) fn lower_entry<'p>(
+    pub(super) fn lower_entry(
         mut self,
-        initializers: impl IntoIterator<Item = (&'p str, &'p Program)>,
+        initializers: impl IntoIterator<Item = (&'a str, &'a Program)>,
     ) -> Result<HirFunction, CompileError> {
         let mut statements = Vec::new();
+        let mut entry_return_type = Type::Unit;
         for (namespace, program) in initializers {
             if namespace.is_empty() {
+                entry_return_type = self.statements_result_type(&program.statements);
                 self.initializer_statements(&program.statements, &mut statements)?;
             } else if let Some(first) = program.statements.first() {
                 self.module_initializer(
@@ -65,6 +68,8 @@ impl<'a> FunctionLowerer<'a> {
                 )?;
             }
         }
+        let mut captured_locals = self.captured.into_iter().collect::<Vec<_>>();
+        captured_locals.sort_unstable();
         Ok(HirFunction {
             module_locals: self.module_locals,
             capability: rils_frontend::semantic::CallableKind::Shared,
@@ -73,18 +78,97 @@ impl<'a> FunctionLowerer<'a> {
             exported: false,
             parameter_count: 0,
             parameter_types: Vec::new(),
-            return_type: None,
+            return_type: entry_return_type,
             capture_count: 0,
+            captured_locals,
             local_count: self.mutable.len(),
             local_mutability: self.mutable,
+            local_types: self.local_types,
             statements,
             span: Span::default(),
         })
     }
 
+    pub(super) fn statements_result_type(&self, statements: &[Stmt]) -> Type {
+        let last = statements.iter().rev().find(|statement| {
+            !matches!(
+                statement,
+                Stmt::Let {
+                    kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
+                    ..
+                }
+            ) && !is_compile_time_declaration(statement)
+        });
+        match last {
+            Some(Stmt::Expr {
+                expression,
+                terminated: false,
+            }) => self
+                .expression_type(expression)
+                .filter(Type::is_concrete_type)
+                .unwrap_or(Type::Unit),
+            Some(Stmt::Loop { body, .. }) => self.loop_result_type(body),
+            _ => Type::Unit,
+        }
+    }
+
+    pub(super) fn loop_result_type(&self, body: &Block) -> Type {
+        let mut found: Option<Type> = None;
+        self.collect_loop_break_types(body, &mut found);
+        found.unwrap_or(Type::Unit)
+    }
+
+    fn collect_loop_break_types(&self, block: &Block, found: &mut Option<Type>) {
+        for statement in &block.statements {
+            match statement {
+                Stmt::Break { value, .. } => {
+                    let ty = value
+                        .as_ref()
+                        .and_then(|expr| self.expression_type(expr))
+                        .filter(Type::is_concrete_type)
+                        .unwrap_or(Type::Unit);
+                    *found = Some(match found.take() {
+                        Some(existing) => {
+                            crate::types::merge_types(&existing, &ty).unwrap_or(existing)
+                        }
+                        None => ty,
+                    });
+                }
+                Stmt::Expr { expression, .. }
+                | Stmt::Let {
+                    initializer: expression,
+                    ..
+                } => self.collect_expr_loop_break_types(expression, found),
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_expr_loop_break_types(&self, expression: &Expr, found: &mut Option<Type>) {
+        match expression {
+            Expr::Block(block) => self.collect_loop_break_types(block, found),
+            Expr::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.collect_loop_break_types(then_branch, found);
+                if let Some(branch) = else_branch {
+                    self.collect_expr_loop_break_types(branch, found);
+                }
+            }
+            Expr::Match { arms, .. } => {
+                for arm in arms {
+                    self.collect_expr_loop_break_types(&arm.expression, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn initializer_statements(
         &mut self,
-        statements: &[Stmt],
+        statements: &'a [Stmt],
         output: &mut Vec<HirStatement>,
     ) -> Result<(), CompileError> {
         for statement in statements {
@@ -111,7 +195,11 @@ impl<'a> FunctionLowerer<'a> {
                     ..
                 } => {}
                 item if is_compile_time_declaration(item) => {}
-                item => output.push(self.statement(item)?),
+                item => {
+                    if let Some(statement) = self.statement(item)? {
+                        output.push(statement);
+                    }
+                }
             }
         }
         Ok(())
@@ -120,7 +208,7 @@ impl<'a> FunctionLowerer<'a> {
     fn module_initializer(
         &mut self,
         namespace: String,
-        body: &[Stmt],
+        body: &'a [Stmt],
         span: Span,
         output: &mut Vec<HirStatement>,
     ) -> Result<(), CompileError> {
@@ -133,7 +221,11 @@ impl<'a> FunctionLowerer<'a> {
         // A module declaration evaluates to unit even when its body ends in a value.
         if !statements.is_empty() || !output.is_empty() {
             output.push(HirStatement::Expression {
-                expression: HirExpression::Block { statements, span },
+                expression: HirExpression::Block {
+                    statements,
+                    result_type: Type::Unit,
+                    span,
+                },
                 terminated: true,
                 span,
             });
@@ -143,7 +235,7 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn lower_function(
         mut self,
-        declaration: FunctionDeclaration<'_>,
+        declaration: FunctionDeclaration<'a>,
     ) -> Result<HirFunction, CompileError> {
         self.in_function = true;
         self.namespace = declaration
@@ -166,7 +258,7 @@ impl<'a> FunctionLowerer<'a> {
                     _ => None,
                 }
             });
-        let parameter_types = declaration
+        let parameter_types: Vec<Type> = declaration
             .parameters
             .iter()
             .map(|parameter| {
@@ -178,14 +270,29 @@ impl<'a> FunctionLowerer<'a> {
                         (parameter.name == "self" && self.self_type.is_some())
                             .then(|| self.signature_type(&Type::named("Self")))
                     })
+                    .or_else(|| {
+                        let definition = self.def_map.definition_at(parameter.span)?;
+                        definition
+                            .inferred_type
+                            .as_ref()
+                            .filter(|ty| ty.is_type_witness())
+                            .map(|ty| self.resolved_signature_type(ty))
+                    })
+                    .unwrap_or(Type::Unit)
             })
             .collect();
-        for parameter in declaration.parameters {
+        for (parameter, ty) in declaration.parameters.iter().zip(&parameter_types) {
             let local = self.mutable.len();
             self.mutable.push(parameter.mutable);
-            self.scopes[0].insert(parameter.name.clone(), local);
+            self.local_types.push(ty.clone());
+            self.scopes[0].insert(parameter.name.clone(), ScopedBinding::Local(local));
         }
         let statements = self.statements(&declaration.body.statements)?;
+        let resolved_return_type = self
+            .return_type
+            .clone()
+            .filter(Type::is_concrete_type)
+            .unwrap_or_else(|| self.statements_result_type(&declaration.body.statements));
         let parameter_capabilities = self
             .typeck_results
             .callable_capabilities
@@ -201,6 +308,8 @@ impl<'a> FunctionLowerer<'a> {
                         owner,
                     )
                 });
+        let mut captured_locals = self.captured.into_iter().collect::<Vec<_>>();
+        captured_locals.sort_unstable();
         Ok(HirFunction {
             module_locals: self.module_locals,
             capability: self
@@ -213,10 +322,12 @@ impl<'a> FunctionLowerer<'a> {
             exported,
             parameter_count: declaration.parameters.len(),
             parameter_types,
-            return_type: self.return_type,
+            return_type: resolved_return_type,
             capture_count: self.capture_count,
+            captured_locals,
             local_count: self.mutable.len(),
             local_mutability: self.mutable,
+            local_types: self.local_types,
             statements,
             span: declaration.span,
         })
@@ -224,15 +335,21 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn statements(
         &mut self,
-        statements: &[Stmt],
+        statements: &'a [Stmt],
     ) -> Result<Vec<HirStatement>, CompileError> {
-        statements
-            .iter()
-            .map(|statement| self.statement(statement))
-            .collect()
+        let mut lowered = Vec::with_capacity(statements.len());
+        for statement in statements {
+            if let Some(statement) = self.statement(statement)? {
+                lowered.push(statement);
+            }
+        }
+        Ok(lowered)
     }
 
-    pub(super) fn statement(&mut self, statement: &Stmt) -> Result<HirStatement, CompileError> {
+    pub(super) fn statement(
+        &mut self,
+        statement: &'a Stmt,
+    ) -> Result<Option<HirStatement>, CompileError> {
         match statement {
             Stmt::Let {
                 name,
@@ -243,90 +360,129 @@ impl<'a> FunctionLowerer<'a> {
                 span,
                 ..
             } => {
-                let type_annotation = type_annotation
+                let local_type = type_annotation
                     .as_ref()
                     .map(|ty| self.signature_type(ty))
                     .or_else(|| {
                         self.expression_type(initializer)
                             .map(|ty| self.resolved_signature_type(&ty))
-                    });
+                    })
+                    .or_else(|| {
+                        self.def_map
+                            .definition_at(*name_span)
+                            .and_then(|def| def.inferred_type.as_ref())
+                            .map(|ty| self.resolved_signature_type(ty))
+                    })
+                    .filter(Type::is_concrete_type)
+                    .unwrap_or(Type::Unit);
+                let definition = self.def_map.resolution(*name_span);
+                if let Some(id) = definition {
+                    self.generated
+                        .module_bindings
+                        .borrow_mut()
+                        .update_let_type(id, local_type.clone());
+                }
                 let initializer = self.expression(initializer)?;
                 let local = self.mutable.len();
                 self.mutable.push(*mutable);
-                self.scopes.last_mut().unwrap().insert(name.clone(), local);
-                Ok(HirStatement::Let {
-                    definition: self.def_map.resolution(*name_span),
+                self.local_types.push(local_type);
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), ScopedBinding::Local(local));
+                Ok(Some(HirStatement::Let {
+                    definition,
                     local,
                     initializer,
-                    type_annotation,
                     span: *span,
-                })
+                }))
             }
             Stmt::While {
                 condition,
                 body,
                 span,
-            } => Ok(HirStatement::While {
+            } => Ok(Some(HirStatement::While {
                 condition: self.expression(condition)?,
                 body: self.block_statements(body)?,
                 span: *span,
-            }),
-            Stmt::Loop { body, span } => Ok(HirStatement::Loop {
+            })),
+            Stmt::Loop { body, span } => Ok(Some(HirStatement::Loop {
+                result_type: self.loop_result_type(body),
                 body: self.block_statements(body)?,
                 span: *span,
-            }),
+            })),
             Stmt::For {
                 binding,
+                binding_span,
                 iterable,
                 body,
                 span,
                 ..
             } => {
-                if let Some(target) = self.expression_type(iterable) {
-                    self.remember_concrete_type(&target);
+                let iterable_type = self.expression_type(iterable);
+                if let Some(target) = &iterable_type {
+                    self.remember_concrete_type(target);
                 }
+                let item_type = self
+                    .def_map
+                    .definition_at(*binding_span)
+                    .and_then(|def| def.inferred_type.as_ref())
+                    .map(|ty| self.resolved_signature_type(ty))
+                    .filter(Type::is_concrete_type)
+                    .or_else(|| {
+                        iterable_type
+                            .as_ref()
+                            .and_then(|ty| self.resolve_iterable_item_type(ty))
+                    })
+                    .unwrap_or(Type::Unit);
+                let iterator_type = iterable_type
+                    .as_ref()
+                    .map(|ty| self.resolve_iterator_type(ty))
+                    .unwrap_or(Type::Unit);
                 let iterable = self.expression(iterable)?;
                 let local = self.mutable.len();
                 self.mutable.push(false);
+                self.local_types.push(item_type);
                 self.scopes.push(HashMap::new());
                 self.scopes
                     .last_mut()
                     .unwrap()
-                    .insert(binding.clone(), local);
+                    .insert(binding.clone(), ScopedBinding::Local(local));
                 let body = self.block_statements(body);
                 self.scopes.pop();
-                Ok(HirStatement::For {
+                Ok(Some(HirStatement::For {
                     binding: local,
                     iterable,
+                    iterator_type,
                     body: body?,
                     span: *span,
-                })
+                }))
             }
             Stmt::Return { value, span } if self.in_function => {
                 let value = value
                     .as_ref()
                     .map(|value| self.expression(value))
                     .transpose()?;
-                Ok(HirStatement::Return { value, span: *span })
+                Ok(Some(HirStatement::Return { value, span: *span }))
             }
-            Stmt::Break { value, span } => Ok(HirStatement::Break {
+            Stmt::Break { value, span } => Ok(Some(HirStatement::Break {
                 value: value
                     .as_ref()
                     .map(|value| self.expression(value))
                     .transpose()?,
                 span: *span,
-            }),
-            Stmt::Continue { span } => Ok(HirStatement::Continue { span: *span }),
+            })),
+            Stmt::Continue { span } => Ok(Some(HirStatement::Continue { span: *span })),
             Stmt::Expr {
                 expression,
                 terminated,
             } => {
                 let expression_value = self.expression(expression)?;
-                Ok(HirStatement::Expression {
+                Ok(Some(HirStatement::Expression {
                     expression: expression_value,
                     terminated: *terminated,
                     span: expression.span(),
-                })
+                }))
             }
             Stmt::Function {
                 name,
@@ -337,89 +493,15 @@ impl<'a> FunctionLowerer<'a> {
                 body,
                 span,
                 ..
-            } => {
-                if generic_parameters
-                    .iter()
-                    .flat_map(|parameter| &parameter.bounds)
-                    .any(|bound| {
-                        rils_frontend::semantic::callable_contract_signature(
-                            &self.signature_type(bound),
-                        )
-                        .is_some()
-                    })
-                {
-                    return Err(CompileError::unsupported(
-                        "callable bounds on local generic functions require concrete instantiation, which is not supported yet",
-                        *name_span,
-                    ));
-                }
-                let local = self.mutable.len();
-                self.mutable.push(false);
-                self.scopes.last_mut().unwrap().insert(name.clone(), local);
-
-                let mut visible = HashMap::new();
-                for scope in &self.scopes {
-                    visible.extend(scope.iter().map(|(name, local)| (name.clone(), *local)));
-                }
-                let mut captured = visible.into_iter().collect::<Vec<_>>();
-                captured.sort_by_key(|(_, local)| *local);
-                let captures = captured.iter().map(|(_, local)| *local).collect::<Vec<_>>();
-                self.captured.extend(captures.iter().copied());
-
-                let function = self.generated.next_id.get();
-                self.generated.next_id.set(function + 1);
-                let mut child = FunctionLowerer::new(
-                    self.functions,
-                    self.types,
-                    self.type_definitions,
-                    self.host_functions,
-                    self.host_methods,
-                    self.host_contract,
-                    self.expression_ids,
-                    self.typeck_results,
-                    self.def_map,
-                    self.declaration_types,
-                    self.resolved_definitions,
-                    self.trait_callables,
-                    self.generated.clone(),
-                );
-                child.in_function = true;
-                child.capture_count = captures.len();
-                child.mutable = captures.iter().map(|local| self.mutable[*local]).collect();
-                child.scopes[0] = captured
-                    .into_iter()
-                    .enumerate()
-                    .map(|(capture, (name, _))| (name, capture))
-                    .collect();
-                let qualified_name = format!("{}${}@{}", self.namespace, name, span.start);
-                child.type_bindings = self.type_bindings.clone();
-                child.type_bounds = self.type_bounds.clone();
-                let lowered = child.lower_function(FunctionDeclaration {
-                    owner_parameter_count: 0,
-                    generic_parameters: Vec::new(),
-                    name,
-                    name_span: *name_span,
-                    qualified_name,
-                    parameters,
-                    return_type: return_type.as_ref(),
-                    body,
-                    span: *span,
-                    exported: false,
-                    self_type: self.self_type.clone(),
-                    trait_type: None,
-                    source_method: None,
-                })?;
-                self.generated
-                    .functions
-                    .borrow_mut()
-                    .push((function, lowered));
-                Ok(HirStatement::DefineFunction {
-                    local,
-                    function,
-                    captures,
-                    span: *span,
-                })
-            }
+            } => self.lower_local_function(
+                name,
+                *name_span,
+                generic_parameters,
+                parameters,
+                return_type.as_ref(),
+                body,
+                *span,
+            ),
             unsupported => Err(CompileError::unsupported(
                 "this declaration is not supported by the bytecode backend yet",
                 statement_span(unsupported),

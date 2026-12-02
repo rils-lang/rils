@@ -12,9 +12,8 @@ impl Builder<'_> {
     pub(super) fn clean_scope_value(&mut self, cleanup: ScopeCleanup, span: Span) {
         match cleanup {
             ScopeCleanup::Local(local) => self.emit(MirInstruction::DropLocal { local }, span),
-            ScopeCleanup::Register(destination) => {
-                // Overwriting the register releases the previous value and its lexical leases.
-                self.write_constant(ResultTarget::Register(destination), &HirLiteral::Unit, span);
+            ScopeCleanup::Register(register) => {
+                self.emit(MirInstruction::DropRegister { register }, span);
             }
         }
     }

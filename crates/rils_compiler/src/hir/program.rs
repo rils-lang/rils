@@ -334,13 +334,47 @@ impl ProgramLowerer {
         })
     }
 
-    fn lower<'a>(
+    fn lower<'p>(
         self,
-        units: &[ProgramUnit<'_>],
-        initializers: impl IntoIterator<Item = (&'a str, &'a Program)>,
+        units: &[ProgramUnit<'p>],
+        initializers: impl IntoIterator<Item = (&'p str, &'p Program)>,
         sources: Vec<SourceFile>,
         entry: Option<rils_frontend::DefId>,
     ) -> Result<HirProgram, CompileError> {
+        let initializers = initializers.into_iter().collect::<Vec<_>>();
+        let (functions, data, module_slots, iterators, trait_implementations) =
+            self.lower_bodies(units, &initializers, entry)?;
+        Ok(HirProgram {
+            data,
+            module_slots,
+            sources,
+            functions,
+            types: self.type_definitions,
+            iterators,
+            trait_implementations,
+            entry: 0,
+        })
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "private helper separating the borrowed lowering phase from moving `type_definitions`"
+    )]
+    fn lower_bodies<'a>(
+        &'a self,
+        units: &[ProgramUnit<'a>],
+        initializers: &[(&'a str, &'a Program)],
+        entry: Option<rils_frontend::DefId>,
+    ) -> Result<
+        (
+            Vec<HirFunction>,
+            Vec<rils_frontend::constant_data::DataSlot>,
+            HashMap<rils_frontend::DefId, usize>,
+            HashMap<String, HirIteratorMethods>,
+            Vec<HirTraitImplementation>,
+        ),
+        CompileError,
+    > {
         for unit in units {
             reject_unchecked_callable_bounds(&unit.program.statements)?;
         }
@@ -412,7 +446,7 @@ impl ProgramLowerer {
             &self.trait_callables,
             generated.clone(),
         )
-        .lower_entry(initializers)?;
+        .lower_entry(initializers.iter().copied())?;
         if let Some(entry) = entry {
             let function = self
                 .resolved_definitions
@@ -433,6 +467,16 @@ impl ProgramLowerer {
                 terminated: false,
                 span: Span::default(),
             });
+            if let Some(Type::Function { return_type, .. }) = self
+                .def_map
+                .definition(entry)
+                .and_then(|definition| definition.inferred_type.as_ref())
+            {
+                let resolved = self.declaration_types.resolve_canonical(return_type);
+                if resolved.is_concrete_type() {
+                    entry_function.return_type = resolved;
+                }
+            }
         }
         lowered.push((0, entry_function));
 
@@ -507,16 +551,14 @@ impl ProgramLowerer {
         lowered.extend(generated_functions.drain(..));
         let lowered = function_ids::compact(lowered, &mut iterators, &mut trait_implementations)?;
         let data = std::mem::take(&mut generated.module_bindings.borrow_mut().data);
-        Ok(HirProgram {
+        let module_slots = std::mem::take(&mut generated.module_bindings.borrow_mut().slots);
+        Ok((
+            lowered,
             data,
-            module_slots: std::mem::take(&mut generated.module_bindings.borrow_mut().slots),
-            sources,
-            functions: lowered,
-            types: self.type_definitions,
+            module_slots,
             iterators,
             trait_implementations,
-            entry: 0,
-        })
+        ))
     }
 }
 

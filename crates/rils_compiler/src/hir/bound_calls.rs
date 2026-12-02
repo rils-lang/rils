@@ -1,7 +1,7 @@
 //! Resolve associated calls against an instance's declared generic constraints.
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn source_trait_callable(
         &self,
         target: &Type,
@@ -19,9 +19,9 @@ impl FunctionLowerer<'_> {
     /// and calls from an instantiated generic body.
     pub(super) fn concrete_trait_associated_call(
         &mut self,
-        call: &Expr,
+        call: &'a Expr,
         segments: &[String],
-        arguments: &[Expr],
+        arguments: &'a [Expr],
     ) -> Result<Option<HirExpression>, CompileError> {
         let Some((member, owner)) = segments.split_last() else {
             return Ok(None);
@@ -185,10 +185,10 @@ impl FunctionLowerer<'_> {
     }
     pub(super) fn bound_associated_call(
         &mut self,
-        call: &Expr,
-        callee: &Expr,
+        call: &'a Expr,
+        callee: &'a Expr,
         segments: &[String],
-        arguments: &[Expr],
+        arguments: &'a [Expr],
     ) -> Result<Option<HirExpression>, CompileError> {
         let [owner, member] = segments else {
             return Ok(None);
@@ -248,7 +248,7 @@ impl FunctionLowerer<'_> {
         {
             return Ok(Some(HirExpression::CallNative {
                 symbol: symbol.into(),
-                return_type: self.expression_type(call),
+                return_type: self.resolve_native_return_type(symbol, Some(call)),
                 arguments: arguments
                     .iter()
                     .map(|argument| self.expression(argument))

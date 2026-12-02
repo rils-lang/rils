@@ -85,14 +85,9 @@ impl FunctionLowerer<'_> {
                 *slot = Some(kind);
             }
         }
-        let specialized_result =
-            rils_frontend::standard_library::empty_native_self_factory_result_matches(
-                symbol,
-                return_type,
-            ) || rils_builtins::requires_native_callback(symbol);
         let body = HirExpression::CallNative {
             symbol: symbol.to_owned(),
-            return_type: specialized_result.then(|| *return_type.clone()),
+            return_type: *return_type.clone(),
             arguments: (0..count)
                 .map(|local| HirExpression::Local { local, span })
                 .collect(),

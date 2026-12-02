@@ -2,10 +2,10 @@
 
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn resolved_trait_default_call(
         &mut self,
-        call: &Expr,
+        call: &'a Expr,
     ) -> Result<Option<HirExpression>, CompileError> {
         let Some(id) = self.expression_ids.get(call) else {
             return Ok(None);
@@ -33,7 +33,7 @@ impl FunctionLowerer<'_> {
 
     pub(super) fn trait_default_call(
         &mut self,
-        call: &Expr,
+        call: &'a Expr,
         trait_name: &str,
         method: &str,
         receiver: rils_builtins::ReceiverMode,
@@ -44,7 +44,7 @@ impl FunctionLowerer<'_> {
 
     pub(super) fn declared_body_call(
         &mut self,
-        call: &Expr,
+        call: &'a Expr,
         name: &str,
         receiver: rils_builtins::ReceiverMode,
     ) -> Result<HirExpression, CompileError> {

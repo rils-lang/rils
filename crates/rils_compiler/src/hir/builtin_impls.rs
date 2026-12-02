@@ -2,10 +2,10 @@
 
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn builtin_impl_value(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
     ) -> Result<Option<HirExpression>, CompileError> {
         let Some(Type::Function {
             parameters: Some(parameters),

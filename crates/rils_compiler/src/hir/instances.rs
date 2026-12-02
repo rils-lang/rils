@@ -305,8 +305,7 @@ impl<'a> FunctionLowerer<'a> {
         if lowered
             .parameter_types
             .iter()
-            .flatten()
-            .chain(lowered.return_type.iter())
+            .chain(std::iter::once(&lowered.return_type))
             .any(|ty| !ty.is_concrete_type())
         {
             return Err(CompileError::new(
@@ -337,9 +336,9 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn direct_function_call(
         &mut self,
         function: FunctionId,
-        call: &Expr,
-        callee: &Expr,
-        arguments: &[Expr],
+        call: &'a Expr,
+        callee: &'a Expr,
+        arguments: &'a [Expr],
     ) -> Result<HirExpression, CompileError> {
         let types = arguments
             .iter()
