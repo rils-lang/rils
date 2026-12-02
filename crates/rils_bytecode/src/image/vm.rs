@@ -1,833 +1,657 @@
+//! Zero-`Value` linear-stack virtual machine executing flat `VmOp` streams over `VmStack`.
+
+use std::{
+    ptr::{self, NonNull},
+    rc::Rc,
+};
+
 use super::*;
+use crate::image::{
+    borrow::ModuleSlots,
+    instance::LinkedBytecodeInner,
+    vm_op::{SlotRef, VmOp},
+    vm_stack::{StackMark, VmStack},
+};
 
-mod calls;
-pub(super) mod frame;
-mod match_ops;
-mod ordering;
-mod places;
-mod records;
-mod returns;
+mod ops_aggregates;
+pub(super) mod ops_bridge;
+mod ops_calls;
+mod ops_memory;
+mod ops_numeric;
+mod ops_places;
 pub(super) mod setup;
-mod storage;
-mod unary;
 
-pub(super) struct Frame {
-    function: usize,
-    scalar_slots: Option<Box<[u8]>>,
-    registers: frame::Bank<Option<Value>>,
-    locals: frame::Bank<StorageRef>,
-    instruction: usize,
-    return_action: ReturnAction,
-    coerce_return: bool,
+pub(in crate::image) struct CallFrame {
+    pub(super) function: u32,
+    pub(super) pc: u32,
+    pub(super) base: NonNull<u8>,
+    pub(super) mark: StackMark,
+    pub(super) depth: u16,
+    pub(super) return_action: ReturnAction,
 }
 
-enum ReturnAction {
+#[derive(Clone, Copy)]
+pub(super) enum ReturnAction {
     Complete,
-    Register(usize),
+    Register(SlotRef),
     IntoIterator {
-        destination: usize,
+        dst: SlotRef,
     },
     IteratorNext {
-        destination: usize,
-        some_target: usize,
-        none_target: usize,
+        dst: SlotRef,
+        some_target: u32,
+        none_target: u32,
     },
 }
 
 pub(in crate::image) struct VmState {
-    pub(super) module_slots: Option<ModuleSlots>,
-    pub(super) frames: Vec<Frame>,
-    pub(super) steps: usize,
-    pub(super) max_steps: usize,
-    pub(super) max_call_depth: usize,
-    pub(super) field_lookups: RefCell<HashMap<(usize, usize, usize), rils_value::FieldLookup>>,
-    pub(super) record_layouts: RefCell<HashMap<usize, rils_value::LayoutBindings<bool>>>,
-    pub(super) constructors: HashMap<
-        (usize, Vec<Type>, Option<usize>),
-        rils_execution::value::storage::BoundConstructor,
-    >,
-    pub(super) root_is_module_entry: bool,
+    pub(in crate::image) stack: VmStack,
+    pub(in crate::image) frames: Vec<CallFrame>,
+    pub(in crate::image) module_slots: Option<ModuleSlots>,
+    pub(in crate::image) steps: usize,
+    pub(in crate::image) max_steps: usize,
+    pub(in crate::image) max_call_depth: usize,
+    pub(in crate::image) root_is_module_entry: bool,
 }
 
-pub(super) struct VirtualMachine<'a> {
-    pub(super) module: &'a BytecodeModule,
-    pub(super) linked_types: &'a [RuntimeType],
-    pub(super) imports: &'a [host::HostBinding],
-    pub(super) host_value_formatter: &'a Option<Rc<crate::HostValueFormatter>>,
-    pub(super) native_context: &'a Rc<crate::runtime_builtins::NativeOwnedContext>,
+pub(in crate::image) struct VirtualMachine<'a> {
+    pub(super) linked: &'a Rc<LinkedBytecodeInner>,
     pub(super) state: &'a mut VmState,
 }
 
 impl VirtualMachine<'_> {
-    pub(super) fn execute(&mut self) -> Result<Value, BytecodeError> {
-        let module = self.module;
-        loop {
-            let frame = self
-                .state
-                .frames
-                .last_mut()
-                .expect("VM always has an active frame");
-            let function = &module.functions[frame.function];
-            if let Some(slots) = frame.scalar_slots.as_mut() {
-                let plan = function
-                    .scalar_plan
-                    .as_ref()
-                    .expect("scalar frame has a verified plan");
-                if let Some((value, span)) = plan.execute(
-                    function,
-                    slots,
-                    &mut frame.registers,
-                    &mut frame.instruction,
-                    &mut self.state.steps,
-                    self.state.max_steps,
-                )? {
-                    if let Some(value) = self.finish_return(value, span)? {
-                        return Ok(value);
-                    }
-                    continue;
-                }
-            }
-            let instruction = function
-                .instructions
-                .get(frame.instruction)
-                .ok_or_else(|| {
-                    BytecodeError::new(
-                        format!(
-                            "instruction pointer is out of bounds in `{}`",
-                            function.name
-                        ),
-                        function.span,
-                    )
-                })?;
-            if frame.scalar_slots.is_none() {
-                charge_step(&mut self.state.steps, self.state.max_steps, || {
-                    instruction.span
-                })?;
-            }
-            frame.instruction += 1;
-            match instruction.instruction {
-                Instruction::LoadConstant {
-                    destination,
-                    constant,
-                } => {
-                    let value = function.constants[constant].value();
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::LoadFunction {
-                    destination,
-                    function,
-                } => {
-                    let callee = &module.functions[function];
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
-                            capability: callee.capability,
-                            invocation: Default::default(),
-                            function,
-                            name: callee.name.clone(),
-                            parameter_count: callee.parameter_count,
-                            signature: returns::callable_signature(callee, 0),
-                            captures: Vec::new(),
-                            bound_arguments: Vec::new(),
-                        })));
-                }
-                Instruction::BindMethod {
-                    destination,
-                    function,
-                    receiver,
-                } => {
-                    let receiver = self.take_register(receiver, instruction.span)?;
-                    let callee = &module.functions[function];
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
-                            capability: callee.capability,
-                            invocation: Default::default(),
-                            function,
-                            name: callee.name.clone(),
-                            parameter_count: callee.parameter_count - 1,
-                            signature: returns::callable_signature(callee, 1),
-                            captures: Vec::new(),
-                            bound_arguments: vec![receiver],
-                        })));
-                }
-                Instruction::BorrowTemporary {
-                    destination,
-                    source,
-                    mutable,
-                } => {
-                    let value = self.take_register(source, instruction.span)?;
-                    let storage = Rc::new(RefCell::new(StorageSlot::uninitialized(mutable)));
-                    storage.borrow_mut().initialize(value);
-                    self.frame_mut().registers[destination] = Some(Value::from_reference(Rc::new(
-                        ReferenceValue::new_storage(storage, mutable),
-                    )));
-                }
-                Instruction::Reborrow {
-                    destination,
-                    source,
-                    mutable,
-                } => {
-                    let reference = self.take_register(source, instruction.span)?;
-                    let Some(reference) = reference.as_reference() else {
-                        return Err(BytecodeError::new(
-                            "reborrow target is not a reference",
-                            instruction.span,
-                        ));
-                    };
-                    let reference = reference
-                        .reborrow(mutable)
-                        .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from_reference(Rc::new(reference)));
-                }
-                Instruction::CreateClosure {
-                    destination,
-                    function,
-                    ref captures,
-                } => {
-                    let callee = &module.functions[function];
-                    let captures = captures
-                        .iter()
-                        .map(|&local| self.frame().locals[local].clone())
-                        .collect();
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
-                            capability: callee.capability,
-                            invocation: Default::default(),
-                            function,
-                            name: callee.name.clone(),
-                            parameter_count: callee.parameter_count,
-                            signature: returns::callable_signature(callee, 0),
-                            captures,
-                            bound_arguments: Vec::new(),
-                        })));
-                }
-                Instruction::TakePlace {
-                    destination,
-                    ref place,
-                } => {
-                    let place = self.resolve_place(place, instruction.span)?;
-                    let value = self.take_place(&place, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::TakeLocal { destination, local } => {
-                    let value = self.frame().locals[local]
-                        .borrow_mut()
-                        .take()
-                        .map_err(|error| access_error(error, instruction.span))?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::StoreLocal { local, source } => {
-                    let mut value = self.take_register(source, instruction.span)?;
-                    let expected = &self.current_function().local_types[local];
-                    if matches!(expected, Type::Option(_) | Type::Result(_, _)) {
-                        value = self
-                            .native_context
-                            .storage()
-                            .apply_declared(value, expected)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    }
-                    self.frame().locals[local]
-                        .borrow_mut()
-                        .assign(value)
-                        .map_err(|error| assign_error(error, instruction.span))?;
-                }
-                Instruction::DropLocal { local } => {
-                    self.frame().locals[local].borrow_mut().clear();
-                }
-                Instruction::DropRegister { register } => {
-                    self.frame_mut().registers[register] = None;
-                }
-                Instruction::BorrowLocal {
-                    destination,
-                    local,
-                    mutable,
-                } => {
-                    let slot = self.frame().locals[local].clone();
-                    {
-                        let storage = slot.borrow();
-                        storage
-                            .read()
-                            .map_err(|error| access_error(error, instruction.span))?;
-                        if mutable && !storage.is_mutable() {
-                            return Err(BytecodeError::new(
-                                "cannot mutably borrow immutable local",
-                                instruction.span,
-                            ));
-                        }
-                    }
-                    self.frame_mut().registers[destination] = Some(Value::from_reference(Rc::new(
-                        ReferenceValue::new_storage(slot, mutable),
-                    )));
-                }
-                Instruction::BorrowPlace {
-                    destination,
-                    ref place,
-                    mutable,
-                } => {
-                    let place = self.resolve_place(place, instruction.span)?;
-                    if mutable && !self.place_path_is_mutable(&place, instruction.span)? {
-                        return Err(BytecodeError::new(
-                            "cannot mutably borrow through immutable local",
-                            instruction.span,
-                        ));
-                    }
-                    let reference = self.place_reference(&place, mutable, instruction.span)?;
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from_reference(Rc::new(reference)));
-                }
-                Instruction::Dereference {
-                    destination,
-                    source,
-                } => {
-                    let value = self.take_register(source, instruction.span)?;
-                    let Some(reference) = value.as_reference() else {
-                        return Err(BytecodeError::new(
-                            "cannot dereference a non-reference value",
-                            instruction.span,
-                        ));
-                    };
-                    self.frame_mut().registers[destination] = Some(
-                        reference
-                            .read()
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?,
-                    );
-                }
-                Instruction::FollowReference {
-                    destination,
-                    source,
-                } => {
-                    let value = self.take_register(source, instruction.span)?;
-                    let Some(reference) = value.as_reference() else {
-                        return Err(BytecodeError::new(
-                            "cannot dereference a non-reference value",
-                            instruction.span,
-                        ));
-                    };
-                    let nested = reference
-                        .projection_next()
-                        .map_err(|message| BytecodeError::new(message, instruction.span))?
-                        .ok_or_else(|| {
-                            BytecodeError::new(
-                                "cannot dereference a non-reference value",
-                                instruction.span,
-                            )
-                        })?;
-                    self.frame_mut().registers[destination] = Some(Value::from_reference(nested));
-                }
-                Instruction::StoreDereference { reference, source } => {
-                    let reference = self.take_register(reference, instruction.span)?;
-                    let value = self.take_register(source, instruction.span)?;
-                    let Some(reference) = reference.as_reference() else {
-                        return Err(BytecodeError::new(
-                            "assignment target is not a reference",
-                            instruction.span,
-                        ));
-                    };
-                    reference
-                        .write(value)
-                        .map_err(|error| assign_error(error, instruction.span))?;
-                }
-                Instruction::StorePlace { ref place, source } => {
-                    let place = self.resolve_place(place, instruction.span)?;
-                    if !self.place_path_is_mutable(&place, instruction.span)? {
-                        return Err(BytecodeError::new(
-                            "cannot assign through immutable local",
-                            instruction.span,
-                        ));
-                    }
-                    let value = self.take_register(source, instruction.span)?;
-                    self.store_place(&place, value, instruction.span)?;
-                }
-                Instruction::IntoIterator {
-                    destination,
-                    source,
-                } => {
-                    let source = self.take_register(source, instruction.span)?;
-                    let context = self.native_context;
-                    let iterator = match rils_execution::iteration::into_iterator_with_context(
-                        source, context,
-                    )
-                    .map_err(|message| BytecodeError::new(message, instruction.span))?
-                    {
-                        rils_execution::iteration::IntoIteratorResult::Ready(iterator) => iterator,
-                        rils_execution::iteration::IntoIteratorResult::UserDefined(value) => {
-                            let methods = self.iterator_methods(&value).ok_or_else(|| {
-                                BytecodeError::new(
-                                    format!(
-                                        "{} does not implement IntoIterator",
-                                        value.type_name()
-                                    ),
-                                    instruction.span,
-                                )
-                            })?;
-                            if let Some(function) = methods.into_iter {
-                                self.push_script_call(
-                                    function,
-                                    vec![value],
-                                    ReturnAction::IntoIterator { destination },
-                                    instruction.span,
-                                )?;
-                                continue;
-                            }
-                            return Err(BytecodeError::new(
-                                format!("{} has no IntoIterator method", value.type_name()),
-                                instruction.span,
-                            ));
-                        }
-                    };
-                    self.frame_mut().registers[destination] = Some(iterator);
-                }
-                Instruction::Unary {
-                    destination,
-                    operator,
-                    operand,
-                } => {
-                    let operand = self.take_register(operand, instruction.span)?;
-                    self.frame_mut().registers[destination] =
-                        Some(self.unary_value(operator, operand, instruction.span)?);
-                }
-                Instruction::NumericUnary {
-                    destination,
-                    operator,
-                    operand,
-                    kind,
-                } => {
-                    let operand = self.take_register(operand, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(self.numeric_unary_value(
-                        operator,
-                        operand,
-                        kind,
-                        instruction.span,
-                    )?);
-                }
-                Instruction::Cast {
-                    destination,
-                    source,
-                    from: _,
-                    target,
-                } => {
-                    let source = self.take_register(source, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(
-                        crate::numeric::cast_integer(source, target)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?,
-                    );
-                }
-                Instruction::Binary {
-                    destination,
-                    left,
-                    operator,
-                    right,
-                } => {
-                    let left = self.take_register(left, instruction.span)?;
-                    let right = self.take_register(right, instruction.span)?;
-                    let result = self.binary_value(left, operator, right, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(result);
-                }
-                Instruction::IntegerBinary {
-                    destination,
-                    left,
-                    operator,
-                    right,
-                    integer,
-                } => {
-                    let left = self.take_register(left, instruction.span)?;
-                    let right = self.take_register(right, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(
-                        crate::numeric::integer_binary_typed(left, integer, operator, right)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?,
-                    );
-                }
-                Instruction::FloatBinary {
-                    destination,
-                    left,
-                    operator,
-                    right,
-                    float,
-                } => {
-                    let left = self.take_register(left, instruction.span)?;
-                    let right = self.take_register(right, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(
-                        crate::numeric::float_binary_typed(left, float, operator, right)
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?,
-                    );
-                }
-                Instruction::Call {
-                    destination,
-                    function,
-                    ref arguments,
-                } => {
-                    self.ensure_call_capacity(instruction.span)?;
-                    let arguments = self.take_registers(arguments, instruction.span)?;
-                    let callee = &module.functions[function];
-                    returns::check_callable_arguments(callee, &arguments, instruction.span)?;
-                    self.state.frames.push(Frame::new(
-                        function,
-                        callee,
-                        arguments,
-                        &[],
-                        ReturnAction::Register(destination),
-                    ));
-                }
-                Instruction::CallValue {
-                    destination,
-                    callee,
-                    ref arguments,
-                } => {
-                    let callee = self.take_register(callee, instruction.span)?;
-                    let Ok(callee) = callee.into_callable::<crate::value::BytecodeFunctionValue>()
-                    else {
-                        return Err(BytecodeError::new(
-                            "value is not a bytecode callable",
-                            instruction.span,
-                        ));
-                    };
-                    if arguments.len() != callee.parameter_count {
-                        return Err(BytecodeError::new(
-                            format!(
-                                "function `{}` expects {} arguments, found {}",
-                                callee.name,
-                                callee.parameter_count,
-                                arguments.len()
-                            ),
-                            instruction.span,
-                        ));
-                    }
-                    self.ensure_call_capacity(instruction.span)?;
-                    let mut callee = match Rc::try_unwrap(callee) {
-                        Ok(callee) => callee,
-                        Err(callee) if callee.bound_arguments.iter().all(Value::is_copy) => {
-                            (*callee).clone()
-                        }
-                        Err(_) => {
-                            return Err(BytecodeError::new(
-                                "cannot consume a shared method receiver",
-                                instruction.span,
-                            ));
-                        }
-                    };
-                    let capability = crate::value::callable::CallTarget::capability(&callee);
-                    let mut call_arguments = std::mem::take(&mut callee.bound_arguments);
-                    call_arguments.extend(self.take_registers(arguments, instruction.span)?);
-                    let function = callee.function;
-                    let bytecode_function = &module.functions[function];
-                    if callee.captures.len() != bytecode_function.capture_count {
-                        return Err(BytecodeError::new(
-                            "closure environment does not match function layout",
-                            instruction.span,
-                        ));
-                    }
-                    if call_arguments.len() != bytecode_function.parameter_count {
-                        return Err(BytecodeError::new(
-                            "bound function arguments do not match function layout",
-                            instruction.span,
-                        ));
-                    }
-                    returns::check_callable_arguments(
-                        bytecode_function,
-                        &call_arguments,
-                        instruction.span,
-                    )?;
-                    callee
-                        .invocation
-                        .begin(capability)
-                        .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    self.state.frames.push(Frame::new(
-                        function,
-                        bytecode_function,
-                        call_arguments,
-                        &callee.captures,
-                        ReturnAction::Register(destination),
-                    ));
-                }
-                Instruction::CallImport {
-                    destination,
-                    import,
-                    ref arguments,
-                } => {
-                    let arguments = self.take_registers(arguments, instruction.span)?;
-                    let declaration = &module.imports[import];
-                    if let Some(parameters) = &declaration.signature.parameters {
-                        for (parameter, argument) in parameters.iter().zip(&arguments) {
-                            if !parameter.accepts(argument) {
-                                return Err(BytecodeError::new(
-                                    format!(
-                                        "import `{}` argument expects {}, found {}",
-                                        declaration.name,
-                                        parameter,
-                                        argument.type_name()
-                                    ),
-                                    instruction.span,
-                                ));
-                            }
-                        }
-                    }
-                    let arguments = rils_execution::native_arguments::prepare(
-                        Some(&declaration.signature),
-                        arguments,
-                        |value, spec| self.format_value(value, spec, instruction.span),
-                    )?;
-                    let value = self.invoke_import(import, arguments, instruction.span)?;
-                    if !declaration.signature.return_type.accepts(&value) {
-                        return Err(BytecodeError::new(
-                            format!(
-                                "import `{}` returned {}, expected {}",
-                                declaration.name,
-                                value.type_name(),
-                                declaration.signature.return_type
-                            ),
-                            instruction.span,
-                        ));
-                    }
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::CallNative {
-                    destination,
-                    import,
-                    ref arguments,
-                } => {
-                    let arguments = self.take_registers(arguments, instruction.span)?;
-                    let target = &module.native_targets[import];
-                    let expected = target
-                        .needs_result_type()
-                        .then_some(&module.native_imports[import].signature.return_type);
-                    let value =
-                        self.invoke_native(target, arguments, expected, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::Construct {
-                    destination,
-                    type_id,
-                    ref arguments,
-                    variant,
-                    ref fields,
-                } => {
-                    let value =
-                        self.construct(type_id, arguments, variant, fields, instruction.span)?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                ref operation @ (Instruction::BuildTuple { .. }
-                | Instruction::BuildArray { .. }
-                | Instruction::BuildRepeatArray { .. }
-                | Instruction::BuildRange { .. }
-                | Instruction::BuildOptionNone { .. }
-                | Instruction::BuildOptionSome { .. }
-                | Instruction::BuildResultOk { .. }
-                | Instruction::BuildResultErr { .. }
-                | Instruction::BindModuleLocal { .. }
-                | Instruction::InitLocal { .. }) => {
-                    self.execute_storage(operation, instruction.span)?
-                }
-                Instruction::TryResult {
-                    destination,
-                    source,
-                } => {
-                    let result = self.take_register(source, instruction.span)?;
-                    let (structs, enums) = self.type_definitions();
-                    let result = crate::value::sum::try_result(result, &structs, &enums)
-                        .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    match result {
-                        Ok(value) => {
-                            self.frame_mut().registers[destination] = Some(value);
-                        }
-                        Err(error) => {
-                            let expected = &self.current_function().return_type;
-                            if !matches!(expected, Type::Result(_, _)) {
-                                return Err(BytecodeError::new(
-                                    "the `?` operator requires a Result return type",
-                                    instruction.span,
-                                ));
-                            }
-                            let error = self
-                                .native_context
-                                .storage()
-                                .propagate_result_error(error, expected)
-                                .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                            if let Some(value) = self.finish_return(error, instruction.span)? {
-                                return Ok(value);
-                            }
-                        }
-                    }
-                }
-                Instruction::ReadTag {
-                    destination,
-                    source,
-                    type_id,
-                } => {
-                    let tag = self.read_tag(source, type_id, instruction.span)?;
-                    self.frame_mut().registers[destination] =
-                        Some(Value::from(crate::numeric::native_u32(tag)));
-                }
-                Instruction::ProjectField {
-                    destination,
-                    source,
-                    type_id,
-                    variant,
-                    field,
-                    access,
-                } => {
-                    let value = self.project_field(
-                        source,
-                        type_id,
-                        variant,
-                        field,
-                        access,
-                        instruction.span,
-                    )?;
-                    self.frame_mut().registers[destination] = Some(value);
-                }
-                Instruction::Jump { target } => self.frame_mut().instruction = target,
-                Instruction::Branch {
-                    condition,
-                    then_target,
-                    else_target,
-                } => {
-                    let value = self.frame().registers[condition].as_ref().ok_or_else(|| {
-                        BytecodeError::new("branch condition register is empty", instruction.span)
-                    })?;
-                    self.frame_mut().instruction = if condition_value(value, instruction.span)? {
-                        then_target
-                    } else {
-                        else_target
-                    };
-                }
-                Instruction::SwitchTag {
-                    tag,
-                    ref targets,
-                    default,
-                } => {
-                    let value = self.take_register(tag, instruction.span)?;
-                    let Some(discriminant) = crate::numeric::u32_payload(&value) else {
-                        return Err(BytecodeError::new(
-                            "switch tag register must contain u32",
-                            instruction.span,
-                        ));
-                    };
-                    let next = targets
-                        .iter()
-                        .find_map(|&(case, target)| (case == discriminant).then_some(target))
-                        .unwrap_or(default);
-                    self.frame_mut().instruction = next;
-                }
-                Instruction::IteratorNext {
-                    iterator,
-                    destination,
-                    some_target,
-                    none_target,
-                } => {
-                    let script_iterator = match self.frame().registers[iterator].as_ref() {
-                        Some(Value::Native(object)) => {
-                            object.with::<BytecodeIteratorValue, _>(Clone::clone).ok()
-                        }
-                        _ => None,
-                    };
-                    if let Some(iterator) = script_iterator {
-                        let reference = Value::from_reference(Rc::new(
-                            ReferenceValue::new_storage(iterator.storage.clone(), true),
-                        ));
-                        self.push_script_call(
-                            iterator.next_function,
-                            vec![reference],
-                            ReturnAction::IteratorNext {
-                                destination,
-                                some_target,
-                                none_target,
-                            },
-                            instruction.span,
-                        )?;
-                        continue;
-                    }
-                    let item = {
-                        let iterator =
-                            self.frame_mut().registers[iterator]
-                                .as_mut()
-                                .ok_or_else(|| {
-                                    BytecodeError::new(
-                                        "iterator register is empty",
-                                        instruction.span,
-                                    )
-                                })?;
-                        rils_execution::iteration::next_builtin(iterator)
-                            .ok_or_else(|| {
-                                BytecodeError::new(
-                                    format!("{} is not an iterator", iterator.type_name()),
-                                    instruction.span,
-                                )
-                            })?
-                            .map_err(|message| BytecodeError::new(message, instruction.span))?
-                    };
-                    if let Some(item) = item {
-                        self.frame_mut().registers[destination] = Some(item);
-                        self.frame_mut().instruction = some_target;
-                    } else {
-                        self.frame_mut().instruction = none_target;
-                    }
-                }
-                Instruction::Return { source } => {
-                    let value = self.take_register(source, instruction.span)?;
-                    if let Some(value) = self.finish_return(value, instruction.span)? {
-                        return Ok(value);
-                    }
-                }
-                Instruction::MatchFail => {
-                    return Err(BytecodeError::new(
-                        "non-exhaustive match reached at runtime",
-                        instruction.span,
-                    ));
-                }
-            }
-        }
+    #[inline(always)]
+    pub(super) fn layouts(&self) -> &LayoutTable {
+        &self.linked.layout_table
     }
 
-    fn take_register(&mut self, register: usize, span: Span) -> Result<Value, BytecodeError> {
-        self.frame_mut().registers[register]
-            .take()
-            .ok_or_else(|| BytecodeError::new("read from an empty register", span))
-    }
-
-    fn take_registers(
-        &mut self,
-        registers: &[usize],
-        span: Span,
-    ) -> Result<Vec<Value>, BytecodeError> {
-        registers
-            .iter()
-            .map(|&register| self.take_register(register, span))
-            .collect()
-    }
-
-    fn frame(&self) -> &Frame {
+    #[inline(always)]
+    pub(super) fn frame(&self) -> &CallFrame {
         self.state
             .frames
             .last()
             .expect("VM always has an active frame")
     }
 
-    fn frame_mut(&mut self) -> &mut Frame {
+    #[inline(always)]
+    pub(super) fn frame_mut(&mut self) -> &mut CallFrame {
         self.state
             .frames
             .last_mut()
             .expect("VM always has an active frame")
     }
 
-    fn current_function(&self) -> &BytecodeFunction {
-        &self.module.functions[self.frame().function]
+    /// Executes the active frames until the call depth returns to `base_depth`,
+    /// automatically unwinding any frames pushed above `base_depth` on error.
+    pub(super) fn run_until_depth(&mut self, base_depth: usize) -> Result<Value, BytecodeError> {
+        let result = self.run_loop(base_depth);
+        if result.is_err() {
+            self.unwind_to(base_depth);
+        }
+        result
     }
-}
 
-#[inline]
-pub(super) fn charge_step(
-    steps: &mut usize,
-    limit: usize,
-    span: impl FnOnce() -> Span,
-) -> Result<(), BytecodeError> {
-    if *steps >= limit {
-        *steps = steps.saturating_add(1);
-        return Err(step_limit_error(limit, span()));
+    fn run_loop(&mut self, base_depth: usize) -> Result<Value, BytecodeError> {
+        let linked = Rc::clone(self.linked);
+        loop {
+            debug_assert!(self.state.frames.len() > base_depth);
+            let frame_idx = self.state.frames.len() - 1;
+            let fn_idx = self.state.frames[frame_idx].function as usize;
+            let base = self.state.frames[frame_idx].base.as_ptr();
+            let mut pc = self.state.frames[frame_idx].pc as usize;
+            let compiled = &linked.compiled_functions[fn_idx];
+            let plan = &linked.frame_plans[fn_idx];
+            let ops = &compiled.ops;
+            let spans = &compiled.spans;
+
+            // Tight intra-frame hot dispatch loop keeping `pc`, `base`, and `ops` in registers.
+            loop {
+                let Some(&op) = ops.get(pc) else {
+                    let func = &linked.module.functions[fn_idx];
+                    return Err(BytecodeError::new(
+                        format!("instruction pointer is out of bounds in `{}`", func.name),
+                        func.span,
+                    ));
+                };
+                let step = self.state.steps + 1;
+                if step > self.state.max_steps {
+                    return Err(BytecodeError::new(
+                        format!(
+                            "bytecode execution exceeded the {} step limit",
+                            self.state.max_steps
+                        ),
+                        spans[pc],
+                    ));
+                }
+                self.state.steps = step;
+                let op_pc = pc;
+                pc += 1;
+
+                match op {
+                    VmOp::Nop => {}
+                    VmOp::LoadImm8 { dst_off, val } => unsafe {
+                        *base.add(dst_off as usize) = val;
+                    },
+                    VmOp::LoadImm16 { dst_off, val } => unsafe {
+                        ptr::write(base.add(dst_off as usize).cast::<u16>(), val);
+                    },
+                    VmOp::LoadImm32 { dst_off, val } => unsafe {
+                        ptr::write(base.add(dst_off as usize).cast::<u32>(), val);
+                    },
+                    VmOp::LoadImm64 { dst_off, val } => unsafe {
+                        ptr::write(base.add(dst_off as usize).cast::<u64>(), val);
+                    },
+                    VmOp::LoadImm128 { dst_off, idx } => unsafe {
+                        ptr::write(
+                            base.add(dst_off as usize).cast::<i128>(),
+                            compiled.i128_consts[idx as usize],
+                        );
+                    },
+                    VmOp::LoadString { dst, str_idx } => unsafe {
+                        ptr::write(
+                            base.add(dst.byte_offset as usize).cast::<String>(),
+                            compiled.strings[str_idx as usize].clone(),
+                        );
+                        self.mark_slot_init(base, dst);
+                    },
+                    VmOp::Copy4 { dst_off, src_off } => unsafe {
+                        let v = ptr::read(base.add(src_off as usize).cast::<u32>());
+                        ptr::write(base.add(dst_off as usize).cast::<u32>(), v);
+                    },
+                    VmOp::Copy8 { dst_off, src_off } => unsafe {
+                        let v = ptr::read(base.add(src_off as usize).cast::<u64>());
+                        ptr::write(base.add(dst_off as usize).cast::<u64>(), v);
+                    },
+                    VmOp::CopyBitwise {
+                        dst_off,
+                        src_off,
+                        size,
+                    } => unsafe {
+                        ptr::copy_nonoverlapping(
+                            base.add(src_off as usize),
+                            base.add(dst_off as usize),
+                            size as usize,
+                        );
+                    },
+                    VmOp::AddI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        let Some(res) = a.checked_add(b) else {
+                            return Err(BytecodeError::new("integer overflow", spans[op_pc]));
+                        };
+                        ptr::write(base.add(dst_off as usize).cast::<i32>(), res);
+                    },
+                    VmOp::SubI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        let Some(res) = a.checked_sub(b) else {
+                            return Err(BytecodeError::new("integer overflow", spans[op_pc]));
+                        };
+                        ptr::write(base.add(dst_off as usize).cast::<i32>(), res);
+                    },
+                    VmOp::MulI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        let Some(res) = a.checked_mul(b) else {
+                            return Err(BytecodeError::new("integer overflow", spans[op_pc]));
+                        };
+                        ptr::write(base.add(dst_off as usize).cast::<i32>(), res);
+                    },
+                    VmOp::RemI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        if b == 0 {
+                            return Err(BytecodeError::new("division by zero", spans[op_pc]));
+                        }
+                        let Some(res) = a.checked_rem(b) else {
+                            return Err(BytecodeError::new("integer overflow", spans[op_pc]));
+                        };
+                        ptr::write(base.add(dst_off as usize).cast::<i32>(), res);
+                    },
+                    VmOp::LtI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        *base.add(dst_off as usize) = u8::from(a < b);
+                    },
+                    VmOp::LeI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<i32>());
+                        let b = ptr::read(base.add(right_off as usize).cast::<i32>());
+                        *base.add(dst_off as usize) = u8::from(a <= b);
+                    },
+                    VmOp::IntBin {
+                        dst_off,
+                        left_off,
+                        right_off,
+                        op,
+                        kind,
+                    } => unsafe {
+                        ops_numeric::exec_int_bin(
+                            base,
+                            dst_off,
+                            left_off,
+                            right_off,
+                            op,
+                            kind,
+                            spans[op_pc],
+                        )?;
+                    },
+                    VmOp::FloatBin {
+                        dst_off,
+                        left_off,
+                        right_off,
+                        op,
+                        kind,
+                    } => unsafe {
+                        ops_numeric::exec_float_bin(
+                            base,
+                            dst_off,
+                            left_off,
+                            right_off,
+                            op,
+                            kind,
+                            spans[op_pc],
+                        )?;
+                    },
+                    VmOp::NumUnary {
+                        dst_off,
+                        src_off,
+                        op,
+                        kind,
+                    } => unsafe {
+                        ops_numeric::exec_num_unary(
+                            base,
+                            dst_off,
+                            src_off,
+                            op,
+                            kind,
+                            spans[op_pc],
+                        )?;
+                    },
+                    VmOp::IntCast {
+                        dst_off,
+                        src_off,
+                        from,
+                        target,
+                    } => unsafe {
+                        ops_numeric::exec_int_cast(
+                            base,
+                            dst_off,
+                            src_off,
+                            from,
+                            target,
+                            spans[op_pc],
+                        )?;
+                    },
+                    VmOp::Jump { target } => {
+                        pc = target as usize;
+                    }
+                    VmOp::Branch {
+                        cond_off,
+                        then_target,
+                        else_target,
+                    } => {
+                        let cond = unsafe { *base.add(cond_off as usize).cast::<bool>() };
+                        pc = if cond {
+                            then_target as usize
+                        } else {
+                            else_target as usize
+                        };
+                    }
+                    VmOp::SwitchTag {
+                        tag_off,
+                        table_idx,
+                        default,
+                    } => {
+                        let disc = unsafe { ptr::read(base.add(tag_off as usize).cast::<u32>()) };
+                        let table = &compiled.switch_tables[table_idx as usize];
+                        pc = table
+                            .iter()
+                            .find_map(|&(case, target)| (case == disc).then_some(target))
+                            .unwrap_or(default) as usize;
+                    }
+                    VmOp::InitLocal {
+                        local,
+                        src,
+                        module_slot,
+                    } => {
+                        self.exec_init_local(base, plan, local, src, module_slot, spans[op_pc])?;
+                    }
+                    VmOp::StoreLocal { local, src } => {
+                        self.exec_store_local(base, plan, local, src, spans[op_pc])?;
+                    }
+                    VmOp::TakeLocal { dst, local } => {
+                        self.exec_take_local(base, plan, dst, local, spans[op_pc])?;
+                    }
+                    VmOp::BindModuleLocal { local, slot } => {
+                        self.exec_bind_module_local(base, plan, local, slot, spans[op_pc])?;
+                    }
+                    VmOp::DropLocal { local } => {
+                        self.exec_drop_local(base, plan, local);
+                    }
+                    VmOp::DropRegister { reg } => {
+                        self.exec_drop_register(base, reg);
+                    }
+                    VmOp::BorrowLocal {
+                        dst,
+                        local,
+                        mutable,
+                    } => {
+                        self.exec_borrow_local(base, plan, dst, local, mutable, spans[op_pc])?;
+                    }
+                    VmOp::BorrowTemp {
+                        dst,
+                        src,
+                        temp_slot,
+                        mutable,
+                    } => {
+                        self.exec_borrow_temp(
+                            base,
+                            plan,
+                            dst,
+                            src,
+                            temp_slot,
+                            mutable,
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::Reborrow { dst, src, mutable } => {
+                        self.exec_reborrow(base, dst, src, mutable, spans[op_pc])?;
+                    }
+                    VmOp::FollowRef { dst, src } => {
+                        self.exec_follow_ref(base, dst, src, spans[op_pc])?;
+                    }
+                    VmOp::Deref { dst, src } => {
+                        self.exec_deref(base, dst, src, spans[op_pc])?;
+                    }
+                    VmOp::StoreDeref { ref_slot, src } => {
+                        self.exec_store_deref(base, ref_slot, src, spans[op_pc])?;
+                    }
+                    VmOp::TakePlace { dst, place_idx } => {
+                        let place = &compiled.places[place_idx as usize];
+                        self.exec_take_place(base, plan, dst, place, spans[op_pc])?;
+                    }
+                    VmOp::StorePlace { place_idx, src } => {
+                        let place = &compiled.places[place_idx as usize];
+                        self.exec_store_place(base, plan, place, src, spans[op_pc])?;
+                    }
+                    VmOp::BorrowPlace {
+                        dst,
+                        place_idx,
+                        mutable,
+                    } => {
+                        let place = &compiled.places[place_idx as usize];
+                        self.exec_borrow_place(base, plan, dst, place, mutable, spans[op_pc])?;
+                    }
+                    VmOp::ConstructStruct { dst, args_idx } => {
+                        self.exec_construct_struct(
+                            base,
+                            dst,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::ConstructEnum {
+                        dst,
+                        variant,
+                        args_idx,
+                    } => {
+                        self.exec_construct_enum(
+                            base,
+                            dst,
+                            variant,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::BuildTuple { dst, args_idx } => {
+                        self.exec_build_tuple(
+                            base,
+                            dst,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::BuildArray { dst, args_idx } => {
+                        self.exec_build_array(
+                            base,
+                            dst,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::BuildRepeatArray {
+                        dst,
+                        val,
+                        count_off,
+                    } => {
+                        self.exec_build_repeat_array(base, dst, val, count_off, spans[op_pc])?;
+                    }
+                    VmOp::BuildRange { dst, start, end } => {
+                        self.exec_build_range(base, dst, start, end, spans[op_pc])?;
+                    }
+                    VmOp::BuildOptionNone { dst } => {
+                        self.exec_build_option_none(base, dst);
+                    }
+                    VmOp::BuildOptionSome {
+                        dst,
+                        src,
+                        item_offset,
+                    } => {
+                        self.exec_build_option_some(base, dst, src, item_offset);
+                    }
+                    VmOp::BuildResultOk {
+                        dst,
+                        src,
+                        payload_offset,
+                    } => {
+                        self.exec_build_result_ok(base, dst, src, payload_offset);
+                    }
+                    VmOp::BuildResultErr {
+                        dst,
+                        src,
+                        payload_offset,
+                    } => {
+                        self.exec_build_result_err(base, dst, src, payload_offset);
+                    }
+                    VmOp::ReadTag {
+                        dst_off,
+                        src,
+                        type_id,
+                    } => {
+                        self.exec_read_tag(base, dst_off, src, type_id, spans[op_pc])?;
+                    }
+                    VmOp::ProjectField {
+                        dst,
+                        src,
+                        type_id,
+                        variant,
+                        field,
+                        access,
+                    } => {
+                        self.exec_project_field(
+                            base,
+                            dst,
+                            src,
+                            type_id,
+                            variant,
+                            field,
+                            access,
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::LoadFunction { dst, function } => {
+                        self.exec_load_function(base, dst, function);
+                    }
+                    VmOp::BindMethod {
+                        dst,
+                        function,
+                        receiver,
+                    } => {
+                        self.exec_bind_method(base, dst, function, receiver, spans[op_pc])?;
+                    }
+                    VmOp::CreateClosure {
+                        dst,
+                        function,
+                        captures_idx,
+                    } => {
+                        self.exec_create_closure(
+                            base,
+                            plan,
+                            dst,
+                            function,
+                            &compiled.capture_lists[captures_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::CallDirect {
+                        dst,
+                        function,
+                        args_idx,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_direct(
+                            base,
+                            dst,
+                            function,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                        break;
+                    }
+                    VmOp::CallValue {
+                        dst,
+                        callee,
+                        args_idx,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_value(
+                            base,
+                            dst,
+                            callee,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                        break;
+                    }
+                    VmOp::CallNative {
+                        dst,
+                        import,
+                        args_idx,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_native(
+                            base,
+                            dst,
+                            import,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::CallImport {
+                        dst,
+                        import,
+                        args_idx,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_import(
+                            base,
+                            dst,
+                            import,
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
+                    VmOp::UnaryFallback { dst, op, operand } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_unary_fallback(base, dst, op, operand, spans[op_pc])?;
+                    }
+                    VmOp::BinaryFallback {
+                        dst,
+                        left,
+                        op,
+                        right,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_binary_fallback(base, dst, left, op, right, spans[op_pc])?;
+                    }
+                    VmOp::IntoIterator { dst, src } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        let depth_before = self.state.frames.len();
+                        self.exec_into_iterator(base, dst, src, spans[op_pc])?;
+                        if self.state.frames.len() != depth_before {
+                            break;
+                        }
+                    }
+                    VmOp::IteratorNext {
+                        iter,
+                        dst,
+                        some_target,
+                        none_target,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        let depth_before = self.state.frames.len();
+                        self.exec_iterator_next(
+                            base,
+                            iter,
+                            dst,
+                            some_target,
+                            none_target,
+                            spans[op_pc],
+                        )?;
+                        if self.state.frames.len() != depth_before {
+                            break;
+                        }
+                        pc = self.state.frames[frame_idx].pc as usize;
+                    }
+                    VmOp::TryResult { dst, src } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        let depth_before = self.state.frames.len();
+                        if let Some(value) = self.exec_try_result(base, dst, src, spans[op_pc])? {
+                            return Ok(value);
+                        }
+                        if self.state.frames.len() != depth_before {
+                            break;
+                        }
+                    }
+                    VmOp::Return { src } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        if let Some(value) = self.exec_return(base, src, spans[op_pc])? {
+                            return Ok(value);
+                        }
+                        break;
+                    }
+                    VmOp::MatchFail => {
+                        return Err(BytecodeError::new(
+                            "non-exhaustive match reached at runtime",
+                            spans[op_pc],
+                        ));
+                    }
+                }
+            }
+        }
     }
-    *steps += 1;
-    Ok(())
-}
-
-pub(super) fn step_limit_error(limit: usize, span: Span) -> BytecodeError {
-    BytecodeError::new(format!("execution exceeded the {limit} step limit"), span)
 }

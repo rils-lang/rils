@@ -7,6 +7,9 @@
 mod frame_plan;
 mod table;
 
-pub use frame_plan::{DropLocalEntry, FramePlan, SlotPlan};
+pub use frame_plan::{DropLocalEntry, FramePlan, LocalStorageKind, SlotPlan};
 pub use rils_native::LayoutId;
-pub use table::{FieldLayout, LayoutFlags, LayoutTable, VariantCaseLayout, VmLayout, VmLayoutKind};
+pub use table::{
+    BorrowNodeSpec, FieldLayout, LayoutFlags, LayoutTable, VariantCaseLayout, VmLayout,
+    VmLayoutKind,
+};

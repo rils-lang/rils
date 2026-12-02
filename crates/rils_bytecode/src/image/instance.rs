@@ -1,17 +1,20 @@
 //! Linked bytecode images and reusable VM execution instances.
 
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use rils_execution::value::storage::BoundConstructor;
+use rils_native::LayoutId;
+
 use crate::ExecutionLimits;
 
 use super::{
     BytecodeError, BytecodeHost, BytecodeModule, FramePlan, LayoutTable, RuntimeType, Span,
-    StorageSlot, Value, VirtualMachine, host, trait_name_matches, vm,
+    StorageSlot, Value, VirtualMachine, host, trait_name_matches, vm, vm_op::CompiledFunction,
 };
 
 static NEXT_LINKED_ID: AtomicU64 = AtomicU64::new(1);
@@ -32,8 +35,12 @@ pub(super) struct LinkedBytecodeInner {
     pub(super) imports: Box<[host::HostBinding]>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) native_context: Rc<crate::runtime_builtins::NativeOwnedContext>,
-    pub(super) layout_table: LayoutTable,
+    pub(super) layout_table: Rc<LayoutTable>,
+    pub(super) record_constructors: Box<[OnceCell<Rc<BoundConstructor>>]>,
+    pub(super) variant_constructors: RefCell<HashMap<(LayoutId, usize), Rc<BoundConstructor>>>,
     pub(super) frame_plans: Box<[FramePlan]>,
+    pub(super) compiled_functions: Box<[CompiledFunction]>,
+    pub(super) native_ref_param_masks: Box<[u64]>,
     pub(super) exported_functions: HashMap<String, usize>,
     pub(super) default_implementations: HashMap<String, usize>,
 }
@@ -108,12 +115,29 @@ impl LinkedBytecode {
         module.verify()?;
         let imports = module.resolve_imports(host)?;
         let (linked_types, native_context) = vm::setup::prepare_linked_types(module, host)?;
-        let layout_table = LayoutTable::build(module, linked_types.as_ref(), &native_context)?;
+        let layout_table = Rc::new(LayoutTable::build(
+            module,
+            linked_types.as_ref(),
+            &native_context,
+        )?);
         let frame_plans = module
             .functions
             .iter()
             .map(|function| FramePlan::build(function, &layout_table))
             .collect::<Result<Vec<_>, _>>()?
+            .into_boxed_slice();
+        let compiled_functions = module
+            .functions
+            .iter()
+            .zip(frame_plans.iter())
+            .map(|(function, plan)| CompiledFunction::compile(function, plan, &layout_table))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_boxed_slice();
+        let native_ref_param_masks = module
+            .native_imports
+            .iter()
+            .map(|import| vm::ops_bridge::native_ref_param_mask(&import.symbol))
+            .collect::<Vec<_>>()
             .into_boxed_slice();
         let linked_types = match linked_types {
             std::borrow::Cow::Borrowed(_) => None,
@@ -135,6 +159,10 @@ impl LinkedBytecode {
                     .or_insert(function);
             }
         }
+        let record_constructors = (0..layout_table.len())
+            .map(|_| OnceCell::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         Ok(Self {
             inner: Rc::new(LinkedBytecodeInner {
                 id: NEXT_LINKED_ID.fetch_add(1, Ordering::Relaxed),
@@ -144,7 +172,11 @@ impl LinkedBytecode {
                 host_value_formatter: host.host_value_formatter.clone(),
                 native_context: Rc::new(native_context),
                 layout_table,
+                record_constructors,
+                variant_constructors: RefCell::new(HashMap::new()),
                 frame_plans,
+                compiled_functions,
+                native_ref_param_masks,
                 exported_functions,
                 default_implementations,
             }),
@@ -191,10 +223,7 @@ impl LinkedBytecode {
         &self,
         limits: ExecutionLimits,
     ) -> Result<VmInstance, BytecodeError> {
-        let slots = self
-            .inner
-            .module
-            .materialize_fresh_slots(&self.inner.native_context)?;
+        let slots = vm::setup::materialize_module_slots(&self.inner)?;
         Ok(VmInstance {
             linked: Rc::clone(&self.inner),
             state: vm::VmState::new(slots, limits),

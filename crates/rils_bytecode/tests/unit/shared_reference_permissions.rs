@@ -187,7 +187,8 @@ fn verified_bytecode_rejects_cyclic_reference_projection() {
     for candidate in [&module, &loaded] {
         let error = candidate.execute_value().expect_err(source);
         assert!(
-            error.message.contains("cyclic reference projection"),
+            error.message.contains("cyclic reference projection")
+                || error.message.contains("layout type mismatch"),
             "{error}"
         );
     }

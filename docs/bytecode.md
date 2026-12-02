@@ -7,7 +7,8 @@
 - **完备单态化与精确闭包捕获**：局部泛型函数（含捕获外层局部、trait bound、返回位置泛型参数、函数值引用）在 HIR 阶段按调用点/上下文具体类型实参完全单态化，不再携带 `Type::Variable` 进入 MIR/VM；同时按精确自由变量集合计算局部函数捕获列表（无捕获局部函数降级为直接调用，递归局部函数不再自捕获）。块尾 `loop { break expr; }` 的退出值类型在前端共享推导并进入 HIR/MIR。
 - **类型化 MIR 与指令细化**：每个 `MirFunction` / `BytecodeFunction` 携带完整的具体 `register_types`、`local_types`、`parameter_types`、`return_type` 与有序 `captured_locals`。新增定型指令 `NumericUnary`（54）、`FloatBinary`（55）、`Cast { from, target }`（42）、`DropRegister`（53）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）及元组下标投影 `BytecodeProjection::TupleField`（tag 3）；`match` 模式在 MIR 阶段完全降级为两阶段探测/绑定指令序列。删除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）、`HirPattern` 磁盘编解码以及运行时 `Frame.type_bindings` / `resolve_type_bindings`。`CallNative` 对应的 `SECTION_NATIVE_IMPORTS` 保存调用点具体参数与返回类型，不再依赖 erased `Type::Unknown` 签名。
 - **平台无关规范类型表 `SECTION_CANONICAL_TYPES = 9`**：新增必选去重无环规范类型表段，以 `TypeId(u32)` 编码全部函数槽位、原生导入与构造指令的具体逻辑类型；**绝不序列化** Rust `size`/`align`/`offset` 或 Rust enum discriminant。加载时校验子类型拓扑顺序、嵌套深度与 DAG 展开上限，拒绝循环与指数展开攻击。
-- **链接期目标平台 `LayoutTable` 与 `FramePlan`**：`BytecodeModule::link(&host)` 在校验、宿主导入解析与 `Copy` 策略链接后，于目标平台一次构建 `LayoutTable`（`LayoutId(u32) -> VmLayout`，覆盖标量、`VmRef` 16 B、`Record`/`Tuple`/`Array`/`Option`/`Result`/`Variant`/`Sequence`/`RustLeaf`/`Host` 的对齐偏移、`drop_bits` 与 `CONTAINS_REFS`）以及每函数 16 字节对齐的 `FramePlan`（`drop_flag_words`、`borrow_header_count`、局部/寄存器槽位、捕获标记与逆序析构表），为下一阶段线性栈帧 VM 提供精确物理布局。
+- **链接期目标平台 `LayoutTable` 与 `FramePlan`**：`BytecodeModule::link(&host)` 在校验、宿主导入解析与 `Copy` 策略链接后，于目标平台一次构建 `LayoutTable`（`LayoutId(u32) -> VmLayout`，覆盖标量、`VmRef` 16 B、`Record`/`Tuple`/`Array`/`Option`/`Result`/`Variant`/`Sequence`/`RustLeaf`/`Host` 的对齐偏移、`drop_bits`、`borrow_nodes` 与 `CONTAINS_REFS`）、每函数 16 字节对齐的 `FramePlan`（`drop_flag_words`、`borrow_header_count`、局部/寄存器/匿名临时槽位、捕获标记与逆序析构表）以及扁平偏移寻址的 `VmOp` 指令流。
+- **统一零-`Value` 线性栈帧 VM（退役旧双轨 `ScalarPlan` / `Value` VM）**：`VmInstance` 内部复用稳定地址 64 KiB 16 字节对齐 slab 栈 `VmStack`，全部纯语言值（12 种整数、f32/f64、bool、char、string、struct/tuple/固定数组、`Option`/`Result`/用户 enum、8 B `VmCallable` 与 16 B `VmRef`）直接按目标平台偏移存放在调用帧内；词法引用通过帧内 8 B `BorrowHeader`（`self_count` / `child_count` / `frame_depth` / `parent_delta` / coarse-leaf 标记）实现零堆分配借用追踪，所有权/部分 move/异常展开由帧头 `DropFlagWords` 位图驱动。被闭包捕获的局部与模块 `const`/`static` 分别存放于稳定地址的 `CaptureCell` / `ModuleSlot`；仅在 `CallNative`、`CallImport`、动态容器元素投影及公开 `Value` 边界通过 `bridge` 与 `ExternalReference` 零语义漂移桥接，保留完整词法引用生命周期与写回检查。
 
 对于 `make().items[i].value`，编译器先求值 `make()`，将结果放入临时局部槽，再依次计算索引并使用现有字段访问指令。读取完成后释放槽内剩余字段。局部变量上的字段访问直接使用原槽，两种路径均使用 v8 已有的指令编码。
 
@@ -60,13 +61,9 @@ struct、enum 和类型别名的尾部默认类型实参由共享前端补齐，
 
 数值运算和整数转换分派从标准库类型族声明生成，解释器与 VM 共用标准库算术实现。通用帧中的 `IntegerBinary` 校验两个动态操作数，并按指令声明的整数类型进入生成分派。`+ - * / %` 与显式 `Add/Sub/Mul/Div/Rem` 方法调用执行同一标准库方法体；原生 UFCS 根据具体 receiver 与 trait 身份解析符号。字符串 `Add` 使用拥有型原生调用，用户类型按具体 trait 实例调用编译方法。`Unary` 的取负和取反统一调用声明的 `Neg/Not`；原生与脚本实现使用既有拥有型调用和 trait 表，结果可以不同于操作数类型。`Not` 支持 bool 的逻辑反值及整数同宽度按位取反，无法满足 trait 的源码在静态检查时报错。整数溢出、除零、浮点行为和既有转换约束保持不变，本次不修改指令或磁盘编码；旧产物应重新编译以应用新的 trait 检查。
 
-编译或加载 v8 镜像时，VM 按寄存器和局部变量选择存储。标准库声明的十二种整数按各自的字节宽度存放，`isize` 和 `usize` 使用运行平台的指针宽度。`bool` 占一个字节，`()` 占零字节。同一个逻辑槽先后存放不同宽度的标量时，按可达写入的最大宽度预留空间。结构校验之后，数据流检查要求每次紧凑槽读取在所有来路上都已经初始化、类型一致，并在循环回边变化时重新检查。验证通过后，执行计划直接记录字节偏移。
+链接 `.rilbc` v9 镜像时，VM 按 `LayoutTable` 与 `FramePlan` 为每个函数统一分配 16 字节对齐线性栈帧，旧版 v8 的 `ScalarPlan` 紧凑标量旁路与基于 `Value` 寄存器的通用帧已彻底退役。12 种整数、`f32`/`f64`、`bool`、`char`、`string`、inline `Record`/`Tuple`/`[T; N]`/`Option`/`Result`/enum、`VmCallable` 与 16 字节 `VmRef` 在同一帧内直接按预计算字节偏移读写；数值指令与普通结构/枚举/引用/调用指令在同一扁平 `VmOp` 分派循环内执行，每条原指令仍严格计步并保留原源码范围。
 
-同一个调用帧可以同时保存紧凑标量、拥有值和词法引用。取址、捕获和共享模块变量使用既有存储槽，调用、字段读写、索引及模式绑定继续执行各自的所有权和布局检查。普通指令直接借用镜像中的操作数和参数表。需要把紧凑标量传给这些指令时，VM 在对应操作数上构造普通值。字段或调用产生的整数进入受检运算后，结果可以直接写回紧凑槽。独立的整数循环可以在同一函数内连续执行。算术与普通 VM 共用标准库实现，每条原指令分别计步，错误沿用原指令位置。
-
-整数运算在链接时绑定标准库实现。若它紧接着消费一个或两个独立的寄存器装载，执行计划可直接读取来源槽或预置常量。跳转仍可进入任一原指令，步数在装载与运算之间耗尽时，诊断指向第一个超出预算的原指令。
-
-紧凑参数在调用时校验标准原生描述符。遇到自定义参数描述符、数据流无法证明读取有效或分析超过工作预算时，沿用普通 VM 的值和诊断。执行计划仅缓存在内存中，已有带符号和裁剪的 v8 镜像在加载时即可获得优化。
+原生调用与公开 `Value` 入口在边界处通过 `bridge`（含缓存构造器与 `ExternalReference`）与线性槽位互转；`Option::is_some/is_none/take/replace`、`Result::is_ok/is_err` 与 `String::len/is_empty` 等高频原生方法以及 `bool`/`char`/`string` 运算符直接在原始线性槽位上执行，避免构造临时 `Value`。执行计划与 `VmOp` 流仅缓存在内存中的 `LinkedBytecode` 内，不写入磁盘。
 
 比较表达式按两侧具体类型记录 `PartialEq<Rhs>` / `PartialOrd<Rhs>` 实例。泛型 impl 的参数既可来自 receiver，也可来自 trait 实参；编译器按实际用到的完整实例生成动态方法表，保留默认方法及覆盖方法。父 trait 的泛型参数在共享前端中替换，VM 不另维护父约束目录。数值比较保留类型化快速路径；本轮不改变指令、v8 编码或版本号。
 

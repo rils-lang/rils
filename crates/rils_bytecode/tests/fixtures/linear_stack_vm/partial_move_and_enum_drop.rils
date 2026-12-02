@@ -1,0 +1,72 @@
+use core::rc::Rc;
+
+struct Mixed {
+    tag: usize,
+    label: string,
+    owner: Rc<i32>,
+}
+
+struct Inner {
+    x: i32,
+    y: i32,
+}
+
+enum Packet {
+    Pair { keep: Rc<i32>, discard: Rc<i32> },
+    Nested { inner: Inner, tag: i32 },
+}
+
+fn check() -> bool {
+    let keep_rc = Rc::new(11);
+    let drop_rc = Rc::new(22);
+
+    // 1. Mixed Copy + drop struct partial move & reinitialization.
+    {
+        let mut m = Mixed {
+            tag: 40usize,
+            label: "hello",
+            owner: keep_rc.clone(),
+        };
+        assert!(keep_rc.strong_count() == 2usize);
+        let moved_label = m.label;
+        assert!(m.tag == 40usize);
+        assert!(moved_label == "hello");
+        m.label = "world";
+        let final_tag = m.tag + m.label.len();
+        assert!(final_tag == 45usize);
+    }
+    assert!(keep_rc.strong_count() == 1usize);
+
+    // 2. Multi-field non-Copy enum destructuring with wildcard must drop discarded field exactly once.
+    {
+        let packet = Packet::Pair {
+            keep: keep_rc.clone(),
+            discard: drop_rc.clone(),
+        };
+        assert!(keep_rc.strong_count() == 2usize);
+        assert!(drop_rc.strong_count() == 2usize);
+        let kept = match packet {
+            Packet::Pair { keep, discard: _ } => keep,
+            Packet::Nested { inner: _, tag: _ } => keep_rc.clone(),
+        };
+        assert!(keep_rc.strong_count() == 2usize);
+        assert!(drop_rc.strong_count() == 1usize);
+        assert!(kept.strong_count() == 2usize);
+    }
+    assert!(keep_rc.strong_count() == 1usize);
+
+    // 3. Coarse-leaf nested projection inside an enum payload must never touch adjacent stack slots.
+    let mut sentinel = Inner { x: 1, y: 42 };
+    let nested = Packet::Nested {
+        inner: Inner { x: 7, y: 99 },
+        tag: 5,
+    };
+    let extracted = match &nested {
+        Packet::Nested { inner: Inner { x: _, y }, tag } => *y + *tag,
+        Packet::Pair { keep: _, discard: _ } => 0,
+    };
+    sentinel.x = sentinel.x + 1;
+    extracted == 104 && sentinel.y == 42 && sentinel.x == 2
+}
+
+check()

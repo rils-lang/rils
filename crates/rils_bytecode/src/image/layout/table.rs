@@ -15,10 +15,10 @@ use crate::{
     ast::EnumVariant,
     runtime_builtins::NativeOwnedContext,
     types::{FloatType, IntegerType, Type},
-    value::{HostObject, Value, callable::Callable},
+    value::{HostObject, Value},
 };
 
-use super::super::{BytecodeError, BytecodeModule, RuntimeType, Span};
+use super::super::{BytecodeError, BytecodeModule, Instruction, RuntimeType, Span};
 
 /// Compact capability bitset for a resolved [`VmLayout`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -51,6 +51,15 @@ impl LayoutFlags {
     }
 }
 
+/// Metadata describing a single `BorrowHeader` node emitted for a borrowable layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BorrowNodeSpec {
+    pub parent_delta: i16,
+    /// When `true`, nested projections through this node remain pinned to this header
+    /// instead of advancing out of bounds (used for enum payloads and coarse aggregates).
+    pub coarse_leaf: bool,
+}
+
 /// Physical field offset and resolved layout inside a struct, tuple, or record variant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldLayout {
@@ -58,6 +67,8 @@ pub struct FieldLayout {
     pub offset: u32,
     pub layout_id: LayoutId,
     pub drop_bit_offset: u16,
+    /// Relative `BorrowHeader` offset from the enclosing aggregate node (`0` if collapsed).
+    pub borrow_node_offset: u16,
 }
 
 /// Physical payload layout of a single enum variant.
@@ -83,16 +94,22 @@ pub enum VmLayoutKind {
     Callable,
     Tuple {
         fields: Box<[FieldLayout]>,
+        /// `true` when bit 0 tracks whole-aggregate liveness in addition to non-Copy field bits.
+        has_header_bit: bool,
     },
     Record {
         type_id: usize,
         name: String,
         fields: Box<[FieldLayout]>,
+        /// `true` when bit 0 tracks whole-aggregate liveness in addition to non-Copy field bits.
+        has_header_bit: bool,
     },
     Array {
         item: LayoutId,
         length: usize,
         stride: u32,
+        /// `true` when each element has its own `BorrowHeader` subtree (`1 + idx * item.borrow_nodes`).
+        per_elem_borrow: bool,
     },
     Slice {
         item: LayoutId,
@@ -129,6 +146,8 @@ pub struct VmLayout {
     pub size: u32,
     pub align: u16,
     pub drop_bits: u16,
+    /// Number of `BorrowHeader` nodes needed when a slot of this layout is borrowed (always >= 1).
+    pub borrow_nodes: u16,
     pub flags: LayoutFlags,
     pub kind: VmLayoutKind,
     dynamic_layout: OnceCell<Rc<DynamicLayout>>,
@@ -141,6 +160,7 @@ impl std::fmt::Debug for VmLayout {
             .field("size", &self.size)
             .field("align", &self.align)
             .field("drop_bits", &self.drop_bits)
+            .field("borrow_nodes", &self.borrow_nodes)
             .field("flags", &self.flags)
             .field("kind", &self.kind)
             .field("has_dynamic_layout", &self.dynamic_layout.get().is_some())
@@ -186,9 +206,15 @@ impl VmLayout {
 pub struct LayoutTable {
     layouts: Box<[VmLayout]>,
     ids: HashMap<Type, LayoutId>,
+    opaque_value_id: LayoutId,
 }
 
 impl LayoutTable {
+    #[inline]
+    pub(in crate::image) fn opaque_value_layout(&self) -> LayoutId {
+        self.opaque_value_id
+    }
+
     pub(in crate::image) fn build(
         module: &BytecodeModule,
         linked_types: &[RuntimeType],
@@ -203,8 +229,11 @@ impl LayoutTable {
             ref_cache: HashMap::new(),
         };
 
-        // Pre-intern common primitive unit layout so empty tuples / unit variants share ID 0.
+        // Pre-intern common primitive layouts needed by VM instructions and empty tuples/variants.
         builder.intern(&Type::Unit)?;
+        builder.intern(&Type::Bool)?;
+        builder.intern(&Type::Integer(IntegerType::U32))?;
+        builder.intern(&Type::Integer(IntegerType::Usize))?;
 
         for function in &module.functions {
             for ty in &function.local_types {
@@ -217,6 +246,38 @@ impl LayoutTable {
                 builder.intern(ty)?;
             }
             builder.intern(&function.return_type)?;
+            for item in &function.instructions {
+                match &item.instruction {
+                    Instruction::BuildTuple { expected, .. }
+                    | Instruction::BuildArray { expected, .. }
+                    | Instruction::BuildRepeatArray { expected, .. } => {
+                        builder.intern(expected)?;
+                    }
+                    Instruction::BuildOptionNone { item_type, .. }
+                    | Instruction::BuildOptionSome { item_type, .. } => {
+                        builder.intern(&Type::Option(Box::new(item_type.clone())))?;
+                    }
+                    Instruction::BuildResultOk { result_type, .. }
+                    | Instruction::BuildResultErr { result_type, .. } => {
+                        builder.intern(result_type)?;
+                    }
+                    Instruction::Construct {
+                        type_id, arguments, ..
+                    } => {
+                        if let Some(def) = linked_types.get(*type_id) {
+                            let name = match def {
+                                RuntimeType::Struct(s) => s.name.clone(),
+                                RuntimeType::Enum(e) => e.name.clone(),
+                            };
+                            builder.intern(&Type::Named {
+                                name,
+                                arguments: arguments.clone(),
+                            })?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         for import in &module.native_imports {
             if let Some(params) = &import.signature.parameters {
@@ -229,10 +290,40 @@ impl LayoutTable {
         for slot in &module.data {
             builder.intern(&slot.ty)?;
         }
+        // Intern sequence element types in a single bounded pass once container headers
+        // are already registered in `builder.ids`, so `Vec<Point>[0].x` always has a layout
+        // without diverging on non-regular polymorphic recursion (`struct Node<T> { children: Vec<Node<(T,)>> }`).
+        let initial_len = builder.layouts.len();
+        for cursor in 0..initial_len {
+            let item_ty = match &builder.layouts[cursor].kind {
+                VmLayoutKind::Sequence { item_type } => item_type.clone(),
+                _ => None,
+            };
+            if let Some(ty) = item_ty
+                && ty.is_concrete_type()
+            {
+                let _ = builder.intern(&ty);
+            }
+        }
+
+        let opaque_value_id = LayoutId(u32::try_from(builder.layouts.len()).map_err(|_| {
+            BytecodeError::new("linked layout table exceeds u32 capacity", Span::default())
+        })?);
+        builder.layouts.push(VmLayout {
+            ty: Type::Unknown,
+            size: checked_size(size_of::<Value>())?,
+            align: checked_align(align_of::<Value>())?,
+            drop_bits: 1,
+            borrow_nodes: 1,
+            flags: LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS),
+            kind: VmLayoutKind::Opaque,
+            dynamic_layout: OnceCell::new(),
+        });
 
         Ok(Self {
             layouts: builder.layouts.into_boxed_slice(),
             ids: builder.ids,
+            opaque_value_id,
         })
     }
 
@@ -266,6 +357,72 @@ impl LayoutTable {
             .iter()
             .enumerate()
             .map(|(index, layout)| (LayoutId(index as u32), layout))
+    }
+
+    /// Appends `layout.borrow_nodes` node specs in pre-order for a borrow root.
+    ///
+    /// Index 0 of the emitted slice has `parent_delta = 0` (root); every child entry has a
+    /// negative delta pointing to its immediate parent inside the same contiguous header array.
+    pub fn populate_borrow_node_specs(&self, id: LayoutId, out: &mut Vec<BorrowNodeSpec>) {
+        self.populate_borrow_specs_inner(id, 0, out);
+    }
+
+    fn populate_borrow_specs_inner(
+        &self,
+        id: LayoutId,
+        parent_delta: i16,
+        out: &mut Vec<BorrowNodeSpec>,
+    ) {
+        let root_pos = out.len();
+        let layout = self.get(id);
+        let root_coarse = layout.borrow_nodes <= 1
+            && matches!(
+                layout.kind,
+                VmLayoutKind::Tuple { .. }
+                    | VmLayoutKind::Record { .. }
+                    | VmLayoutKind::Array { .. }
+            );
+        out.push(BorrowNodeSpec {
+            parent_delta,
+            coarse_leaf: root_coarse,
+        });
+        if layout.borrow_nodes <= 1 {
+            return;
+        }
+        match &layout.kind {
+            VmLayoutKind::Tuple { fields, .. } | VmLayoutKind::Record { fields, .. } => {
+                for field in fields {
+                    if field.borrow_node_offset == 0 {
+                        continue;
+                    }
+                    let delta = -((out.len() - root_pos) as i16);
+                    debug_assert_eq!(out.len() - root_pos, usize::from(field.borrow_node_offset));
+                    self.populate_borrow_specs_inner(field.layout_id, delta, out);
+                }
+            }
+            VmLayoutKind::Array {
+                item,
+                length,
+                per_elem_borrow: true,
+                ..
+            } => {
+                for _ in 0..*length {
+                    let delta = -((out.len() - root_pos) as i16);
+                    self.populate_borrow_specs_inner(*item, delta, out);
+                }
+            }
+            VmLayoutKind::Option { .. }
+            | VmLayoutKind::Result { .. }
+            | VmLayoutKind::Variant { .. } => {
+                // Single coarse payload child node invariant across variant changes.
+                out.push(BorrowNodeSpec {
+                    parent_delta: -1,
+                    coarse_leaf: true,
+                });
+            }
+            _ => {}
+        }
+        debug_assert_eq!(out.len() - root_pos, usize::from(layout.borrow_nodes));
     }
 }
 
@@ -342,6 +499,7 @@ impl LayoutTableBuilder<'_> {
                 size: checked_size(size_of::<String>())?,
                 align: checked_align(align_of::<String>())?,
                 drop_bits: 1,
+                borrow_nodes: 1,
                 flags: LayoutFlags::NEEDS_DROP,
                 kind: VmLayoutKind::String,
                 dynamic_layout: OnceCell::new(),
@@ -354,6 +512,7 @@ impl LayoutTableBuilder<'_> {
                     size: checked_size(size_of::<usize>() * 2)?,
                     align: checked_align(align_of::<usize>())?,
                     drop_bits: 1,
+                    borrow_nodes: 1,
                     flags: LayoutFlags::COPY
                         .union(LayoutFlags::NEEDS_DROP)
                         .union(LayoutFlags::CONTAINS_REFS),
@@ -366,10 +525,11 @@ impl LayoutTableBuilder<'_> {
             }
             Type::Function { .. } => Ok(VmLayout {
                 ty: ty.clone(),
-                size: checked_size(size_of::<Callable>())?,
-                align: checked_align(align_of::<Callable>())?,
+                size: checked_size(size_of::<usize>())?,
+                align: checked_align(align_of::<usize>())?,
                 drop_bits: 1,
-                flags: LayoutFlags::NEEDS_DROP,
+                borrow_nodes: 1,
+                flags: LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS),
                 kind: VmLayoutKind::Callable,
                 dynamic_layout: OnceCell::new(),
             }),
@@ -383,6 +543,7 @@ impl LayoutTableBuilder<'_> {
                     size: 0,
                     align: 1,
                     drop_bits: 0,
+                    borrow_nodes: 1,
                     flags: if contains_refs {
                         LayoutFlags::CONTAINS_REFS
                     } else {
@@ -413,6 +574,7 @@ impl LayoutTableBuilder<'_> {
             size: layout.size() as u32,
             align: layout.align() as u16,
             drop_bits: 0,
+            borrow_nodes: 1,
             flags: LayoutFlags::COPY.union(LayoutFlags::BITWISE_COPY),
             kind,
             dynamic_layout: OnceCell::new(),
@@ -425,29 +587,17 @@ impl LayoutTableBuilder<'_> {
             .enumerate()
             .map(|(index, element)| (index.to_string(), element.clone()))
             .collect();
-        let (layout, fields, copy, bitwise_copy, needs_drop, contains_refs, drop_bits) =
-            self.compose_fields(&field_specs, None)?;
-        let mut flags = LayoutFlags::empty();
-        if copy {
-            flags = flags.union(LayoutFlags::COPY);
-        }
-        if bitwise_copy {
-            flags = flags.union(LayoutFlags::BITWISE_COPY);
-        }
-        if needs_drop {
-            flags = flags.union(LayoutFlags::NEEDS_DROP);
-        }
-        if contains_refs {
-            flags = flags.union(LayoutFlags::CONTAINS_REFS);
-        }
+        let composed = self.compose_fields(&field_specs, None)?;
         Ok(VmLayout {
             ty: ty.clone(),
-            size: checked_size(layout.size())?,
-            align: checked_align(layout.align())?,
-            drop_bits,
-            flags,
+            size: checked_size(composed.layout.size())?,
+            align: checked_align(composed.layout.align())?,
+            drop_bits: composed.drop_bits,
+            borrow_nodes: composed.borrow_nodes,
+            flags: composed.flags,
             kind: VmLayoutKind::Tuple {
-                fields: fields.into_boxed_slice(),
+                fields: composed.fields.into_boxed_slice(),
+                has_header_bit: composed.has_header_bit,
             },
             dynamic_layout: OnceCell::new(),
         })
@@ -469,12 +619,24 @@ impl LayoutTableBuilder<'_> {
         let copy = item.is_copy();
         let bitwise_copy = item.is_bitwise_copy();
         let item_needs_drop = item.needs_drop();
+        let item_borrow_nodes = usize::from(item.borrow_nodes);
         let needs_drop = item_needs_drop && length > 0;
         let contains_refs = item.contains_refs() && length > 0;
         let drop_bits = if !needs_drop {
             0
         } else if length <= 64 {
             length as u16
+        } else {
+            1
+        };
+        let per_elem_borrow = length > 0
+            && length <= 16
+            && length
+                .checked_mul(item_borrow_nodes)
+                .and_then(|n| n.checked_add(1))
+                .is_some_and(|total| total <= 64);
+        let borrow_nodes = if per_elem_borrow {
+            1 + (length as u16) * (item_borrow_nodes as u16)
         } else {
             1
         };
@@ -496,11 +658,13 @@ impl LayoutTableBuilder<'_> {
             size: checked_size(size)?,
             align: checked_align(item_layout.align())?,
             drop_bits,
+            borrow_nodes,
             flags,
             kind: VmLayoutKind::Array {
                 item: item_id,
                 length,
                 stride: checked_size(stride)?,
+                per_elem_borrow,
             },
             dynamic_layout: OnceCell::new(),
         })
@@ -533,6 +697,7 @@ impl LayoutTableBuilder<'_> {
             size: checked_size(layout.size())?,
             align: checked_align(layout.align())?,
             drop_bits: u16::from(needs_drop),
+            borrow_nodes: 2,
             flags,
             kind: VmLayoutKind::Option {
                 item: item_id,
@@ -585,6 +750,7 @@ impl LayoutTableBuilder<'_> {
             size: checked_size(layout.size())?,
             align: checked_align(layout.align())?,
             drop_bits: u16::from(needs_drop),
+            borrow_nodes: 2,
             flags,
             kind: VmLayoutKind::Result {
                 ok: ok_id,
@@ -606,8 +772,12 @@ impl LayoutTableBuilder<'_> {
                 .iter()
                 .enumerate()
                 .find(|(_, def)| match def {
-                    RuntimeType::Struct(s) => s.name == name,
-                    RuntimeType::Enum(e) => e.name == name,
+                    RuntimeType::Struct(s) => {
+                        s.name == name && s.generic_parameters.len() == arguments.len()
+                    }
+                    RuntimeType::Enum(e) => {
+                        e.name == name && e.generic_parameters.len() == arguments.len()
+                    }
                 })
         {
             match definition {
@@ -624,31 +794,19 @@ impl LayoutTableBuilder<'_> {
                         .map(|f| (f.name.clone(), f.type_annotation.substitute(&bindings)))
                         .collect();
                     let declared_copy = self.native_context.type_is_copy(ty);
-                    let (layout, fields, copy, bitwise_copy, needs_drop, contains_refs, drop_bits) =
-                        self.compose_fields(&field_specs, Some(declared_copy))?;
-                    let mut flags = LayoutFlags::empty();
-                    if copy {
-                        flags = flags.union(LayoutFlags::COPY);
-                    }
-                    if bitwise_copy {
-                        flags = flags.union(LayoutFlags::BITWISE_COPY);
-                    }
-                    if needs_drop {
-                        flags = flags.union(LayoutFlags::NEEDS_DROP);
-                    }
-                    if contains_refs {
-                        flags = flags.union(LayoutFlags::CONTAINS_REFS);
-                    }
+                    let composed = self.compose_fields(&field_specs, Some(declared_copy))?;
                     return Ok(VmLayout {
                         ty: ty.clone(),
-                        size: checked_size(layout.size())?,
-                        align: checked_align(layout.align())?,
-                        drop_bits,
-                        flags,
+                        size: checked_size(composed.layout.size())?,
+                        align: checked_align(composed.layout.align())?,
+                        drop_bits: composed.drop_bits,
+                        borrow_nodes: composed.borrow_nodes,
+                        flags: composed.flags,
                         kind: VmLayoutKind::Record {
                             type_id,
                             name: def.name.clone(),
-                            fields: fields.into_boxed_slice(),
+                            fields: composed.fields.into_boxed_slice(),
+                            has_header_bit: composed.has_header_bit,
                         },
                         dynamic_layout: OnceCell::new(),
                     });
@@ -672,8 +830,9 @@ impl LayoutTableBuilder<'_> {
         }
 
         // Builtin / opaque / sequence / host types.
+        // In Stage 3, Sequence/RustLeaf/Opaque slots store inline `Value` handles
+        // until Stage 4 migrates stdlib containers to raw `RawNativeFn` slots.
         if let Ok(dynamic) = self.native_context.layout(ty) {
-            let alloc = dynamic.layout();
             let contains_refs = self.type_contains_refs(ty);
             if dynamic.is_sequence() {
                 let mut flags = LayoutFlags::NEEDS_DROP;
@@ -684,9 +843,10 @@ impl LayoutTableBuilder<'_> {
                 let _ = cell.set(dynamic.clone());
                 return Ok(VmLayout {
                     ty: ty.clone(),
-                    size: checked_size(alloc.size())?,
-                    align: checked_align(alloc.align())?,
+                    size: checked_size(size_of::<Value>())?,
+                    align: checked_align(align_of::<Value>())?,
                     drop_bits: 1,
+                    borrow_nodes: 1,
                     flags,
                     kind: VmLayoutKind::Sequence {
                         item_type: dynamic.sequence_item_type().cloned(),
@@ -695,17 +855,9 @@ impl LayoutTableBuilder<'_> {
                 });
             }
             let copy = dynamic.is_copy();
-            let bitwise_copy = dynamic.is_bitwise_copy();
-            let needs_drop = !bitwise_copy;
-            let mut flags = LayoutFlags::empty();
+            let mut flags = LayoutFlags::NEEDS_DROP;
             if copy {
                 flags = flags.union(LayoutFlags::COPY);
-            }
-            if bitwise_copy {
-                flags = flags.union(LayoutFlags::BITWISE_COPY);
-            }
-            if needs_drop {
-                flags = flags.union(LayoutFlags::NEEDS_DROP);
             }
             if contains_refs {
                 flags = flags.union(LayoutFlags::CONTAINS_REFS);
@@ -714,9 +866,10 @@ impl LayoutTableBuilder<'_> {
             let _ = cell.set(dynamic);
             return Ok(VmLayout {
                 ty: ty.clone(),
-                size: checked_size(alloc.size())?,
-                align: checked_align(alloc.align())?,
-                drop_bits: u16::from(needs_drop),
+                size: checked_size(size_of::<Value>())?,
+                align: checked_align(align_of::<Value>())?,
+                drop_bits: 1,
+                borrow_nodes: 1,
                 flags,
                 kind: VmLayoutKind::RustLeaf,
                 dynamic_layout: cell,
@@ -738,6 +891,7 @@ impl LayoutTableBuilder<'_> {
                 size: checked_size(size_of::<Rc<HostObject>>())?,
                 align: checked_align(align_of::<Rc<HostObject>>())?,
                 drop_bits: 1,
+                borrow_nodes: 1,
                 flags,
                 kind: VmLayoutKind::Host {
                     name: host.name.clone(),
@@ -746,7 +900,13 @@ impl LayoutTableBuilder<'_> {
             });
         }
 
-        // Remaining runtime-only opaque values (e.g. builtin iterators without a DynamicLayout).
+        // Remaining runtime-only opaque builtin values (e.g. builtin iterators without a DynamicLayout).
+        if rils_builtins::builtin(name).is_none() {
+            return Err(BytecodeError::new(
+                format!("unknown type `{name}`"),
+                Span::default(),
+            ));
+        }
         let copy = self.native_context.type_is_copy(ty);
         let contains_refs = self.type_contains_refs(ty);
         let mut flags = LayoutFlags::NEEDS_DROP;
@@ -761,6 +921,7 @@ impl LayoutTableBuilder<'_> {
             size: checked_size(size_of::<Value>())?,
             align: checked_align(align_of::<Value>())?,
             drop_bits: 1,
+            borrow_nodes: 1,
             flags,
             kind: VmLayoutKind::Opaque,
             dynamic_layout: OnceCell::new(),
@@ -787,6 +948,7 @@ impl LayoutTableBuilder<'_> {
         let mut all_bitwise_copy = true;
         let mut any_needs_drop = false;
         let mut any_contains_refs = false;
+        let mut max_payload_drop_bits: u16 = 0;
 
         for variant in &def.variants {
             let (variant_name, payload_id) = match variant {
@@ -813,6 +975,7 @@ impl LayoutTableBuilder<'_> {
             all_bitwise_copy &= payload_entry.is_bitwise_copy();
             any_needs_drop |= payload_entry.needs_drop();
             any_contains_refs |= payload_entry.contains_refs();
+            max_payload_drop_bits = max_payload_drop_bits.max(payload_entry.drop_bits);
             variants.push(VariantCaseLayout {
                 name: variant_name,
                 payload_layout: payload_id,
@@ -831,6 +994,13 @@ impl LayoutTableBuilder<'_> {
         let copy = all_copy && declared_copy;
         let bitwise_copy = all_bitwise_copy && declared_copy;
         let needs_drop = !copy || any_needs_drop;
+        let drop_bits = if !needs_drop {
+            0
+        } else {
+            1u16.checked_add(max_payload_drop_bits).ok_or_else(|| {
+                BytecodeError::new("enum drop-flag bit count exceeds u16", Span::default())
+            })?
+        };
         let mut flags = LayoutFlags::empty();
         if copy {
             flags = flags.union(LayoutFlags::COPY);
@@ -848,7 +1018,8 @@ impl LayoutTableBuilder<'_> {
             ty: ty.clone(),
             size: checked_size(layout.size())?,
             align: checked_align(layout.align())?,
-            drop_bits: u16::from(needs_drop),
+            drop_bits,
+            borrow_nodes: 2,
             flags,
             kind: VmLayoutKind::Variant {
                 type_id,
@@ -870,32 +1041,20 @@ impl LayoutTableBuilder<'_> {
         if let Some(&id) = self.ids.get(&synthetic_ty) {
             return Ok(id);
         }
-        let (layout, fields, copy, bitwise_copy, needs_drop, contains_refs, drop_bits) =
-            self.compose_fields(field_specs, None)?;
-        let mut flags = LayoutFlags::empty();
-        if copy {
-            flags = flags.union(LayoutFlags::COPY);
-        }
-        if bitwise_copy {
-            flags = flags.union(LayoutFlags::BITWISE_COPY);
-        }
-        if needs_drop {
-            flags = flags.union(LayoutFlags::NEEDS_DROP);
-        }
-        if contains_refs {
-            flags = flags.union(LayoutFlags::CONTAINS_REFS);
-        }
+        let composed = self.compose_fields(field_specs, None)?;
         let id = LayoutId(u32::try_from(self.layouts.len()).map_err(|_| {
             BytecodeError::new("linked layout table exceeds u32 capacity", Span::default())
         })?);
         self.layouts.push(VmLayout {
             ty: synthetic_ty.clone(),
-            size: checked_size(layout.size())?,
-            align: checked_align(layout.align())?,
-            drop_bits,
-            flags,
+            size: checked_size(composed.layout.size())?,
+            align: checked_align(composed.layout.align())?,
+            drop_bits: composed.drop_bits,
+            borrow_nodes: composed.borrow_nodes,
+            flags: composed.flags,
             kind: VmLayoutKind::Tuple {
-                fields: fields.into_boxed_slice(),
+                fields: composed.fields.into_boxed_slice(),
+                has_header_bit: composed.has_header_bit,
             },
             dynamic_layout: OnceCell::new(),
         });
@@ -903,19 +1062,20 @@ impl LayoutTableBuilder<'_> {
         Ok(id)
     }
 
-    #[allow(clippy::type_complexity)]
     fn compose_fields(
         &mut self,
         field_specs: &[(String, Type)],
         declared_copy: Option<bool>,
-    ) -> Result<(Layout, Vec<FieldLayout>, bool, bool, bool, bool, u16), BytecodeError> {
+    ) -> Result<ComposedFields, BytecodeError> {
         let mut layout = Layout::new::<()>();
         let mut fields = Vec::with_capacity(field_specs.len());
         let mut all_copy = true;
         let mut all_bitwise_copy = true;
         let mut any_needs_drop = false;
+        let mut any_zero_drop_field = false;
         let mut any_contains_refs = false;
         let mut drop_bit_cursor = 0u16;
+        let mut borrow_node_cursor: usize = 1;
 
         for (name, field_ty) in field_specs {
             let field_id = self.intern(field_ty)?;
@@ -929,8 +1089,14 @@ impl LayoutTableBuilder<'_> {
             })?;
             layout = extended;
             let field_drop_bits = field_entry.drop_bits;
+            if field_drop_bits == 0 {
+                any_zero_drop_field = true;
+            }
             let drop_bit_offset = drop_bit_cursor;
             drop_bit_cursor = drop_bit_cursor.saturating_add(field_drop_bits);
+            let field_borrow_nodes = usize::from(field_entry.borrow_nodes);
+            let borrow_node_offset = borrow_node_cursor;
+            borrow_node_cursor = borrow_node_cursor.saturating_add(field_borrow_nodes);
             all_copy &= field_entry.is_copy();
             all_bitwise_copy &= field_entry.is_bitwise_copy();
             any_needs_drop |= field_entry.needs_drop();
@@ -940,6 +1106,7 @@ impl LayoutTableBuilder<'_> {
                 offset: checked_size(offset)?,
                 layout_id: field_id,
                 drop_bit_offset,
+                borrow_node_offset: borrow_node_offset as u16,
             });
         }
         let layout = layout.pad_to_align();
@@ -947,28 +1114,65 @@ impl LayoutTableBuilder<'_> {
         let bitwise_copy =
             declared_copy.map_or(all_bitwise_copy, |declared| all_bitwise_copy && declared);
         let needs_drop = !copy || any_needs_drop;
-        let drop_bits = if !needs_drop {
-            0
+        let (drop_bits, has_header_bit) = if !needs_drop {
+            (0, false)
+        } else if !any_needs_drop {
+            // Non-Copy struct/tuple with only Copy fields (or empty): single whole-alive bit.
+            (1, true)
+        } else if !copy && any_zero_drop_field {
+            // Non-Copy struct/tuple mixing Copy fields and drop fields: reserve bit 0 as
+            // whole-alive flag so moving a drop field leaves Copy fields readable while
+            // moving the entire aggregate marks all fields moved.
+            for field in &mut fields {
+                field.drop_bit_offset = field.drop_bit_offset.saturating_add(1);
+            }
+            (drop_bit_cursor.saturating_add(1), true)
         } else {
-            drop_bit_cursor.max(1)
+            (drop_bit_cursor.max(1), false)
         };
-        Ok((
+        let borrow_nodes = if borrow_node_cursor <= 64 {
+            borrow_node_cursor as u16
+        } else {
+            for field in &mut fields {
+                field.borrow_node_offset = 0;
+            }
+            1
+        };
+        let mut flags = LayoutFlags::empty();
+        if copy {
+            flags = flags.union(LayoutFlags::COPY);
+        }
+        if bitwise_copy {
+            flags = flags.union(LayoutFlags::BITWISE_COPY);
+        }
+        if needs_drop {
+            flags = flags.union(LayoutFlags::NEEDS_DROP);
+        }
+        if any_contains_refs {
+            flags = flags.union(LayoutFlags::CONTAINS_REFS);
+        }
+        Ok(ComposedFields {
             layout,
             fields,
-            copy,
-            bitwise_copy,
-            needs_drop,
-            any_contains_refs,
+            flags,
             drop_bits,
-        ))
+            has_header_bit,
+            borrow_nodes,
+        })
     }
 
     fn type_contains_refs(&mut self, ty: &Type) -> bool {
         let mut visited = HashSet::new();
-        self.type_contains_refs_inner(ty, &mut visited)
+        let mut visited_defs = HashSet::new();
+        self.type_contains_refs_inner(ty, &mut visited, &mut visited_defs)
     }
 
-    fn type_contains_refs_inner(&mut self, ty: &Type, visited: &mut HashSet<Type>) -> bool {
+    fn type_contains_refs_inner(
+        &mut self,
+        ty: &Type,
+        visited: &mut HashSet<Type>,
+        visited_defs: &mut HashSet<String>,
+    ) -> bool {
         if let Some(&cached) = self.ref_cache.get(ty) {
             return cached;
         }
@@ -979,66 +1183,83 @@ impl LayoutTableBuilder<'_> {
             Type::Reference { .. } => true,
             Type::Tuple(items) => items
                 .iter()
-                .any(|item| self.type_contains_refs_inner(item, visited)),
+                .any(|item| self.type_contains_refs_inner(item, visited, visited_defs)),
             Type::Array { element, length } => {
-                *length > 0 && self.type_contains_refs_inner(element, visited)
+                *length > 0 && self.type_contains_refs_inner(element, visited, visited_defs)
             }
             Type::Slice(element) | Type::Option(element) => {
-                self.type_contains_refs_inner(element, visited)
+                self.type_contains_refs_inner(element, visited, visited_defs)
             }
             Type::Result(ok, err) => {
-                self.type_contains_refs_inner(ok, visited)
-                    || self.type_contains_refs_inner(err, visited)
+                self.type_contains_refs_inner(ok, visited, visited_defs)
+                    || self.type_contains_refs_inner(err, visited, visited_defs)
             }
             Type::Named { name, arguments } => {
                 if arguments
                     .iter()
-                    .any(|arg| self.type_contains_refs_inner(arg, visited))
+                    .any(|arg| self.type_contains_refs_inner(arg, visited, visited_defs))
                 {
                     true
                 } else if let Some(def) = self.linked_types.iter().find(|def| match def {
-                    RuntimeType::Struct(s) => s.name == *name,
-                    RuntimeType::Enum(e) => e.name == *name,
+                    RuntimeType::Struct(s) => {
+                        s.name == *name && s.generic_parameters.len() == arguments.len()
+                    }
+                    RuntimeType::Enum(e) => {
+                        e.name == *name && e.generic_parameters.len() == arguments.len()
+                    }
                 }) {
-                    match def {
-                        RuntimeType::Struct(s) if !s.opaque_native => {
-                            let bindings: HashMap<String, Type> = s
-                                .generic_parameters
-                                .iter()
-                                .zip(arguments)
-                                .map(|(p, a)| (p.name.clone(), a.clone()))
-                                .collect();
-                            s.fields.iter().any(|field| {
-                                self.type_contains_refs_inner(
-                                    &field.type_annotation.substitute(&bindings),
-                                    visited,
-                                )
-                            })
-                        }
-                        RuntimeType::Enum(e) => {
-                            let bindings: HashMap<String, Type> = e
-                                .generic_parameters
-                                .iter()
-                                .zip(arguments)
-                                .map(|(p, a)| (p.name.clone(), a.clone()))
-                                .collect();
-                            e.variants.iter().any(|variant| match variant {
-                                EnumVariant::Unit { .. } => false,
-                                EnumVariant::Tuple { fields, .. } => fields.iter().any(|field| {
-                                    self.type_contains_refs_inner(
-                                        &field.substitute(&bindings),
-                                        visited,
-                                    )
-                                }),
-                                EnumVariant::Record { fields, .. } => fields.iter().any(|field| {
+                    if !visited_defs.insert(name.clone()) {
+                        false
+                    } else {
+                        let body_has_refs = match def {
+                            RuntimeType::Struct(s) if !s.opaque_native => {
+                                let bindings: HashMap<String, Type> = s
+                                    .generic_parameters
+                                    .iter()
+                                    .zip(arguments)
+                                    .map(|(p, a)| (p.name.clone(), a.clone()))
+                                    .collect();
+                                s.fields.iter().any(|field| {
                                     self.type_contains_refs_inner(
                                         &field.type_annotation.substitute(&bindings),
                                         visited,
+                                        visited_defs,
                                     )
-                                }),
-                            })
-                        }
-                        RuntimeType::Struct(_) => false,
+                                })
+                            }
+                            RuntimeType::Enum(e) => {
+                                let bindings: HashMap<String, Type> = e
+                                    .generic_parameters
+                                    .iter()
+                                    .zip(arguments)
+                                    .map(|(p, a)| (p.name.clone(), a.clone()))
+                                    .collect();
+                                e.variants.iter().any(|variant| match variant {
+                                    EnumVariant::Unit { .. } => false,
+                                    EnumVariant::Tuple { fields, .. } => {
+                                        fields.iter().any(|field| {
+                                            self.type_contains_refs_inner(
+                                                &field.substitute(&bindings),
+                                                visited,
+                                                visited_defs,
+                                            )
+                                        })
+                                    }
+                                    EnumVariant::Record { fields, .. } => {
+                                        fields.iter().any(|field| {
+                                            self.type_contains_refs_inner(
+                                                &field.type_annotation.substitute(&bindings),
+                                                visited,
+                                                visited_defs,
+                                            )
+                                        })
+                                    }
+                                })
+                            }
+                            RuntimeType::Struct(_) => false,
+                        };
+                        visited_defs.remove(name);
+                        body_has_refs
                     }
                 } else {
                     false
@@ -1047,9 +1268,20 @@ impl LayoutTableBuilder<'_> {
             _ => false,
         };
         visited.remove(ty);
-        self.ref_cache.insert(ty.clone(), result);
+        if result || visited_defs.is_empty() {
+            self.ref_cache.insert(ty.clone(), result);
+        }
         result
     }
+}
+
+struct ComposedFields {
+    layout: Layout,
+    fields: Vec<FieldLayout>,
+    flags: LayoutFlags,
+    drop_bits: u16,
+    has_header_bit: bool,
+    borrow_nodes: u16,
 }
 
 fn checked_size(size: usize) -> Result<u32, BytecodeError> {

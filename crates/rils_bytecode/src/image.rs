@@ -6,33 +6,34 @@ use std::{
 
 use crate::{
     ast::{BinaryOp, UnaryOp},
-    environment::{AccessError, AssignError, StorageRef, StorageSlot},
+    environment::{AssignError, StorageSlot},
     hir::{HirLiteral, HirTypeDefinition},
     mir::{
         MirFieldAccess, MirFunction, MirInstruction, MirNumericUnaryKind, MirProgram, MirTerminator,
     },
     source::{SourceFile, SourceId, Span},
     types::{FloatType, FunctionSignature, IntegerType, Type},
-    value::{
-        BytecodeFunctionValue, BytecodeIteratorValue, EnumType, ReferenceValue, StructType, Value,
-    },
+    value::{BytecodeIteratorValue, EnumType, ReferenceValue, StructType, Value},
 };
 
+mod borrow;
+mod bridge;
 mod compiler;
 mod copy_targets;
 mod core_imports;
 mod error;
 mod format;
-mod formatting;
 mod host;
 mod instance;
 mod instruction;
 pub mod layout;
 mod native_import;
 mod operators;
-mod scalar;
+mod raw_ops;
 mod verifier;
 mod vm;
+mod vm_op;
+mod vm_stack;
 
 pub(crate) use compiler::compile_program_with_host_and_session;
 #[cfg(test)]
@@ -45,8 +46,8 @@ pub use host::{BYTECODE_HOST_ABI_VERSION, BytecodeHost, BytecodeHostHandler, Byt
 pub use instance::{FunctionHandle, LinkedBytecode, VmInstance};
 use instruction::Instruction;
 pub use layout::{
-    DropLocalEntry, FieldLayout, FramePlan, LayoutFlags, LayoutId, LayoutTable, SlotPlan,
-    VariantCaseLayout, VmLayout, VmLayoutKind,
+    DropLocalEntry, FieldLayout, FramePlan, LayoutFlags, LayoutId, LayoutTable, LocalStorageKind,
+    SlotPlan, VariantCaseLayout, VmLayout, VmLayoutKind,
 };
 use operators::*;
 use vm::VirtualMachine;
@@ -61,12 +62,10 @@ pub use rils_host::{
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
 
-type ModuleSlots = Rc<Vec<Option<StorageRef>>>;
-
 #[derive(Clone)]
 pub struct BytecodeModule {
     data: Vec<rils_frontend::constant_data::DataSlot>,
-    instance_data: Option<Rc<std::cell::OnceCell<ModuleSlots>>>,
+    instance_data: Option<Rc<std::cell::OnceCell<borrow::ModuleSlots>>>,
     sources: Vec<SourceFile>,
     functions: Vec<BytecodeFunction>,
     types: Vec<RuntimeType>,
@@ -126,7 +125,6 @@ enum RuntimeType {
 
 #[derive(Clone)]
 struct BytecodeFunction {
-    scalar_plan: Option<Rc<scalar::ScalarPlan>>,
     capability: rils_frontend::semantic::CallableKind,
     parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
     name: String,
@@ -150,9 +148,6 @@ impl BytecodeModule {
     fn verify_and_link(mut self) -> Result<Self, BytecodeError> {
         self.verify()?;
         self.link_native_imports()?;
-        for function in &mut self.functions {
-            function.scalar_plan = scalar::ScalarPlan::verify(function).map(Rc::new);
-        }
         Ok(self)
     }
 
@@ -162,55 +157,24 @@ impl BytecodeModule {
         instance.instance_data = Some(Rc::default());
         instance
     }
+
     fn initial_slots(
         &self,
-        context: &crate::runtime_builtins::NativeOwnedContext,
-    ) -> Result<Option<ModuleSlots>, BytecodeError> {
+        linked: &Rc<instance::LinkedBytecodeInner>,
+    ) -> Result<Option<borrow::ModuleSlots>, BytecodeError> {
         if self.data.is_empty() {
             return Ok(None);
         }
         if let Some(existing) = self.instance_data.as_ref().and_then(|cell| cell.get()) {
-            return Ok(Some(existing.clone()));
+            return Ok(Some(Rc::clone(existing)));
         }
-        let slots = self.materialize_data_slots(context)?;
+        let Some(slots) = vm::setup::materialize_module_slots(linked)? else {
+            return Ok(None);
+        };
         if let Some(cell) = &self.instance_data {
-            let _ = cell.set(slots.clone());
+            let _ = cell.set(Rc::clone(&slots));
         }
         Ok(Some(slots))
-    }
-
-    fn materialize_fresh_slots(
-        &self,
-        context: &crate::runtime_builtins::NativeOwnedContext,
-    ) -> Result<Option<ModuleSlots>, BytecodeError> {
-        if self.data.is_empty() {
-            return Ok(None);
-        }
-        self.materialize_data_slots(context).map(Some)
-    }
-
-    fn materialize_data_slots(
-        &self,
-        context: &crate::runtime_builtins::NativeOwnedContext,
-    ) -> Result<ModuleSlots, BytecodeError> {
-        let slots = self
-            .data
-            .iter()
-            .map(|item| {
-                let value =
-                    rils_execution::constant_data::materialize(&item.value, &item.ty, context)
-                        .map_err(|message| BytecodeError::new(message, Span::default()))?;
-                Ok(Some(Rc::new(RefCell::new(
-                    rils_execution::environment::StorageSlot::from_module_value(
-                        value,
-                        item.mutable,
-                        item.constant,
-                        item.ty.clone(),
-                    ),
-                ))))
-            })
-            .collect::<Result<Vec<_>, BytecodeError>>()?;
-        Ok(Rc::new(slots))
     }
 
     pub fn sources(&self) -> &[SourceFile] {
@@ -372,11 +336,8 @@ impl BytecodeModule {
                 bytecode_function.span,
             ));
         }
-        self.verify()?;
-        let imports = self.resolve_imports(host)?;
-        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
-        let native_context = Rc::new(native_context);
-        let slots = self.initial_slots(&native_context)?;
+        let linked = self.link(host)?;
+        let slots = self.initial_slots(&linked.inner)?;
         let mut state = vm::VmState::new(
             slots,
             crate::ExecutionLimits {
@@ -384,15 +345,7 @@ impl BytecodeModule {
                 ..crate::ExecutionLimits::default()
             },
         );
-        VirtualMachine::from_parts(
-            self,
-            &linked_types,
-            &imports,
-            &host.host_value_formatter,
-            &native_context,
-            &mut state,
-        )
-        .run_function(function, arguments)
+        VirtualMachine::from_linked(&linked.inner, &mut state).run_function(function, arguments)
     }
 
     pub fn execute(&self) -> Result<rils_execution::RilsValue, BytecodeError> {
@@ -491,20 +444,10 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        let imports = self.resolve_imports(host)?;
-        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
-        let native_context = Rc::new(native_context);
-        let slots = self.initial_slots(&native_context)?;
+        let linked = self.link(host)?;
+        let slots = self.initial_slots(&linked.inner)?;
         let mut state = vm::VmState::new(slots, limits);
-        VirtualMachine::from_parts(
-            self,
-            &linked_types,
-            &imports,
-            &host.host_value_formatter,
-            &native_context,
-            &mut state,
-        )
-        .run_entry()
+        VirtualMachine::from_linked(&linked.inner, &mut state).run_entry()
     }
 
     /// Calls a named bytecode function without executing the module entry point.
@@ -592,8 +535,7 @@ impl BytecodeModule {
         host: &BytecodeHost,
         limits: crate::ExecutionLimits,
     ) -> Result<Value, BytecodeError> {
-        self.verify()?;
-        let imports = self.resolve_imports(host)?;
+        let linked = self.link(host)?;
         let function = self
             .functions
             .iter()
@@ -610,19 +552,9 @@ impl BytecodeModule {
                 Span::default(),
             ));
         }
-        let (linked_types, native_context) = vm::setup::prepare_linked_types(self, host)?;
-        let native_context = Rc::new(native_context);
-        let slots = self.initial_slots(&native_context)?;
+        let slots = self.initial_slots(&linked.inner)?;
         let mut state = vm::VmState::new(slots, limits);
-        VirtualMachine::from_parts(
-            self,
-            &linked_types,
-            &imports,
-            &host.host_value_formatter,
-            &native_context,
-            &mut state,
-        )
-        .run_function(function, arguments)
+        VirtualMachine::from_linked(&linked.inner, &mut state).run_function(function, arguments)
     }
 
     pub fn imports(&self) -> &[BytecodeImport] {
@@ -721,18 +653,6 @@ fn trait_name_matches(stored: &str, requested: &str) -> bool {
             .is_some_and(|name| name == requested)
 }
 
-fn access_error(error: AccessError, span: Span) -> BytecodeError {
-    let message = match error {
-        AccessError::Undefined | AccessError::Uninitialized | AccessError::Moved => {
-            "use of moved or uninitialized local"
-        }
-        AccessError::StaticMove => "cannot move a non-Copy value out of a static",
-        AccessError::Borrowed => "cannot move local while it is referenced",
-        AccessError::PartiallyMoved => "use of partially moved local",
-    };
-    BytecodeError::new(message, span)
-}
-
 fn assign_error(error: AssignError, span: Span) -> BytecodeError {
     BytecodeError::new(
         match error {
@@ -773,31 +693,6 @@ enum Constant {
     F64(f64),
     Char(char),
     String(String),
-}
-
-impl Constant {
-    fn value(&self) -> Value {
-        match self {
-            Self::Unit => Value::from(rils_execution::value::native_unit()),
-            Self::Bool(value) => Value::from(rils_execution::value::native_bool(*value)),
-            Self::I8(value) => Value::from(crate::numeric::native_i8(*value)),
-            Self::I16(value) => Value::from(crate::numeric::native_i16(*value)),
-            Self::I32(value) => Value::from(crate::numeric::native_i32(*value)),
-            Self::I64(value) => Value::from(crate::numeric::native_i64(*value)),
-            Self::I128(value) => Value::from(crate::numeric::native_i128(*value)),
-            Self::Isize(value) => Value::from(crate::numeric::native_isize(*value)),
-            Self::U8(value) => Value::from(crate::numeric::native_u8(*value)),
-            Self::U16(value) => Value::from(crate::numeric::native_u16(*value)),
-            Self::U32(value) => Value::from(crate::numeric::native_u32(*value)),
-            Self::U64(value) => Value::from(crate::numeric::native_u64(*value)),
-            Self::U128(value) => Value::from(crate::numeric::native_u128(*value)),
-            Self::Usize(value) => Value::from(crate::numeric::native_usize(*value)),
-            Self::F32(value) => Value::from(rils_execution::value::native_f32(*value)),
-            Self::F64(value) => Value::from(rils_execution::value::native_f64(*value)),
-            Self::Char(value) => Value::from(rils_execution::value::native_char(*value)),
-            Self::String(value) => Value::from(rils_execution::value::native_string(value.clone())),
-        }
-    }
 }
 
 #[derive(Clone)]

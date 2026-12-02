@@ -250,7 +250,10 @@ impl<'a> FunctionLowerer<'a> {
             .return_type
             .map(|ty| self.signature_type(ty))
             .or_else(|| {
-                let definition = self.def_map.definition_at(declaration.name_span)?;
+                let definition = self
+                    .def_map
+                    .definition_at(declaration.name_span)
+                    .filter(|def| def.name == declaration.name)?;
                 match definition.inferred_type.as_ref()? {
                     Type::Function { return_type, .. } if return_type.is_type_witness() => {
                         Some(self.resolved_signature_type(return_type))
@@ -271,7 +274,10 @@ impl<'a> FunctionLowerer<'a> {
                             .then(|| self.signature_type(&Type::named("Self")))
                     })
                     .or_else(|| {
-                        let definition = self.def_map.definition_at(parameter.span)?;
+                        let definition = self
+                            .def_map
+                            .definition_at(parameter.span)
+                            .filter(|def| def.name == parameter.name)?;
                         definition
                             .inferred_type
                             .as_ref()
