@@ -18,6 +18,7 @@ use crate::image::{
         VmRef, VmRefKind,
     },
     bridge::{self, SlotReadMode},
+    containers::{ContainerBorrowLease, RawCollectionData, VmCollection, VmCollectionKind},
     raw_ops,
     vm_op::{CompiledPlace, CompiledPlaceStep, SlotRef},
 };
@@ -35,6 +36,8 @@ enum PlaceCursor {
         origin: ModuleSlotOrigin,
         /// `Some` when walking directly through a `HeapTempGuard` (keeps guard alive).
         heap_guard: Option<Rc<HeapTempGuard>>,
+        /// `Some` when walking directly through a raw VM collection (`&v[i]` / `&v[i].field`).
+        container_lease: Option<Rc<ContainerBorrowLease>>,
         _keep_capture: Option<Rc<CaptureCell>>,
         _keep_module: Option<Rc<ModuleSlot>>,
     },
@@ -77,6 +80,7 @@ impl VirtualMachine<'_> {
             via_index: false,
             origin: resolved.origin,
             heap_guard: None,
+            container_lease: None,
             _keep_capture: resolved._keep_capture,
             _keep_module: resolved._keep_module,
         };
@@ -121,6 +125,7 @@ impl VirtualMachine<'_> {
                         via_index: false,
                         origin: ModuleSlotOrigin::Local,
                         heap_guard: None,
+                        container_lease: None,
                         _keep_capture: None,
                         _keep_module: None,
                     }),
@@ -142,6 +147,29 @@ impl VirtualMachine<'_> {
                             via_index: false,
                             origin: ModuleSlotOrigin::Local,
                             heap_guard: Some(guard),
+                            container_lease: None,
+                            _keep_capture: None,
+                            _keep_module: None,
+                        })
+                    }
+                    VmRefKind::Container(lease_ptr) => {
+                        let lease = unsafe {
+                            Rc::increment_strong_count(lease_ptr);
+                            Rc::from_raw(lease_ptr)
+                        };
+                        let depth = lease.root_depth;
+                        Ok(PlaceCursor::Direct {
+                            ptr: vm_ref.target.as_ptr(),
+                            layout_id: *inner_layout,
+                            flags: None,
+                            header: None,
+                            mutable: vm_ref.is_mutable(),
+                            depth,
+                            through_ref: true,
+                            via_index: false,
+                            origin: ModuleSlotOrigin::Local,
+                            heap_guard: None,
+                            container_lease: Some(lease),
                             _keep_capture: None,
                             _keep_module: None,
                         })
@@ -205,6 +233,7 @@ impl VirtualMachine<'_> {
                     via_index,
                     origin,
                     heap_guard,
+                    container_lease,
                     _keep_capture,
                     _keep_module,
                     ..
@@ -259,6 +288,7 @@ impl VirtualMachine<'_> {
                     via_index,
                     origin,
                     heap_guard,
+                    container_lease,
                     _keep_capture,
                     _keep_module,
                 })
@@ -301,6 +331,7 @@ impl VirtualMachine<'_> {
                     through_ref,
                     origin,
                     heap_guard,
+                    container_lease,
                     _keep_capture,
                     _keep_module,
                     ..
@@ -365,6 +396,7 @@ impl VirtualMachine<'_> {
                     via_index: true,
                     origin,
                     heap_guard,
+                    container_lease,
                     _keep_capture,
                     _keep_module,
                 })
@@ -401,10 +433,12 @@ impl VirtualMachine<'_> {
             (
                 PlaceCursor::Direct {
                     ptr,
+                    layout_id,
                     flags,
                     header,
                     mutable,
                     depth,
+                    container_lease,
                     ..
                 },
                 CompiledPlaceStep::DynamicIndex { index_off, .. },
@@ -418,6 +452,52 @@ impl VirtualMachine<'_> {
                     ));
                 }
                 let index = unsafe { ptr::read(base.add(*index_off as usize).cast::<usize>()) };
+                if let VmLayoutKind::VmCollection {
+                    kind: VmCollectionKind::Vec,
+                    entry_layout: Some(elem_layout),
+                    ..
+                } = layouts.get(layout_id).kind
+                {
+                    let col = unsafe { &*ptr.cast::<VmCollection>() };
+                    let cell = col.cell();
+                    let elem_ptr = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
+                        };
+                        if index >= buf.len() {
+                            return Err(BytecodeError::new(
+                                format!("sequence index {index} is out of bounds"),
+                                span,
+                            ));
+                        }
+                        unsafe { buf.elem_ptr(index) }
+                    };
+                    let lease = unsafe {
+                        ContainerBorrowLease::new_nested(
+                            Rc::clone(cell),
+                            false,
+                            depth,
+                            header,
+                            container_lease,
+                        )
+                    }
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                    return Ok(PlaceCursor::Direct {
+                        ptr: elem_ptr,
+                        layout_id: elem_layout,
+                        flags: None,
+                        header: None,
+                        mutable,
+                        depth,
+                        through_ref: true,
+                        via_index: true,
+                        origin: ModuleSlotOrigin::Local,
+                        heap_guard: None,
+                        container_lease: Some(lease),
+                        _keep_capture: None,
+                        _keep_module: None,
+                    });
+                }
                 let value = unsafe { &mut *ptr.cast::<Value>() };
                 if let Value::Dynamic(object) = value
                     && object.is_inline()
@@ -556,25 +636,51 @@ impl VirtualMachine<'_> {
         {
             let resolved = self.resolve_local(base, plan, place.local as usize, span)?;
             self.check_local_initialized(&resolved, span)?;
-            if let VmLayoutKind::Sequence { .. } = layouts.get(resolved.layout_id).kind {
-                let index = unsafe { ptr::read(base.add(index_off as usize).cast::<usize>()) };
-                let value = unsafe { &*resolved.ptr.cast::<Value>() };
-                if let Value::Dynamic(object) = value {
-                    let elem = dynamic_sequence::copy_item(object, index)
-                        .map_err(|msg| BytecodeError::new(msg, span))?;
-                    unsafe {
-                        bridge::value_to_slot_with_depth(
-                            elem,
-                            dst_ptr,
-                            dst.layout_id,
-                            self.linked,
-                            resolved.depth,
-                        )
-                        .map_err(|msg| BytecodeError::new(msg, span))?;
-                        self.mark_slot_init(base, dst);
+            match layouts.get(resolved.layout_id).kind {
+                VmLayoutKind::VmCollection {
+                    kind: VmCollectionKind::Vec,
+                    entry_layout: Some(elem_layout),
+                    ..
+                } if elem_layout == dst.layout_id && layouts.get(elem_layout).is_bitwise_copy() => {
+                    let index = unsafe { ptr::read(base.add(index_off as usize).cast::<usize>()) };
+                    let col = unsafe { &*resolved.ptr.cast::<VmCollection>() };
+                    let RawCollectionData::Vec(buf) = (unsafe { &*col.cell().data.get() }) else {
+                        unreachable!()
+                    };
+                    if index >= buf.len() {
+                        return Err(BytecodeError::new(
+                            format!("sequence index {index} is out of bounds"),
+                            span,
+                        ));
+                    }
+                    if buf.elem_size > 0 {
+                        unsafe {
+                            ptr::copy_nonoverlapping(buf.elem_ptr(index), dst_ptr, buf.elem_size);
+                        }
                     }
                     return Ok(());
                 }
+                VmLayoutKind::Sequence { .. } => {
+                    let index = unsafe { ptr::read(base.add(index_off as usize).cast::<usize>()) };
+                    let value = unsafe { &*resolved.ptr.cast::<Value>() };
+                    if let Value::Dynamic(object) = value {
+                        let elem = dynamic_sequence::copy_item(object, index)
+                            .map_err(|msg| BytecodeError::new(msg, span))?;
+                        unsafe {
+                            bridge::value_to_slot_with_depth(
+                                elem,
+                                dst_ptr,
+                                dst.layout_id,
+                                self.linked,
+                                resolved.depth,
+                            )
+                            .map_err(|msg| BytecodeError::new(msg, span))?;
+                            self.mark_slot_init(base, dst);
+                        }
+                        return Ok(());
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -732,6 +838,44 @@ impl VirtualMachine<'_> {
                 ));
             }
             self.check_local_initialized(&resolved, span)?;
+            if let VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                entry_layout: Some(elem_layout),
+                ..
+            } = layouts.get(resolved.layout_id).kind
+                && elem_layout == src.layout_id
+            {
+                let index = unsafe { ptr::read(base.add(index_off as usize).cast::<usize>()) };
+                let col = unsafe { &*resolved.ptr.cast::<VmCollection>() };
+                let cell = col.cell();
+                cell.check_element_write()
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let elem_ptr = {
+                    let RawCollectionData::Vec(buf) = (unsafe { &*cell.data.get() }) else {
+                        unreachable!()
+                    };
+                    if index >= buf.len() {
+                        return Err(BytecodeError::new(
+                            format!("sequence index {index} is out of bounds"),
+                            span,
+                        ));
+                    }
+                    unsafe { buf.elem_ptr(index) }
+                };
+                if unsafe { raw_ops::has_active_dynamic_borrows(elem_ptr, elem_layout, layouts) } {
+                    return Err(BytecodeError::new(
+                        "cannot replace a value while part of it is referenced",
+                        span,
+                    ));
+                }
+                unsafe {
+                    raw_ops::check_no_ref_escape(src_ptr, src.layout_id, resolved.depth, layouts)
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    raw_ops::drop_fully_initialized(elem_ptr, elem_layout, layouts);
+                    self.move_reg_into(base, src, elem_ptr);
+                }
+                return Ok(());
+            }
             if let VmLayoutKind::Sequence { .. } = layouts.get(resolved.layout_id).kind {
                 unsafe {
                     raw_ops::check_no_ref_escape(src_ptr, src.layout_id, resolved.depth, layouts)
@@ -775,6 +919,7 @@ impl VirtualMachine<'_> {
                 mutable,
                 depth,
                 via_index,
+                container_lease,
                 ..
             } => {
                 if !mutable {
@@ -782,6 +927,11 @@ impl VirtualMachine<'_> {
                         "cannot assign through immutable local",
                         span,
                     ));
+                }
+                if let Some(lease) = &container_lease
+                    && let Err(msg) = lease.cell.check_element_write()
+                {
+                    return Err(BytecodeError::new(msg, span));
                 }
                 if let Some(h) = header
                     && !unsafe { BorrowHeader::can_overwrite(h) }
@@ -891,6 +1041,7 @@ impl VirtualMachine<'_> {
                 mutable: path_mutable,
                 via_index,
                 heap_guard,
+                container_lease,
                 ..
             } => {
                 if mutable && !path_mutable {
@@ -914,7 +1065,9 @@ impl VirtualMachine<'_> {
                 }
                 let target = NonNull::new(ptr)
                     .ok_or_else(|| BytecodeError::new("null place borrow target", span))?;
-                if let Some(guard) = heap_guard {
+                if let Some(lease) = container_lease {
+                    VmRef::new_container(target, lease, mutable)
+                } else if let Some(guard) = heap_guard {
                     VmRef::new_heap_temp(target, guard, mutable)
                 } else {
                     let h = header.ok_or_else(|| {

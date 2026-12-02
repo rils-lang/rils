@@ -130,7 +130,9 @@ impl LinkedBytecode {
             .functions
             .iter()
             .zip(frame_plans.iter())
-            .map(|(function, plan)| CompiledFunction::compile(function, plan, &layout_table))
+            .map(|(function, plan)| {
+                CompiledFunction::compile(module, function, plan, &layout_table)
+            })
             .collect::<Result<Vec<_>, _>>()?
             .into_boxed_slice();
         let native_ref_param_masks = module

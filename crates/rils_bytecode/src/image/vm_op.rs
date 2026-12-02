@@ -337,6 +337,11 @@ pub(in crate::image) enum VmOp {
         import: u32,
         args_idx: u32,
     },
+    CallNativeRaw {
+        dst: SlotRef,
+        plan_idx: u32,
+        args_idx: u32,
+    },
     CallImport {
         dst: SlotRef,
         import: u32,
@@ -381,10 +386,12 @@ pub(in crate::image) struct CompiledFunction {
     pub(in crate::image) capture_lists: Box<[Box<[u32]>]>,
     pub(in crate::image) switch_tables: Box<[SwitchTable]>,
     pub(in crate::image) places: Box<[CompiledPlace]>,
+    pub(in crate::image) raw_natives: Box<[super::raw_native::RawNativePlan]>,
 }
 
 impl CompiledFunction {
     pub(in crate::image) fn compile(
+        module: &super::BytecodeModule,
         function: &BytecodeFunction,
         plan: &FramePlan,
         layouts: &LayoutTable,
@@ -397,6 +404,7 @@ impl CompiledFunction {
         let mut capture_lists: Vec<Box<[u32]>> = Vec::new();
         let mut switch_tables: Vec<Box<[(u32, u32)]>> = Vec::new();
         let mut places: Vec<CompiledPlace> = Vec::new();
+        let mut raw_natives: Vec<super::raw_native::RawNativePlan> = Vec::new();
         let mut next_temp_slot: u32 = 0;
 
         let reg = |index: usize| SlotRef::from_plan(plan.register_slots[index]);
@@ -937,11 +945,31 @@ impl CompiledFunction {
                     import,
                     arguments,
                 } => {
+                    let dst = reg(*destination);
+                    let arg_slots: Vec<SlotRef> = arguments.iter().map(|&r| reg(r)).collect();
                     let args_idx = push_args(arguments);
-                    VmOp::CallNative {
-                        dst: reg(*destination),
-                        import: *import as u32,
-                        args_idx,
+                    let symbol = module.native_imports[*import].symbol.as_str();
+                    if let Some(raw_plan) = super::raw_native::link_call_site(
+                        symbol,
+                        dst,
+                        &arg_slots,
+                        layouts,
+                        module,
+                        *import as u32,
+                    ) {
+                        let plan_idx = raw_natives.len() as u32;
+                        raw_natives.push(raw_plan);
+                        VmOp::CallNativeRaw {
+                            dst,
+                            plan_idx,
+                            args_idx,
+                        }
+                    } else {
+                        VmOp::CallNative {
+                            dst,
+                            import: *import as u32,
+                            args_idx,
+                        }
                     }
                 }
                 Instruction::Construct {
@@ -1152,6 +1180,7 @@ impl CompiledFunction {
             capture_lists: capture_lists.into_boxed_slice(),
             switch_tables: switch_tables.into_boxed_slice(),
             places: places.into_boxed_slice(),
+            raw_natives: raw_natives.into_boxed_slice(),
         })
     }
 }
@@ -1390,6 +1419,16 @@ fn compile_place(
                     }
                     VmLayoutKind::Sequence { item_type } => {
                         let item_layout = item_type.as_ref().and_then(|ty| layouts.layout_id(ty));
+                        steps.push(CompiledPlaceStep::DynamicIndex { index_off });
+                        cur_layout = item_layout;
+                    }
+                    VmLayoutKind::VmCollection {
+                        entry_layout,
+                        item_type,
+                        ..
+                    } => {
+                        let item_layout = (*entry_layout)
+                            .or_else(|| item_type.as_ref().and_then(|ty| layouts.layout_id(ty)));
                         steps.push(CompiledPlaceStep::DynamicIndex { index_off });
                         cur_layout = item_layout;
                     }

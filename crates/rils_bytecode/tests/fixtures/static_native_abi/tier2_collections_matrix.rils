@@ -1,0 +1,205 @@
+// Comprehensive matrix for all 7 raw VM collections, indexing, nested borrows,
+// chunk splits (> 128 entries), recursive trees, and custom trait keys.
+
+use core::cmp::Ordering;
+use core::hash::Hasher;
+
+#[derive(Clone)]
+struct CustomKey {
+    bucket: i32,
+    id: i32,
+}
+
+impl PartialEq for CustomKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for CustomKey {}
+impl Hash for CustomKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let b = u8::try_from(self.bucket % 256).unwrap();
+        let bytes = [b];
+        state.write(&bytes);
+    }
+}
+impl PartialOrd for CustomKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for CustomKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.id < other.id {
+            Ordering::Less
+        } else if self.id > other.id {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+enum Tree {
+    Leaf(i32),
+    Branch(Vec<Tree>),
+}
+
+fn sum_tree(node: &Tree) -> i32 {
+    match node {
+        Tree::Leaf(v) => *v,
+        Tree::Branch(children) => {
+            let mut acc = 0;
+            for child in children.iter() {
+                acc = acc + sum_tree(child);
+            }
+            acc
+        }
+    }
+}
+
+fn test_vec_and_indexing() -> bool {
+    let mut v = Vec::from([10, 20, 30]);
+    v.push(40);
+    v.insert(1usize, 15);
+    assert!(v.len() == 5usize && v[1usize] == 15);
+    {
+        let r = &mut v[2usize];
+        *r = 25;
+    }
+    assert!(v[2usize] == 25);
+    assert!(v.remove(1usize) == 15);
+    assert!(v.swap_remove(0usize) == 10);
+    let q25 = 25;
+    let q99 = 99;
+    assert!(v.contains(&q25) && !v.contains(&q99));
+    v.extend(Vec::from([50, 60]));
+    v.truncate(4usize);
+    assert!(v.pop() == Some(50));
+
+    // Nested Vec<Vec<i32>> chained indexing & borrow lease
+    let mut grid: Vec<Vec<i32>> = Vec::new();
+    grid.push(Vec::from([1, 2]));
+    grid.push(Vec::from([3, 4]));
+    grid[1usize][0usize] = 33;
+    {
+        let cell = &grid[1usize][0usize];
+        assert!(*cell == 33);
+    }
+
+    // Owned iteration
+    let mut owned_sum = 0;
+    for row in grid {
+        for x in row {
+            owned_sum = owned_sum + x;
+        }
+    }
+    assert!(owned_sum == 40);
+
+    // Recursive Vec enum
+    let mut root_kids: Vec<Tree> = Vec::new();
+    root_kids.push(Tree::Leaf(5));
+    let mut sub_kids: Vec<Tree> = Vec::new();
+    sub_kids.push(Tree::Leaf(10));
+    sub_kids.push(Tree::Leaf(27));
+    root_kids.push(Tree::Branch(sub_kids));
+    let tree = Tree::Branch(root_kids);
+    assert!(sum_tree(&tree) == 42);
+    true
+}
+
+fn test_deque_and_heap() -> bool {
+    let mut dq: VecDeque<string> = VecDeque::new();
+    dq.push_back("b".clone());
+    dq.push_front("a".clone());
+    dq.push_back("c".clone());
+    assert!(dq.front_cloned() == Some("a"));
+    assert!(dq.back_cloned() == Some("c"));
+    assert!(dq.pop_front() == Some("a"));
+    assert!(dq.pop_back() == Some("c"));
+    assert!(dq.len() == 1usize);
+
+    let mut heap: BinaryHeap<CustomKey> = BinaryHeap::new();
+    heap.push(CustomKey { bucket: 0, id: 5 });
+    heap.push(CustomKey { bucket: 0, id: 20 });
+    heap.push(CustomKey { bucket: 0, id: 12 });
+    assert!(heap.peek_cloned().unwrap().id == 20);
+    assert!(heap.pop().unwrap().id == 20);
+    assert!(heap.pop().unwrap().id == 12);
+    assert!(heap.pop().unwrap().id == 5);
+    assert!(heap.is_empty());
+    true
+}
+
+fn test_hash_and_btree_large() -> bool {
+    // Exercise > 128 elements in BTreeMap/BTreeSet to force multi-chunk splits & merges,
+    // plus HashMap/HashSet rehashes and tombstones.
+    let mut hm: HashMap<(i32, string), i32> = HashMap::new();
+    let mut bm: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut bs: BTreeSet<i32> = BTreeSet::new();
+    let mut i = 0;
+    while i < 300 {
+        let k = (i * 73 + 19) % 300;
+        bm.insert(k, k * 2);
+        bs.insert(k);
+        hm.insert((k, "k".clone()), k);
+        i = i + 1;
+    }
+    assert!(bm.len() == 300usize && bs.len() == 300usize && hm.len() == 300usize);
+    assert!(bm.first_key_cloned() == Some(0) && bm.last_key_cloned() == Some(299));
+    assert!(bs.first_cloned() == Some(0) && bs.last_cloned() == Some(299));
+
+    // Verify sorted iteration order of BTreeMap across multiple chunks
+    let mut prev = -1;
+    for entry in bm.iter() {
+        let k = *entry.0;
+        let v = *entry.1;
+        assert!(k == prev + 1 && v == k * 2);
+        prev = k;
+    }
+    assert!(prev == 299);
+
+    // Delete 200 entries from BTreeMap, BTreeSet, and HashMap (forcing chunk collapse & tombstones)
+    let mut j = 0;
+    while j < 200 {
+        let hkey = (j, "k".clone());
+        assert!(bm.remove(&j) == Some(j * 2));
+        assert!(bs.remove(&j));
+        assert!(hm.remove(&hkey) == Some(j));
+        j = j + 1;
+    }
+    assert!(bm.len() == 100usize && bs.len() == 100usize && hm.len() == 100usize);
+    assert!(bm.first_key_cloned() == Some(200) && bs.first_cloned() == Some(200));
+
+    // Custom key with deliberate hash collisions in HashMap + custom Ord in BTreeMap
+    let mut cm: HashMap<CustomKey, i32> = HashMap::new();
+    let mut cbm: BTreeMap<CustomKey, i32> = BTreeMap::new();
+    let mut c = 0;
+    while c < 20 {
+        cm.insert(CustomKey { bucket: 1, id: c }, c * 10);
+        cbm.insert(CustomKey { bucket: 1, id: 19 - c }, (19 - c) * 10);
+        c = c + 1;
+    }
+    let q13 = CustomKey { bucket: 1, id: 13 };
+    let q7 = CustomKey { bucket: 1, id: 7 };
+    assert!(cm.get_cloned(&q13) == Some(130));
+    assert!(cm.remove(&q7) == Some(70));
+    assert!(cm.len() == 19usize);
+    assert!(cbm.first_key_cloned().unwrap().id == 0);
+    assert!(cbm.last_key_cloned().unwrap().id == 19);
+
+    // Bridge round-trip: HashSet set algebra (`union` / `intersection`)
+    let mut s1: HashSet<i32> = HashSet::new();
+    s1.insert(1);
+    s1.insert(2);
+    let mut s2: HashSet<i32> = HashSet::new();
+    s2.insert(2);
+    s2.insert(3);
+    let u = s1.union(&s2);
+    let inter = s1.intersection(&s2);
+    let two = 2;
+    assert!(u.len() == 3usize && inter.len() == 1usize && inter.contains(&two));
+    true
+}
+
+test_vec_and_indexing() && test_deque_and_heap() && test_hash_and_btree_large()

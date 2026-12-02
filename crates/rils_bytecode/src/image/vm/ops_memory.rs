@@ -566,7 +566,7 @@ impl VirtualMachine<'_> {
     }
 
     #[inline]
-    pub(super) fn exec_drop_register(&self, base: *mut u8, reg: SlotRef) {
+    pub(in crate::image) fn exec_drop_register(&self, base: *mut u8, reg: SlotRef) {
         if reg.drop_bit_len > 0 {
             unsafe {
                 raw_ops::drop_in_place(
@@ -885,6 +885,11 @@ impl VirtualMachine<'_> {
                 VmLayoutKind::VmRef { inner, .. } => inner,
                 _ => src.layout_id,
             };
+            if let Some(lease) = unsafe { vm_ref.container_lease() }
+                && let Err(msg) = lease.cell.check_element_write()
+            {
+                return Err(BytecodeError::new(msg, span));
+            }
             if let Some(header) = unsafe { vm_ref.stack_header() }
                 && !unsafe { BorrowHeader::can_overwrite(header) }
             {

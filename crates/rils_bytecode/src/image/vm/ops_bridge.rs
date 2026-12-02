@@ -18,7 +18,7 @@ use crate::{
     ast::{BinaryOp, UnaryOp},
     image::{
         BytecodeTraitImplementation, VmLayoutKind,
-        borrow::{BorrowHeader, VmRef, VmRefKind},
+        borrow::{BorrowHeader, VmRef},
         bridge::{self, SlotReadMode},
         instance::LinkedBytecodeInner,
         raw_ops,
@@ -232,207 +232,7 @@ fn merge_ref_depth(acc: Option<u16>, depth: u16) -> Option<u16> {
 }
 
 impl VirtualMachine<'_> {
-    /// Attempts zero-`Value` linear-frame execution for hot `Option`/`Result`/`String` native methods.
-    fn try_fast_call_native(
-        &self,
-        base: *mut u8,
-        dst: SlotRef,
-        symbol: &str,
-        args: &[SlotRef],
-        span: Span,
-    ) -> Result<bool, BytecodeError> {
-        let layouts = self.layouts();
-        match symbol {
-            "core::option::option::is_some" | "core::option::option::is_none"
-                if args.len() == 1 =>
-            {
-                let arg = args[0];
-                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
-                    return Ok(false);
-                };
-                if !matches!(layouts.get(inner).kind, VmLayoutKind::Option { .. }) {
-                    return Ok(false);
-                }
-                let vm_ref =
-                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
-                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
-                    return Ok(false);
-                }
-                let is_some = unsafe { *vm_ref.target.as_ptr() } == 1;
-                let result = if symbol.ends_with("is_some") {
-                    is_some
-                } else {
-                    !is_some
-                };
-                self.exec_drop_register(base, arg);
-                unsafe { ptr::write(base.add(dst.byte_offset as usize).cast::<bool>(), result) };
-                Ok(true)
-            }
-            "core::option::option::take" if args.len() == 1 => {
-                let arg = args[0];
-                let VmLayoutKind::VmRef {
-                    mutable: true,
-                    inner,
-                } = layouts.get(arg.layout_id).kind
-                else {
-                    return Ok(false);
-                };
-                let VmLayoutKind::Option { item, item_offset } = layouts.get(inner).kind else {
-                    return Ok(false);
-                };
-                let vm_ref =
-                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
-                if !vm_ref.is_mutable()
-                    || !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_))
-                {
-                    return Ok(false);
-                }
-                if let Some(h) = unsafe { vm_ref.stack_header() }
-                    && !unsafe { BorrowHeader::can_overwrite(h) }
-                {
-                    return Err(BytecodeError::new(
-                        "cannot replace a value while part of it is referenced",
-                        span,
-                    ));
-                }
-                let target = vm_ref.target.as_ptr();
-                if unsafe { raw_ops::has_active_dynamic_borrows(target, inner, layouts) } {
-                    return Err(BytecodeError::new(
-                        "cannot replace a value while part of it is referenced",
-                        span,
-                    ));
-                }
-                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
-                let tag = unsafe { *target };
-                unsafe {
-                    *dst_ptr = tag;
-                    if tag == 1 {
-                        let item_size = layouts.get(item).size as usize;
-                        if item_size > 0 {
-                            ptr::copy_nonoverlapping(
-                                target.add(item_offset as usize),
-                                dst_ptr.add(item_offset as usize),
-                                item_size,
-                            );
-                        }
-                        *target = 0;
-                    }
-                }
-                self.exec_drop_register(base, arg);
-                unsafe { self.mark_slot_init(base, dst) };
-                Ok(true)
-            }
-            "core::option::option::replace" if args.len() == 2 => {
-                let arg_ref = args[0];
-                let arg_val = args[1];
-                let VmLayoutKind::VmRef {
-                    mutable: true,
-                    inner,
-                } = layouts.get(arg_ref.layout_id).kind
-                else {
-                    return Ok(false);
-                };
-                let VmLayoutKind::Option { item, item_offset } = layouts.get(inner).kind else {
-                    return Ok(false);
-                };
-                let vm_ref =
-                    unsafe { ptr::read(base.add(arg_ref.byte_offset as usize).cast::<VmRef>()) };
-                if !vm_ref.is_mutable()
-                    || !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_))
-                {
-                    return Ok(false);
-                }
-                if let Some(h) = unsafe { vm_ref.stack_header() }
-                    && !unsafe { BorrowHeader::can_overwrite(h) }
-                {
-                    return Err(BytecodeError::new(
-                        "cannot replace a value while part of it is referenced",
-                        span,
-                    ));
-                }
-                let target = vm_ref.target.as_ptr();
-                if unsafe { raw_ops::has_active_dynamic_borrows(target, inner, layouts) } {
-                    return Err(BytecodeError::new(
-                        "cannot replace a value while part of it is referenced",
-                        span,
-                    ));
-                }
-                let val_ptr = unsafe { base.add(arg_val.byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                unsafe {
-                    raw_ops::check_no_ref_escape(val_ptr, arg_val.layout_id, target_depth, layouts)
-                        .map_err(|msg| BytecodeError::new(msg, span))?;
-                }
-                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
-                let old_tag = unsafe { *target };
-                let item_size = layouts.get(item).size as usize;
-                unsafe {
-                    *dst_ptr = old_tag;
-                    if old_tag == 1 && item_size > 0 {
-                        ptr::copy_nonoverlapping(
-                            target.add(item_offset as usize),
-                            dst_ptr.add(item_offset as usize),
-                            item_size,
-                        );
-                    }
-                    self.move_reg_into(base, arg_val, target.add(item_offset as usize));
-                    *target = 1;
-                }
-                self.exec_drop_register(base, arg_ref);
-                unsafe { self.mark_slot_init(base, dst) };
-                Ok(true)
-            }
-            "core::result::result::is_ok" | "core::result::result::is_err" if args.len() == 1 => {
-                let arg = args[0];
-                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
-                    return Ok(false);
-                };
-                if !matches!(layouts.get(inner).kind, VmLayoutKind::Result { .. }) {
-                    return Ok(false);
-                }
-                let vm_ref =
-                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
-                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
-                    return Ok(false);
-                }
-                let is_ok = unsafe { ptr::read(vm_ref.target.as_ptr().cast::<u32>()) } == 0;
-                let result = if symbol.ends_with("is_ok") {
-                    is_ok
-                } else {
-                    !is_ok
-                };
-                self.exec_drop_register(base, arg);
-                unsafe { ptr::write(base.add(dst.byte_offset as usize).cast::<bool>(), result) };
-                Ok(true)
-            }
-            "core::string::string::len" | "core::string::string::is_empty" if args.len() == 1 => {
-                let arg = args[0];
-                let VmLayoutKind::VmRef { inner, .. } = layouts.get(arg.layout_id).kind else {
-                    return Ok(false);
-                };
-                if !matches!(layouts.get(inner).kind, VmLayoutKind::String) {
-                    return Ok(false);
-                }
-                let vm_ref =
-                    unsafe { ptr::read(base.add(arg.byte_offset as usize).cast::<VmRef>()) };
-                if !matches!(vm_ref.kind(), VmRefKind::Stack(_) | VmRefKind::HeapTemp(_)) {
-                    return Ok(false);
-                }
-                let s = unsafe { &*vm_ref.target.as_ptr().cast::<String>() };
-                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
-                if symbol.ends_with("len") {
-                    unsafe { ptr::write(dst_ptr.cast::<usize>(), s.len()) };
-                } else {
-                    unsafe { ptr::write(dst_ptr.cast::<bool>(), s.is_empty()) };
-                }
-                self.exec_drop_register(base, arg);
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
-    }
-
-    pub(super) fn exec_call_native(
+    pub(in crate::image) fn exec_call_native(
         &mut self,
         base: *mut u8,
         dst: SlotRef,
@@ -441,12 +241,6 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<(), BytecodeError> {
         let import_idx = import as usize;
-        let symbol = self.linked.module.native_imports[import_idx]
-            .symbol
-            .as_str();
-        if self.try_fast_call_native(base, dst, symbol, args, span)? {
-            return Ok(());
-        }
 
         let layouts = &self.linked.layout_table;
         let ref_param_mask = self.linked.native_ref_param_masks[import_idx];
@@ -646,6 +440,29 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<(), BytecodeError> {
         let import_idx = import as usize;
+        // Zero-boxing fast path for built-in `core::assert(cond[, msg])`.
+        if self.linked.imports[import_idx]
+            .context
+            .as_ref()
+            .is_some_and(|(sym, _)| *sym == "core::assert")
+            && !args.is_empty()
+            && matches!(
+                self.layouts().get(args[0].layout_id).kind,
+                VmLayoutKind::Bool
+            )
+            && matches!(self.layouts().get(dst.layout_id).kind, VmLayoutKind::Unit)
+        {
+            let cond = unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<bool>()) };
+            if cond {
+                for &arg in &args[1..] {
+                    self.exec_drop_register(base, arg);
+                }
+                return Ok(());
+            }
+            if args.len() == 1 {
+                return Err(BytecodeError::new("assertion failed", span));
+            }
+        }
         let flags = base.cast::<u64>();
         let mut value_args = Vec::with_capacity(args.len());
         for &arg in args {
@@ -982,15 +799,78 @@ impl VirtualMachine<'_> {
         src: SlotRef,
         span: Span,
     ) -> Result<(), BytecodeError> {
+        let layouts = self.layouts();
         let flags = base.cast::<u64>();
+        let src_ptr = unsafe { base.add(src.byte_offset as usize) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        let dst_is_cursor = matches!(
+            layouts.get(dst.layout_id).kind,
+            VmLayoutKind::VmCursor { .. }
+        );
+
+        if dst_is_cursor {
+            match &layouts.get(src.layout_id).kind {
+                VmLayoutKind::VmCursor { .. } => {
+                    // Already a raw VM cursor (`string::split`, `v.iter()`, etc.): move 8 bytes directly!
+                    let cursor =
+                        unsafe { ptr::read(src_ptr.cast::<crate::image::containers::VmCursor>()) };
+                    if src.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len);
+                        }
+                    }
+                    unsafe {
+                        ptr::write(dst_ptr.cast::<crate::image::containers::VmCursor>(), cursor);
+                        self.mark_slot_init(base, dst);
+                    }
+                    return Ok(());
+                }
+                VmLayoutKind::VmCollection { kind, .. } => {
+                    let kind = *kind;
+                    let col = unsafe {
+                        ptr::read(src_ptr.cast::<crate::image::containers::VmCollection>())
+                    };
+                    if src.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len);
+                        }
+                    }
+                    col.cell()
+                        .check_structural_mutation()
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    let state = match kind {
+                        crate::image::containers::VmCollectionKind::VecDeque => {
+                            crate::image::containers::VmCursorState::DequeOwned { cell: col.0 }
+                        }
+                        crate::image::containers::VmCollectionKind::BTreeMap
+                        | crate::image::containers::VmCollectionKind::BTreeSet => {
+                            crate::image::containers::VmCursorState::OrderedOwned {
+                                cell: col.0,
+                                chunk_idx: 0,
+                                elem_idx: 0,
+                            }
+                        }
+                        _ => crate::image::containers::VmCursorState::SeqOwned {
+                            cell: col.0,
+                            index: 0,
+                        },
+                    };
+                    unsafe {
+                        ptr::write(
+                            dst_ptr.cast::<crate::image::containers::VmCursor>(),
+                            crate::image::containers::VmCursor::new(state),
+                        );
+                        self.mark_slot_init(base, dst);
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+
         let source = unsafe {
-            bridge::slot_to_value_mode(
-                base.add(src.byte_offset as usize),
-                src.layout_id,
-                SlotReadMode::Move,
-                self.linked,
-            )
-            .map_err(|msg| BytecodeError::new(msg, span))?
+            bridge::slot_to_value_mode(src_ptr, src.layout_id, SlotReadMode::Move, self.linked)
+                .map_err(|msg| BytecodeError::new(msg, span))?
         };
         if src.drop_bit_len > 0 {
             unsafe { raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len) };
@@ -1003,13 +883,8 @@ impl VirtualMachine<'_> {
         {
             rils_execution::iteration::IntoIteratorResult::Ready(iterator) => {
                 unsafe {
-                    bridge::value_to_slot(
-                        iterator,
-                        base.add(dst.byte_offset as usize),
-                        dst.layout_id,
-                        self.linked,
-                    )
-                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                    bridge::value_to_slot(iterator, dst_ptr, dst.layout_id, self.linked)
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -1046,7 +921,49 @@ impl VirtualMachine<'_> {
         none_target: u32,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let iter_val = unsafe { &mut *base.add(iter.byte_offset as usize).cast::<Value>() };
+        let iter_ptr = unsafe { base.add(iter.byte_offset as usize) };
+        if matches!(
+            self.layouts().get(iter.layout_id).kind,
+            VmLayoutKind::VmCursor { .. }
+        ) {
+            let cursor = unsafe { &mut *iter_ptr.cast::<crate::image::containers::VmCursor>() };
+            if let crate::image::containers::VmCursorState::Dynamic(iter_val) = cursor.0.as_mut()
+                && let Value::Native(object) = iter_val
+                && let Ok(script_iter) = object.with::<BytecodeIteratorValue, _>(Clone::clone)
+            {
+                let reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(
+                    script_iter.storage.clone(),
+                    true,
+                )));
+                return self.push_script_call(
+                    script_iter.next_function,
+                    vec![reference],
+                    ReturnAction::IteratorNext {
+                        dst,
+                        some_target,
+                        none_target,
+                    },
+                    span,
+                );
+            }
+            let has_item = unsafe {
+                cursor.next_into_slot(
+                    base.add(dst.byte_offset as usize),
+                    dst.layout_id,
+                    self.linked,
+                )
+            }
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+            if has_item {
+                unsafe { self.mark_slot_init(base, dst) };
+                self.frame_mut().pc = some_target;
+            } else {
+                self.frame_mut().pc = none_target;
+            }
+            return Ok(());
+        }
+
+        let iter_val = unsafe { &mut *iter_ptr.cast::<Value>() };
         let script_iterator = match iter_val {
             Value::Native(object) => object.with::<BytecodeIteratorValue, _>(Clone::clone).ok(),
             _ => None,
@@ -1349,7 +1266,7 @@ impl VirtualMachine<'_> {
             })
     }
 
-    pub(super) fn format_value(
+    pub(in crate::image) fn format_value(
         &mut self,
         value: &Value,
         spec: &FormatSpec,

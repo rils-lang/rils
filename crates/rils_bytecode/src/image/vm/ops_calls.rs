@@ -86,7 +86,7 @@ impl VirtualMachine<'_> {
         Ok((base, mark, depth))
     }
 
-    unsafe fn bind_frame_captures(
+    pub(super) unsafe fn bind_frame_captures(
         callee_base: *mut u8,
         callee_plan: &FramePlan,
         captures: &[Rc<CaptureCell>],
@@ -107,7 +107,7 @@ impl VirtualMachine<'_> {
         }
     }
 
-    fn validate_callable_param_raw(
+    pub(super) fn validate_callable_param_raw(
         callee_fn: &BytecodeFunction,
         param_idx: usize,
         src_ptr: *const u8,
@@ -132,7 +132,7 @@ impl VirtualMachine<'_> {
     /// Writes raw initialized parameter bytes from `src_ptr` into parameter `param_idx` of `callee_base`.
     /// Caller clears source drop bits after moving.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn write_param_raw(
+    pub(super) unsafe fn write_param_raw(
         &self,
         callee_base: *mut u8,
         callee_plan: &FramePlan,
@@ -723,7 +723,7 @@ impl VirtualMachine<'_> {
         base: *mut u8,
         src: SlotRef,
         span: Span,
-    ) -> Result<Option<Value>, BytecodeError> {
+    ) -> Result<ReturnOutcome, BytecodeError> {
         let src_ptr = unsafe { base.add(src.byte_offset as usize) };
         let cur_depth = self.frame().depth;
         unsafe {
@@ -752,7 +752,7 @@ impl VirtualMachine<'_> {
         ret_ptr: *mut u8,
         ret_layout_id: LayoutId,
         span: Span,
-    ) -> Result<Option<Value>, BytecodeError> {
+    ) -> Result<ReturnOutcome, BytecodeError> {
         let action = self.frame().return_action;
         match action {
             ReturnAction::Complete => {
@@ -773,7 +773,7 @@ impl VirtualMachine<'_> {
                     }
                 };
                 self.pop_and_drop_frame();
-                Ok(Some(value))
+                Ok(ReturnOutcome::Value(value))
             }
             ReturnAction::Register(dst) => {
                 let caller_idx = self.state.frames.len() - 2;
@@ -798,7 +798,17 @@ impl VirtualMachine<'_> {
                     }
                 }
                 self.pop_and_drop_frame();
-                Ok(None)
+                Ok(ReturnOutcome::Continue)
+            }
+            ReturnAction::RawSlot { dst_ptr } => {
+                let size = self.layouts().get(ret_layout_id).size as usize;
+                if size > 0 {
+                    unsafe {
+                        ptr::copy_nonoverlapping(ret_ptr, dst_ptr, size);
+                    }
+                }
+                self.pop_and_drop_frame();
+                Ok(ReturnOutcome::RawDone)
             }
             ReturnAction::IntoIterator { dst } => {
                 let value = match unsafe {
@@ -830,7 +840,7 @@ impl VirtualMachine<'_> {
                     .map_err(|msg| BytecodeError::new(msg, span))?;
                     self.mark_slot_init(caller_base, dst);
                 }
-                Ok(None)
+                Ok(ReturnOutcome::Continue)
             }
             ReturnAction::IteratorNext {
                 dst,
@@ -902,7 +912,7 @@ impl VirtualMachine<'_> {
                 };
                 self.pop_and_drop_frame();
                 self.frame_mut().pc = next_pc;
-                Ok(None)
+                Ok(ReturnOutcome::Continue)
             }
         }
     }

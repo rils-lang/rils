@@ -19,6 +19,7 @@ mod ops_calls;
 mod ops_memory;
 mod ops_numeric;
 mod ops_places;
+mod ops_reentrant;
 pub(super) mod setup;
 
 pub(in crate::image) struct CallFrame {
@@ -34,6 +35,9 @@ pub(in crate::image) struct CallFrame {
 pub(super) enum ReturnAction {
     Complete,
     Register(SlotRef),
+    RawSlot {
+        dst_ptr: *mut u8,
+    },
     IntoIterator {
         dst: SlotRef,
     },
@@ -42,6 +46,12 @@ pub(super) enum ReturnAction {
         some_target: u32,
         none_target: u32,
     },
+}
+
+pub(super) enum ReturnOutcome {
+    Continue,
+    Value(Value),
+    RawDone,
 }
 
 pub(in crate::image) struct VmState {
@@ -85,13 +95,37 @@ impl VirtualMachine<'_> {
     /// automatically unwinding any frames pushed above `base_depth` on error.
     pub(super) fn run_until_depth(&mut self, base_depth: usize) -> Result<Value, BytecodeError> {
         let result = self.run_loop(base_depth);
-        if result.is_err() {
-            self.unwind_to(base_depth);
+        match result {
+            Ok(Some(value)) => Ok(value),
+            Ok(None) => Err(BytecodeError::new(
+                "internal VM error: expected Value return from run_until_depth",
+                Span::default(),
+            )),
+            Err(err) => {
+                self.unwind_to(base_depth);
+                Err(err)
+            }
         }
-        result
     }
 
-    fn run_loop(&mut self, base_depth: usize) -> Result<Value, BytecodeError> {
+    /// Executes the active frames until a `ReturnAction::RawSlot` returns to `base_depth`,
+    /// writing the return bytes directly into the caller's target pointer with zero `Value` boxing.
+    pub(super) fn run_until_depth_raw(&mut self, base_depth: usize) -> Result<(), BytecodeError> {
+        let result = self.run_loop(base_depth);
+        match result {
+            Ok(None) => Ok(()),
+            Ok(Some(_)) => Err(BytecodeError::new(
+                "internal VM error: expected RawSlot return from run_until_depth_raw",
+                Span::default(),
+            )),
+            Err(err) => {
+                self.unwind_to(base_depth);
+                Err(err)
+            }
+        }
+    }
+
+    fn run_loop(&mut self, base_depth: usize) -> Result<Option<Value>, BytecodeError> {
         let linked = Rc::clone(self.linked);
         loop {
             debug_assert!(self.state.frames.len() > base_depth);
@@ -571,6 +605,20 @@ impl VirtualMachine<'_> {
                             spans[op_pc],
                         )?;
                     }
+                    VmOp::CallNativeRaw {
+                        dst,
+                        plan_idx,
+                        args_idx,
+                    } => {
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_native_raw(
+                            base,
+                            dst,
+                            &compiled.raw_natives[plan_idx as usize],
+                            &compiled.arg_lists[args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                    }
                     VmOp::CallImport {
                         dst,
                         import,
@@ -630,8 +678,10 @@ impl VirtualMachine<'_> {
                     VmOp::TryResult { dst, src } => {
                         self.state.frames[frame_idx].pc = pc as u32;
                         let depth_before = self.state.frames.len();
-                        if let Some(value) = self.exec_try_result(base, dst, src, spans[op_pc])? {
-                            return Ok(value);
+                        match self.exec_try_result(base, dst, src, spans[op_pc])? {
+                            ReturnOutcome::Value(value) => return Ok(Some(value)),
+                            ReturnOutcome::RawDone => return Ok(None),
+                            ReturnOutcome::Continue => {}
                         }
                         if self.state.frames.len() != depth_before {
                             break;
@@ -639,8 +689,10 @@ impl VirtualMachine<'_> {
                     }
                     VmOp::Return { src } => {
                         self.state.frames[frame_idx].pc = pc as u32;
-                        if let Some(value) = self.exec_return(base, src, spans[op_pc])? {
-                            return Ok(value);
+                        match self.exec_return(base, src, spans[op_pc])? {
+                            ReturnOutcome::Value(value) => return Ok(Some(value)),
+                            ReturnOutcome::RawDone => return Ok(None),
+                            ReturnOutcome::Continue => {}
                         }
                         break;
                     }

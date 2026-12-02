@@ -283,6 +283,7 @@ pub(in crate::image) enum VmRefKind {
     Stack(*const BorrowHeader),
     Dynamic(*const DynamicRefGuard),
     HeapTemp(*const HeapTempGuard),
+    Container(*const super::containers::ContainerBorrowLease),
 }
 
 /// 16-byte lexical reference stored directly inline in linear VM stack frames and aggregates.
@@ -306,6 +307,7 @@ impl VmRef {
     const KIND_STACK: usize = 0b000;
     const KIND_DYNAMIC: usize = 0b010;
     const KIND_HEAP_TEMP: usize = 0b100;
+    const KIND_CONTAINER: usize = 0b110;
 
     /// Creates a zero-allocation stack/capture/module reference and increments its `BorrowHeader`.
     ///
@@ -351,6 +353,21 @@ impl VmRef {
         }
     }
 
+    /// Creates a direct raw-pointer reference into a VM collection backed by `ContainerBorrowLease`.
+    #[inline]
+    pub(in crate::image) fn new_container(
+        target: NonNull<u8>,
+        lease: Rc<super::containers::ContainerBorrowLease>,
+        mutable: bool,
+    ) -> Self {
+        let raw = Rc::into_raw(lease);
+        debug_assert_eq!(raw as usize & Self::TAG_MASK, 0);
+        Self {
+            target,
+            guard_tagged: (raw as usize) | Self::KIND_CONTAINER | usize::from(mutable),
+        }
+    }
+
     #[inline]
     pub(in crate::image) fn is_mutable(&self) -> bool {
         (self.guard_tagged & Self::MUT_BIT) != 0
@@ -363,6 +380,9 @@ impl VmRef {
             Self::KIND_STACK => VmRefKind::Stack(ptr as *const BorrowHeader),
             Self::KIND_DYNAMIC => VmRefKind::Dynamic(ptr as *const DynamicRefGuard),
             Self::KIND_HEAP_TEMP => VmRefKind::HeapTemp(ptr as *const HeapTempGuard),
+            Self::KIND_CONTAINER => {
+                VmRefKind::Container(ptr as *const super::containers::ContainerBorrowLease)
+            }
             _ => unreachable!("invalid VmRef tag"),
         }
     }
@@ -374,6 +394,7 @@ impl VmRef {
             VmRefKind::Stack(header) => unsafe { (*header).frame_depth() },
             VmRefKind::Dynamic(guard) => unsafe { (*guard).root_depth },
             VmRefKind::HeapTemp(guard) => unsafe { (*guard).frame_depth },
+            VmRefKind::Container(lease) => unsafe { (*lease).root_depth },
         }
     }
 
@@ -391,6 +412,10 @@ impl VmRef {
             }
             VmRefKind::HeapTemp(guard) => {
                 unsafe { Rc::increment_strong_count(guard) };
+                Ok(*self)
+            }
+            VmRefKind::Container(lease) => {
+                unsafe { Rc::increment_strong_count(lease) };
                 Ok(*self)
             }
         }
@@ -437,6 +462,15 @@ impl VmRef {
                         | usize::from(effective_mut),
                 })
             }
+            VmRefKind::Container(lease) => {
+                unsafe { Rc::increment_strong_count(lease) };
+                Ok(Self {
+                    target: next_target,
+                    guard_tagged: (lease as usize)
+                        | Self::KIND_CONTAINER
+                        | usize::from(effective_mut),
+                })
+            }
             VmRefKind::Dynamic(_) => Err("cannot direct-project a dynamic reference"),
         }
     }
@@ -452,6 +486,9 @@ impl VmRef {
             VmRefKind::HeapTemp(guard) => unsafe {
                 drop(Rc::from_raw(guard));
             },
+            VmRefKind::Container(lease) => unsafe {
+                drop(Rc::from_raw(lease));
+            },
         }
     }
 
@@ -460,7 +497,17 @@ impl VmRef {
         match self.kind() {
             VmRefKind::Stack(header) => Some(header),
             VmRefKind::HeapTemp(guard) => Some(unsafe { (*guard).headers.as_ptr() }),
-            VmRefKind::Dynamic(_) => None,
+            VmRefKind::Dynamic(_) | VmRefKind::Container(_) => None,
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) unsafe fn container_lease(
+        &self,
+    ) -> Option<&super::containers::ContainerBorrowLease> {
+        match self.kind() {
+            VmRefKind::Container(lease) => Some(unsafe { &*lease }),
+            _ => None,
         }
     }
 

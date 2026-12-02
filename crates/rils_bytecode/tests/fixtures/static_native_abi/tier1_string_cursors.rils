@@ -1,0 +1,82 @@
+// Tier 1 String methods and zero-boxing string cursors (`split`, `chars`, `bytes`, `lines`).
+
+fn test_string_methods() -> bool {
+    let empty = string::default();
+    assert!(empty.is_empty() && empty.len() == 0usize);
+
+    let combined = "  Hello, ".clone() + "Rils!  ".clone();
+    assert!(combined.contains("Rils"));
+    assert!(combined.starts_with("  He"));
+    assert!(combined.ends_with("!  "));
+    assert!(combined.find("Rils") == Some(9usize));
+    assert!(combined.rfind("l") == Some(11usize));
+    assert!(combined.find("missing").is_none());
+
+    let trimmed = combined.trim();
+    assert!(trimmed == "Hello, Rils!");
+    assert!(combined.trim_start() == "Hello, Rils!  ");
+    assert!(combined.trim_end() == "  Hello, Rils!");
+    assert!(trimmed.to_lowercase() == "hello, rils!");
+    assert!(trimmed.to_uppercase() == "HELLO, RILS!");
+    assert!(trimmed.replace("Rils", "VM") == "Hello, VM!");
+    assert!("ab".repeat(3usize) == "ababab");
+    assert!(trimmed.strip_prefix("Hello, ") == Some("Rils!"));
+    assert!(trimmed.strip_prefix("Nope").is_none());
+    assert!(trimmed.strip_suffix("!") == Some("Hello, Rils"));
+    assert!(trimmed.strip_suffix("?").is_none());
+    true
+}
+
+fn test_string_cursors() -> bool {
+    // 1. split via `for` and explicit `.next()`, including trailing delimiter & empty pattern
+    let csv = "alpha,beta,,delta,";
+    let mut parts: Vec<string> = Vec::new();
+    for p in csv.split(",") {
+        parts.push(p);
+    }
+    assert!(parts.len() == 5usize);
+    assert!(parts[0usize] == "alpha" && parts[2usize] == "" && parts[4usize] == "");
+
+    let mut next_count = 0usize;
+    let mut it = "a::b::c".split("::");
+    loop {
+        match it.next() {
+            Some(seg) => { next_count = next_count + seg.len(); }
+            None => { break; }
+        }
+    }
+    assert!(next_count == 3usize);
+
+    let mut empty_pat_count = 0usize;
+    for s in "ab".split("") {
+        let _ = s;
+        empty_pat_count = empty_pat_count + 1usize;
+    }
+    assert!(empty_pat_count == 4usize);
+
+    // 2. chars
+    let mut char_count = 0usize;
+    for ch in "Rils🦀".chars() {
+        let _ = ch;
+        char_count = char_count + 1usize;
+    }
+    assert!(char_count == 5usize);
+
+    // 3. bytes
+    let mut byte_sum: usize = 0usize;
+    for b in "ABC".bytes() {
+        byte_sum = byte_sum + (b as usize);
+    }
+    assert!(byte_sum == 198usize);
+
+    // 4. lines (LF and CRLF)
+    let mut lines: Vec<string> = Vec::new();
+    for line in "one\r\ntwo\nthree\n".lines() {
+        lines.push(line);
+    }
+    assert!(lines.len() == 3usize);
+    assert!(lines[0usize] == "one" && lines[1usize] == "two" && lines[2usize] == "three");
+    true
+}
+
+test_string_methods() && test_string_cursors()

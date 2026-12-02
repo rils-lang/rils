@@ -21,10 +21,13 @@
 - 支持块尾 `loop` / `while` / `for` 的 `break expr` 结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。
 - `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）、每函数 16 字节对齐的 `FramePlan` 与扁平偏移寻址的 `VmOp` 指令流。
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。
+- `rils_native` 新增面向线性栈帧的零装箱原生 ABI 原语（`RawSlot`、`RawLayoutView`、`RawNativeError`、`RawCursorVTable`、`RawVmContext`、`RawNativeFn`），解释器继续沿用既有 `NativeCallContext`。
 
 ### Changed
 
-- **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎：** 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader` 与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM，仅在标准库原生调用与公开宿主 `Value` 边界通过 `ExternalReference` 与缓存桥接互转。
+- **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎并接入三层静态原生标准库 ABI：**
+  - 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄、8 B 线性布局集合/游标与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader`、`VmRefKind::Container` 借用租约与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM。
+  - 链接期将 12 种整数、`f32`/`f64`、`String`、`Option<T>` / `Result<T, E>`（含零-`Value` 可重入高阶回调 `map`/`map_err`/`and_then`/`or_else`/`filter`）、内置 `assert!`、字符串与集合迭代器游标（`VmCursor`）以及全部 7 类标准库集合（`Vec`、`VecDeque`、`BinaryHeap`、`HashMap`、`HashSet`、`BTreeMap`、`BTreeSet`，统一采用 8 B `VmCollection` 裸字节布局与链接期 `Hash`/`Eq`/`Ord`/`Clone` 分派）特化为 `VmOp::CallNativeRaw`，大幅消除标准库调用与集合操作中的 `Value` 装箱和堆分配，同时通过 `bridge` 与解释器保持完整语义一致。
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。
 - 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
 

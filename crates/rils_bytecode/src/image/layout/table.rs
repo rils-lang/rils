@@ -18,7 +18,10 @@ use crate::{
     value::{HostObject, Value},
 };
 
-use super::super::{BytecodeError, BytecodeModule, Instruction, RuntimeType, Span};
+use super::super::{
+    BytecodeError, BytecodeModule, Instruction, RuntimeType, Span,
+    containers::{VmCollection, VmCollectionKind, VmCursor},
+};
 
 /// Compact capability bitset for a resolved [`VmLayout`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -132,6 +135,17 @@ pub enum VmLayoutKind {
     Sequence {
         item_type: Option<Type>,
     },
+    VmCollection {
+        kind: VmCollectionKind,
+        entry_layout: Option<LayoutId>,
+        key_layout: Option<LayoutId>,
+        val_layout: Option<LayoutId>,
+        item_type: Option<Type>,
+    },
+    VmCursor {
+        item_layout: Option<LayoutId>,
+        item_type: Option<Type>,
+    },
     RustLeaf,
     Host {
         name: String,
@@ -207,12 +221,18 @@ pub struct LayoutTable {
     layouts: Box<[VmLayout]>,
     ids: HashMap<Type, LayoutId>,
     opaque_value_id: LayoutId,
+    opaque_cursor_id: LayoutId,
 }
 
 impl LayoutTable {
     #[inline]
     pub(in crate::image) fn opaque_value_layout(&self) -> LayoutId {
         self.opaque_value_id
+    }
+
+    #[inline]
+    pub(in crate::image) fn opaque_cursor_layout(&self) -> LayoutId {
+        self.opaque_cursor_id
     }
 
     pub(in crate::image) fn build(
@@ -290,19 +310,67 @@ impl LayoutTable {
         for slot in &module.data {
             builder.intern(&slot.ty)?;
         }
-        // Intern sequence element types in a single bounded pass once container headers
-        // are already registered in `builder.ids`, so `Vec<Point>[0].x` always has a layout
-        // without diverging on non-regular polymorphic recursion (`struct Node<T> { children: Vec<Node<(T,)>> }`).
+        // Intern collection & cursor element types in a single bounded pass once container headers
+        // are already registered in `builder.ids`, so `Vec<Point>[0].x` and `HashMap<K, V>` always
+        // have concrete entry/key/value layouts without diverging on non-regular polymorphic
+        // recursion (`struct Node<T> { children: Vec<Node<(T,)>> }`).
         let initial_len = builder.layouts.len();
         for cursor in 0..initial_len {
-            let item_ty = match &builder.layouts[cursor].kind {
-                VmLayoutKind::Sequence { item_type } => item_type.clone(),
-                _ => None,
+            let extra_types: Vec<Type> = match &builder.layouts[cursor].kind {
+                VmLayoutKind::Sequence { item_type } | VmLayoutKind::VmCursor { item_type, .. } => {
+                    item_type.iter().cloned().collect()
+                }
+                VmLayoutKind::VmCollection {
+                    kind, item_type, ..
+                } => {
+                    let mut list: Vec<Type> = item_type.iter().cloned().collect();
+                    if matches!(kind, VmCollectionKind::HashMap | VmCollectionKind::BTreeMap)
+                        && let Type::Named { arguments, .. } = &builder.layouts[cursor].ty
+                        && arguments.len() == 2
+                    {
+                        list.push(arguments[0].clone());
+                        list.push(arguments[1].clone());
+                    }
+                    list
+                }
+                _ => Vec::new(),
             };
-            if let Some(ty) = item_ty
-                && ty.is_concrete_type()
-            {
-                let _ = builder.intern(&ty);
+            for ty in extra_types {
+                if ty.is_concrete_type() {
+                    let _ = builder.intern(&ty);
+                }
+            }
+        }
+        // Populate resolved `LayoutId`s on all `VmCollection` and `VmCursor` entries.
+        for layout in &mut builder.layouts {
+            match &mut layout.kind {
+                VmLayoutKind::VmCollection {
+                    kind,
+                    entry_layout,
+                    key_layout,
+                    val_layout,
+                    item_type,
+                } => {
+                    if let Some(ty) = item_type.as_ref() {
+                        *entry_layout = builder.ids.get(ty).copied();
+                    }
+                    if matches!(kind, VmCollectionKind::HashMap | VmCollectionKind::BTreeMap)
+                        && let Type::Named { arguments, .. } = &layout.ty
+                        && arguments.len() == 2
+                    {
+                        *key_layout = builder.ids.get(&arguments[0]).copied();
+                        *val_layout = builder.ids.get(&arguments[1]).copied();
+                    }
+                }
+                VmLayoutKind::VmCursor {
+                    item_layout,
+                    item_type,
+                } => {
+                    if let Some(ty) = item_type.as_ref() {
+                        *item_layout = builder.ids.get(ty).copied();
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -320,10 +388,28 @@ impl LayoutTable {
             dynamic_layout: OnceCell::new(),
         });
 
+        let opaque_cursor_id = LayoutId(u32::try_from(builder.layouts.len()).map_err(|_| {
+            BytecodeError::new("linked layout table exceeds u32 capacity", Span::default())
+        })?);
+        builder.layouts.push(VmLayout {
+            ty: Type::Unknown,
+            size: checked_size(size_of::<VmCursor>())?,
+            align: checked_align(align_of::<VmCursor>())?,
+            drop_bits: 1,
+            borrow_nodes: 1,
+            flags: LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS),
+            kind: VmLayoutKind::VmCursor {
+                item_layout: None,
+                item_type: None,
+            },
+            dynamic_layout: OnceCell::new(),
+        });
+
         Ok(Self {
             layouts: builder.layouts.into_boxed_slice(),
             ids: builder.ids,
             opaque_value_id,
+            opaque_cursor_id,
         })
     }
 
@@ -841,6 +927,24 @@ impl LayoutTableBuilder<'_> {
                 }
                 let cell = OnceCell::new();
                 let _ = cell.set(dynamic.clone());
+                if let Some(kind) = VmCollectionKind::from_type_name(name, arguments.len()) {
+                    return Ok(VmLayout {
+                        ty: ty.clone(),
+                        size: checked_size(size_of::<VmCollection>())?,
+                        align: checked_align(align_of::<VmCollection>())?,
+                        drop_bits: 1,
+                        borrow_nodes: 1,
+                        flags,
+                        kind: VmLayoutKind::VmCollection {
+                            kind,
+                            entry_layout: None,
+                            key_layout: None,
+                            val_layout: None,
+                            item_type: dynamic.sequence_item_type().cloned(),
+                        },
+                        dynamic_layout: cell,
+                    });
+                }
                 return Ok(VmLayout {
                     ty: ty.clone(),
                     size: checked_size(size_of::<Value>())?,
@@ -850,6 +954,35 @@ impl LayoutTableBuilder<'_> {
                     flags,
                     kind: VmLayoutKind::Sequence {
                         item_type: dynamic.sequence_item_type().cloned(),
+                    },
+                    dynamic_layout: cell,
+                });
+            }
+            if VmCursor::is_cursor_type_name(name) {
+                let mut flags = LayoutFlags::NEEDS_DROP;
+                if contains_refs {
+                    flags = flags.union(LayoutFlags::CONTAINS_REFS);
+                }
+                let item_type = if arguments.len() == 2 {
+                    Some(Type::Tuple(vec![
+                        arguments[0].clone(),
+                        arguments[1].clone(),
+                    ]))
+                } else {
+                    arguments.first().cloned()
+                };
+                let cell = OnceCell::new();
+                let _ = cell.set(dynamic);
+                return Ok(VmLayout {
+                    ty: ty.clone(),
+                    size: checked_size(size_of::<VmCursor>())?,
+                    align: checked_align(align_of::<VmCursor>())?,
+                    drop_bits: 1,
+                    borrow_nodes: 1,
+                    flags,
+                    kind: VmLayoutKind::VmCursor {
+                        item_layout: None,
+                        item_type,
                     },
                     dynamic_layout: cell,
                 });

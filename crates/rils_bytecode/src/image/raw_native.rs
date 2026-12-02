@@ -1,0 +1,422 @@
+//! Link-time static raw-slot native stdlib plans and zero-`Value` dispatch.
+//!
+//! All plan resolution queries `rils_builtins` as the single source of truth for
+//! symbol ownership and signatures, falling back to the `Value` bridge for any
+//! unspecialized symbol.
+
+use std::ptr;
+
+use rils_native::{LayoutId, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext};
+
+use super::{
+    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    borrow::{VmRef, VmRefKind},
+    bridge::{self, SlotReadMode},
+    raw_ops,
+    vm_op::SlotRef,
+};
+
+mod collections;
+mod cursor;
+mod float;
+mod maps;
+mod numeric;
+mod option_result;
+mod string;
+
+/// Link-time specialized native call plan stored in [`super::vm_op::CompiledFunction`].
+#[allow(dead_code)]
+pub(in crate::image) enum RawNativePlan {
+    /// Tier 1 typed integer and Copy-primitive raw stubs.
+    Numeric(numeric::NumericPlan),
+    /// Tier 1 typed floating-point (`f32`/`f64`) raw stubs.
+    Float(float::FloatPlan),
+    /// Tier 1 typed `String` raw stubs.
+    String(string::StringPlan),
+    /// Tier 2/3 link-time specialized `Option<T>` and `Result<T, E>` plans.
+    OptionResult(option_result::OptionResultPlan),
+    /// Tier 2 raw string iterators and cursor `.next()` plans.
+    Cursor(cursor::CursorPlan),
+    /// Tier 2 raw `Vec<T>`, `VecDeque<T>`, and `BinaryHeap<T>` plans.
+    SeqCollection(collections::SeqCollectionPlan),
+    /// Tier 2 raw `HashMap<K, V>`, `HashSet<T>`, `BTreeMap<K, V>`, and `BTreeSet<T>` plans.
+    MapSet(maps::MapSetPlan),
+    /// Direct [`RawNativeFn`] entry point receiving [`RawVmContext`] and [`RawSlot`]s.
+    DirectFn {
+        func: RawNativeFn,
+        ref_param_mask: u64,
+    },
+}
+
+/// Attempts to resolve a `CallNative` call site into a zero-`Value` [`RawNativePlan`].
+///
+/// Returns `None` for symbols that should continue through the general `Value` bridge.
+pub(in crate::image) fn link_call_site(
+    symbol: &str,
+    dst: SlotRef,
+    args: &[SlotRef],
+    layouts: &LayoutTable,
+    module: &BytecodeModule,
+    fallback_import: u32,
+) -> Option<RawNativePlan> {
+    if let Some(plan) = numeric::link_numeric(symbol, dst, args, layouts, fallback_import) {
+        return Some(RawNativePlan::Numeric(plan));
+    }
+    if let Some((intrinsic, None)) = rils_builtins::intrinsic_by_symbol(symbol)
+        && let Some(plan) = float::link_float(intrinsic.name, dst, args, layouts, fallback_import)
+    {
+        return Some(RawNativePlan::Float(plan));
+    }
+    if let Some((owner, member)) = rils_builtins::native_member_owner(symbol) {
+        let owner_name = owner.path.rsplit("::").next().unwrap_or(owner.path);
+        if let Some(plan) =
+            string::link_string(owner_name, member.name, dst, args, layouts, fallback_import)
+        {
+            return Some(RawNativePlan::String(plan));
+        }
+        if let Some(plan) =
+            cursor::link_cursor(owner_name, member.name, dst, args, layouts, fallback_import)
+        {
+            return Some(RawNativePlan::Cursor(plan));
+        }
+        if let Some(plan) = option_result::link_option_result(
+            owner_name,
+            member.name,
+            dst,
+            args,
+            layouts,
+            fallback_import,
+        ) {
+            return Some(RawNativePlan::OptionResult(plan));
+        }
+        if let Some(plan) = collections::link_seq_collection(
+            owner_name,
+            member.name,
+            dst,
+            args,
+            layouts,
+            module,
+            fallback_import,
+        ) {
+            return Some(RawNativePlan::SeqCollection(plan));
+        }
+        if let Some(plan) = maps::link_map_set(
+            owner_name,
+            member.name,
+            dst,
+            args,
+            layouts,
+            module,
+            fallback_import,
+        ) {
+            return Some(RawNativePlan::MapSet(plan));
+        }
+    }
+    None
+}
+
+/// Lightweight [`RawVmContext`] adapter exposing active [`VirtualMachine`] services
+/// to [`RawNativeFn`] stubs and re-entrant callbacks.
+pub(in crate::image) struct VmRawContext<'vm, 'linked> {
+    pub(in crate::image) vm: &'vm mut VirtualMachine<'linked>,
+    pub(in crate::image) span: Span,
+}
+
+impl RawVmContext for VmRawContext<'_, '_> {
+    fn layout_view(&self, id: LayoutId) -> RawLayoutView {
+        let layout = self.vm.layouts().get(id);
+        RawLayoutView {
+            size: layout.size,
+            align: layout.align,
+            is_copy: layout.is_copy(),
+            needs_drop: layout.needs_drop(),
+            contains_refs: layout.contains_refs(),
+        }
+    }
+
+    unsafe fn deref_vm_ref(&self, ref_ptr: *const u8) -> Option<*mut u8> {
+        let vm_ref = unsafe { ptr::read(ref_ptr.cast::<VmRef>()) };
+        match vm_ref.kind() {
+            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                Some(vm_ref.target.as_ptr())
+            }
+            VmRefKind::Dynamic(_) => None,
+        }
+    }
+
+    unsafe fn check_ref_escape(
+        &self,
+        value_ptr: *const u8,
+        value_layout: LayoutId,
+        target_ref_ptr: *const u8,
+    ) -> Result<(), RawNativeError> {
+        let vm_ref = unsafe { ptr::read(target_ref_ptr.cast::<VmRef>()) };
+        let target_depth = unsafe { vm_ref.frame_depth() };
+        unsafe {
+            raw_ops::check_no_ref_escape(value_ptr, value_layout, target_depth, self.vm.layouts())
+        }
+        .map_err(RawNativeError::from)
+    }
+
+    unsafe fn call_fn_reentrant(
+        &mut self,
+        fn_id: u32,
+        args: &[RawSlot],
+        ret: *mut u8,
+        _ret_layout: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        let mut raw_args: [(*const u8, LayoutId); 8] = [(ptr::null(), LayoutId(0)); 8];
+        let mut overflow = Vec::new();
+        let slice: &[(*const u8, LayoutId)] = if args.len() <= raw_args.len() {
+            for (i, slot) in args.iter().enumerate() {
+                raw_args[i] = (slot.ptr as *const u8, slot.layout_id);
+            }
+            &raw_args[..args.len()]
+        } else {
+            overflow.extend(args.iter().map(|s| (s.ptr as *const u8, s.layout_id)));
+            &overflow
+        };
+        unsafe {
+            self.vm
+                .call_fn_raw(fn_id as usize, slice, &[], ret, self.span)
+        }
+        .map_err(|err| RawNativeError::new(err.message))
+    }
+
+    unsafe fn call_callable_reentrant(
+        &mut self,
+        callable_ptr: *const u8,
+        args: &[RawSlot],
+        ret: *mut u8,
+        _ret_layout: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        let mut raw_args: [(*const u8, LayoutId); 8] = [(ptr::null(), LayoutId(0)); 8];
+        let mut overflow = Vec::new();
+        let slice: &[(*const u8, LayoutId)] = if args.len() <= raw_args.len() {
+            for (i, slot) in args.iter().enumerate() {
+                raw_args[i] = (slot.ptr as *const u8, slot.layout_id);
+            }
+            &raw_args[..args.len()]
+        } else {
+            overflow.extend(args.iter().map(|s| (s.ptr as *const u8, s.layout_id)));
+            &overflow
+        };
+        unsafe {
+            self.vm
+                .call_callable_raw(callable_ptr, slice, ret, self.span)
+        }
+        .map_err(|err| RawNativeError::new(err.message))
+    }
+
+    fn write_output(&self, text: &str, newline: bool) -> Result<(), RawNativeError> {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let res = if newline {
+            writeln!(out, "{text}")
+        } else {
+            write!(out, "{text}")
+        };
+        res.map_err(|err| RawNativeError::new(err.to_string()))
+    }
+
+    unsafe fn format_value(
+        &mut self,
+        value_ptr: *const u8,
+        layout: LayoutId,
+        spec: &rils_frontend::format::FormatSpec,
+    ) -> Result<String, RawNativeError> {
+        let value = unsafe {
+            bridge::slot_to_value_mode(value_ptr, layout, SlotReadMode::Snapshot, self.vm.linked)
+        }
+        .map_err(RawNativeError::from)?;
+        self.vm
+            .format_value(&value, spec, self.span)
+            .map_err(|err| RawNativeError::new(err.message))
+    }
+}
+
+impl VirtualMachine<'_> {
+    pub(in crate::image) fn exec_call_native_raw(
+        &mut self,
+        base: *mut u8,
+        dst: SlotRef,
+        plan: &RawNativePlan,
+        args: &[SlotRef],
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        match plan {
+            RawNativePlan::Numeric(plan) => self.exec_numeric_raw(base, dst, *plan, args, span),
+            RawNativePlan::Float(plan) => self.exec_float_raw(base, dst, *plan, args, span),
+            RawNativePlan::String(plan) => self.exec_string_raw(base, dst, *plan, args, span),
+            RawNativePlan::OptionResult(plan) => {
+                self.exec_option_result_raw(base, dst, *plan, args, span)
+            }
+            RawNativePlan::Cursor(plan) => self.exec_cursor_raw(base, dst, *plan, args, span),
+            RawNativePlan::SeqCollection(plan) => {
+                self.exec_seq_collection_raw(base, dst, plan, args, span)
+            }
+            RawNativePlan::MapSet(plan) => self.exec_map_set_raw(base, dst, plan, args, span),
+            RawNativePlan::DirectFn {
+                func,
+                ref_param_mask,
+            } => {
+                let mut stack_slots: [RawSlot; 8] = [RawSlot {
+                    ptr: ptr::null_mut(),
+                    layout_id: LayoutId(0),
+                    is_ref: false,
+                }; 8];
+                let mut overflow_slots = Vec::new();
+                let raw_slots: &[RawSlot] = if args.len() <= stack_slots.len() {
+                    for (i, &arg) in args.iter().enumerate() {
+                        stack_slots[i] = RawSlot {
+                            ptr: unsafe { base.add(arg.byte_offset as usize) },
+                            layout_id: arg.layout_id,
+                            is_ref: i < 64 && ((*ref_param_mask >> i) & 1) != 0,
+                        };
+                    }
+                    &stack_slots[..args.len()]
+                } else {
+                    overflow_slots.extend(args.iter().enumerate().map(|(i, &arg)| RawSlot {
+                        ptr: unsafe { base.add(arg.byte_offset as usize) },
+                        layout_id: arg.layout_id,
+                        is_ref: i < 64 && ((*ref_param_mask >> i) & 1) != 0,
+                    }));
+                    &overflow_slots
+                };
+                // Clear moved by-value drop bits before invoking so unwind cannot double-drop.
+                let flags = base.cast::<u64>();
+                for (i, &arg) in args.iter().enumerate() {
+                    let is_ref = i < 64 && ((*ref_param_mask >> i) & 1) != 0;
+                    if !is_ref && arg.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
+                        }
+                    }
+                }
+                let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+                let result = {
+                    let mut ctx = VmRawContext { vm: self, span };
+                    unsafe { func(&mut ctx, raw_slots, dst_ptr) }
+                };
+                for (i, &arg) in args.iter().enumerate() {
+                    let is_ref = i < 64 && ((*ref_param_mask >> i) & 1) != 0;
+                    if is_ref && arg.drop_bit_len > 0 {
+                        self.exec_drop_register(base, arg);
+                    }
+                }
+                result.map_err(|err| BytecodeError::new(err.message, span))?;
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+        }
+    }
+
+    /// Resolves a direct linear `VmRef` (`Stack` / `HeapTemp`) to its target pointer and
+    /// `BorrowHeader` / depth, returning `None` if backed by a legacy `DynamicRefGuard`.
+    #[inline]
+    pub(in crate::image) fn deref_direct_ref(
+        &self,
+        base: *mut u8,
+        slot: SlotRef,
+    ) -> Option<(VmRef, *mut u8)> {
+        let VmLayoutKind::VmRef { .. } = self.layouts().get(slot.layout_id).kind else {
+            return None;
+        };
+        let vm_ref = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<VmRef>()) };
+        match vm_ref.kind() {
+            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                Some((vm_ref, vm_ref.target.as_ptr()))
+            }
+            VmRefKind::Dynamic(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BytecodeHost, ExecutionLimits, compile,
+        image::vm::{VirtualMachine, VmState},
+    };
+    use rils_frontend::types::{IntegerType, Type};
+
+    unsafe fn raw_add_twice_reentrant(
+        ctx: &mut dyn RawVmContext,
+        args: &[RawSlot],
+        ret: *mut u8,
+    ) -> Result<(), RawNativeError> {
+        let view = ctx.layout_view(args[0].layout_id);
+        assert_eq!(view.size, 4);
+        assert!(view.is_copy);
+        let x = unsafe { ptr::read(args[0].ptr.cast::<i32>()) };
+        let fn_id = unsafe { ptr::read(args[1].ptr.cast::<u32>()) };
+        let mut arg_val = x + 1;
+        let call_args = [RawSlot {
+            ptr: (&mut arg_val as *mut i32).cast::<u8>(),
+            layout_id: args[0].layout_id,
+            is_ref: false,
+        }];
+        let mut inner_ret = 0i32;
+        unsafe {
+            ctx.call_fn_reentrant(
+                fn_id,
+                &call_args,
+                (&mut inner_ret as *mut i32).cast::<u8>(),
+                args[0].layout_id,
+            )?;
+            ptr::write(ret.cast::<i32>(), inner_ret * 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn direct_raw_native_fn_reads_raw_slots_and_reenters_vm_without_value_boxing() {
+        let source = r#"
+            pub fn double_plus(x: i32) -> i32 { x + 10 }
+            pub fn main() -> i32 { double_plus(1) }
+        "#;
+        let module = compile(source).unwrap();
+        let linked = module.link(&BytecodeHost::standard()).unwrap();
+        let fn_idx = linked
+            .module()
+            .functions
+            .iter()
+            .position(|f| f.name == "double_plus")
+            .unwrap();
+        let i32_id = linked
+            .layout_table()
+            .layout_id(&Type::Integer(IntegerType::I32))
+            .unwrap();
+        let u32_id = linked
+            .layout_table()
+            .layout_id(&Type::Integer(IntegerType::U32))
+            .unwrap();
+
+        let mut state = VmState::new(None, ExecutionLimits::default());
+        let mut vm = VirtualMachine::from_linked(&linked.inner, &mut state);
+        let mut ctx = VmRawContext {
+            vm: &mut vm,
+            span: Span::default(),
+        };
+        let mut x = 5i32;
+        let mut fn_id = fn_idx as u32;
+        let mut out = 0i32;
+        let slots = [
+            RawSlot {
+                ptr: (&mut x as *mut i32).cast::<u8>(),
+                layout_id: i32_id,
+                is_ref: false,
+            },
+            RawSlot {
+                ptr: (&mut fn_id as *mut u32).cast::<u8>(),
+                layout_id: u32_id,
+                is_ref: false,
+            },
+        ];
+        let func: RawNativeFn = raw_add_twice_reentrant;
+        unsafe { func(&mut ctx, &slots, (&mut out as *mut i32).cast::<u8>()) }.unwrap();
+        // (5 + 1) + 10 = 16; 16 * 2 = 32
+        assert_eq!(out, 32);
+    }
+}

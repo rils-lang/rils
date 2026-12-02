@@ -28,6 +28,10 @@ use crate::{
 use super::{
     RuntimeType, VmLayoutKind,
     borrow::{BorrowHeader, DynamicRefGuard, VmCallable, VmCallableData, VmRef, VmRefKind},
+    containers::{
+        RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, VmCursor,
+        VmCursorState,
+    },
     instance::LinkedBytecodeInner,
     raw_ops,
 };
@@ -288,7 +292,7 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                     }
                     Ok(Value::from_reference(effective))
                 }
-                VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) => {
+                VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
                     let owned_ref = match mode {
                         SlotReadMode::Move => vm_ref,
                         SlotReadMode::Snapshot => unsafe { vm_ref.clone_ref() }?,
@@ -327,6 +331,103 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                 Ok(val.clone_owned().unwrap_or_else(|_| val.clone()))
             }
         },
+        VmLayoutKind::VmCollection { entry_layout, .. } => {
+            let dyn_layout = match layout.dynamic_layout() {
+                Some(l) => Rc::clone(l),
+                None => linked.native_context.layout(&layout.ty)?,
+            };
+            let mut codec = NativeRecordCodec::with_definitions(
+                &linked.native_context.structs,
+                &linked.native_context.enums,
+            );
+            let col_ref = unsafe { &*ptr.cast::<VmCollection>() };
+            let cell = col_ref.cell();
+            let can_move_entries = mode == SlotReadMode::Move
+                && Rc::strong_count(cell) == 1
+                && !cell.has_active_borrows();
+            let entry_mode = if can_move_entries {
+                SlotReadMode::Move
+            } else {
+                SlotReadMode::Snapshot
+            };
+            let len = unsafe { &*cell.data.get() }.len();
+            let mut native_items = Vec::with_capacity(len);
+            if len > 0 {
+                let entry_id = entry_layout.ok_or_else(|| {
+                    format!("collection `{}` has unresolved element layout", layout.ty)
+                })?;
+                let item_dyn_layout = dyn_layout.sequence_item()?;
+                let data = unsafe { &*cell.data.get() };
+                unsafe {
+                    data.for_each_entry_ptr(|entry_ptr| {
+                        let val = slot_to_value_mode(entry_ptr, entry_id, entry_mode, linked)?;
+                        let dyn_val = codec.into_native(val, Rc::clone(&item_dyn_layout))?;
+                        native_items.push(dyn_val);
+                        Ok::<(), String>(())
+                    })?;
+                }
+                if can_move_entries {
+                    // Ownership of every element was moved into `native_items`; clear lengths
+                    // so dropping `VmCollection` only frees backing allocations.
+                    match unsafe { &mut *cell.data.get() } {
+                        RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => b.set_len_zero(),
+                        RawCollectionData::Deque(d) => d.set_len_zero(),
+                        RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                            t.entries.set_len_zero();
+                            t.hashes.clear();
+                        }
+                        RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                            for chunk in &mut o.chunks {
+                                chunk.set_len_zero();
+                            }
+                            o.total_len = 0;
+                        }
+                    }
+                }
+            }
+            if mode == SlotReadMode::Move {
+                unsafe { ptr::drop_in_place(ptr.cast_mut().cast::<VmCollection>()) };
+            }
+            let seq = rils_value::DynamicValue::sequence(dyn_layout, native_items)?;
+            rils_execution::value::native_instance::from_native(seq, Rc::new(codec))
+        }
+        VmLayoutKind::VmCursor { item_layout, .. } => {
+            if mode == SlotReadMode::Snapshot {
+                let cursor = unsafe { &*ptr.cast::<VmCursor>() };
+                if let VmCursorState::Dynamic(val) = cursor.0.as_ref() {
+                    return Ok(val.clone_owned().unwrap_or_else(|_| val.clone()));
+                }
+                return Err(format!("cannot snapshot active iterator `{}`", layout.ty));
+            }
+            let mut cursor = unsafe { ptr::read(ptr.cast::<VmCursor>()) };
+            if let VmCursorState::Dynamic(val) = cursor.0.as_ref() {
+                return Ok(val.clone());
+            }
+            let item_id = item_layout
+                .ok_or_else(|| format!("iterator `{}` has unresolved item layout", layout.ty))?;
+            let item_vm_layout = layouts.get(item_id);
+            let mut codec = NativeRecordCodec::with_definitions(
+                &linked.native_context.structs,
+                &linked.native_context.enums,
+            );
+            let item_dyn_layout = match item_vm_layout.dynamic_layout() {
+                Some(l) => Rc::clone(l),
+                None => linked.native_context.layout(&item_vm_layout.ty)?,
+            };
+            let mut items = Vec::new();
+            let mut tmp = AlignedTemp::new(
+                item_vm_layout.size as usize,
+                usize::from(item_vm_layout.align),
+            )?;
+            while unsafe { cursor.next_into_slot(tmp.ptr(), item_id, linked)? } {
+                let val =
+                    unsafe { slot_to_value_mode(tmp.ptr(), item_id, SlotReadMode::Move, linked)? };
+                items.push(codec.into_native(val, Rc::clone(&item_dyn_layout))?);
+            }
+            let native_cursor =
+                rils_execution::value::NativeCursor::from_native(items, item_dyn_layout, codec)?;
+            Value::from_cursor(layout.ty.clone(), native_cursor)
+        }
         VmLayoutKind::Tuple { fields, .. } => {
             let mut values = Vec::with_capacity(fields.len());
             for field in fields {
@@ -585,6 +686,86 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
         }
         VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque => {
             unsafe { ptr::write(dst.cast::<Value>(), value) };
+            Ok(())
+        }
+        VmLayoutKind::VmCollection {
+            kind, entry_layout, ..
+        } => {
+            let Value::Dynamic(object) = value else {
+                return Err(format!(
+                    "expected {}, found {}",
+                    layout.ty,
+                    value.type_name()
+                ));
+            };
+            let entry_id = entry_layout.unwrap_or_else(|| layouts.opaque_value_layout());
+            let mut data = RawCollectionData::new_empty(*kind, entry_id, layouts);
+            let elem_codec = object
+                .descriptor()
+                .metadata::<NativeRecordCodec>()
+                .unwrap_or_else(|| {
+                    Rc::new(NativeRecordCodec::with_definitions(
+                        &linked.native_context.structs,
+                        &linked.native_context.enums,
+                    ))
+                });
+            let owned = object.with_mut(|payload| payload.view_mut().drain_sequence())??;
+            let entry_vm_layout = layouts.get(entry_id);
+            let mut tmp = AlignedTemp::new(
+                entry_vm_layout.size as usize,
+                usize::from(entry_vm_layout.align),
+            )?;
+            for item in owned {
+                let dyn_item = item?;
+                let val = elem_codec.from_native(dyn_item)?;
+                if let Err(err) = unsafe {
+                    value_to_slot_with_depth(val, tmp.ptr(), entry_id, linked, default_ref_depth)
+                } {
+                    match &mut data {
+                        RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => unsafe {
+                            b.drop_all(layouts)
+                        },
+                        RawCollectionData::Deque(d) => unsafe { d.drop_all(layouts) },
+                        RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                            t.drop_all(layouts)
+                        }
+                        RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                            o.drop_all(layouts)
+                        }
+                    }
+                    return Err(err);
+                }
+                unsafe {
+                    match &mut data {
+                        RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => {
+                            b.push_raw(tmp.ptr());
+                        }
+                        RawCollectionData::Deque(d) => d.push_back_raw(tmp.ptr()),
+                        RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => {
+                            t.entries.push_raw(tmp.ptr());
+                            t.indexed = false;
+                        }
+                        RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => {
+                            o.push_sorted_back(tmp.ptr(), layouts);
+                        }
+                    }
+                }
+            }
+            let _ = VmCollectionKind::Vec;
+            let col = VmCollection(RawCollectionCell::new(
+                data,
+                Rc::clone(&linked.layout_table),
+            ));
+            unsafe { ptr::write(dst.cast::<VmCollection>(), col) };
+            Ok(())
+        }
+        VmLayoutKind::VmCursor { .. } => {
+            unsafe {
+                ptr::write(
+                    dst.cast::<VmCursor>(),
+                    VmCursor::new(VmCursorState::Dynamic(value)),
+                );
+            }
             Ok(())
         }
         VmLayoutKind::Tuple { fields, .. } => {
