@@ -12,6 +12,7 @@ mod format;
 mod hash;
 mod instance;
 mod opaque;
+mod raw;
 mod registry;
 
 pub use comparison::ComparisonRegistration;
@@ -23,6 +24,7 @@ pub use format::{
 pub use hash::HashRegistration;
 pub use instance::NativeInstance;
 pub use opaque::OpaqueNative;
+pub use raw::{RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext};
 pub use registry::{
     ElementRegistration, LayoutContext, LayoutFactory, LayoutRegistration, NativeRegistry,
 };
