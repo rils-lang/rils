@@ -31,7 +31,7 @@ impl VirtualMachine<'_> {
         if numeric || rils_builtins::comparison_contract(operator).is_none() {
             return binary(left, operator, right, span);
         }
-        let declarations = self.native_context.clone();
+        let declarations = Rc::clone(self.native_context);
         let result = crate::runtime_builtins::test_comparison(
             &left,
             operator,

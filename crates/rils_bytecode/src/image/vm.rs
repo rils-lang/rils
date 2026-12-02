@@ -7,7 +7,7 @@ mod patterns;
 mod places;
 mod records;
 mod returns;
-mod setup;
+pub(super) mod setup;
 mod storage;
 mod unary;
 
@@ -35,34 +35,40 @@ enum ReturnAction {
     },
 }
 
-pub(super) struct VirtualMachine<'a> {
-    module_slots: Option<Rc<Vec<Option<StorageRef>>>>,
-    pub(super) module: &'a BytecodeModule,
-    linked_types: std::borrow::Cow<'a, [RuntimeType]>,
-    pub(super) imports: Vec<host::HostBinding>,
-    pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
-    pub(super) native_context: Rc<crate::runtime_builtins::NativeOwnedContext>,
+pub(in crate::image) struct VmState {
+    pub(super) module_slots: Option<ModuleSlots>,
     pub(super) frames: Vec<Frame>,
     pub(super) steps: usize,
     pub(super) max_steps: usize,
     pub(super) max_call_depth: usize,
-    field_lookups: RefCell<HashMap<(usize, usize, usize), rils_value::FieldLookup>>,
-    record_layouts: RefCell<HashMap<usize, rils_value::LayoutBindings<bool>>>,
-    constructors: HashMap<
+    pub(super) field_lookups: RefCell<HashMap<(usize, usize, usize), rils_value::FieldLookup>>,
+    pub(super) record_layouts: RefCell<HashMap<usize, rils_value::LayoutBindings<bool>>>,
+    pub(super) constructors: HashMap<
         (usize, Vec<Type>, Option<usize>),
         rils_execution::value::storage::BoundConstructor,
     >,
-    root_is_module_entry: bool,
+    pub(super) root_is_module_entry: bool,
 }
 
-impl<'a> VirtualMachine<'a> {
+pub(super) struct VirtualMachine<'a> {
+    pub(super) module: &'a BytecodeModule,
+    pub(super) linked_types: &'a [RuntimeType],
+    pub(super) imports: &'a [host::HostBinding],
+    pub(super) host_value_formatter: &'a Option<Rc<crate::HostValueFormatter>>,
+    pub(super) native_context: &'a Rc<crate::runtime_builtins::NativeOwnedContext>,
+    pub(super) state: &'a mut VmState,
+}
+
+impl VirtualMachine<'_> {
     pub(super) fn execute(&mut self) -> Result<Value, BytecodeError> {
+        let module = self.module;
         loop {
             let frame = self
+                .state
                 .frames
                 .last_mut()
                 .expect("VM always has an active frame");
-            let function = &self.module.functions[frame.function];
+            let function = &module.functions[frame.function];
             if let Some(slots) = frame.scalar_slots.as_mut() {
                 let plan = function
                     .scalar_plan
@@ -73,8 +79,8 @@ impl<'a> VirtualMachine<'a> {
                     slots,
                     &mut frame.registers,
                     &mut frame.instruction,
-                    &mut self.steps,
-                    self.max_steps,
+                    &mut self.state.steps,
+                    self.state.max_steps,
                 )? {
                     if let Some(value) = self.finish_return(value, span)? {
                         return Ok(value);
@@ -95,7 +101,9 @@ impl<'a> VirtualMachine<'a> {
                     )
                 })?;
             if frame.scalar_slots.is_none() {
-                charge_step(&mut self.steps, self.max_steps, || instruction.span)?;
+                charge_step(&mut self.state.steps, self.state.max_steps, || {
+                    instruction.span
+                })?;
             }
             frame.instruction += 1;
             match instruction.instruction {
@@ -103,7 +111,6 @@ impl<'a> VirtualMachine<'a> {
                     destination,
                     constant,
                 } => {
-                    let function = self.current_function();
                     let value = function.constants[constant].value();
                     self.frame_mut().registers[destination] = Some(value);
                 }
@@ -111,7 +118,7 @@ impl<'a> VirtualMachine<'a> {
                     destination,
                     function,
                 } => {
-                    let callee = &self.module.functions[function];
+                    let callee = &module.functions[function];
                     self.frame_mut().registers[destination] =
                         Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
                             capability: callee.capability,
@@ -131,7 +138,7 @@ impl<'a> VirtualMachine<'a> {
                     receiver,
                 } => {
                     let receiver = self.take_register(receiver, instruction.span)?;
-                    let callee = &self.module.functions[function];
+                    let callee = &module.functions[function];
                     self.frame_mut().registers[destination] =
                         Some(Value::from_callable(Rc::new(BytecodeFunctionValue {
                             capability: callee.capability,
@@ -183,7 +190,7 @@ impl<'a> VirtualMachine<'a> {
                     function,
                     ref captures,
                 } => {
-                    let callee = &self.module.functions[function];
+                    let callee = &module.functions[function];
                     let captures = captures
                         .iter()
                         .map(|&local| self.frame().locals[local].clone())
@@ -333,7 +340,7 @@ impl<'a> VirtualMachine<'a> {
                     source,
                 } => {
                     let source = self.take_register(source, instruction.span)?;
-                    let context = &self.native_context;
+                    let context = self.native_context;
                     let iterator = match rils_execution::iteration::into_iterator_with_context(
                         source, context,
                     )
@@ -426,9 +433,9 @@ impl<'a> VirtualMachine<'a> {
                 } => {
                     self.ensure_call_capacity(instruction.span)?;
                     let arguments = self.take_registers(arguments, instruction.span)?;
-                    let callee = &self.module.functions[function];
+                    let callee = &module.functions[function];
                     returns::check_callable_arguments(callee, &arguments, instruction.span)?;
-                    self.frames.push(Frame::new(
+                    self.state.frames.push(Frame::new(
                         function,
                         callee,
                         arguments,
@@ -478,7 +485,7 @@ impl<'a> VirtualMachine<'a> {
                     let mut call_arguments = std::mem::take(&mut callee.bound_arguments);
                     call_arguments.extend(self.take_registers(arguments, instruction.span)?);
                     let function = callee.function;
-                    let bytecode_function = &self.module.functions[function];
+                    let bytecode_function = &module.functions[function];
                     if callee.captures.len() != bytecode_function.capture_count {
                         return Err(BytecodeError::new(
                             "closure environment does not match function layout",
@@ -500,7 +507,7 @@ impl<'a> VirtualMachine<'a> {
                         .invocation
                         .begin(capability)
                         .map_err(|message| BytecodeError::new(message, instruction.span))?;
-                    self.frames.push(Frame::new(
+                    self.state.frames.push(Frame::new(
                         function,
                         bytecode_function,
                         call_arguments,
@@ -515,7 +522,7 @@ impl<'a> VirtualMachine<'a> {
                     ref arguments,
                 } => {
                     let arguments = self.take_registers(arguments, instruction.span)?;
-                    let declaration = &self.module.imports[import];
+                    let declaration = &module.imports[import];
                     if let Some(parameters) = &declaration.signature.parameters {
                         for (parameter, argument) in parameters.iter().zip(&arguments) {
                             if !parameter.accepts(argument) {
@@ -556,8 +563,8 @@ impl<'a> VirtualMachine<'a> {
                     ref arguments,
                 } => {
                     let arguments = self.take_registers(arguments, instruction.span)?;
-                    let target = &self.module.native_targets[import];
-                    let witness = &self.module.native_imports[import].signature.return_type;
+                    let target = &module.native_targets[import];
+                    let witness = &module.native_imports[import].signature.return_type;
                     let substituted;
                     let expected = if !target.needs_result_type() {
                         None
@@ -754,11 +761,15 @@ impl<'a> VirtualMachine<'a> {
     }
 
     fn frame(&self) -> &Frame {
-        self.frames.last().expect("VM always has an active frame")
+        self.state
+            .frames
+            .last()
+            .expect("VM always has an active frame")
     }
 
     fn frame_mut(&mut self) -> &mut Frame {
-        self.frames
+        self.state
+            .frames
             .last_mut()
             .expect("VM always has an active frame")
     }

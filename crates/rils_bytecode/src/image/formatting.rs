@@ -8,7 +8,7 @@ impl VirtualMachine<'_> {
         spec: &FormatSpec,
         span: Span,
     ) -> Result<String, BytecodeError> {
-        if let Some(formatter) = &self.host_value_formatter
+        if let Some(formatter) = self.host_value_formatter
             && let Some(rendered) = crate::formatting::format_host(value, spec, formatter.as_ref())
                 .map_err(|message| BytecodeError::new(message, span))?
         {

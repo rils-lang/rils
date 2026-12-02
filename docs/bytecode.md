@@ -87,6 +87,9 @@ Rils 的执行后端分为两条路径：树遍历解释器负责快速验证完
 
 ## 当前实现
 
+- **可复用链接与执行实例（`LinkedBytecode` / `VmInstance` / `FunctionHandle`）**：`BytecodeModule::link(&host)` 在一次调用内完成校验、宿主导入解析与类型/Copy 策略链接，产出可廉价克隆共享的 `LinkedBytecode`；`linked.instantiate()` / `instantiate_with_limits(...)` 创建各自隔离模块 `static`/`const` 槽位的可复用 `VmInstance`，在多次 `execute` / `call` / `call_handle` / `construct_default` / `call_trait_method` 之间复用帧栈容量与布局/构造器缓存，不再逐次重跑 `verify` 与 `link`。`FunctionHandle` 校验模块身份，避免跨模块误用；运行时错误后自动清理未完成帧并保持实例可继续使用。
+- **同 VM 可重入原生与 trait 回调**：原生回调（如 `Option::map`、`Iterator` 适配器）与上下文 trait 回调（`Hash`/`PartialEq`/`Ord`/`Display`/`Debug` 等）直接在同一 `VirtualMachine` 的帧栈上压帧执行并共享统一的 `max_steps` / `max_call_depth` 预算，不再每次回调新建嵌套 `VirtualMachine` 或为内部 trait 回调包装临时 `BytecodeFunctionValue`。
+
 Option/Result 的普通方法使用共享的签名生成桥接：`CallNative` 将拥有型参数交给原生转换，再调用标准库方法体。返回 sum 直接保留原生布局及声明；`take/replace` 通过同一可变视图访问局部、字段和集合元素，保留借用记录并拒绝替换有存活子引用的父值。VM 不另写方法分派或失败分支，方法错误保留调用源码范围；全局 `unwrap/unwrap_or` 由声明解析成同一 `CallNative`，旧字节码需重新编译；IO/FS 原生结果保留两侧类型及构造处的声明。指令及 v8 编码不变。
 
 `BuildResultOk` / `BuildResultErr` 在 HIR、MIR 和磁盘编码中携带完整 `Result<T, E>` 类型，VM 替换帧泛型绑定后直接消费负载并分配原生布局。verifier 校验两个寄存器、Result 类型形状及所有子类型见证；实际执行必须能解析两侧布局。前端推断出的函数返回类型也进入字节码函数声明，供 `?` 在错误传播时使用。操作码 32/33 在目标和源寄存器后新增受限 `Type` 编码；格式号仍为未冻结的 v8，旧字节码和包含它的 `.bytes` / `.rilslib` 需重新编译。

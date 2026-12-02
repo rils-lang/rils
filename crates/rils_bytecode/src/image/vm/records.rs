@@ -17,7 +17,7 @@ impl VirtualMachine<'_> {
             }
         }
         let values = self.take_registers(fields, span)?;
-        let entry = self.constructors.entry((type_id, arguments, variant));
+        let entry = self.state.constructors.entry((type_id, arguments, variant));
         let plan = match entry {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
