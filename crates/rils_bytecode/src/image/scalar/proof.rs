@@ -28,7 +28,7 @@ impl ScalarPlan {
             let binding = if managed[slot] {
                 None
             } else {
-                let kind = Kind::from_type(ty.as_ref()?)?;
+                let kind = Kind::from_type(ty)?;
                 layout.define(&mut entry, slot, kind);
                 Some((kind, slot as u32))
             };
@@ -37,8 +37,8 @@ impl ScalarPlan {
         let mut leaders = vec![false; count];
         leaders[0] = true;
         for item in &function.instructions {
-            match item.instruction {
-                Instruction::Jump { target } => leaders[target] = true,
+            match &item.instruction {
+                Instruction::Jump { target } => leaders[*target] = true,
                 Instruction::Branch {
                     then_target,
                     else_target,
@@ -49,8 +49,16 @@ impl ScalarPlan {
                     none_target: else_target,
                     ..
                 } => {
-                    leaders[then_target] = true;
-                    leaders[else_target] = true;
+                    leaders[*then_target] = true;
+                    leaders[*else_target] = true;
+                }
+                Instruction::SwitchTag {
+                    targets, default, ..
+                } => {
+                    leaders[*default] = true;
+                    for &(_, target) in targets {
+                        leaders[target] = true;
+                    }
                 }
                 _ => {}
             }
@@ -73,8 +81,8 @@ impl ScalarPlan {
                     }
                     Some(())
                 };
-                match *instruction {
-                    Instruction::Jump { target } => edge(target)?,
+                match instruction {
+                    Instruction::Jump { target } => edge(*target)?,
                     Instruction::Branch {
                         then_target,
                         else_target,
@@ -85,8 +93,16 @@ impl ScalarPlan {
                         none_target: else_target,
                         ..
                     } => {
-                        edge(then_target)?;
-                        edge(else_target)?;
+                        edge(*then_target)?;
+                        edge(*else_target)?;
+                    }
+                    Instruction::SwitchTag {
+                        targets, default, ..
+                    } => {
+                        edge(*default)?;
+                        for &(_, target) in targets {
+                            edge(target)?;
+                        }
                     }
                     Instruction::Return { .. } | Instruction::MatchFail => {}
                     _ => {
@@ -216,14 +232,10 @@ impl Layout<'_> {
             InitLocal {
                 local,
                 source,
-                ref type_annotation,
                 module_slot: None,
             } if !self.managed[local_slot(local)] => {
                 let kind = state[source].take()?;
-                if type_annotation
-                    .as_ref()
-                    .is_some_and(|ty| Kind::from_type(ty) != Some(kind))
-                {
+                if Kind::from_type(&self.function.local_types[local]) != Some(kind) {
                     return None;
                 }
                 Some(self.copy(state, local_slot(local), source, kind))
@@ -238,22 +250,9 @@ impl Layout<'_> {
                 state[local_slot(local)] = None;
                 Some(Op::Drop)
             }
-            Move {
-                destination,
-                source,
-            }
-            | ApplyStorage {
-                destination,
-                source,
-                ..
-            } if !self.managed[source] => {
-                let kind = state[source].take()?;
-                if let ApplyStorage { expected, .. } = instruction
-                    && Kind::from_type(expected) != Some(kind)
-                {
-                    return None;
-                }
-                Some(self.copy(state, destination, source, kind))
+            DropRegister { register } if !self.managed[register] => {
+                state[register] = None;
+                Some(Op::Drop)
             }
             IntegerBinary {
                 destination,
@@ -306,12 +305,7 @@ impl Layout<'_> {
             }
             Return { source } if !self.managed[source] => {
                 let kind = state[source].take()?;
-                if self
-                    .function
-                    .return_type
-                    .as_ref()
-                    .is_some_and(|ty| Kind::from_type(ty) != Some(kind))
-                {
+                if Kind::from_type(&self.function.return_type) != Some(kind) {
                     return None;
                 }
                 Some(Op::Return {

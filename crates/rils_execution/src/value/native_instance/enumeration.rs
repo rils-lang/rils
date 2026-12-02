@@ -13,7 +13,7 @@ pub struct NativeEnumVariant {
 }
 
 impl NativeEnumVariant {
-    pub(crate) fn new(definition: Rc<EnumType>, index: usize) -> Result<Self, String> {
+    pub fn new(definition: Rc<EnumType>, index: usize) -> Result<Self, String> {
         if index >= definition.variants.len() {
             return Err(format!(
                 "enum `{}` has no variant at index {index}",

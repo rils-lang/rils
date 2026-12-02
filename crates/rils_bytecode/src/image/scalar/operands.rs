@@ -82,9 +82,7 @@ fn input(
             | Op::Copy32(target, source)
             | Op::Copy64(target, source)
             | Op::Copy128(target, source),
-            Instruction::TakeLocal { .. }
-            | Instruction::Move { .. }
-            | Instruction::ApplyStorage { .. },
+            Instruction::TakeLocal { .. },
         ) if target == lhs || target == rhs => Some((target, source)),
         (
             Op::Immediate8(target, _)

@@ -4,11 +4,6 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) enum Instruction {
-    ApplyStorage {
-        destination: usize,
-        source: usize,
-        expected: Type,
-    },
     LoadConstant {
         destination: usize,
         constant: usize,
@@ -57,10 +52,12 @@ pub(super) enum Instruction {
         module_slot: Option<usize>,
         local: usize,
         source: usize,
-        type_annotation: Option<Type>,
     },
     DropLocal {
         local: usize,
+    },
+    DropRegister {
+        register: usize,
     },
     BorrowLocal {
         destination: usize,
@@ -92,18 +89,21 @@ pub(super) enum Instruction {
         destination: usize,
         source: usize,
     },
-    Move {
-        destination: usize,
-        source: usize,
-    },
     Unary {
         destination: usize,
         operator: UnaryOp,
         operand: usize,
     },
+    NumericUnary {
+        destination: usize,
+        operator: UnaryOp,
+        operand: usize,
+        kind: MirNumericUnaryKind,
+    },
     Cast {
         destination: usize,
         source: usize,
+        from: IntegerType,
         target: IntegerType,
     },
     Binary {
@@ -118,6 +118,13 @@ pub(super) enum Instruction {
         operator: BinaryOp,
         right: usize,
         integer: IntegerType,
+    },
+    FloatBinary {
+        destination: usize,
+        left: usize,
+        operator: BinaryOp,
+        right: usize,
+        float: FloatType,
     },
     Call {
         destination: usize,
@@ -191,15 +198,18 @@ pub(super) enum Instruction {
         destination: usize,
         source: usize,
     },
-    MatchPattern {
-        bind: bool,
+    ReadTag {
         destination: usize,
         source: usize,
-        pattern: Rc<HirPattern>,
+        type_id: usize,
     },
-    BindPattern {
+    ProjectField {
+        destination: usize,
         source: usize,
-        pattern: Rc<HirPattern>,
+        type_id: usize,
+        variant: Option<usize>,
+        field: usize,
+        access: MirFieldAccess,
     },
     Jump {
         target: usize,
@@ -208,6 +218,11 @@ pub(super) enum Instruction {
         condition: usize,
         then_target: usize,
         else_target: usize,
+    },
+    SwitchTag {
+        tag: usize,
+        targets: Vec<(u32, usize)>,
+        default: usize,
     },
     IteratorNext {
         iterator: usize,

@@ -25,11 +25,11 @@ impl VirtualMachine<'_> {
             Instruction::InitLocal {
                 local,
                 source,
-                ref type_annotation,
                 module_slot,
             } => {
                 let mut value = self.take_register(source, span)?;
-                if let Some(expected) = type_annotation {
+                let expected = &self.current_function().local_types[local];
+                if matches!(expected, Type::Option(_) | Type::Result(_, _)) {
                     value = self
                         .native_context
                         .storage()
@@ -53,20 +53,6 @@ impl VirtualMachine<'_> {
                 }
                 self.frame().locals[local].borrow_mut().initialize(value);
             }
-            Instruction::ApplyStorage {
-                destination,
-                source,
-                ref expected,
-            } => {
-                let expected = expected.substitute(&self.frame().type_bindings);
-                let value = self.take_register(source, span)?;
-                let value = self
-                    .native_context
-                    .storage()
-                    .apply_declared(value, &expected)
-                    .map_err(|message| BytecodeError::new(message, span))?;
-                self.frame_mut().registers[destination] = Some(value);
-            }
             Instruction::BuildTuple {
                 ref expected,
                 destination,
@@ -76,7 +62,7 @@ impl VirtualMachine<'_> {
                 self.frame_mut().registers[destination] = Some(
                     self.native_context
                         .storage()
-                        .construct_tuple(&expected.substitute(&self.frame().type_bindings), values)
+                        .construct_tuple(expected, values)
                         .map_err(|message| BytecodeError::new(message, span))?,
                 );
             }
@@ -89,7 +75,7 @@ impl VirtualMachine<'_> {
                 self.frame_mut().registers[destination] = Some(
                     self.native_context
                         .storage()
-                        .construct_array(&expected.substitute(&self.frame().type_bindings), values)
+                        .construct_array(expected, values)
                         .map_err(|message| BytecodeError::new(message, span))?,
                 );
             }
@@ -107,11 +93,7 @@ impl VirtualMachine<'_> {
                 self.frame_mut().registers[destination] = Some(
                     self.native_context
                         .storage()
-                        .construct_repeat_array(
-                            &expected.substitute(&self.frame().type_bindings),
-                            value,
-                            count,
-                        )
+                        .construct_repeat_array(expected, value, count)
                         .map_err(|message| BytecodeError::new(message, span))?,
                 );
             }
@@ -132,10 +114,9 @@ impl VirtualMachine<'_> {
                 destination,
                 ref item_type,
             } => {
-                let item_type = item_type.substitute(&self.frame().type_bindings);
                 let value = self
                     .native_context
-                    .none(&item_type)
+                    .none(item_type)
                     .map_err(|message| BytecodeError::new(message, span))?;
                 self.frame_mut().registers[destination] = Some(value);
             }
@@ -144,12 +125,11 @@ impl VirtualMachine<'_> {
                 source,
                 ref item_type,
             } => {
-                let item_type = item_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
                 let value = self
                     .native_context
                     .storage()
-                    .construct_option(&Type::Option(Box::new(item_type)), Some(value))
+                    .construct_option(&Type::Option(Box::new(item_type.clone())), Some(value))
                     .map_err(|message| BytecodeError::new(message, span))?;
                 self.frame_mut().registers[destination] = Some(value);
             }
@@ -158,12 +138,11 @@ impl VirtualMachine<'_> {
                 source,
                 ref result_type,
             } => {
-                let result_type = result_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
                 let value = self
                     .native_context
                     .storage()
-                    .construct_result(&result_type, Ok(value))
+                    .construct_result(result_type, Ok(value))
                     .map_err(|message| BytecodeError::new(message, span))?;
                 self.frame_mut().registers[destination] = Some(value);
             }
@@ -172,12 +151,11 @@ impl VirtualMachine<'_> {
                 source,
                 ref result_type,
             } => {
-                let result_type = result_type.substitute(&self.frame().type_bindings);
                 let value = self.take_register(source, span)?;
                 let value = self
                     .native_context
                     .storage()
-                    .construct_result(&result_type, Err(value))
+                    .construct_result(result_type, Err(value))
                     .map_err(|message| BytecodeError::new(message, span))?;
                 self.frame_mut().registers[destination] = Some(value);
             }

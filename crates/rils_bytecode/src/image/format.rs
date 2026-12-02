@@ -6,6 +6,7 @@ use std::{
     rc::Rc,
 };
 
+mod canonical_types;
 mod container;
 mod data;
 mod error;
@@ -14,6 +15,7 @@ mod io;
 mod types;
 mod values;
 
+use canonical_types::*;
 #[cfg(test)]
 use container::crc32;
 use container::{decode_container, encode_container, section_reader};
@@ -26,7 +28,8 @@ use values::*;
 use crate::{
     FloatType, IntegerType,
     ast::{BinaryOp, EnumVariant, GenericParameter, NamedField, UnaryOp},
-    hir::{HirLiteral, HirPattern},
+    hir::HirLiteral,
+    mir::{MirFieldAccess, MirNumericUnaryKind},
     source::{SourceFile, SourceId, Span},
     types::{FunctionSignature, Type},
     value::{EnumType, StructType},
@@ -39,8 +42,8 @@ use super::{
 };
 
 const MAGIC: &[u8; 8] = b"RILBC\0\0\0";
-pub const BYTECODE_FORMAT_VERSION: u16 = 8;
-pub const BYTECODE_LANGUAGE_VERSION: (u16, u16, u16) = (0, 4, 0);
+pub const BYTECODE_FORMAT_VERSION: u16 = 9;
+pub const BYTECODE_LANGUAGE_VERSION: (u16, u16, u16) = (0, 5, 0);
 
 const HEADER_LEN: usize = 32;
 const DIRECTORY_ENTRY_LEN: usize = 12;
@@ -52,6 +55,7 @@ const SECTION_FUNCTIONS: u16 = 5;
 const SECTION_SOURCES: u16 = 6;
 const SECTION_TRAIT_IMPLEMENTATIONS: u16 = 7;
 const SECTION_NATIVE_IMPORTS: u16 = 8;
+const SECTION_CANONICAL_TYPES: u16 = 9;
 const REQUIRED_SECTION: u16 = 1;
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_STRING_BYTES: usize = 1024 * 1024;
@@ -118,6 +122,8 @@ impl BytecodeModule {
             )?;
         }
 
+        let mut canonical_types = CanonicalTypeTable::default();
+
         let mut module = Writer::for_image(stripped);
         module.index(self.entry, "entry function")?;
         if !self.executable || !self.data.is_empty() {
@@ -129,7 +135,10 @@ impl BytecodeModule {
         let mut imports = Writer::for_image(stripped);
         imports.collection(&self.imports, write_import)?;
         let mut native_imports = Writer::for_image(stripped);
-        native_imports.collection(&self.native_imports, write_native_import)?;
+        native_imports.len(self.native_imports.len(), "native import table")?;
+        for import in &self.native_imports {
+            write_native_import(&mut native_imports, &mut canonical_types, import)?;
+        }
         let mut types = Writer::for_image(stripped);
         types.collection(&self.types, write_runtime_type)?;
         let mut iterators = Writer::for_image(stripped);
@@ -147,6 +156,7 @@ impl BytecodeModule {
         for (index, function) in self.functions.iter().enumerate() {
             write_function(
                 &mut functions,
+                &mut canonical_types,
                 function,
                 names.as_ref().is_none_or(|names| names.contains(&index)),
             )?;
@@ -156,11 +166,14 @@ impl BytecodeModule {
         let mut trait_implementations = Writer::for_image(stripped);
         trait_implementations
             .collection(&self.trait_implementations, write_trait_implementation)?;
+        let mut canonical_section = Writer::for_image(stripped);
+        canonical_types.write(&mut canonical_section)?;
 
         encode_container(
             [
                 (SECTION_MODULE, module.finish()),
                 (SECTION_IMPORTS, imports.finish()),
+                (SECTION_CANONICAL_TYPES, canonical_section.finish()),
                 (SECTION_NATIVE_IMPORTS, native_imports.finish()),
                 (SECTION_TYPES, types.finish()),
                 (SECTION_ITERATORS, iterators.finish()),
@@ -196,13 +209,17 @@ impl BytecodeModule {
         };
         module_reader.finish()?;
 
+        let mut canonical_reader = reader_for(SECTION_CANONICAL_TYPES, "canonical types")?;
+        let canonical_types = read_canonical_types(&mut canonical_reader)?;
+        canonical_reader.finish()?;
+
         let mut imports_reader = reader_for(SECTION_IMPORTS, "imports")?;
         let imports =
             imports_reader.collection_limited(read_import, MAX_IMPORTS, "import table")?;
         imports_reader.finish()?;
         let mut native_imports_reader = reader_for(SECTION_NATIVE_IMPORTS, "native imports")?;
         let native_imports = native_imports_reader.collection_limited(
-            read_native_import,
+            |reader| read_native_import(reader, &canonical_types),
             MAX_IMPORTS,
             "native import table",
         )?;
@@ -234,7 +251,7 @@ impl BytecodeModule {
         iterator_reader.finish()?;
         let mut functions_reader = reader_for(SECTION_FUNCTIONS, "functions")?;
         let functions = functions_reader.collection_limited(
-            |r| read_function(r, &types),
+            |r| read_function(r, &canonical_types),
             MAX_FUNCTIONS,
             "function table",
         )?;
@@ -397,37 +414,75 @@ fn read_import(reader: &mut Reader<'_>) -> Result<BytecodeImport> {
     })
 }
 
-fn write_native_import(writer: &mut Writer, import: &BytecodeNativeImport) -> Result<()> {
+fn write_native_import(
+    writer: &mut Writer,
+    canonical: &mut CanonicalTypeTable,
+    import: &BytecodeNativeImport,
+) -> Result<()> {
     writer.string(&import.symbol)?;
-    write_signature(writer, &import.signature)
+    let parameters = import.signature.parameters.as_deref().ok_or_else(|| {
+        BytecodeFormatError::new("native import requires fixed concrete parameters")
+    })?;
+    write_canonical_type_ids(writer, canonical, parameters, "native import parameters")?;
+    write_canonical_type_id(
+        writer,
+        canonical,
+        &import.signature.return_type,
+        "native import return type",
+    )
 }
 
-fn read_native_import(reader: &mut Reader<'_>) -> Result<BytecodeNativeImport> {
+fn read_native_import(reader: &mut Reader<'_>, canonical: &[Type]) -> Result<BytecodeNativeImport> {
+    let symbol = reader.string()?;
+    let parameters = read_canonical_type_ids(
+        reader,
+        canonical,
+        MAX_LOCALS_PER_FUNCTION,
+        "native import parameters",
+    )?;
+    let return_type = read_canonical_type_id(reader, canonical, "native import return type")?;
     Ok(BytecodeNativeImport {
-        symbol: reader.string()?,
-        signature: read_signature(reader)?,
+        symbol,
+        signature: FunctionSignature::fixed(parameters, return_type),
     })
 }
 
 fn write_function(
     writer: &mut Writer,
+    canonical: &mut CanonicalTypeTable,
     function: &BytecodeFunction,
     retain_name: bool,
 ) -> Result<()> {
     writer.string(if retain_name { &function.name } else { "" })?;
     writer.bool(function.exported);
     writer.collection(&function.constants, write_constant)?;
-    writer.collection(&function.instructions, write_instruction)?;
+    writer.len(function.instructions.len(), "function instructions")?;
+    for instruction in &function.instructions {
+        write_instruction(writer, canonical, instruction)?;
+    }
     writer.index(function.register_count, "register count")?;
+    write_canonical_type_ids(
+        writer,
+        canonical,
+        &function.register_types,
+        "register types",
+    )?;
     writer.index(function.local_count, "local count")?;
     writer.len(function.local_mutability.len(), "local mutability")?;
     for mutable in &function.local_mutability {
         writer.bool(*mutable);
     }
+    write_canonical_type_ids(writer, canonical, &function.local_types, "local types")?;
     writer.index(function.parameter_count, "parameter count")?;
-    writer.collection(&function.parameter_types, write_optional_type)?;
-    write_optional_type(writer, &function.return_type)?;
+    write_canonical_type_ids(
+        writer,
+        canonical,
+        &function.parameter_types,
+        "parameter types",
+    )?;
+    write_canonical_type_id(writer, canonical, &function.return_type, "return type")?;
     writer.index(function.capture_count, "capture count")?;
+    writer.indices(&function.captured_locals)?;
     write_callable_kind(writer, &Some(function.capability))?;
     writer.collection(&function.parameter_capabilities, write_callable_kind)?;
     if !writer.stripped() {
@@ -436,22 +491,28 @@ fn write_function(
     Ok(())
 }
 
-fn read_function(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<BytecodeFunction> {
+fn read_function(reader: &mut Reader<'_>, canonical: &[Type]) -> Result<BytecodeFunction> {
     let name = reader.string()?;
     let exported = reader.bool()?;
     let constants = reader.collection(read_constant)?;
     let instructions = reader.collection_limited(
-        |r| read_instruction(r, types),
+        |r| read_instruction(r, canonical),
         MAX_INSTRUCTIONS,
         "function instructions",
     )?;
     let register_count = reader.index()?;
-    let local_count = reader.index()?;
     ensure_limit(
         register_count,
         MAX_REGISTERS_PER_FUNCTION,
         "function register count",
     )?;
+    let register_types = read_canonical_type_ids(
+        reader,
+        canonical,
+        MAX_REGISTERS_PER_FUNCTION,
+        "register types",
+    )?;
+    let local_count = reader.index()?;
     ensure_limit(local_count, MAX_LOCALS_PER_FUNCTION, "function local count")?;
     let mutability_count = reader.len()?;
     ensure_limit(
@@ -463,6 +524,19 @@ fn read_function(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<Bytec
     for _ in 0..mutability_count {
         local_mutability.push(reader.bool()?);
     }
+    let local_types =
+        read_canonical_type_ids(reader, canonical, MAX_LOCALS_PER_FUNCTION, "local types")?;
+    let parameter_count = reader.index()?;
+    let parameter_types = read_canonical_type_ids(
+        reader,
+        canonical,
+        MAX_LOCALS_PER_FUNCTION,
+        "function parameter types",
+    )?;
+    let return_type = read_canonical_type_id(reader, canonical, "function return type")?;
+    let capture_count = reader.index()?;
+    let captured_locals =
+        reader.collection_limited(Reader::index, MAX_LOCALS_PER_FUNCTION, "captured locals")?;
     Ok(BytecodeFunction {
         scalar_plan: None,
         name,
@@ -470,16 +544,15 @@ fn read_function(reader: &mut Reader<'_>, types: &[RuntimeType]) -> Result<Bytec
         constants,
         instructions,
         register_count,
+        register_types,
         local_count,
         local_mutability,
-        parameter_count: reader.index()?,
-        parameter_types: reader.collection_limited(
-            read_optional_type,
-            MAX_LOCALS_PER_FUNCTION,
-            "function parameter types",
-        )?,
-        return_type: read_optional_type(reader)?,
-        capture_count: reader.index()?,
+        local_types,
+        parameter_count,
+        parameter_types,
+        return_type,
+        capture_count,
+        captured_locals,
         capability: read_callable_kind(reader)?
             .ok_or_else(|| BytecodeFormatError::new("missing function callable capability"))?,
         parameter_capabilities: reader.collection_limited(

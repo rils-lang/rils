@@ -1,4 +1,4 @@
-use crate::{IntegerType, Type, ast::BinaryOp, value::Value};
+use crate::{FloatType, IntegerType, Type, ast::BinaryOp, value::Value};
 
 mod float_methods;
 pub(crate) mod native;
@@ -115,4 +115,24 @@ pub fn integer_binary_typed(
         ));
     }
     native::integer::binary(integer, &left, operator, &right)
+}
+
+/// Executes a floating-point operation whose operand type has already been proven by the compiler.
+#[inline]
+pub fn float_binary_typed(
+    left: Value,
+    float: FloatType,
+    operator: BinaryOp,
+    right: Value,
+) -> Result<Value, String> {
+    if Type::of_value(&left) != Some(Type::Float(float))
+        || Type::of_value(&right) != Some(Type::Float(float))
+    {
+        return Err(format!(
+            "typed float operator expects {float}, found {} and {}",
+            left.type_name(),
+            right.type_name()
+        ));
+    }
+    native::float::binary(float, &left, operator, &right)
 }

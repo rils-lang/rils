@@ -144,6 +144,7 @@ pub(super) fn decode_container(bytes: &[u8]) -> Result<(SectionMap<'_>, bool)> {
                 | SECTION_SOURCES
                 | SECTION_TRAIT_IMPLEMENTATIONS
                 | SECTION_NATIVE_IMPORTS
+                | SECTION_CANONICAL_TYPES
         );
         if !known && flags & REQUIRED_SECTION != 0 {
             return Err(BytecodeFormatError::new(format!(
@@ -187,6 +188,7 @@ pub(super) fn decode_container(bytes: &[u8]) -> Result<(SectionMap<'_>, bool)> {
         SECTION_SOURCES,
         SECTION_TRAIT_IMPLEMENTATIONS,
         SECTION_NATIVE_IMPORTS,
+        SECTION_CANONICAL_TYPES,
     ] {
         if !sections.contains_key(&id) {
             return Err(BytecodeFormatError::new(format!(

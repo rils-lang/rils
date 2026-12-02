@@ -8,6 +8,7 @@ pub(super) struct ResolvedPlace {
 enum ResolvedProjection {
     Field { name: String, position: usize },
     RecordField { type_id: usize, index: usize },
+    TupleField(usize),
     Index(usize),
 }
 
@@ -31,6 +32,7 @@ impl VirtualMachine<'_> {
                 BytecodeProjection::RecordField { type_id, index } => {
                     ResolvedProjection::RecordField { type_id, index }
                 }
+                BytecodeProjection::TupleField(index) => ResolvedProjection::TupleField(index),
                 BytecodeProjection::Index(register) => {
                     let value = self.take_register(register, span)?;
                     let Ok(index) = value.get_cloned::<usize>() else {
@@ -175,6 +177,7 @@ impl VirtualMachine<'_> {
                 }
                 Ok(*index)
             }
+            ResolvedProjection::TupleField(index) => Ok(*index),
             ResolvedProjection::Index(_) => Err(BytecodeError::new(
                 "expected a record field projection",
                 span,
@@ -281,7 +284,8 @@ impl VirtualMachine<'_> {
             (
                 PlaceContainer::DynamicRecord(object),
                 projection @ (ResolvedProjection::Field { .. }
-                | ResolvedProjection::RecordField { .. }),
+                | ResolvedProjection::RecordField { .. }
+                | ResolvedProjection::TupleField(_)),
             ) => self
                 .dynamic_field_reference(object.clone(), projection, mutable, None, span)
                 .map(Rc::new),
@@ -392,7 +396,8 @@ impl VirtualMachine<'_> {
             (
                 PlaceContainer::DynamicRecord(object),
                 projection @ (ResolvedProjection::Field { .. }
-                | ResolvedProjection::RecordField { .. }),
+                | ResolvedProjection::RecordField { .. }
+                | ResolvedProjection::TupleField(_)),
             ) => self
                 .dynamic_field_reference(object, projection, false, None, span)?
                 .read()
@@ -428,7 +433,8 @@ impl VirtualMachine<'_> {
             (
                 PlaceContainer::DynamicRecord(object),
                 projection @ (ResolvedProjection::Field { .. }
-                | ResolvedProjection::RecordField { .. }),
+                | ResolvedProjection::RecordField { .. }
+                | ResolvedProjection::TupleField(_)),
             ) => self
                 .dynamic_field_reference(object, projection, true, None, span)?
                 .write(value)
@@ -480,7 +486,8 @@ impl VirtualMachine<'_> {
                 (
                     PlaceContainer::DynamicRecord(object),
                     projection @ (ResolvedProjection::Field { .. }
-                    | ResolvedProjection::RecordField { .. }),
+                    | ResolvedProjection::RecordField { .. }
+                    | ResolvedProjection::TupleField(_)),
                 ) => self
                     .dynamic_field_reference(object.clone(), projection, mutable, guard, span)
                     .map_err(|error| error.message),

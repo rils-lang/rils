@@ -82,7 +82,7 @@ fn blanket_body_is_an_ordinary_function_registered_for_dynamic_trait_calls() {
         .enumerate()
         .find(|(_, function)| {
             function.name.contains(&name)
-                && function.parameter_types == [Some(rils_frontend::Type::named("Counter"))]
+                && function.parameter_types == [rils_frontend::Type::named("Counter")]
         })
         .expect("blanket method must instantiate its declaration body for Counter");
     assert!(

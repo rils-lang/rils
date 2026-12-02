@@ -1,26 +1,52 @@
 use super::*;
 
 #[test]
-fn enum_pattern_identities_reject_retired_sum_pattern_tags() {
-    for tag in 3..=6 {
-        let bytes = [tag, 0];
-        let error = values::read_pattern(&mut Reader::new(&bytes), &[])
-            .expect_err("retired sum pattern tags must not load");
-        assert!(error.message.contains("invalid pattern tag"), "{error}");
+fn lowered_pattern_encoding_rejects_retired_opcodes_and_invalid_access_modes() {
+    let mut writer = Writer::default();
+    let mut canonical = CanonicalTypeTable::default();
+    write_instruction(
+        &mut writer,
+        &mut canonical,
+        &SpannedInstruction {
+            instruction: Instruction::ProjectField {
+                destination: 1,
+                source: 0,
+                type_id: 0,
+                variant: Some(1),
+                field: 0,
+                access: MirFieldAccess::BorrowShared,
+            },
+            span: Span::default(),
+        },
+    )
+    .unwrap();
+    let bytes = writer.finish();
+    for opcode in [35, 36, 52] {
+        let mut retired = bytes.clone();
+        retired[20] = opcode;
+        let error = read_instruction(&mut Reader::new(&retired), &[])
+            .err()
+            .expect("retired pattern opcodes must not load");
+        assert!(
+            error.message.contains("invalid instruction opcode"),
+            "{error}"
+        );
+    }
+    for access in [3u8, 4, 255] {
+        let mut invalid = bytes.clone();
+        *invalid.last_mut().unwrap() = access;
+        let error = read_instruction(&mut Reader::new(&invalid), &[])
+            .err()
+            .expect("invalid field access mode must not load");
+        assert!(
+            error.message.contains("invalid field access mode"),
+            "{error}"
+        );
     }
 }
 
 #[test]
-fn named_variant_and_record_pattern_tags_require_recompilation() {
-    for tag in [7, 8, 9] {
-        let error = values::read_pattern(&mut Reader::new(&[tag]), &[])
-            .expect_err("old pattern paths cannot be decoded as slots");
-        assert!(error.message.contains("recompile"), "{error}");
-    }
-}
-
-#[test]
-fn external_images_validate_nested_variant_operands_without_symbol_strings() {
+fn external_images_validate_lowered_tag_and_projection_operands_without_symbol_strings() {
     let module = crate::image::compile(include_str!(
         "../fixtures/enum_pattern_identities/positional.rils"
     ))
@@ -32,40 +58,109 @@ fn external_images_validate_nested_variant_operands_without_symbol_strings() {
             .position(|ty| matches!(ty, RuntimeType::Enum(decl) if decl.name == name))
             .unwrap() as u32
     };
-    // Some(Event::Empty) has only two declaration indices per variant and one child count.
-    let mut pattern = vec![12];
-    pattern.extend(enum_index("Option").to_le_bytes());
-    pattern.extend(1u32.to_le_bytes());
-    pattern.extend(1u32.to_le_bytes());
-    pattern.push(11);
-    pattern.extend(enum_index("Event").to_le_bytes());
-    pattern.extend(0u32.to_le_bytes());
+    let event = enum_index("Event");
+
+    // Locate a ReadTag targeting `Event` in the serialized function stream.
+    let mut probe_suffix = Vec::new();
+    probe_suffix.extend(event.to_le_bytes());
 
     for image in [
         module.to_bytes().unwrap(),
         module.to_stripped_bytes().unwrap(),
     ] {
-        let (sections, _) = decode_container(&image).unwrap();
-        let functions = sections[&SECTION_FUNCTIONS];
-        let offset = functions
-            .windows(pattern.len())
-            .position(|bytes| bytes == pattern)
-            .unwrap();
-        // Bad owner, out-of-range variant, and valid tuple slot encoded as a unit.
-        for (operand, value) in [(14, u32::MAX), (18, u32::MAX), (18, 1)] {
-            let mut invalid = functions.to_vec();
-            invalid[offset + operand..offset + operand + 4].copy_from_slice(&value.to_le_bytes());
-            let error = BytecodeModule::from_bytes(&replace_image_section(
-                &image,
-                SECTION_FUNCTIONS,
-                &invalid,
-            ))
+        let loaded = BytecodeModule::from_bytes(&image).unwrap();
+        // Mutate a ReadTag type_id and verify external load rejects it.
+        let mut bad_tag = loaded.clone();
+        let tag_type = bad_tag
+            .functions
+            .iter_mut()
+            .flat_map(|f| &mut f.instructions)
+            .find_map(|op| match &mut op.instruction {
+                Instruction::ReadTag { type_id, .. } if *type_id == event as usize => Some(type_id),
+                _ => None,
+            })
+            .expect("positional enum match emits ReadTag");
+        *tag_type = u32::MAX as usize;
+        let error = BytecodeModule::from_bytes(&callable_verifier_image(&image, &bad_tag))
             .err()
-            .expect("invalid external pattern must not load");
+            .expect("invalid ReadTag type_id must not load");
+        assert!(
+            error.message.contains("invalid read tag operands"),
+            "{error}"
+        );
+
+        // Mutate a ProjectField variant/field and verify external load rejects it.
+        for case in 0..3 {
+            let mut bad_proj = loaded.clone();
+            let (type_id, variant, field) = bad_proj
+                .functions
+                .iter_mut()
+                .flat_map(|f| &mut f.instructions)
+                .find_map(|op| match &mut op.instruction {
+                    Instruction::ProjectField {
+                        type_id,
+                        variant,
+                        field,
+                        ..
+                    } if *type_id == event as usize => Some((type_id, variant, field)),
+                    _ => None,
+                })
+                .expect("positional enum match emits ProjectField");
+            match case {
+                0 => *type_id = u32::MAX as usize,
+                1 => *variant = Some(u32::MAX as usize),
+                _ => *field = 99,
+            }
+            let error = BytecodeModule::from_bytes(&callable_verifier_image(&image, &bad_proj))
+                .err()
+                .expect("invalid ProjectField must not load");
             assert!(
-                error.message.contains("invalid pattern match operands"),
+                error.message.contains("invalid field projection operands"),
                 "{error}"
             );
         }
     }
+}
+
+fn callable_verifier_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
+    let (sections, stripped) = decode_container(original).unwrap();
+    let mut canonical = CanonicalTypeTable::default();
+    let mut native_imports = Writer::for_image(stripped);
+    native_imports
+        .len(module.native_imports.len(), "native import table")
+        .unwrap();
+    for import in &module.native_imports {
+        write_native_import(&mut native_imports, &mut canonical, import).unwrap();
+    }
+    let mut functions = Writer::for_image(stripped);
+    functions.len(module.functions.len(), "functions").unwrap();
+    for function in &module.functions {
+        write_function(&mut functions, &mut canonical, function, !stripped).unwrap();
+    }
+    let mut canonical_section = Writer::for_image(stripped);
+    canonical.write(&mut canonical_section).unwrap();
+
+    let canonical_bytes = canonical_section.finish();
+    let native_import_bytes = native_imports.finish();
+    let function_bytes = functions.finish();
+    let mut map = sections;
+    map.insert(SECTION_CANONICAL_TYPES, &canonical_bytes);
+    map.insert(SECTION_NATIVE_IMPORTS, &native_import_bytes);
+    map.insert(SECTION_FUNCTIONS, &function_bytes);
+    encode_container(
+        [
+            SECTION_MODULE,
+            SECTION_IMPORTS,
+            SECTION_CANONICAL_TYPES,
+            SECTION_NATIVE_IMPORTS,
+            SECTION_TYPES,
+            SECTION_ITERATORS,
+            SECTION_FUNCTIONS,
+            SECTION_SOURCES,
+            SECTION_TRAIT_IMPLEMENTATIONS,
+        ]
+        .map(|id| (id, map[&id].to_vec())),
+        stripped,
+    )
+    .unwrap()
 }

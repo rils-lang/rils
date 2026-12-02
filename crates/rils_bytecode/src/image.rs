@@ -7,10 +7,12 @@ use std::{
 use crate::{
     ast::{BinaryOp, UnaryOp},
     environment::{AccessError, AssignError, StorageRef, StorageSlot},
-    hir::{HirLiteral, HirPattern, HirTypeDefinition},
-    mir::{MirFunction, MirInstruction, MirProgram, MirTerminator},
+    hir::{HirLiteral, HirTypeDefinition},
+    mir::{
+        MirFieldAccess, MirFunction, MirInstruction, MirNumericUnaryKind, MirProgram, MirTerminator,
+    },
     source::{SourceFile, SourceId, Span},
-    types::{FunctionSignature, IntegerType, Type},
+    types::{FloatType, FunctionSignature, IntegerType, Type},
     value::{
         BytecodeFunctionValue, BytecodeIteratorValue, EnumType, ReferenceValue, StructType, Value,
     },
@@ -127,12 +129,15 @@ struct BytecodeFunction {
     constants: Vec<Constant>,
     instructions: Vec<SpannedInstruction>,
     register_count: usize,
+    register_types: Vec<Type>,
     local_count: usize,
     local_mutability: Vec<bool>,
+    local_types: Vec<Type>,
     parameter_count: usize,
-    parameter_types: Vec<Option<Type>>,
-    return_type: Option<Type>,
+    parameter_types: Vec<Type>,
+    return_type: Type,
     capture_count: usize,
+    captured_locals: Vec<usize>,
     span: Span,
 }
 
@@ -806,6 +811,7 @@ struct BytecodePlace {
 enum BytecodeProjection {
     Field(String),
     RecordField { type_id: usize, index: usize },
+    TupleField(usize),
     Index(usize),
 }
 

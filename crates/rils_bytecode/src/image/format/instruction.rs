@@ -9,14 +9,18 @@ pub(super) fn write_place(writer: &mut Writer, place: &BytecodePlace) -> Result<
                 writer.u8(0);
                 writer.string(name)?;
             }
+            BytecodeProjection::Index(register) => {
+                writer.u8(1);
+                writer.index(*register, "index register")?;
+            }
             BytecodeProjection::RecordField { type_id, index } => {
                 writer.u8(2);
                 writer.index(*type_id, "record type")?;
                 writer.index(*index, "record field")?;
             }
-            BytecodeProjection::Index(register) => {
-                writer.u8(1);
-                writer.index(*register, "index register")?;
+            BytecodeProjection::TupleField(index) => {
+                writer.u8(3);
+                writer.index(*index, "tuple field")?;
             }
         }
     }
@@ -35,6 +39,7 @@ pub(super) fn read_place(reader: &mut Reader<'_>) -> Result<BytecodePlace> {
                 type_id: reader.index()?,
                 index: reader.index()?,
             },
+            3 => BytecodeProjection::TupleField(reader.index()?),
             value => {
                 return Err(BytecodeFormatError::new(format!(
                     "invalid projection tag {value}"
@@ -52,6 +57,7 @@ pub(super) fn write_unary(value: UnaryOp) -> u8 {
         UnaryOp::Dereference => 2,
     }
 }
+
 pub(super) fn read_unary(value: u8) -> Result<UnaryOp> {
     match value {
         0 => Ok(UnaryOp::Negate),
@@ -62,6 +68,7 @@ pub(super) fn read_unary(value: u8) -> Result<UnaryOp> {
         ))),
     }
 }
+
 pub(super) fn write_binary(value: BinaryOp) -> u8 {
     match value {
         BinaryOp::Add => 0,
@@ -77,6 +84,7 @@ pub(super) fn write_binary(value: BinaryOp) -> u8 {
         BinaryOp::LessEqual => 10,
     }
 }
+
 pub(super) fn read_binary(value: u8) -> Result<BinaryOp> {
     match value {
         0 => Ok(BinaryOp::Add),
@@ -96,22 +104,62 @@ pub(super) fn read_binary(value: u8) -> Result<BinaryOp> {
     }
 }
 
-pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction) -> Result<()> {
+fn write_numeric_unary_kind(writer: &mut Writer, kind: MirNumericUnaryKind) {
+    match kind {
+        MirNumericUnaryKind::Bool => writer.u8(0),
+        MirNumericUnaryKind::Integer(integer) => {
+            writer.u8(1);
+            writer.u8(write_integer_type(integer));
+        }
+        MirNumericUnaryKind::Float(float) => {
+            writer.u8(2);
+            writer.u8(write_float_type(float));
+        }
+    }
+}
+
+fn read_numeric_unary_kind(reader: &mut Reader<'_>) -> Result<MirNumericUnaryKind> {
+    match reader.u8()? {
+        0 => Ok(MirNumericUnaryKind::Bool),
+        1 => Ok(MirNumericUnaryKind::Integer(read_integer_type(
+            reader.u8()?,
+        )?)),
+        2 => Ok(MirNumericUnaryKind::Float(read_float_type(reader.u8()?)?)),
+        value => Err(BytecodeFormatError::new(format!(
+            "invalid numeric unary kind {value}"
+        ))),
+    }
+}
+
+fn write_field_access(access: MirFieldAccess) -> u8 {
+    match access {
+        MirFieldAccess::Move => 0,
+        MirFieldAccess::BorrowShared => 1,
+        MirFieldAccess::BorrowMut => 2,
+    }
+}
+
+fn read_field_access(value: u8) -> Result<MirFieldAccess> {
+    match value {
+        0 => Ok(MirFieldAccess::Move),
+        1 => Ok(MirFieldAccess::BorrowShared),
+        2 => Ok(MirFieldAccess::BorrowMut),
+        _ => Err(BytecodeFormatError::new(format!(
+            "invalid field access mode {value}"
+        ))),
+    }
+}
+
+pub(super) fn write_instruction(
+    writer: &mut Writer,
+    canonical: &mut CanonicalTypeTable,
+    value: &SpannedInstruction,
+) -> Result<()> {
     if !writer.stripped() {
         writer.span(value.span)?;
     }
     let i = &value.instruction;
     match i {
-        Instruction::ApplyStorage {
-            destination,
-            source,
-            expected,
-        } => {
-            writer.u8(47);
-            writer.index(*destination, "storage destination")?;
-            writer.index(*source, "storage source")?;
-            write_type(writer, expected, 0)?;
-        }
         Instruction::LoadConstant {
             destination,
             constant,
@@ -191,7 +239,6 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
         Instruction::InitLocal {
             local,
             source,
-            type_annotation,
             module_slot,
         } => {
             if let Some(slot) = module_slot {
@@ -202,14 +249,14 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             }
             writer.index(*local, "local")?;
             writer.index(*source, "source")?;
-            writer.bool(type_annotation.is_some());
-            if let Some(ty) = type_annotation {
-                write_type(writer, ty, 0)?;
-            }
         }
         Instruction::DropLocal { local } => {
             writer.u8(10);
             writer.index(*local, "local")?;
+        }
+        Instruction::DropRegister { register } => {
+            writer.u8(53);
+            writer.index(*register, "register")?;
         }
         Instruction::BorrowLocal {
             destination,
@@ -265,14 +312,6 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
         }
-        Instruction::Move {
-            destination,
-            source,
-        } => {
-            writer.u8(17);
-            writer.index(*destination, "destination")?;
-            writer.index(*source, "source")?;
-        }
         Instruction::Unary {
             destination,
             operator,
@@ -283,14 +322,28 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(write_unary(*operator));
             writer.index(*operand, "operand")?;
         }
+        Instruction::NumericUnary {
+            destination,
+            operator,
+            operand,
+            kind,
+        } => {
+            writer.u8(54);
+            writer.index(*destination, "destination")?;
+            writer.u8(write_unary(*operator));
+            writer.index(*operand, "operand")?;
+            write_numeric_unary_kind(writer, *kind);
+        }
         Instruction::Cast {
             destination,
             source,
+            from,
             target,
         } => {
             writer.u8(42);
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
+            writer.u8(write_integer_type(*from));
             writer.u8(write_integer_type(*target));
         }
         Instruction::Binary {
@@ -318,6 +371,20 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(write_binary(*operator));
             writer.index(*right, "right")?;
             writer.u8(write_integer_type(*integer));
+        }
+        Instruction::FloatBinary {
+            destination,
+            left,
+            operator,
+            right,
+            float,
+        } => {
+            writer.u8(55);
+            writer.index(*destination, "destination")?;
+            writer.index(*left, "left")?;
+            writer.u8(write_binary(*operator));
+            writer.index(*right, "right")?;
+            writer.u8(write_float_type(*float));
         }
         Instruction::Call {
             destination,
@@ -369,7 +436,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(51);
             writer.index(*destination, "destination")?;
             writer.index(*type_id, "type")?;
-            writer.collection(arguments, |w, ty| write_type(w, ty, 0))?;
+            write_canonical_type_ids(writer, canonical, arguments, "constructor type arguments")?;
             writer.option_index(*variant, "variant")?;
             writer.indices(fields)?;
         }
@@ -379,7 +446,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             elements,
         } => {
             writer.u8(26);
-            write_type(writer, expected, 0)?;
+            write_canonical_type_id(writer, canonical, expected, "tuple expected type")?;
             writer.index(*destination, "destination")?;
             writer.indices(elements)?;
         }
@@ -389,7 +456,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             elements,
         } => {
             writer.u8(27);
-            write_type(writer, expected, 0)?;
+            write_canonical_type_id(writer, canonical, expected, "array expected type")?;
             writer.index(*destination, "destination")?;
             writer.indices(elements)?;
         }
@@ -400,7 +467,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             count,
         } => {
             writer.u8(28);
-            write_type(writer, expected, 0)?;
+            write_canonical_type_id(writer, canonical, expected, "repeat array expected type")?;
             writer.index(*destination, "destination")?;
             writer.index(*value, "value")?;
             writer.index(*count, "repeat count")?;
@@ -421,7 +488,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
         } => {
             writer.u8(30);
             writer.index(*destination, "destination")?;
-            write_type(writer, item_type, 0)?;
+            write_canonical_type_id(writer, canonical, item_type, "option none item type")?;
         }
         Instruction::BuildOptionSome {
             destination,
@@ -431,7 +498,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(31);
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
-            write_type(writer, item_type, 0)?;
+            write_canonical_type_id(writer, canonical, item_type, "option some item type")?;
         }
         Instruction::BuildResultOk {
             destination,
@@ -441,7 +508,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(32);
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
-            write_type(writer, result_type, 0)?;
+            write_canonical_type_id(writer, canonical, result_type, "result ok type")?;
         }
         Instruction::BuildResultErr {
             destination,
@@ -451,7 +518,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.u8(33);
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
-            write_type(writer, result_type, 0)?;
+            write_canonical_type_id(writer, canonical, result_type, "result err type")?;
         }
         Instruction::TryResult {
             destination,
@@ -461,21 +528,31 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
         }
-        Instruction::MatchPattern {
-            bind,
+        Instruction::ReadTag {
             destination,
             source,
-            pattern,
+            type_id,
         } => {
-            writer.u8(if *bind { 52 } else { 35 });
+            writer.u8(56);
             writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
-            write_pattern(writer, pattern, 0)?;
+            writer.index(*type_id, "tag type")?;
         }
-        Instruction::BindPattern { source, pattern } => {
-            writer.u8(36);
+        Instruction::ProjectField {
+            destination,
+            source,
+            type_id,
+            variant,
+            field,
+            access,
+        } => {
+            writer.u8(57);
+            writer.index(*destination, "destination")?;
             writer.index(*source, "source")?;
-            write_pattern(writer, pattern, 0)?;
+            writer.index(*type_id, "projected type")?;
+            writer.option_index(*variant, "projected variant")?;
+            writer.index(*field, "projected field")?;
+            writer.u8(write_field_access(*access));
         }
         Instruction::Jump { target } => {
             writer.u8(37);
@@ -490,6 +567,20 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
             writer.index(*condition, "condition")?;
             writer.index(*then_target, "then target")?;
             writer.index(*else_target, "else target")?;
+        }
+        Instruction::SwitchTag {
+            tag,
+            targets,
+            default,
+        } => {
+            writer.u8(58);
+            writer.index(*tag, "switch tag")?;
+            writer.len(targets.len(), "switch targets")?;
+            for &(discriminant, target) in targets {
+                writer.u32(discriminant);
+                writer.index(target, "switch target")?;
+            }
+            writer.index(*default, "switch default")?;
         }
         Instruction::IteratorNext {
             iterator,
@@ -514,7 +605,7 @@ pub(super) fn write_instruction(writer: &mut Writer, value: &SpannedInstruction)
 
 pub(super) fn read_instruction(
     reader: &mut Reader<'_>,
-    types: &[RuntimeType],
+    canonical: &[Type],
 ) -> Result<SpannedInstruction> {
     let span = if reader.stripped {
         Span::default()
@@ -574,14 +665,12 @@ pub(super) fn read_instruction(
             },
             local: reader.index()?,
             source: reader.index()?,
-            type_annotation: if reader.bool()? {
-                Some(read_type(reader)?)
-            } else {
-                None
-            },
         },
         10 => Instruction::DropLocal {
             local: reader.index()?,
+        },
+        53 => Instruction::DropRegister {
+            register: reader.index()?,
         },
         11 => Instruction::BorrowLocal {
             destination: reader.index()?,
@@ -609,14 +698,16 @@ pub(super) fn read_instruction(
             destination: reader.index()?,
             source: reader.index()?,
         },
-        17 => Instruction::Move {
-            destination: reader.index()?,
-            source: reader.index()?,
-        },
         18 => Instruction::Unary {
             destination: reader.index()?,
             operator: read_unary(reader.u8()?)?,
             operand: reader.index()?,
+        },
+        54 => Instruction::NumericUnary {
+            destination: reader.index()?,
+            operator: read_unary(reader.u8()?)?,
+            operand: reader.index()?,
+            kind: read_numeric_unary_kind(reader)?,
         },
         19 => Instruction::Binary {
             destination: reader.index()?,
@@ -642,22 +733,27 @@ pub(super) fn read_instruction(
         51 => Instruction::Construct {
             destination: reader.index()?,
             type_id: reader.index()?,
-            arguments: reader.collection(read_type)?,
+            arguments: read_canonical_type_ids(
+                reader,
+                canonical,
+                MAX_COLLECTION_ITEMS,
+                "constructor type arguments",
+            )?,
             variant: reader.option_index()?,
             fields: reader.indices()?,
         },
         26 => Instruction::BuildTuple {
-            expected: read_type(reader)?,
+            expected: read_canonical_type_id(reader, canonical, "tuple expected type")?,
             destination: reader.index()?,
             elements: reader.indices()?,
         },
         27 => Instruction::BuildArray {
-            expected: read_type(reader)?,
+            expected: read_canonical_type_id(reader, canonical, "array expected type")?,
             destination: reader.index()?,
             elements: reader.indices()?,
         },
         28 => Instruction::BuildRepeatArray {
-            expected: read_type(reader)?,
+            expected: read_canonical_type_id(reader, canonical, "repeat array expected type")?,
             destination: reader.index()?,
             value: reader.index()?,
             count: reader.index()?,
@@ -669,36 +765,39 @@ pub(super) fn read_instruction(
         },
         30 => Instruction::BuildOptionNone {
             destination: reader.index()?,
-            item_type: read_type(reader)?,
+            item_type: read_canonical_type_id(reader, canonical, "option none item type")?,
         },
         31 => Instruction::BuildOptionSome {
             destination: reader.index()?,
             source: reader.index()?,
-            item_type: read_type(reader)?,
+            item_type: read_canonical_type_id(reader, canonical, "option some item type")?,
         },
         32 => Instruction::BuildResultOk {
             destination: reader.index()?,
             source: reader.index()?,
-            result_type: read_type(reader)?,
+            result_type: read_canonical_type_id(reader, canonical, "result ok type")?,
         },
         33 => Instruction::BuildResultErr {
             destination: reader.index()?,
             source: reader.index()?,
-            result_type: read_type(reader)?,
+            result_type: read_canonical_type_id(reader, canonical, "result err type")?,
         },
         34 => Instruction::TryResult {
             destination: reader.index()?,
             source: reader.index()?,
         },
-        opcode @ (35 | 52) => Instruction::MatchPattern {
-            bind: opcode == 52,
+        56 => Instruction::ReadTag {
             destination: reader.index()?,
             source: reader.index()?,
-            pattern: Rc::new(read_pattern(reader, types)?),
+            type_id: reader.index()?,
         },
-        36 => Instruction::BindPattern {
+        57 => Instruction::ProjectField {
+            destination: reader.index()?,
             source: reader.index()?,
-            pattern: Rc::new(read_pattern(reader, types)?),
+            type_id: reader.index()?,
+            variant: reader.option_index()?,
+            field: reader.index()?,
+            access: read_field_access(reader.u8()?)?,
         },
         37 => Instruction::Jump {
             target: reader.index()?,
@@ -708,6 +807,16 @@ pub(super) fn read_instruction(
             then_target: reader.index()?,
             else_target: reader.index()?,
         },
+        58 => {
+            let tag = reader.index()?;
+            let targets = reader.collection(|reader| Ok((reader.u32()?, reader.index()?)))?;
+            let default = reader.index()?;
+            Instruction::SwitchTag {
+                tag,
+                targets,
+                default,
+            }
+        }
         39 => Instruction::IteratorNext {
             iterator: reader.index()?,
             destination: reader.index()?,
@@ -721,6 +830,7 @@ pub(super) fn read_instruction(
         42 => Instruction::Cast {
             destination: reader.index()?,
             source: reader.index()?,
+            from: read_integer_type(reader.u8()?)?,
             target: read_integer_type(reader.u8()?)?,
         },
         44 => Instruction::IntegerBinary {
@@ -730,15 +840,17 @@ pub(super) fn read_instruction(
             right: reader.index()?,
             integer: read_integer_type(reader.u8()?)?,
         },
+        55 => Instruction::FloatBinary {
+            destination: reader.index()?,
+            left: reader.index()?,
+            operator: read_binary(reader.u8()?)?,
+            right: reader.index()?,
+            float: read_float_type(reader.u8()?)?,
+        },
         46 => Instruction::CallNative {
             destination: reader.index()?,
             import: reader.index()?,
             arguments: reader.indices()?,
-        },
-        47 => Instruction::ApplyStorage {
-            destination: reader.index()?,
-            source: reader.index()?,
-            expected: read_type(reader)?,
         },
         48 => Instruction::FollowReference {
             destination: reader.index()?,

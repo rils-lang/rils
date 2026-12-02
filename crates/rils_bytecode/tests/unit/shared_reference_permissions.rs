@@ -170,7 +170,6 @@ fn verified_bytecode_rejects_cyclic_reference_projection() {
                     module_slot: None,
                     local: item,
                     source: register,
-                    type_annotation: None,
                 },
                 span,
             },

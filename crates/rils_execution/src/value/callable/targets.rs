@@ -29,7 +29,7 @@ impl CallTarget for BytecodeFunctionValue {
         self.bound_arguments.iter().all(Value::is_copy)
     }
     fn signature(&self) -> Option<Type> {
-        Some(self.signature.substitute(&self.type_bindings))
+        Some(self.signature.clone())
     }
     fn description(&self) -> String {
         format!("<fn {}>", self.name)

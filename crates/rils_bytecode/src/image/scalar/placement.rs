@@ -1,5 +1,5 @@
 //! Slots reachable through references or arbitrary values retain ordinary VM storage.
-use super::super::{BytecodeFunction, BytecodePlace, BytecodeProjection, HirPattern, Instruction};
+use super::super::{BytecodeFunction, BytecodePlace, BytecodeProjection, Instruction};
 use super::word::{Kind, literal};
 use std::rc::Rc;
 
@@ -27,8 +27,7 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
     let mut edges = vec![Vec::new(); count];
     managed[local(0)..local(function.capture_count)].fill(true);
     for (i, annotation) in function.parameter_types.iter().enumerate() {
-        managed[local(function.capture_count + i)] =
-            annotation.as_ref().and_then(Kind::from_type).is_none();
+        managed[local(function.capture_count + i)] = Kind::from_type(annotation).is_none();
     }
     for item in &function.instructions {
         use Instruction::*;
@@ -43,37 +42,21 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                 destination,
                 local: src,
             } => edges[local(*src)].push(*destination),
-            Move {
-                destination,
-                source,
-            } => edges[*source].push(*destination),
-            ApplyStorage {
-                destination,
-                source,
-                expected,
-            } if Kind::from_type(expected).is_some() => {
-                edges[*source].push(*destination);
-            }
             StoreLocal { local: dst, source }
             | InitLocal {
                 local: dst, source, ..
             } => {
-                let dst = local(*dst);
+                let local_index = *dst;
+                let dst = local(local_index);
                 edges[*source].push(dst);
                 edges[dst].push(*source);
-                if let InitLocal {
-                    module_slot,
-                    type_annotation,
-                    ..
-                } = &item.instruction
-                {
+                if let InitLocal { module_slot, .. } = &item.instruction {
                     managed[dst] |= module_slot.is_some()
-                        || type_annotation
-                            .as_ref()
-                            .is_some_and(|ty| Kind::from_type(ty).is_none());
+                        || Kind::from_type(&function.local_types[local_index]).is_none();
                 }
             }
             DropLocal { .. }
+            | DropRegister { .. }
             | IntegerBinary { .. }
             | Jump { .. }
             | Branch { .. }
@@ -102,6 +85,7 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
             LoadFunction { destination, .. } | BuildOptionNone { destination, .. } => {
                 managed[*destination] = true
             }
+            SwitchTag { tag, .. } => managed[*tag] = true,
             CreateClosure {
                 destination,
                 captures,
@@ -112,12 +96,7 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                     managed[local(index)] = true;
                 }
             }
-            ApplyStorage {
-                destination,
-                source,
-                ..
-            }
-            | BindMethod {
+            BindMethod {
                 destination,
                 receiver: source,
                 ..
@@ -153,6 +132,11 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                 operand: source,
                 ..
             }
+            | NumericUnary {
+                destination,
+                operand: source,
+                ..
+            }
             | Cast {
                 destination,
                 source,
@@ -177,6 +161,16 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                 destination,
                 source,
             }
+            | ReadTag {
+                destination,
+                source,
+                ..
+            }
+            | ProjectField {
+                destination,
+                source,
+                ..
+            }
             | IteratorNext {
                 destination,
                 iterator: source,
@@ -186,6 +180,12 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                 managed[*source] = true;
             }
             Binary {
+                destination,
+                left,
+                right,
+                ..
+            }
+            | FloatBinary {
                 destination,
                 left,
                 right,
@@ -249,22 +249,6 @@ pub(super) fn managed_slots(function: &BytecodeFunction, count: usize) -> Vec<bo
                     managed[*callee] = true;
                 }
             }
-            BindPattern { source, pattern }
-            | MatchPattern {
-                source, pattern, ..
-            } => {
-                managed[*source] = true;
-                if let MatchPattern {
-                    destination, bind, ..
-                } = &item.instruction
-                {
-                    managed[*destination] = true;
-                    if !bind {
-                        continue;
-                    }
-                }
-                pin_bindings(&mut managed[function.register_count..], pattern);
-            }
         }
     }
 
@@ -287,22 +271,5 @@ fn pin_place(managed: &mut [bool], registers: usize, place: &BytecodePlace) {
         if let BytecodeProjection::Index(index) = projection {
             managed[*index] = true;
         }
-    }
-}
-
-fn pin_bindings(locals: &mut [bool], pattern: &HirPattern) {
-    match pattern {
-        HirPattern::Binding(index) => locals[*index] = true,
-        HirPattern::Variant { fields, .. } => {
-            for child in fields.iter().flatten() {
-                pin_bindings(locals, child);
-            }
-        }
-        HirPattern::Record { fields, .. } => {
-            for (_, child) in fields {
-                pin_bindings(locals, child);
-            }
-        }
-        HirPattern::Literal(_) | HirPattern::Wildcard => {}
     }
 }

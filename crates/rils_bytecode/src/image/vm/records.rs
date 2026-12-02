@@ -5,19 +5,16 @@ impl VirtualMachine<'_> {
     pub(super) fn construct(
         &mut self,
         type_id: usize,
-        mut arguments: Vec<Type>,
+        arguments: &[Type],
         variant: Option<usize>,
         fields: &[usize],
         span: Span,
     ) -> Result<Value, BytecodeError> {
-        let bindings = &self.frame().type_bindings;
-        if !bindings.is_empty() {
-            for ty in &mut arguments {
-                *ty = ty.substitute(bindings);
-            }
-        }
         let values = self.take_registers(fields, span)?;
-        let entry = self.state.constructors.entry((type_id, arguments, variant));
+        let entry = self
+            .state
+            .constructors
+            .entry((type_id, arguments.to_vec(), variant));
         let plan = match entry {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {

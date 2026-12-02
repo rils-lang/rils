@@ -1,8 +1,7 @@
 use super::*;
-use rils_frontend::semantic::VariantId;
 
 #[test]
-fn record_patterns_encode_declaration_order_and_validate_every_nested_slot() {
+fn record_patterns_lower_to_verified_tag_switch_and_field_projections() {
     let module = compile(include_str!(
         "../fixtures/enum_pattern_identities/slots.rils"
     ))
@@ -30,70 +29,84 @@ fn record_patterns_encode_declaration_order_and_validate_every_nested_slot() {
             .iter()
             .position(|f| f.name == "read")
             .unwrap();
-        let instruction = image.functions[function]
-            .instructions
-            .iter()
-            .position(|op| matches!(op.instruction, Instruction::MatchPattern { bind: true, .. }))
-            .unwrap();
-        let Instruction::MatchPattern { pattern, .. } =
-            &image.functions[function].instructions[instruction].instruction
-        else {
-            unreachable!()
-        };
-        let HirPattern::Record {
-            owner: actual,
-            variant,
-            fields,
-        } = pattern.as_ref()
-        else {
-            unreachable!()
-        };
-        assert_eq!((*actual, *variant), (owner, Some(1)));
-        assert_eq!([fields[0].0, fields[1].0], [1, 0]);
-        let HirPattern::Record {
-            owner: actual,
-            variant,
-            fields,
-        } = &fields[1].1
-        else {
-            panic!("nested struct")
-        };
-        assert_eq!((*actual, *variant), (point, None));
-        assert_eq!([fields[0].0, fields[1].0], [1, 0]);
+        let ops = &image.functions[function].instructions;
 
-        for case in 0..10 {
+        assert!(ops.iter().any(|op| matches!(
+            op.instruction,
+            Instruction::ReadTag { type_id, .. } if type_id == owner
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            &op.instruction,
+            Instruction::SwitchTag { targets, .. } if targets.iter().any(|&(tag, _)| tag == 1)
+        )));
+        let enum_fields: Vec<usize> = ops
+            .iter()
+            .filter_map(|op| match op.instruction {
+                Instruction::ProjectField {
+                    type_id,
+                    variant: Some(1),
+                    field,
+                    ..
+                } if type_id == owner => Some(field),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            enum_fields.contains(&0) && enum_fields.contains(&1),
+            "{enum_fields:?}"
+        );
+
+        let struct_fields: Vec<usize> = ops
+            .iter()
+            .filter_map(|op| match op.instruction {
+                Instruction::ProjectField {
+                    type_id,
+                    variant: None,
+                    field,
+                    ..
+                } if type_id == point => Some(field),
+                _ => None,
+            })
+            .collect();
+        // `Point { y, x: _ }` only projects field 1 (`y`) and skips the wildcard field 0 (`x`).
+        assert_eq!(struct_fields, vec![1]);
+
+        let proj_index = ops
+            .iter()
+            .position(|op| {
+                matches!(
+                    op.instruction,
+                    Instruction::ProjectField {
+                        type_id,
+                        variant: Some(1),
+                        ..
+                    } if type_id == owner
+                )
+            })
+            .unwrap();
+
+        for case in 0..8 {
             let mut invalid = image.clone();
-            let Instruction::MatchPattern { pattern, .. } =
-                &mut invalid.functions[function].instructions[instruction].instruction
-            else {
-                unreachable!()
-            };
-            let HirPattern::Record {
-                owner: ty,
+            let Instruction::ProjectField {
+                destination,
+                source,
+                type_id,
                 variant,
-                fields,
-            } = Rc::make_mut(pattern)
+                field,
+                ..
+            } = &mut invalid.functions[function].instructions[proj_index].instruction
             else {
                 unreachable!()
             };
             match case {
-                0 => *ty = usize::MAX,
-                1 => *ty = point,
+                0 => *type_id = usize::MAX,
+                1 => *type_id = point, // struct cannot take Some(variant)
                 2 => *variant = Some(usize::MAX),
-                3 => *variant = Some(0), // unit
-                4 => *variant = Some(2), // tuple
-                5 => *variant = None,
-                6 => fields[0].0 = fields[1].0,
-                7 => {
-                    fields.pop();
-                }
-                8 => fields[0].0 = fields.len(),
-                _ => {
-                    let HirPattern::Record { fields, .. } = &mut fields[1].1 else {
-                        unreachable!()
-                    };
-                    fields[0].0 = fields[1].0;
-                }
+                3 => *variant = Some(0), // unit variant has no fields
+                4 => *variant = None,    // enum cannot omit variant
+                5 => *field = 99,        // field out of bounds
+                6 => *destination = usize::MAX,
+                _ => *source = usize::MAX,
             }
             assert!(invalid.verify().is_err(), "accepted case {case}");
             assert!(invalid.to_bytes().is_err(), "serialized case {case}");
@@ -102,7 +115,7 @@ fn record_patterns_encode_declaration_order_and_validate_every_nested_slot() {
 }
 
 #[test]
-fn enum_pattern_identities_verify_unit_tuple_and_prepared_sum_projections() {
+fn enum_pattern_identities_verify_read_tag_switch_and_sum_projections() {
     let module = compile(include_str!(
         "../fixtures/enum_pattern_identities/positional.rils"
     ))
@@ -124,99 +137,83 @@ fn enum_pattern_identities_verify_unit_tuple_and_prepared_sum_projections() {
         .iter()
         .position(|ty| matches!(ty, RuntimeType::Struct(_)))
         .unwrap();
-    let variant = |owner, index, native, fields| HirPattern::Variant {
-        id: VariantId {
-            owner,
-            index,
-            native,
-        },
-        fields,
-    };
-    use rils_builtins::SumBranch;
-    let nested = |child| variant(option, 1, Some(SumBranch::Some), Some(vec![child]));
 
     for bytes in [
         module.to_bytes().unwrap(),
         module.to_stripped_bytes().unwrap(),
     ] {
         let image = BytecodeModule::from_bytes(&bytes).unwrap();
-        let ops = &image
+        let function = image
             .functions
             .iter()
-            .find(|f| f.name == "read")
-            .unwrap()
-            .instructions;
-        let patterns = ops
+            .position(|f| f.name == "read")
+            .unwrap();
+        let ops = &image.functions[function].instructions;
+
+        assert!(ops.iter().any(|op| matches!(
+            op.instruction,
+            Instruction::ReadTag { type_id, .. } if type_id == option
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op.instruction,
+            Instruction::ReadTag { type_id, .. } if type_id == event
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op.instruction,
+            Instruction::ProjectField {
+                type_id,
+                variant: Some(1),
+                field: 0,
+                ..
+            } if type_id == option
+        )));
+
+        let read_tag_index = ops
             .iter()
-            .filter_map(|op| match &op.instruction {
-                Instruction::MatchPattern { pattern, .. } => Some(pattern.as_ref()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let children = patterns
-            .iter()
-            .filter_map(|p| {
-                let HirPattern::Variant {
-                    id,
-                    fields: Some(children),
-                } = p
-                else {
-                    return None;
-                };
-                assert_eq!(
-                    (id.owner, id.index, id.native),
-                    (option, 1, Some(SumBranch::Some))
-                );
-                let [HirPattern::Variant { id, fields }] = children.as_slice() else {
-                    return None;
-                };
-                assert_eq!((id.owner, id.native), (event, None));
-                Some((id.index, fields.as_ref().map(Vec::len)))
-            })
-            .collect::<Vec<_>>();
-        for expected in [(0, None), (1, Some(2)), (2, Some(0))] {
-            assert!(children.contains(&expected), "{children:?}");
+            .position(|op| matches!(op.instruction, Instruction::ReadTag { .. }))
+            .unwrap();
+        for case in 0..4 {
+            let mut invalid = image.clone();
+            let Instruction::ReadTag {
+                destination,
+                source,
+                type_id,
+            } = &mut invalid.functions[function].instructions[read_tag_index].instruction
+            else {
+                unreachable!()
+            };
+            match case {
+                0 => *type_id = usize::MAX,
+                1 => *type_id = other, // struct is not an enum
+                2 => *destination = usize::MAX,
+                _ => *source = usize::MAX,
+            }
+            assert!(invalid.verify().is_err(), "ReadTag case {case}");
+            assert!(invalid.to_bytes().is_err(), "ReadTag case {case}");
         }
-        for malformed in [
-            variant(usize::MAX, 0, None, None),
-            variant(other, 0, None, None),
-            variant(event, usize::MAX, None, None),
-            variant(event, 3, None, None),
-            variant(event, 2, None, None),
-            variant(event, 0, None, Some(vec![])),
-            variant(event, 1, None, Some(vec![HirPattern::Wildcard])),
-            variant(event, 0, Some(SumBranch::None), None),
-            variant(option, 0, None, None),
-            variant(
-                option,
-                1,
-                Some(SumBranch::Err),
-                Some(vec![HirPattern::Wildcard]),
-            ),
-            variant(
-                option,
-                1,
-                Some(SumBranch::Some),
-                Some(vec![HirPattern::Binding(usize::MAX)]),
-            ),
-        ] {
-            let mut image = image.clone();
-            let op = image
-                .functions
-                .iter_mut()
-                .flat_map(|f| &mut f.instructions)
-                .find_map(|op| match &mut op.instruction {
-                    Instruction::MatchPattern {
-                        bind: true,
-                        pattern,
-                        ..
-                    } => Some(pattern),
-                    _ => None,
-                })
-                .unwrap();
-            *op = Rc::new(nested(malformed));
-            assert!(image.verify().is_err());
-            assert!(image.to_bytes().is_err());
+
+        let switch_index = ops
+            .iter()
+            .position(|op| matches!(op.instruction, Instruction::SwitchTag { .. }))
+            .unwrap();
+        let len = ops.len();
+        for case in 0..3 {
+            let mut invalid = image.clone();
+            let Instruction::SwitchTag {
+                tag,
+                targets,
+                default,
+            } = &mut invalid.functions[function].instructions[switch_index].instruction
+            else {
+                unreachable!()
+            };
+            match case {
+                0 => *tag = usize::MAX,
+                1 => targets[0].1 = len,
+                _ => *default = len,
+            }
+            assert!(invalid.verify().is_err(), "SwitchTag case {case}");
+            assert!(invalid.to_bytes().is_err(), "SwitchTag case {case}");
         }
     }
 }
