@@ -17,6 +17,8 @@ impl Inferencer<'_> {
                     terminated: false,
                     ..
                 } | Stmt::Loop { .. }
+                    | Stmt::While { .. }
+                    | Stmt::For { .. }
             ) {
                 result = Type::Unit;
             }
@@ -450,28 +452,14 @@ impl Inferencer<'_> {
                 condition, body, ..
             } => {
                 self.expression(condition, returns);
-                self.loop_breaks.push(None);
+                self.loop_breaks.push(Some(Vec::new()));
                 self.block(body, returns);
-                self.loop_breaks.pop();
-                Type::Unit
+                self.merge_loop_breaks()
             }
             Stmt::Loop { body, .. } => {
                 self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| inferencer.block_contents(body, returns));
-                let breaks = self.loop_breaks.pop().flatten().unwrap_or_default();
-                let mut iter = breaks.into_iter();
-                let Some(mut ty) = iter.next() else {
-                    return Type::Unit;
-                };
-                for next in iter {
-                    if let Some(merged) = self.merge_inferred_types(&ty, &next) {
-                        ty = merged;
-                    } else {
-                        ty = Type::Unknown;
-                        break;
-                    }
-                }
-                ty
+                self.merge_loop_breaks()
             }
             Stmt::For {
                 binding,
@@ -499,7 +487,7 @@ impl Inferencer<'_> {
                         self.result.inference_diagnostics.push((span, error));
                     }
                 }
-                self.loop_breaks.push(None);
+                self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| {
                     inferencer.define_binding(
                         binding,
@@ -518,8 +506,7 @@ impl Inferencer<'_> {
                     inferencer.hint_sites.push(HintSite::Binding(*binding_span));
                     inferencer.block_contents(body, returns);
                 });
-                self.loop_breaks.pop();
-                Type::Unit
+                self.merge_loop_breaks()
             }
             Stmt::Return { value, .. } => {
                 let return_type = if let Some(value) = value {
@@ -557,6 +544,23 @@ impl Inferencer<'_> {
                 ty
             }
         }
+    }
+
+    fn merge_loop_breaks(&mut self) -> Type {
+        let breaks = self.loop_breaks.pop().flatten().unwrap_or_default();
+        let mut iter = breaks.into_iter();
+        let Some(mut ty) = iter.next() else {
+            return Type::Unit;
+        };
+        for next in iter {
+            if let Some(merged) = self.merge_inferred_types(&ty, &next) {
+                ty = merged;
+            } else {
+                ty = Type::Unknown;
+                break;
+            }
+        }
+        ty
     }
 
     pub(super) fn block(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {

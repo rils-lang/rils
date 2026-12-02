@@ -848,9 +848,11 @@ impl Analyzer {
             })
             .collect::<HashMap<_, _>>();
         for symbol in &mut self.result.symbols {
+            let mut from_inference = false;
             if symbol.is_definition {
                 if let Some(inferred_type) = inference.binding_types.get(&symbol.span) {
                     symbol.inferred_type = Some(inferred_type.clone());
+                    from_inference = true;
                 }
             }
             if let Some(definition_span) = symbol.definition_span {
@@ -859,20 +861,25 @@ impl Analyzer {
                 }
                 if let Some(inferred_type) = inference.binding_types.get(&definition_span) {
                     symbol.inferred_type = Some(inferred_type.clone());
+                    from_inference = true;
                 }
             }
             if let Some(ty) = &symbol.inferred_type
                 && !(symbol.kind == SymbolKind::Trait && symbol.definition_span.is_none())
             {
-                let module = match &symbol.container {
-                    Some(SymbolContainer::Module(module)) => module
-                        .split("::")
-                        .filter(|segment| !segment.is_empty() && *segment != "crate")
-                        .map(str::to_owned)
-                        .collect(),
-                    _ => self.module_path.clone(),
-                };
-                symbol.inferred_type = Some(declaration_types.resolve(ty, &module));
+                if from_inference {
+                    symbol.inferred_type = Some(declaration_types.resolve_canonical(ty));
+                } else {
+                    let module = match &symbol.container {
+                        Some(SymbolContainer::Module(module)) => module
+                            .split("::")
+                            .filter(|segment| !segment.is_empty() && *segment != "crate")
+                            .map(str::to_owned)
+                            .collect(),
+                        _ => self.module_path.clone(),
+                    };
+                    symbol.inferred_type = Some(declaration_types.resolve(ty, &module));
+                }
             }
         }
         let definition_details = self
