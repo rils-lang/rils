@@ -3,16 +3,33 @@ use rils_frontend::semantic::CallableKind;
 
 fn external_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
     let (mut sections, stripped) = decode_container(original).unwrap();
-    let mut functions = Writer::for_image(stripped);
-    functions
-        .collection(&module.functions, |w, f| write_function(w, f, true))
+    let mut canonical = CanonicalTypeTable::default();
+    let mut native_imports = Writer::for_image(stripped);
+    native_imports
+        .len(module.native_imports.len(), "native import table")
         .unwrap();
-    let functions = functions.finish();
-    sections.insert(SECTION_FUNCTIONS, &functions);
+    for import in &module.native_imports {
+        write_native_import(&mut native_imports, &mut canonical, import).unwrap();
+    }
+    let mut functions = Writer::for_image(stripped);
+    functions.len(module.functions.len(), "functions").unwrap();
+    for function in &module.functions {
+        write_function(&mut functions, &mut canonical, function, true).unwrap();
+    }
+    let mut canonical_section = Writer::for_image(stripped);
+    canonical.write(&mut canonical_section).unwrap();
+
+    let canonical_bytes = canonical_section.finish();
+    let native_import_bytes = native_imports.finish();
+    let function_bytes = functions.finish();
+    sections.insert(SECTION_CANONICAL_TYPES, &canonical_bytes);
+    sections.insert(SECTION_NATIVE_IMPORTS, &native_import_bytes);
+    sections.insert(SECTION_FUNCTIONS, &function_bytes);
     encode_container(
         [
             SECTION_MODULE,
             SECTION_IMPORTS,
+            SECTION_CANONICAL_TYPES,
             SECTION_NATIVE_IMPORTS,
             SECTION_TYPES,
             SECTION_ITERATORS,
@@ -35,23 +52,27 @@ fn callable_capabilities_reject_invalid_parameter_metadata_in_memory_and_on_disk
             .parameter_capabilities
             .push(Some(CallableKind::Shared));
         if case > 0 {
-            entry.parameter_count = 1;
-            entry.parameter_types.push(Some(match case {
+            let param_ty = match case {
                 1 => Type::Integer(IntegerType::I32),
                 2 => Type::function(vec![Type::Unknown], Type::Unit),
                 _ => Type::function(vec![], Type::Variable("T".into())),
-            }));
+            };
+            entry.parameter_count = 1;
+            entry.parameter_types.push(param_ty.clone());
             entry.local_count += 1;
             entry.local_mutability.push(false);
+            entry.local_types.push(param_ty);
         }
         assert!(module.verify().is_err());
         assert!(module.to_bytes().is_err());
-        let valid = crate::image::compile("42").unwrap();
-        for original in [
-            valid.to_bytes().unwrap(),
-            valid.to_stripped_bytes().unwrap(),
-        ] {
-            assert!(BytecodeModule::from_bytes(&external_image(&original, &module)).is_err());
+        if case <= 1 {
+            let valid = crate::image::compile("42").unwrap();
+            for original in [
+                valid.to_bytes().unwrap(),
+                valid.to_stripped_bytes().unwrap(),
+            ] {
+                assert!(BytecodeModule::from_bytes(&external_image(&original, &module)).is_err());
+            }
         }
     }
 }

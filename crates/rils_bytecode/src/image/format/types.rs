@@ -1,17 +1,5 @@
 use super::*;
 
-pub(super) fn write_optional_type(writer: &mut Writer, value: &Option<Type>) -> Result<()> {
-    writer.bool(value.is_some());
-    if let Some(value) = value {
-        write_type(writer, value, 0)?;
-    }
-    Ok(())
-}
-
-pub(super) fn read_optional_type(reader: &mut Reader<'_>) -> Result<Option<Type>> {
-    reader.bool()?.then(|| read_type(reader)).transpose()
-}
-
 pub(super) fn write_signature(writer: &mut Writer, signature: &FunctionSignature) -> Result<()> {
     writer.bool(signature.parameters.is_some());
     if let Some(parameters) = &signature.parameters {
@@ -305,6 +293,23 @@ pub(super) fn read_integer_type(value: u8) -> Result<IntegerType> {
         11 => Ok(IntegerType::Usize),
         _ => Err(BytecodeFormatError::new(format!(
             "invalid integer type {value}"
+        ))),
+    }
+}
+
+pub(super) fn write_float_type(value: FloatType) -> u8 {
+    match value {
+        FloatType::F32 => 0,
+        FloatType::F64 => 1,
+    }
+}
+
+pub(super) fn read_float_type(value: u8) -> Result<FloatType> {
+    match value {
+        0 => Ok(FloatType::F32),
+        1 => Ok(FloatType::F64),
+        _ => Err(BytecodeFormatError::new(format!(
+            "invalid float type {value}"
         ))),
     }
 }

@@ -24,7 +24,7 @@ pub(crate) fn native_codec(
     }
 }
 
-pub(crate) enum Read<'a> {
+pub enum Read<'a> {
     View(DynamicValueRef<'a>),
     Leaf(NativeLeafRef<'a>),
     Host(&'a std::rc::Rc<super::HostObject>),
@@ -52,7 +52,7 @@ pub(crate) fn with_referent<R>(
     })?
 }
 
-pub(crate) fn with_raw_read<R>(
+pub fn with_raw_read<R>(
     value: &Value,
     callback: impl for<'a> FnOnce(Read<'a>) -> R,
 ) -> Result<R, String> {
@@ -66,7 +66,7 @@ pub(crate) fn with_raw_read<R>(
 impl Read<'_> {
     /// The last reference identifies the supplying storage when a field itself
     /// contains a reference into a different aggregate or module.
-    pub(crate) fn with_referent<R>(
+    pub fn with_referent<R>(
         self,
         callback: impl FnOnce(Read<'_>, Option<&ReferenceValue>) -> R,
     ) -> Result<R, String> {

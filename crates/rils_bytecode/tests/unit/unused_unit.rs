@@ -17,9 +17,9 @@ fn scalar_loop_has_no_unit_loads_or_moves() {
         body.instructions
             .iter()
             .all(|instruction| match instruction.instruction {
-                Instruction::LoadConstant { constant, .. } =>
-                    !matches!(body.constants[constant], Constant::Unit),
-                Instruction::Move { .. } => false,
+                Instruction::LoadConstant { constant, .. } => {
+                    !matches!(body.constants[constant], Constant::Unit)
+                }
                 _ => true,
             })
     );

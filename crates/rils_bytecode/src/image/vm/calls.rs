@@ -23,7 +23,7 @@ impl VirtualMachine<'_> {
                         .iter()
                         .skip(1)
                         .zip(arguments)
-                        .all(|(ty, value)| ty.as_ref().is_some_and(|ty| ty.accepts(value)))
+                        .all(|(ty, value)| ty.accepts(value))
             });
         let first = matches.next().map(|(_, function)| *function);
         if matches.next().is_some() {
@@ -96,7 +96,7 @@ impl VirtualMachine<'_> {
             return Ok(None);
         };
         arguments.insert(0, receiver);
-        self.invoke_reentrant_function(function, arguments, &[], HashMap::new(), span)
+        self.invoke_reentrant_function(function, arguments, &[], span)
             .map(Some)
     }
 
@@ -142,7 +142,7 @@ impl VirtualMachine<'_> {
             crate::runtime_builtins::receiver_reference(receiver)
                 .map_err(|message| BytecodeError::new(message, span))?,
         );
-        self.invoke_reentrant_function(function, arguments, &[], HashMap::new(), span)
+        self.invoke_reentrant_function(function, arguments, &[], span)
             .map(Some)
     }
 
@@ -255,13 +255,7 @@ impl VirtualMachine<'_> {
                 function.as_ref(),
             ))
             .map_err(|message| BytecodeError::new(message, span))?;
-        self.invoke_reentrant_function(
-            function.function,
-            call_arguments,
-            &function.captures,
-            function.type_bindings.clone(),
-            span,
-        )
+        self.invoke_reentrant_function(function.function, call_arguments, &function.captures, span)
     }
 
     fn invoke_reentrant_function(
@@ -269,7 +263,6 @@ impl VirtualMachine<'_> {
         function: usize,
         arguments: Vec<Value>,
         captures: &[StorageRef],
-        type_bindings: HashMap<String, Type>,
         span: Span,
     ) -> Result<Value, BytecodeError> {
         self.ensure_call_capacity(span)?;
@@ -288,7 +281,6 @@ impl VirtualMachine<'_> {
             arguments,
             captures,
             ReturnAction::Complete,
-            type_bindings,
         );
         self.state.frames.push(frame);
         let result = self.execute();
@@ -349,14 +341,9 @@ impl VirtualMachine<'_> {
         if callee.capture_count != 0 || callee.parameter_count != arguments.len() {
             return Err(BytecodeError::new("invalid iterator method layout", span));
         }
-        self.state.frames.push(Frame::new(
-            function,
-            callee,
-            arguments,
-            &[],
-            return_action,
-            HashMap::new(),
-        ));
+        self.state
+            .frames
+            .push(Frame::new(function, callee, arguments, &[], return_action));
         Ok(())
     }
 
@@ -380,14 +367,16 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<Option<Value>, BytecodeError> {
         let frame = self.state.frames.pop().expect("return has an active frame");
-        let value = if let Some(expected) = frame.return_type {
-            self.native_context
-                .storage()
-                .apply_declared(value, &expected)
-                .map_err(|message| BytecodeError::new(message, span))?
-        } else {
-            value
-        };
+        let expected = &self.module.functions[frame.function].return_type;
+        let value =
+            if frame.coerce_return && matches!(expected, Type::Option(_) | Type::Result(_, _)) {
+                self.native_context
+                    .storage()
+                    .apply_declared(value, expected)
+                    .map_err(|message| BytecodeError::new(message, span))?
+            } else {
+                value
+            };
         match frame.return_action {
             ReturnAction::Complete => Ok(Some(value)),
             ReturnAction::Register(destination) => {

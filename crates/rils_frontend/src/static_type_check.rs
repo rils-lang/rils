@@ -55,6 +55,7 @@ struct Checker<'a> {
     module_path: Vec<String>,
     value_bindings: HashSet<Span>,
     function_bindings: crate::semantic::FunctionReferences,
+    loop_breaks: Vec<Option<Vec<(Type, Span)>>>,
 }
 
 impl<'a> Checker<'a> {
@@ -102,6 +103,7 @@ impl<'a> Checker<'a> {
                 .map(|symbol| symbol.span)
                 .collect(),
             function_bindings: crate::semantic::FunctionReferences::new(symbols),
+            loop_breaks: Vec::new(),
         };
         checker.collect_opaque_types(&program.statements, &mut Vec::new());
         checker
@@ -289,12 +291,18 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(condition);
                 self.expect_bool(condition, "while condition");
+                self.loop_breaks.push(None);
                 self.block(body);
+                self.loop_breaks.pop();
             }
-            Stmt::Loop { body, .. } => self.block(body),
+            Stmt::Loop { body, .. } => {
+                self.check_loop(body);
+            }
             Stmt::For { iterable, body, .. } => {
                 self.expression(iterable);
+                self.loop_breaks.push(None);
                 self.block(body);
+                self.loop_breaks.pop();
             }
             Stmt::Return { value, span } => {
                 if let Some(value) = value {
@@ -305,9 +313,14 @@ impl<'a> Checker<'a> {
                     self.expect(&expected, actual, *span, "return value");
                 }
             }
-            Stmt::Break { value, .. } => {
+            Stmt::Break { value, span } => {
                 if let Some(value) = value {
                     self.expression(value);
+                }
+                let actual = value.as_ref().map_or(Type::Unit, |value| self.ty(value));
+                let break_span = value.as_ref().map_or(*span, Expr::span);
+                if let Some(Some(breaks)) = self.loop_breaks.last_mut() {
+                    breaks.push((actual, break_span));
                 }
             }
             Stmt::Expr { expression, .. } => self.expression(expression),
@@ -322,25 +335,62 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_loop(&mut self, body: &Block) -> Vec<(Type, Span)> {
+        self.loop_breaks.push(Some(Vec::new()));
+        self.block(body);
+        let breaks = self.loop_breaks.pop().flatten().unwrap_or_default();
+        if let Some((first, _)) = breaks.first() {
+            let mut expected = first.clone();
+            for (actual, span) in breaks.iter().skip(1) {
+                if let Some(merged) = merge_types(&expected, actual) {
+                    expected = merged;
+                } else {
+                    self.expect(&expected, actual.clone(), *span, "loop break value");
+                }
+            }
+        }
+        breaks
+    }
+
     fn function(&mut self, return_type: Option<Type>, body: &Block, self_type: Option<Type>) {
+        let saved_loops = std::mem::take(&mut self.loop_breaks);
         self.return_types.push(return_type.clone());
         self.self_types.push(self_type);
-        self.block(body);
-        if let Some(expected) = return_type.as_ref()
-            && let Some(Stmt::Expr {
-                expression,
-                terminated: false,
-            }) = body.statements.last()
-        {
-            self.expect(
-                expected,
-                self.ty(expression),
-                expression.span(),
-                "function result",
-            );
+        match body.statements.split_last() {
+            Some((
+                Stmt::Loop {
+                    body: loop_body, ..
+                },
+                prefix,
+            )) => {
+                self.statements(prefix);
+                let breaks = self.check_loop(loop_body);
+                if let Some(expected) = return_type.as_ref() {
+                    for (actual, span) in breaks {
+                        self.expect(expected, actual, span, "function result");
+                    }
+                }
+            }
+            _ => {
+                self.block(body);
+                if let Some(expected) = return_type.as_ref()
+                    && let Some(Stmt::Expr {
+                        expression,
+                        terminated: false,
+                    }) = body.statements.last()
+                {
+                    self.expect(
+                        expected,
+                        self.ty(expression),
+                        expression.span(),
+                        "function result",
+                    );
+                }
+            }
         }
         self.self_types.pop();
         self.return_types.pop();
+        self.loop_breaks = saved_loops;
     }
 
     fn block(&mut self, block: &Block) {

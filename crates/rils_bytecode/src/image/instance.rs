@@ -10,8 +10,8 @@ use std::{
 use crate::ExecutionLimits;
 
 use super::{
-    BytecodeError, BytecodeHost, BytecodeModule, RuntimeType, Span, StorageSlot, Value,
-    VirtualMachine, host, trait_name_matches, vm,
+    BytecodeError, BytecodeHost, BytecodeModule, FramePlan, LayoutTable, RuntimeType, Span,
+    StorageSlot, Value, VirtualMachine, host, trait_name_matches, vm,
 };
 
 static NEXT_LINKED_ID: AtomicU64 = AtomicU64::new(1);
@@ -32,6 +32,8 @@ pub(super) struct LinkedBytecodeInner {
     pub(super) imports: Box<[host::HostBinding]>,
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) native_context: Rc<crate::runtime_builtins::NativeOwnedContext>,
+    pub(super) layout_table: LayoutTable,
+    pub(super) frame_plans: Box<[FramePlan]>,
     pub(super) exported_functions: HashMap<String, usize>,
     pub(super) default_implementations: HashMap<String, usize>,
 }
@@ -106,6 +108,13 @@ impl LinkedBytecode {
         module.verify()?;
         let imports = module.resolve_imports(host)?;
         let (linked_types, native_context) = vm::setup::prepare_linked_types(module, host)?;
+        let layout_table = LayoutTable::build(module, linked_types.as_ref(), &native_context)?;
+        let frame_plans = module
+            .functions
+            .iter()
+            .map(|function| FramePlan::build(function, &layout_table))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_boxed_slice();
         let linked_types = match linked_types {
             std::borrow::Cow::Borrowed(_) => None,
             std::borrow::Cow::Owned(types) => Some(types.into_boxed_slice()),
@@ -134,6 +143,8 @@ impl LinkedBytecode {
                 imports: imports.into_boxed_slice(),
                 host_value_formatter: host.host_value_formatter.clone(),
                 native_context: Rc::new(native_context),
+                layout_table,
+                frame_plans,
                 exported_functions,
                 default_implementations,
             }),
@@ -143,6 +154,26 @@ impl LinkedBytecode {
     /// Returns the underlying verified [`BytecodeModule`].
     pub fn module(&self) -> &BytecodeModule {
         &self.inner.module
+    }
+
+    /// Returns the link-time resolved [`LayoutTable`] for this linked image.
+    #[doc(hidden)]
+    pub fn layout_table(&self) -> &LayoutTable {
+        &self.inner.layout_table
+    }
+
+    /// Returns the link-time [`FramePlan`] for every function in this linked image.
+    #[doc(hidden)]
+    pub fn frame_plans(&self) -> &[FramePlan] {
+        &self.inner.frame_plans
+    }
+
+    /// Returns the link-time [`FramePlan`] for a resolved [`FunctionHandle`].
+    #[doc(hidden)]
+    pub fn frame_plan(&self, handle: FunctionHandle) -> Option<&FramePlan> {
+        (handle.linked_id == self.inner.id)
+            .then(|| self.inner.frame_plans.get(handle.function))
+            .flatten()
     }
 
     /// Resolves an exported function name once into an O(1) [`FunctionHandle`].

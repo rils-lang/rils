@@ -1,15 +1,29 @@
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicU64, Ordering},
+    cell::Cell,
 };
 
 pub(crate) struct TrackingAllocator;
 
-static ALLOCATION_COUNT: AtomicU64 = AtomicU64::new(0);
-static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
-static DEALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
-static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
-static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
+struct ThreadAllocationState {
+    allocation_count: Cell<u64>,
+    allocated_bytes: Cell<u64>,
+    deallocated_bytes: Cell<u64>,
+    live_bytes: Cell<u64>,
+    peak_live_bytes: Cell<u64>,
+}
+
+thread_local! {
+    static STATE: ThreadAllocationState = const {
+        ThreadAllocationState {
+            allocation_count: Cell::new(0),
+            allocated_bytes: Cell::new(0),
+            deallocated_bytes: Cell::new(0),
+            live_bytes: Cell::new(0),
+            peak_live_bytes: Cell::new(0),
+        }
+    };
+}
 
 unsafe impl GlobalAlloc for TrackingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -56,46 +70,50 @@ pub(crate) struct AllocationMetrics {
 }
 
 pub(crate) fn begin_measurement() -> MeasurementStart {
-    let live_bytes = LIVE_BYTES.load(Ordering::Relaxed);
-    PEAK_LIVE_BYTES.store(live_bytes, Ordering::Relaxed);
-    MeasurementStart {
-        allocation_count: ALLOCATION_COUNT.load(Ordering::Relaxed),
-        allocated_bytes: ALLOCATED_BYTES.load(Ordering::Relaxed),
-        deallocated_bytes: DEALLOCATED_BYTES.load(Ordering::Relaxed),
-        live_bytes,
-    }
+    STATE.with(|state| {
+        let live_bytes = state.live_bytes.get();
+        state.peak_live_bytes.set(live_bytes);
+        MeasurementStart {
+            allocation_count: state.allocation_count.get(),
+            allocated_bytes: state.allocated_bytes.get(),
+            deallocated_bytes: state.deallocated_bytes.get(),
+            live_bytes,
+        }
+    })
 }
 
 pub(crate) fn finish_measurement(start: MeasurementStart) -> AllocationMetrics {
-    AllocationMetrics {
-        allocation_count: ALLOCATION_COUNT.load(Ordering::Relaxed) - start.allocation_count,
-        allocated_bytes: ALLOCATED_BYTES.load(Ordering::Relaxed) - start.allocated_bytes,
-        deallocated_bytes: DEALLOCATED_BYTES.load(Ordering::Relaxed) - start.deallocated_bytes,
-        peak_live_bytes: PEAK_LIVE_BYTES
-            .load(Ordering::Relaxed)
-            .saturating_sub(start.live_bytes),
-    }
+    STATE.with(|state| AllocationMetrics {
+        allocation_count: state.allocation_count.get() - start.allocation_count,
+        allocated_bytes: state.allocated_bytes.get() - start.allocated_bytes,
+        deallocated_bytes: state.deallocated_bytes.get() - start.deallocated_bytes,
+        peak_live_bytes: state.peak_live_bytes.get().saturating_sub(start.live_bytes),
+    })
 }
 
 fn record_allocation(bytes: u64) {
-    ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
-    ALLOCATED_BYTES.fetch_add(bytes, Ordering::Relaxed);
-    let live_bytes = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
-    let mut observed_peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
-    while live_bytes > observed_peak {
-        match PEAK_LIVE_BYTES.compare_exchange_weak(
-            observed_peak,
-            live_bytes,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => break,
-            Err(next) => observed_peak = next,
+    let _ = STATE.try_with(|state| {
+        state
+            .allocation_count
+            .set(state.allocation_count.get().wrapping_add(1));
+        state
+            .allocated_bytes
+            .set(state.allocated_bytes.get().wrapping_add(bytes));
+        let live_bytes = state.live_bytes.get().wrapping_add(bytes);
+        state.live_bytes.set(live_bytes);
+        if live_bytes > state.peak_live_bytes.get() {
+            state.peak_live_bytes.set(live_bytes);
         }
-    }
+    });
 }
 
 fn record_deallocation(bytes: u64) {
-    DEALLOCATED_BYTES.fetch_add(bytes, Ordering::Relaxed);
-    LIVE_BYTES.fetch_sub(bytes, Ordering::Relaxed);
+    let _ = STATE.try_with(|state| {
+        state
+            .deallocated_bytes
+            .set(state.deallocated_bytes.get().wrapping_add(bytes));
+        state
+            .live_bytes
+            .set(state.live_bytes.get().saturating_sub(bytes));
+    });
 }

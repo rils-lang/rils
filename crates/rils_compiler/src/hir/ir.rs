@@ -3,12 +3,32 @@ use std::collections::HashMap;
 use crate::{
     ast::{BinaryOp, EnumVariant, GenericParameter, LogicalOp, NamedField, UnaryOp},
     source::{SourceFile, Span},
-    types::{FunctionSignature, IntegerType, Type},
+    types::{FloatType, FunctionSignature, IntegerType, Type},
 };
 
 pub type LocalId = usize;
 pub type FunctionId = usize;
 pub type TypeId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NumericUnaryKind {
+    Integer(IntegerType),
+    Float(FloatType),
+    Bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NumericBinaryKind {
+    Integer(IntegerType),
+    Float(FloatType),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldAccess {
+    BorrowShared,
+    BorrowMut,
+    Move,
+}
 
 pub struct HirPlace {
     pub local: LocalId,
@@ -16,8 +36,9 @@ pub struct HirPlace {
 }
 
 pub enum HirProjection {
-    Field(String),
+    Field { name: String, field_type: Type },
     RecordField { type_id: TypeId, index: usize },
+    TupleField(usize),
     Index(Box<HirExpression>),
 }
 
@@ -68,11 +89,13 @@ pub struct HirFunction {
     pub name: String,
     pub exported: bool,
     pub parameter_count: usize,
-    pub parameter_types: Vec<Option<Type>>,
-    pub return_type: Option<Type>,
+    pub parameter_types: Vec<Type>,
+    pub return_type: Type,
     pub capture_count: usize,
+    pub captured_locals: Vec<LocalId>,
     pub local_count: usize,
     pub local_mutability: Vec<bool>,
+    pub local_types: Vec<Type>,
     pub statements: Vec<HirStatement>,
     pub span: Span,
 }
@@ -88,7 +111,6 @@ pub enum HirStatement {
         definition: Option<rils_frontend::DefId>,
         local: LocalId,
         initializer: HirExpression,
-        type_annotation: Option<Type>,
         span: Span,
     },
     While {
@@ -98,11 +120,13 @@ pub enum HirStatement {
     },
     Loop {
         body: Vec<HirStatement>,
+        result_type: Type,
         span: Span,
     },
     For {
         binding: LocalId,
         iterable: HirExpression,
+        iterator_type: Type,
         body: Vec<HirStatement>,
         span: Span,
     },
@@ -129,11 +153,6 @@ pub enum HirStatement {
 }
 
 pub enum HirExpression {
-    ApplyStorage {
-        value: Box<HirExpression>,
-        expected: Type,
-        span: Span,
-    },
     Literal {
         value: HirLiteral,
         span: Span,
@@ -144,6 +163,11 @@ pub enum HirExpression {
     },
     Function {
         function: FunctionId,
+        span: Span,
+    },
+    CreateClosure {
+        function: FunctionId,
+        captures: Vec<LocalId>,
         span: Span,
     },
     BindMethod {
@@ -199,10 +223,13 @@ pub enum HirExpression {
     Unary {
         operator: UnaryOp,
         operand: Box<HirExpression>,
+        numeric: Option<NumericUnaryKind>,
+        result_type: Type,
         span: Span,
     },
     Cast {
         operand: Box<HirExpression>,
+        from: IntegerType,
         target: IntegerType,
         span: Span,
     },
@@ -210,7 +237,8 @@ pub enum HirExpression {
         left: Box<HirExpression>,
         operator: BinaryOp,
         right: Box<HirExpression>,
-        integer: Option<IntegerType>,
+        numeric: Option<NumericBinaryKind>,
+        result_type: Type,
         span: Span,
     },
     Logical {
@@ -238,12 +266,13 @@ pub enum HirExpression {
     },
     CallNative {
         symbol: String,
-        return_type: Option<Type>,
+        return_type: Type,
         arguments: Vec<HirExpression>,
         span: Span,
     },
     IntoIterator {
         value: Box<HirExpression>,
+        iterator_type: Type,
         span: Span,
     },
     ConstructRecord {
@@ -307,17 +336,21 @@ pub enum HirExpression {
     },
     Match {
         value: Box<HirExpression>,
+        scrutinee_type: Type,
         arms: Vec<HirMatchArm>,
+        result_type: Type,
         span: Span,
     },
     If {
         condition: Box<HirExpression>,
         then_branch: Vec<HirStatement>,
         else_branch: Option<Box<HirExpression>>,
+        result_type: Type,
         span: Span,
     },
     Block {
         statements: Vec<HirStatement>,
+        result_type: Type,
         span: Span,
     },
 }
@@ -331,3 +364,71 @@ pub struct HirMatchArm {
 pub type HirPattern = rils_frontend::semantic::MatchPattern<TypeId, LocalId, HirLiteral>;
 
 pub use rils_frontend::constant_data::Scalar as HirLiteral;
+
+pub(crate) fn instantiate_nominal_field_type(
+    types: &[HirTypeDefinition],
+    type_id: TypeId,
+    variant: Option<usize>,
+    native: Option<rils_builtins::SumBranch>,
+    field_index: usize,
+    owner_type: &Type,
+) -> Type {
+    if let Some(branch) = native {
+        return match (branch, owner_type) {
+            (rils_builtins::SumBranch::Some, Type::Option(item)) => (**item).clone(),
+            (rils_builtins::SumBranch::Ok, Type::Result(ok, _)) => (**ok).clone(),
+            (rils_builtins::SumBranch::Err, Type::Result(_, err)) => (**err).clone(),
+            _ => Type::Unit,
+        };
+    }
+    match (owner_type, variant) {
+        (Type::Option(item), Some(1)) => return (**item).clone(),
+        (Type::Result(ok, _), Some(0)) => return (**ok).clone(),
+        (Type::Result(_, err), Some(1)) => return (**err).clone(),
+        _ => {}
+    }
+    let arguments = match owner_type {
+        Type::Named { arguments, .. } => arguments.as_slice(),
+        _ => &[],
+    };
+    match types.get(type_id) {
+        Some(HirTypeDefinition::Struct {
+            generic_parameters,
+            fields,
+            ..
+        }) if variant.is_none() => {
+            let bindings: HashMap<String, Type> = generic_parameters
+                .iter()
+                .zip(arguments)
+                .map(|(parameter, arg)| (parameter.name.clone(), arg.clone()))
+                .collect();
+            fields
+                .get(field_index)
+                .map(|field| field.type_annotation.substitute(&bindings))
+                .unwrap_or(Type::Unit)
+        }
+        Some(HirTypeDefinition::Enum {
+            generic_parameters,
+            variants,
+            ..
+        }) => {
+            let bindings: HashMap<String, Type> = generic_parameters
+                .iter()
+                .zip(arguments)
+                .map(|(parameter, arg)| (parameter.name.clone(), arg.clone()))
+                .collect();
+            match variant.and_then(|v| variants.get(v)) {
+                Some(EnumVariant::Tuple { fields, .. }) => fields
+                    .get(field_index)
+                    .map(|ty| ty.substitute(&bindings))
+                    .unwrap_or(Type::Unit),
+                Some(EnumVariant::Record { fields, .. }) => fields
+                    .get(field_index)
+                    .map(|field| field.type_annotation.substitute(&bindings))
+                    .unwrap_or(Type::Unit),
+                _ => Type::Unit,
+            }
+        }
+        _ => Type::Unit,
+    }
+}

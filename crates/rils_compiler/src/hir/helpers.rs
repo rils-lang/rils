@@ -3,7 +3,7 @@ use super::*;
 impl<'a> FunctionLowerer<'a> {
     pub(super) fn borrowed_operand(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
     ) -> Result<HirExpression, CompileError> {
         fn is_place(lowerer: &FunctionLowerer, expression: &Expr) -> bool {
             match expression {
@@ -33,16 +33,25 @@ impl<'a> FunctionLowerer<'a> {
             self.expression(expression)
         }
     }
+
+    pub(super) fn should_drop_local_on_scope_exit(&self, local: LocalId) -> bool {
+        !self.captured.contains(&local)
+            && !self
+                .module_locals
+                .values()
+                .any(|&slot_local| slot_local == local)
+    }
+
     pub(super) fn block_statements(
         &mut self,
-        block: &Block,
+        block: &'a Block,
     ) -> Result<Vec<HirStatement>, CompileError> {
         let first_local = self.mutable.len();
         self.scopes.push(HashMap::new());
         let mut statements = self.statements(&block.statements)?;
         self.scopes.pop();
         for local in (first_local..self.mutable.len()).rev() {
-            if self.captured.contains(&local) {
+            if !self.should_drop_local_on_scope_exit(local) {
                 continue;
             }
             statements.push(HirStatement::DropLocal {
@@ -56,15 +65,43 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn pattern(
         &mut self,
         pattern: &rils_frontend::semantic::ResolvedPattern,
+        expected: &Type,
+        borrowed: Option<bool>,
         span: Span,
     ) -> Result<HirPattern, CompileError> {
         use rils_frontend::semantic::ResolvedPattern;
+        if let Type::Reference { mutable, inner } = expected
+            && matches!(
+                pattern,
+                ResolvedPattern::Variant { .. }
+                    | ResolvedPattern::Record { .. }
+                    | ResolvedPattern::Literal(_)
+            )
+        {
+            return self.pattern(
+                pattern,
+                inner,
+                Some(*mutable && borrowed.unwrap_or(true)),
+                span,
+            );
+        }
         Ok(match pattern {
             ResolvedPattern::Wildcard => HirPattern::Wildcard,
             ResolvedPattern::Binding(name) => {
                 let local = self.mutable.len();
                 self.mutable.push(false);
-                self.scopes.last_mut().unwrap().insert(name.clone(), local);
+                let binding_type = match borrowed {
+                    Some(mutable) => Type::Reference {
+                        mutable,
+                        inner: Box::new(expected.clone()),
+                    },
+                    None => expected.clone(),
+                };
+                self.local_types.push(binding_type);
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), ScopedBinding::Local(local));
                 HirPattern::Binding(local)
             }
             ResolvedPattern::Literal(value) => {
@@ -72,51 +109,209 @@ impl<'a> FunctionLowerer<'a> {
                     CompileError::new("numeric pattern has no resolved type", span)
                 })?)
             }
-            ResolvedPattern::Variant { id, fields } => HirPattern::Variant {
-                id: rils_frontend::semantic::VariantId {
-                    owner: self.nominal_type_id(&id.owner, span)?,
-                    index: id.index,
-                    native: id.native,
-                },
-                fields: fields
+            ResolvedPattern::Variant { id, fields } => {
+                let owner = self.nominal_type_id(&id.owner, span)?;
+                let fields = fields
                     .as_ref()
                     .map(|f| {
                         f.iter()
-                            .map(|p| self.pattern(p, span))
+                            .enumerate()
+                            .map(|(field_index, p)| {
+                                let field_ty = self.pattern_field_type(
+                                    owner,
+                                    Some(id.index),
+                                    id.native,
+                                    field_index,
+                                    expected,
+                                );
+                                self.pattern(p, &field_ty, borrowed, span)
+                            })
                             .collect::<Result<_, _>>()
                     })
-                    .transpose()?,
-            },
+                    .transpose()?;
+                HirPattern::Variant {
+                    id: rils_frontend::semantic::VariantId {
+                        owner,
+                        index: id.index,
+                        native: id.native,
+                    },
+                    fields,
+                }
+            }
             ResolvedPattern::Record {
                 owner,
                 variant,
                 fields,
-            } => HirPattern::Record {
-                owner: self.nominal_type_id(owner, span)?,
-                variant: *variant,
-                fields: fields
+            } => {
+                let owner_id = self.nominal_type_id(owner, span)?;
+                let fields = fields
                     .iter()
-                    .map(|(index, p)| Ok((*index, self.pattern(p, span)?)))
-                    .collect::<Result<_, CompileError>>()?,
-            },
+                    .map(|(index, p)| {
+                        let field_ty =
+                            self.pattern_field_type(owner_id, *variant, None, *index, expected);
+                        Ok((*index, self.pattern(p, &field_ty, borrowed, span)?))
+                    })
+                    .collect::<Result<_, CompileError>>()?;
+                HirPattern::Record {
+                    owner: owner_id,
+                    variant: *variant,
+                    fields,
+                }
+            }
         })
     }
 
-    pub(super) fn method_receiver(
+    pub(super) fn pattern_field_type(
+        &self,
+        type_id: TypeId,
+        variant: Option<usize>,
+        native: Option<rils_builtins::SumBranch>,
+        field_index: usize,
+        owner_type: &Type,
+    ) -> Type {
+        instantiate_nominal_field_type(
+            self.type_definitions,
+            type_id,
+            variant,
+            native,
+            field_index,
+            owner_type,
+        )
+    }
+
+    pub(super) fn resolve_iterator_type(&self, iterable_type: &Type) -> Type {
+        if let Some(Type::Function { return_type, .. }) =
+            rils_frontend::standard_library::builtin_trait_member_type(
+                "IntoIterator",
+                iterable_type,
+                "into_iter",
+            )
+            && return_type.is_concrete_type()
+        {
+            return self.resolved_signature_type(&return_type);
+        }
+        let projected = self.declaration_types.resolve_canonical(&Type::Associated {
+            base: Box::new(iterable_type.clone()),
+            trait_name: Some("core::iter::IntoIterator".into()),
+            trait_arguments: Vec::new(),
+            name: "IntoIter".into(),
+            arguments: Vec::new(),
+        });
+        if projected.is_concrete_type() {
+            return projected;
+        }
+        iterable_type.clone()
+    }
+
+    pub(super) fn resolve_iterable_item_type(&self, iterable_type: &Type) -> Option<Type> {
+        let iterator_type = self.resolve_iterator_type(iterable_type);
+        if let Some(Type::Function { return_type, .. }) =
+            rils_frontend::standard_library::builtin_trait_member_type(
+                "Iterator",
+                &iterator_type,
+                "next",
+            )
+            && let Type::Option(item) = *return_type
+            && item.is_concrete_type()
+        {
+            return Some(self.resolved_signature_type(&item));
+        }
+        let projected = self.declaration_types.resolve_canonical(&Type::Associated {
+            base: Box::new(iterable_type.clone()),
+            trait_name: Some("core::iter::IntoIterator".into()),
+            trait_arguments: Vec::new(),
+            name: "Item".into(),
+            arguments: Vec::new(),
+        });
+        projected.is_concrete_type().then_some(projected)
+    }
+
+    pub(super) fn resolve_native_return_type(
+        &self,
+        symbol: &str,
+        expression: Option<&Expr>,
+    ) -> Type {
+        if let Some(expression) = expression
+            && let Some(ty) = self
+                .expression_type(expression)
+                .map(|ty| self.resolved_signature_type(&ty))
+            && ty.is_concrete_type()
+        {
+            return ty;
+        }
+        if let Some(signature) = rils_builtins::native_member(symbol)
+            .and_then(rils_frontend::standard_library::erased_builtin_member_signature)
+            .or_else(|| rils_frontend::standard_library::erased_intrinsic_symbol_signature(symbol))
+            .or_else(|| {
+                rils_builtins::native_function(symbol).and_then(|function| {
+                    rils_frontend::standard_library::erased_standard_function_signature(
+                        function.path,
+                    )
+                })
+            })
+            && signature.return_type.is_concrete_type()
+        {
+            return signature.return_type;
+        }
+        Type::Unit
+    }
+
+    pub(super) fn dereference_layers(
         &mut self,
-        expression: &Expr,
-        receiver: ReceiverMode,
+        expression: &'a Expr,
+        count: usize,
     ) -> Result<HirExpression, CompileError> {
+        let mut lowered = self.expression(expression)?;
+        let mut current_type = self.expression_type(expression).unwrap_or(Type::Unit);
+        let span = expression.span();
+        for _ in 0..count {
+            current_type = match current_type {
+                Type::Reference {
+                    mutable: outer_mut,
+                    inner,
+                } => match *inner {
+                    Type::Reference {
+                        mutable: inner_mut,
+                        inner: leaf,
+                    } => Type::Reference {
+                        mutable: outer_mut && inner_mut,
+                        inner: leaf,
+                    },
+                    other => other,
+                },
+                other => other,
+            };
+            lowered = HirExpression::Unary {
+                operator: UnaryOp::Dereference,
+                operand: Box::new(lowered),
+                numeric: None,
+                result_type: current_type.clone(),
+                span,
+            };
+        }
+        Ok(lowered)
+    }
+
+    pub(super) fn method_receiver_for_depth(
+        &mut self,
+        expression: &'a Expr,
+        receiver: ReceiverMode,
+        target_depth: usize,
+    ) -> Result<HirExpression, CompileError> {
+        let expr_depth = self
+            .expression_type(expression)
+            .as_ref()
+            .map_or(0, reference_depth);
         match receiver {
-            ReceiverMode::Owned => self.expression(expression),
-            ReceiverMode::Reference { mutable }
-                if matches!(
-                    self.expression_type(expression),
-                    Some(Type::Reference { .. })
-                ) =>
-            {
+            ReceiverMode::Owned => {
+                let peel = expr_depth.saturating_sub(target_depth);
+                self.dereference_layers(expression, peel)
+            }
+            ReceiverMode::Reference { mutable } if expr_depth > target_depth => {
+                let peel = expr_depth - target_depth - 1;
+                let reference = self.dereference_layers(expression, peel)?;
                 Ok(HirExpression::Reborrow {
-                    reference: Box::new(self.expression(expression)?),
+                    reference: Box::new(reference),
                     mutable,
                     span: expression.span(),
                 })
@@ -125,24 +320,34 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
+    pub(super) fn method_receiver(
+        &mut self,
+        expression: &'a Expr,
+        receiver: ReceiverMode,
+    ) -> Result<HirExpression, CompileError> {
+        match receiver {
+            ReceiverMode::Owned => self.expression(expression),
+            ReceiverMode::Reference { .. } => {
+                self.method_receiver_for_depth(expression, receiver, 0)
+            }
+        }
+    }
+
     pub(super) fn source_method_receiver(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
         member: &str,
         receiver: ReceiverMode,
     ) -> Result<HirExpression, CompileError> {
-        if let ReceiverMode::Reference { mutable } = receiver
-            && let Some(ty @ Type::Reference { .. }) = self.expression_type(expression)
-            && self.declaration_types.member_target(&ty, member) == &ty
-        {
-            return self.borrow_method_value(expression, mutable);
-        }
-        self.method_receiver(expression, receiver)
+        let target_depth = self.expression_type(expression).as_ref().map_or(0, |ty| {
+            reference_depth(self.declaration_types.member_target(ty, member))
+        });
+        self.method_receiver_for_depth(expression, receiver, target_depth)
     }
 
     fn borrow_method_value(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
         mutable: bool,
     ) -> Result<HirExpression, CompileError> {
         match expression {
@@ -153,13 +358,26 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
-            Expr::Variable { name, span } => Ok(HirExpression::BorrowLocal {
-                local: self.value_local(name, *span).ok_or_else(|| {
-                    CompileError::unsupported(format!("unknown local `{name}`"), *span)
-                })?,
-                mutable,
-                span: *span,
-            }),
+            Expr::Variable { name, span } => {
+                if let Some(local) = self.value_local(name, *span) {
+                    Ok(HirExpression::BorrowLocal {
+                        local,
+                        mutable,
+                        span: *span,
+                    })
+                } else if self.lookup_binding(name).is_some() {
+                    Ok(HirExpression::BorrowTemporary {
+                        value: Box::new(self.expression(expression)?),
+                        mutable,
+                        span: *span,
+                    })
+                } else {
+                    Err(CompileError::unsupported(
+                        format!("unknown local `{name}`"),
+                        *span,
+                    ))
+                }
+            }
             Expr::Member { .. } | Expr::Index { .. } => {
                 self.projected_operand(expression, Some(mutable))
             }
@@ -171,11 +389,18 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
-    pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
+    pub(super) fn lookup_binding(&self, name: &str) -> Option<ScopedBinding<'a>> {
         self.scopes
             .iter()
             .rev()
-            .find_map(|scope| scope.get(name).copied())
+            .find_map(|scope| scope.get(name).cloned())
+    }
+
+    pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
+        match self.lookup_binding(name)? {
+            ScopedBinding::Local(local) => Some(local),
+            ScopedBinding::DirectFunction(_) | ScopedBinding::GenericTemplate(_) => None,
+        }
     }
 
     pub(super) fn type_id(&self, name: &str, span: Span) -> Result<TypeId, CompileError> {
@@ -372,7 +597,9 @@ impl<'a> FunctionLowerer<'a> {
         {
             let direct_name = match callee.as_ref() {
                 Expr::Path { segments, .. } => Some(self.resolve_self_path(segments).join("::")),
-                Expr::Variable { name, .. } if self.lookup(name).is_none() => Some(name.clone()),
+                Expr::Variable { name, .. } if self.lookup_binding(name).is_none() => {
+                    Some(name.clone())
+                }
                 _ => None,
             };
             if let Some(name) = direct_name
@@ -468,4 +695,13 @@ impl<'a> FunctionLowerer<'a> {
         self.declaration_types
             .variant_path(&path.join("::"), &module)
     }
+}
+
+fn reference_depth(mut ty: &Type) -> usize {
+    let mut depth = 0;
+    while let Type::Reference { inner, .. } = ty {
+        depth += 1;
+        ty = inner;
+    }
+    depth
 }

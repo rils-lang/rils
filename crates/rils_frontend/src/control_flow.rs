@@ -388,6 +388,7 @@ fn block_can_produce_unit(block: &Block) -> bool {
     };
     match last {
         Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
+        Stmt::Loop { body, .. } => loop_can_break_unit(body),
         Stmt::Expr {
             expression,
             terminated: false,
@@ -455,6 +456,44 @@ fn literal_key(literal: &Literal) -> Option<String> {
 
 fn block_contains_break(block: &Block) -> bool {
     block.statements.iter().any(statement_contains_break)
+}
+
+fn loop_can_break_unit(block: &Block) -> bool {
+    block.statements.iter().any(statement_can_break_unit)
+}
+
+fn statement_can_break_unit(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Break { value, .. } => value.as_ref().is_none_or(expression_can_produce_unit),
+        Stmt::Expr { expression, .. } => expression_can_break_unit(expression),
+        Stmt::While { .. }
+        | Stmt::Loop { .. }
+        | Stmt::For { .. }
+        | Stmt::Function { .. }
+        | Stmt::Impl { .. }
+        | Stmt::Trait { .. } => false,
+        _ => false,
+    }
+}
+
+fn expression_can_break_unit(expression: &Expr) -> bool {
+    match expression {
+        Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            loop_can_break_unit(then_branch)
+                || else_branch
+                    .as_deref()
+                    .is_some_and(expression_can_break_unit)
+        }
+        Expr::Match { arms, .. } => arms
+            .iter()
+            .any(|arm| expression_can_break_unit(&arm.expression)),
+        Expr::Block(block) => loop_can_break_unit(block),
+        _ => false,
+    }
 }
 
 fn statement_contains_break(statement: &Stmt) -> bool {

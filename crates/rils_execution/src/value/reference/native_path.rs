@@ -158,12 +158,12 @@ impl NativePath {
 
     fn project(mut self, step: DynamicPathStep) -> Result<Self, String> {
         self.path.push(step);
-        Self::from_shared(
-            self.object.clone(),
-            self.path.clone(),
-            self.codec.clone(),
-            self.owner.clone(),
-        )
+        Self::from_shared(self.object, self.path, self.codec, self.owner)
+    }
+
+    fn project_steps(mut self, steps: &[DynamicPathStep]) -> Result<Self, String> {
+        self.path.extend_from_slice(steps);
+        Self::from_shared(self.object, self.path, self.codec, self.owner)
     }
 }
 
@@ -263,7 +263,7 @@ impl ReferenceValue {
             .transpose()
     }
 
-    pub(crate) fn native_codec(&self) -> Result<Option<Rc<NativeRecordCodec>>, String> {
+    pub fn native_codec(&self) -> Result<Option<Rc<NativeRecordCodec>>, String> {
         let _scan = enter_scan(self, 2)?;
         // Declaration lookup must not promote storage or acquire a mutable borrow.
         match &self.target {
@@ -346,6 +346,26 @@ impl ReferenceValue {
         let path = path.project(step)?;
         Ok(Some(Self {
             mutable: reference.mutable,
+            target: ReferenceTarget::DynamicField(Box::new(path)),
+            _guard: Some(ReferenceGuards::single(reference)),
+            owns_storage_lease: false,
+        }))
+    }
+
+    /// Project one or more checked layout steps in a single handle while
+    /// preserving outer mutability bounds and lexical source guards.
+    pub fn project_native_steps(
+        self: &Rc<Self>,
+        steps: &[DynamicPathStep],
+        mutable: bool,
+    ) -> Result<Option<Self>, String> {
+        let reference = self.projection_referent()?;
+        let Some(path) = reference.native_path()? else {
+            return Ok(None);
+        };
+        let path = path.project_steps(steps)?;
+        Ok(Some(Self {
+            mutable: reference.mutable && mutable,
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,

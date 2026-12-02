@@ -1,5 +1,10 @@
 //! Registration protocol shared by standard-library definitions and runtimes.
 
+/// Compact handle identifying a resolved target-platform layout inside a linked VM `LayoutTable`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LayoutId(pub u32);
+
 mod comparison;
 mod context;
 mod equality;

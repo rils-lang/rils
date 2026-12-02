@@ -47,7 +47,7 @@ pub use string::{native_string, string_payload};
 mod character;
 pub use character::{char_payload, native_char};
 mod access;
-pub(crate) mod borrowed;
+pub mod borrowed;
 mod conversion;
 pub mod equality;
 mod ownership;
@@ -96,8 +96,6 @@ pub struct BytecodeFunctionValue {
     pub signature: Type,
     pub captures: Vec<StorageRef>,
     pub bound_arguments: Vec<Value>,
-    /// Concrete lexical type parameters retained by a returned closure.
-    pub type_bindings: HashMap<String, Type>,
 }
 
 #[derive(Clone)]

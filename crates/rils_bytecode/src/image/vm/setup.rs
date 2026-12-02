@@ -84,9 +84,8 @@ impl<'a> VirtualMachine<'a> {
             Vec::new(),
             &[],
             ReturnAction::Complete,
-            HashMap::new(),
         );
-        entry.return_type = None;
+        entry.coerce_return = false;
         self.state.steps = 0;
         self.state.frames.clear();
         self.state.frames.push(entry);
@@ -122,14 +121,7 @@ impl<'a> VirtualMachine<'a> {
             ));
         }
         returns::check_callable_arguments(callee, &arguments, callee.span)?;
-        let frame = Frame::new(
-            function,
-            callee,
-            arguments,
-            &[],
-            ReturnAction::Complete,
-            HashMap::new(),
-        );
+        let frame = Frame::new(function, callee, arguments, &[], ReturnAction::Complete);
         self.state.steps = 0;
         self.state.frames.clear();
         self.state.frames.push(frame);

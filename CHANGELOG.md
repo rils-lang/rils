@@ -5,8 +5,21 @@
 
 ## Unreleased
 
+### Breaking Changes
+
+- **`.rilbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
+  - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
+  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、带源类型的 `Cast { from, target }`（42）及 `TupleField` 投影（3）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
+  - 所有既有 v8 `.rilbc`、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码重新编译。
+
+### Migration
+
+- **预编译产物：** 使用 `0.5.0` 工具链重新编译所有 `.rilbc`、`.bytes` 及含字节码的 `.rilslib`。
+
 ### Added
 
+- 支持块尾 `loop { break expr; }` 的结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。
+- `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）与每函数 16 字节对齐的 `FramePlan`，为线性栈帧执行奠定基础。
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用栈帧容量与布局/构造器缓存；同时将原生/trait 回调改为同 VM 可重入帧执行，共享统一 `ExecutionLimits`。
 
 ### Changed

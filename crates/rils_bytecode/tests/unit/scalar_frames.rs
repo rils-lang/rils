@@ -154,6 +154,7 @@ fn large_frames_and_shared_slots_keep_their_ordinary_execution() {
         .unwrap();
     assert!(probe.scalar_plan.is_some());
     probe.register_count = 4096;
+    probe.register_types.resize(4096, Type::Unit);
     let loaded = BytecodeModule::from_bytes(&image.to_bytes().unwrap()).unwrap();
     assert!(function(&loaded, "probe").scalar_plan.is_none());
     assert_eq!(
@@ -179,8 +180,10 @@ fn load_probe(template: &BytecodeModule, body: Vec<Instruction>) -> BytecodeModu
         .find(|f| f.name == "probe")
         .unwrap();
     probe.register_count = 4;
+    probe.register_types = vec![Type::I32; 4];
     probe.local_count = 2;
     probe.local_mutability = vec![false, true];
+    probe.local_types = vec![Type::Bool, Type::I32];
     probe.constants = vec![Constant::I32(17), Constant::Bool(false), Constant::I32(5)];
     probe.instructions = body
         .into_iter()
@@ -407,7 +410,6 @@ fn scalar_proof_checks_consumed_registers_local_liveness_and_mutability() {
                 InitLocal {
                     local: 1,
                     source: 0,
-                    type_annotation: None,
                     module_slot: None,
                 },
                 DropLocal { local: 1 },

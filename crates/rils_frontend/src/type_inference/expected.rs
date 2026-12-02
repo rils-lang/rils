@@ -247,16 +247,22 @@ impl Inferencer<'_> {
             }
             (Expr::Block(block), _) => {
                 self.apply_expected_block_tail(block, &expected);
-                if let Some(Stmt::Expr {
-                    expression: tail,
-                    terminated: false,
-                }) = block.statements.last()
-                {
-                    let tail_type =
-                        self.result.expression_types_by_id[&self.expression_ids.id(tail)].clone();
-                    self.result
-                        .expression_types_by_id
-                        .insert(self.expression_ids.id(expression), tail_type);
+                match block.statements.last() {
+                    Some(Stmt::Expr {
+                        expression: tail,
+                        terminated: false,
+                    }) => {
+                        let tail_type = self.result.expression_types_by_id
+                            [&self.expression_ids.id(tail)]
+                            .clone();
+                        self.result
+                            .expression_types_by_id
+                            .insert(self.expression_ids.id(expression), tail_type);
+                    }
+                    Some(Stmt::Loop { .. }) => {
+                        self.record_compatible_type(expression, &expected);
+                    }
+                    _ => {}
                 }
             }
             (
@@ -332,12 +338,17 @@ impl Inferencer<'_> {
     }
 
     pub(super) fn apply_expected_block_tail(&mut self, block: &Block, expected: &Type) {
-        if let Some(Stmt::Expr {
-            expression,
-            terminated: false,
-        }) = block.statements.last()
-        {
-            self.apply_expected_type(expression, expected);
+        match block.statements.last() {
+            Some(Stmt::Expr {
+                expression,
+                terminated: false,
+            }) => self.apply_expected_type(expression, expected),
+            Some(Stmt::Loop { body, .. }) => {
+                returns::visit_loop_breaks(body, &mut |value| {
+                    self.apply_expected_type(value, expected);
+                });
+            }
+            _ => {}
         }
     }
 

@@ -11,6 +11,9 @@ fn encode_place(place: rils_compiler::mir::MirPlace) -> BytecodePlace {
                 rils_compiler::mir::MirProjection::RecordField { type_id, index } => {
                     BytecodeProjection::RecordField { type_id, index }
                 }
+                rils_compiler::mir::MirProjection::TupleField(index) => {
+                    BytecodeProjection::TupleField(index)
+                }
                 rils_compiler::mir::MirProjection::Index(index) => BytecodeProjection::Index(index),
             })
             .collect(),
@@ -120,7 +123,7 @@ fn encode_function(
     imports: &mut Vec<BytecodeImport>,
     import_ids: &mut HashMap<String, usize>,
     native_imports: &mut Vec<BytecodeNativeImport>,
-    native_import_ids: &mut Vec<(String, Option<Type>, usize)>,
+    native_import_ids: &mut Vec<(String, FunctionSignature, usize)>,
 ) -> Result<BytecodeFunction, CompileError> {
     let mut offsets = Vec::with_capacity(program.blocks.len());
     let mut offset = 0;
@@ -133,9 +136,6 @@ fn encode_function(
         for instruction in block.instructions {
             instructions.push(SpannedInstruction {
                 instruction: match instruction.instruction {
-                    MirInstruction::ApplyStorage { destination, source, expected } => {
-                        Instruction::ApplyStorage { destination, source, expected }
-                    }
                     MirInstruction::LoadConstant {
                         destination,
                         constant,
@@ -196,11 +196,22 @@ fn encode_function(
                     MirInstruction::StoreLocal { local, source } => {
                         Instruction::StoreLocal { local, source }
                     }
-                    MirInstruction::BindModuleLocal { local, slot } => Instruction::BindModuleLocal { local, slot },
-                    MirInstruction::InitLocal { local, source, type_annotation, module_slot } => {
-                        Instruction::InitLocal { local, source, type_annotation, module_slot }
+                    MirInstruction::BindModuleLocal { local, slot } => {
+                        Instruction::BindModuleLocal { local, slot }
                     }
+                    MirInstruction::InitLocal {
+                        module_slot,
+                        local,
+                        source,
+                    } => Instruction::InitLocal {
+                        module_slot,
+                        local,
+                        source,
+                    },
                     MirInstruction::DropLocal { local } => Instruction::DropLocal { local },
+                    MirInstruction::DropRegister { register } => {
+                        Instruction::DropRegister { register }
+                    }
                     MirInstruction::BorrowLocal {
                         destination,
                         local,
@@ -247,13 +258,6 @@ fn encode_function(
                         destination,
                         source,
                     },
-                    MirInstruction::Move {
-                        destination,
-                        source,
-                    } => Instruction::Move {
-                        destination,
-                        source,
-                    },
                     MirInstruction::Unary {
                         destination,
                         operator,
@@ -263,13 +267,26 @@ fn encode_function(
                         operator,
                         operand,
                     },
+                    MirInstruction::NumericUnary {
+                        destination,
+                        operator,
+                        operand,
+                        kind,
+                    } => Instruction::NumericUnary {
+                        destination,
+                        operator,
+                        operand,
+                        kind,
+                    },
                     MirInstruction::Cast {
                         destination,
                         source,
+                        from,
                         target,
                     } => Instruction::Cast {
                         destination,
                         source,
+                        from,
                         target,
                     },
                     MirInstruction::Binary {
@@ -277,21 +294,37 @@ fn encode_function(
                         left,
                         operator,
                         right,
+                    } => Instruction::Binary {
+                        destination,
+                        left,
+                        operator,
+                        right,
+                    },
+                    MirInstruction::IntegerBinary {
+                        destination,
+                        left,
+                        operator,
+                        right,
                         integer,
-                    } => match integer {
-                        Some(integer) => Instruction::IntegerBinary {
-                            destination,
-                            left,
-                            operator,
-                            right,
-                            integer,
-                        },
-                        None => Instruction::Binary {
-                            destination,
-                            left,
-                            operator,
-                            right,
-                        },
+                    } => Instruction::IntegerBinary {
+                        destination,
+                        left,
+                        operator,
+                        right,
+                        integer,
+                    },
+                    MirInstruction::FloatBinary {
+                        destination,
+                        left,
+                        operator,
+                        right,
+                        float,
+                    } => Instruction::FloatBinary {
+                        destination,
+                        left,
+                        operator,
+                        right,
+                        float,
                     },
                     MirInstruction::Call {
                         destination,
@@ -349,39 +382,49 @@ fn encode_function(
                     MirInstruction::CallNative {
                         destination,
                         symbol,
+                        parameter_types,
                         return_type,
                         arguments,
                     } => {
+                        let signature = FunctionSignature::fixed(parameter_types, return_type);
                         let import = if let Some((_, _, index)) = native_import_ids
                             .iter()
-                            .find(|(known, known_return, _)| {
-                                known == &symbol && known_return == &return_type
-                            })
-                        {
+                            .find(|(known, known_sig, _)| {
+                                known == &symbol && known_sig == &signature
+                            }) {
                             *index
                         } else {
-                            let mut signature = rils_builtins::native_member(&symbol)
-                                .and_then(rils_frontend::standard_library::erased_builtin_member_signature)
-                                .or_else(|| rils_frontend::standard_library::erased_intrinsic_symbol_signature(&symbol))
+                            let exists = rils_builtins::native_member(&symbol)
+                                .and_then(
+                                    rils_frontend::standard_library::erased_builtin_member_signature,
+                                )
                                 .or_else(|| {
-                                    rils_builtins::native_function(&symbol)
-                                        .and_then(|function| rils_frontend::standard_library::erased_standard_function_signature(function.path))
-                                })
-                                .ok_or_else(|| {
-                                    CompileError::unsupported(
-                                        format!("native symbol `{symbol}` is unavailable or has no signature"),
-                                        instruction.span,
+                                    rils_frontend::standard_library::erased_intrinsic_symbol_signature(
+                                        &symbol,
                                     )
-                                })?;
-                            if let Some(return_type) = &return_type {
-                                signature.return_type = return_type.clone();
+                                })
+                                .or_else(|| {
+                                    rils_builtins::native_function(&symbol).and_then(|function| {
+                                        rils_frontend::standard_library::erased_standard_function_signature(
+                                            function.path,
+                                        )
+                                    })
+                                })
+                                .is_some();
+                            if !exists {
+                                return Err(CompileError::unsupported(
+                                    format!(
+                                        "native symbol `{symbol}` is unavailable or has no signature"
+                                    ),
+                                    instruction.span,
+                                ));
                             }
                             let index = native_imports.len();
                             native_imports.push(BytecodeNativeImport {
                                 symbol: symbol.clone(),
-                                signature,
+                                signature: signature.clone(),
                             });
-                            native_import_ids.push((symbol, return_type, index));
+                            native_import_ids.push((symbol, signature, index));
                             index
                         };
                         Instruction::CallNative {
@@ -390,15 +433,50 @@ fn encode_function(
                             arguments,
                         }
                     }
-                    MirInstruction::ConstructRecord { destination, type_id, expected, variant, fields } =>
-                        super::construction::encode(types, destination, type_id, expected, variant.as_deref(),
-                            super::construction::Fields::Named(fields), instruction.span)?,
-                    MirInstruction::ConstructTupleVariant { destination, type_id, expected, variant, fields } =>
-                        super::construction::encode(types, destination, type_id, expected, Some(&variant),
-                            super::construction::Fields::Tuple(fields), instruction.span)?,
-                    MirInstruction::ConstructUnitVariant { destination, type_id, expected, variant } =>
-                        super::construction::encode(types, destination, type_id, expected, Some(&variant),
-                            super::construction::Fields::Unit, instruction.span)?,
+                    MirInstruction::ConstructRecord {
+                        destination,
+                        type_id,
+                        expected,
+                        variant,
+                        fields,
+                    } => super::construction::encode(
+                        types,
+                        destination,
+                        type_id,
+                        expected,
+                        variant.as_deref(),
+                        super::construction::Fields::Named(fields),
+                        instruction.span,
+                    )?,
+                    MirInstruction::ConstructTupleVariant {
+                        destination,
+                        type_id,
+                        expected,
+                        variant,
+                        fields,
+                    } => super::construction::encode(
+                        types,
+                        destination,
+                        type_id,
+                        expected,
+                        Some(&variant),
+                        super::construction::Fields::Tuple(fields),
+                        instruction.span,
+                    )?,
+                    MirInstruction::ConstructUnitVariant {
+                        destination,
+                        type_id,
+                        expected,
+                        variant,
+                    } => super::construction::encode(
+                        types,
+                        destination,
+                        type_id,
+                        expected,
+                        Some(&variant),
+                        super::construction::Fields::Unit,
+                        instruction.span,
+                    )?,
                     MirInstruction::BuildTuple {
                         expected,
                         destination,
@@ -478,15 +556,29 @@ fn encode_function(
                         destination,
                         source,
                     },
-                    MirInstruction::MatchPattern {
+                    MirInstruction::ReadTag {
                         destination,
                         source,
-                        pattern,
-                    } => Instruction::MatchPattern {
+                        type_id,
+                    } => Instruction::ReadTag {
                         destination,
                         source,
-                        bind: pattern.has_binding(),
-                        pattern: Rc::new(pattern),
+                        type_id,
+                    },
+                    MirInstruction::ProjectField {
+                        destination,
+                        source,
+                        type_id,
+                        variant,
+                        field,
+                        access,
+                    } => Instruction::ProjectField {
+                        destination,
+                        source,
+                        type_id,
+                        variant,
+                        field,
+                        access,
                     },
                 },
                 span: instruction.span,
@@ -508,6 +600,18 @@ fn encode_function(
                     condition,
                     then_target: offsets[then_block],
                     else_target: offsets[else_block],
+                },
+                MirTerminator::SwitchTag {
+                    tag,
+                    targets,
+                    default,
+                } => Instruction::SwitchTag {
+                    tag,
+                    targets: targets
+                        .into_iter()
+                        .map(|(value, block)| (value, offsets[block]))
+                        .collect(),
+                    default: offsets[default],
                 },
                 MirTerminator::IteratorNext {
                     iterator,
@@ -559,12 +663,15 @@ fn encode_function(
         constants,
         instructions,
         register_count: program.register_count,
+        register_types: program.register_types,
         local_count: program.local_count,
         local_mutability: program.local_mutability,
+        local_types: program.local_types,
         parameter_count: program.parameter_count,
         parameter_types: program.parameter_types,
         return_type: program.return_type,
         capture_count: program.capture_count,
+        captured_locals: program.captured_locals,
         span: program.span,
     })
 }

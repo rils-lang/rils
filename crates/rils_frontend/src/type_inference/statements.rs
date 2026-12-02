@@ -16,7 +16,7 @@ impl Inferencer<'_> {
                 Stmt::Expr {
                     terminated: false,
                     ..
-                }
+                } | Stmt::Loop { .. }
             ) {
                 result = Type::Unit;
             }
@@ -263,8 +263,10 @@ impl Inferencer<'_> {
                             );
                         }
                     }
+                    let saved_loops = std::mem::take(&mut inferencer.loop_breaks);
                     let mut explicit_returns = Vec::new();
                     let tail = inferencer.block_contents(body, &mut explicit_returns);
+                    inferencer.loop_breaks = saved_loops;
                     let resolved = declared_return.clone().unwrap_or_else(|| {
                         inferencer.inferred_return(explicit_returns, tail, body.span)
                     });
@@ -388,8 +390,10 @@ impl Inferencer<'_> {
                                 );
                             }
                         }
+                        let saved_loops = std::mem::take(&mut inferencer.loop_breaks);
                         let mut method_returns = Vec::new();
                         let tail = inferencer.block_contents(&method.body, &mut method_returns);
+                        inferencer.loop_breaks = saved_loops;
                         let resolved = method
                             .return_type
                             .as_ref()
@@ -446,12 +450,28 @@ impl Inferencer<'_> {
                 condition, body, ..
             } => {
                 self.expression(condition, returns);
+                self.loop_breaks.push(None);
                 self.block(body, returns);
+                self.loop_breaks.pop();
                 Type::Unit
             }
             Stmt::Loop { body, .. } => {
+                self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| inferencer.block_contents(body, returns));
-                Type::Unknown
+                let breaks = self.loop_breaks.pop().flatten().unwrap_or_default();
+                let mut iter = breaks.into_iter();
+                let Some(mut ty) = iter.next() else {
+                    return Type::Unit;
+                };
+                for next in iter {
+                    if let Some(merged) = self.merge_inferred_types(&ty, &next) {
+                        ty = merged;
+                    } else {
+                        ty = Type::Unknown;
+                        break;
+                    }
+                }
+                ty
             }
             Stmt::For {
                 binding,
@@ -479,6 +499,7 @@ impl Inferencer<'_> {
                         self.result.inference_diagnostics.push((span, error));
                     }
                 }
+                self.loop_breaks.push(None);
                 self.with_scope_value(|inferencer| {
                     inferencer.define_binding(
                         binding,
@@ -497,6 +518,7 @@ impl Inferencer<'_> {
                     inferencer.hint_sites.push(HintSite::Binding(*binding_span));
                     inferencer.block_contents(body, returns);
                 });
+                self.loop_breaks.pop();
                 Type::Unit
             }
             Stmt::Return { value, .. } => {
@@ -508,10 +530,16 @@ impl Inferencer<'_> {
                 returns.push(return_type);
                 Type::Unit
             }
-            Stmt::Break { value, .. } => value
-                .as_ref()
-                .map(|value| self.expression(value, returns))
-                .unwrap_or(Type::Unit),
+            Stmt::Break { value, .. } => {
+                let ty = value
+                    .as_ref()
+                    .map(|value| self.expression(value, returns))
+                    .unwrap_or(Type::Unit);
+                if let Some(Some(breaks)) = self.loop_breaks.last_mut() {
+                    breaks.push(ty);
+                }
+                Type::Unit
+            }
             Stmt::Continue { .. } => Type::Unit,
             Stmt::Expr {
                 expression,

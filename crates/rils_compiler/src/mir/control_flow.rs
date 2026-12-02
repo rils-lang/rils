@@ -9,7 +9,7 @@ impl Builder<'_> {
         span: Span,
         target: ResultTarget,
     ) -> Result<(), CompileError> {
-        let result = self.result_register(target);
+        let result = self.result_register(target, Type::Bool);
         self.expression_into(left, ResultTarget::Register(result))?;
         let right_block = self.block();
         let exit_block = self.block();
@@ -32,62 +32,16 @@ impl Builder<'_> {
         Ok(())
     }
 
-    pub(super) fn match_expression(
-        &mut self,
-        value: &HirExpression,
-        arms: &[HirMatchArm],
-        span: Span,
-        target: ResultTarget,
-    ) -> Result<(), CompileError> {
-        let value = self.expression(value)?;
-        self.scope_cleanups
-            .push(vec![ScopeCleanup::Register(value)]);
-        let join_block = self.block();
-
-        for arm in arms {
-            let matched = self.register();
-            self.emit(
-                MirInstruction::MatchPattern {
-                    destination: matched,
-                    source: value,
-                    pattern: arm.pattern.clone(),
-                },
-                arm.span,
-            );
-            let body_block = self.block();
-            let next_block = self.block();
-            self.terminate(
-                MirTerminator::Branch {
-                    condition: matched,
-                    then_block: body_block,
-                    else_block: next_block,
-                },
-                arm.span,
-            );
-
-            self.current = body_block;
-            self.expression_into(&arm.expression, target)?;
-            self.terminate(MirTerminator::Goto(join_block), arm.span);
-            self.current = next_block;
-        }
-
-        self.terminate(MirTerminator::MatchFail, span);
-        self.current = join_block;
-        // Release the scrutinee at the end of the lexical match. Returned
-        // references keep their own guard; unused pattern leases must expire.
-        self.clean_scope_value(ScopeCleanup::Register(value), span);
-        self.scope_cleanups.pop();
-        Ok(())
-    }
-
     pub(super) fn if_expression(
         &mut self,
         condition: &HirExpression,
         then_branch: &[HirStatement],
         else_branch: Option<&HirExpression>,
+        result_type: &Type,
         span: Span,
         target: ResultTarget,
     ) -> Result<(), CompileError> {
+        self.hint_target_type(target, result_type);
         let condition = self.expression(condition)?;
         let then_block = self.block();
         let else_block = self.block();
@@ -172,12 +126,13 @@ impl Builder<'_> {
         &mut self,
         binding: LocalId,
         iterable: &HirExpression,
+        iterator_type: &Type,
         body: &[HirStatement],
         span: Span,
         target: ResultTarget,
     ) -> Result<(), CompileError> {
         let iterable = self.expression(iterable)?;
-        let iterator = self.register();
+        let iterator = self.register_typed(iterator_type.clone());
         self.emit(
             MirInstruction::IntoIterator {
                 destination: iterator,
@@ -189,7 +144,7 @@ impl Builder<'_> {
         let next_block = self.block();
         let body_block = self.block();
         let normal_exit = self.block();
-        let item = self.register();
+        let item = self.register_typed(self.local_types[binding].clone());
         self.terminate(MirTerminator::Goto(next_block), span);
 
         self.current = next_block;
@@ -216,7 +171,6 @@ impl Builder<'_> {
                 module_slot: None,
                 local: binding,
                 source: item,
-                type_annotation: None,
             },
             span,
         );
@@ -236,9 +190,11 @@ impl Builder<'_> {
     pub(super) fn loop_statement(
         &mut self,
         body: &[HirStatement],
+        result_type: &Type,
         span: Span,
         target: ResultTarget,
     ) -> Result<(), CompileError> {
+        self.hint_target_type(target, result_type);
         let body_block = self.block();
         let exit_block = self.block();
         self.terminate(MirTerminator::Goto(body_block), span);

@@ -1,10 +1,10 @@
 //! Lower direct, trait, native, and indirect calls through their resolved identity.
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn call_expression(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
     ) -> Result<HirExpression, CompileError> {
         let Expr::Call {
             callee,
@@ -56,7 +56,7 @@ impl FunctionLowerer<'_> {
             {
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments,
                     span: *span,
                 });
@@ -129,7 +129,7 @@ impl FunctionLowerer<'_> {
             {
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.into(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: arguments
                         .iter()
                         .map(|argument| self.expression(argument))
@@ -159,7 +159,7 @@ impl FunctionLowerer<'_> {
                     })?;
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: arguments
                         .iter()
                         .map(|argument| self.expression(argument))
@@ -178,17 +178,44 @@ impl FunctionLowerer<'_> {
             ));
         }
         if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = callee.as_ref() {
-            if let [name] = segments.as_slice()
-                && self.value_local(name, callee.span()).is_some()
-            {
-                return Ok(HirExpression::CallValue {
-                    callee: Box::new(self.expression(callee)?),
-                    arguments: arguments
-                        .iter()
-                        .map(|argument| self.expression(argument))
-                        .collect::<Result<_, _>>()?,
-                    span: *span,
-                });
+            if let [name] = segments.as_slice() {
+                match self.lookup_binding(name) {
+                    Some(ScopedBinding::Local(_)) => {
+                        return Ok(HirExpression::CallValue {
+                            callee: Box::new(self.expression(callee)?),
+                            arguments: arguments
+                                .iter()
+                                .map(|argument| self.expression(argument))
+                                .collect::<Result<_, _>>()?,
+                            span: *span,
+                        });
+                    }
+                    Some(ScopedBinding::DirectFunction(function)) => {
+                        return Ok(HirExpression::Call {
+                            function,
+                            arguments: arguments
+                                .iter()
+                                .map(|argument| self.expression(argument))
+                                .collect::<Result<_, _>>()?,
+                            span: *span,
+                        });
+                    }
+                    Some(ScopedBinding::GenericTemplate(template)) => {
+                        return self.call_local_generic(&template, expression, callee, arguments);
+                    }
+                    None => {
+                        if self.module_local(callee.span()).is_some() {
+                            return Ok(HirExpression::CallValue {
+                                callee: Box::new(self.expression(callee)?),
+                                arguments: arguments
+                                    .iter()
+                                    .map(|argument| self.expression(argument))
+                                    .collect::<Result<_, _>>()?,
+                                span: *span,
+                            });
+                        }
+                    }
+                }
             }
             let segments = self.resolve_self_path(segments);
             if let Some(callable) = self.resolved_definition(expression_id) {
@@ -216,7 +243,7 @@ impl FunctionLowerer<'_> {
                     .expect("intrinsic path has a member");
                 return Ok(HirExpression::CallNative {
                     symbol: format!("core::integer::{}::{method}", target.name()),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: arguments
                         .iter()
                         .map(|argument| self.expression(argument))
@@ -246,7 +273,7 @@ impl FunctionLowerer<'_> {
             if let Some(symbol) = self.native_associated_symbol(&segments, callee) {
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: arguments
                         .iter()
                         .map(|argument| self.expression(argument))
@@ -286,7 +313,7 @@ impl FunctionLowerer<'_> {
             {
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: arguments
                         .iter()
                         .map(|argument| self.expression(argument))
@@ -345,7 +372,7 @@ impl FunctionLowerer<'_> {
                 let receiver = receiver.ok_or_else(|| {
                     CompileError::unsupported("native method requires a receiver", *span)
                 })?;
-                let receiver = self.method_receiver(
+                let receiver = self.method_receiver_for_depth(
                     object,
                     match receiver {
                         rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
@@ -356,6 +383,7 @@ impl FunctionLowerer<'_> {
                             ReceiverMode::Reference { mutable: true }
                         }
                     },
+                    0,
                 )?;
                 let mut lowered = Vec::with_capacity(arguments.len() + 1);
                 lowered.push(receiver);
@@ -367,7 +395,7 @@ impl FunctionLowerer<'_> {
                 );
                 return Ok(HirExpression::CallNative {
                     symbol: (*symbol).to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: lowered,
                     span: *span,
                 });
@@ -396,7 +424,7 @@ impl FunctionLowerer<'_> {
             }) = resolved_call
             {
                 let mut lowered = Vec::with_capacity(arguments.len() + 1);
-                lowered.push(self.expression(object)?);
+                lowered.push(self.method_receiver_for_depth(object, ReceiverMode::Owned, 0)?);
                 lowered.extend(
                     arguments
                         .iter()
@@ -405,7 +433,7 @@ impl FunctionLowerer<'_> {
                 );
                 return Ok(HirExpression::CallNative {
                     symbol: (*symbol).to_owned(),
-                    return_type: None,
+                    return_type: Type::Unknown,
                     arguments: lowered,
                     span: *span,
                 });
@@ -431,6 +459,14 @@ impl FunctionLowerer<'_> {
                     ReceiverMode::Reference { .. } => HirExpression::Unary {
                         operator: UnaryOp::Dereference,
                         operand: Box::new(receiver_value),
+                        numeric: None,
+                        result_type: host
+                            .signature
+                            .parameters
+                            .as_ref()
+                            .and_then(|params| params.first())
+                            .cloned()
+                            .unwrap_or(Type::Unit),
                         span: *span,
                     },
                 });
@@ -456,6 +492,34 @@ impl FunctionLowerer<'_> {
                 *span,
             ));
         }
+        if let Expr::Variable { name, .. } = callee.as_ref() {
+            match self.lookup_binding(name) {
+                Some(ScopedBinding::Local(_)) => {
+                    return Ok(HirExpression::CallValue {
+                        callee: Box::new(self.expression(callee)?),
+                        arguments: arguments
+                            .iter()
+                            .map(|argument| self.expression(argument))
+                            .collect::<Result<_, _>>()?,
+                        span: *span,
+                    });
+                }
+                Some(ScopedBinding::DirectFunction(function)) => {
+                    return Ok(HirExpression::Call {
+                        function,
+                        arguments: arguments
+                            .iter()
+                            .map(|argument| self.expression(argument))
+                            .collect::<Result<_, _>>()?,
+                        span: *span,
+                    });
+                }
+                Some(ScopedBinding::GenericTemplate(template)) => {
+                    return self.call_local_generic(&template, expression, callee, arguments);
+                }
+                None => {}
+            }
+        }
         if let Expr::Variable { name, .. } = callee.as_ref()
             && self.value_local(name, callee.span()).is_none()
             && let Some(callable) = self.resolved_definition(expression_id)
@@ -472,6 +536,24 @@ impl FunctionLowerer<'_> {
                 signature: function.signature,
                 capability: function.capability,
                 arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: *span,
+            });
+        }
+        if let Expr::Variable { name, .. } = callee.as_ref()
+            && self.value_local(name, callee.span()).is_none()
+            && self
+                .imported_variant_path(std::slice::from_ref(name))
+                .is_some()
+        {
+            let (type_id, variant) = self.enum_variant_path(std::slice::from_ref(name), *span)?;
+            return Ok(HirExpression::ConstructTupleVariant {
+                type_id,
+                expected: self.constructor_type(expression, type_id)?,
+                variant,
+                fields: arguments
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<_, _>>()?,

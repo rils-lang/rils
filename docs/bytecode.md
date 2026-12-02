@@ -1,6 +1,13 @@
 # 字节码与预编译设计
 
-当前实验性磁盘格式为尚未定型的 v8；编码调整后，此前生成的文件需要从源码重新编译。
+当前实验性磁盘格式为尚未定型的 **v9**（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）；编码调整后，此前 v8 及更早版本生成的 `.rilbc`、`.bytes` 与内嵌字节码的 `.rilslib` 需要从源码重新编译。
+
+### `.rilbc` v9 与类型化 MIR 变更
+
+- **完备单态化与精确闭包捕获**：局部泛型函数（含捕获外层局部、trait bound、返回位置泛型参数、函数值引用）在 HIR 阶段按调用点/上下文具体类型实参完全单态化，不再携带 `Type::Variable` 进入 MIR/VM；同时按精确自由变量集合计算局部函数捕获列表（无捕获局部函数降级为直接调用，递归局部函数不再自捕获）。块尾 `loop { break expr; }` 的退出值类型在前端共享推导并进入 HIR/MIR。
+- **类型化 MIR 与指令细化**：每个 `MirFunction` / `BytecodeFunction` 携带完整的具体 `register_types`、`local_types`、`parameter_types`、`return_type` 与有序 `captured_locals`。新增定型指令 `NumericUnary`（54）、`FloatBinary`（55）、`Cast { from, target }`（42）、`DropRegister`（53）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）及元组下标投影 `BytecodeProjection::TupleField`（tag 3）；`match` 模式在 MIR 阶段完全降级为两阶段探测/绑定指令序列。删除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）、`HirPattern` 磁盘编解码以及运行时 `Frame.type_bindings` / `resolve_type_bindings`。`CallNative` 对应的 `SECTION_NATIVE_IMPORTS` 保存调用点具体参数与返回类型，不再依赖 erased `Type::Unknown` 签名。
+- **平台无关规范类型表 `SECTION_CANONICAL_TYPES = 9`**：新增必选去重无环规范类型表段，以 `TypeId(u32)` 编码全部函数槽位、原生导入与构造指令的具体逻辑类型；**绝不序列化** Rust `size`/`align`/`offset` 或 Rust enum discriminant。加载时校验子类型拓扑顺序、嵌套深度与 DAG 展开上限，拒绝循环与指数展开攻击。
+- **链接期目标平台 `LayoutTable` 与 `FramePlan`**：`BytecodeModule::link(&host)` 在校验、宿主导入解析与 `Copy` 策略链接后，于目标平台一次构建 `LayoutTable`（`LayoutId(u32) -> VmLayout`，覆盖标量、`VmRef` 16 B、`Record`/`Tuple`/`Array`/`Option`/`Result`/`Variant`/`Sequence`/`RustLeaf`/`Host` 的对齐偏移、`drop_bits` 与 `CONTAINS_REFS`）以及每函数 16 字节对齐的 `FramePlan`（`drop_flag_words`、`borrow_header_count`、局部/寄存器槽位、捕获标记与逆序析构表），为下一阶段线性栈帧 VM 提供精确物理布局。
 
 对于 `make().items[i].value`，编译器先求值 `make()`，将结果放入临时局部槽，再依次计算索引并使用现有字段访问指令。读取完成后释放槽内剩余字段。局部变量上的字段访问直接使用原槽，两种路径均使用 v8 已有的指令编码。
 

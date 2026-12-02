@@ -62,6 +62,13 @@ impl DynamicLayout {
         }
     }
 
+    pub fn array_stride(&self) -> Option<usize> {
+        match &self.drop_kind {
+            DropKind::Array { stride, .. } => Some(*stride),
+            _ => None,
+        }
+    }
+
     /// Number of inline fields or fixed array slots, without expanding arrays.
     pub fn field_count(&self) -> Option<usize> {
         match &self.drop_kind {

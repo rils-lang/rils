@@ -1,0 +1,55 @@
+fn find_value(flag: bool) -> i32 {
+    loop {
+        if flag {
+            break 99;
+        }
+        break 10;
+    }
+}
+
+fn check_loops() -> bool {
+    let n = {
+        loop {
+            break 41;
+        }
+    };
+    let wide: i64 = {
+        loop {
+            break 1000;
+        }
+    };
+    let byte: u8 = {
+        let mut i = 0;
+        loop {
+            if i == 3 {
+                break 7;
+            }
+            i = i + 1;
+        }
+    };
+    let nested = {
+        loop {
+            let inner = {
+                loop {
+                    break 15;
+                }
+            };
+            break inner + 5;
+        }
+    };
+    let owned: string = {
+        let s = "loop-string";
+        loop {
+            break s;
+        }
+    };
+    n + 1 == 42
+        && wide == 1000i64
+        && byte == 7u8
+        && nested == 20
+        && find_value(true) == 99
+        && find_value(false) == 10
+        && owned == "loop-string"
+}
+
+check_loops()

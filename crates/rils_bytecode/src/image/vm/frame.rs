@@ -50,13 +50,7 @@ impl Frame {
         arguments: Vec<Value>,
         captures: &[StorageRef],
         return_action: ReturnAction,
-        mut type_bindings: HashMap<String, Type>,
     ) -> Self {
-        type_bindings.extend(returns::resolve_type_bindings(callee, arguments.iter()));
-        let return_type = callee
-            .return_type
-            .as_ref()
-            .map(|ty| ty.substitute(&type_bindings));
         let scalar_slots = callee
             .scalar_plan
             .as_ref()
@@ -90,8 +84,7 @@ impl Frame {
             locals,
             instruction: 0,
             return_action,
-            return_type,
-            type_bindings,
+            coerce_return: true,
         }
     }
 }

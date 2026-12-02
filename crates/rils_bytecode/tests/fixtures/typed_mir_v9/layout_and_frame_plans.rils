@@ -1,0 +1,80 @@
+#[derive(Clone, Copy)]
+pub struct CopyPair {
+    pub a: u8,
+    pub b: i64,
+}
+
+pub struct OwnedPair {
+    pub tag: u8,
+    pub text: string,
+}
+
+pub struct RefHolder<T> {
+    pub r: T,
+}
+
+pub enum Shape {
+    Empty,
+    Circle(f64),
+    Rect { w: i32, h: i64 },
+}
+
+pub struct Tree {
+    pub value: i32,
+    pub children: Vec<Tree>,
+}
+
+pub struct ListNode {
+    pub value: i32,
+    pub next: Option<Box<ListNode>>,
+}
+
+pub fn pure_leaf(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+pub fn borrows(mut x: i32) -> i32 {
+    let r = &mut x;
+    *r = *r + 1;
+    x
+}
+
+pub fn captures(a: i32, unused: i32) -> i32 {
+    fn add_a(v: i32) -> i32 {
+        v + a
+    }
+    add_a(1) + unused
+}
+
+pub fn inspect_layouts() -> bool {
+    let cp = CopyPair { a: 1u8, b: 2i64 };
+    let op = OwnedPair { tag: 3u8, text: "hi" };
+    let x = 42;
+    let holder = RefHolder { r: &x };
+    let opt_i32: Option<i32> = Some(1);
+    let opt_str: Option<string> = Some("s");
+    let opt_ref: Option<&i32> = Some(&x);
+    let res: Result<i64, string> = Ok(9i64);
+    let copy_arr: [i32; 4] = [1, 2, 3, 4];
+    let small_owned_arr: [string; 3] = ["a", "b", "c"];
+    let big_owned_arr: Option<[string; 65]> = None;
+    let shape = Shape::Rect { w: 3, h: 4i64 };
+    let tree = Tree { value: 1, children: Vec::<Tree>::new() };
+    let node = ListNode { value: 2, next: None };
+
+    cp.b == 2i64
+        && op.tag == 3u8
+        && *holder.r == 42
+        && opt_i32.is_some()
+        && opt_str.is_some()
+        && opt_ref.is_some()
+        && res.is_ok()
+        && copy_arr[0] == 1
+        && small_owned_arr[0] == "a"
+        && big_owned_arr.is_none()
+        && match shape { Shape::Rect { w, h } => w == 3 && h == 4i64, _ => false }
+        && tree.value == 1
+        && node.value == 2
+}
+
+inspect_layouts() && pure_leaf(2, 3) == 5 && borrows(4) == 5 && captures(5, 6) == 12

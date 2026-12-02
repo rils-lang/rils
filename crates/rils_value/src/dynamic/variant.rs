@@ -116,6 +116,13 @@ impl DynamicLayout {
         matches!(self.drop_kind, DropKind::Variant(_))
     }
 
+    pub fn variant_payload_offset(&self) -> Option<usize> {
+        match &self.drop_kind {
+            DropKind::Variant(variant) => Some(variant.payload_offset),
+            _ => None,
+        }
+    }
+
     pub fn variant_alternatives(&self) -> Option<Vec<Rc<Self>>> {
         match &self.drop_kind {
             DropKind::Variant(variant) => Some(

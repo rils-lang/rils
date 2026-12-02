@@ -1,0 +1,97 @@
+struct Pair {
+    left: string,
+    right: i32,
+}
+
+enum Packet {
+    Empty,
+    Flag(bool, f64),
+    Named { label: string, pair: Pair },
+}
+
+fn check_ops_and_patterns() -> bool {
+    // FloatBinary & NumericUnary
+    let f32_a: f32 = 1.5f32;
+    let f32_b: f32 = 2.0f32;
+    let f32_ok = (f32_a + f32_b) == 3.5f32
+        && (f32_b - f32_a) == 0.5f32
+        && (f32_a * f32_b) == 3.0f32
+        && (f32_b / 0.5f32) == 4.0f32
+        && (-f32_a) == -1.5f32
+        && f32_a < f32_b;
+
+    let f64_a: f64 = 6.0;
+    let f64_b: f64 = 2.5;
+    let f64_ok = (f64_a + f64_b) == 8.5
+        && (f64_a - f64_b) == 3.5
+        && (f64_a * f64_b) == 15.0
+        && (f64_a / 2.0) == 3.0
+        && (f64_a % 4.0) == 2.0
+        && (-f64_b) == -2.5
+        && f64_a >= f64_b;
+
+    let unary_ok = !false && (!0u8) == 255u8 && (-42i32) == -42 && (!(-1i32)) == 0;
+
+    // TupleField read, write, and nested borrow
+    let mut tup = (10, (20, "hello"));
+    tup.0 = tup.0 + 5;
+    let inner_ref = &mut tup.1;
+    inner_ref.0 = inner_ref.0 + 7;
+    let tuple_ok = tup.0 == 15 && (tup.1).0 == 27 && (tup.1).1 == "hello";
+
+    // Lowered match: string/int/float literal probe fallthrough
+    let label = "beta";
+    let str_match = match label {
+        "alpha" => 1,
+        "beta" => 2,
+        _ => 3,
+    };
+    let float_match = match 2.5 {
+        1.0 => 10,
+        2.5 => 25,
+        _ => 0,
+    };
+
+    // Lowered match: borrowed & owned multi-level nominal + Option/Result patterns
+    let mut packet = Packet::Named {
+        label: "pkt",
+        pair: Pair { left: "ok", right: 40 },
+    };
+    let borrowed_sum = match &mut packet {
+        Packet::Named { label: "wrong", pair: Pair { right, left: _ } } => *right,
+        Packet::Named { label: "pkt", pair: Pair { right, left } } => {
+            *right = *right + 2;
+            if *left == "ok" { *right } else { 0 }
+        }
+        _ => 0,
+    };
+    let owned_len = match packet {
+        Packet::Named { label, pair: Pair { left, right } } => {
+            if label == "pkt" && left == "ok" { right } else { 0 }
+        }
+        Packet::Flag(true, v) => if v > 0.0 { 1 } else { 0 },
+        Packet::Flag(false, _) => 0,
+        Packet::Empty => 0,
+    };
+
+    // Match through &&mut downgrade & Option<Result<i32, string>>
+    let mut wrapped: Option<Result<i32, string>> = Some(Ok(7));
+    let mut_ref = &mut wrapped;
+    let shared_nested = &mut_ref;
+    let downgraded = match shared_nested {
+        Some(Ok(n)) => *n,
+        _ => 0,
+    };
+
+    f32_ok
+        && f64_ok
+        && unary_ok
+        && tuple_ok
+        && str_match == 2
+        && float_match == 25
+        && borrowed_sum == 42
+        && owned_len == 42
+        && downgraded == 7
+}
+
+check_ops_and_patterns()

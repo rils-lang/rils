@@ -56,7 +56,8 @@ fn verifier_rejects_invalid_generic_callback_entries() {
         let mut forged = module.clone();
         if kind == 4 {
             let function = forged.trait_implementations[index].generic_methods[0].1;
-            forged.functions[function].parameter_types[0] = Some(Type::Bool);
+            forged.functions[function].parameter_types[0] = Type::Bool;
+            forged.functions[function].local_types[0] = Type::Bool;
             assert!(forged.verify().is_err(), "forged receiver");
             continue;
         }

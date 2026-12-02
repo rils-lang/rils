@@ -7,10 +7,12 @@ use std::{
 use crate::{
     ast::{BinaryOp, UnaryOp},
     environment::{AccessError, AssignError, StorageRef, StorageSlot},
-    hir::{HirLiteral, HirPattern, HirTypeDefinition},
-    mir::{MirFunction, MirInstruction, MirProgram, MirTerminator},
+    hir::{HirLiteral, HirTypeDefinition},
+    mir::{
+        MirFieldAccess, MirFunction, MirInstruction, MirNumericUnaryKind, MirProgram, MirTerminator,
+    },
     source::{SourceFile, SourceId, Span},
-    types::{FunctionSignature, IntegerType, Type},
+    types::{FloatType, FunctionSignature, IntegerType, Type},
     value::{
         BytecodeFunctionValue, BytecodeIteratorValue, EnumType, ReferenceValue, StructType, Value,
     },
@@ -25,6 +27,7 @@ mod formatting;
 mod host;
 mod instance;
 mod instruction;
+pub mod layout;
 mod native_import;
 mod operators;
 mod scalar;
@@ -41,6 +44,10 @@ pub use format::{BYTECODE_FORMAT_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeFor
 pub use host::{BYTECODE_HOST_ABI_VERSION, BytecodeHost, BytecodeHostHandler, BytecodeImport};
 pub use instance::{FunctionHandle, LinkedBytecode, VmInstance};
 use instruction::Instruction;
+pub use layout::{
+    DropLocalEntry, FieldLayout, FramePlan, LayoutFlags, LayoutId, LayoutTable, SlotPlan,
+    VariantCaseLayout, VmLayout, VmLayoutKind,
+};
 use operators::*;
 use vm::VirtualMachine;
 
@@ -127,12 +134,15 @@ struct BytecodeFunction {
     constants: Vec<Constant>,
     instructions: Vec<SpannedInstruction>,
     register_count: usize,
+    register_types: Vec<Type>,
     local_count: usize,
     local_mutability: Vec<bool>,
+    local_types: Vec<Type>,
     parameter_count: usize,
-    parameter_types: Vec<Option<Type>>,
-    return_type: Option<Type>,
+    parameter_types: Vec<Type>,
+    return_type: Type,
     capture_count: usize,
+    captured_locals: Vec<usize>,
     span: Span,
 }
 
@@ -806,6 +816,7 @@ struct BytecodePlace {
 enum BytecodeProjection {
     Field(String),
     RecordField { type_id: usize, index: usize },
+    TupleField(usize),
     Index(usize),
 }
 

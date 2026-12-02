@@ -15,6 +15,7 @@ use crate::{
 mod bound_calls;
 mod builtin_impls;
 mod call_expression;
+mod captures;
 mod construction;
 mod defaults;
 mod expression;
@@ -28,6 +29,7 @@ mod instance_traits;
 mod instances;
 mod ir;
 mod literals;
+mod local_functions;
 mod module_bindings;
 mod native_values;
 mod paths;
@@ -174,6 +176,13 @@ struct TypeSymbols {
     declarations: HashMap<Span, TypeId>,
 }
 
+#[derive(Clone)]
+enum ScopedBinding<'a> {
+    Local(LocalId),
+    DirectFunction(FunctionId),
+    GenericTemplate(Rc<local_functions::LocalGenericTemplate<'a>>),
+}
+
 struct FunctionLowerer<'a> {
     functions: &'a HashMap<String, FunctionId>,
     types: &'a TypeSymbols,
@@ -190,8 +199,9 @@ struct FunctionLowerer<'a> {
     namespace: String,
     self_type: Option<Type>,
     return_type: Option<Type>,
-    scopes: Vec<HashMap<String, LocalId>>,
+    scopes: Vec<HashMap<String, ScopedBinding<'a>>>,
     mutable: Vec<bool>,
+    local_types: Vec<Type>,
     in_function: bool,
     capture_count: usize,
     generated: GeneratedFunctions<'a>,

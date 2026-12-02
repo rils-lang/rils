@@ -1328,20 +1328,20 @@ fn string_methods_use_native_imports_without_legacy_ids() {
     );
 
     let bytes = module.to_bytes().unwrap();
-    assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 8);
+    assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), 9);
     let loaded = BytecodeModule::from_bytes(&bytes).unwrap();
     assert_eq!(
         loaded.execute_value().unwrap(),
         Value::from(rils_execution::value::native_bool(true))
     );
     let mut previous_format = bytes;
-    previous_format[8..10].copy_from_slice(&7u16.to_le_bytes());
+    previous_format[8..10].copy_from_slice(&8u16.to_le_bytes());
     assert!(
         BytecodeModule::from_bytes(&previous_format)
             .err()
             .unwrap()
             .message
-            .contains("unsupported bytecode format version 7")
+            .contains("unsupported bytecode format version 8")
     );
 }
 

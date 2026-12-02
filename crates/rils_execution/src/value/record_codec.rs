@@ -82,7 +82,7 @@ impl NativeRecordCodec {
         self
     }
 
-    pub(crate) fn nominal_definition(&self, ty: &Type) -> Option<crate::value::Declaration> {
+    pub fn nominal_definition(&self, ty: &Type) -> Option<crate::value::Declaration> {
         let Type::Named { name, .. } = ty else {
             return None;
         };

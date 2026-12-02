@@ -1,4 +1,4 @@
-//! Lower block and branch results into their consumer's register.
+//! Lower block and branch results into their consumer's typed register.
 
 use super::*;
 
@@ -9,15 +9,23 @@ pub(super) enum ResultTarget {
 }
 
 impl Builder<'_> {
-    pub(super) fn result_register(&mut self, target: ResultTarget) -> Register {
+    pub(super) fn result_register(&mut self, target: ResultTarget, ty: Type) -> Register {
         match target {
-            ResultTarget::Register(register) => register,
+            ResultTarget::Register(register) => {
+                if self.register_types[register] == Type::Unknown && ty.is_concrete_type() {
+                    self.register_types[register] = ty;
+                }
+                register
+            }
             ResultTarget::Unused(index) => {
-                if let Some(register) = self.unused_results[index] {
+                if let Some(&(register, _)) = self.unused_results[index]
+                    .iter()
+                    .find(|(_, existing)| existing == &ty)
+                {
                     return register;
                 }
-                let register = self.register();
-                self.unused_results[index] = Some(register);
+                let register = self.register_typed(ty.clone());
+                self.unused_results[index].push((register, ty));
                 register
             }
         }
@@ -27,6 +35,9 @@ impl Builder<'_> {
         if let ResultTarget::Register(destination) = target
             && self.is_open()
         {
+            if self.register_types[destination] == Type::Unknown {
+                self.register_types[destination] = value.ty();
+            }
             let constant = self.constants.len();
             self.constants.push(value.clone());
             self.emit(
@@ -42,14 +53,17 @@ impl Builder<'_> {
     pub(super) fn unused_result(
         &mut self,
         lower: impl FnOnce(&mut Self, ResultTarget) -> Result<(), CompileError>,
-    ) -> Result<Option<Register>, CompileError> {
-        // Branches share a temporary only if an instruction needs a destination.
-        // The consumer releases it at the language's lexical boundary.
+    ) -> Result<Vec<Register>, CompileError> {
         let target = ResultTarget::Unused(self.unused_results.len());
-        self.unused_results.push(None);
+        self.unused_results.push(Vec::new());
         let result = lower(self, target);
-        let temporary = self.unused_results.pop().expect("active result target");
-        result.map(|()| temporary)
+        let temporaries = self.unused_results.pop().expect("active result target");
+        result.map(|()| {
+            temporaries
+                .into_iter()
+                .map(|(register, _)| register)
+                .collect()
+        })
     }
 
     pub(super) fn discard_result(
@@ -57,7 +71,7 @@ impl Builder<'_> {
         span: Span,
         lower: impl FnOnce(&mut Self, ResultTarget) -> Result<(), CompileError>,
     ) -> Result<(), CompileError> {
-        if let Some(register) = self.unused_result(lower)? {
+        for register in self.unused_result(lower)?.into_iter().rev() {
             self.clean_scope_value(ScopeCleanup::Register(register), span);
         }
         Ok(())
