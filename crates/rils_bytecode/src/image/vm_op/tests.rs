@@ -1001,3 +1001,169 @@ fn match_uses_link_time_read_tag_zero_borrow_read_ref_field_branch_eq_imm_and_co
 
     assert_parity(source).unwrap();
 }
+
+#[test]
+fn collections_use_leaf_direct_borrows_hot_ops_monomorphized_maps_and_borrowless_vec_reads() {
+    let source = r#"
+        #[derive(Clone, Copy)]
+        struct Pair { a: i32, b: i64 }
+
+        pub fn map_and_seq_hot(n: i32) -> string {
+            let keys: [&str; 4] = ["alpha", "beta", "gamma", "delta"];
+            let mut hm_str: HashMap<string, i32> = HashMap::new();
+            let mut hm_i32: HashMap<i32, i32> = HashMap::new();
+            let mut bm_i32: BTreeMap<i32, i32> = BTreeMap::new();
+            let mut bm_str: BTreeMap<string, i64> = BTreeMap::new();
+            let mut bs: BTreeSet<i32> = BTreeSet::new();
+            let mut v4: Vec<i32> = Vec::new();
+            let mut v8: Vec<i64> = Vec::new();
+            let mut vp: Vec<Pair> = Vec::new();
+            let mut dq: VecDeque<i32> = VecDeque::new();
+            let mut hp: BinaryHeap<i32> = BinaryHeap::new();
+
+            let mut i = 0;
+            let mut slot: usize = 0usize;
+            let mut str_len_sum: usize = 0usize;
+            while i < n {
+                let k = keys[slot];
+                str_len_sum = str_len_sum + k.len();
+
+                let p1 = hm_str.get_cloned(k).unwrap_or(0);
+                hm_str.insert(k.to_string(), p1 + 1);
+
+                let ki = (i * 7 + 3) % 16;
+                let p2 = hm_i32.get_cloned(&ki).unwrap_or(0);
+                hm_i32.insert(ki, p2 + 1);
+
+                let p3 = bm_i32.get_cloned(&ki).unwrap_or(0);
+                bm_i32.insert(ki, p3 + 2);
+
+                let p4 = bm_str.get_cloned(k).unwrap_or(0i64);
+                bm_str.insert(k.to_string(), p4 + 3i64);
+
+                if bs.contains(&ki) {
+                    bs.remove(&ki);
+                } else {
+                    bs.insert(ki);
+                }
+
+                v4.push(i + 1);
+                v8.push((i as i64) * 2i64);
+                vp.push(Pair { a: i, b: (i as i64) * 3i64 });
+                dq.push_back(i % 13);
+                if dq.len() > 8usize {
+                    let _ = dq.pop_front().unwrap_or(0);
+                }
+                hp.push((i * 11 + 5) % 29);
+                if hp.len() > 8usize {
+                    let _ = hp.pop().unwrap_or(0);
+                }
+
+                slot = (slot + 1usize) % 4usize;
+                i = i + 1;
+            }
+
+            // Exercise VecGet4, VecGet8, borrowless (&vec)[i], and vec[i].field reads
+            let v4_ref = &v4;
+            let mut acc: i64 = 0i64;
+            let mut idx: usize = 0usize;
+            while idx < v4.len() {
+                acc = acc + (v4[idx] as i64) + v8[idx] + ((*v4_ref)[idx] as i64) + (vp[idx].a as i64) + vp[idx].b;
+                idx = idx + 1usize;
+            }
+
+            // Exercise multi-chunk (>128) BTreeMap binary search path as well
+            let mut big_bm: BTreeMap<i32, i32> = BTreeMap::new();
+            let mut j = 0;
+            while j < 160 {
+                big_bm.insert(j * 3, j);
+                j = j + 1;
+            }
+            let probe_lo = 12;
+            let probe_hi = 450;
+            let key3 = 3;
+            acc = acc
+                + (big_bm.get_cloned(&probe_lo).unwrap_or(-1) as i64)
+                + (big_bm.get_cloned(&probe_hi).unwrap_or(-1) as i64)
+                + (hm_str.get_cloned("alpha").unwrap_or(0) as i64)
+                + (bm_str.get_cloned("delta").unwrap_or(0i64))
+                + (hm_i32.remove(&key3).unwrap_or(0) as i64)
+                + (bm_i32.remove(&key3).unwrap_or(0) as i64)
+                + (dq.pop_front().unwrap_or(0) as i64)
+                + (hp.pop().unwrap_or(0) as i64);
+            format!("{}/{}/{}", acc, str_len_sum, bs.len())
+        }
+
+        map_and_seq_hot(40)
+    "#;
+
+    let module = compile(source).unwrap();
+    let linked = module.link_standard().unwrap();
+    let h = linked.function_handle("map_and_seq_hot").unwrap();
+    let compiled = &linked.inner.compiled_functions[h.function];
+
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::RemUsizeImm { imm: 4, .. })),
+        "expected RemUsizeImm in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::StrSliceLen { .. })),
+        "expected StrSliceLen in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::OptionUnwrapOr4 { .. })),
+        "expected OptionUnwrapOr4 in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::OptionUnwrapOr8 { .. })),
+        "expected OptionUnwrapOr8 in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::VecGet4 { .. })),
+        "expected VecGet4 in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::VecGet8 { .. })),
+        "expected VecGet8 in map_and_seq_hot; ops = {:?}",
+        compiled.ops
+    );
+    assert!(
+        compiled
+            .raw_native_calls
+            .iter()
+            .any(|c| c.is_leaf && c.direct_arg0.is_some()),
+        "expected leaf CallNativeRaw with fused direct_arg0"
+    );
+    assert!(
+        compiled
+            .raw_native_calls
+            .iter()
+            .any(|c| c.is_leaf && c.direct_arg0.is_some() && c.direct_arg1.is_some()),
+        "expected leaf CallNativeRaw with fused direct_arg0 and direct_arg1"
+    );
+
+    assert_parity(source).unwrap();
+}

@@ -2,17 +2,21 @@
 
 use std::{ptr, rc::Rc};
 
-use crate::image::{
-    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
-    borrow::VmStrRef,
-    containers::{
-        ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
-        VmCursor, VmCursorState,
-        key_ops::{self, CloneDispatch, EqDispatch, HashDispatch},
+use crate::{
+    image::{
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
+        borrow::VmStrRef,
+        containers::{
+            ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection,
+            VmCollectionKind, VmCursor, VmCursorState,
+            hash_table::RawHashTable,
+            key_ops::{self, CloneDispatch, EqDispatch, HashDispatch},
+        },
+        raw_native::collections::{IterBorrowGuard, extract_root_header},
+        raw_ops,
+        vm_op::{DirectLocalBorrow, SlotRef},
     },
-    raw_native::collections::{IterBorrowGuard, extract_root_header},
-    raw_ops,
-    vm_op::SlotRef,
+    types::IntegerType,
 };
 
 use super::{
@@ -40,12 +44,17 @@ pub(super) fn link_hash_map(
             {
                 return None;
             }
+            let key_layout = layouts.get(info.key_layout);
+            let val_layout = layouts.get(info.val_layout);
             Some(MapSetPlan::HashMapInsert {
                 key_offset: info.key_offset,
                 val_offset: info.val_offset,
-                key_size: layouts.get(info.key_layout).size,
-                val_size: layouts.get(info.val_layout).size,
+                key_size: key_layout.size,
+                val_size: val_layout.size,
                 opt_item_offset: item_offset,
+                check_key_refs: key_layout.contains_refs(),
+                check_val_refs: val_layout.contains_refs(),
+                key_is_string: matches!(key_layout.kind, VmLayoutKind::String),
                 hash: HashDispatch::resolve(info.key_layout, layouts, module),
                 eq: EqDispatch::resolve(info.key_layout, layouts, module),
                 fallback_import,
@@ -98,6 +107,7 @@ pub(super) fn link_hash_map(
                 key_offset: info.key_offset,
                 val_offset: info.val_offset,
                 key_layout: info.key_layout,
+                key_needs_drop: layouts.get(info.key_layout).needs_drop(),
                 val_size: layouts.get(info.val_layout).size,
                 entry_size: layouts.get(info.entry_layout).size,
                 opt_item_offset: item_offset,
@@ -146,7 +156,10 @@ pub(super) fn link_hash_set(
             {
                 return None;
             }
+            let elem_layout = layouts.get(elem);
             Some(MapSetPlan::HashSetInsert {
+                check_refs: elem_layout.contains_refs(),
+                key_is_string: matches!(elem_layout.kind, VmLayoutKind::String),
                 hash: HashDispatch::resolve(elem, layouts, module),
                 eq: EqDispatch::resolve(elem, layouts, module),
                 fallback_import,
@@ -171,9 +184,11 @@ pub(super) fn link_hash_set(
             if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
                 return None;
             }
+            let elem_layout = layouts.get(elem);
             Some(MapSetPlan::HashSetRemove {
                 entry_layout: elem,
-                entry_size: layouts.get(elem).size,
+                entry_needs_drop: elem_layout.needs_drop(),
+                entry_size: elem_layout.size,
                 str_ref_key,
                 hash: HashDispatch::resolve(elem, layouts, module),
                 eq: EqDispatch::resolve(elem, layouts, module),
@@ -205,6 +220,71 @@ pub(super) fn link_hash_set(
             }
         }
         _ => None,
+    }
+}
+
+#[inline(always)]
+unsafe fn hash_lookup_builtin(
+    table: &RawHashTable,
+    key_ptr: *const u8,
+    key_offset: u32,
+    hash: &HashDispatch,
+    eq: &EqDispatch,
+) -> (u64, Option<usize>) {
+    let koff = key_offset as usize;
+    match (hash, eq) {
+        (HashDispatch::Int(IntegerType::I32), EqDispatch::Int(IntegerType::I32)) => {
+            let k = unsafe { ptr::read(key_ptr.cast::<i32>()) };
+            let h = key_ops::hash_i32(k);
+            (h, unsafe { table.find_slot_i32(h, k, koff) })
+        }
+        (HashDispatch::Int(IntegerType::I64), EqDispatch::Int(IntegerType::I64)) => {
+            let k = unsafe { ptr::read(key_ptr.cast::<i64>()) };
+            let h = key_ops::hash_i64(k);
+            (h, unsafe { table.find_slot_i64(h, k, koff) })
+        }
+        (HashDispatch::Int(IntegerType::Usize), EqDispatch::Int(IntegerType::Usize)) => {
+            let k = unsafe { ptr::read(key_ptr.cast::<usize>()) };
+            let h = key_ops::hash_usize(k);
+            (h, unsafe { table.find_slot_usize(h, k, koff) })
+        }
+        (HashDispatch::String, EqDispatch::String) => {
+            let s = unsafe { (*key_ptr.cast::<VmString>()).as_str() };
+            let h = key_ops::hash_str_bytes(s);
+            (h, unsafe { table.find_slot_str(h, s, koff) })
+        }
+        _ => {
+            let h = unsafe { hash.hash_builtin(key_ptr) };
+            let slot = table
+                .find_slot::<std::convert::Infallible>(h, |slot| {
+                    let kp = unsafe { table.entries.elem_ptr(slot).add(koff) };
+                    Ok(unsafe { eq.eq_builtin(kp, key_ptr) })
+                })
+                .unwrap();
+            (h, slot)
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn ensure_hash_indexed_builtin(
+    cell: &RawCollectionCell,
+    key_offset: u32,
+    hash: &HashDispatch,
+) {
+    let data = unsafe { &mut *cell.data.get() };
+    let table = match data {
+        RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => t,
+        _ => unreachable!(),
+    };
+    if !table.indexed && !table.entries.is_empty() {
+        let len = table.entries.len();
+        let mut hashes = Vec::with_capacity(len);
+        for i in 0..len {
+            let kp = unsafe { table.entries.elem_ptr(i).add(key_offset as usize) };
+            hashes.push(unsafe { hash.hash_builtin(kp) });
+        }
+        table.publish_hashes(hashes);
     }
 }
 
@@ -281,19 +361,12 @@ impl VirtualMachine<'_> {
     ) -> Result<(u64, Option<usize>), BytecodeError> {
         unsafe { self.ensure_hash_indexed(cell, key_offset, hash, span)? };
         if hash.is_builtin() && eq.is_builtin() {
-            let h = unsafe { hash.hash_builtin(key_ptr) };
             let data = unsafe { &*cell.data.get() };
             let table = match data {
                 RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => t,
                 _ => unreachable!(),
             };
-            let slot = table
-                .find_slot::<std::convert::Infallible>(h, |slot| {
-                    let kp = unsafe { table.entries.elem_ptr(slot).add(key_offset as usize) };
-                    Ok(unsafe { eq.eq_builtin(kp, key_ptr) })
-                })
-                .unwrap();
-            return Ok((h, slot));
+            return Ok(unsafe { hash_lookup_builtin(table, key_ptr, key_offset, hash, eq) });
         }
         let _guard = IterBorrowGuard::acquire(cell, span)?;
         let h = unsafe { hash.hash_vm(self, key_ptr, span)? };
@@ -323,37 +396,34 @@ impl VirtualMachine<'_> {
     }
 
     /// Zero-allocation `&str` lookup inside a `String`-keyed `HashMap`/`HashSet`.
-    #[inline]
-    unsafe fn hash_lookup_str(
-        &mut self,
-        cell: &Rc<RawCollectionCell>,
+    #[inline(always)]
+    unsafe fn hash_lookup_str_cell(
+        cell: &RawCollectionCell,
         query: &str,
         key_offset: u32,
         hash: &HashDispatch,
-        span: Span,
-    ) -> Result<(u64, Option<usize>), BytecodeError> {
-        unsafe { self.ensure_hash_indexed(cell, key_offset, hash, span)? };
+    ) -> (u64, Option<usize>) {
+        unsafe { ensure_hash_indexed_builtin(cell, key_offset, hash) };
         let h = key_ops::hash_str_bytes(query);
         let data = unsafe { &*cell.data.get() };
         let table = match data {
             RawCollectionData::HashMap(t) | RawCollectionData::HashSet(t) => t,
             _ => unreachable!(),
         };
-        let slot = table
-            .find_slot::<std::convert::Infallible>(h, |slot| {
-                let kp = unsafe { table.entries.elem_ptr(slot).add(key_offset as usize) };
-                Ok(unsafe { (*kp.cast::<VmString>()).as_str() == query })
-            })
-            .unwrap();
-        Ok((h, slot))
+        let slot = unsafe { table.find_slot_str(h, query, key_offset as usize) };
+        (h, slot)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_hash_map_set_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &MapSetPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
+        direct_arg1: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
@@ -365,54 +435,80 @@ impl VirtualMachine<'_> {
                 key_size,
                 val_size,
                 opt_item_offset,
+                check_key_refs,
+                check_val_refs,
+                key_is_string,
                 hash,
                 eq,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let key_ptr = unsafe { base.add(args[1].byte_offset as usize) };
                 let val_ptr = unsafe { base.add(args[2].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        key_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                    .and_then(|()| {
-                        raw_ops::check_no_ref_escape(
-                            val_ptr,
-                            args[2].layout_id,
-                            target_depth,
-                            self.layouts(),
-                        )
-                    })
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if (*check_key_refs || *check_val_refs)
+                    && let Err(msg) = unsafe {
+                        if *check_key_refs {
+                            raw_ops::check_no_ref_escape(
+                                key_ptr,
+                                args[1].layout_id,
+                                target_depth,
+                                self.layouts(),
+                            )
+                        } else {
+                            Ok(())
+                        }
+                        .and_then(|()| {
+                            if *check_val_refs {
+                                raw_ops::check_no_ref_escape(
+                                    val_ptr,
+                                    args[2].layout_id,
+                                    target_depth,
+                                    self.layouts(),
+                                )
+                            } else {
+                                Ok(())
+                            }
+                        })
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     self.exec_drop_register(base, args[2]);
                     return Err(BytecodeError::new(msg, span));
                 }
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
-                let lookup =
-                    unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) };
-                let (h, existing) = match lookup {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        self.exec_drop_register(base, args[0]);
-                        self.exec_drop_register(base, args[1]);
-                        self.exec_drop_register(base, args[2]);
-                        return Err(err);
+                let (h, existing, _keep_cell) = if hash.is_builtin() && eq.is_builtin() {
+                    let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
+                    unsafe { ensure_hash_indexed_builtin(cell, *key_offset, hash) };
+                    let RawCollectionData::HashMap(table) = (unsafe { &*cell.data.get() }) else {
+                        unreachable!()
+                    };
+                    let (h, existing) =
+                        unsafe { hash_lookup_builtin(table, key_ptr, *key_offset, hash, eq) };
+                    (h, existing, None)
+                } else {
+                    let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
+                    let lookup =
+                        unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) };
+                    match lookup {
+                        Ok((h, existing)) => (h, existing, Some(cell)),
+                        Err(err) => {
+                            self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                            self.exec_drop_register(base, args[1]);
+                            self.exec_drop_register(base, args[2]);
+                            return Err(err);
+                        }
                     }
                 };
+                let cell: &RawCollectionCell = match &_keep_cell {
+                    Some(rc) => rc,
+                    None => unsafe { &*target.cast::<VmCollection>() }.cell(),
+                };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     self.exec_drop_register(base, args[2]);
                     return Err(BytecodeError::new(msg, span));
@@ -436,7 +532,11 @@ impl VirtualMachine<'_> {
                         clear_slot_bits(base, args[2]);
                     }
                     // Retain existing key in the map, drop incoming duplicate key.
-                    self.exec_drop_register(base, args[1]);
+                    if *key_is_string {
+                        self.drop_vm_string_slot(base, args[1]);
+                    } else if args[1].drop_bit_len > 0 {
+                        self.exec_drop_register(base, args[1]);
+                    }
                 } else {
                     unsafe {
                         let entry_dst = table.entries.push_uninit();
@@ -460,7 +560,7 @@ impl VirtualMachine<'_> {
                         *dst_ptr = 0u8;
                     }
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }
@@ -474,49 +574,117 @@ impl VirtualMachine<'_> {
                 clone_val,
                 fallback_import,
             } => {
-                let Some((_, map_target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, map_target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
-                let lookup = if *str_ref_key {
-                    let s_ref =
-                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                    unsafe { self.hash_lookup_str(&cell, s_ref.as_str(), *key_offset, hash, span) }
-                } else {
-                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
-                        return self.exec_call_native(base, dst, *fallback_import, args, span);
-                    };
-                    unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) }
-                };
-                let res = lookup.and_then(|(_, slot)| match slot {
-                    Some(slot) => {
-                        let val_ptr = {
-                            let RawCollectionData::HashMap(t) = (unsafe { &*cell.data.get() })
-                            else {
-                                unreachable!()
-                            };
-                            unsafe { t.entries.elem_ptr(slot).add(*val_offset as usize) }
-                        };
-                        let _guard = if clone_val.is_builtin() {
-                            None
-                        } else {
-                            Some(IterBorrowGuard::acquire(&cell, span)?)
-                        };
+                let all_builtin = hash.is_builtin() && eq.is_builtin() && clone_val.is_builtin();
+                let res = if all_builtin {
+                    let cell = unsafe { &*map_target.cast::<VmCollection>() }.cell();
+                    let slot = if *str_ref_key {
+                        let s_ref =
+                            unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
                         unsafe {
-                            clone_val
-                                .clone_raw(
-                                    self,
-                                    val_ptr,
-                                    dst_ptr.add(*opt_item_offset as usize),
-                                    span,
-                                )
-                                .map(|()| true)
+                            Self::hash_lookup_str_cell(cell, s_ref.as_str(), *key_offset, hash).1
                         }
+                    } else {
+                        let Some((_, key_ptr)) = self.resolve_direct_ref(
+                            base,
+                            frame_depth,
+                            args[1],
+                            direct_arg1,
+                            false,
+                            span,
+                        )?
+                        else {
+                            return self.exec_call_native(base, dst, *fallback_import, args, span);
+                        };
+                        unsafe { ensure_hash_indexed_builtin(cell, *key_offset, hash) };
+                        let RawCollectionData::HashMap(table) = (unsafe { &*cell.data.get() })
+                        else {
+                            unreachable!()
+                        };
+                        unsafe { hash_lookup_builtin(table, key_ptr, *key_offset, hash, eq).1 }
+                    };
+                    match slot {
+                        Some(slot) => {
+                            let val_ptr = {
+                                let RawCollectionData::HashMap(t) = (unsafe { &*cell.data.get() })
+                                else {
+                                    unreachable!()
+                                };
+                                unsafe { t.entries.elem_ptr(slot).add(*val_offset as usize) }
+                            };
+                            unsafe {
+                                clone_val
+                                    .clone_raw(
+                                        self,
+                                        val_ptr,
+                                        dst_ptr.add(*opt_item_offset as usize),
+                                        span,
+                                    )
+                                    .map(|()| true)
+                            }
+                        }
+                        None => Ok(false),
                     }
-                    None => Ok(false),
-                });
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                } else {
+                    let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
+                    let lookup = if *str_ref_key {
+                        let s_ref =
+                            unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                        Ok(unsafe {
+                            Self::hash_lookup_str_cell(&cell, s_ref.as_str(), *key_offset, hash)
+                        })
+                    } else {
+                        let Some((_, key_ptr)) = self.resolve_direct_ref(
+                            base,
+                            frame_depth,
+                            args[1],
+                            direct_arg1,
+                            false,
+                            span,
+                        )?
+                        else {
+                            return self.exec_call_native(base, dst, *fallback_import, args, span);
+                        };
+                        unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) }
+                    };
+                    lookup.and_then(|(_, slot)| match slot {
+                        Some(slot) => {
+                            let val_ptr = {
+                                let RawCollectionData::HashMap(t) = (unsafe { &*cell.data.get() })
+                                else {
+                                    unreachable!()
+                                };
+                                unsafe { t.entries.elem_ptr(slot).add(*val_offset as usize) }
+                            };
+                            let _guard = if clone_val.is_builtin() {
+                                None
+                            } else {
+                                Some(IterBorrowGuard::acquire(&cell, span)?)
+                            };
+                            unsafe {
+                                clone_val
+                                    .clone_raw(
+                                        self,
+                                        val_ptr,
+                                        dst_ptr.add(*opt_item_offset as usize),
+                                        span,
+                                    )
+                                    .map(|()| true)
+                            }
+                        }
+                        None => Ok(false),
+                    })
+                };
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                if *str_ref_key {
+                    self.drop_str_ref_slot(base, args[1]);
+                } else {
+                    self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                }
                 let present = res?;
                 unsafe {
                     *dst_ptr = u8::from(present);
@@ -531,22 +699,49 @@ impl VirtualMachine<'_> {
                 eq,
                 fallback_import,
             } => {
-                let Some((_, map_target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, map_target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
                 let res = if *str_ref_key {
+                    let cell = unsafe { &*map_target.cast::<VmCollection>() }.cell();
                     let s_ref =
                         unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                    unsafe { self.hash_lookup_str(&cell, s_ref.as_str(), *key_offset, hash, span) }
+                    Ok(unsafe {
+                        Self::hash_lookup_str_cell(cell, s_ref.as_str(), *key_offset, hash)
+                    })
                 } else {
-                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                    let Some((_, key_ptr)) = self.resolve_direct_ref(
+                        base,
+                        frame_depth,
+                        args[1],
+                        direct_arg1,
+                        false,
+                        span,
+                    )?
+                    else {
                         return self.exec_call_native(base, dst, *fallback_import, args, span);
                     };
-                    unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) }
+                    if hash.is_builtin() && eq.is_builtin() {
+                        let cell = unsafe { &*map_target.cast::<VmCollection>() }.cell();
+                        unsafe { ensure_hash_indexed_builtin(cell, *key_offset, hash) };
+                        let RawCollectionData::HashMap(table) = (unsafe { &*cell.data.get() })
+                        else {
+                            unreachable!()
+                        };
+                        Ok(unsafe { hash_lookup_builtin(table, key_ptr, *key_offset, hash, eq) })
+                    } else {
+                        let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
+                        unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) }
+                    }
                 };
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                if *str_ref_key {
+                    self.drop_str_ref_slot(base, args[1]);
+                } else {
+                    self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                }
                 let (_, slot) = res?;
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), slot.is_some()) };
                 Ok(())
@@ -555,6 +750,7 @@ impl VirtualMachine<'_> {
                 key_offset,
                 val_offset,
                 key_layout,
+                key_needs_drop,
                 val_size,
                 entry_size,
                 opt_item_offset,
@@ -563,43 +759,82 @@ impl VirtualMachine<'_> {
                 eq,
                 fallback_import,
             } => {
-                let Some((vm_ref, map_target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, map_target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
-                let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
-                let lookup = if *str_ref_key {
+                let (slot, _keep_cell) = if *str_ref_key {
+                    let cell = unsafe { &*map_target.cast::<VmCollection>() }.cell();
                     let s_ref =
                         unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                    unsafe { self.hash_lookup_str(&cell, s_ref.as_str(), *key_offset, hash, span) }
+                    (
+                        unsafe {
+                            Self::hash_lookup_str_cell(cell, s_ref.as_str(), *key_offset, hash).1
+                        },
+                        None,
+                    )
                 } else {
-                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                    let Some((_, key_ptr)) = self.resolve_direct_ref(
+                        base,
+                        frame_depth,
+                        args[1],
+                        direct_arg1,
+                        false,
+                        span,
+                    )?
+                    else {
                         return self.exec_call_native(base, dst, *fallback_import, args, span);
                     };
-                    unsafe { self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span) }
-                };
-                let (_, slot) = match lookup {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        self.exec_drop_register(base, args[0]);
-                        self.exec_drop_register(base, args[1]);
-                        return Err(err);
+                    if hash.is_builtin() && eq.is_builtin() {
+                        let cell = unsafe { &*map_target.cast::<VmCollection>() }.cell();
+                        unsafe { ensure_hash_indexed_builtin(cell, *key_offset, hash) };
+                        let RawCollectionData::HashMap(table) = (unsafe { &*cell.data.get() })
+                        else {
+                            unreachable!()
+                        };
+                        (
+                            unsafe { hash_lookup_builtin(table, key_ptr, *key_offset, hash, eq).1 },
+                            None,
+                        )
+                    } else {
+                        let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
+                        match unsafe {
+                            self.hash_lookup(&cell, key_ptr, *key_offset, hash, eq, span)
+                        } {
+                            Ok((_, slot)) => (slot, Some(cell)),
+                            Err(err) => {
+                                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                                self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                                return Err(err);
+                            }
+                        }
                     }
                 };
                 let Some(slot) = slot else {
-                    self.exec_drop_register(base, args[0]);
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    if *str_ref_key {
+                        self.drop_str_ref_slot(base, args[1]);
+                    } else {
+                        self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                    }
                     unsafe {
                         *dst_ptr = 0u8;
                         self.mark_slot_init(base, dst);
                     }
                     return Ok(());
                 };
+                let cell: &RawCollectionCell = match &_keep_cell {
+                    Some(rc) => rc,
+                    None => unsafe { &*map_target.cast::<VmCollection>() }.cell(),
+                };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    if *str_ref_key {
+                        self.drop_str_ref_slot(base, args[1]);
+                    } else {
+                        self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                    }
                     return Err(BytecodeError::new(msg, span));
                 }
                 let mut entry_tmp = [0u128; 8];
@@ -615,11 +850,13 @@ impl VirtualMachine<'_> {
                 };
                 unsafe {
                     table.swap_remove_entry(slot, tmp_ptr);
-                    raw_ops::drop_fully_initialized(
-                        tmp_ptr.add(*key_offset as usize),
-                        *key_layout,
-                        self.layouts(),
-                    );
+                    if *key_needs_drop {
+                        raw_ops::drop_fully_initialized(
+                            tmp_ptr.add(*key_offset as usize),
+                            *key_layout,
+                            self.layouts(),
+                        );
+                    }
                     *dst_ptr = 1u8;
                     if *val_size > 0 {
                         ptr::copy_nonoverlapping(
@@ -629,8 +866,12 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                if *str_ref_key {
+                    self.drop_str_ref_slot(base, args[1]);
+                } else {
+                    self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                }
                 unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }
@@ -683,48 +924,67 @@ impl VirtualMachine<'_> {
 
             // --- HashSet<T> ---
             MapSetPlan::HashSetInsert {
+                check_refs,
+                key_is_string,
                 hash,
                 eq,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let val_ptr = unsafe { base.add(args[1].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        val_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            val_ptr,
+                            args[1].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
-                let lookup = unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) };
-                let (h, existing) = match lookup {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        self.exec_drop_register(base, args[0]);
-                        self.exec_drop_register(base, args[1]);
-                        return Err(err);
+                let (h, existing, _keep_cell) = if hash.is_builtin() && eq.is_builtin() {
+                    let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
+                    unsafe { ensure_hash_indexed_builtin(cell, 0, hash) };
+                    let RawCollectionData::HashSet(table) = (unsafe { &*cell.data.get() }) else {
+                        unreachable!()
+                    };
+                    let (h, existing) = unsafe { hash_lookup_builtin(table, val_ptr, 0, hash, eq) };
+                    (h, existing, None)
+                } else {
+                    let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
+                    match unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) } {
+                        Ok((h, existing)) => (h, existing, Some(cell)),
+                        Err(err) => {
+                            self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                            self.exec_drop_register(base, args[1]);
+                            return Err(err);
+                        }
                     }
                 };
                 if existing.is_some() {
-                    self.exec_drop_register(base, args[0]);
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    if *key_is_string {
+                        self.drop_vm_string_slot(base, args[1]);
+                    } else if args[1].drop_bit_len > 0 {
+                        self.exec_drop_register(base, args[1]);
+                    }
                     unsafe { ptr::write(dst_ptr.cast::<bool>(), false) };
                     return Ok(());
                 }
+                let cell: &RawCollectionCell = match &_keep_cell {
+                    Some(rc) => rc,
+                    None => unsafe { &*target.cast::<VmCollection>() }.cell(),
+                };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -736,7 +996,7 @@ impl VirtualMachine<'_> {
                     table.insert_hash_for_last(h);
                     clear_slot_bits(base, args[1]);
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), true) };
                 Ok(())
             }
@@ -746,68 +1006,129 @@ impl VirtualMachine<'_> {
                 eq,
                 fallback_import,
             } => {
-                let Some((_, set_target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, set_target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
                 let res = if *str_ref_key {
+                    let cell = unsafe { &*set_target.cast::<VmCollection>() }.cell();
                     let s_ref =
                         unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                    unsafe { self.hash_lookup_str(&cell, s_ref.as_str(), 0, hash, span) }
+                    Ok(unsafe { Self::hash_lookup_str_cell(cell, s_ref.as_str(), 0, hash) })
                 } else {
-                    let Some((_, val_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                    let Some((_, val_ptr)) = self.resolve_direct_ref(
+                        base,
+                        frame_depth,
+                        args[1],
+                        direct_arg1,
+                        false,
+                        span,
+                    )?
+                    else {
                         return self.exec_call_native(base, dst, *fallback_import, args, span);
                     };
-                    unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) }
+                    if hash.is_builtin() && eq.is_builtin() {
+                        let cell = unsafe { &*set_target.cast::<VmCollection>() }.cell();
+                        unsafe { ensure_hash_indexed_builtin(cell, 0, hash) };
+                        let RawCollectionData::HashSet(table) = (unsafe { &*cell.data.get() })
+                        else {
+                            unreachable!()
+                        };
+                        Ok(unsafe { hash_lookup_builtin(table, val_ptr, 0, hash, eq) })
+                    } else {
+                        let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
+                        unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) }
+                    }
                 };
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                if *str_ref_key {
+                    self.drop_str_ref_slot(base, args[1]);
+                } else {
+                    self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                }
                 let (_, slot) = res?;
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), slot.is_some()) };
                 Ok(())
             }
             MapSetPlan::HashSetRemove {
                 entry_layout,
+                entry_needs_drop,
                 entry_size,
                 str_ref_key,
                 hash,
                 eq,
                 fallback_import,
             } => {
-                let Some((vm_ref, set_target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, set_target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
-                let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
-                let lookup = if *str_ref_key {
+                let (slot, _keep_cell) = if *str_ref_key {
+                    let cell = unsafe { &*set_target.cast::<VmCollection>() }.cell();
                     let s_ref =
                         unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                    unsafe { self.hash_lookup_str(&cell, s_ref.as_str(), 0, hash, span) }
+                    (
+                        unsafe { Self::hash_lookup_str_cell(cell, s_ref.as_str(), 0, hash).1 },
+                        None,
+                    )
                 } else {
-                    let Some((_, val_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                    let Some((_, val_ptr)) = self.resolve_direct_ref(
+                        base,
+                        frame_depth,
+                        args[1],
+                        direct_arg1,
+                        false,
+                        span,
+                    )?
+                    else {
                         return self.exec_call_native(base, dst, *fallback_import, args, span);
                     };
-                    unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) }
-                };
-                let (_, slot) = match lookup {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        self.exec_drop_register(base, args[0]);
-                        self.exec_drop_register(base, args[1]);
-                        return Err(err);
+                    if hash.is_builtin() && eq.is_builtin() {
+                        let cell = unsafe { &*set_target.cast::<VmCollection>() }.cell();
+                        unsafe { ensure_hash_indexed_builtin(cell, 0, hash) };
+                        let RawCollectionData::HashSet(table) = (unsafe { &*cell.data.get() })
+                        else {
+                            unreachable!()
+                        };
+                        (
+                            unsafe { hash_lookup_builtin(table, val_ptr, 0, hash, eq).1 },
+                            None,
+                        )
+                    } else {
+                        let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
+                        match unsafe { self.hash_lookup(&cell, val_ptr, 0, hash, eq, span) } {
+                            Ok((_, slot)) => (slot, Some(cell)),
+                            Err(err) => {
+                                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                                self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                                return Err(err);
+                            }
+                        }
                     }
                 };
                 let Some(slot) = slot else {
-                    self.exec_drop_register(base, args[0]);
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    if *str_ref_key {
+                        self.drop_str_ref_slot(base, args[1]);
+                    } else {
+                        self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                    }
                     unsafe { ptr::write(dst_ptr.cast::<bool>(), false) };
                     return Ok(());
                 };
+                let cell: &RawCollectionCell = match &_keep_cell {
+                    Some(rc) => rc,
+                    None => unsafe { &*set_target.cast::<VmCollection>() }.cell(),
+                };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    if *str_ref_key {
+                        self.drop_str_ref_slot(base, args[1]);
+                    } else {
+                        self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                    }
                     return Err(BytecodeError::new(msg, span));
                 }
                 let mut entry_tmp = [0u128; 8];
@@ -823,10 +1144,16 @@ impl VirtualMachine<'_> {
                 };
                 unsafe {
                     table.swap_remove_entry(slot, tmp_ptr);
-                    raw_ops::drop_fully_initialized(tmp_ptr, *entry_layout, self.layouts());
+                    if *entry_needs_drop {
+                        raw_ops::drop_fully_initialized(tmp_ptr, *entry_layout, self.layouts());
+                    }
                 }
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                if *str_ref_key {
+                    self.drop_str_ref_slot(base, args[1]);
+                } else {
+                    self.drop_vm_ref_slot(base, args[1], direct_arg1);
+                }
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), true) };
                 Ok(())
             }

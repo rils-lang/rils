@@ -941,15 +941,62 @@ impl CompiledFunction {
                         module,
                         *import as u32,
                     ) {
-                        let plan_idx = raw_natives.len() as u32;
-                        raw_natives.push(raw_plan);
-                        let call_idx = raw_native_calls.len() as u32;
-                        raw_native_calls.push(CallNativeRawData {
-                            dst,
-                            plan_idx,
-                            args_idx,
-                        });
-                        VmOp::CallNativeRaw { call_idx }
+                        if raw_plan.is_str_slice_len() && arg_slots.len() == 1 {
+                            let src = arg_slots[0];
+                            let src_bit = if src.drop_bit_len == 0 {
+                                u32::MAX
+                            } else {
+                                u32::from(src.drop_bit_start)
+                            };
+                            VmOp::StrSliceLen {
+                                dst_off: dst.byte_offset,
+                                src_off: src.byte_offset,
+                                src_bit,
+                            }
+                        } else if let Some((item_offset, item_size)) =
+                            raw_plan.option_unwrap_or_info()
+                            && arg_slots.len() == 2
+                            && dst.drop_bit_len == 0
+                            && arg_slots[0].drop_bit_len == 0
+                            && arg_slots[1].drop_bit_len == 0
+                            && matches!(item_size, 4 | 8)
+                            && let (Ok(dst_off), Ok(opt_off), Ok(def_off), Ok(item_off)) = (
+                                u16::try_from(dst.byte_offset),
+                                u16::try_from(arg_slots[0].byte_offset),
+                                u16::try_from(arg_slots[1].byte_offset),
+                                u16::try_from(item_offset),
+                            )
+                        {
+                            if item_size == 4 {
+                                VmOp::OptionUnwrapOr4 {
+                                    dst_off,
+                                    opt_off,
+                                    def_off,
+                                    item_off,
+                                }
+                            } else {
+                                VmOp::OptionUnwrapOr8 {
+                                    dst_off,
+                                    opt_off,
+                                    def_off,
+                                    item_off,
+                                }
+                            }
+                        } else {
+                            let is_leaf = raw_plan.is_non_reentrant();
+                            let plan_idx = raw_natives.len() as u32;
+                            raw_natives.push(raw_plan);
+                            let call_idx = raw_native_calls.len() as u32;
+                            raw_native_calls.push(CallNativeRawData {
+                                dst,
+                                plan_idx,
+                                args_idx,
+                                is_leaf,
+                                direct_arg0: None,
+                                direct_arg1: None,
+                            });
+                            VmOp::CallNativeRaw { call_idx }
+                        }
                     } else {
                         push_cold(ColdOp::CallNative {
                             dst,
@@ -1375,12 +1422,13 @@ impl CompiledFunction {
             &mut call_values,
             &mut fast_calls,
             &mut fast_param_copies,
-            &raw_native_calls,
+            &mut raw_native_calls,
+            &raw_natives,
             &iter_nexts,
             &mut return_slots,
             &mut arg_lists,
             &mut switch_tables,
-            &places,
+            &mut places,
         )?;
 
         Ok(Self {

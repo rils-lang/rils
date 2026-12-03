@@ -507,7 +507,7 @@ impl VirtualMachine<'_> {
                     StrSlicePlan::ToUppercase => VmString::from_uppercase(text),
                     _ => unreachable!(),
                 };
-                self.exec_drop_register(base, args[0]);
+                self.drop_str_ref_slot(base, args[0]);
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);
@@ -520,9 +520,9 @@ impl VirtualMachine<'_> {
                 let to = read_str_ref(args[2]);
                 let out =
                     VmString::from_owned(unsafe { s.as_str().replace(from.as_str(), to.as_str()) });
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
-                self.exec_drop_register(base, args[2]);
+                self.drop_str_ref_slot(base, args[0]);
+                self.drop_str_ref_slot(base, args[1]);
+                self.drop_str_ref_slot(base, args[2]);
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);
@@ -534,7 +534,7 @@ impl VirtualMachine<'_> {
                 let count =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
                 let out = VmString::repeat_str(unsafe { s.as_str() }, count);
-                self.exec_drop_register(base, args[0]);
+                self.drop_str_ref_slot(base, args[0]);
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);

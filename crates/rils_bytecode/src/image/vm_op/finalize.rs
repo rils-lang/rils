@@ -63,7 +63,25 @@ pub(super) fn count_reads(
             | VmOp::ReadRefField8 { ref_off, .. } => {
                 add(u32::from(ref_off));
             }
-            VmOp::ReadTagSum { src_off, .. } => add(src_off),
+            VmOp::ReadTagSum { src_off, .. } | VmOp::StrSliceLen { src_off, .. } => add(src_off),
+            VmOp::OptionUnwrapOr4 {
+                opt_off, def_off, ..
+            }
+            | VmOp::OptionUnwrapOr8 {
+                opt_off, def_off, ..
+            } => {
+                add(u32::from(opt_off));
+                add(u32::from(def_off));
+            }
+            VmOp::VecGet4 {
+                vec_off, idx_off, ..
+            }
+            | VmOp::VecGet8 {
+                vec_off, idx_off, ..
+            } => {
+                add(u32::from(vec_off));
+                add(u32::from(idx_off));
+            }
             VmOp::DropVmRef { ref_off, .. } => add(ref_off),
             VmOp::ConstructEnum1 {
                 src_off,
@@ -254,6 +272,7 @@ pub(super) fn count_reads(
             | VmOp::MulI32Imm { left_off, .. }
             | VmOp::RemI32Imm { left_off, .. }
             | VmOp::AddUsizeImm { left_off, .. }
+            | VmOp::RemUsizeImm { left_off, .. }
             | VmOp::BranchLtI32Imm { left_off, .. }
             | VmOp::BranchLeI32Imm { left_off, .. }
             | VmOp::BranchEqI32Imm { left_off, .. }
@@ -291,8 +310,18 @@ pub(super) fn count_reads(
             }
             VmOp::CallNativeRaw { call_idx } => {
                 let data = raw_native_calls[call_idx as usize];
-                for arg in &arg_lists[data.args_idx as usize] {
-                    add(arg.byte_offset);
+                for (i, arg) in arg_lists[data.args_idx as usize].iter().enumerate() {
+                    if i == 0
+                        && let Some(d) = data.direct_arg0
+                    {
+                        add(u32::from(d.src_off));
+                    } else if i == 1
+                        && let Some(d) = data.direct_arg1
+                    {
+                        add(u32::from(d.src_off));
+                    } else {
+                        add(arg.byte_offset);
+                    }
                 }
             }
             VmOp::Return { slot_idx } => {
@@ -396,6 +425,8 @@ pub(super) fn pass_fuse_branches_and_sinks(
     layouts: &LayoutTable,
     call_values: &mut [CallValueData],
     fast_calls: &mut [CallDirectFastData],
+    raw_native_calls: &mut [CallNativeRawData],
+    arg_lists: &[Box<[SlotRef]>],
 ) {
     let mut imm32: Vec<(u32, u32)> = Vec::new();
     let len = ops.len();
@@ -577,6 +608,8 @@ pub(super) fn pass_fuse_branches_and_sinks(
                         layouts,
                         call_values,
                         fast_calls,
+                        raw_native_calls,
+                        arg_lists,
                     )
                 {
                     ops[pc] = VmOp::Nop;
@@ -595,6 +628,8 @@ pub(super) fn pass_fuse_branches_and_sinks(
                         layouts,
                         call_values,
                         fast_calls,
+                        raw_native_calls,
+                        arg_lists,
                     )
                 {
                     ops[pc] = VmOp::Nop;
@@ -645,6 +680,7 @@ pub(super) fn pass_fuse_branches_and_sinks(
 }
 
 /// If `op` produces a `width`-byte value directly into `old_dst`, rewrites its destination to `new_dst`.
+#[allow(clippy::too_many_arguments)]
 fn try_redirect_dst(
     op: &mut VmOp,
     old_dst: u32,
@@ -653,6 +689,8 @@ fn try_redirect_dst(
     layouts: &LayoutTable,
     call_values: &mut [CallValueData],
     fast_calls: &mut [CallDirectFastData],
+    raw_native_calls: &mut [CallNativeRawData],
+    arg_lists: &[Box<[SlotRef]>],
 ) -> bool {
     match (op, width) {
         (VmOp::DerefFieldCopy4 { dst_off, .. }, 4)
@@ -661,6 +699,10 @@ fn try_redirect_dst(
         | (VmOp::ReadRefField8 { dst_off, .. }, 8)
         | (VmOp::ReadTagRefSum { dst_off, .. }, 4)
         | (VmOp::ReadTagRefU32 { dst_off, .. }, 4)
+        | (VmOp::OptionUnwrapOr4 { dst_off, .. }, 4)
+        | (VmOp::OptionUnwrapOr8 { dst_off, .. }, 8)
+        | (VmOp::VecGet4 { dst_off, .. }, 4)
+        | (VmOp::VecGet8 { dst_off, .. }, 8)
             if u32::from(*dst_off) == old_dst =>
         {
             if let Ok(dst16) = u16::try_from(new_dst) {
@@ -673,6 +715,41 @@ fn try_redirect_dst(
         (VmOp::ReadTagSum { dst_off, .. }, 4) if *dst_off == old_dst => {
             *dst_off = new_dst;
             true
+        }
+        (VmOp::StrSliceLen { dst_off, .. }, w) if w == USIZE_BYTES && *dst_off == old_dst => {
+            *dst_off = new_dst;
+            true
+        }
+        (VmOp::CallNativeRaw { call_idx }, w) => {
+            let call = &mut raw_native_calls[*call_idx as usize];
+            if call.dst.drop_bit_len == 0
+                && call.dst.byte_offset == old_dst
+                && layouts.get(call.dst.layout_id).size == w
+            {
+                let overlaps_arg =
+                    arg_lists[call.args_idx as usize]
+                        .iter()
+                        .enumerate()
+                        .any(|(i, arg)| {
+                            if i == 0
+                                && let Some(d) = call.direct_arg0
+                            {
+                                return ranges_overlap(new_dst, w, u32::from(d.src_off), 16);
+                            }
+                            if i == 1
+                                && let Some(d) = call.direct_arg1
+                            {
+                                return ranges_overlap(new_dst, w, u32::from(d.src_off), 16);
+                            }
+                            let arg_sz = layouts.get(arg.layout_id).size.max(1);
+                            ranges_overlap(new_dst, w, arg.byte_offset, arg_sz)
+                        });
+                if !overlaps_arg {
+                    call.dst.byte_offset = new_dst;
+                    return true;
+                }
+            }
+            false
         }
         (VmOp::CallDirectFast { call_idx }, w) => {
             let call = &mut fast_calls[*call_idx as usize];
@@ -727,7 +804,9 @@ fn try_redirect_dst(
             *dst_off = new_dst;
             true
         }
-        (VmOp::AddUsize { dst_off, .. }, w) | (VmOp::AddUsizeImm { dst_off, .. }, w)
+        (VmOp::AddUsize { dst_off, .. }, w)
+        | (VmOp::AddUsizeImm { dst_off, .. }, w)
+        | (VmOp::RemUsizeImm { dst_off, .. }, w)
             if w == USIZE_BYTES && *dst_off == old_dst =>
         {
             *dst_off = new_dst;
@@ -798,7 +877,7 @@ pub(super) fn dead_eliminable_dst(op: VmOp) -> Option<u32> {
     }
 }
 
-fn written_range(op: VmOp) -> Option<(u32, u32)> {
+pub(super) fn written_range(op: VmOp) -> Option<(u32, u32)> {
     match op {
         VmOp::LoadImm8 { dst_off, .. }
         | VmOp::LtI32 { dst_off, .. }
@@ -834,16 +913,20 @@ fn written_range(op: VmOp) -> Option<(u32, u32)> {
         | VmOp::SubF64 { dst_off, .. }
         | VmOp::MulF64 { dst_off, .. }
         | VmOp::DivF64 { dst_off, .. } => Some((dst_off, 8)),
-        VmOp::AddUsize { dst_off, .. } | VmOp::AddUsizeImm { dst_off, .. } => {
-            Some((dst_off, USIZE_BYTES))
-        }
+        VmOp::AddUsize { dst_off, .. }
+        | VmOp::AddUsizeImm { dst_off, .. }
+        | VmOp::RemUsizeImm { dst_off, .. }
+        | VmOp::StrSliceLen { dst_off, .. } => Some((dst_off, USIZE_BYTES)),
         VmOp::DerefFieldCopy4 { dst_off, .. }
         | VmOp::ReadTagRefSum { dst_off, .. }
         | VmOp::ReadTagRefU32 { dst_off, .. }
-        | VmOp::ReadRefField4 { dst_off, .. } => Some((u32::from(dst_off), 4)),
-        VmOp::DerefFieldCopy8 { dst_off, .. } | VmOp::ReadRefField8 { dst_off, .. } => {
-            Some((u32::from(dst_off), 8))
-        }
+        | VmOp::ReadRefField4 { dst_off, .. }
+        | VmOp::OptionUnwrapOr4 { dst_off, .. }
+        | VmOp::VecGet4 { dst_off, .. } => Some((u32::from(dst_off), 4)),
+        VmOp::DerefFieldCopy8 { dst_off, .. }
+        | VmOp::ReadRefField8 { dst_off, .. }
+        | VmOp::OptionUnwrapOr8 { dst_off, .. }
+        | VmOp::VecGet8 { dst_off, .. } => Some((u32::from(dst_off), 8)),
         VmOp::ReadTagSum { dst_off, .. } => Some((dst_off, 4)),
         VmOp::BorrowLocalFast { dst_off, .. }
         | VmOp::MoveVmRef { dst_off, .. }
@@ -940,12 +1023,14 @@ pub(super) fn compact_nops(
     *spans = new_spans;
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate_and_compute_steps(
     function: &BytecodeFunction,
     ops: &[VmOp],
     cold_ops: &[ColdOp],
     fast_calls: &[CallDirectFastData],
     call_values: &[CallValueData],
+    raw_native_calls: &[CallNativeRawData],
     places: &[CompiledPlace],
     switch_tables: &[SwitchTable],
 ) -> Result<Box<[u32]>, BytecodeError> {
@@ -1120,7 +1205,6 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::CallDirect { .. }
             | VmOp::CallDirectFast { .. }
             | VmOp::CallValue { .. }
-            | VmOp::CallNativeRaw { .. }
             | VmOp::Return { .. }
             | VmOp::ReturnUnit
             | VmOp::ReturnCopy4 { .. }
@@ -1129,6 +1213,7 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::ReturnFastDrop4 { .. }
             | VmOp::ReturnFastDrop8 { .. }
             | VmOp::MatchFail => true,
+            VmOp::CallNativeRaw { call_idx } => !raw_native_calls[call_idx as usize].is_leaf,
             VmOp::Cold { idx } => cold_ops[idx as usize].is_step_boundary(),
             _ => false,
         };

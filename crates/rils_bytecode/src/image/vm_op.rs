@@ -12,6 +12,7 @@ use crate::{
 use super::SlotPlan;
 
 mod compile;
+mod direct_borrows;
 mod finalize;
 mod optimize;
 mod peephole;
@@ -121,12 +122,28 @@ pub(in crate::image) struct CallValueData {
     pub(in crate::image) callee_local: u32,
 }
 
+/// Direct ephemeral local borrow fused from [`VmOp::BorrowLocalFast`] into a leaf [`VmOp::CallNativeRaw`].
+#[derive(Clone, Copy, Debug)]
+pub(in crate::image) struct DirectLocalBorrow {
+    pub(in crate::image) src_off: u16,
+    pub(in crate::image) hdr_idx: u16,
+    /// Local alive drop-bit (`u16::MAX` when no init check is needed).
+    pub(in crate::image) local_bit: u16,
+    pub(in crate::image) mutable: bool,
+}
+
 /// Side-table payload for [`VmOp::CallNativeRaw`].
 #[derive(Clone, Copy, Debug)]
 pub(in crate::image) struct CallNativeRawData {
     pub(in crate::image) dst: SlotRef,
     pub(in crate::image) plan_idx: u32,
     pub(in crate::image) args_idx: u32,
+    /// True when the linked [`super::raw_native::RawNativePlan`] never re-enters the VM.
+    pub(in crate::image) is_leaf: bool,
+    /// Optional fused direct local borrow for `args[0]` (skips `VmRef` & `BorrowHeader` churn).
+    pub(in crate::image) direct_arg0: Option<DirectLocalBorrow>,
+    /// Optional fused direct local borrow for `args[1]` (skips `VmRef` & `BorrowHeader` churn).
+    pub(in crate::image) direct_arg1: Option<DirectLocalBorrow>,
 }
 
 /// Side-table payload for [`VmOp::IteratorNext`].
@@ -319,6 +336,40 @@ pub(in crate::image) enum VmOp {
         src_bit_and_size: u16,
         dst_drop_len: u16,
     },
+    /// Inline `&str` (`VmStrRef`) length read (with optional inline `VmStrRef` drop when `src_bit != u32::MAX`).
+    StrSliceLen {
+        dst_off: u32,
+        src_off: u32,
+        src_bit: u32,
+    },
+    /// Inline 4-byte bitwise-Copy `Option<T>::unwrap_or(default)` with zero drop bits.
+    OptionUnwrapOr4 {
+        dst_off: u16,
+        opt_off: u16,
+        def_off: u16,
+        item_off: u16,
+    },
+    /// Inline 8-byte bitwise-Copy `Option<T>::unwrap_or(default)` with zero drop bits.
+    OptionUnwrapOr8 {
+        dst_off: u16,
+        opt_off: u16,
+        def_off: u16,
+        item_off: u16,
+    },
+    /// Inline 4-byte bitwise-Copy `Vec<T>[idx]` read from an inline local `Vec<T>`.
+    VecGet4 {
+        dst_off: u16,
+        vec_off: u16,
+        idx_off: u16,
+        alive_bit: u16,
+    },
+    /// Inline 8-byte bitwise-Copy `Vec<T>[idx]` read from an inline local `Vec<T>`.
+    VecGet8 {
+        dst_off: u16,
+        vec_off: u16,
+        idx_off: u16,
+        alive_bit: u16,
+    },
     DropLocal {
         local: u32,
     },
@@ -383,6 +434,12 @@ pub(in crate::image) enum VmOp {
         right_off: u32,
     },
     AddUsizeImm {
+        dst_off: u32,
+        left_off: u32,
+        imm: u32,
+    },
+    /// Non-zero immediate `usize` remainder (`left % (imm as usize)`).
+    RemUsizeImm {
         dst_off: u32,
         left_off: u32,
         imm: u32,

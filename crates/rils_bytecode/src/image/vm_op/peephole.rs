@@ -593,9 +593,44 @@ fn count_slot_mentions(
             }
             | VmOp::ReadTagSum {
                 dst_off, src_off, ..
+            }
+            | VmOp::StrSliceLen {
+                dst_off, src_off, ..
             } => {
                 bump(dst_off);
                 bump(src_off);
+            }
+            VmOp::OptionUnwrapOr4 {
+                dst_off,
+                opt_off,
+                def_off,
+                ..
+            }
+            | VmOp::OptionUnwrapOr8 {
+                dst_off,
+                opt_off,
+                def_off,
+                ..
+            } => {
+                bump(u32::from(dst_off));
+                bump(u32::from(opt_off));
+                bump(u32::from(def_off));
+            }
+            VmOp::VecGet4 {
+                dst_off,
+                vec_off,
+                idx_off,
+                ..
+            }
+            | VmOp::VecGet8 {
+                dst_off,
+                vec_off,
+                idx_off,
+                ..
+            } => {
+                bump(u32::from(dst_off));
+                bump(u32::from(vec_off));
+                bump(u32::from(idx_off));
             }
             VmOp::LoadCapture4 {
                 dst_off, cap_off, ..
@@ -807,6 +842,9 @@ fn count_slot_mentions(
                 dst_off, left_off, ..
             }
             | VmOp::AddUsizeImm {
+                dst_off, left_off, ..
+            }
+            | VmOp::RemUsizeImm {
                 dst_off, left_off, ..
             } => {
                 bump(dst_off);

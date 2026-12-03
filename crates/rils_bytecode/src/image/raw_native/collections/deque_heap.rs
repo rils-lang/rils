@@ -2,15 +2,19 @@
 
 use std::{cmp::Ordering, ptr, rc::Rc};
 
-use crate::image::{
-    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
-    containers::{
-        RawCollectionData, VmCollection, VmCollectionKind, VmCursor, VmCursorState,
-        key_ops::{CloneDispatch, OrdDispatch},
-        ordered_buf::{heap_sift_down_in_place, heap_sift_up_in_place},
+use crate::{
+    image::{
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
+        containers::{
+            RawCollectionData, VmCollection, VmCollectionKind, VmCursor, VmCursorState,
+            key_ops::{CloneDispatch, OrdDispatch},
+            ordered_buf::{heap_sift_down_in_place, heap_sift_up_in_place},
+            raw_buf::RawBuf,
+        },
+        raw_ops,
+        vm_op::{DirectLocalBorrow, SlotRef},
     },
-    raw_ops,
-    vm_op::SlotRef,
+    types::IntegerType,
 };
 
 use super::{
@@ -31,10 +35,17 @@ pub(super) fn link_deque_specific(
             if args[1].layout_id != elem {
                 return None;
             }
+            let check_refs = layouts.get(elem).contains_refs();
             if member_name == "push_back" {
-                Some(SeqCollectionPlan::DequePushBack { fallback_import })
+                Some(SeqCollectionPlan::DequePushBack {
+                    check_refs,
+                    fallback_import,
+                })
             } else {
-                Some(SeqCollectionPlan::DequePushFront { fallback_import })
+                Some(SeqCollectionPlan::DequePushFront {
+                    check_refs,
+                    fallback_import,
+                })
             }
         }
         "pop_front" | "pop_back" if args.len() == 1 => {
@@ -108,6 +119,7 @@ pub(super) fn link_heap_specific(
                 return None;
             }
             Some(SeqCollectionPlan::HeapPush {
+                check_refs: layouts.get(elem).contains_refs(),
                 ord: OrdDispatch::resolve(elem, layouts, module),
                 fallback_import,
             })
@@ -153,44 +165,111 @@ pub(super) fn link_heap_specific(
     }
 }
 
+#[inline]
+unsafe fn sift_up_builtin(buf: &mut RawBuf, ord: &OrdDispatch) {
+    match ord {
+        OrdDispatch::Int(IntegerType::I32) => unsafe {
+            heap_sift_up_in_place(buf, |a, b| {
+                ptr::read(a.cast::<i32>()).cmp(&ptr::read(b.cast::<i32>()))
+            });
+        },
+        OrdDispatch::Int(IntegerType::I64) => unsafe {
+            heap_sift_up_in_place(buf, |a, b| {
+                ptr::read(a.cast::<i64>()).cmp(&ptr::read(b.cast::<i64>()))
+            });
+        },
+        OrdDispatch::Int(IntegerType::Usize) => unsafe {
+            heap_sift_up_in_place(buf, |a, b| {
+                ptr::read(a.cast::<usize>()).cmp(&ptr::read(b.cast::<usize>()))
+            });
+        },
+        OrdDispatch::String => unsafe {
+            heap_sift_up_in_place(buf, |a, b| {
+                (*a.cast::<VmString>()).cmp(&*b.cast::<VmString>())
+            });
+        },
+        _ => unsafe {
+            heap_sift_up_in_place(buf, |a, b| ord.cmp_builtin(a, b));
+        },
+    }
+}
+
+#[inline]
+unsafe fn sift_down_builtin(buf: &mut RawBuf, ord: &OrdDispatch) {
+    match ord {
+        OrdDispatch::Int(IntegerType::I32) => unsafe {
+            heap_sift_down_in_place(buf, |a, b| {
+                ptr::read(a.cast::<i32>()).cmp(&ptr::read(b.cast::<i32>()))
+            });
+        },
+        OrdDispatch::Int(IntegerType::I64) => unsafe {
+            heap_sift_down_in_place(buf, |a, b| {
+                ptr::read(a.cast::<i64>()).cmp(&ptr::read(b.cast::<i64>()))
+            });
+        },
+        OrdDispatch::Int(IntegerType::Usize) => unsafe {
+            heap_sift_down_in_place(buf, |a, b| {
+                ptr::read(a.cast::<usize>()).cmp(&ptr::read(b.cast::<usize>()))
+            });
+        },
+        OrdDispatch::String => unsafe {
+            heap_sift_down_in_place(buf, |a, b| {
+                (*a.cast::<VmString>()).cmp(&*b.cast::<VmString>())
+            });
+        },
+        _ => unsafe {
+            heap_sift_down_in_place(buf, |a, b| ord.cmp_builtin(a, b));
+        },
+    }
+}
+
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_deque_heap_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &SeqCollectionPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
         match plan {
             // --- VecDeque<T> ---
-            SeqCollectionPlan::DequePushBack { fallback_import }
-            | SeqCollectionPlan::DequePushFront { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+            SeqCollectionPlan::DequePushBack {
+                check_refs,
+                fallback_import,
+            }
+            | SeqCollectionPlan::DequePushFront {
+                check_refs,
+                fallback_import,
+            } => {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let val_ptr = unsafe { base.add(args[1].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        val_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            val_ptr,
+                            args[1].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -211,7 +290,7 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::DequePopFront {
@@ -222,16 +301,15 @@ impl VirtualMachine<'_> {
                 item_offset,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Deque(deque) = (unsafe { &mut *cell.data.get() }) else {
@@ -242,7 +320,7 @@ impl VirtualMachine<'_> {
                 } else {
                     unsafe { deque.pop_back_raw(dst_ptr.add(*item_offset as usize)) }
                 };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe {
                     *dst_ptr = u8::from(popped);
                     self.mark_slot_init(base, dst);
@@ -259,37 +337,60 @@ impl VirtualMachine<'_> {
                 clone,
                 fallback_import,
             } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
-                let elem_ptr = {
-                    let RawCollectionData::Deque(deque) = (unsafe { &*cell.data.get() }) else {
-                        unreachable!()
+                let res = if clone.is_builtin() {
+                    let elem_ptr = {
+                        let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
+                        let RawCollectionData::Deque(deque) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
+                        };
+                        if deque.is_empty() {
+                            None
+                        } else if matches!(plan, SeqCollectionPlan::DequeFrontCloned { .. }) {
+                            Some(unsafe { deque.elem_ptr(0) })
+                        } else {
+                            Some(unsafe { deque.elem_ptr(deque.len() - 1) })
+                        }
                     };
-                    if deque.is_empty() {
-                        None
-                    } else if matches!(plan, SeqCollectionPlan::DequeFrontCloned { .. }) {
-                        Some(unsafe { deque.elem_ptr(0) })
+                    if let Some(ptr) = elem_ptr {
+                        unsafe {
+                            clone
+                                .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
+                                .map(|()| true)
+                        }
                     } else {
-                        Some(unsafe { deque.elem_ptr(deque.len() - 1) })
-                    }
-                };
-                let res = if let Some(ptr) = elem_ptr {
-                    let _guard = if clone.is_builtin() {
-                        None
-                    } else {
-                        Some(IterBorrowGuard::acquire(&cell, span)?)
-                    };
-                    unsafe {
-                        clone
-                            .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
-                            .map(|()| true)
+                        Ok(false)
                     }
                 } else {
-                    Ok(false)
+                    let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
+                    let elem_ptr = {
+                        let RawCollectionData::Deque(deque) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
+                        };
+                        if deque.is_empty() {
+                            None
+                        } else if matches!(plan, SeqCollectionPlan::DequeFrontCloned { .. }) {
+                            Some(unsafe { deque.elem_ptr(0) })
+                        } else {
+                            Some(unsafe { deque.elem_ptr(deque.len() - 1) })
+                        }
+                    };
+                    if let Some(ptr) = elem_ptr {
+                        let _guard = IterBorrowGuard::acquire(&cell, span)?;
+                        unsafe {
+                            clone
+                                .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
+                                .map(|()| true)
+                        }
+                    } else {
+                        Ok(false)
+                    }
                 };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 let present = res?;
                 unsafe {
                     *dst_ptr = u8::from(present);
@@ -311,33 +412,34 @@ impl VirtualMachine<'_> {
             }
             // --- BinaryHeap<T> ---
             SeqCollectionPlan::HeapPush {
+                check_refs,
                 ord,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let val_ptr = unsafe { base.add(args[1].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        val_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            val_ptr,
+                            args[1].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 if ord.is_builtin() {
+                    let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
                     if let Err(msg) = cell.check_structural_mutation() {
-                        self.exec_drop_register(base, args[0]);
+                        self.drop_vm_ref_slot(base, args[0], direct_arg0);
                         self.exec_drop_register(base, args[1]);
                         return Err(BytecodeError::new(msg, span));
                     }
@@ -346,7 +448,7 @@ impl VirtualMachine<'_> {
                     };
                     unsafe {
                         buf.push_raw(val_ptr);
-                        heap_sift_up_in_place(buf, |a, b| ord.cmp_builtin(a, b));
+                        sift_up_builtin(buf, ord);
                     }
                     if args[1].drop_bit_len > 0 {
                         unsafe {
@@ -357,9 +459,10 @@ impl VirtualMachine<'_> {
                             );
                         }
                     }
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Ok(());
                 }
+                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 // Re-entrant script `Ord`: compute sift path under borrow lease BEFORE mutating!
                 let path = {
                     let _guard = IterBorrowGuard::acquire(&cell, span)?;
@@ -390,14 +493,14 @@ impl VirtualMachine<'_> {
                     }
                     if let Some(err) = err_out {
                         drop(_guard);
-                        self.exec_drop_register(base, args[0]);
+                        self.drop_vm_ref_slot(base, args[0], direct_arg0);
                         self.exec_drop_register(base, args[1]);
                         return Err(err);
                     }
                     path
                 };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -419,7 +522,7 @@ impl VirtualMachine<'_> {
                     unsafe { buf.swap(child, parent) };
                     child = parent;
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::HeapPop {
@@ -427,16 +530,15 @@ impl VirtualMachine<'_> {
                 ord,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 if ord.is_builtin() {
+                    let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
                     if let Err(msg) = cell.check_structural_mutation() {
-                        self.exec_drop_register(base, args[0]);
+                        self.drop_vm_ref_slot(base, args[0], direct_arg0);
                         return Err(BytecodeError::new(msg, span));
                     }
                     let RawCollectionData::Heap(buf) = (unsafe { &mut *cell.data.get() }) else {
@@ -451,20 +553,21 @@ impl VirtualMachine<'_> {
                         }
                         let ok = unsafe { buf.pop_raw(dst_ptr.add(*item_offset as usize)) };
                         if buf.len() > 1 {
-                            unsafe { heap_sift_down_in_place(buf, |a, b| ord.cmp_builtin(a, b)) };
+                            unsafe { sift_down_builtin(buf, ord) };
                         }
                         ok
                     };
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     unsafe {
                         *dst_ptr = u8::from(popped);
                         self.mark_slot_init(base, dst);
                     }
                     return Ok(());
                 }
+                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 let len = unsafe { &*cell.data.get() }.len();
                 if len == 0 {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     unsafe {
                         *dst_ptr = 0u8;
                         self.mark_slot_init(base, dst);
@@ -528,7 +631,7 @@ impl VirtualMachine<'_> {
                     }
                     if let Some(err) = err_out {
                         drop(_guard);
-                        self.exec_drop_register(base, args[0]);
+                        self.drop_vm_ref_slot(base, args[0], direct_arg0);
                         return Err(err);
                     }
                     path
@@ -536,7 +639,7 @@ impl VirtualMachine<'_> {
                     Vec::new()
                 };
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Heap(buf) = (unsafe { &mut *cell.data.get() }) else {
@@ -551,7 +654,7 @@ impl VirtualMachine<'_> {
                     unsafe { buf.swap(parent, child) };
                     parent = child;
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe {
                     *dst_ptr = 1u8;
                     self.mark_slot_init(base, dst);
@@ -563,35 +666,56 @@ impl VirtualMachine<'_> {
                 clone,
                 fallback_import,
             } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
-                let elem_ptr = {
-                    let RawCollectionData::Heap(buf) = (unsafe { &*cell.data.get() }) else {
-                        unreachable!()
+                let res = if clone.is_builtin() {
+                    let elem_ptr = {
+                        let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
+                        let RawCollectionData::Heap(buf) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
+                        };
+                        if buf.is_empty() {
+                            None
+                        } else {
+                            Some(unsafe { buf.elem_ptr(0) })
+                        }
                     };
-                    if buf.is_empty() {
-                        None
+                    if let Some(ptr) = elem_ptr {
+                        unsafe {
+                            clone
+                                .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
+                                .map(|()| true)
+                        }
                     } else {
-                        Some(unsafe { buf.elem_ptr(0) })
-                    }
-                };
-                let res = if let Some(ptr) = elem_ptr {
-                    let _guard = if clone.is_builtin() {
-                        None
-                    } else {
-                        Some(IterBorrowGuard::acquire(&cell, span)?)
-                    };
-                    unsafe {
-                        clone
-                            .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
-                            .map(|()| true)
+                        Ok(false)
                     }
                 } else {
-                    Ok(false)
+                    let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
+                    let elem_ptr = {
+                        let RawCollectionData::Heap(buf) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
+                        };
+                        if buf.is_empty() {
+                            None
+                        } else {
+                            Some(unsafe { buf.elem_ptr(0) })
+                        }
+                    };
+                    if let Some(ptr) = elem_ptr {
+                        let _guard = IterBorrowGuard::acquire(&cell, span)?;
+                        unsafe {
+                            clone
+                                .clone_raw(self, ptr, dst_ptr.add(*item_offset as usize), span)
+                                .map(|()| true)
+                        }
+                    } else {
+                        Ok(false)
+                    }
                 };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 let present = res?;
                 unsafe {
                     *dst_ptr = u8::from(present);

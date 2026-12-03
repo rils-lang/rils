@@ -7,7 +7,7 @@ use crate::source::Span;
 use super::{CompiledPlace, CompiledPlaceStep, SlotRef, VmOp};
 use crate::image::{
     BytecodeError, BytecodePlace, BytecodeProjection, FramePlan, LayoutTable, LocalStorageKind,
-    VmLayoutKind,
+    VmLayoutKind, containers::VmCollectionKind,
 };
 
 /// Folds inline unborrowed static field projections of Copy or single-header-bit structs/tuples.
@@ -23,12 +23,50 @@ pub(super) fn try_fold_take_place(
         return None;
     }
     let slot = plan.local_slots[place.local as usize];
-    if slot.storage_kind != LocalStorageKind::Inline || slot.borrow_header_index != u16::MAX {
+    if slot.storage_kind != LocalStorageKind::Inline {
         return None;
     }
     let root_layout = layouts.get(slot.layout_id);
     let leaf_layout = layouts.get(leaf_layout_id);
     if !leaf_layout.is_bitwise_copy() {
+        return None;
+    }
+
+    // Single-step `Vec<T>[idx]` on an inline `Vec<T>` local for 4B/8B bitwise-Copy elements.
+    if place.steps.len() == 1
+        && dst.drop_bit_len == 0
+        && slot.drop_bit_len == 1
+        && let CompiledPlaceStep::DynamicIndex { index_off } = place.steps[0]
+        && let VmLayoutKind::VmCollection {
+            kind: VmCollectionKind::Vec,
+            entry_layout: Some(elem_layout),
+            ..
+        } = root_layout.kind
+        && elem_layout == dst.layout_id
+        && let (Ok(dst_off), Ok(vec_off), Ok(idx_off)) = (
+            u16::try_from(dst.byte_offset),
+            u16::try_from(slot.byte_offset),
+            u16::try_from(index_off),
+        )
+    {
+        return match leaf_layout.size {
+            4 => Some(VmOp::VecGet4 {
+                dst_off,
+                vec_off,
+                idx_off,
+                alive_bit: slot.drop_bit_start,
+            }),
+            8 => Some(VmOp::VecGet8 {
+                dst_off,
+                vec_off,
+                idx_off,
+                alive_bit: slot.drop_bit_start,
+            }),
+            _ => None,
+        };
+    }
+
+    if slot.borrow_header_index != u16::MAX {
         return None;
     }
 

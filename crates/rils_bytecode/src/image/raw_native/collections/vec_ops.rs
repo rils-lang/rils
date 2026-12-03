@@ -9,7 +9,7 @@ use crate::image::{
         VmCursor, VmCursorState, key_ops::EqDispatch, raw_buf::RawBuf,
     },
     raw_ops,
-    vm_op::SlotRef,
+    vm_op::{DirectLocalBorrow, SlotRef},
 };
 
 use super::{
@@ -28,7 +28,10 @@ pub(super) fn link_vec_specific(
     match member_name {
         "push" if args.len() == 2 => {
             let elem = ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
-            (args[1].layout_id == elem).then_some(SeqCollectionPlan::VecPush { fallback_import })
+            (args[1].layout_id == elem).then_some(SeqCollectionPlan::VecPush {
+                check_refs: layouts.get(elem).contains_refs(),
+                fallback_import,
+            })
         }
         "pop" if args.len() == 1 => {
             let elem = ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
@@ -47,7 +50,10 @@ pub(super) fn link_vec_specific(
                 VmLayoutKind::Integer(crate::types::IntegerType::Usize)
             ) && args[2].layout_id == elem
             {
-                Some(SeqCollectionPlan::VecInsert { fallback_import })
+                Some(SeqCollectionPlan::VecInsert {
+                    check_refs: layouts.get(elem).contains_refs(),
+                    fallback_import,
+                })
             } else {
                 None
             }
@@ -79,8 +85,12 @@ pub(super) fn link_vec_specific(
         "extend" if args.len() == 2 => {
             let elem0 = ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
             let (kind1, elem1) = collection_layout(args[1].layout_id, layouts)?;
-            (kind1 == VmCollectionKind::Vec && elem0 == elem1)
-                .then_some(SeqCollectionPlan::VecExtend { fallback_import })
+            (kind1 == VmCollectionKind::Vec && elem0 == elem1).then_some(
+                SeqCollectionPlan::VecExtend {
+                    check_refs: layouts.get(args[1].layout_id).contains_refs(),
+                    fallback_import,
+                },
+            )
         }
         "from" if args.len() == 1 => {
             let (kind, elem) = collection_layout(dst.layout_id, layouts)?;
@@ -148,41 +158,48 @@ pub(super) fn link_vec_specific(
 }
 
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_vec_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &SeqCollectionPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
+        direct_arg1: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
         match plan {
-            SeqCollectionPlan::VecPush { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+            SeqCollectionPlan::VecPush {
+                check_refs,
+                fallback_import,
+            } => {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let val_ptr = unsafe { base.add(args[1].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        val_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            val_ptr,
+                            args[1].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -199,63 +216,65 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::VecPop {
                 item_offset,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Vec(buf) = (unsafe { &mut *cell.data.get() }) else {
                     unreachable!()
                 };
                 let popped = unsafe { buf.pop_raw(dst_ptr.add(*item_offset as usize)) };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe {
                     *dst_ptr = u8::from(popped);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
             }
-            SeqCollectionPlan::VecInsert { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+            SeqCollectionPlan::VecInsert {
+                check_refs,
+                fallback_import,
+            } => {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let index =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
                 let val_ptr = unsafe { base.add(args[2].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        val_ptr,
-                        args[2].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            val_ptr,
+                            args[2].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[2]);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[2]);
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -263,7 +282,7 @@ impl VirtualMachine<'_> {
                     unreachable!()
                 };
                 if index > buf.len() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[2]);
                     return Err(BytecodeError::new(
                         format!("sequence index {index} is out of bounds"),
@@ -280,30 +299,29 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::VecRemove { fallback_import }
             | SeqCollectionPlan::VecSwapRemove { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let index =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Vec(buf) = (unsafe { &mut *cell.data.get() }) else {
                     unreachable!()
                 };
                 if index >= buf.len() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(
                         format!("sequence index {index} is out of bounds"),
                         span,
@@ -314,63 +332,65 @@ impl VirtualMachine<'_> {
                 } else {
                     unsafe { buf.swap_remove_raw(index, dst_ptr) };
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }
             SeqCollectionPlan::VecTruncate { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let new_len =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Vec(buf) = (unsafe { &mut *cell.data.get() }) else {
                     unreachable!()
                 };
                 unsafe { buf.truncate(new_len, &cell.layouts) };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
-            SeqCollectionPlan::VecExtend { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+            SeqCollectionPlan::VecExtend {
+                check_refs,
+                fallback_import,
+            } => {
+                let Some((target_depth, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let other_ptr = unsafe { base.add(args[1].byte_offset as usize) };
-                let target_depth = unsafe { vm_ref.frame_depth() };
-                if let Err(msg) = unsafe {
-                    raw_ops::check_no_ref_escape(
-                        other_ptr,
-                        args[1].layout_id,
-                        target_depth,
-                        self.layouts(),
-                    )
-                } {
-                    self.exec_drop_register(base, args[0]);
+                if *check_refs
+                    && let Err(msg) = unsafe {
+                        raw_ops::check_no_ref_escape(
+                            other_ptr,
+                            args[1].layout_id,
+                            target_depth,
+                            self.layouts(),
+                        )
+                    }
+                {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     self.exec_drop_register(base, args[1]);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let other = unsafe { take_collection_reg(base, args[1]) };
                 if let Err(msg) = other.cell().check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let RawCollectionData::Vec(dst_buf) = (unsafe { &mut *cell.data.get() }) else {
@@ -382,7 +402,7 @@ impl VirtualMachine<'_> {
                 };
                 unsafe { dst_buf.append_from(src_buf) };
                 drop(other);
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::VecFromArray {
@@ -418,13 +438,13 @@ impl VirtualMachine<'_> {
                 fallback_import,
             } => {
                 let (Some((_, vec_target)), Some((_, needle_target))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?,
+                    self.resolve_direct_ref(base, frame_depth, args[1], direct_arg1, false, span)?,
                 ) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell = Rc::clone(unsafe { &*vec_target.cast::<VmCollection>() }.cell());
                 let found = if eq.is_builtin() {
+                    let cell = unsafe { &*vec_target.cast::<VmCollection>() }.cell();
                     let RawCollectionData::Vec(buf) = (unsafe { &*cell.data.get() }) else {
                         unreachable!()
                     };
@@ -437,6 +457,7 @@ impl VirtualMachine<'_> {
                     }
                     Ok(hit)
                 } else {
+                    let cell = Rc::clone(unsafe { &*vec_target.cast::<VmCollection>() }.cell());
                     let _guard = IterBorrowGuard::acquire(&cell, span)?;
                     let len = unsafe { &*cell.data.get() }.len();
                     let mut hit = Ok(false);
@@ -461,8 +482,8 @@ impl VirtualMachine<'_> {
                     }
                     hit
                 };
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                self.drop_vm_ref_slot(base, args[1], direct_arg1);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), found?) };
                 Ok(())
             }
@@ -471,65 +492,75 @@ impl VirtualMachine<'_> {
                 fallback_import,
             } => {
                 let (Some((_, a_target)), Some((_, b_target))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?,
+                    self.resolve_direct_ref(base, frame_depth, args[1], direct_arg1, false, span)?,
                 ) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                let cell_a = Rc::clone(unsafe { &*a_target.cast::<VmCollection>() }.cell());
-                let cell_b = Rc::clone(unsafe { &*b_target.cast::<VmCollection>() }.cell());
-                let len_a = unsafe { &*cell_a.data.get() }.len();
-                let len_b = unsafe { &*cell_b.data.get() }.len();
-                let same = if len_a != len_b {
-                    Ok(false)
-                } else if eq.is_builtin() {
+                let same = if eq.is_builtin() {
+                    let cell_a = unsafe { &*a_target.cast::<VmCollection>() }.cell();
+                    let cell_b = unsafe { &*b_target.cast::<VmCollection>() }.cell();
                     let RawCollectionData::Vec(ba) = (unsafe { &*cell_a.data.get() }) else {
                         unreachable!()
                     };
                     let RawCollectionData::Vec(bb) = (unsafe { &*cell_b.data.get() }) else {
                         unreachable!()
                     };
-                    let mut all_eq = true;
-                    for i in 0..len_a {
-                        if !unsafe { eq.eq_builtin(ba.elem_ptr(i), bb.elem_ptr(i)) } {
-                            all_eq = false;
-                            break;
+                    if ba.len() != bb.len() {
+                        Ok(false)
+                    } else {
+                        let mut all_eq = true;
+                        for i in 0..ba.len() {
+                            if !unsafe { eq.eq_builtin(ba.elem_ptr(i), bb.elem_ptr(i)) } {
+                                all_eq = false;
+                                break;
+                            }
                         }
+                        Ok(all_eq)
                     }
-                    Ok(all_eq)
                 } else {
-                    let _ga = IterBorrowGuard::acquire(&cell_a, span)?;
-                    let _gb = IterBorrowGuard::acquire(&cell_b, span)?;
-                    let mut all_eq = Ok(true);
-                    for i in 0..len_a {
-                        let pa = {
-                            let RawCollectionData::Vec(b) = (unsafe { &*cell_a.data.get() }) else {
-                                unreachable!()
+                    let cell_a = Rc::clone(unsafe { &*a_target.cast::<VmCollection>() }.cell());
+                    let cell_b = Rc::clone(unsafe { &*b_target.cast::<VmCollection>() }.cell());
+                    let len_a = unsafe { &*cell_a.data.get() }.len();
+                    let len_b = unsafe { &*cell_b.data.get() }.len();
+                    if len_a != len_b {
+                        Ok(false)
+                    } else {
+                        let _ga = IterBorrowGuard::acquire(&cell_a, span)?;
+                        let _gb = IterBorrowGuard::acquire(&cell_b, span)?;
+                        let mut all_eq = Ok(true);
+                        for i in 0..len_a {
+                            let pa = {
+                                let RawCollectionData::Vec(b) = (unsafe { &*cell_a.data.get() })
+                                else {
+                                    unreachable!()
+                                };
+                                unsafe { b.elem_ptr(i) }
                             };
-                            unsafe { b.elem_ptr(i) }
-                        };
-                        let pb = {
-                            let RawCollectionData::Vec(b) = (unsafe { &*cell_b.data.get() }) else {
-                                unreachable!()
+                            let pb = {
+                                let RawCollectionData::Vec(b) = (unsafe { &*cell_b.data.get() })
+                                else {
+                                    unreachable!()
+                                };
+                                unsafe { b.elem_ptr(i) }
                             };
-                            unsafe { b.elem_ptr(i) }
-                        };
-                        match unsafe { eq.eq_vm(self, pa, pb, span) } {
-                            Ok(true) => {}
-                            Ok(false) => {
-                                all_eq = Ok(false);
-                                break;
-                            }
-                            Err(err) => {
-                                all_eq = Err(err);
-                                break;
+                            match unsafe { eq.eq_vm(self, pa, pb, span) } {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    all_eq = Ok(false);
+                                    break;
+                                }
+                                Err(err) => {
+                                    all_eq = Err(err);
+                                    break;
+                                }
                             }
                         }
+                        all_eq
                     }
-                    all_eq
                 };
-                self.exec_drop_register(base, args[0]);
-                self.exec_drop_register(base, args[1]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                self.drop_vm_ref_slot(base, args[1], direct_arg1);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), same?) };
                 Ok(())
             }

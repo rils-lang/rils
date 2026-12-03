@@ -740,6 +740,109 @@ impl VirtualMachine<'_> {
                             raw_ops::bits_set_range(flags, dst_drop_start, dst_drop_len);
                         }
                     },
+                    VmOp::StrSliceLen {
+                        dst_off,
+                        src_off,
+                        src_bit,
+                    } => unsafe {
+                        let str_ref =
+                            ptr::read(base.add(src_off as usize).cast::<borrow::VmStrRef>());
+                        let len = str_ref.len;
+                        if src_bit != u32::MAX {
+                            let flags = base.cast::<u64>();
+                            if raw_ops::bit_get(flags, src_bit as u16) {
+                                raw_ops::bit_clear(flags, src_bit as u16);
+                                str_ref.drop_ref();
+                            }
+                        }
+                        ptr::write(base.add(dst_off as usize).cast::<usize>(), len);
+                    },
+                    VmOp::OptionUnwrapOr4 {
+                        dst_off,
+                        opt_off,
+                        def_off,
+                        item_off,
+                    } => unsafe {
+                        let v = if *base.add(usize::from(opt_off)) == 1 {
+                            ptr::read(
+                                base.add(usize::from(opt_off) + usize::from(item_off))
+                                    .cast::<u32>(),
+                            )
+                        } else {
+                            ptr::read(base.add(usize::from(def_off)).cast::<u32>())
+                        };
+                        ptr::write(base.add(usize::from(dst_off)).cast::<u32>(), v);
+                    },
+                    VmOp::OptionUnwrapOr8 {
+                        dst_off,
+                        opt_off,
+                        def_off,
+                        item_off,
+                    } => unsafe {
+                        let v = if *base.add(usize::from(opt_off)) == 1 {
+                            ptr::read(
+                                base.add(usize::from(opt_off) + usize::from(item_off))
+                                    .cast::<u64>(),
+                            )
+                        } else {
+                            ptr::read(base.add(usize::from(def_off)).cast::<u64>())
+                        };
+                        ptr::write(base.add(usize::from(dst_off)).cast::<u64>(), v);
+                    },
+                    VmOp::VecGet4 {
+                        dst_off,
+                        vec_off,
+                        idx_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let index = ptr::read(base.add(usize::from(idx_off)).cast::<usize>());
+                        let col = &*base
+                            .add(usize::from(vec_off))
+                            .cast::<super::containers::VmCollection>();
+                        let super::containers::RawCollectionData::Vec(buf) =
+                            &*col.cell().data.get()
+                        else {
+                            unreachable!()
+                        };
+                        if index >= buf.len() {
+                            return Err(BytecodeError::new(
+                                format!("sequence index {index} is out of bounds"),
+                                spans[op_pc],
+                            ));
+                        }
+                        let v = ptr::read(buf.elem_ptr(index).cast::<u32>());
+                        ptr::write(base.add(usize::from(dst_off)).cast::<u32>(), v);
+                    },
+                    VmOp::VecGet8 {
+                        dst_off,
+                        vec_off,
+                        idx_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let index = ptr::read(base.add(usize::from(idx_off)).cast::<usize>());
+                        let col = &*base
+                            .add(usize::from(vec_off))
+                            .cast::<super::containers::VmCollection>();
+                        let super::containers::RawCollectionData::Vec(buf) =
+                            &*col.cell().data.get()
+                        else {
+                            unreachable!()
+                        };
+                        if index >= buf.len() {
+                            return Err(BytecodeError::new(
+                                format!("sequence index {index} is out of bounds"),
+                                spans[op_pc],
+                            ));
+                        }
+                        let v = ptr::read(buf.elem_ptr(index).cast::<u64>());
+                        ptr::write(base.add(usize::from(dst_off)).cast::<u64>(), v);
+                    },
                     VmOp::DropLocal { local } => {
                         self.exec_drop_local(base, plan, local);
                     }
@@ -887,6 +990,17 @@ impl VirtualMachine<'_> {
                             return Err(int_overflow_error(spans[op_pc]));
                         };
                         ptr::write(base.add(dst_off as usize).cast::<usize>(), res);
+                    },
+                    VmOp::RemUsizeImm {
+                        dst_off,
+                        left_off,
+                        imm,
+                    } => unsafe {
+                        let a = ptr::read(base.add(left_off as usize).cast::<usize>());
+                        ptr::write(
+                            base.add(dst_off as usize).cast::<usize>(),
+                            a % (imm as usize),
+                        );
                     },
                     VmOp::LtUsize {
                         dst_off,
@@ -1510,16 +1624,25 @@ impl VirtualMachine<'_> {
                         }
                     }
                     VmOp::CallNativeRaw { call_idx } => {
-                        let call = compiled.raw_native_calls[call_idx as usize];
-                        self.state.frames[frame_idx].pc = pc as u32;
+                        let call =
+                            unsafe { *compiled.raw_native_calls.get_unchecked(call_idx as usize) };
+                        let frame_depth = self.state.frames[frame_idx].depth;
+                        if !call.is_leaf {
+                            self.state.frames[frame_idx].pc = pc as u32;
+                        }
                         self.exec_call_native_raw(
                             base,
+                            frame_depth,
                             call.dst,
-                            &compiled.raw_natives[call.plan_idx as usize],
-                            &compiled.arg_lists[call.args_idx as usize],
+                            unsafe { compiled.raw_natives.get_unchecked(call.plan_idx as usize) },
+                            unsafe { compiled.arg_lists.get_unchecked(call.args_idx as usize) },
+                            call.direct_arg0,
+                            call.direct_arg1,
                             spans[op_pc],
                         )?;
-                        charge_block_steps!(self, steps_table, spans, pc);
+                        if !call.is_leaf {
+                            charge_block_steps!(self, steps_table, spans, pc);
+                        }
                     }
                     VmOp::Return { slot_idx } => {
                         self.state.frames[frame_idx].pc = pc as u32;
