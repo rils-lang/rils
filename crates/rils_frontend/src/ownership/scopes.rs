@@ -105,12 +105,19 @@ impl Checker<'_> {
                 keep.insert(span);
             }
         }
+        let is_early_drop_candidate = |binding: &Binding| {
+            !binding.early_dropped
+                && !binding.moved
+                && !binding.module_data
+                && is_early_droppable_ref_type(&binding.ty)
+                && (binding.reference_region.is_some() || !binding.loans.is_empty())
+        };
         for scope in &self.scopes {
             for binding in scope.bindings.values() {
                 if binding.early_dropped || binding.moved || binding.module_data {
                     continue;
                 }
-                if !is_early_droppable_ref_type(&binding.ty) || live_after.contains(&binding.span) {
+                if !is_early_drop_candidate(binding) || live_after.contains(&binding.span) {
                     keep.insert(binding.span);
                 }
             }
@@ -140,11 +147,7 @@ impl Checker<'_> {
         let mut dropped = Vec::new();
         for scope in &mut self.scopes {
             for binding in scope.bindings.values_mut() {
-                if binding.early_dropped
-                    || binding.moved
-                    || binding.module_data
-                    || !is_early_droppable_ref_type(&binding.ty)
-                {
+                if !is_early_drop_candidate(binding) {
                     continue;
                 }
                 if !keep.contains(&binding.span) {
@@ -172,10 +175,7 @@ impl Checker<'_> {
         }
         self.scopes.iter().any(|scope| {
             scope.bindings.values().any(|binding| {
-                !binding.early_dropped
-                    && !binding.moved
-                    && (binding.reference_region.is_some()
-                        || matches!(binding.ty, Type::Reference { .. }))
+                !binding.early_dropped && !binding.moved && binding.reference_region.is_some()
             })
         })
     }

@@ -90,6 +90,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapRemove<K>> HashMap<K, V, S> {
         /// Removes a key and returns its value.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_sequence_context(rils_stdlib::storage::hashed::map_remove)]
         #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(Option<V>)]
@@ -101,6 +102,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapSearch<K>> HashMap<K, V, S> {
         /// Returns whether a key is present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_sequence_context(rils_stdlib::storage::hashed::map_contains)]
         #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(bool)]
@@ -113,6 +115,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> HashMap<K, V, S> {
         /// Explicitly clones the value for a key.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_sequence_context(rils_stdlib::storage::hashed::map_get_cloned)]
         #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(Option<V>)]

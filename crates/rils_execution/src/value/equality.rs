@@ -45,7 +45,10 @@ pub fn literal_matches(literal: &Value, value: &Value) -> Result<bool, String> {
 }
 
 pub(crate) fn literal_matches_read(literal: &Value, read: Read<'_>) -> Result<bool, String> {
-    with_read(literal, false, |literal| compare(literal, read))?
+    let deref_literal = literal
+        .as_reference()
+        .is_some_and(|reference| reference.is_str_slice());
+    with_read(literal, deref_literal, |literal| compare(literal, read))?
 }
 
 fn compare(left: Read<'_>, right: Read<'_>) -> Result<bool, String> {
@@ -53,6 +56,7 @@ fn compare(left: Read<'_>, right: Read<'_>) -> Result<bool, String> {
         match read {
             Read::View(view) => NativeRead::View(view),
             Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+            Read::Str(text) => NativeRead::Str(text),
             Read::Host(host) => NativeRead::Host(Type::named(&host.type_definition.name)),
         }
     }
@@ -65,7 +69,15 @@ fn equal_leaves(left: &NativeLeafRef<'_>, right: &NativeLeafRef<'_>) -> Result<b
     }
     if left.is_rust_type::<Rc<ReferenceValue>>() && right.is_rust_type::<Rc<ReferenceValue>>() {
         return left.with_rust::<Rc<ReferenceValue>, _>(|left| {
-            right.with_rust::<Rc<ReferenceValue>, _>(|right| Rc::ptr_eq(left, right))
+            right.with_rust::<Rc<ReferenceValue>, _>(|right| {
+                if left.is_str_slice() && right.is_str_slice() {
+                    return left
+                        .with_str(|a| right.with_str(|b| a == b))
+                        .and_then(|inner| inner)
+                        .unwrap_or(false);
+                }
+                Rc::ptr_eq(left, right)
+            })
         })?;
     }
     // Opaque execution handles retain their existing equality policy.

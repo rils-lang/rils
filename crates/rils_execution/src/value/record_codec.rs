@@ -165,6 +165,20 @@ impl NativeRecordCodec {
                 layout,
                 value.get_cloned::<bool>().ok().ok_or("expected bool")?,
             ),
+            (
+                Type::Reference {
+                    mutable: false,
+                    inner,
+                },
+                value,
+            ) if value.as_reference().is_some() => {
+                let mut reference = value.as_reference().unwrap();
+                if matches!(inner.as_ref(), Type::Str) && !reference.is_str_slice() {
+                    let len = reference.with_str(str::len)?;
+                    reference = Rc::new(reference.slice_str(0, len)?);
+                }
+                super::runtime_layouts::encode_reference(reference, layout)
+            }
             (Type::Reference { .. }, value) if value.as_reference().is_some() => {
                 super::runtime_layouts::encode_reference(value.as_reference().unwrap(), layout)
             }

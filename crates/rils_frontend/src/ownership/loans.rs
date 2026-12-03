@@ -258,7 +258,20 @@ where
 /// dead reference-carrying local (including structs, enums, `Option`, `Result`, tuples, arrays,
 /// `Vec<&mut T>`, and borrowed iterators) matches Rust NLL + `#[may_dangle]` drop semantics.
 pub(super) fn is_early_droppable_ref_type(ty: &Type) -> bool {
-    ty.contains_reference()
+    match ty {
+        Type::Reference { .. } => true,
+        Type::Function { .. } => false,
+        Type::Tuple(items) => items.iter().any(is_early_droppable_ref_type),
+        Type::Array { element, .. }
+        | Type::ArrayParameter { element, .. }
+        | Type::Slice(element)
+        | Type::Option(element) => is_early_droppable_ref_type(element),
+        Type::Result(ok, err) => {
+            is_early_droppable_ref_type(ok) || is_early_droppable_ref_type(err)
+        }
+        Type::Named { arguments, .. } => arguments.iter().any(is_early_droppable_ref_type),
+        _ => false,
+    }
 }
 
 /// Deduplicates `LoanId`s while preserving insertion order.

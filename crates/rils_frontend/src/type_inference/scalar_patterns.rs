@@ -42,7 +42,10 @@ impl Inferencer<'_> {
                 match crate::concretize_numeric_literal(value, Some(&expected), span) {
                     Ok(concrete) => {
                         let actual = literal_type(&concrete, arm);
-                        if expected != Type::Unknown && actual != expected {
+                        let compatible = expected == Type::Unknown
+                            || actual == expected
+                            || (actual == Type::str_ref() && expected == Type::Str);
+                        if !compatible {
                             self.result
                                 .pattern_diagnostics
                                 .push(AnalysisDiagnostic::error(

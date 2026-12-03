@@ -8,6 +8,7 @@ pub(crate) fn type_tokens(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
         Type::Bool => quote!(TypePattern::Bool),
         Type::Char => quote!(TypePattern::Char),
         Type::String => quote!(TypePattern::String),
+        Type::Str => quote!(TypePattern::Str),
         Type::Float(rils_syntax::FloatType::F32) => quote!(TypePattern::F32),
         Type::Float(rils_syntax::FloatType::F64) => quote!(TypePattern::F64),
         Type::Integer(rils_syntax::IntegerType::U32) => quote!(TypePattern::U32),

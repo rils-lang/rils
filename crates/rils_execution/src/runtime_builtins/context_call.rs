@@ -105,6 +105,7 @@ pub fn read_native<R>(
         callback(match value {
             borrowed::Read::View(view) => NativeRead::View(view),
             borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+            borrowed::Read::Str(text) => NativeRead::Str(text),
             borrowed::Read::Host(host) => NativeRead::Host(Type::named(&host.type_definition.name)),
         })
     })?
@@ -316,6 +317,7 @@ impl<E> NativeCallContext for Context<'_, E> {
             callback(match value {
                 borrowed::Read::View(view) => NativeRead::View(view),
                 borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                borrowed::Read::Str(text) => NativeRead::Str(text),
                 borrowed::Read::Host(host) => {
                     NativeRead::Host(Type::named(&host.type_definition.name))
                 }
@@ -335,6 +337,7 @@ impl<E> NativeCallContext for Context<'_, E> {
                 let native = |read| match read {
                     borrowed::Read::View(view) => NativeRead::View(view),
                     borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                    borrowed::Read::Str(text) => NativeRead::Str(text),
                     borrowed::Read::Host(host) => {
                         NativeRead::Host(Type::named(&host.type_definition.name))
                     }
@@ -350,10 +353,17 @@ impl<E> NativeCallContext for Context<'_, E> {
         value: &Value,
         callback: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Error> {
-        let receiver = NativeReceiver::from_value(value)?.ok_or("expected native receiver")?;
-        receiver
-            .with_mut(|mut view| view.with_rust_mut(callback))?
-            .map_err(Into::into)
+        if let Some(receiver) = NativeReceiver::from_value(value)? {
+            return receiver
+                .with_mut(|mut view| view.with_rust_mut(callback))?
+                .map_err(Into::into);
+        }
+        if let Some(reference) = value.as_reference()
+            && let Some(result) = reference.with_native_object_mut(callback)?
+        {
+            return Ok(result);
+        }
+        Err("expected native receiver".to_owned().into())
     }
 
     fn with_storage_mut<R>(
@@ -487,6 +497,19 @@ impl<E> NativeCallContext for Context<'_, E> {
     }
 
     fn publish(&self, value: DynamicValue) -> Result<Value, Self::Error> {
+        if value.descriptor().is_rust_value()
+            && matches!(
+                value.descriptor().rils_type(),
+                Type::Unit
+                    | Type::Bool
+                    | Type::Char
+                    | Type::String
+                    | Type::Integer(_)
+                    | Type::Float(_)
+            )
+        {
+            return self.codec.from_native(value).map_err(Into::into);
+        }
         crate::value::native_instance::from_native(value, Rc::new(self.codec.clone()))
             .map_err(Into::into)
     }
@@ -568,6 +591,18 @@ impl<E> NativeCallContext for Context<'_, E> {
         let cursor =
             crate::value::NativeCursor::from_native(items, item_layout, self.codec.clone())?;
         Value::from_cursor(iterator_type, cursor).map_err(Into::into)
+    }
+
+    fn slice_str(&self, receiver: &Value, start: usize, end: usize) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected string or str receiver")?
+        };
+        let sliced = reference.slice_str(start, end)?;
+        Ok(Value::from_reference(Rc::new(sliced)))
     }
 }
 

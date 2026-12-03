@@ -3,7 +3,7 @@ use std::io::println as output;
 
 fn duplicate<T: Clone>(value: &T) -> T { Clone::clone(value) }
 
-let source: Option<Result<(i32, string), bool>> = Some(Ok((7i32, "text")));
+let source: Option<Result<(i32, string), bool>> = Some(Ok((7i32, "text".to_string())));
 let direct = Clone::clone(&source);
 let aliased = CopyValue::clone(&source);
 let generic = duplicate(&source);

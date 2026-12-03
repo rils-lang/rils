@@ -1,11 +1,22 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnsizedContext {
+    None,
+    SharedRef,
+    MutableRef,
+    ImplTarget,
+}
+
 impl Parser<'_> {
     pub(super) fn type_annotation(&mut self) -> Result<Type, ParseError> {
-        self.type_annotation_inner(false)
+        self.type_annotation_inner(UnsizedContext::None)
     }
 
-    pub(super) fn type_annotation_inner(&mut self, allow_slice: bool) -> Result<Type, ParseError> {
+    pub(super) fn type_annotation_inner(
+        &mut self,
+        unsized_context: UnsizedContext,
+    ) -> Result<Type, ParseError> {
         if self.take(&TokenKind::Less).is_some() {
             let base = self.type_annotation()?;
             self.expect(&TokenKind::As, "expected `as` in qualified associated type")?;
@@ -44,9 +55,14 @@ impl Parser<'_> {
         }
         if self.take(&TokenKind::Ampersand).is_some() {
             let mutable = self.take(&TokenKind::Mut).is_some();
+            let inner_context = if mutable {
+                UnsizedContext::MutableRef
+            } else {
+                UnsizedContext::SharedRef
+            };
             return Ok(Type::Reference {
                 mutable,
-                inner: Box::new(self.type_annotation_inner(true)?),
+                inner: Box::new(self.type_annotation_inner(inner_context)?),
             });
         }
 
@@ -71,7 +87,7 @@ impl Parser<'_> {
         if self.take(&TokenKind::LeftBracket).is_some() {
             let element = self.type_annotation()?;
             if self.take(&TokenKind::RightBracket).is_some() {
-                if !allow_slice {
+                if unsized_context == UnsizedContext::None {
                     return Err(self.error_here("slice types must be borrowed as `&[T]`"));
                 }
                 return Ok(Type::Slice(Box::new(element)));
@@ -189,6 +205,7 @@ impl Parser<'_> {
                     | "f64"
                     | "char"
                     | "string"
+                    | "str"
                     | "function"
                     | "Option"
                     | "Result"
@@ -243,6 +260,19 @@ impl Parser<'_> {
                 message: "built-in type `float` was removed; use `f32` or `f64`".into(),
                 span: name_span,
             }),
+            "str" => match unsized_context {
+                UnsizedContext::SharedRef | UnsizedContext::ImplTarget => Ok(Type::Str),
+                UnsizedContext::MutableRef => Err(ParseError {
+                    message:
+                        "mutable string slices `&mut str` are not supported; use `&str` or `&mut string`"
+                            .into(),
+                    span: name_span,
+                }),
+                UnsizedContext::None => Err(ParseError {
+                    message: "string slice type `str` must be borrowed as `&str`".into(),
+                    span: name_span,
+                }),
+            },
             name if Type::from_primitive_name(name).is_some() => {
                 Ok(Type::from_primitive_name(name).expect("primitive name was checked"))
             }

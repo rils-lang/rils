@@ -25,7 +25,7 @@ fn variant_payloads_obey_the_instantiated_enum_type() {
             errors
                 .iter()
                 .any(|error| &source[error.span.start..error.span.end] == literal
-                    && error.message.contains("expects `i32`, found `string`")),
+                    && error.message.contains("expects `i32`, found `&str`")),
             "{literal}: {errors:?}"
         );
     }

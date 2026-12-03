@@ -29,9 +29,22 @@ impl Checker<'_> {
         let Some((trait_name, _)) = contract else {
             return;
         };
+        let effective_rhs = if operator == BinaryOp::Add
+            && target == Type::String
+            && matches!(
+                &rhs,
+                Type::Reference {
+                    mutable: false,
+                    inner
+                } if matches!(inner.as_ref(), Type::String)
+            ) {
+            Type::str_ref()
+        } else {
+            rhs.clone()
+        };
         let required = Type::Named {
             name: trait_name.into(),
-            arguments: vec![rhs.clone()],
+            arguments: vec![effective_rhs],
         };
         let unresolved = |ty: &Type| {
             matches!(

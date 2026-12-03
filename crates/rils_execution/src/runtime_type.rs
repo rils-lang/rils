@@ -71,7 +71,10 @@ fn accepts(expected: &Type, value: &Value) -> bool {
         ) if value.as_reference().is_some() => {
             let reference = value.as_reference().unwrap();
             (!*expected_mutable || reference.mutable)
-                && reference.accepts_referent(expected_inner).unwrap_or(false)
+                && (reference.accepts_referent(expected_inner).unwrap_or(false)
+                    || (!*expected_mutable
+                        && matches!(expected_inner.as_ref(), Type::Str)
+                        && reference.accepts_referent(&Type::String).unwrap_or(false)))
         }
         (_, Value::HostObject(object)) => accepts_host(expected, object),
         (expected, Value::Native(object)) => merge_types(
@@ -94,12 +97,21 @@ fn constrain(expected: &Type, value: &Value) -> Option<Value> {
     if !expected.accepts(value) {
         return None;
     }
-    if let Type::Reference { mutable: false, .. } = expected
+    if let Type::Reference {
+        mutable: false,
+        inner,
+    } = expected
         && let Some(reference) = value.as_reference()
-        && reference.mutable
     {
-        let downgraded = reference.reborrow(false).ok()?;
-        return Some(Value::from_reference(std::rc::Rc::new(downgraded)));
+        if matches!(inner.as_ref(), Type::Str) && !reference.is_str_slice() {
+            let len = reference.with_str(str::len).ok()?;
+            let sliced = reference.slice_str(0, len).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(sliced)));
+        }
+        if reference.mutable {
+            let downgraded = reference.reborrow(false).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(downgraded)));
+        }
     }
     Some(value.clone())
 }

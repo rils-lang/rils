@@ -510,9 +510,22 @@ impl Inferencer<'_> {
                             .unwrap_or_else(|| left_resolved.clone()),
                         _ => left_resolved.clone(),
                     };
+                    let effective_right = if *operator == BinaryOp::Add
+                        && constrained_left == Type::String
+                        && matches!(
+                            &right_resolved,
+                            Type::Reference {
+                                mutable: false,
+                                inner
+                            } if matches!(inner.as_ref(), Type::String)
+                        ) {
+                        Type::str_ref()
+                    } else {
+                        right_resolved.clone()
+                    };
                     let trait_type = Type::Named {
                         name: trait_name.into(),
-                        arguments: vec![right_resolved.clone()],
+                        arguments: vec![effective_right.clone()],
                     };
                     if self
                         .declaration_types
@@ -522,7 +535,7 @@ impl Inferencer<'_> {
                         let projection = Type::Associated {
                             base: Box::new(constrained_left),
                             trait_name: Some(trait_name.into()),
-                            trait_arguments: vec![right_resolved],
+                            trait_arguments: vec![effective_right],
                             name: "Output".into(),
                             arguments: vec![],
                         };

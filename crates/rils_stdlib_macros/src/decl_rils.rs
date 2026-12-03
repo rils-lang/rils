@@ -16,6 +16,7 @@ pub(crate) mod metadata_registry;
 mod native_bridge;
 mod primitive;
 mod source_impl;
+mod str_slice;
 mod string;
 mod sum;
 use sum::native_tokens;
@@ -79,6 +80,9 @@ pub(crate) fn expand_definition(attribute: TokenStream, item: TokenStream) -> To
 
 pub(crate) fn expand_metadata(input: TokenStream) -> TokenStream {
     let source = parse_macro_input!(input as DefinitionInput);
+    if str_slice::is_str(&source.path) {
+        return str_slice::expand_metadata(source.path, source.item);
+    }
     if string::is_string(&source.path) {
         return string::expand_metadata(source.path, source.item);
     }
@@ -100,6 +104,9 @@ pub(crate) fn expand_metadata(input: TokenStream) -> TokenStream {
 
 pub(crate) fn expand_source(input: TokenStream) -> TokenStream {
     let source = parse_macro_input!(input as DefinitionInput);
+    if str_slice::is_str(&source.path) {
+        return str_slice::expand_source(source.path, source.item);
+    }
     if string::is_string(&source.path) {
         return string::expand_source(source.path, source.item);
     }
@@ -120,6 +127,9 @@ pub(crate) fn expand_source(input: TokenStream) -> TokenStream {
 
 pub(crate) fn expand_trait_impls(input: TokenStream) -> TokenStream {
     let source = parse_macro_input!(input as DefinitionInput);
+    if str_slice::is_str(&source.path) {
+        return str_slice::expand_trait_impls(source.path, source.item);
+    }
     if string::is_string(&source.path) {
         return string::expand_trait_impls(source.path, source.item);
     }
@@ -181,6 +191,9 @@ fn documentation(attributes: &[syn::Attribute]) -> String {
 
 pub(crate) fn expand_native(input: TokenStream) -> TokenStream {
     let source = parse_macro_input!(input as DefinitionInput);
+    if str_slice::is_str(&source.path) {
+        return str_slice::expand_native(source.path, source.item);
+    }
     if string::is_string(&source.path) {
         return string::expand_native(source.path, source.item);
     }
@@ -205,6 +218,9 @@ pub(crate) fn registry_tokens(
     module: ItemMod,
     cursors: &structure::cursor::Catalog,
 ) -> syn::Result<Option<Tokens>> {
+    if str_slice::is_str(&path) {
+        return str_slice::native_tokens(path, module).map(Some);
+    }
     if string::is_string(&path) {
         return string::native_tokens(path, module).map(Some);
     }

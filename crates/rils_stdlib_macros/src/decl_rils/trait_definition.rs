@@ -322,6 +322,7 @@ impl Input {
                     native_symbol: None,
                     native_bridge: false,
                     required: false,
+                    borrows_from_receiver_only: false,
                     type_parameters: &[],
                     documentation: #docs,
                 })
@@ -374,6 +375,7 @@ impl Input {
                     native_symbol: #native_symbol,
                     native_bridge: #native_bridge,
                     required: #required,
+                    borrows_from_receiver_only: false,
                     type_parameters: &[#(#type_parameters),*],
                     documentation: #docs,
                 }

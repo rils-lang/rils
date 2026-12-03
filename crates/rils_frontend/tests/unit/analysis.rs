@@ -204,7 +204,7 @@ fn analyzes_builtin_result_patterns_and_try_expressions() {
 #[test]
 fn analyzes_standard_io_and_fs_paths() {
     let source = r#"
-            fn load(path: string) -> Result<string, std::io::Error> {
+            fn load(path: &str) -> Result<string, std::io::Error> {
                 std::fs::read_to_string(path)
             }
             let loaded = std::fs::read_to_string("missing.txt");
@@ -820,15 +820,15 @@ fn accepts_diverging_loops_and_finds_duplicate_literals() {
 fn reports_moves_and_merges_definite_branch_moves() {
     let source = r#"
             fn moved(flag: bool) {
-                let first = "first";
+                let first = "first".to_string();
                 let owner = first;
                 first;
 
-                let second = "second";
+                let second = "second".to_string();
                 if flag { let left = second; } else { let right = second; }
                 second;
 
-                let third = "third";
+                let third = "third".to_string();
                 if flag { let maybe = third; }
                 third;
             }
@@ -912,7 +912,7 @@ fn reports_mutability_borrow_and_reference_escape_errors() {
                 immutable = 2;
                 let writable = &mut immutable;
 
-                let text = "hello";
+                let text = "hello".to_string();
                 {
                     let reference = &text;
                     let moved = text;
@@ -948,7 +948,7 @@ fn propagates_reference_regions_and_borrows_through_branches() {
             if flag { Some(value) } else { Some(value) }
         }
         fn invalid() {
-            let value = "value";
+            let value = "value".to_string();
             let reference = if true { Some(&value) } else { None };
             let moved = value;
             let _ = reference.is_some();
@@ -991,11 +991,11 @@ fn releases_local_and_temporary_borrows() {
     let source = r#"
             fn inspect(value: &string) -> i32 { 1 }
             fn valid() {
-                let first = "first";
+                let first = "first".to_string();
                 inspect(&first);
                 let moved_first = first;
 
-                let second = "second";
+                let second = "second".to_string();
                 { let reference = &second; }
                 let moved_second = second;
             }
@@ -1119,26 +1119,26 @@ fn tracks_owned_and_borrowed_method_receivers() {
             }
 
             fn invalid_move() {
-                let message = Message { text: "hello" };
+                let message = Message { text: "hello".to_string() };
                 message.read();
                 message.consume();
                 message;
             }
 
             fn invalid_mutability() {
-                let message = Message { text: "hello" };
-                message.replace("next");
+                let message = Message { text: "hello".to_string() };
+                message.replace("next".to_string());
             }
 
             fn invalid_argument() {
-                let mut message = Message { text: "hello" };
+                let mut message = Message { text: "hello".to_string() };
                 message.replace(42);
             }
 
             fn valid() {
-                let mut message = Message { text: "hello" };
+                let mut message = Message { text: "hello".to_string() };
                 message.read();
-                message.replace("next");
+                message.replace("next".to_string());
                 message.read();
             }
         "#;
@@ -1169,7 +1169,7 @@ fn infers_generic_record_literals_in_return_positions() {
                     Pair { first: self.second, second: self.first }
                 }
             }
-            let pair: Pair<string, i32> = Pair { first: "temperature", second: 40 };
+            let pair: Pair<string, i32> = Pair { first: "temperature".to_string(), second: 40 };
             let swapped = pair.swap();
         "#;
     let analysis = analyze(source).unwrap();
@@ -1292,7 +1292,7 @@ fn accepts_exhaustive_nested_option_matches() {
 fn merges_moves_from_all_loop_break_paths() {
     let source = r#"
             fn definite() {
-                let text = "owned";
+                let text = "owned".to_string();
                 loop {
                     let consumed = text;
                     break;
@@ -1301,7 +1301,7 @@ fn merges_moves_from_all_loop_break_paths() {
             }
 
             fn conditional(flag: bool) {
-                let text = "owned";
+                let text = "owned".to_string();
                 loop {
                     if flag {
                         let consumed = text;
@@ -1355,6 +1355,6 @@ fn types_integer_intrinsics_and_rejects_them_on_other_values() {
     assert!(rejected.diagnostics.iter().any(|diagnostic| {
         diagnostic
             .message
-            .contains("integer intrinsic `checked_add` is not available on `string`")
+            .contains("integer intrinsic `checked_add` is not available on `&str`")
     }));
 }

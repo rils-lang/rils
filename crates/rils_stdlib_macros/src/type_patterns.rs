@@ -172,6 +172,7 @@ fn path_tokens(
             ("bool", []) => return Ok(quote!(TypePattern::Bool)),
             ("char", []) => return Ok(quote!(TypePattern::Char)),
             ("string" | "String", []) => return Ok(quote!(TypePattern::String)),
+            ("str", []) => return Ok(quote!(TypePattern::Str)),
             ("f32", []) => return Ok(quote!(TypePattern::F32)),
             ("f64", []) => return Ok(quote!(TypePattern::F64)),
             ("u32", []) => return Ok(quote!(TypePattern::U32)),

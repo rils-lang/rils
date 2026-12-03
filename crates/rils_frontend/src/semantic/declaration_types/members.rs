@@ -51,7 +51,13 @@ impl DeclarationTypeResolver {
     /// Try an explicitly implemented reference Self before automatic dereference.
     /// Impl matching remains exact; coercion belongs to the call's receiver.
     pub fn member_target<'a>(&self, mut target: &'a Type, member: &str) -> &'a Type {
-        while let Type::Reference { inner, .. } = target {
+        while let Type::Reference { mutable, inner } = target {
+            if !*mutable
+                && member == "clone"
+                && matches!(inner.as_ref(), Type::Str | Type::Slice(_))
+            {
+                break;
+            }
             if self.implementations.iter().any(|declaration| {
                 declaration.methods.iter().any(|name| name == member)
                     && self

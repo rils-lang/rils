@@ -59,6 +59,7 @@ impl Type {
             | Self::Float(_)
             | Self::Char
             | Self::String
+            | Self::Str
             | Self::ConstUsize(_) => true,
         }
     }

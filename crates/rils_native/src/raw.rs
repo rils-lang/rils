@@ -179,6 +179,36 @@ pub trait RawVmContext {
         None
     }
 
+    /// Writes a borrowed `&str` directly into an uninitialized `StrRef` VM slot without allocation.
+    ///
+    /// # Safety
+    /// `dst` must point to aligned uninitialized storage for `id`, and `text` must outlive the
+    /// synchronous VM invocation that reads this slot.
+    unsafe fn write_str_ref_slot(
+        &self,
+        _text: &str,
+        _dst: *mut u8,
+        _id: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        Err(RawNativeError::from(
+            "str reference slot bridge is unavailable",
+        ))
+    }
+
+    /// Reads the UTF-8 contents of an initialized `StrRef` VM slot without consuming its lease.
+    ///
+    /// # Safety
+    /// `src` must point to an initialized aligned `StrRef` value of layout `id`.
+    unsafe fn read_str_ref_slot(
+        &self,
+        _src: *const u8,
+        _id: LayoutId,
+    ) -> Result<String, RawNativeError> {
+        Err(RawNativeError::from(
+            "str reference slot bridge is unavailable",
+        ))
+    }
+
     /// Drops an initialized value at `ptr` described by `id`.
     ///
     /// # Safety

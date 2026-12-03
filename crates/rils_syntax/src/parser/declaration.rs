@@ -350,7 +350,7 @@ impl Parser<'_> {
         let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         // An impl names a type; it does not allocate an owned value of that type.
-        let first_type = self.type_annotation_inner(true)?;
+        let first_type = self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?;
         let (trait_name, trait_arguments, target) = if self.take(&TokenKind::For).is_some() {
             let Type::Named { name, arguments } = first_type else {
                 return Err(ParseError {
@@ -358,7 +358,11 @@ impl Parser<'_> {
                     span: start,
                 });
             };
-            (Some(name), arguments, self.type_annotation_inner(true)?)
+            (
+                Some(name),
+                arguments,
+                self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?,
+            )
         } else {
             (None, Vec::new(), first_type)
         };
@@ -380,6 +384,7 @@ impl Parser<'_> {
                 | Type::Array { .. }
                 | Type::ArrayParameter { .. }
                 | Type::Slice(_)
+                | Type::Str
         )) && !(self.capabilities.allow_builtin_attributes
             && matches!(target, Type::Variable(_) | Type::BoundVariable { .. }))
         {

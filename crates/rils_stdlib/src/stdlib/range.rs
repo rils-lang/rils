@@ -62,6 +62,10 @@ mod native {
             self.current
         }
 
+        pub fn bounds(&self) -> (T, T) {
+            (self.current, self.end)
+        }
+
         fn step(&mut self) -> std::option::Option<T> {
             if self.current >= self.end {
                 return None;

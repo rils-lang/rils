@@ -41,7 +41,7 @@ fn generated_string_bridge_borrows_native_and_projected_receivers() {
         .unwrap();
     for receiver in [string("éclair"), native_leaf, projected] {
         assert_eq!(
-            call("core::string::string::len", vec![receiver.clone()])
+            call("core::str::str::len", vec![receiver.clone()])
                 .unwrap()
                 .get_cloned::<usize>()
                 .unwrap(),
@@ -49,8 +49,8 @@ fn generated_string_bridge_borrows_native_and_projected_receivers() {
         );
         assert!(
             call(
-                "core::string::string::contains",
-                vec![receiver.clone(), string("é")]
+                "core::str::str::contains",
+                vec![receiver.clone(), Value::from_static_str("é")]
             )
             .unwrap()
             .get_cloned::<bool>()
@@ -61,7 +61,7 @@ fn generated_string_bridge_borrows_native_and_projected_receivers() {
         let reference =
             Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), false)));
         assert_eq!(
-            call("core::string::string::len", vec![reference.clone()])
+            call("core::str::str::len", vec![reference.clone()])
                 .unwrap()
                 .get_cloned::<usize>()
                 .unwrap(),
@@ -69,7 +69,7 @@ fn generated_string_bridge_borrows_native_and_projected_receivers() {
         );
         assert_eq!(reference.get_cloned::<String>().unwrap(), "éclair");
         let _writing = slot.borrow_mut();
-        let error = call("core::string::string::len", vec![reference.clone()]).unwrap_err();
+        let error = call("core::str::str::len", vec![reference.clone()]).unwrap_err();
         assert!(error.contains("mutably accessed"), "{error}");
     }
     assert!(Value::Dynamic(tuple).is_partially_moved());
@@ -100,69 +100,90 @@ fn call(symbol: &str, arguments: Vec<Value>) -> Result<Value, String> {
 }
 
 #[test]
-fn shared_receiver_methods_consume_owned_pattern_arguments() {
-    let member = rils_builtins::builtin_member("string", "contains").unwrap();
+fn shared_receiver_str_methods_borrow_str_pattern_arguments() {
+    let member = rils_builtins::builtin_member("str", "contains").unwrap();
     assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Shared));
     assert_eq!(member.signature.unwrap().parameters.len(), 1);
+    let receiver = Value::from_static_str("abcdef");
+    let pattern = Value::from_static_str("bcd");
     assert!(
-        runtime_builtins::call_native_symbol("core::string::string::contains", &[])
+        call("core::str::str::contains", vec![receiver.clone(), pattern])
             .unwrap()
-            .unwrap_err()
-            .contains("owned argument frame")
-    );
-    let receiver = string("abcdef");
-    let pattern = string("bcd");
-    let error = call(
-        "core::string::string::contains",
-        vec![receiver.clone(), pattern.clone()],
-    )
-    .unwrap_err();
-    assert!(error.contains("shared"), "{error}");
-    assert!(
-        call(
-            "core::string::string::contains",
-            vec![receiver.clone(), pattern]
-        )
-        .unwrap()
-        .get_cloned::<bool>()
-        .unwrap()
+            .get_cloned::<bool>()
+            .unwrap()
     );
     assert_eq!(receiver.get_cloned::<String>().unwrap(), "abcdef");
 }
 
 #[test]
-fn all_string_members_have_native_bindings() {
-    let declaration = builtin("string").unwrap();
-    let Value::Native(receiver) = string(" abc abc ") else {
-        panic!("string receiver must use native storage");
-    };
-    for method in declaration.members {
-        let symbol = method.native_symbol.unwrap();
-        let signature = method.signature.unwrap();
-        let mut arguments = Vec::new();
-        if method.receiver.is_some() {
-            if !runtime_builtins::requires_owned_native_call(symbol) {
-                assert!(receiver.descriptor().has_method(symbol));
+fn all_string_and_str_members_have_native_bindings() {
+    use rils_execution::{environment::StorageSlot, value::ReferenceValue};
+    use std::{cell::RefCell, rc::Rc};
+    for owner in ["string", "str"] {
+        let declaration = builtin(owner).unwrap();
+        for method in declaration.members {
+            let symbol = method.native_symbol.unwrap();
+            let signature = method.signature.unwrap();
+            let mut arguments = Vec::new();
+            if let Some(receiver_mode) = method.receiver {
+                if owner == "str" {
+                    arguments.push(Value::from_static_str(" abc abc "));
+                } else {
+                    match receiver_mode {
+                        rils_builtins::ReceiverMode::Owned => {
+                            arguments.push(string(" abc abc "));
+                        }
+                        rils_builtins::ReceiverMode::Shared => {
+                            let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+                            slot.borrow_mut().initialize(string(" abc abc "));
+                            arguments.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(slot, false),
+                            )));
+                        }
+                        rils_builtins::ReceiverMode::Mutable => {
+                            let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+                            slot.borrow_mut().initialize(string(" abc abc "));
+                            arguments.push(Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(slot, true),
+                            )));
+                        }
+                    }
+                }
             }
-            arguments.push(string(" abc abc "));
+            for parameter in signature.parameters {
+                arguments.push(match parameter {
+                    TypePattern::Usize => Value::from(rils_execution::value::native_usize(2)),
+                    TypePattern::Char => Value::from(rils_execution::value::native_char('!')),
+                    TypePattern::Named { path: "Range", .. } => {
+                        let range_ty = rils_execution::Type::Named {
+                            name: "Range".into(),
+                            arguments: vec![rils_execution::Type::USIZE],
+                        };
+                        let ctx = runtime_builtins::NativeOwnedContext::default();
+                        ctx.syntax_constructor(
+                            "range",
+                            vec![
+                                Value::from(rils_execution::value::native_usize(0)),
+                                Value::from(rils_execution::value::native_usize(2)),
+                            ],
+                        )
+                        .unwrap_or_else(|error| panic!("range for {range_ty}: {error}"))
+                    }
+                    _ => Value::from_static_str("abc"),
+                });
+            }
+            let result = if runtime_builtins::requires_owned_native_call(symbol) {
+                runtime_builtins::call_native_owned_symbol(
+                    symbol,
+                    arguments,
+                    &runtime_builtins::NativeOwnedContext::default(),
+                )
+                .expect("exported owned string method")
+            } else {
+                call(symbol, arguments)
+            };
+            assert!(result.is_ok(), "{owner}::{}: {result:?}", method.name);
         }
-        for parameter in signature.parameters {
-            arguments.push(match parameter {
-                TypePattern::Usize => Value::from(rils_execution::value::native_usize(2)),
-                _ => string("abc"),
-            });
-        }
-        let result = if runtime_builtins::requires_owned_native_call(symbol) {
-            runtime_builtins::call_native_owned_symbol(
-                symbol,
-                arguments,
-                &runtime_builtins::NativeOwnedContext::default(),
-            )
-            .expect("exported owned string method")
-        } else {
-            call(symbol, arguments)
-        };
-        assert!(result.is_ok(), "{}: {result:?}", method.name);
     }
 }
 
@@ -201,24 +222,22 @@ fn declared_string_default_is_a_receiverless_non_copy_factory() {
 #[test]
 fn string_native_methods_preserve_unicode_and_optional_results() {
     assert_eq!(
-        call("core::string::string::len", vec![string("é")]),
+        call("core::str::str::len", vec![Value::from_static_str("é")]),
         Ok(Value::from(rils_execution::value::native_usize(2)))
     );
     assert_eq!(
-        call("core::string::string::to_uppercase", vec![string("é")]),
+        call(
+            "core::str::str::to_uppercase",
+            vec![Value::from_static_str("é")]
+        ),
         Ok(string("É"))
     );
-    assert_eq!(
-        call("core::string::string::trim", vec![string(" é ")]),
-        Ok(string("é"))
-    );
-    assert!(matches!(
-        call("core::string::string::trim", vec![string(" é ")]).unwrap(),
-        Value::Native(_)
-    ));
+    let trimmed = call("core::str::str::trim", vec![Value::from_static_str(" é ")]).unwrap();
+    assert_eq!(trimmed.get_cloned::<String>().as_deref(), Ok("é"));
+    assert!(trimmed.as_reference().is_some_and(|r| r.is_str_slice()));
     let found = call(
-        "core::string::string::find",
-        vec![string("éé"), string("é")],
+        "core::str::str::find",
+        vec![Value::from_static_str("éé"), Value::from_static_str("é")],
     )
     .unwrap();
     let Value::Dynamic(object) = &found else {

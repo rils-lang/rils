@@ -71,7 +71,7 @@ impl FormatterBuffer {
 
 #[decl_rils(core::fmt)]
 pub(crate) mod native {
-    use super::super::{basic::FormatError, result::Result, string::String};
+    use super::super::{basic::FormatError, result::Result};
 
     /// Diagnostic textual formatting.
     #[rils_trait]
@@ -114,8 +114,8 @@ pub(crate) mod native {
         /// Appends text to this formatting destination.
         #[export_rils]
         #[rils_context(rils_stdlib::stdlib::fmt::context::write_str)]
-        pub fn write_str(&mut self, value: String) -> Result<(), FormatError> {
-            self.0.write_str(&std::string::String::from(value));
+        pub fn write_str(&mut self, value: &str) -> Result<(), FormatError> {
+            self.0.write_str(value);
             Result::Ok(())
         }
 

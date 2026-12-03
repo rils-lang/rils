@@ -36,6 +36,7 @@ pub fn default_plan(ty: &Type) -> Option<DefaultPlan> {
         | Type::BoundVariable { .. } => DefaultPlan::TraitCall(ty.clone()),
         Type::Reference { .. }
         | Type::Slice(_)
+        | Type::Str
         | Type::Function { .. }
         | Type::Result(_, _)
         | Type::Associated { .. }

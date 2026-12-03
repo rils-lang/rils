@@ -31,7 +31,7 @@ impl NativeBridge for Bridge {
     fn input<T: NativeInput>(&self, value: Self::Value) -> Result<T, String> {
         T::decode(value.0)
     }
-    fn with_ref<T: RilsHostType, R>(
+    fn with_ref<T: RilsHostType + ?Sized, R>(
         &self,
         value: &Self::Value,
         call: impl FnOnce(&T) -> R,
@@ -205,11 +205,8 @@ fn input_failure_drops_moved_and_remaining_non_clone_fields_exactly_once() {
         let label_value = if bad_representation {
             DynamicValue::from_rust(label, Tracked(drops.clone())).unwrap()
         } else {
-            DynamicValue::from_rust(
-                label,
-                rils_stdlib::stdlib::string::String::from("owned".to_owned()),
-            )
-            .unwrap()
+            DynamicValue::from_rust(label, rils_stdlib::stdlib::string::String::from("owned"))
+                .unwrap()
         };
         let value = DynamicValue::record(
             root,

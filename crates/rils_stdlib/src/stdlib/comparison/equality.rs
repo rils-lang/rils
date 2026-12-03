@@ -84,6 +84,12 @@ fn plan(
             }
             leaves(&view.leaf()?, &leaf).map(Comparison::Result)
         }
+        (NativeRead::Str(left), NativeRead::Str(right)) => Ok(Comparison::Result(left == right)),
+        (NativeRead::Str(text), other) | (other, NativeRead::Str(text)) => {
+            let equal = crate::stdlib::str_slice::context::with_text(&other, |other| text == other)
+                .unwrap_or(false);
+            Ok(Comparison::Result(equal))
+        }
         (NativeRead::Host(_), _) | (_, NativeRead::Host(_)) => Ok(Comparison::Result(false)),
     }
 }

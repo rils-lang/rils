@@ -65,7 +65,7 @@ fn arrays_move_to_vec_without_cloning_and_copy_storage_is_independent() {
     let leaf = DynamicLayout::of::<Text>(Type::String);
     let raw = "owned buffer".to_owned();
     let address = raw.as_ptr() as usize;
-    let text = Text::from(raw);
+    let text: Text = raw.into();
     let value = array(
         Type::Array {
             element: Box::new(Type::String),

@@ -13,13 +13,13 @@ fn native_registry_collects_vec_and_string_definitions() {
 
     let item = DynamicValue::from_rust(
         layout.sequence_item().unwrap().clone(),
-        rils_stdlib::stdlib::string::String::from("native".to_owned()),
+        rils_stdlib::stdlib::string::String::from("native"),
     )
     .unwrap();
     let cloned = registry.clone_borrowed_element(&item).unwrap();
     assert_eq!(
         cloned
-            .with::<rils_stdlib::stdlib::string::String, _>(|text| text.len())
+            .with::<rils_stdlib::stdlib::string::String, _>(|text| text.as_str().len())
             .unwrap(),
         6
     );

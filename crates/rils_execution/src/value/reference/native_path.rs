@@ -287,6 +287,7 @@ impl ReferenceValue {
                 let value = external.snapshot()?;
                 super::super::borrowed::native_codec(&value)
             }
+            ReferenceTarget::StrSlice { .. } => Ok(None),
         }
     }
 

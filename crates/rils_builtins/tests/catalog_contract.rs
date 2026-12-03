@@ -32,7 +32,7 @@ fn context_entries_supply_macro_policies_signatures_and_capabilities() {
     }
     assert_eq!(
         names,
-        std::collections::HashSet::from(["print", "println", "assert"])
+        std::collections::HashSet::from(["print", "println", "assert", "format"])
     );
     assert!(rils_builtins::builtin_function("type_of").is_none());
 }
@@ -603,21 +603,33 @@ fn rils_standard_library_files_supply_type_member_and_variant_metadata() {
 
     let string = builtin("string").expect("string declaration");
     assert_eq!(string.kind, BuiltinKind::Primitive);
-    assert_eq!(string.documentation, "An owned UTF-8 string.");
-    assert_eq!(
-        string.member("split").expect("string::split").native_symbol,
-        Some("core::string::string::split")
-    );
+    assert_eq!(string.documentation, "An owned, growable UTF-8 string.");
     assert_eq!(
         string
+            .member("push_str")
+            .expect("string::push_str")
+            .native_symbol,
+        Some("core::string::string::push_str")
+    );
+    let str_slice = builtin("str").expect("str declaration");
+    assert_eq!(str_slice.kind, BuiltinKind::Primitive);
+    assert_eq!(
+        str_slice.member("split").expect("str::split").native_symbol,
+        Some("core::str::str::split")
+    );
+    assert_eq!(
+        str_slice
             .member("split")
-            .expect("string::split")
+            .expect("str::split")
             .signature
             .expect("split signature")
             .result,
         TypePattern::Named {
             path: "Iter",
-            arguments: &[TypePattern::String],
+            arguments: &[TypePattern::Reference {
+                mutable: false,
+                inner: &TypePattern::Str,
+            }],
         }
     );
 

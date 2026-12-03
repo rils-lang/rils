@@ -30,6 +30,15 @@ impl Method<'_> {
         })
     }
 
+    pub fn context_handler(&self) -> syn::Result<Option<Path>> {
+        let marker = self
+            .item
+            .attrs
+            .iter()
+            .find(|attr| attr.path().is_ident("rils_context"));
+        marker.map(|attr| attr.parse_args()).transpose()
+    }
+
     pub fn trait_path(&self) -> Option<&Path> {
         self.implementation
             .and_then(|item| item.trait_.as_ref())
@@ -186,21 +195,16 @@ impl Definition {
                 ));
             }
             if item.sig.receiver().is_some_and(|receiver| {
-                receiver.reference.is_some() && receiver.mutability.is_some()
+                receiver.reference.is_some()
+                    && receiver.mutability.is_some()
+                    && !item
+                        .attrs
+                        .iter()
+                        .any(|attr| attr.path().is_ident("rils_context"))
             }) {
                 return Err(Error::new_spanned(
                     item,
-                    "string native receiver must be self, mut self or &self",
-                ));
-            }
-            if item
-                .attrs
-                .iter()
-                .any(|attr| attr.path().is_ident("rils_return"))
-            {
-                return Err(Error::new_spanned(
-                    item,
-                    "string return types are derived from the Rust signature",
+                    "string mutable receiver requires #[rils_context(...)]",
                 ));
             }
             if !symbols.insert(method.symbol()) {

@@ -305,6 +305,11 @@ impl Checker<'_> {
                     if let Some((root, _)) = place_root(object)
                         && let Some(binding) = self.lookup(&root)
                         && binding.ty.contains_reference()
+                        && self.receiver_mode(
+                            self.expression_types.get(object),
+                            name,
+                            Some(arguments),
+                        ) == Some(ReceiverMode::Mutable)
                     {
                         receiver_root_container = Some((root, true));
                     }
@@ -375,72 +380,146 @@ impl Checker<'_> {
                             | "pop_back"
                     )
                 );
+                let is_shared_value_extract = matches!(
+                    call_method_name,
+                    Some(
+                        "clone"
+                            | "get_cloned"
+                            | "first_key_cloned"
+                            | "last_key_cloned"
+                            | "peek_cloned"
+                            | "keys_cloned"
+                            | "values_cloned"
+                    )
+                );
+                let borrows_from_receiver_only = match callee.as_ref() {
+                    Expr::Member { object, name, .. } => self
+                        .expression_types
+                        .get(object)
+                        .and_then(|ty| crate::standard_library::builtin_member_for_type(ty, name))
+                        .is_some_and(|member| member.borrows_from_receiver_only),
+                    _ => false,
+                };
+                let receiver_is_str_ref = match callee.as_ref() {
+                    Expr::Member { object, .. } => {
+                        self.expression_types.get(object) == Some(&Type::str_ref())
+                    }
+                    _ => false,
+                };
                 let result_type = self.expression_types.get(expression);
-                let result_has_ref = result_type.is_some_and(Type::contains_reference);
+                let result_has_ref = result_type.is_some_and(is_early_droppable_ref_type);
                 let mut result_loans = Vec::new();
                 let mut discarded_loans = Vec::new();
                 let mut result_region: Option<RegionId> = None;
-                let merge_region = |region: Option<RegionId>, dst: &mut Option<RegionId>| {
-                    if let Some(r) = region {
-                        *dst = Some(match *dst {
-                            None => r,
-                            Some(existing) => self.shorter_region(existing, r),
-                        });
-                    }
-                };
+                let merge_region =
+                    |this: &Self, region: Option<RegionId>, dst: &mut Option<RegionId>| {
+                        if let Some(r) = region {
+                            *dst = Some(match *dst {
+                                None => r,
+                                Some(existing) => this.shorter_region(existing, r),
+                            });
+                        }
+                    };
                 if result_has_ref {
-                    for (index, value) in values.iter().enumerate() {
-                        // UFCS `Iterator::next(&mut cursor)` / `Option::take(&mut opt)` borrows
-                        // the receiver mutably only for the duration of the call; yielded/extracted
-                        // references inherit the receiver's upstream loans, not `&mut receiver`.
-                        if is_container_extract
-                            && index == 0
-                            && receiver.is_none()
-                            && value.loans.len() > 1
-                            && self.loans[value.loans[0].0 as usize].mutable
-                        {
-                            discarded_loans.push(value.loans[0]);
-                            result_loans.extend_from_slice(&value.loans[1..]);
-                            if let Expr::Borrow { target, .. } = &arguments[0]
-                                && let Some((root, _)) = place_root(target)
-                                && let Some(upstream) =
-                                    self.lookup(&root).and_then(|b| b.reference_region)
+                    if borrows_from_receiver_only {
+                        for value in values {
+                            self.discard(value);
+                        }
+                    } else {
+                        for (index, value) in values.iter().enumerate() {
+                            // UFCS `Iterator::next(&mut cursor)` / `Option::take(&mut opt)` borrows
+                            // the receiver mutably only for the duration of the call; yielded/extracted
+                            // references inherit the receiver's upstream loans, not `&mut receiver`.
+                            if is_container_extract
+                                && index == 0
+                                && receiver.is_none()
+                                && !value.loans.is_empty()
+                                && self.loans[value.loans[0].0 as usize].mutable
                             {
-                                merge_region(Some(upstream), &mut result_region);
+                                discarded_loans.push(value.loans[0]);
+                                result_loans.extend_from_slice(&value.loans[1..]);
+                                if let Expr::Borrow { target, .. } = &arguments[0]
+                                    && let Some((root, _)) = place_root(target)
+                                    && let Some(binding) = self.lookup(&root)
+                                {
+                                    merge_region(
+                                        self,
+                                        binding.reference_region,
+                                        &mut result_region,
+                                    );
+                                } else {
+                                    merge_region(self, value.reference_region, &mut result_region);
+                                }
+                            } else if is_shared_value_extract
+                                && index == 0
+                                && receiver.is_none()
+                                && !value.loans.is_empty()
+                                && !self.loans[value.loans[0].0 as usize].mutable
+                                && matches!(&arguments[0], Expr::Borrow { mutable: false, .. })
+                            {
+                                // UFCS `Clone::clone(&x)` / `Vec::get_cloned(&v, i)` borrows `x`
+                                // only for the duration of the call; cloned references inherit
+                                // `x`'s upstream region/loans (None for static `&str`), not `&x`.
+                                discarded_loans.push(value.loans[0]);
+                                result_loans.extend_from_slice(&value.loans[1..]);
+                                if let Expr::Borrow { target, .. } = &arguments[0]
+                                    && let Some((root, _)) = place_root(target)
+                                    && let Some(binding) = self.lookup(&root)
+                                {
+                                    merge_region(
+                                        self,
+                                        binding.reference_region,
+                                        &mut result_region,
+                                    );
+                                } else {
+                                    merge_region(self, value.reference_region, &mut result_region);
+                                }
                             } else {
-                                merge_region(value.reference_region, &mut result_region);
+                                result_loans.extend_from_slice(&value.loans);
+                                merge_region(self, value.reference_region, &mut result_region);
                             }
-                        } else {
-                            result_loans.extend_from_slice(&value.loans);
-                            merge_region(value.reference_region, &mut result_region);
                         }
                     }
                     if let Some(ref recv) = receiver {
                         if is_container_extract
-                            && recv.loans.len() > 1
+                            && !recv.loans.is_empty()
                             && self.loans[recv.loans[0].0 as usize].mutable
                         {
                             discarded_loans.push(recv.loans[0]);
                             result_loans.extend_from_slice(&recv.loans[1..]);
                             if let Expr::Member { object, .. } = callee.as_ref()
                                 && let Some((root, _)) = place_root(object)
-                                && let Some(upstream) =
-                                    self.lookup(&root).and_then(|b| b.reference_region)
+                                && let Some(binding) = self.lookup(&root)
                             {
-                                merge_region(Some(upstream), &mut result_region);
+                                merge_region(self, binding.reference_region, &mut result_region);
                             } else {
-                                merge_region(recv.reference_region, &mut result_region);
+                                merge_region(self, recv.reference_region, &mut result_region);
+                            }
+                        } else if (is_shared_value_extract
+                            || (borrows_from_receiver_only && receiver_is_str_ref))
+                            && !recv.loans.is_empty()
+                            && !self.loans[recv.loans[0].0 as usize].mutable
+                        {
+                            // Shared extraction (`x.clone()`, `v.get_cloned(i)`) or slicing an
+                            // existing `&str` (`s.trim()`) borrows the local binding only for the
+                            // call; the result inherits the binding's upstream region/loans.
+                            discarded_loans.push(recv.loans[0]);
+                            result_loans.extend_from_slice(&recv.loans[1..]);
+                            if let Expr::Member { object, .. } = callee.as_ref()
+                                && let Some((root, _)) = place_root(object)
+                                && let Some(binding) = self.lookup(&root)
+                            {
+                                merge_region(self, binding.reference_region, &mut result_region);
                             }
                         } else {
                             result_loans.extend_from_slice(&recv.loans);
-                            merge_region(recv.reference_region, &mut result_region);
+                            merge_region(self, recv.reference_region, &mut result_region);
                         }
                     }
                     if !discarded_loans.is_empty() {
                         self.remove_in_flight(&discarded_loans);
                     }
-                }
-                if !result_has_ref {
+                } else {
                     for value in values {
                         self.discard(value);
                     }

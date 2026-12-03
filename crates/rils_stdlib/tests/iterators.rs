@@ -14,32 +14,11 @@ fn owned_and_borrowed_rust_iterator_adapters_advance_in_order() {
 }
 
 #[test]
-fn string_iterators_yield_on_demand_with_rust_matching_edges() {
-    let text = RilsString::from("é\r\nthird\n".to_owned());
-    assert_eq!(
-        text.chars().collect::<Vec<_>>(),
-        "é\r\nthird\n".chars().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        text.bytes().collect::<Vec<_>>(),
-        "é\r\nthird\n".bytes().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        text.lines().map(String::from).collect::<Vec<_>>(),
-        "é\r\nthird\n"
-            .lines()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    );
-    for pattern in ["", "é", "missing", "\n"] {
-        let actual = text
-            .split(RilsString::from(pattern.to_owned()))
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let expected = "é\r\nthird\n"
-            .split(pattern)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        assert_eq!(actual, expected, "pattern {pattern:?}");
-    }
+fn string_owned_mutation_methods_match_rust() {
+    let mut text = RilsString::from("é");
+    text.push('\n');
+    text.push_str("third");
+    assert_eq!(text.as_str(), "é\nthird");
+    text.clear();
+    assert_eq!(text.as_str(), "");
 }

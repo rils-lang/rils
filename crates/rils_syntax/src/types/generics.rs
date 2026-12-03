@@ -59,6 +59,15 @@ pub fn infer_generic_arguments(
             },
         ) => infer_generic_arguments(expected, actual, bindings),
         (
+            Type::Reference {
+                mutable: false,
+                inner,
+            },
+            Type::Reference { inner: actual, .. },
+        ) if matches!(inner.as_ref(), Type::Str) && matches!(actual.as_ref(), Type::String) => {
+            Ok(())
+        }
+        (
             Type::Reference { mutable, inner },
             Type::Reference {
                 mutable: actual_mut,

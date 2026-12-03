@@ -26,7 +26,7 @@ fn sum_and_string_native_signatures_keep_their_distinct_results() {
     )
     .unwrap();
     let string = erased_builtin_member_signature(
-        rils_builtins::native_member("core::string::string::replace").unwrap(),
+        rils_builtins::native_member("core::str::str::replace").unwrap(),
     )
     .unwrap();
 

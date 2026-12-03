@@ -168,6 +168,7 @@ pub enum Type {
     FloatInference(ExprId),
     Char,
     String,
+    Str,
     Tuple(Vec<Type>),
     Array {
         element: Box<Type>,
@@ -235,6 +236,14 @@ impl Type {
     pub const F64: Self = Self::Float(FloatType::F64);
     pub const USIZE: Self = Self::Integer(IntegerType::Usize);
 
+    /// Shared string slice `&str`.
+    pub fn str_ref() -> Self {
+        Self::Reference {
+            mutable: false,
+            inner: Box::new(Self::Str),
+        }
+    }
+
     /// The concrete type denoted by a primitive type name in source code.
     pub fn from_primitive_name(name: &str) -> Option<Self> {
         match name {
@@ -242,6 +251,7 @@ impl Type {
             "bool" => Some(Self::Bool),
             "char" => Some(Self::Char),
             "string" => Some(Self::String),
+            "str" => Some(Self::Str),
             name => IntegerType::from_name(name)
                 .map(Self::Integer)
                 .or_else(|| FloatType::from_name(name).map(Self::Float)),
@@ -505,6 +515,20 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
             if name == "Vec" && arguments.len() == 1 =>
         {
             Some(Type::Slice(Box::new(merge_types(expected, &arguments[0])?)))
+        }
+        (
+            Type::Reference {
+                mutable: false,
+                inner: expected_inner,
+            },
+            Type::Reference {
+                inner: actual_inner,
+                ..
+            },
+        ) if matches!(expected_inner.as_ref(), Type::Str)
+            && matches!(actual_inner.as_ref(), Type::String) =>
+        {
+            Some(Type::str_ref())
         }
         (
             Type::Reference {

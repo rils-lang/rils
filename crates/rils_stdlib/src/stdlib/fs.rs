@@ -24,9 +24,8 @@ mod native {
 
     /// Reads a UTF-8 file.
     #[rils_fn]
-    pub fn read_to_string(path: String) -> Result<String, rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        match convert(&path, std::fs::read_to_string(&path)) {
+    pub fn read_to_string(path: &str) -> Result<String, rils_stdlib::stdlib::io::Error> {
+        match convert(path, std::fs::read_to_string(path)) {
             Result::Ok(value) => Result::Ok(value.into()),
             Result::Err(error) => Result::Err(error),
         }
@@ -34,79 +33,63 @@ mod native {
 
     /// Writes a UTF-8 file.
     #[rils_fn]
-    pub fn write(path: String, contents: String) -> Result<(), rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        let contents: std::string::String = contents.into();
-        convert(&path, std::fs::write(&path, contents))
+    pub fn write(path: &str, contents: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::write(path, contents))
     }
 
     /// Appends to a UTF-8 file.
     #[rils_fn]
-    pub fn append(path: String, contents: String) -> Result<(), rils_stdlib::stdlib::io::Error> {
+    pub fn append(path: &str, contents: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
         use std::io::Write;
-        let path: std::string::String = path.into();
-        let contents: std::string::String = contents.into();
         let result = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&path)
+            .open(path)
             .and_then(|mut file| file.write_all(contents.as_bytes()));
-        convert(&path, result)
+        convert(path, result)
     }
 
     /// Checks whether a path exists.
     #[rils_fn]
-    pub fn try_exists(path: String) -> Result<bool, rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        convert(&path, std::path::Path::new(&path).try_exists())
+    pub fn try_exists(path: &str) -> Result<bool, rils_stdlib::stdlib::io::Error> {
+        convert(path, std::path::Path::new(path).try_exists())
     }
 
     /// Creates a directory tree.
     #[rils_fn]
-    pub fn create_dir_all(path: String) -> Result<(), rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        convert(&path, std::fs::create_dir_all(&path))
+    pub fn create_dir_all(path: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::create_dir_all(path))
     }
 
     /// Removes a file.
     #[rils_fn]
-    pub fn remove_file(path: String) -> Result<(), rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        convert(&path, std::fs::remove_file(&path))
+    pub fn remove_file(path: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::remove_file(path))
     }
 
     /// Removes an empty directory.
     #[rils_fn]
-    pub fn remove_dir(path: String) -> Result<(), rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        convert(&path, std::fs::remove_dir(&path))
+    pub fn remove_dir(path: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::remove_dir(path))
     }
 
     /// Lists directory entries.
     #[rils_fn]
-    pub fn read_dir(path: String) -> Result<Vec<String>, rils_stdlib::stdlib::io::Error> {
-        let path: std::string::String = path.into();
-        let result = std::fs::read_dir(&path).and_then(|entries| {
+    pub fn read_dir(path: &str) -> Result<Vec<String>, rils_stdlib::stdlib::io::Error> {
+        let result = std::fs::read_dir(path).and_then(|entries| {
             let mut paths = entries
                 .map(|entry| {
                     entry.and_then(|entry| {
-                        entry
-                            .path()
-                            .to_str()
-                            .map(|path| String::from(path.to_owned()))
-                            .ok_or_else(|| {
-                                std::io::Error::new(
-                                    std::io::ErrorKind::InvalidData,
-                                    "non-UTF-8 path",
-                                )
-                            })
+                        entry.path().to_str().map(String::from).ok_or_else(|| {
+                            std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 path")
+                        })
                     })
                 })
                 .collect::<std::io::Result<Vec<_>>>()?;
             paths.sort();
             Ok(paths)
         });
-        convert(&path, result)
+        convert(path, result)
     }
 }
 

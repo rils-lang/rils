@@ -30,6 +30,7 @@ pub(crate) fn copy<T: RilsHostType + Copy>(value: &Value) -> Result<T, String> {
     with_referent(value, |value| match value {
         Read::Leaf(leaf) => T::with_leaf_ref(&leaf, |value| *value),
         Read::View(view) => T::with_composed_ref(view, |value| *value),
+        Read::Str(_) => Err("str slice is not a Copy host value".into()),
         Read::Host(_) => Err("host object has no declared native borrow view".into()),
     })?
 }

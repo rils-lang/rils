@@ -27,6 +27,7 @@ pub(crate) fn native_codec(
 pub enum Read<'a> {
     View(DynamicValueRef<'a>),
     Leaf(NativeLeafRef<'a>),
+    Str(&'a str),
     Host(&'a std::rc::Rc<super::HostObject>),
 }
 

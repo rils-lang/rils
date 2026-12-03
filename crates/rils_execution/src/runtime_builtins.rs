@@ -65,7 +65,11 @@ pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Va
                 Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable)
             ) && member.signature.is_some_and(|signature| {
                 signature.parameters.iter().all(|parameter| {
-                    matches!(parameter, rils_builtins::TypePattern::Reference { .. })
+                    matches!(
+                        parameter,
+                        rils_builtins::TypePattern::Reference { .. }
+                            | rils_builtins::TypePattern::KeyRef(_)
+                    )
                 })
             })
         });

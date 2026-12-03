@@ -222,6 +222,9 @@ impl ReferenceValue {
     }
 
     pub(crate) fn clone_referent(&self) -> Result<Value, String> {
+        if matches!(&self.target, ReferenceTarget::StrSlice { .. }) {
+            return Ok(Value::from_reference(Rc::new(self.reborrow(false)?)));
+        }
         if let ReferenceTarget::Storage(target) = &self.target {
             let cloned = target
                 .try_borrow()

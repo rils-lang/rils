@@ -466,13 +466,32 @@ impl<'a> Checker<'a> {
                 for element in elements {
                     self.expression(element);
                 }
-                for pair in elements.windows(2) {
-                    self.expect(
-                        &self.ty(&pair[0]),
-                        self.ty(&pair[1]),
-                        pair[1].span(),
-                        "array element",
-                    );
+                if elements.len() > 1 {
+                    let expected_element = match self.ty(expression) {
+                        Type::Array { element, .. } => Some(*element),
+                        _ => None,
+                    };
+                    if let Some(expected) = expected_element
+                        && expected != Type::Unknown
+                    {
+                        for element in elements {
+                            self.expect(
+                                &expected,
+                                self.ty(element),
+                                element.span(),
+                                "array element",
+                            );
+                        }
+                    } else {
+                        for pair in elements.windows(2) {
+                            self.expect(
+                                &self.ty(&pair[0]),
+                                self.ty(&pair[1]),
+                                pair[1].span(),
+                                "array element",
+                            );
+                        }
+                    }
                 }
                 if let Some(repeat) = repeat {
                     self.expression(repeat);
@@ -532,7 +551,21 @@ impl<'a> Checker<'a> {
                     UnaryOp::Not | UnaryOp::Negate => self.check_unary(*operator, operand, *span),
                     UnaryOp::Dereference => {
                         let ty = self.ty(operand);
-                        if !matches!(
+                        if matches!(
+                            &ty,
+                            Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::Str | Type::Slice(_))
+                        ) {
+                            self.diagnostic(
+                                format!(
+                                    "cannot dereference unsized type `{}`",
+                                    match &ty {
+                                        Type::Reference { inner, .. } => inner.as_ref(),
+                                        _ => unreachable!(),
+                                    }
+                                ),
+                                *span,
+                            );
+                        } else if !matches!(
                             ty,
                             Type::Reference { .. } | Type::Unknown | Type::Variable(_)
                         ) {
@@ -739,17 +772,34 @@ impl<'a> Checker<'a> {
                         && !crate::control_flow::block_diverges(then_branch)
                         && !crate::control_flow::expression_diverges(else_branch)
                     {
-                        self.expect(
-                            &self.ty(then_value),
-                            self.ty(else_branch),
-                            else_branch.span(),
-                            "if branch",
-                        );
+                        let merged = self.ty(expression);
+                        if merged != Type::Unknown {
+                            self.expect(
+                                &merged,
+                                self.ty(then_value),
+                                then_value.span(),
+                                "if branch",
+                            );
+                            self.expect(
+                                &merged,
+                                self.ty(else_branch),
+                                else_branch.span(),
+                                "if branch",
+                            );
+                        } else {
+                            self.expect(
+                                &self.ty(then_value),
+                                self.ty(else_branch),
+                                else_branch.span(),
+                                "if branch",
+                            );
+                        }
                     }
                 }
             }
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
+                let merged = self.ty(expression);
                 let mut first = None;
                 for arm in arms {
                     self.check_pattern_fields(&arm.pattern);
@@ -757,7 +807,14 @@ impl<'a> Checker<'a> {
                     if crate::control_flow::expression_diverges(&arm.expression) {
                         continue;
                     }
-                    if let Some(expected) = &first {
+                    if merged != Type::Unknown {
+                        self.expect(
+                            &merged,
+                            self.ty(&arm.expression),
+                            arm.expression.span(),
+                            "match arm",
+                        );
+                    } else if let Some(expected) = &first {
                         self.expect(
                             expected,
                             self.ty(&arm.expression),

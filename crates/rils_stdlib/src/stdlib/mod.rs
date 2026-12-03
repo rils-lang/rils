@@ -20,6 +20,7 @@ pub mod range;
 pub mod rc;
 pub mod result;
 pub mod slice;
+pub mod str_slice;
 pub mod string;
 pub mod structural;
 pub mod traits;

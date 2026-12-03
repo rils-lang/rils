@@ -13,6 +13,8 @@ const ITEM_REF: TypePattern = TypePattern::Reference {
     mutable: false,
     inner: &ITEM,
 };
+const QUERY_KEY: TypePattern = TypePattern::KeyRef("K");
+const QUERY_ITEM: TypePattern = TypePattern::KeyRef("T");
 const SELF_REF: TypePattern = TypePattern::Reference {
     mutable: false,
     inner: &TypePattern::SelfType,
@@ -200,19 +202,19 @@ fn map_signatures_preserve_distinct_key_and_value_parameters() {
             (
                 "remove",
                 ReceiverMode::Mutable,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Option(&VALUE),
             ),
             (
                 "contains_key",
                 ReceiverMode::Shared,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Bool,
             ),
             (
                 "get_cloned",
                 ReceiverMode::Shared,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Option(&VALUE),
             ),
         ] {
@@ -258,13 +260,13 @@ fn set_signatures_keep_element_identity_and_self_results() {
             (
                 "remove",
                 ReceiverMode::Mutable,
-                &[ITEM_REF][..],
+                &[QUERY_ITEM][..],
                 TypePattern::Bool,
             ),
             (
                 "contains",
                 ReceiverMode::Shared,
-                &[ITEM_REF][..],
+                &[QUERY_ITEM][..],
                 TypePattern::Bool,
             ),
             (
