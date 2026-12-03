@@ -87,10 +87,12 @@ pub(in crate::image) struct CompiledPlace {
 pub(in crate::image) struct FastParamCopy {
     pub(in crate::image) src_off: u32,
     pub(in crate::image) dst_off: u32,
-    pub(in crate::image) size: u32,
+    pub(in crate::image) size: u16,
+    /// Caller drop-bit to clear when moving a 16-byte `VmRef` param (`u16::MAX` = bitwise Copy).
+    pub(in crate::image) clear_src_bit: u16,
 }
 
-/// Side-table payload for [`VmOp::CallDirectFast`] (trivial-Copy callee with zero drop/borrow setup).
+/// Side-table payload for [`VmOp::CallDirectFast`] (trivial-Copy or fast-ref callee).
 #[derive(Clone, Copy, Debug)]
 pub(in crate::image) struct CallDirectFastData {
     pub(in crate::image) dst_off: u32,
@@ -114,6 +116,8 @@ pub(in crate::image) struct CallValueData {
     pub(in crate::image) dst: SlotRef,
     pub(in crate::image) callee: SlotRef,
     pub(in crate::image) args_idx: u32,
+    /// Fused inline local holding `VmCallable` (`u32::MAX` = read from `callee` register).
+    pub(in crate::image) callee_local: u32,
 }
 
 /// Side-table payload for [`VmOp::CallNativeRaw`].
@@ -197,6 +201,49 @@ pub(in crate::image) enum VmOp {
         cap_off: u32,
         src_off: u32,
         alive_bit: u32,
+    },
+    /// Fast inline stack local borrow (`BorrowHeader::inc_borrow` + 16B `VmRef` write + drop bit).
+    /// `dst_bit_mut`: bit 15 = `mutable`, bits 0..15 = destination drop bit.
+    /// `local_bit`: `u16::MAX` when no init check needed, else local's single drop bit.
+    BorrowLocalFast {
+        dst_off: u16,
+        src_off: u16,
+        hdr_idx: u16,
+        dst_bit_mut: u16,
+        local_bit: u16,
+    },
+    /// Direct 4-byte Copy read through an inline `VmRef` local (+ static field offset).
+    /// `place_idx == u16::MAX` signals a bare `*local` deref (no field steps).
+    DerefFieldCopy4 {
+        dst_off: u16,
+        ref_off: u16,
+        field_off: u16,
+        alive_bit: u16,
+        place_idx: u16,
+    },
+    /// Direct 8-byte Copy read through an inline `VmRef` local (+ static field offset).
+    DerefFieldCopy8 {
+        dst_off: u16,
+        ref_off: u16,
+        field_off: u16,
+        alive_bit: u16,
+        place_idx: u16,
+    },
+    /// Direct 4-byte Copy write through a mutable inline `VmRef` local (+ static field offset).
+    StoreDerefFieldCopy4 {
+        ref_off: u16,
+        src_off: u16,
+        field_off: u16,
+        alive_bit: u16,
+        place_idx: u16,
+    },
+    /// Direct 8-byte Copy write through a mutable inline `VmRef` local (+ static field offset).
+    StoreDerefFieldCopy8 {
+        ref_off: u16,
+        src_off: u16,
+        field_off: u16,
+        alive_bit: u16,
+        place_idx: u16,
     },
     DropLocal {
         local: u32,
@@ -434,6 +481,16 @@ pub(in crate::image) enum VmOp {
         src_off: u32,
     },
     ReturnCopy8 {
+        src_off: u32,
+    },
+    /// In-place return for `is_fast_closure_frame` / `is_fast_ref_frame` returning `()`.
+    ReturnFastDropUnit,
+    /// In-place return for `is_fast_closure_frame` / `is_fast_ref_frame` returning 4B Copy.
+    ReturnFastDrop4 {
+        src_off: u32,
+    },
+    /// In-place return for `is_fast_closure_frame` / `is_fast_ref_frame` returning 8B Copy.
+    ReturnFastDrop8 {
         src_off: u32,
     },
     MatchFail,

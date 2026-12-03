@@ -111,6 +111,144 @@ pub(super) fn try_fold_store_place(
     Some(copy_bitwise_op(dst_off, src.byte_offset, leaf_layout.size))
 }
 
+/// Folds `TakePlace` through an inline `VmRef` local (`[DerefRef, Field*]`) with a 4B/8B
+/// bitwise-Copy leaf into `DerefFieldCopy4` / `DerefFieldCopy8`, preserving `place_idx` for rare
+/// `Dynamic` fallback.
+pub(super) fn try_fold_deref_take_place(
+    place: &CompiledPlace,
+    place_idx: u32,
+    dst: SlotRef,
+    place_layout: Option<LayoutId>,
+    plan: &FramePlan,
+    layouts: &LayoutTable,
+) -> Option<VmOp> {
+    let leaf_layout_id = place_layout?;
+    if leaf_layout_id != dst.layout_id || dst.drop_bit_len != 0 {
+        return None;
+    }
+    let slot = plan.local_slots[place.local as usize];
+    if slot.storage_kind != LocalStorageKind::Inline
+        || slot.borrow_header_index != u16::MAX
+        || slot.drop_bit_len != 1
+    {
+        return None;
+    }
+    if !matches!(layouts.get(slot.layout_id).kind, VmLayoutKind::VmRef { .. }) {
+        return None;
+    }
+    let leaf_layout = layouts.get(leaf_layout_id);
+    if !leaf_layout.is_bitwise_copy() || leaf_layout.contains_refs() {
+        return None;
+    }
+    if !matches!(
+        place.steps.first(),
+        Some(CompiledPlaceStep::DerefRef { .. })
+    ) {
+        return None;
+    }
+    let mut total_offset = 0u32;
+    for step in &place.steps[1..] {
+        let CompiledPlaceStep::Field { offset, .. } = step else {
+            return None;
+        };
+        total_offset = total_offset.checked_add(*offset)?;
+    }
+    let dst_off = u16::try_from(dst.byte_offset).ok()?;
+    let ref_off = u16::try_from(slot.byte_offset).ok()?;
+    let field_off = u16::try_from(total_offset).ok()?;
+    let place_idx = u16::try_from(place_idx).ok()?;
+    if place_idx == u16::MAX {
+        return None;
+    }
+    match leaf_layout.size {
+        4 => Some(VmOp::DerefFieldCopy4 {
+            dst_off,
+            ref_off,
+            field_off,
+            alive_bit: slot.drop_bit_start,
+            place_idx,
+        }),
+        8 => Some(VmOp::DerefFieldCopy8 {
+            dst_off,
+            ref_off,
+            field_off,
+            alive_bit: slot.drop_bit_start,
+            place_idx,
+        }),
+        _ => None,
+    }
+}
+
+/// Folds `StorePlace` through an inline `&mut T` local (`[DerefRef, Field*]`) with a 4B/8B
+/// bitwise-Copy leaf into `StoreDerefFieldCopy4` / `StoreDerefFieldCopy8`.
+pub(super) fn try_fold_deref_store_place(
+    place: &CompiledPlace,
+    place_idx: u32,
+    src: SlotRef,
+    place_layout: Option<LayoutId>,
+    plan: &FramePlan,
+    layouts: &LayoutTable,
+) -> Option<VmOp> {
+    let leaf_layout_id = place_layout?;
+    if leaf_layout_id != src.layout_id || src.drop_bit_len != 0 {
+        return None;
+    }
+    let slot = plan.local_slots[place.local as usize];
+    if slot.storage_kind != LocalStorageKind::Inline
+        || slot.borrow_header_index != u16::MAX
+        || slot.drop_bit_len != 1
+    {
+        return None;
+    }
+    if !matches!(
+        layouts.get(slot.layout_id).kind,
+        VmLayoutKind::VmRef { mutable: true, .. }
+    ) {
+        return None;
+    }
+    let leaf_layout = layouts.get(leaf_layout_id);
+    if !leaf_layout.is_bitwise_copy() || leaf_layout.contains_refs() {
+        return None;
+    }
+    if !matches!(
+        place.steps.first(),
+        Some(CompiledPlaceStep::DerefRef { .. })
+    ) {
+        return None;
+    }
+    let mut total_offset = 0u32;
+    for step in &place.steps[1..] {
+        let CompiledPlaceStep::Field { offset, .. } = step else {
+            return None;
+        };
+        total_offset = total_offset.checked_add(*offset)?;
+    }
+    let ref_off = u16::try_from(slot.byte_offset).ok()?;
+    let src_off = u16::try_from(src.byte_offset).ok()?;
+    let field_off = u16::try_from(total_offset).ok()?;
+    let place_idx = u16::try_from(place_idx).ok()?;
+    if place_idx == u16::MAX {
+        return None;
+    }
+    match leaf_layout.size {
+        4 => Some(VmOp::StoreDerefFieldCopy4 {
+            ref_off,
+            src_off,
+            field_off,
+            alive_bit: slot.drop_bit_start,
+            place_idx,
+        }),
+        8 => Some(VmOp::StoreDerefFieldCopy8 {
+            ref_off,
+            src_off,
+            field_off,
+            alive_bit: slot.drop_bit_start,
+            place_idx,
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn ensure_layouts_compatible(
     src: LayoutId,
     dst: LayoutId,

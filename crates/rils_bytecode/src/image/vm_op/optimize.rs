@@ -12,6 +12,7 @@ use super::{
 };
 use crate::image::{
     BytecodeError, BytecodeFunction, FramePlan, Instruction, LayoutTable, LocalStorageKind,
+    VmLayoutKind,
 };
 
 pub(super) const USIZE_BYTES: u32 = std::mem::size_of::<usize>() as u32;
@@ -27,8 +28,8 @@ pub(super) fn optimize_and_finalize(
     spans: &mut Vec<Span>,
     cold_ops: &[ColdOp],
     call_directs: &mut [CallDirectData],
-    call_values: &[CallValueData],
-    fast_calls: &[CallDirectFastData],
+    call_values: &mut [CallValueData],
+    fast_calls: &mut [CallDirectFastData],
     fast_param_copies: &mut [FastParamCopy],
     raw_native_calls: &[CallNativeRawData],
     iter_nexts: &[IterNextData],
@@ -51,7 +52,10 @@ pub(super) fn optimize_and_finalize(
     let pure_copy_sizes = collect_pure_copy_sizes(function, plan, layouts, frame_len);
     let is_leader = compute_leaders(ops, switch_tables);
 
-    // Pass 1: intra-block Copy4/Copy8 & immediate forwarding + immediate arithmetic fusion.
+    // Pass 0: fuse `TakeLocal(&Copy) + Deref` and `TakeLocal(Callable) + ... + CallValue`.
+    pass_fuse_local_deref_and_call_value(ops, &is_leader, plan, layouts, cold_ops, call_values);
+
+    // Pass 1: intra-block Copy4/Copy8, capture & immediate forwarding + immediate arithmetic fusion.
     pass_forward_and_fuse_imm(
         ops,
         &is_leader,
@@ -69,6 +73,7 @@ pub(super) fn optimize_and_finalize(
     let mut read_counts = vec![0u32; frame_len];
     count_reads(
         ops,
+        plan,
         cold_ops,
         call_directs,
         call_values,
@@ -81,13 +86,22 @@ pub(super) fn optimize_and_finalize(
         places,
         &mut read_counts,
     );
-    pass_fuse_branches_and_sinks(ops, &is_leader, &pure_copy_sizes, &read_counts);
+    pass_fuse_branches_and_sinks(
+        ops,
+        &is_leader,
+        &pure_copy_sizes,
+        &read_counts,
+        layouts,
+        call_values,
+        fast_calls,
+    );
 
     // Pass 3: dead side-effect-free pure-Copy register store elimination (fixed point).
     for _ in 0..4 {
         read_counts.fill(0);
         count_reads(
             ops,
+            plan,
             cold_ops,
             call_directs,
             call_values,
@@ -119,7 +133,15 @@ pub(super) fn optimize_and_finalize(
     compact_nops(ops, spans, switch_tables);
 
     // Pass 5: target/fallthrough validation and straight-line basic-block step counts.
-    validate_and_compute_steps(function, ops, cold_ops, fast_calls, switch_tables)
+    validate_and_compute_steps(
+        function,
+        ops,
+        cold_ops,
+        fast_calls,
+        call_values,
+        places,
+        switch_tables,
+    )
 }
 
 #[inline]
@@ -273,6 +295,9 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
             | VmOp::ReturnUnit
             | VmOp::ReturnCopy4 { .. }
             | VmOp::ReturnCopy8 { .. }
+            | VmOp::ReturnFastDropUnit
+            | VmOp::ReturnFastDrop4 { .. }
+            | VmOp::ReturnFastDrop8 { .. }
             | VmOp::MatchFail => {
                 mark(pc + 1);
             }
@@ -282,11 +307,239 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
     leaders
 }
 
+/// Fuses intra-block `TakeLocal(&Copy) + Deref` into `DerefFieldCopy4/8` and
+/// `TakeLocal(Callable) + pure scalar ops + CallValue` into direct-local `CallValue`.
+fn pass_fuse_local_deref_and_call_value(
+    ops: &mut [VmOp],
+    is_leader: &[bool],
+    plan: &FramePlan,
+    layouts: &LayoutTable,
+    cold_ops: &[ColdOp],
+    call_values: &mut [CallValueData],
+) {
+    let len = ops.len();
+    let mut i = 0;
+    while i < len {
+        let VmOp::Cold { idx } = ops[i] else {
+            i += 1;
+            continue;
+        };
+        let ColdOp::TakeLocal { dst, local } = cold_ops[idx as usize] else {
+            i += 1;
+            continue;
+        };
+        let slot = plan.local_slots[local as usize];
+        if slot.storage_kind != LocalStorageKind::Inline
+            || slot.borrow_header_index != u16::MAX
+            || slot.drop_bit_len != 1
+        {
+            i += 1;
+            continue;
+        }
+        match layouts.get(slot.layout_id).kind {
+            VmLayoutKind::VmRef { inner, .. } => {
+                // Fuse adjacent `TakeLocal(&Copy) + Deref` in the same basic block.
+                if i + 1 < len
+                    && !is_leader[i + 1]
+                    && let VmOp::Cold { idx: next_idx } = ops[i + 1]
+                    && let ColdOp::Deref {
+                        dst: deref_dst,
+                        src: deref_src,
+                    } = cold_ops[next_idx as usize]
+                    && deref_src.byte_offset == dst.byte_offset
+                    && deref_dst.drop_bit_len == 0
+                    && deref_dst.layout_id == inner
+                {
+                    let inner_layout = layouts.get(inner);
+                    if inner_layout.is_bitwise_copy()
+                        && !inner_layout.contains_refs()
+                        && let (Ok(dst_off), Ok(ref_off)) = (
+                            u16::try_from(deref_dst.byte_offset),
+                            u16::try_from(slot.byte_offset),
+                        )
+                    {
+                        let fused = match inner_layout.size {
+                            4 => Some(VmOp::DerefFieldCopy4 {
+                                dst_off,
+                                ref_off,
+                                field_off: 0,
+                                alive_bit: slot.drop_bit_start,
+                                place_idx: u16::MAX,
+                            }),
+                            8 => Some(VmOp::DerefFieldCopy8 {
+                                dst_off,
+                                ref_off,
+                                field_off: 0,
+                                alive_bit: slot.drop_bit_start,
+                                place_idx: u16::MAX,
+                            }),
+                            _ => None,
+                        };
+                        if let Some(op) = fused {
+                            ops[i] = op;
+                            ops[i + 1] = VmOp::Nop;
+                            i += 2;
+                            continue;
+                        }
+                    }
+                }
+            }
+            VmLayoutKind::Callable => {
+                // Scan forward within the same basic block over pure register ops to a consuming `CallValue`.
+                let mut j = i + 1;
+                while j < len && !is_leader[j] {
+                    match ops[j] {
+                        VmOp::CallValue { call_idx } => {
+                            let call = &mut call_values[call_idx as usize];
+                            if call.callee.byte_offset == dst.byte_offset
+                                && call.callee_local == u32::MAX
+                            {
+                                call.callee_local = local;
+                                ops[i] = VmOp::Nop;
+                            }
+                            break;
+                        }
+                        op if is_pure_register_op_not_touching(op, dst.byte_offset, 8) => {
+                            j += 1;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+/// Returns `true` if `op` is a pure register-only instruction that cannot mutate locals,
+/// transfer control, or read/write the byte range `[off, off + size)`.
+fn is_pure_register_op_not_touching(op: VmOp, off: u32, size: u32) -> bool {
+    match op {
+        VmOp::Nop => true,
+        VmOp::LoadImm8 { dst_off, .. } => !ranges_overlap(dst_off, 1, off, size),
+        VmOp::LoadImm16 { dst_off, .. } => !ranges_overlap(dst_off, 2, off, size),
+        VmOp::LoadImm32 { dst_off, .. } => !ranges_overlap(dst_off, 4, off, size),
+        VmOp::LoadImm64 { dst_off, .. } => !ranges_overlap(dst_off, 8, off, size),
+        VmOp::LoadImm128 { dst_off, .. } => !ranges_overlap(dst_off, 16, off, size),
+        VmOp::Copy4 { dst_off, src_off }
+        | VmOp::LoadFieldChecked4 {
+            dst_off, src_off, ..
+        } => !ranges_overlap(dst_off, 4, off, size) && !ranges_overlap(src_off, 4, off, size),
+        VmOp::Copy8 { dst_off, src_off }
+        | VmOp::LoadFieldChecked8 {
+            dst_off, src_off, ..
+        } => !ranges_overlap(dst_off, 8, off, size) && !ranges_overlap(src_off, 8, off, size),
+        VmOp::CopyBitwise {
+            dst_off,
+            src_off,
+            size: sz,
+        } => !ranges_overlap(dst_off, sz, off, size) && !ranges_overlap(src_off, sz, off, size),
+        VmOp::AddI32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::SubI32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::MulI32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::RemI32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::AddF32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::SubF32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::MulF32 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::DivF32 {
+            dst_off,
+            left_off,
+            right_off,
+        } => {
+            !ranges_overlap(dst_off, 4, off, size)
+                && !ranges_overlap(left_off, 4, off, size)
+                && !ranges_overlap(right_off, 4, off, size)
+        }
+        VmOp::AddI32Imm {
+            dst_off, left_off, ..
+        }
+        | VmOp::SubI32Imm {
+            dst_off, left_off, ..
+        }
+        | VmOp::MulI32Imm {
+            dst_off, left_off, ..
+        }
+        | VmOp::RemI32Imm {
+            dst_off, left_off, ..
+        } => !ranges_overlap(dst_off, 4, off, size) && !ranges_overlap(left_off, 4, off, size),
+        VmOp::AddUsize {
+            dst_off,
+            left_off,
+            right_off,
+        } => {
+            !ranges_overlap(dst_off, USIZE_BYTES, off, size)
+                && !ranges_overlap(left_off, USIZE_BYTES, off, size)
+                && !ranges_overlap(right_off, USIZE_BYTES, off, size)
+        }
+        VmOp::AddUsizeImm {
+            dst_off, left_off, ..
+        } => {
+            !ranges_overlap(dst_off, USIZE_BYTES, off, size)
+                && !ranges_overlap(left_off, USIZE_BYTES, off, size)
+        }
+        VmOp::AddF64 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::SubF64 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::MulF64 {
+            dst_off,
+            left_off,
+            right_off,
+        }
+        | VmOp::DivF64 {
+            dst_off,
+            left_off,
+            right_off,
+        } => {
+            !ranges_overlap(dst_off, 8, off, size)
+                && !ranges_overlap(left_off, 8, off, size)
+                && !ranges_overlap(right_off, 8, off, size)
+        }
+        _ => false,
+    }
+}
+
 #[inline]
 fn invalidate_block_state(
     copy_src: &mut Vec<(u32, u32, u32)>,
     imm32: &mut Vec<(u32, u32)>,
     imm64: &mut Vec<(u32, u64)>,
+    cap_src: &mut Vec<(u32, u32, u32)>,
     write_off: u32,
     write_size: u32,
 ) {
@@ -299,6 +552,7 @@ fn invalidate_block_state(
     });
     imm32.retain(|&(dst, _)| !ranges_overlap(dst, 4, write_off, write_size));
     imm64.retain(|&(dst, _)| !ranges_overlap(dst, 8, write_off, write_size));
+    cap_src.retain(|&(_, src, width)| !ranges_overlap(src, width, write_off, write_size));
 }
 
 #[inline]
@@ -356,40 +610,84 @@ fn pass_forward_and_fuse_imm(
     let mut copy_src: Vec<(u32, u32, u32)> = Vec::new();
     let mut imm32: Vec<(u32, u32)> = Vec::new();
     let mut imm64: Vec<(u32, u64)> = Vec::new();
+    let mut cap_src: Vec<(u32, u32, u32)> = Vec::new();
 
     for (pc, op) in ops.iter_mut().enumerate() {
         if is_leader[pc] {
             copy_src.clear();
             imm32.clear();
             imm64.clear();
+            cap_src.clear();
         }
         match *op {
             VmOp::Nop => {}
             VmOp::LoadImm8 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::LoadImm16 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 2);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    2,
+                );
             }
             VmOp::LoadImm32 { dst_off, val } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
                 if pure_copy_size(pure_copy_sizes, dst_off) == 4 {
                     imm32.push((dst_off, val));
                 }
             }
             VmOp::LoadImm64 { dst_off, val } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
                 if pure_copy_size(pure_copy_sizes, dst_off) == 8 {
                     imm64.push((dst_off, val));
                 }
             }
             VmOp::LoadImm128 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 16);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    16,
+                );
             }
             VmOp::Copy4 { dst_off, src_off } => {
                 if let Some(val) = lookup_imm32(&imm32, src_off) {
                     *op = VmOp::LoadImm32 { dst_off, val };
-                    invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        4,
+                    );
                     if pure_copy_size(pure_copy_sizes, dst_off) == 4 {
                         imm32.push((dst_off, val));
                     }
@@ -402,7 +700,14 @@ fn pass_forward_and_fuse_imm(
                             dst_off,
                             src_off: real_src,
                         };
-                        invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                        invalidate_block_state(
+                            &mut copy_src,
+                            &mut imm32,
+                            &mut imm64,
+                            &mut cap_src,
+                            dst_off,
+                            4,
+                        );
                         if pure_copy_size(pure_copy_sizes, dst_off) == 4 {
                             copy_src.push((dst_off, real_src, 4));
                         }
@@ -412,7 +717,14 @@ fn pass_forward_and_fuse_imm(
             VmOp::Copy8 { dst_off, src_off } => {
                 if let Some(val) = lookup_imm64(&imm64, src_off) {
                     *op = VmOp::LoadImm64 { dst_off, val };
-                    invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        8,
+                    );
                     if pure_copy_size(pure_copy_sizes, dst_off) == 8 {
                         imm64.push((dst_off, val));
                     }
@@ -425,7 +737,14 @@ fn pass_forward_and_fuse_imm(
                             dst_off,
                             src_off: real_src,
                         };
-                        invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                        invalidate_block_state(
+                            &mut copy_src,
+                            &mut imm32,
+                            &mut imm64,
+                            &mut cap_src,
+                            dst_off,
+                            8,
+                        );
                         if pure_copy_size(pure_copy_sizes, dst_off) == 8 {
                             copy_src.push((dst_off, real_src, 8));
                         }
@@ -446,42 +765,193 @@ fn pass_forward_and_fuse_imm(
                         src_off: real_src,
                         size,
                     };
-                    invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, size);
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        size,
+                    );
                 }
             }
             VmOp::LoadFieldChecked4 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::LoadFieldChecked8 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
             }
-            VmOp::LoadCapture4 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+            VmOp::LoadCapture4 {
+                dst_off, cap_off, ..
+            } => {
+                if let Some(&(_, src_off, _)) =
+                    cap_src.iter().find(|&&(c, _, w)| c == cap_off && w == 4)
+                {
+                    *op = VmOp::Copy4 { dst_off, src_off };
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        4,
+                    );
+                    if pure_copy_size(pure_copy_sizes, dst_off) == 4 && dst_off != src_off {
+                        copy_src.push((dst_off, src_off, 4));
+                    }
+                } else {
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        4,
+                    );
+                }
             }
-            VmOp::LoadCapture8 { dst_off, .. } => {
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+            VmOp::LoadCapture8 {
+                dst_off, cap_off, ..
+            } => {
+                if let Some(&(_, src_off, _)) =
+                    cap_src.iter().find(|&&(c, _, w)| c == cap_off && w == 8)
+                {
+                    *op = VmOp::Copy8 { dst_off, src_off };
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        8,
+                    );
+                    if pure_copy_size(pure_copy_sizes, dst_off) == 8 && dst_off != src_off {
+                        copy_src.push((dst_off, src_off, 8));
+                    }
+                } else {
+                    invalidate_block_state(
+                        &mut copy_src,
+                        &mut imm32,
+                        &mut imm64,
+                        &mut cap_src,
+                        dst_off,
+                        8,
+                    );
+                }
             }
             VmOp::StoreCapture4 {
                 cap_off,
                 src_off,
                 alive_bit,
             } => {
+                let real_src = resolve_copy(&copy_src, src_off, 4);
                 *op = VmOp::StoreCapture4 {
                     cap_off,
-                    src_off: resolve_copy(&copy_src, src_off, 4),
+                    src_off: real_src,
                     alive_bit,
                 };
+                cap_src.clear();
+                cap_src.push((cap_off, real_src, 4));
             }
             VmOp::StoreCapture8 {
                 cap_off,
                 src_off,
                 alive_bit,
             } => {
+                let real_src = resolve_copy(&copy_src, src_off, 8);
                 *op = VmOp::StoreCapture8 {
                     cap_off,
-                    src_off: resolve_copy(&copy_src, src_off, 8),
+                    src_off: real_src,
                     alive_bit,
                 };
+                cap_src.clear();
+                cap_src.push((cap_off, real_src, 8));
+            }
+            VmOp::BorrowLocalFast { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    16,
+                );
+            }
+            VmOp::DerefFieldCopy4 { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    4,
+                );
+            }
+            VmOp::DerefFieldCopy8 { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    8,
+                );
+            }
+            VmOp::StoreDerefFieldCopy4 {
+                ref_off,
+                src_off,
+                field_off,
+                alive_bit,
+                place_idx,
+            } => {
+                let resolved = resolve_copy(&copy_src, u32::from(src_off), 4);
+                let new_src = u16::try_from(resolved).unwrap_or(src_off);
+                *op = VmOp::StoreDerefFieldCopy4 {
+                    ref_off,
+                    src_off: new_src,
+                    field_off,
+                    alive_bit,
+                    place_idx,
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
+            }
+            VmOp::StoreDerefFieldCopy8 {
+                ref_off,
+                src_off,
+                field_off,
+                alive_bit,
+                place_idx,
+            } => {
+                let resolved = resolve_copy(&copy_src, u32::from(src_off), 8);
+                let new_src = u16::try_from(resolved).unwrap_or(src_off);
+                *op = VmOp::StoreDerefFieldCopy8 {
+                    ref_off,
+                    src_off: new_src,
+                    field_off,
+                    alive_bit,
+                    place_idx,
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
             }
             VmOp::AddI32 {
                 dst_off,
@@ -509,7 +979,14 @@ fn pass_forward_and_fuse_imm(
                         right_off: resolve_copy(&copy_src, right_off, 4),
                     };
                 }
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::SubI32 {
                 dst_off,
@@ -530,7 +1007,14 @@ fn pass_forward_and_fuse_imm(
                         right_off: resolve_copy(&copy_src, right_off, 4),
                     };
                 }
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::MulI32 {
                 dst_off,
@@ -558,7 +1042,14 @@ fn pass_forward_and_fuse_imm(
                         right_off: resolve_copy(&copy_src, right_off, 4),
                     };
                 }
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::RemI32 {
                 dst_off,
@@ -581,7 +1072,14 @@ fn pass_forward_and_fuse_imm(
                         right_off: resolve_copy(&copy_src, right_off, 4),
                     };
                 }
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::LtI32 {
                 dst_off,
@@ -593,7 +1091,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::LeI32 {
                 dst_off,
@@ -605,7 +1110,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::EqI32 {
                 dst_off,
@@ -617,7 +1129,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::AddI32Imm {
                 dst_off,
@@ -629,7 +1148,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     imm,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::SubI32Imm {
                 dst_off,
@@ -641,7 +1167,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     imm,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::MulI32Imm {
                 dst_off,
@@ -653,7 +1186,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     imm,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::RemI32Imm {
                 dst_off,
@@ -665,7 +1205,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     imm,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::AddUsize {
                 dst_off,
@@ -691,7 +1238,14 @@ fn pass_forward_and_fuse_imm(
                         right_off: resolve_copy(&copy_src, right_off, USIZE_BYTES),
                     };
                 }
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, USIZE_BYTES);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    USIZE_BYTES,
+                );
             }
             VmOp::AddUsizeImm {
                 dst_off,
@@ -703,7 +1257,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, USIZE_BYTES),
                     imm,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, USIZE_BYTES);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    USIZE_BYTES,
+                );
             }
             VmOp::LtUsize {
                 dst_off,
@@ -715,7 +1276,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, USIZE_BYTES),
                     right_off: resolve_copy(&copy_src, right_off, USIZE_BYTES),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::AddF64 {
                 dst_off,
@@ -727,7 +1295,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
             }
             VmOp::SubF64 {
                 dst_off,
@@ -739,7 +1314,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
             }
             VmOp::MulF64 {
                 dst_off,
@@ -751,7 +1333,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
             }
             VmOp::DivF64 {
                 dst_off,
@@ -763,7 +1352,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    8,
+                );
             }
             VmOp::LtF64 {
                 dst_off,
@@ -775,7 +1371,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::LeF64 {
                 dst_off,
@@ -787,7 +1390,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 8),
                     right_off: resolve_copy(&copy_src, right_off, 8),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::AddF32 {
                 dst_off,
@@ -799,7 +1409,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::SubF32 {
                 dst_off,
@@ -811,7 +1428,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::MulF32 {
                 dst_off,
@@ -823,7 +1447,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::DivF32 {
                 dst_off,
@@ -835,7 +1466,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
             }
             VmOp::LtF32 {
                 dst_off,
@@ -847,7 +1485,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::LeF32 {
                 dst_off,
@@ -859,7 +1504,14 @@ fn pass_forward_and_fuse_imm(
                     left_off: resolve_copy(&copy_src, left_off, 4),
                     right_off: resolve_copy(&copy_src, right_off, 4),
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 1);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    1,
+                );
             }
             VmOp::IntBin {
                 dst_off,
@@ -876,7 +1528,14 @@ fn pass_forward_and_fuse_imm(
                     op: bin_op,
                     kind,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, sz);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    sz,
+                );
             }
             VmOp::FloatBin {
                 dst_off,
@@ -893,7 +1552,14 @@ fn pass_forward_and_fuse_imm(
                     op: bin_op,
                     kind,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, sz);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    sz,
+                );
             }
             VmOp::NumUnary {
                 dst_off,
@@ -908,7 +1574,14 @@ fn pass_forward_and_fuse_imm(
                     op: un_op,
                     kind,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, sz);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    sz,
+                );
             }
             VmOp::IntCast {
                 dst_off,
@@ -924,7 +1597,14 @@ fn pass_forward_and_fuse_imm(
                     from,
                     target,
                 };
-                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, target_sz);
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    target_sz,
+                );
             }
             VmOp::CallDirect { call_idx } => {
                 let args_idx = call_directs[call_idx as usize].args_idx as usize;
@@ -937,17 +1617,21 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::CallDirectFast { call_idx } => {
                 let call = fast_calls[call_idx as usize];
                 let start = call.params_start as usize;
                 let end = start + call.param_count as usize;
                 for p in &mut fast_param_copies[start..end] {
-                    p.src_off = resolve_copy(&copy_src, p.src_off, p.size);
+                    if p.clear_src_bit == u16::MAX {
+                        p.src_off = resolve_copy(&copy_src, p.src_off, u32::from(p.size));
+                    }
                 }
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::CallValue { call_idx } => {
                 let args_idx = call_values[call_idx as usize].args_idx as usize;
@@ -960,6 +1644,7 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::Return { slot_idx } => {
                 let slot = &mut return_slots[slot_idx as usize];
@@ -970,6 +1655,7 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::ReturnCopy4 { src_off } => {
                 *op = VmOp::ReturnCopy4 {
@@ -978,6 +1664,7 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::ReturnCopy8 { src_off } => {
                 *op = VmOp::ReturnCopy8 {
@@ -986,11 +1673,31 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
-            VmOp::ReturnUnit => {
+            VmOp::ReturnFastDrop4 { src_off } => {
+                *op = VmOp::ReturnFastDrop4 {
+                    src_off: resolve_copy(&copy_src, src_off, 4),
+                };
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
+            }
+            VmOp::ReturnFastDrop8 { src_off } => {
+                *op = VmOp::ReturnFastDrop8 {
+                    src_off: resolve_copy(&copy_src, src_off, 8),
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
+            }
+            VmOp::ReturnUnit | VmOp::ReturnFastDropUnit => {
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
             }
             VmOp::SwitchTag {
                 tag_off,
@@ -1005,6 +1712,7 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
             VmOp::DropLocal { .. }
             | VmOp::Jump { .. }
@@ -1024,6 +1732,7 @@ fn pass_forward_and_fuse_imm(
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();
+                cap_src.clear();
             }
         }
     }

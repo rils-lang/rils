@@ -690,3 +690,177 @@ fn sso_string_and_folded_hash_preserve_semantics_and_insertion_order() {
         format!("{long}_ok")
     );
 }
+
+#[test]
+fn fast_closure_in_place_call_and_return_fuses_callee_local_and_store_load_capture() {
+    let source = r#"
+        fn make_acc(bias: i32) -> fn(i32) -> i32 {
+            let mut total = bias;
+            fn step(delta: i32) -> i32 {
+                total = (total + delta) % 1000003;
+                total
+            }
+            step
+        }
+        pub fn run(count: i32) -> i32 {
+            let step = make_acc(7);
+            let mut i = 0;
+            let mut last = 0;
+            while i < count {
+                last = step((i % 97) + 1);
+                i = i + 1;
+            }
+            last
+        }
+        run(50)
+    "#;
+    let module = compile(source).unwrap();
+    let linked = module.link_standard().unwrap();
+    let run_h = linked.function_handle("run").unwrap();
+    let run_compiled = &linked.inner.compiled_functions[run_h.function];
+    assert!(
+        run_compiled
+            .call_values
+            .iter()
+            .any(|c| c.callee_local != u32::MAX),
+        "expected CallValue to fuse TakeLocal(Callable) into callee_local"
+    );
+
+    let step_idx = linked
+        .inner
+        .module
+        .functions
+        .iter()
+        .position(|f| f.name.contains("step"))
+        .expect("step closure present");
+    let step_compiled = &linked.inner.compiled_functions[step_idx];
+    assert!(
+        step_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReturnFastDrop4 { .. })),
+        "expected ReturnFastDrop4 in fast closure; ops = {:?}",
+        step_compiled.ops
+    );
+    let load_cap_count = step_compiled
+        .ops
+        .iter()
+        .filter(|op| matches!(op, VmOp::LoadCapture4 { .. }))
+        .count();
+    assert_eq!(
+        load_cap_count, 1,
+        "StoreCapture4 -> LoadCapture4 forwarding should eliminate redundant reload; ops = {:?}",
+        step_compiled.ops
+    );
+    assert_parity(source).unwrap();
+
+    // Verify FnOnce closures fused with callee_local still consume the local and reject reuse.
+    let once_src = r#"
+        pub fn run() -> string {
+            let s = string::from("once");
+            fn take() -> string { s }
+            let a = take();
+            let b = take();
+            a + &b
+        }
+        run()
+    "#;
+    let err = compile(once_src)
+        .and_then(|m| {
+            m.execute()
+                .map_err(|e| crate::CompileError::new(e.message, e.span))
+        })
+        .expect_err("second call to FnOnce closure must fail");
+    assert!(
+        err.message.contains("moved") || err.message.contains("consumed"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
+fn record_borrows_uses_borrow_local_fast_deref_field_and_fast_ref_call() {
+    let source = r#"
+        struct Counter { value: i32, other: i32 }
+        fn increment(counter: &mut Counter, step: &i32) {
+            counter.value = counter.value + *step;
+        }
+        pub fn run(count: i32) -> i32 {
+            let mut counter = Counter { value: 0, other: 10 };
+            let step = 3;
+            let mut i = 0;
+            while i < count {
+                increment(&mut counter, &step);
+                i = i + 1;
+            }
+            // Exercise sibling-field borrow fallback path on StoreDerefFieldCopy4
+            let r_other = &counter.other;
+            let r_val = &mut counter.value;
+            *r_val = *r_val + *r_other;
+            counter.value
+        }
+        run(20)
+    "#;
+    let module = compile(source).unwrap();
+    let linked = module.link_standard().unwrap();
+    let run_h = linked.function_handle("run").unwrap();
+    let run_compiled = &linked.inner.compiled_functions[run_h.function];
+    assert!(
+        run_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::BorrowLocalFast { .. })),
+        "expected BorrowLocalFast in run; ops = {:?}",
+        run_compiled.ops
+    );
+    assert!(
+        run_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::CallDirectFast { .. })),
+        "expected CallDirectFast for fast ref-param function `increment`; ops = {:?}",
+        run_compiled.ops
+    );
+
+    let inc_idx = linked
+        .inner
+        .module
+        .functions
+        .iter()
+        .position(|f| f.name.ends_with("increment"))
+        .expect("increment function present");
+    let inc_compiled = &linked.inner.compiled_functions[inc_idx];
+    assert!(
+        inc_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::DerefFieldCopy4 { .. })),
+        "expected DerefFieldCopy4 in increment; ops = {:?}",
+        inc_compiled.ops
+    );
+    assert!(
+        inc_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::StoreDerefFieldCopy4 { .. })),
+        "expected StoreDerefFieldCopy4 in increment; ops = {:?}",
+        inc_compiled.ops
+    );
+    assert!(
+        inc_compiled
+            .ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReturnFastDropUnit)),
+        "expected ReturnFastDropUnit in increment; ops = {:?}",
+        inc_compiled.ops
+    );
+    assert!(
+        inc_compiled
+            .ops
+            .iter()
+            .all(|op| !matches!(op, VmOp::Cold { .. })),
+        "expected zero Cold ops in increment; ops = {:?}",
+        inc_compiled.ops
+    );
+    assert_eq!(assert_parity(source).unwrap(), "70");
+}

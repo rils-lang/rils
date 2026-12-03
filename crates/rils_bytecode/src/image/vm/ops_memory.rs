@@ -1188,4 +1188,115 @@ impl VirtualMachine<'_> {
         self.exec_drop_register(base, ref_slot);
         Ok(())
     }
+
+    /// Rare fallback for [`VmOp::DerefFieldCopy4`]/`8` when the `VmRef` is `Dynamic`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn exec_deref_field_fallback(
+        &self,
+        base: *mut u8,
+        plan: &FramePlan,
+        places: &[super::super::vm_op::CompiledPlace],
+        dst_off: u16,
+        ref_off: u16,
+        place_idx: u16,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        if place_idx != u16::MAX {
+            let place = &places[usize::from(place_idx)];
+            let layout_id = match place.steps.last() {
+                Some(super::super::vm_op::CompiledPlaceStep::Field { layout_id, .. }) => *layout_id,
+                Some(super::super::vm_op::CompiledPlaceStep::DerefRef { inner_layout }) => {
+                    *inner_layout
+                }
+                _ => {
+                    return Err(BytecodeError::new(
+                        "invalid deref field fallback place",
+                        span,
+                    ));
+                }
+            };
+            let dst = SlotRef {
+                byte_offset: u32::from(dst_off),
+                layout_id,
+                drop_bit_start: 0,
+                drop_bit_len: 0,
+            };
+            return self.exec_take_place(base, plan, dst, place, span);
+        }
+        // Fused `TakeLocal(&Copy) + Deref` fallback for `Dynamic` `VmRef`.
+        let local_slot = plan
+            .local_slots
+            .iter()
+            .find(|s| s.byte_offset == u32::from(ref_off))
+            .ok_or_else(|| BytecodeError::new("invalid deref local fallback slot", span))?;
+        let VmLayoutKind::VmRef { inner, .. } = self.layouts().get(local_slot.layout_id).kind
+        else {
+            return Err(BytecodeError::new(
+                "cannot dereference a non-reference layout",
+                span,
+            ));
+        };
+        let vm_ref = unsafe { *base.add(usize::from(ref_off)).cast::<VmRef>() };
+        let Some(guard) = (unsafe { vm_ref.dynamic_guard() }) else {
+            return Err(BytecodeError::new("expected dynamic reference", span));
+        };
+        let effective_ref = if guard.reference.mutable != vm_ref.is_mutable() {
+            Rc::new(
+                guard
+                    .reference
+                    .reborrow(vm_ref.is_mutable())
+                    .map_err(|msg| BytecodeError::new(msg, span))?,
+            )
+        } else {
+            Rc::clone(&guard.reference)
+        };
+        let value = effective_ref
+            .read()
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+        unsafe {
+            bridge::value_to_slot_with_depth(
+                value,
+                base.add(usize::from(dst_off)),
+                inner,
+                self.linked,
+                guard.root_depth,
+            )
+            .map_err(|msg| BytecodeError::new(msg, span))?;
+        }
+        Ok(())
+    }
+
+    /// Rare fallback for [`VmOp::StoreDerefFieldCopy4`]/`8` when the `VmRef` is non-stack,
+    /// immutable, or has active descendant borrows.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn exec_store_deref_field_fallback(
+        &self,
+        base: *mut u8,
+        plan: &FramePlan,
+        places: &[super::super::vm_op::CompiledPlace],
+        src_off: u16,
+        place_idx: u16,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let place = &places[usize::from(place_idx)];
+        let layout_id = match place.steps.last() {
+            Some(super::super::vm_op::CompiledPlaceStep::Field { layout_id, .. }) => *layout_id,
+            Some(super::super::vm_op::CompiledPlaceStep::DerefRef { inner_layout }) => {
+                *inner_layout
+            }
+            _ => {
+                return Err(BytecodeError::new(
+                    "invalid store deref field fallback place",
+                    span,
+                ));
+            }
+        };
+        let src = SlotRef {
+            byte_offset: u32::from(src_off),
+            layout_id,
+            drop_bit_start: 0,
+            drop_bit_len: 0,
+        };
+        self.exec_store_place(base, plan, place, src, span)
+    }
 }
