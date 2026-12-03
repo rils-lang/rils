@@ -373,7 +373,7 @@ impl<Args: RilsArgs, Ret: FromRilsSlot> TypedFn<Args, Ret> {
                             return Err(err);
                         }
                     };
-                    let data_ptr = cell.data.as_ptr();
+                    let data_ptr = cell.data_ptr();
                     let cell_ptr = Rc::as_ptr(&cell);
                     let drop_bits = linked.layout_table.get(local_slot.layout_id).drop_bits;
                     // Store the uninitialized CaptureCell into the frame immediately and mark

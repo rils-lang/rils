@@ -3,8 +3,8 @@
 use crate::source::Span;
 
 use super::{
-    CallDirectData, CallNativeRawData, ColdOp, CompiledPlace, IterNextData, SlotRef, SwitchTable,
-    VmOp,
+    CallDirectData, CallDirectFastData, CallNativeRawData, CallValueData, ColdOp, CompiledPlace,
+    FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
     finalize::{
         compact_nops, count_reads, dead_eliminable_dst, float_size, int_size,
         pass_fuse_branches_and_sinks, unary_kind_size, validate_and_compute_steps,
@@ -27,6 +27,9 @@ pub(super) fn optimize_and_finalize(
     spans: &mut Vec<Span>,
     cold_ops: &[ColdOp],
     call_directs: &mut [CallDirectData],
+    call_values: &[CallValueData],
+    fast_calls: &[CallDirectFastData],
+    fast_param_copies: &mut [FastParamCopy],
     raw_native_calls: &[CallNativeRawData],
     iter_nexts: &[IterNextData],
     return_slots: &mut [SlotRef],
@@ -55,6 +58,9 @@ pub(super) fn optimize_and_finalize(
         &pure_copy_sizes,
         layouts,
         call_directs,
+        call_values,
+        fast_calls,
+        fast_param_copies,
         return_slots,
         arg_lists,
     );
@@ -65,6 +71,9 @@ pub(super) fn optimize_and_finalize(
         ops,
         cold_ops,
         call_directs,
+        call_values,
+        fast_calls,
+        fast_param_copies,
         raw_native_calls,
         iter_nexts,
         return_slots,
@@ -81,6 +90,9 @@ pub(super) fn optimize_and_finalize(
             ops,
             cold_ops,
             call_directs,
+            call_values,
+            fast_calls,
+            fast_param_copies,
             raw_native_calls,
             iter_nexts,
             return_slots,
@@ -107,7 +119,7 @@ pub(super) fn optimize_and_finalize(
     compact_nops(ops, spans, switch_tables);
 
     // Pass 5: target/fallthrough validation and straight-line basic-block step counts.
-    validate_and_compute_steps(function, ops, cold_ops, switch_tables)
+    validate_and_compute_steps(function, ops, cold_ops, fast_calls, switch_tables)
 }
 
 #[inline]
@@ -243,9 +255,9 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
                 table_idx, default, ..
             } => {
                 mark(default as usize);
-                for &(_, target) in &switch_tables[table_idx as usize] {
+                switch_tables[table_idx as usize].for_each_target(|target| {
                     mark(target as usize);
-                }
+                });
                 mark(pc + 1);
             }
             VmOp::IteratorNext {
@@ -257,7 +269,11 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
                 mark(none_target as usize);
                 mark(pc + 1);
             }
-            VmOp::Return { .. } | VmOp::MatchFail => {
+            VmOp::Return { .. }
+            | VmOp::ReturnUnit
+            | VmOp::ReturnCopy4 { .. }
+            | VmOp::ReturnCopy8 { .. }
+            | VmOp::MatchFail => {
                 mark(pc + 1);
             }
             _ => {}
@@ -324,12 +340,16 @@ fn lookup_usize_imm_u32(imm32: &[(u32, u32)], imm64: &[(u32, u64)], off: u32) ->
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pass_forward_and_fuse_imm(
     ops: &mut [VmOp],
     is_leader: &[bool],
     pure_copy_sizes: &[u8],
     layouts: &LayoutTable,
     call_directs: &mut [CallDirectData],
+    call_values: &[CallValueData],
+    fast_calls: &[CallDirectFastData],
+    fast_param_copies: &mut [FastParamCopy],
     return_slots: &mut [SlotRef],
     arg_lists: &mut [Box<[SlotRef]>],
 ) {
@@ -434,6 +454,34 @@ fn pass_forward_and_fuse_imm(
             }
             VmOp::LoadFieldChecked8 { dst_off, .. } => {
                 invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+            }
+            VmOp::LoadCapture4 { dst_off, .. } => {
+                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 4);
+            }
+            VmOp::LoadCapture8 { dst_off, .. } => {
+                invalidate_block_state(&mut copy_src, &mut imm32, &mut imm64, dst_off, 8);
+            }
+            VmOp::StoreCapture4 {
+                cap_off,
+                src_off,
+                alive_bit,
+            } => {
+                *op = VmOp::StoreCapture4 {
+                    cap_off,
+                    src_off: resolve_copy(&copy_src, src_off, 4),
+                    alive_bit,
+                };
+            }
+            VmOp::StoreCapture8 {
+                cap_off,
+                src_off,
+                alive_bit,
+            } => {
+                *op = VmOp::StoreCapture8 {
+                    cap_off,
+                    src_off: resolve_copy(&copy_src, src_off, 8),
+                    alive_bit,
+                };
             }
             VmOp::AddI32 {
                 dst_off,
@@ -890,12 +938,56 @@ fn pass_forward_and_fuse_imm(
                 imm32.clear();
                 imm64.clear();
             }
+            VmOp::CallDirectFast { call_idx } => {
+                let call = fast_calls[call_idx as usize];
+                let start = call.params_start as usize;
+                let end = start + call.param_count as usize;
+                for p in &mut fast_param_copies[start..end] {
+                    p.src_off = resolve_copy(&copy_src, p.src_off, p.size);
+                }
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+            }
+            VmOp::CallValue { call_idx } => {
+                let args_idx = call_values[call_idx as usize].args_idx as usize;
+                for arg in arg_lists[args_idx].iter_mut() {
+                    if arg.drop_bit_len == 0 {
+                        let size = layouts.get(arg.layout_id).size;
+                        arg.byte_offset = resolve_copy(&copy_src, arg.byte_offset, size);
+                    }
+                }
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+            }
             VmOp::Return { slot_idx } => {
                 let slot = &mut return_slots[slot_idx as usize];
                 if slot.drop_bit_len == 0 {
                     let size = layouts.get(slot.layout_id).size;
                     slot.byte_offset = resolve_copy(&copy_src, slot.byte_offset, size);
                 }
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+            }
+            VmOp::ReturnCopy4 { src_off } => {
+                *op = VmOp::ReturnCopy4 {
+                    src_off: resolve_copy(&copy_src, src_off, 4),
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+            }
+            VmOp::ReturnCopy8 { src_off } => {
+                *op = VmOp::ReturnCopy8 {
+                    src_off: resolve_copy(&copy_src, src_off, 8),
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+            }
+            VmOp::ReturnUnit => {
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();

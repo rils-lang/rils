@@ -82,11 +82,37 @@ pub(in crate::image) struct CompiledPlace {
     pub(in crate::image) steps: Box<[CompiledPlaceStep]>,
 }
 
+/// Precomputed caller->callee raw byte copy for a [`VmOp::CallDirectFast`] argument.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::image) struct FastParamCopy {
+    pub(in crate::image) src_off: u32,
+    pub(in crate::image) dst_off: u32,
+    pub(in crate::image) size: u32,
+}
+
+/// Side-table payload for [`VmOp::CallDirectFast`] (trivial-Copy callee with zero drop/borrow setup).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::image) struct CallDirectFastData {
+    pub(in crate::image) dst_off: u32,
+    pub(in crate::image) function: u32,
+    pub(in crate::image) params_start: u32,
+    pub(in crate::image) param_count: u16,
+    pub(in crate::image) ret_size: u16,
+}
+
 /// Side-table payload for [`VmOp::CallDirect`].
 #[derive(Clone, Copy, Debug)]
 pub(in crate::image) struct CallDirectData {
     pub(in crate::image) dst: SlotRef,
     pub(in crate::image) function: u32,
+    pub(in crate::image) args_idx: u32,
+}
+
+/// Side-table payload for [`VmOp::CallValue`].
+#[derive(Clone, Copy, Debug)]
+pub(in crate::image) struct CallValueData {
+    pub(in crate::image) dst: SlotRef,
+    pub(in crate::image) callee: SlotRef,
     pub(in crate::image) args_idx: u32,
 }
 
@@ -149,6 +175,26 @@ pub(in crate::image) enum VmOp {
     },
     LoadFieldChecked8 {
         dst_off: u32,
+        src_off: u32,
+        alive_bit: u32,
+    },
+    LoadCapture4 {
+        dst_off: u32,
+        cap_off: u32,
+        alive_bit: u32,
+    },
+    LoadCapture8 {
+        dst_off: u32,
+        cap_off: u32,
+        alive_bit: u32,
+    },
+    StoreCapture4 {
+        cap_off: u32,
+        src_off: u32,
+        alive_bit: u32,
+    },
+    StoreCapture8 {
+        cap_off: u32,
         src_off: u32,
         alive_bit: u32,
     },
@@ -371,11 +417,24 @@ pub(in crate::image) enum VmOp {
     CallDirect {
         call_idx: u32,
     },
+    CallDirectFast {
+        call_idx: u32,
+    },
+    CallValue {
+        call_idx: u32,
+    },
     CallNativeRaw {
         call_idx: u32,
     },
     Return {
         slot_idx: u32,
+    },
+    ReturnUnit,
+    ReturnCopy4 {
+        src_off: u32,
+    },
+    ReturnCopy8 {
+        src_off: u32,
     },
     MatchFail,
     Cold {
@@ -542,11 +601,6 @@ pub(in crate::image) enum ColdOp {
         function: u32,
         captures_idx: u32,
     },
-    CallValue {
-        dst: SlotRef,
-        callee: SlotRef,
-        args_idx: u32,
-    },
     CallNative {
         dst: SlotRef,
         import: u32,
@@ -580,8 +634,7 @@ impl ColdOp {
     pub(in crate::image) const fn is_step_boundary(self) -> bool {
         matches!(
             self,
-            Self::CallValue { .. }
-                | Self::CallNative { .. }
+            Self::CallNative { .. }
                 | Self::CallImport { .. }
                 | Self::UnaryFallback { .. }
                 | Self::BinaryFallback { .. }
@@ -591,7 +644,49 @@ impl ColdOp {
     }
 }
 
-pub(in crate::image) type SwitchTable = Box<[(u32, u32)]>;
+/// Compiled jump table for [`VmOp::SwitchTag`].
+pub(in crate::image) enum SwitchTable {
+    /// O(1) indexed jump table for compact discriminants `0..targets.len()`.
+    Dense(Box<[u32]>),
+    /// Fallback pair list for sparse discriminants (such as host flags).
+    Sparse(Box<[(u32, u32)]>),
+}
+
+impl SwitchTable {
+    pub(super) const MAX_DENSE_KEY: u32 = 63;
+
+    #[inline]
+    pub(super) fn for_each_target(&self, mut f: impl FnMut(u32)) {
+        match self {
+            Self::Dense(targets) => {
+                for &t in targets {
+                    f(t);
+                }
+            }
+            Self::Sparse(pairs) => {
+                for &(_, t) in pairs {
+                    f(t);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn remap_targets(&mut self, mut map: impl FnMut(u32) -> u32) {
+        match self {
+            Self::Dense(targets) => {
+                for t in targets.iter_mut() {
+                    *t = map(*t);
+                }
+            }
+            Self::Sparse(pairs) => {
+                for &mut (_, ref mut t) in pairs.iter_mut() {
+                    *t = map(*t);
+                }
+            }
+        }
+    }
+}
 
 /// Immutable compiled and link-time optimized function body paired 1-to-1 with a [`super::FramePlan`].
 pub(in crate::image) struct CompiledFunction {
@@ -601,6 +696,9 @@ pub(in crate::image) struct CompiledFunction {
     pub(in crate::image) straight_line_steps: Box<[u32]>,
     pub(in crate::image) cold_ops: Box<[ColdOp]>,
     pub(in crate::image) call_directs: Box<[CallDirectData]>,
+    pub(in crate::image) call_values: Box<[CallValueData]>,
+    pub(in crate::image) fast_calls: Box<[CallDirectFastData]>,
+    pub(in crate::image) fast_param_copies: Box<[FastParamCopy]>,
     pub(in crate::image) raw_native_calls: Box<[CallNativeRawData]>,
     pub(in crate::image) iter_nexts: Box<[IterNextData]>,
     pub(in crate::image) return_slots: Box<[SlotRef]>,

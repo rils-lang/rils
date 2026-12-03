@@ -7,10 +7,10 @@ use std::{
 
 use super::*;
 use crate::image::{
-    borrow::ModuleSlots,
+    borrow::{self, ModuleSlots},
     instance::LinkedBytecodeInner,
     raw_ops,
-    vm_op::{SlotRef, VmOp},
+    vm_op::{SlotRef, SwitchTable, VmOp},
     vm_stack::{StackMark, VmStack},
 };
 
@@ -36,6 +36,10 @@ pub(in crate::image) struct CallFrame {
 #[derive(Clone, Copy)]
 pub(super) enum ReturnAction {
     Complete,
+    CopySlot {
+        dst_off: u32,
+        size: u16,
+    },
     Register(SlotRef),
     RawSlot {
         dst_ptr: *mut u8,
@@ -92,6 +96,19 @@ fn div_by_zero_error(span: Span) -> BytecodeError {
 #[cold]
 fn moved_local_error(span: Span) -> BytecodeError {
     BytecodeError::new("use of moved or uninitialized local", span)
+}
+
+#[cold]
+fn immutable_local_error(span: Span) -> BytecodeError {
+    BytecodeError::new("cannot assign to immutable local", span)
+}
+
+#[cold]
+fn referenced_replace_error(span: Span) -> BytecodeError {
+    BytecodeError::new(
+        "cannot replace a value while part of it is referenced",
+        span,
+    )
 }
 
 macro_rules! charge_block_steps {
@@ -166,15 +183,15 @@ impl VirtualMachine<'_> {
         let linked = Rc::clone(self.linked);
         loop {
             debug_assert!(self.state.frames.len() > base_depth);
-            let frame_idx = self.state.frames.len() - 1;
+            let mut frame_idx = self.state.frames.len() - 1;
             let fn_idx = self.state.frames[frame_idx].function as usize;
-            let base = self.state.frames[frame_idx].base.as_ptr();
+            let mut base = self.state.frames[frame_idx].base.as_ptr();
             let mut pc = self.state.frames[frame_idx].pc as usize;
-            let compiled = &linked.compiled_functions[fn_idx];
-            let plan = &linked.frame_plans[fn_idx];
-            let ops = compiled.ops.as_ref();
-            let spans = compiled.spans.as_ref();
-            let steps_table = compiled.straight_line_steps.as_ref();
+            let mut compiled = &linked.compiled_functions[fn_idx];
+            let mut plan = &linked.frame_plans[fn_idx];
+            let mut ops = compiled.ops.as_ref();
+            let mut spans = compiled.spans.as_ref();
+            let mut steps_table = compiled.straight_line_steps.as_ref();
 
             if pc >= ops.len() {
                 let func = &linked.module.functions[fn_idx];
@@ -254,6 +271,78 @@ impl VirtualMachine<'_> {
                         }
                         let v = ptr::read(base.add(src_off as usize).cast::<u64>());
                         ptr::write(base.add(dst_off as usize).cast::<u64>(), v);
+                    },
+                    VmOp::LoadCapture4 {
+                        dst_off,
+                        cap_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit as u16) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let cell: &borrow::CaptureCell =
+                            &*base.add(cap_off as usize).cast::<Rc<borrow::CaptureCell>>();
+                        if !cell.initialized.get() {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let v = ptr::read(cell.data_ptr().cast::<u32>());
+                        ptr::write(base.add(dst_off as usize).cast::<u32>(), v);
+                    },
+                    VmOp::LoadCapture8 {
+                        dst_off,
+                        cap_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit as u16) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let cell: &borrow::CaptureCell =
+                            &*base.add(cap_off as usize).cast::<Rc<borrow::CaptureCell>>();
+                        if !cell.initialized.get() {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let v = ptr::read(cell.data_ptr().cast::<u64>());
+                        ptr::write(base.add(dst_off as usize).cast::<u64>(), v);
+                    },
+                    VmOp::StoreCapture4 {
+                        cap_off,
+                        src_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit as u16) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let cell: &borrow::CaptureCell =
+                            &*base.add(cap_off as usize).cast::<Rc<borrow::CaptureCell>>();
+                        if !cell.mutable {
+                            return Err(immutable_local_error(spans[op_pc]));
+                        }
+                        if !borrow::BorrowHeader::can_overwrite(cell.header_ptr()) {
+                            return Err(referenced_replace_error(spans[op_pc]));
+                        }
+                        let v = ptr::read(base.add(src_off as usize).cast::<u32>());
+                        ptr::write(cell.data_ptr().cast::<u32>(), v);
+                        cell.initialized.set(true);
+                    },
+                    VmOp::StoreCapture8 {
+                        cap_off,
+                        src_off,
+                        alive_bit,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit as u16) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let cell: &borrow::CaptureCell =
+                            &*base.add(cap_off as usize).cast::<Rc<borrow::CaptureCell>>();
+                        if !cell.mutable {
+                            return Err(immutable_local_error(spans[op_pc]));
+                        }
+                        if !borrow::BorrowHeader::can_overwrite(cell.header_ptr()) {
+                            return Err(referenced_replace_error(spans[op_pc]));
+                        }
+                        let v = ptr::read(base.add(src_off as usize).cast::<u64>());
+                        ptr::write(cell.data_ptr().cast::<u64>(), v);
+                        cell.initialized.set(true);
                     },
                     VmOp::DropLocal { local } => {
                         self.exec_drop_local(base, plan, local);
@@ -708,11 +797,15 @@ impl VirtualMachine<'_> {
                         default,
                     } => {
                         let disc = unsafe { ptr::read(base.add(tag_off as usize).cast::<u32>()) };
-                        let table = &compiled.switch_tables[table_idx as usize];
-                        pc = table
-                            .iter()
-                            .find_map(|&(case, target)| (case == disc).then_some(target))
-                            .unwrap_or(default) as usize;
+                        pc = match &compiled.switch_tables[table_idx as usize] {
+                            SwitchTable::Dense(targets) => {
+                                targets.get(disc as usize).copied().unwrap_or(default)
+                            }
+                            SwitchTable::Sparse(pairs) => pairs
+                                .iter()
+                                .find_map(|&(case, target)| (case == disc).then_some(target))
+                                .unwrap_or(default),
+                        } as usize;
                         charge_block_steps!(self, steps_table, spans, pc);
                     }
                     VmOp::IteratorNext {
@@ -749,6 +842,84 @@ impl VirtualMachine<'_> {
                         )?;
                         break;
                     }
+                    VmOp::CallDirectFast { call_idx } => {
+                        // SAFETY: `call_idx` is validated `< fast_calls.len()` at link time.
+                        let call = unsafe { *compiled.fast_calls.get_unchecked(call_idx as usize) };
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.ensure_call_capacity(spans[op_pc])?;
+                        let callee_fn_idx = call.function as usize;
+                        let callee_plan = &linked.frame_plans[callee_fn_idx];
+                        let depth = (self.state.frames.len() + 1) as u16;
+                        let (callee_base, mark) = self
+                            .state
+                            .stack
+                            .alloc_frame(callee_plan.total_bytes, spans[op_pc])?;
+                        let callee_raw = callee_base.as_ptr();
+                        let start = call.params_start as usize;
+                        let end = start + call.param_count as usize;
+                        for &p in &compiled.fast_param_copies[start..end] {
+                            unsafe {
+                                match p.size {
+                                    4 => {
+                                        let v =
+                                            ptr::read(base.add(p.src_off as usize).cast::<u32>());
+                                        ptr::write(
+                                            callee_raw.add(p.dst_off as usize).cast::<u32>(),
+                                            v,
+                                        );
+                                    }
+                                    8 => {
+                                        let v =
+                                            ptr::read(base.add(p.src_off as usize).cast::<u64>());
+                                        ptr::write(
+                                            callee_raw.add(p.dst_off as usize).cast::<u64>(),
+                                            v,
+                                        );
+                                    }
+                                    sz => {
+                                        ptr::copy_nonoverlapping(
+                                            base.add(p.src_off as usize),
+                                            callee_raw.add(p.dst_off as usize),
+                                            sz as usize,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        self.state.frames.push(CallFrame {
+                            function: call.function,
+                            pc: 0,
+                            base: callee_base,
+                            mark,
+                            depth,
+                            return_action: ReturnAction::CopySlot {
+                                dst_off: call.dst_off,
+                                size: call.ret_size,
+                            },
+                        });
+                        // Switch active frame in-place without leaving the hot loop.
+                        frame_idx += 1;
+                        base = callee_raw;
+                        pc = 0;
+                        compiled = &linked.compiled_functions[callee_fn_idx];
+                        plan = callee_plan;
+                        ops = compiled.ops.as_ref();
+                        spans = compiled.spans.as_ref();
+                        steps_table = compiled.straight_line_steps.as_ref();
+                        charge_block_steps!(self, steps_table, spans, pc);
+                    }
+                    VmOp::CallValue { call_idx } => {
+                        let call = compiled.call_values[call_idx as usize];
+                        self.state.frames[frame_idx].pc = pc as u32;
+                        self.exec_call_value(
+                            base,
+                            call.dst,
+                            call.callee,
+                            &compiled.arg_lists[call.args_idx as usize],
+                            spans[op_pc],
+                        )?;
+                        break;
+                    }
                     VmOp::CallNativeRaw { call_idx } => {
                         let call = compiled.raw_native_calls[call_idx as usize];
                         self.state.frames[frame_idx].pc = pc as u32;
@@ -773,6 +944,129 @@ impl VirtualMachine<'_> {
                             ReturnOutcome::Continue => {}
                         }
                         break;
+                    }
+                    VmOp::ReturnUnit => match self.state.frames[frame_idx].return_action {
+                        ReturnAction::CopySlot { .. }
+                        | ReturnAction::Register(SlotRef {
+                            drop_bit_len: 0, ..
+                        }) => {
+                            let popped = self.state.frames.pop().unwrap();
+                            self.state.stack.restore(popped.mark);
+                            frame_idx -= 1;
+                            let caller = &self.state.frames[frame_idx];
+                            let caller_fn_idx = caller.function as usize;
+                            base = caller.base.as_ptr();
+                            pc = caller.pc as usize;
+                            compiled = &linked.compiled_functions[caller_fn_idx];
+                            plan = &linked.frame_plans[caller_fn_idx];
+                            ops = compiled.ops.as_ref();
+                            spans = compiled.spans.as_ref();
+                            steps_table = compiled.straight_line_steps.as_ref();
+                            charge_block_steps!(self, steps_table, spans, pc);
+                        }
+                        _ => {
+                            self.state.frames[frame_idx].pc = pc as u32;
+                            let src = SlotRef {
+                                byte_offset: 0,
+                                layout_id: plan.return_layout,
+                                drop_bit_start: 0,
+                                drop_bit_len: 0,
+                            };
+                            match self.exec_return(base, src, spans[op_pc])? {
+                                ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                ReturnOutcome::RawDone => return Ok(None),
+                                ReturnOutcome::Continue => {}
+                            }
+                            break;
+                        }
+                    },
+                    VmOp::ReturnCopy4 { src_off } => {
+                        match self.state.frames[frame_idx].return_action {
+                            ReturnAction::CopySlot { dst_off, .. }
+                            | ReturnAction::Register(SlotRef {
+                                byte_offset: dst_off,
+                                drop_bit_len: 0,
+                                ..
+                            }) => {
+                                let val =
+                                    unsafe { ptr::read(base.add(src_off as usize).cast::<u32>()) };
+                                let popped = self.state.frames.pop().unwrap();
+                                self.state.stack.restore(popped.mark);
+                                frame_idx -= 1;
+                                let caller = &self.state.frames[frame_idx];
+                                let caller_fn_idx = caller.function as usize;
+                                base = caller.base.as_ptr();
+                                pc = caller.pc as usize;
+                                unsafe {
+                                    ptr::write(base.add(dst_off as usize).cast::<u32>(), val)
+                                };
+                                compiled = &linked.compiled_functions[caller_fn_idx];
+                                plan = &linked.frame_plans[caller_fn_idx];
+                                ops = compiled.ops.as_ref();
+                                spans = compiled.spans.as_ref();
+                                steps_table = compiled.straight_line_steps.as_ref();
+                                charge_block_steps!(self, steps_table, spans, pc);
+                            }
+                            _ => {
+                                self.state.frames[frame_idx].pc = pc as u32;
+                                let src = SlotRef {
+                                    byte_offset: src_off,
+                                    layout_id: plan.return_layout,
+                                    drop_bit_start: 0,
+                                    drop_bit_len: 0,
+                                };
+                                match self.exec_return(base, src, spans[op_pc])? {
+                                    ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                    ReturnOutcome::RawDone => return Ok(None),
+                                    ReturnOutcome::Continue => {}
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    VmOp::ReturnCopy8 { src_off } => {
+                        match self.state.frames[frame_idx].return_action {
+                            ReturnAction::CopySlot { dst_off, .. }
+                            | ReturnAction::Register(SlotRef {
+                                byte_offset: dst_off,
+                                drop_bit_len: 0,
+                                ..
+                            }) => {
+                                let val =
+                                    unsafe { ptr::read(base.add(src_off as usize).cast::<u64>()) };
+                                let popped = self.state.frames.pop().unwrap();
+                                self.state.stack.restore(popped.mark);
+                                frame_idx -= 1;
+                                let caller = &self.state.frames[frame_idx];
+                                let caller_fn_idx = caller.function as usize;
+                                base = caller.base.as_ptr();
+                                pc = caller.pc as usize;
+                                unsafe {
+                                    ptr::write(base.add(dst_off as usize).cast::<u64>(), val)
+                                };
+                                compiled = &linked.compiled_functions[caller_fn_idx];
+                                plan = &linked.frame_plans[caller_fn_idx];
+                                ops = compiled.ops.as_ref();
+                                spans = compiled.spans.as_ref();
+                                steps_table = compiled.straight_line_steps.as_ref();
+                                charge_block_steps!(self, steps_table, spans, pc);
+                            }
+                            _ => {
+                                self.state.frames[frame_idx].pc = pc as u32;
+                                let src = SlotRef {
+                                    byte_offset: src_off,
+                                    layout_id: plan.return_layout,
+                                    drop_bit_start: 0,
+                                    drop_bit_len: 0,
+                                };
+                                match self.exec_return(base, src, spans[op_pc])? {
+                                    ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                    ReturnOutcome::RawDone => return Ok(None),
+                                    ReturnOutcome::Continue => {}
+                                }
+                                break;
+                            }
+                        }
                     }
                     VmOp::MatchFail => {
                         return Err(BytecodeError::new(

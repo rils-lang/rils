@@ -63,6 +63,13 @@ pub struct FramePlan {
     pub local_mutability: Box<[bool]>,
     pub capture_count: usize,
     pub parameter_count: usize,
+    /// `true` when the function has no captures, drop bits, borrow headers, or callable capability
+    /// checks, and all parameters and return value are inline bitwise-Copy without references.
+    pub is_trivial_copy_frame: bool,
+    /// `true` when the function has no borrow headers, no callable param checks, no register/temp
+    /// drops, and all parameters + return are inline bitwise-Copy (captures allowed).
+    pub is_fast_closure_frame: bool,
+    pub has_callable_param_checks: bool,
 }
 
 impl FramePlan {
@@ -321,6 +328,30 @@ impl FramePlan {
         let reverse_drop_order = build_reverse_drops(&local_slots);
         let reverse_register_drops = build_reverse_drops(&register_slots);
         let reverse_temp_drops = build_reverse_drops(&temp_slots);
+        let has_callable_param_checks = function.parameter_capabilities.iter().any(Option::is_some);
+        let ret_layout_entry = layouts.get(return_layout);
+        let ret_trivial_copy =
+            ret_layout_entry.is_bitwise_copy() && !ret_layout_entry.contains_refs();
+        let params_trivial_copy = (0..function.parameter_count).all(|param| {
+            let slot = local_slots[function.capture_count + param];
+            let l = layouts.get(slot.layout_id);
+            slot.storage_kind == LocalStorageKind::Inline
+                && slot.drop_bit_len == 0
+                && l.is_bitwise_copy()
+                && !l.contains_refs()
+        });
+        let is_trivial_copy_frame = function.capture_count == 0
+            && drop_flag_words == 0
+            && borrow_header_count == 0
+            && !has_callable_param_checks
+            && ret_trivial_copy
+            && params_trivial_copy;
+        let is_fast_closure_frame = borrow_header_count == 0
+            && !has_callable_param_checks
+            && reverse_register_drops.is_empty()
+            && reverse_temp_drops.is_empty()
+            && ret_trivial_copy
+            && params_trivial_copy;
 
         Ok(Self {
             total_bytes,
@@ -340,6 +371,9 @@ impl FramePlan {
             local_mutability: function.local_mutability.clone().into_boxed_slice(),
             capture_count: function.capture_count,
             parameter_count: function.parameter_count,
+            is_trivial_copy_frame,
+            is_fast_closure_frame,
+            has_callable_param_checks,
         })
     }
 }

@@ -6,8 +6,8 @@ use crate::{
 };
 
 use super::{
-    CallDirectData, CallNativeRawData, ColdOp, CompiledFunction, CompiledPlace, IterNextData,
-    SlotRef, VmOp, optimize,
+    CallDirectData, CallDirectFastData, CallNativeRawData, CallValueData, ColdOp, CompiledFunction,
+    CompiledPlace, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp, optimize,
     places::{
         compile_place, copy_bitwise_op, ensure_layouts_compatible, ensure_ref_layout,
         try_fold_store_place, try_fold_take_place,
@@ -22,13 +22,18 @@ impl CompiledFunction {
     pub(in crate::image) fn compile(
         module: &BytecodeModule,
         function: &BytecodeFunction,
-        plan: &FramePlan,
+        frame_plans: &[FramePlan],
+        fn_idx: usize,
         layouts: &LayoutTable,
     ) -> Result<Self, BytecodeError> {
+        let plan = &frame_plans[fn_idx];
         let mut ops = Vec::with_capacity(function.instructions.len());
         let mut spans = Vec::with_capacity(function.instructions.len());
         let mut cold_ops: Vec<ColdOp> = Vec::new();
         let mut call_directs: Vec<CallDirectData> = Vec::new();
+        let mut call_values: Vec<CallValueData> = Vec::new();
+        let mut fast_calls: Vec<CallDirectFastData> = Vec::new();
+        let mut fast_param_copies: Vec<FastParamCopy> = Vec::new();
         let mut raw_native_calls: Vec<CallNativeRawData> = Vec::new();
         let mut iter_nexts: Vec<IterNextData> = Vec::new();
         let mut return_slots: Vec<SlotRef> = Vec::new();
@@ -36,7 +41,7 @@ impl CompiledFunction {
         let mut i128_consts: Vec<i128> = Vec::new();
         let mut arg_lists: Vec<Box<[SlotRef]>> = Vec::new();
         let mut capture_lists: Vec<Box<[u32]>> = Vec::new();
-        let mut switch_tables: Vec<Box<[(u32, u32)]>> = Vec::new();
+        let mut switch_tables: Vec<SwitchTable> = Vec::new();
         let mut places: Vec<CompiledPlace> = Vec::new();
         let mut raw_natives: Vec<raw_native::RawNativePlan> = Vec::new();
         let mut next_temp_slot: u32 = 0;
@@ -286,6 +291,24 @@ impl CompiledFunction {
                         && slot.layout_id == dst.layout_id
                     {
                         copy_bitwise_op(dst.byte_offset, slot.byte_offset, layout.size)
+                    } else if slot.storage_kind == LocalStorageKind::Captured
+                        && layout.is_bitwise_copy()
+                        && slot.layout_id == dst.layout_id
+                        && matches!(layout.size, 4 | 8)
+                    {
+                        if layout.size == 4 {
+                            VmOp::LoadCapture4 {
+                                dst_off: dst.byte_offset,
+                                cap_off: slot.byte_offset,
+                                alive_bit: u32::from(slot.drop_bit_start),
+                            }
+                        } else {
+                            VmOp::LoadCapture8 {
+                                dst_off: dst.byte_offset,
+                                cap_off: slot.byte_offset,
+                                alive_bit: u32::from(slot.drop_bit_start),
+                            }
+                        }
                     } else {
                         push_cold(ColdOp::TakeLocal {
                             dst,
@@ -328,6 +351,25 @@ impl CompiledFunction {
                         && (slot.borrow_header_index == u16::MAX || layout.borrow_nodes == 1)
                     {
                         copy_bitwise_op(slot.byte_offset, src.byte_offset, layout.size)
+                    } else if slot.storage_kind == LocalStorageKind::Captured
+                        && layout.is_bitwise_copy()
+                        && !layout.contains_refs()
+                        && slot.layout_id == src.layout_id
+                        && matches!(layout.size, 4 | 8)
+                    {
+                        if layout.size == 4 {
+                            VmOp::StoreCapture4 {
+                                cap_off: slot.byte_offset,
+                                src_off: src.byte_offset,
+                                alive_bit: u32::from(slot.drop_bit_start),
+                            }
+                        } else {
+                            VmOp::StoreCapture8 {
+                                cap_off: slot.byte_offset,
+                                src_off: src.byte_offset,
+                                alive_bit: u32::from(slot.drop_bit_start),
+                            }
+                        }
                     } else {
                         push_cold(ColdOp::StoreLocal {
                             local: *local as u32,
@@ -679,14 +721,54 @@ impl CompiledFunction {
                     function: callee,
                     arguments,
                 } => {
-                    let args_idx = push_args(arguments);
-                    let call_idx = call_directs.len() as u32;
-                    call_directs.push(CallDirectData {
-                        dst: reg(*destination),
-                        function: *callee as u32,
-                        args_idx,
-                    });
-                    VmOp::CallDirect { call_idx }
+                    let dst = reg(*destination);
+                    let callee_plan = &frame_plans[*callee];
+                    let ret_size = layouts.get(callee_plan.return_layout).size;
+                    let can_fast_call = callee_plan.is_trivial_copy_frame
+                        && dst.drop_bit_len == 0
+                        && dst.layout_id == callee_plan.return_layout
+                        && ret_size <= u16::MAX as u32
+                        && arguments.len() == callee_plan.parameter_count
+                        && arguments.len() <= u16::MAX as usize
+                        && arguments.iter().enumerate().all(|(i, &arg_r)| {
+                            let arg = reg(arg_r);
+                            let param = callee_plan.local_slots[i];
+                            arg.drop_bit_len == 0 && arg.layout_id == param.layout_id
+                        });
+                    if can_fast_call {
+                        let params_start = fast_param_copies.len() as u32;
+                        for (i, &arg_r) in arguments.iter().enumerate() {
+                            let arg = reg(arg_r);
+                            let param = callee_plan.local_slots[i];
+                            let size = layouts.get(param.layout_id).size;
+                            if size > 0 {
+                                fast_param_copies.push(FastParamCopy {
+                                    src_off: arg.byte_offset,
+                                    dst_off: param.byte_offset,
+                                    size,
+                                });
+                            }
+                        }
+                        let param_count = (fast_param_copies.len() as u32 - params_start) as u16;
+                        let call_idx = fast_calls.len() as u32;
+                        fast_calls.push(CallDirectFastData {
+                            dst_off: dst.byte_offset,
+                            function: *callee as u32,
+                            params_start,
+                            param_count,
+                            ret_size: ret_size as u16,
+                        });
+                        VmOp::CallDirectFast { call_idx }
+                    } else {
+                        let args_idx = push_args(arguments);
+                        let call_idx = call_directs.len() as u32;
+                        call_directs.push(CallDirectData {
+                            dst,
+                            function: *callee as u32,
+                            args_idx,
+                        });
+                        VmOp::CallDirect { call_idx }
+                    }
                 }
                 Instruction::CallValue {
                     destination,
@@ -694,11 +776,13 @@ impl CompiledFunction {
                     arguments,
                 } => {
                     let args_idx = push_args(arguments);
-                    push_cold(ColdOp::CallValue {
+                    let call_idx = call_values.len() as u32;
+                    call_values.push(CallValueData {
                         dst: reg(*destination),
                         callee: reg(*callee),
                         args_idx,
-                    })
+                    });
+                    VmOp::CallValue { call_idx }
                 }
                 Instruction::CallImport {
                     destination,
@@ -933,17 +1017,32 @@ impl CompiledFunction {
                     default,
                 } => {
                     let table_idx = switch_tables.len() as u32;
-                    switch_tables.push(
-                        targets
+                    let default_u32 = *default as u32;
+                    let table = if !targets.is_empty()
+                        && targets
                             .iter()
-                            .map(|&(k, t)| (k, t as u32))
-                            .collect::<Vec<_>>()
-                            .into_boxed_slice(),
-                    );
+                            .all(|&(k, _)| k <= SwitchTable::MAX_DENSE_KEY)
+                    {
+                        let max_k = targets.iter().map(|&(k, _)| k as usize).max().unwrap_or(0);
+                        let mut dense = vec![default_u32; max_k + 1];
+                        for &(k, t) in targets.iter().rev() {
+                            dense[k as usize] = t as u32;
+                        }
+                        SwitchTable::Dense(dense.into_boxed_slice())
+                    } else {
+                        SwitchTable::Sparse(
+                            targets
+                                .iter()
+                                .map(|&(k, t)| (k, t as u32))
+                                .collect::<Vec<_>>()
+                                .into_boxed_slice(),
+                        )
+                    };
+                    switch_tables.push(table);
                     VmOp::SwitchTag {
                         tag_off: reg(*tag).byte_offset,
                         table_idx,
-                        default: *default as u32,
+                        default: default_u32,
                     }
                 }
                 Instruction::IteratorNext {
@@ -964,9 +1063,30 @@ impl CompiledFunction {
                     }
                 }
                 Instruction::Return { source } => {
-                    let slot_idx = return_slots.len() as u32;
-                    return_slots.push(reg(*source));
-                    VmOp::Return { slot_idx }
+                    let src = reg(*source);
+                    if plan.is_trivial_copy_frame
+                        && src.drop_bit_len == 0
+                        && src.layout_id == plan.return_layout
+                    {
+                        match layouts.get(src.layout_id).size {
+                            0 => VmOp::ReturnUnit,
+                            4 => VmOp::ReturnCopy4 {
+                                src_off: src.byte_offset,
+                            },
+                            8 => VmOp::ReturnCopy8 {
+                                src_off: src.byte_offset,
+                            },
+                            _ => {
+                                let slot_idx = return_slots.len() as u32;
+                                return_slots.push(src);
+                                VmOp::Return { slot_idx }
+                            }
+                        }
+                    } else {
+                        let slot_idx = return_slots.len() as u32;
+                        return_slots.push(src);
+                        VmOp::Return { slot_idx }
+                    }
                 }
                 Instruction::MatchFail => VmOp::MatchFail,
             };
@@ -981,6 +1101,9 @@ impl CompiledFunction {
             &mut spans,
             &cold_ops,
             &mut call_directs,
+            &call_values,
+            &fast_calls,
+            &mut fast_param_copies,
             &raw_native_calls,
             &iter_nexts,
             &mut return_slots,
@@ -995,6 +1118,9 @@ impl CompiledFunction {
             straight_line_steps,
             cold_ops: cold_ops.into_boxed_slice(),
             call_directs: call_directs.into_boxed_slice(),
+            call_values: call_values.into_boxed_slice(),
+            fast_calls: fast_calls.into_boxed_slice(),
+            fast_param_copies: fast_param_copies.into_boxed_slice(),
             raw_native_calls: raw_native_calls.into_boxed_slice(),
             iter_nexts: iter_nexts.into_boxed_slice(),
             return_slots: return_slots.into_boxed_slice(),

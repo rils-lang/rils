@@ -176,7 +176,7 @@ impl VirtualMachine<'_> {
                 )?;
                 if layout.size > 0 {
                     unsafe {
-                        ptr::copy_nonoverlapping(src_ptr, cell.data.as_ptr(), layout.size as usize);
+                        ptr::copy_nonoverlapping(src_ptr, cell.data_ptr(), layout.size as usize);
                     }
                 }
                 if layout.drop_bits > 0 {
@@ -523,6 +523,51 @@ impl VirtualMachine<'_> {
             ));
         }
 
+        // Fast path for non-bound closures/function values with inline bitwise-Copy params & no borrow headers.
+        if bound_count == 0 && callee_plan.is_fast_closure_frame {
+            callable
+                .0
+                .invocation
+                .begin(callable.0.capability)
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+            let depth = (self.state.frames.len() + 1) as u16;
+            let (callee_base, mark) = self
+                .state
+                .stack
+                .alloc_frame(callee_plan.total_bytes, span)?;
+            let callee_raw = callee_base.as_ptr();
+            if callee_plan.drop_flag_words > 0 {
+                unsafe {
+                    ptr::write_bytes(callee_raw, 0, usize::from(callee_plan.drop_flag_words) * 8);
+                }
+            }
+            if !callable.0.captures.is_empty() {
+                unsafe { Self::bind_frame_captures(callee_raw, callee_plan, &callable.0.captures) };
+            }
+            for (i, &arg) in args.iter().enumerate() {
+                let param_slot = callee_plan.local_slots[callee_plan.capture_count + i];
+                let size = layouts.get(param_slot.layout_id).size as usize;
+                if size > 0 {
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            caller_base.add(arg.byte_offset as usize),
+                            callee_raw.add(param_slot.byte_offset as usize),
+                            size,
+                        );
+                    }
+                }
+            }
+            self.state.frames.push(CallFrame {
+                function: fn_idx as u32,
+                pc: 0,
+                base: callee_base,
+                mark,
+                depth,
+                return_action: ReturnAction::Register(dst),
+            });
+            return Ok(());
+        }
+
         let bound_is_copy = callable.0.bound_receiver.as_ref().is_some_and(|b| unsafe {
             raw_ops::is_runtime_copy(b.data.as_ptr(), b.layout_id, layouts)
         });
@@ -743,6 +788,21 @@ impl VirtualMachine<'_> {
                 };
                 self.pop_and_drop_frame();
                 Ok(ReturnOutcome::Value(value))
+            }
+            ReturnAction::CopySlot { dst_off, size } => {
+                let caller_idx = self.state.frames.len() - 2;
+                let caller_base = self.state.frames[caller_idx].base.as_ptr();
+                if size > 0 {
+                    unsafe {
+                        ptr::copy_nonoverlapping(
+                            ret_ptr,
+                            caller_base.add(dst_off as usize),
+                            size as usize,
+                        );
+                    }
+                }
+                self.pop_and_drop_frame();
+                Ok(ReturnOutcome::Continue)
             }
             ReturnAction::Register(dst) => {
                 let caller_idx = self.state.frames.len() - 2;
@@ -972,7 +1032,7 @@ impl VirtualMachine<'_> {
                     if let Err(msg) = unsafe {
                         bridge::value_to_slot_with_depth(
                             arg,
-                            cell.data.as_ptr(),
+                            cell.data_ptr(),
                             slot.layout_id,
                             self.linked,
                             0,
