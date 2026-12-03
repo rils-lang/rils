@@ -7,13 +7,19 @@
 
 ### Breaking Changes
 
+- **独占可变借用语义（Rust 风格 Aliasing XOR Mutability）。**
+  - `&mut T` 改为独占可变引用且不再实现 `Copy` / `Clone`（`&T` 继续为 `Copy + Clone`）；同一 place 在同一存活区间内只能存在任意多个 `&T` 或至多一个 `&mut T`，借用存活期间禁止通过冲突路径读、写、移动或再次借用。
+  - 引入基于逆向活跃性分析的 NLL 最后使用点释放（并同步在 MIR/VM 与解释器生成提前 `DropLocal`/槽位清理以归还运行时租约）、函数参数/带标注 `let`/赋值/`return`/`match` 的隐式 reborrow、结构体与元组不相交字段拆分借用（数组与 `Vec` 索引按保守冲突处理），以及非消费式 `BytecodeProjection::Deref`（tag 4）解引用投影。
 - **`.rilbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
   - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
-  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、带源类型的 `Cast { from, target }`（42）及 `TupleField` 投影（3）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
+  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、带源类型的 `Cast { from, target }`（42）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
   - 所有既有 v8 `.rilbc`、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码重新编译。
 
 ### Migration
 
+- **独占可变引用与 NLL：**
+  - 将同一 place 上重叠的多个 `&mut` 改为顺序借用（借助 NLL，前一个 `&mut` 最后一次使用结束后即可再次 `&mut`）、显式/隐式 reborrow（如 `let r2: &mut T = r1;` / `let r2 = &mut *r1;`），或拆分为结构体/元组的不相交字段借用（`&mut p.x` 与 `&mut p.y`）。
+  - 不要把 `&mut T` 传给要求 `T: Copy` 或 `T: Clone` 的泛型函数；从 `&mut &mut T` 或 `&mut (&mut T, ...)` 借出内部可变引用时，显式标注目标类型（`let r: &mut T = *outer;`）或使用 `&mut **outer` 执行 reborrow。
 - **预编译产物：** 使用 `0.5.0` 工具链重新编译所有 `.rilbc`、`.bytes` 及含字节码的 `.rilslib`。
 
 ### Added
