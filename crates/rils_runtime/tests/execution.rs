@@ -315,7 +315,8 @@ fn borrowed_indexed_iterator_rejects_escape_and_mutation() {
     )
     .expect_err("Vec mutation must be rejected during borrowed iteration");
     assert!(
-        error.to_string().contains("cannot structurally mutate"),
+        error.to_string().contains("cannot structurally mutate")
+            || error.to_string().contains("cannot borrow"),
         "{error}"
     );
 
@@ -323,7 +324,10 @@ fn borrowed_indexed_iterator_rejects_escape_and_mutation() {
         "{ let mut values = Vec::from([1]); let iter = values.iter(); values = Vec::from([2]); iter.count() }",
     )
     .expect_err("source replacement must be rejected during borrowed iteration");
-    assert!(replaced.to_string().contains("referenced"), "{replaced}");
+    assert!(
+        replaced.to_string().contains("referenced") || replaced.to_string().contains("borrowed"),
+        "{replaced}"
+    );
 
     assert_eq!(
         eval_value("{ let mut values = Vec::from([1]); { let iter = values.iter(); iter.count() }; values.push(2); values.len() }").unwrap(),
@@ -368,8 +372,9 @@ fn borrowed_map_and_set_items_block_structural_mutation() {
     ] {
         let error = eval_value(source).expect_err("mutation must be rejected while borrowed");
         assert!(
-            error.to_string().contains("cannot structurally mutate")
-                && error.to_string().contains("referenced"),
+            (error.to_string().contains("cannot structurally mutate")
+                && error.to_string().contains("referenced"))
+                || error.to_string().contains("cannot borrow"),
             "{source}: {error}"
         );
     }

@@ -6,13 +6,14 @@ fn text(item: Item) -> string { item.text }
 fn run() -> i32 {
     let mut root: Option<Item> = Some(Item { number: 1, text: "root" });
     let first = &mut root;
-    let second = &mut root;
     let previous = first.replace(Item { number: 2, text: "replacement" });
     assert!(text(previous.unwrap()) == "root");
+    let second = &mut *first;
     assert!(text(second.take().unwrap()) == "replacement");
     assert!(first.is_none());
     assert!(first.replace(Item { number: 3, text: "again" }).is_none());
-    assert!(text(second.take().unwrap()) == "again");
+    let third = &mut *first;
+    assert!(text(third.take().unwrap()) == "again");
 
     let mut holder = Holder { item: Some(Item { number: 4, text: "field" }) };
     assert!(text(holder.item.take().unwrap()) == "field");
@@ -38,7 +39,8 @@ fn run() -> i32 {
 
     let mut scalar: Option<i32> = Some(21);
     let scalar_first = &mut scalar;
+    let taken = scalar_first.take().unwrap();
     let scalar_second = &mut scalar;
-    scalar_first.take().unwrap() + scalar_second.replace(21).unwrap_or(21)
+    taken + scalar_second.replace(21).unwrap_or(21)
 }
 run()

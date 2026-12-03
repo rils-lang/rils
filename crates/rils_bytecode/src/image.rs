@@ -723,6 +723,7 @@ enum BytecodeProjection {
     RecordField { type_id: usize, index: usize },
     TupleField(usize),
     Index(usize),
+    Deref,
 }
 
 #[cfg(test)]

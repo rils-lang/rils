@@ -26,9 +26,9 @@ const CASES: [FailureCase; 2] = [
         name: "active_item",
         script: include_str!("fixtures/ownership_precheck/active_item.rils"),
         module: include_str!("fixtures/ownership_precheck/active_item_project/src/invalid.rils"),
-        diagnostic: "cannot move `borrowed` while it is referenced",
-        expression: "borrowed.count()",
-        span_text: "borrowed",
+        diagnostic: "cannot move `source` while it is referenced",
+        expression: "source.into_iter().count()",
+        span_text: "source",
     },
 ];
 

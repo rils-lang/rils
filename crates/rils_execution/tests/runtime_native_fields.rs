@@ -41,15 +41,14 @@ fn native_reference_fields_retain_the_lease_aliases_and_lexical_origin() {
         .apply_declared(value, &expected)
         .unwrap();
     assert!(matches!(value, Value::Dynamic(_)));
-    assert!(value.is_copy());
+    assert!(!value.is_copy());
+    assert!(value.clone_owned().is_err());
     assert!(value.contains_reference());
     assert!(value.contains_local_reference(&environment));
     assert!(!value.contains_local_reference(&Environment::global()));
-    let copied = value.clone_owned().unwrap();
     drop(reference);
-    drop(value);
-    let Value::Dynamic(object) = copied else {
-        panic!("native Copy retains layout")
+    let Value::Dynamic(object) = value else {
+        panic!("native Option retains layout")
     };
     let payload = object.into_value().map_err(|error| error.1).unwrap();
     let child = payload.take_option().unwrap().unwrap();

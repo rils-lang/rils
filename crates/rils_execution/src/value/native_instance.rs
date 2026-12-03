@@ -192,7 +192,7 @@ impl NativeInstancePlace {
         expose(payload, self.codec.clone())
     }
 
-    /// Copy a stored lexical reference when continuing a place projection.
+    /// Inspect a stored lexical reference without moving it when continuing a place projection.
     /// This preserves its source lease and never reads the referenced payload.
     pub fn stored_reference(&self) -> Result<Option<Rc<ReferenceValue>>, String> {
         if !matches!(
@@ -201,16 +201,15 @@ impl NativeInstancePlace {
         ) {
             return Ok(None);
         }
-        match self.take()? {
-            __reference_value if __reference_value.as_reference().is_some() => {
-                let reference = __reference_value
-                    .as_reference()
-                    .expect("checked reference handle");
-                Ok(Some(reference))
+        self.check_registered_children()?;
+        let reference = self.with_view(|view| {
+            if view.layout()?.is_rust_type::<Rc<ReferenceValue>>() {
+                view.with_rust::<Rc<ReferenceValue>, _>(Rc::clone)
+            } else {
+                Err("native reference field did not decode to a reference".into())
             }
-
-            _ => Err("native reference field did not decode to a reference".into()),
-        }
+        })??;
+        Ok(Some(reference))
     }
 
     pub fn assign(&self, value: Value) -> Result<(), String> {

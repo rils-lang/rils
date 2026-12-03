@@ -12,8 +12,8 @@ let last = values.swap_remove(1usize);
 assert!(last.score == 12);
 {
     let first = &mut values[0usize].score;
-    let same = &mut values[0usize].score;
     *first = 11;
+    let same = &mut values[0usize].score;
     *same = *same + 1;
 }
 values.push(entry("discarded", 99));

@@ -24,9 +24,9 @@ fn shared_mutable_place() -> i32 {
     let mut target = 1;
     {
         let first = &mut target;
-        let second = &mut target;
-        *first = *second + 1;
-        *second = *first + 2;
+        *first = *first + 1;
+        let second = &mut *first;
+        *second = *second + 2;
     }
     target
 }

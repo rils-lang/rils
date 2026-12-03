@@ -128,22 +128,29 @@ fn mutable_sum_methods_reject_live_payload_references() {
         include_str!("fixtures/native_sum_methods/borrowed_take.rils"),
         include_str!("fixtures/native_sum_methods/borrowed_replace.rils"),
     ] {
+        let interp_err = eval_value(source).unwrap_err().to_string();
         assert!(
-            eval_value(source)
-                .unwrap_err()
-                .to_string()
-                .contains("referenced")
+            interp_err.contains("referenced") || interp_err.contains("borrow"),
+            "{interp_err}"
         );
-        let module = compile(source).unwrap();
-        let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
-        for module in [module, loaded] {
-            assert!(
-                module
-                    .execute_value()
-                    .unwrap_err()
-                    .message
-                    .contains("referenced")
-            );
+        match compile(source) {
+            Err(error) => {
+                let msg = error.to_string();
+                assert!(
+                    msg.contains("referenced") || msg.contains("borrow"),
+                    "{msg}"
+                );
+            }
+            Ok(module) => {
+                let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+                for module in [module, loaded] {
+                    let msg = module.execute_value().unwrap_err().message;
+                    assert!(
+                        msg.contains("referenced") || msg.contains("borrow"),
+                        "{msg}"
+                    );
+                }
+            }
         }
     }
 }

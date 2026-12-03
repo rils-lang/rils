@@ -30,7 +30,7 @@ count = count + 1;
 不能消费该迭代器，需先结束借用所在的词法作用域。运行时仍校验实际值、投影和租约，
 这不表示对跨次 `Engine::eval` 状态或所有泛型实例都已完成静态证明。
 
-`()`、`bool`、整数、浮点数、函数和局部引用具备 Copy 能力；Option/Result 等标准库容器
+`()`、`bool`、整数、浮点数、函数与共享引用 `&T` 具备 `Copy` 能力；独占可变引用 `&mut T` 为 `!Copy + !Clone`（默认 move，仅在显式目标类型为 `&mut T` / `&T` 的强制位点执行隐式 reborrow）；Option/Result 等标准库容器
 按其声明的 trait 约束判断。用户 struct/enum 只有显式 `impl Copy` 或 `#[derive(Copy)]`
 且实现 `Clone` 后才可复制；还需全部字段（enum 的所有变体）都为 Copy。
 仅含 Copy 字段、空类型或当前为 unit 变体不会自动获得 Copy。
@@ -49,21 +49,27 @@ let text = "hello";
 let copied = text.clone();
 ```
 
-`&T` 是局部只读引用，`&mut T` 是局部可写引用。Rils 的 `&mut` 不具有 Rust
-的独占含义：同一个存储位置可以同时存在多个可写引用，并且所有引用都能观察到修改。
+`&T` 是局部只读（共享）引用，`&mut T` 是局部独占可写引用。Rils 采用 Rust 式独占可变借用规则（Aliasing XOR Mutability）：
+
+- 同一 place 在同一存活区间内，可以同时存在任意多个 `&T`，或至多一个 `&mut T`，两者不能重叠；`&mut T` 存活期间原绑定被冻结，禁止通过原路径读、写、移动或再次借用。
+- `&T` 实现 `Copy + Clone`；`&mut T` 不实现 `Copy` 也不实现 `Clone`（无类型标注的 `let r2 = r1;` 会移动 `r1`）。
+- **隐式与显式 reborrow**：向期望 `&mut T` / `&T` 的参数、带类型标注的 `let`、赋值、`return`/`break`、`match` scrutinee 或方法 receiver 传入 `&mut T` 时自动执行 reborrow（无需手动 `&mut *r`），子借用期间父引用被冻结，子借用结束后恢复可用。
+- **NLL 最后使用点释放**：引用借用的存活期止于其最后一次使用，而不必等待词法作用域结束；编译器与解释器会在最后使用点同步提前释放对应的运行时租约，因此可紧接着重新借用、移动或结构化修改原值。
+- **不相交字段拆分与保守索引**：结构体具名字段（`&mut p.x` 与 `&mut p.y`）和元组下标字段（`&mut t.0` 与 `&mut t.1`）以及经 `&mut Pair` 拆分的字段引用互不冲突；数组与 `Vec` 索引借用（`&mut a[i]` 与 `&mut a[j]`）因索引为运行期值而按保守冲突处理。
 
 ```rust
-fn set(value: &mut i32, next: i32) {
-    *value = next;
+fn add(value: &mut i32, delta: i32) {
+    *value = *value + delta;
 }
 
 let mut answer = 0;
 {
-    let first = &mut answer;
-    let second = &mut answer;
-    set(first, 20);
-    set(second, *second + 22);
+    let r = &mut answer;
+    add(r, 20);      // 隐式 reborrow，调用结束后 r 仍可用
+    add(r, 22);
+    // r 的最后一次使用已结束（NLL），此后可直接读取或再次借用 answer
 }
+assert!(answer == 42);
 ```
 
 原生容器中的用户记录同样支持多层字段与索引引用，例如 `&mut item.inner.count`、
@@ -96,12 +102,9 @@ let mut item = Item { value: 42 };
 }
 ```
 
-这不会改变 Rils 允许多个可变引用指向同一位置的规则。
 读取和投影引用时最多跟随 256 层嵌套引用；超过限制或遇到循环引用时会报错。
 
-标准库 `Clone` 通过共享 receiver 调用，因此也不能借它取出可变引用。这一检查适用于
-`value.clone()`、`Clone::value.clone()`、`<Type as Clone>::value.clone()` 和标准 trait 的导入别名；
-解析时保留 trait 身份，同名固有方法或用户 trait 不会被当成标准库 `Clone`。已知逐字段复制的标准组合类型
+`&mut T` 本身不再实现 `Copy` 或 `Clone`，因此含 `&mut T` 的聚合类型（如 `Option<&mut T>`、`(&mut T, i32)`）也不满足 `Copy` / `Clone` 约束；共享路径下的字段投影与标准库 `Clone` 同样禁止取出或复制 `&mut T`。解析时保留 trait 身份，同名固有方法或用户 trait 不会被当成标准库 `Clone`。已知逐字段复制的标准组合类型
 和派生实现按实际字段检查，不把未存储的泛型参数当作字段；用户手写 Clone 可以选择不复制含引用的字段，
 其方法体按实际访问检查。类型级检查不区分 `Option` 当前是否为 `None`。
 
@@ -137,7 +140,7 @@ Rust 宿主的 `RilsValue::field()` 可直接借用带声明上下文的原生�
 - 来自函数参数的引用可以作为函数返回值；来自函数局部值的引用不能返回。
 - 直接声明为 `&T` / `&mut T` 的 struct/enum 字段仍被禁止；泛型字段实例可以携带引用。
 - 可以引用局部变量、多层 struct 字段，以及通过引用访问的字段。
-- 引用存在期间，所有者不能被移动；字段引用存在期间也不能整体替换所有者。
+- 引用存在期间，所有者不能被移动、整体替换，或在有 `&mut` 存活时被原路径读写或再次借用；NLL 在引用最后使用点自动释放借用与运行时租约。
 - 创建 `&mut` 需要可写的访问路径，例如 `let mut` 绑定的字段或已有 `&mut` 指向的字段；共享引用不能提供可写路径。
 
 引用不会延长目标生命周期，也不需要显式生命周期参数；生命周期由词法作用域和引用来源自动推导。

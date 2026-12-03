@@ -36,8 +36,8 @@ fn main() -> i32 {
     references.push(&mut number);
     {
         let first = &mut references[0usize];
-        let second = &mut references[0usize];
         **first = 7;
+        let second = &mut references[0usize];
         **second = 9;
     }
     assert!(number == 9);

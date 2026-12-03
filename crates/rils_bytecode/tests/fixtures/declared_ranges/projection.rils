@@ -1,8 +1,8 @@
 {
 let mut owner = ((1..4), "tail");
 let a = &mut owner.0;
-let b = &mut owner.0;
 let first = a.next();
+let b = &mut *a;
 let second = b.next();
 let mut saved = a.clone();
 let third = saved.next();

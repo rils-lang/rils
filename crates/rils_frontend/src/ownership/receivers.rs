@@ -42,7 +42,18 @@ impl Checker<'_> {
             }),
             Some(mode @ (ReceiverMode::Shared | ReceiverMode::Mutable)) => Some(
                 if place_root(object).is_some() || self.data_place(object).is_some() {
-                    self.borrow_place(object, mode == ReceiverMode::Mutable, object.span())
+                    let mutable = mode == ReceiverMode::Mutable;
+                    // If `object` is itself a reference (`r: &mut T` / `r: &T`), calling a
+                    // `&self` / `&mut self` method auto-derefs and reborrows `*r` rather than
+                    // borrowing the binding slot `r` itself.
+                    if matches!(
+                        self.expression_types.get(object),
+                        Some(Type::Reference { .. })
+                    ) {
+                        self.implicit_reborrow_place(object, mutable)
+                    } else {
+                        self.borrow_place(object, mutable, object.span(), Some(object))
+                    }
                 } else if matches!(object, Expr::Member { .. } | Expr::Index { .. }) {
                     let mut owner = self.projection_inputs(object);
                     if !self.projects_through_reference(object) || owner.reference_region.is_none()

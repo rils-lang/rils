@@ -25,7 +25,8 @@ fn clone_through_a_shared_receiver_cannot_duplicate_mutable_references() {
             .unwrap_or_else(|| panic!("compiler accepted {name}"))
             .to_string();
         assert!(
-            compiler_error.contains("clone") && compiler_error.contains("mutable reference"),
+            (compiler_error.contains("clone") && compiler_error.contains("mutable reference"))
+                || compiler_error.contains("does not implement required trait `Clone`"),
             "{name}: {compiler_error}"
         );
 
@@ -34,7 +35,9 @@ fn clone_through_a_shared_receiver_cannot_duplicate_mutable_references() {
             .unwrap_or_else(|| panic!("interpreter accepted {name}"))
             .to_string();
         assert!(
-            interpreter_error.contains("shared") && interpreter_error.contains("mutable reference"),
+            (interpreter_error.contains("shared")
+                && interpreter_error.contains("mutable reference"))
+                || interpreter_error.contains("does not implement required trait `Clone`"),
             "{name}: {interpreter_error}"
         );
     }
@@ -86,7 +89,8 @@ fn generic_clone_is_checked_for_the_concrete_instance() {
         .expect_err("interpreter accepted mutable reference extraction")
         .to_string();
     assert!(
-        interpreted_error.contains("shared") && interpreted_error.contains("mutable reference"),
+        (interpreted_error.contains("shared") && interpreted_error.contains("mutable reference"))
+            || interpreted_error.contains("does not implement required trait `Clone`"),
         "{interpreted_error}"
     );
 
@@ -94,7 +98,10 @@ fn generic_clone_is_checked_for_the_concrete_instance() {
         .err()
         .expect("concrete mutable reference must be rejected");
     assert!(
-        error.message.contains("clone") && error.message.contains("mutable reference"),
+        (error.message.contains("clone") && error.message.contains("mutable reference"))
+            || error
+                .message
+                .contains("does not implement required trait `Clone`"),
         "{error:?}"
     );
 }
@@ -152,13 +159,17 @@ fn manual_clone_cannot_extract_mutable_references() {
         .expect_err("interpreter accepted mutable reference extraction")
         .to_string();
     assert!(
-        error.contains("mutable reference") || error.contains("cannot move"),
+        error.contains("mutable reference")
+            || error.contains("cannot move")
+            || error.contains("Clone"),
         "{error}"
     );
 
     match compile(source) {
         Err(error) => assert!(
-            error.message.contains("mutable reference") || error.message.contains("cannot move"),
+            error.message.contains("mutable reference")
+                || error.message.contains("cannot move")
+                || error.message.contains("Clone"),
             "{error:?}"
         ),
         Ok(compiled) => {

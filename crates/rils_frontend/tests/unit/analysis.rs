@@ -854,8 +854,8 @@ fn reports_moves_and_merges_definite_branch_moves() {
 
 #[test]
 fn preserves_copy_values_and_allows_multiple_mutable_references() {
-    let source = r#"
-            fn valid() -> i32 {
+    let conflicting = r#"
+            fn invalid() -> i32 {
                 let value = 21;
                 let copied = value;
                 let mut target = value + copied;
@@ -867,7 +867,31 @@ fn preserves_copy_values_and_allows_multiple_mutable_references() {
                 target
             }
         "#;
-    let analysis = analyze(source).unwrap();
+    let analysis = analyze(conflicting).unwrap();
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("more than once at a time")),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let sequential = r#"
+            fn valid() -> i32 {
+                let value = 21;
+                let copied = value;
+                let mut target = value + copied;
+                {
+                    let first = &mut target;
+                    *first = 10;
+                    let second = &mut target;
+                    *second = *second + 32;
+                }
+                target
+            }
+        "#;
+    let analysis = analyze(sequential).unwrap();
     assert!(
         analysis.diagnostics.is_empty(),
         "{:?}",
@@ -892,6 +916,7 @@ fn reports_mutability_borrow_and_reference_escape_errors() {
                 {
                     let reference = &text;
                     let moved = text;
+                    let _ = reference.len();
                 }
 
                 let value = 1;
@@ -926,6 +951,7 @@ fn propagates_reference_regions_and_borrows_through_branches() {
             let value = "value";
             let reference = if true { Some(&value) } else { None };
             let moved = value;
+            let _ = reference.is_some();
         }
     "#;
     let analysis = analyze(source).unwrap();

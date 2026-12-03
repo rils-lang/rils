@@ -284,12 +284,16 @@ impl Interpreter {
             } else {
                 argument
             };
-            environment.borrow_mut().define(
-                parameter.name.clone(),
-                argument,
-                parameter.mutable,
-                expected,
-            );
+            {
+                let mut env = environment.borrow_mut();
+                env.define(
+                    parameter.name.clone(),
+                    argument,
+                    parameter.mutable,
+                    expected,
+                );
+                env.record_def_span(parameter.span, &parameter.name);
+            }
         }
         self.function_depth += 1;
         let previous_expression_ids = std::mem::replace(

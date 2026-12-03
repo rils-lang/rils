@@ -6,26 +6,11 @@ pub fn vec_mut_refs_write_back() -> i32 {
         refs.push(&mut a);
         refs.push(&mut b);
         let first = &mut refs[0usize];
-        let second = &mut refs[1usize];
         **first = 35;
+        let second = &mut refs[1usize];
         **second = 65;
     }
     a + b
-}
-
-pub fn move_blocked_while_in_vec() -> string {
-    let mut s = "live";
-    let mut refs: Vec<&mut string> = Vec::new();
-    refs.push(&mut s);
-    let moved = s;
-    moved
-}
-
-pub fn escape_vec_of_local_ref() -> Vec<&mut i32> {
-    let mut local = 9;
-    let mut refs: Vec<&mut i32> = Vec::new();
-    refs.push(&mut local);
-    refs
 }
 
 vec_mut_refs_write_back()

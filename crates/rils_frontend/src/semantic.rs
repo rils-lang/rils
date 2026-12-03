@@ -298,6 +298,8 @@ pub struct TypeckResults {
     resolved_calls: HashMap<ExprId, ResolvedCall>,
     resolved_values: HashMap<ExprId, DefId>,
     resolved_fields: HashMap<ExprId, ResolvedField>,
+    pub(crate) implicit_reborrows: HashMap<ExprId, bool>,
+    pub(crate) early_drops: HashMap<Span, Vec<Span>>,
 }
 
 impl TypeckResults {
@@ -386,6 +388,18 @@ impl TypeckResults {
         self.resolved_fields.get(&id)
     }
 
+    pub fn implicit_reborrow(&self, id: ExprId) -> Option<bool> {
+        self.implicit_reborrows.get(&id).copied()
+    }
+
+    pub fn early_drops_after(&self, stmt_span: Span) -> &[Span] {
+        self.early_drops.get(&stmt_span).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn has_early_drops(&self) -> bool {
+        !self.early_drops.is_empty()
+    }
+
     pub fn resolved_call_containing(
         &self,
         source: SourceId,
@@ -412,6 +426,8 @@ impl TypeckResults {
         self.resolved_calls.extend(other.resolved_calls);
         self.resolved_values.extend(other.resolved_values);
         self.resolved_fields.extend(other.resolved_fields);
+        self.implicit_reborrows.extend(other.implicit_reborrows);
+        self.early_drops.extend(other.early_drops);
     }
 
     pub(crate) fn resolve_call(&mut self, id: ExprId, call: ResolvedCall) {

@@ -94,6 +94,13 @@ fn constrain(expected: &Type, value: &Value) -> Option<Value> {
     if !expected.accepts(value) {
         return None;
     }
+    if let Type::Reference { mutable: false, .. } = expected
+        && let Some(reference) = value.as_reference()
+        && reference.mutable
+    {
+        let downgraded = reference.reborrow(false).ok()?;
+        return Some(Value::from_reference(std::rc::Rc::new(downgraded)));
+    }
     Some(value.clone())
 }
 

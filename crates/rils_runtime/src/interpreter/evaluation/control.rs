@@ -181,10 +181,12 @@ impl Interpreter {
                     .map_err(|error| RuntimeError::new(error, arm.pattern.span()))?
                     {
                         let branch_environment = Environment::child(environment.clone());
-                        for (name, value) in bindings {
-                            branch_environment
-                                .borrow_mut()
-                                .define(name, value, false, None);
+                        {
+                            let mut env = branch_environment.borrow_mut();
+                            for (name, value) in bindings {
+                                env.define(name, value, false, None);
+                            }
+                            record_pattern_def_spans(&arm.pattern, &mut env);
                         }
                         let result = self.evaluate(&arm.expression, branch_environment)?;
                         return Ok(result);
@@ -201,5 +203,24 @@ impl Interpreter {
             }
             _ => unreachable!("control evaluator received a non-control expression"),
         }
+    }
+}
+
+fn record_pattern_def_spans(pattern: &crate::ast::Pattern, env: &mut Environment) {
+    match pattern {
+        crate::ast::Pattern::Binding { name, span } => env.record_def_span(*span, name),
+        crate::ast::Pattern::TupleVariant { fields, .. } => {
+            for field in fields {
+                record_pattern_def_spans(field, env);
+            }
+        }
+        crate::ast::Pattern::Record { fields, .. } => {
+            for (_, field) in fields {
+                record_pattern_def_spans(field, env);
+            }
+        }
+        crate::ast::Pattern::Wildcard { .. }
+        | crate::ast::Pattern::Literal { .. }
+        | crate::ast::Pattern::Path { .. } => {}
     }
 }

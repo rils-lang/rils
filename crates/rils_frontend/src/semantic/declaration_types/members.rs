@@ -211,7 +211,10 @@ impl DeclarationTypeResolver {
         candidates
     }
 
-    pub fn has_field(&self, target: &Type, field: &str) -> bool {
+    pub fn has_field(&self, mut target: &Type, field: &str) -> bool {
+        while let Type::Reference { inner, .. } = target {
+            target = inner;
+        }
         matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.members.contains_key(field)))
     }
 

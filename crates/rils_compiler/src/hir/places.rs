@@ -17,6 +17,21 @@ impl<'a> FunctionLowerer<'a> {
         }
     }
 
+    pub(super) fn is_local_place_root(&mut self, expression: &Expr) -> bool {
+        let mut current = expression;
+        loop {
+            match current {
+                Expr::Member { object, .. } | Expr::Index { object, .. } => current = object,
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    operand,
+                    ..
+                } => current = operand,
+                _ => return self.root_local(current).is_some(),
+            }
+        }
+    }
+
     fn projection_root(
         &mut self,
         expression: &'a Expr,
@@ -42,7 +57,10 @@ impl<'a> FunctionLowerer<'a> {
                 operator: UnaryOp::Dereference,
                 operand,
                 ..
-            } => return self.projection_root(operand, projections),
+            } => {
+                let root = self.projection_root(operand, projections)?;
+                (root, HirProjection::Deref)
+            }
             _ => return Ok(expression),
         };
         projections.push(projection);

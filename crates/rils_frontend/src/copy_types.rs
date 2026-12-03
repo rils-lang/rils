@@ -120,7 +120,7 @@ impl CopyTypes {
             Type::Unit
             | Type::Bool
             | Type::Char
-            | Type::Reference { .. }
+            | Type::Reference { mutable: false, .. }
             | Type::Function { .. }
             | Type::IntegerVariable(_)
             | Type::IntegerInference(_)

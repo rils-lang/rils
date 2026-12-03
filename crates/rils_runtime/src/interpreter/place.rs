@@ -378,6 +378,91 @@ impl Interpreter {
         self.resolve_place_inner(expression, environment, span, true)
     }
 
+    pub(super) fn resolve_deref_operand(
+        &mut self,
+        operand: &Expr,
+        environment: &EnvironmentRef,
+        span: Span,
+        allow_temporary: bool,
+    ) -> Result<Place, RuntimeError> {
+        if matches!(
+            operand,
+            Expr::Variable { .. }
+                | Expr::Path { .. }
+                | Expr::Member { .. }
+                | Expr::Index { .. }
+                | Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    ..
+                }
+        ) {
+            let place = self.resolve_place_inner(operand, environment, span, allow_temporary)?;
+            let reference = match place {
+                Place::Storage { slot, name } => slot
+                    .borrow()
+                    .with_value(|value| Ok(value.as_reference()))
+                    .map_err(|_| {
+                        RuntimeError::new(format!("cannot access moved value `{name}`"), span)
+                    })?
+                    .ok_or_else(|| {
+                        RuntimeError::new("dereference target is not a reference", span)
+                    })?,
+                Place::NativeField { place, .. } => place
+                    .stored_reference()
+                    .map_err(|message| RuntimeError::new(message, span))?
+                    .ok_or_else(|| {
+                        RuntimeError::new("dereference target is not a reference", span)
+                    })?,
+                Place::Reference { reference } => {
+                    let nested = reference
+                        .projection_next()
+                        .map_err(|message| RuntimeError::new(message, span))?
+                        .ok_or_else(|| {
+                            RuntimeError::new("dereference target is not a reference", span)
+                        })?;
+                    if !reference.mutable && nested.mutable {
+                        Rc::new(
+                            nested
+                                .reborrow(false)
+                                .map_err(|message| RuntimeError::new(message, span))?,
+                        )
+                    } else {
+                        nested
+                    }
+                }
+                Place::DynamicIndexedElement { mutable, .. } => {
+                    let guard = place.projection_guard(span)?.ok_or_else(|| {
+                        RuntimeError::new("dereference target is not a reference", span)
+                    })?;
+                    let nested = guard
+                        .projection_next()
+                        .map_err(|message| RuntimeError::new(message, span))?
+                        .ok_or_else(|| {
+                            RuntimeError::new("dereference target is not a reference", span)
+                        })?;
+                    if !mutable && nested.mutable {
+                        Rc::new(
+                            nested
+                                .reborrow(false)
+                                .map_err(|message| RuntimeError::new(message, span))?,
+                        )
+                    } else {
+                        nested
+                    }
+                }
+            };
+            return Ok(Place::Reference { reference });
+        }
+        let value = self.evaluate(operand, environment.clone())?;
+        let Some(reference) = value.as_reference() else {
+            return Err(RuntimeError::new(
+                "dereference target is not a reference",
+                span,
+            ));
+        };
+        Ok(Place::Reference { reference })
+    }
+
     fn resolve_place_inner(
         &mut self,
         expression: &Expr,
@@ -419,34 +504,7 @@ impl Interpreter {
                 operator: UnaryOp::Dereference,
                 operand,
                 ..
-            } => {
-                if matches!(
-                    operand.as_ref(),
-                    Expr::Unary {
-                        operator: UnaryOp::Dereference,
-                        ..
-                    }
-                ) {
-                    let place = self.resolve_place(operand, environment, span)?;
-                    if let Some(reference) = place.projection_guard(span)? {
-                        let reference = reference
-                            .projection_next()
-                            .map_err(|message| RuntimeError::new(message, span))?
-                            .ok_or_else(|| {
-                                RuntimeError::new("dereference target is not a reference", span)
-                            })?;
-                        return Ok(Place::Reference { reference });
-                    }
-                }
-                let value = self.evaluate(operand, environment.clone())?;
-                let Some(reference) = value.as_reference() else {
-                    return Err(RuntimeError::new(
-                        "dereference target is not a reference",
-                        span,
-                    ));
-                };
-                Ok(Place::Reference { reference })
-            }
+            } => self.resolve_deref_operand(operand, environment, span, allow_temporary),
             Expr::Member { object, name, .. } => {
                 let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
                 let field = self.field_access(expression, name);

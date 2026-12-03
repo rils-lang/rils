@@ -101,7 +101,13 @@ impl VirtualMachine<'_> {
         let layouts = self.layouts();
         match (cursor, step) {
             (
-                PlaceCursor::Direct { ptr, flags, .. },
+                PlaceCursor::Direct {
+                    ptr,
+                    flags,
+                    mutable: outer_mutable,
+                    through_ref: outer_through_ref,
+                    ..
+                },
                 CompiledPlaceStep::DerefRef { inner_layout },
             ) => {
                 if let Some((f, bs)) = flags
@@ -113,13 +119,18 @@ impl VirtualMachine<'_> {
                     ));
                 }
                 let vm_ref = unsafe { ptr::read(ptr.cast::<VmRef>()) };
+                let eff_mut = if outer_through_ref {
+                    outer_mutable && vm_ref.is_mutable()
+                } else {
+                    vm_ref.is_mutable()
+                };
                 match vm_ref.kind() {
                     VmRefKind::Stack(header) => Ok(PlaceCursor::Direct {
                         ptr: vm_ref.target.as_ptr(),
                         layout_id: *inner_layout,
                         flags: None,
                         header: Some(header),
-                        mutable: vm_ref.is_mutable(),
+                        mutable: eff_mut,
                         depth: unsafe { (*header).frame_depth() },
                         through_ref: true,
                         via_index: false,
@@ -141,7 +152,7 @@ impl VirtualMachine<'_> {
                             layout_id: *inner_layout,
                             flags: None,
                             header,
-                            mutable: vm_ref.is_mutable(),
+                            mutable: eff_mut,
                             depth,
                             through_ref: true,
                             via_index: false,
@@ -163,7 +174,7 @@ impl VirtualMachine<'_> {
                             layout_id: *inner_layout,
                             flags: None,
                             header: None,
-                            mutable: vm_ref.is_mutable(),
+                            mutable: eff_mut,
                             depth,
                             through_ref: true,
                             via_index: false,
@@ -176,7 +187,7 @@ impl VirtualMachine<'_> {
                     }
                     VmRefKind::Dynamic(guard_ptr) => {
                         let guard = unsafe { &*guard_ptr };
-                        let eff_mut = vm_ref.is_mutable() && guard.reference.mutable;
+                        let eff_mut = eff_mut && guard.reference.mutable;
                         let reference = if guard.reference.mutable != eff_mut {
                             Rc::new(
                                 guard
@@ -795,10 +806,15 @@ impl VirtualMachine<'_> {
                 } else {
                     reference
                 };
-                let value = effective
+                let value = match effective
                     .copy_native()
                     .map_err(|msg| BytecodeError::new(msg, span))?
-                    .ok_or_else(|| BytecodeError::new("reference has no native storage", span))?;
+                {
+                    Some(value) => value,
+                    None => effective
+                        .read()
+                        .map_err(|msg| BytecodeError::new(msg, span))?,
+                };
                 unsafe {
                     bridge::value_to_slot_with_depth(
                         value,

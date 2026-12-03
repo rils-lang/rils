@@ -51,8 +51,8 @@ assert!(callback() == 2);
 {
 let mut changed = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
 let first = &mut changed;
-let second = &mut changed;
 assert!(first.action() == 3);
+let second = &mut changed;
 assert!(second.action() == 3);
 assert!(changed.text == "changed");
 }

@@ -12,10 +12,18 @@ impl Builder<'_> {
         let mut current_ty = self.local_types[local].clone();
         let mut projections = Vec::with_capacity(path.len());
         for projection in path {
+            if matches!(projection, HirProjection::Deref) {
+                if let Type::Reference { inner, .. } = current_ty {
+                    current_ty = *inner;
+                }
+                projections.push(MirProjection::Deref);
+                continue;
+            }
             while let Type::Reference { inner, .. } = current_ty {
                 current_ty = *inner;
             }
             match projection {
+                HirProjection::Deref => unreachable!(),
                 HirProjection::Field { name, field_type } => {
                     projections.push(MirProjection::Field(name.clone()));
                     current_ty = field_type.clone();

@@ -32,9 +32,8 @@ pub fn ge(a: i32, b: i32) -> bool { a >= b }
 fn mixed(value: i32) -> i32 {
     let mut local = value;
     let first = &mut local;
-    let second = &mut local;
-    *first = add(*second, 1);
-    *second
+    *first = add(*first, 1);
+    *first
 }
 
 let step = mixed;

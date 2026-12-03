@@ -63,7 +63,7 @@ fn static_native_abi_failure_paths_agree_across_all_backends() {
         (
             "vec structural mutation while element borrowed",
             include_str!("fixtures/static_native_abi/err_vec_mutate_while_elem_borrowed.rils"),
-            &["referenced", "mutate"][..],
+            &["referenced", "mutate", "borrow"][..],
         ),
         (
             "vec element write while iterated",
@@ -94,16 +94,24 @@ fn static_native_abi_failure_paths_agree_across_all_backends() {
         let interp_err = rils_runtime::eval_value(source)
             .expect_err(&format!("interpreter unexpectedly accepted {name}"))
             .to_string();
-        let compiled = compile(source).unwrap_or_else(|e| panic!("compile failed for {name}: {e}"));
-        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
-        let vm_err = compiled
-            .execute_value()
-            .expect_err(&format!("vm unexpectedly accepted {name}"))
-            .to_string();
-        let loaded_err = loaded
-            .execute_value()
-            .expect_err(&format!("loaded vm unexpectedly accepted {name}"))
-            .to_string();
+        let (vm_err, loaded_err) = match compile(source) {
+            Err(error) => {
+                let msg = error.to_string();
+                (msg.clone(), msg)
+            }
+            Ok(compiled) => {
+                let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+                let vm_err = compiled
+                    .execute_value()
+                    .expect_err(&format!("vm unexpectedly accepted {name}"))
+                    .to_string();
+                let loaded_err = loaded
+                    .execute_value()
+                    .expect_err(&format!("loaded vm unexpectedly accepted {name}"))
+                    .to_string();
+                (vm_err, loaded_err)
+            }
+        };
         for (backend, msg) in [
             ("interpreter", interp_err),
             ("vm", vm_err),

@@ -540,8 +540,8 @@ impl Inferencer<'_> {
                     &self.resolve_type(&left_type),
                     &self.resolve_type(&right_type),
                 ) {
-                    self.apply_expected_type(left, &expected);
-                    self.apply_expected_type(right, &expected);
+                    self.apply_expected_type_mode(left, &expected, false);
+                    self.apply_expected_type_mode(right, &expected, false);
                 }
                 match operator {
                     BinaryOp::Equal
@@ -624,7 +624,8 @@ impl Inferencer<'_> {
                     {
                         let expected = parameter.substitute(&substitutions);
                         self.unify(&expected, argument_type);
-                        self.apply_expected_type(argument, &expected);
+                        let allow_reborrow = matches!(parameter, Type::Reference { .. });
+                        self.apply_expected_type_mode(argument, &expected, allow_reborrow);
                     }
                 }
                 if let Some(ty) = self.tuple_variant_type(callee, arguments, &argument_types) {
@@ -711,6 +712,7 @@ impl Inferencer<'_> {
             }
             Expr::Match { value, arms, .. } => {
                 let value_type = self.expression(value, returns);
+                let resolved_value_type = self.resolve_type(&value_type);
                 let mut arm_types = Vec::new();
                 for arm in arms {
                     let ty = self.with_scope_value(|inferencer| {
@@ -720,6 +722,22 @@ impl Inferencer<'_> {
                     if !crate::control_flow::expression_diverges(&arm.expression) {
                         arm_types.push(ty);
                     }
+                }
+                if matches!(resolved_value_type, Type::Reference { mutable: true, .. })
+                    && arms.iter().all(|arm| {
+                        if let Some(exec) = self
+                            .expression_ids
+                            .get(&arm.expression)
+                            .and_then(|id| self.patterns.executable_pattern(id))
+                        {
+                            !matches!(exec, crate::semantic::ResolvedPattern::Binding(_))
+                        } else {
+                            let resolved = self.patterns.arm_pattern(&self.expression_ids, arm);
+                            !matches!(resolved, Pattern::Binding { name, .. } if name != "None")
+                        }
+                    })
+                {
+                    self.record_implicit_reborrow(value, &resolved_value_type);
                 }
                 let merged = self.join_values(arm_types, expression.span(), "match arm");
                 for arm in arms {

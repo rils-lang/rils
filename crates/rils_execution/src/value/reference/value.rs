@@ -15,10 +15,15 @@ thread_local! {
 impl ReferenceValue {
     pub(in crate::value) fn handle_layout(mutable: bool, referent: &Type) -> Rc<DynamicLayout> {
         let build = || {
-            DynamicLayout::copy_handle_of::<Rc<Self>>(Type::Reference {
+            let rils_ty = Type::Reference {
                 mutable,
                 inner: Box::new(referent.clone()),
-            })
+            };
+            if mutable {
+                DynamicLayout::of::<Rc<Self>>(rils_ty)
+            } else {
+                DynamicLayout::copy_handle_of::<Rc<Self>>(rils_ty)
+            }
         };
         // During thread-local teardown a host destructor may still construct a handle.
         LAYOUTS

@@ -40,6 +40,7 @@ pub enum HirProjection {
     RecordField { type_id: TypeId, index: usize },
     TupleField(usize),
     Index(Box<HirExpression>),
+    Deref,
 }
 
 pub struct HirProgram {

@@ -3,11 +3,11 @@ let mut values = <Texts as Default>::default();
 assert!(values.0.is_empty() && values.1[0].is_empty() && values.1[1].is_empty());
 {
     let first = &mut values.1[0];
-    let second = &mut values.1[1];
     *first = "first";
+    assert!(first.starts_with("first"));
+    let second = &mut values.1[1];
     assert!(second.is_empty());
     *second = "second";
-    assert!(first.starts_with("first"));
 }
 assert!(values.1[0].starts_with("first") && values.1[0].len() == 5usize);
 assert!(values.1[1].starts_with("second") && values.1[1].len() == 6usize);

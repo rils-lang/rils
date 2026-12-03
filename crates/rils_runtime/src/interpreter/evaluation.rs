@@ -32,6 +32,44 @@ impl Interpreter {
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
         self.tick(expression.span())?;
+        if let Some(mutable) = self
+            .semantic_expression_ids
+            .as_ref()
+            .and_then(|ids| ids.get(expression))
+            .and_then(|id| self.typeck_results.as_ref()?.implicit_reborrow(id))
+        {
+            if matches!(
+                expression,
+                Expr::Variable { .. }
+                    | Expr::Path { .. }
+                    | Expr::Member { .. }
+                    | Expr::Index { .. }
+                    | Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        ..
+                    }
+            ) {
+                return self
+                    .resolve_deref_operand(expression, &environment, expression.span(), false)?
+                    .borrow(mutable, expression.span());
+            }
+            let value = self.evaluate_raw(expression, environment)?;
+            if let Some(reference) = value.as_reference() {
+                let reborrowed = reference
+                    .reborrow(mutable)
+                    .map_err(|message| RuntimeError::new(message, expression.span()))?;
+                return Ok(Value::from_reference(Rc::new(reborrowed)));
+            }
+            return Ok(value);
+        }
+        self.evaluate_raw(expression, environment)
+    }
+
+    fn evaluate_raw(
+        &mut self,
+        expression: &Expr,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
         let constructs_storage = matches!(
             expression,
             Expr::Call { .. }

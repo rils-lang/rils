@@ -311,9 +311,9 @@ impl BytecodeModule {
                             BytecodeProjection::RecordField { type_id, index } => {
                                 !matches!(self.types.get(*type_id), Some(RuntimeType::Struct(definition)) if *index < definition.fields.len())
                             }
-                            BytecodeProjection::TupleField(_) | BytecodeProjection::Field(_) => {
-                                false
-                            }
+                            BytecodeProjection::TupleField(_)
+                            | BytecodeProjection::Field(_)
+                            | BytecodeProjection::Deref => false,
                         }
                     })
             };

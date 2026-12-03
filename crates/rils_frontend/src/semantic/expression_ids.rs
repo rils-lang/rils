@@ -183,4 +183,10 @@ impl<'a> ExpressionTypes<'a> {
             .get(expression)
             .and_then(|id| self.types.get(&id))
     }
+
+    pub(crate) fn implicit_reborrow(self, expression: &Expr) -> Option<bool> {
+        self.identities
+            .get(expression)
+            .and_then(|id| self.patterns.implicit_reborrow(id))
+    }
 }

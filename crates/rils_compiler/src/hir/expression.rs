@@ -6,6 +6,31 @@ impl<'a> FunctionLowerer<'a> {
         &mut self,
         expression: &'a Expr,
     ) -> Result<HirExpression, CompileError> {
+        if let Some(mutable) = self
+            .expression_id(expression)
+            .ok()
+            .and_then(|id| self.typeck_results.implicit_reborrow(id))
+        {
+            if self.is_local_place_root(expression) {
+                let mut place = self.place(expression)?;
+                place.projections.push(HirProjection::Deref);
+                return Ok(HirExpression::BorrowPlace {
+                    place,
+                    mutable,
+                    span: expression.span(),
+                });
+            }
+            let inner = self.expression_raw(expression)?;
+            return Ok(HirExpression::Reborrow {
+                reference: Box::new(inner),
+                mutable,
+                span: expression.span(),
+            });
+        }
+        self.expression_raw(expression)
+    }
+
+    fn expression_raw(&mut self, expression: &'a Expr) -> Result<HirExpression, CompileError> {
         let mut value = self.expression_value(expression)?;
         if let (
             HirExpression::CallNative { symbol, .. },
@@ -225,11 +250,21 @@ impl<'a> FunctionLowerer<'a> {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => Ok(HirExpression::AssignDereference {
-                    reference: Box::new(self.expression(operand)?),
-                    value: Box::new(self.expression(value)?),
-                    span: *span,
-                }),
+                } => {
+                    if self.is_local_place_root(target) {
+                        Ok(HirExpression::AssignPlace {
+                            place: self.place(target)?,
+                            value: Box::new(self.expression(value)?),
+                            span: *span,
+                        })
+                    } else {
+                        Ok(HirExpression::AssignDereference {
+                            reference: Box::new(self.expression(operand)?),
+                            value: Box::new(self.expression(value)?),
+                            span: *span,
+                        })
+                    }
+                }
                 _ => Err(CompileError::unsupported(
                     "assignment place is not supported by the bytecode backend yet",
                     *span,
@@ -240,6 +275,12 @@ impl<'a> FunctionLowerer<'a> {
                 operand,
                 span,
             } => {
+                if *operator == UnaryOp::Dereference && self.is_local_place_root(expression) {
+                    return Ok(HirExpression::Place {
+                        place: self.place(expression)?,
+                        span: *span,
+                    });
+                }
                 let operand_type = self.expression_type(operand);
                 let numeric = match (*operator, &operand_type) {
                     (UnaryOp::Negate, Some(Type::Integer(integer))) if integer.is_signed() => {
@@ -318,11 +359,21 @@ impl<'a> FunctionLowerer<'a> {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => Ok(HirExpression::Reborrow {
-                    reference: Box::new(self.expression(operand)?),
-                    mutable: *mutable,
-                    span: *span,
-                }),
+                } => {
+                    if self.is_local_place_root(target) {
+                        Ok(HirExpression::BorrowPlace {
+                            place: self.place(target)?,
+                            mutable: *mutable,
+                            span: *span,
+                        })
+                    } else {
+                        Ok(HirExpression::Reborrow {
+                            reference: Box::new(self.expression(operand)?),
+                            mutable: *mutable,
+                            span: *span,
+                        })
+                    }
+                }
                 _ => Err(CompileError::unsupported(
                     "borrow place is not supported by the bytecode backend yet",
                     *span,
@@ -476,6 +527,7 @@ impl<'a> FunctionLowerer<'a> {
                             )
                         })?;
                     let pattern = self.pattern(plan, &scrutinee_type, None, arm.pattern.span())?;
+                    self.record_pattern_def_spans(&arm.pattern);
                     let arm_type = self
                         .expression_type(&arm.expression)
                         .filter(Type::is_concrete_type)

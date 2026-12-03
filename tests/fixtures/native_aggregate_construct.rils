@@ -21,6 +21,7 @@ fn check() -> bool {
     let mut refs = (&mut target, [8, 9]);
     *refs.0 = 5;
     refs.1[1usize] = 12;
-    target == 5 && refs.1[1usize] == 12
+    let second = refs.1[1usize];
+    target == 5 && second == 12
 }
 check()

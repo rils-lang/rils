@@ -210,6 +210,7 @@ impl StorageSlot {
 
 pub struct Environment {
     values: HashMap<String, StorageRef>,
+    def_spans: HashMap<crate::source::Span, StorageRef>,
     names: HashMap<String, Declaration>,
     type_bindings: HashMap<String, Type>,
     type_bounds: HashMap<String, Vec<Type>>,
@@ -294,6 +295,7 @@ impl Environment {
     pub fn global() -> EnvironmentRef {
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
@@ -312,6 +314,7 @@ impl Environment {
         let declarations = parent.borrow().declarations.clone();
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
@@ -570,6 +573,27 @@ impl Environment {
     pub fn define_slot(&mut self, name: String, slot: StorageRef) {
         self.names.remove(&name);
         self.values.insert(name, slot);
+    }
+
+    pub fn record_def_span(&mut self, span: crate::source::Span, name: &str) {
+        if let Some(slot) = self.values.get(name) {
+            self.def_spans.insert(span, slot.clone());
+        }
+    }
+
+    pub fn clear_by_def_span(&self, span: crate::source::Span) -> bool {
+        if let Some(slot) = self.def_spans.get(&span) {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.clear();
+            }
+            return true;
+        }
+        if self.root_boundary {
+            return false;
+        }
+        self.parent
+            .as_ref()
+            .is_some_and(|parent| parent.borrow().clear_by_def_span(span))
     }
 
     pub fn module_data_slot(

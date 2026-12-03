@@ -14,16 +14,4 @@ pub fn sibling_mutation_works() -> usize {
     p.a + p.b.len()
 }
 
-fn overwrite_pair(whole: &mut Pair, field: &mut usize) -> usize {
-    *whole = Pair { a: 2usize, b: "y" };
-    *field
-}
-
-pub fn overwrite_while_field_borrowed() -> usize {
-    let mut p = Pair { a: 1usize, b: "x" };
-    let whole = &mut p;
-    let field = &mut p.a;
-    overwrite_pair(whole, field)
-}
-
 sibling_mutation_works()
