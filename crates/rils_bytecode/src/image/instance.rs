@@ -138,9 +138,9 @@ impl LinkedBytecode {
         let compiled_functions = module
             .functions
             .iter()
-            .zip(frame_plans.iter())
-            .map(|(function, plan)| {
-                CompiledFunction::compile(module, function, plan, &layout_table)
+            .enumerate()
+            .map(|(fn_idx, function)| {
+                CompiledFunction::compile(module, function, &frame_plans, fn_idx, &layout_table)
             })
             .collect::<Result<Vec<_>, _>>()?
             .into_boxed_slice();

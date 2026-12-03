@@ -33,8 +33,8 @@ pub(super) struct ResolvedLocal {
     /// `Some` for heap cells (`CaptureCell` / `ModuleSlot`) whose `initialized` flag tracks
     /// initialization separately for zero-drop-bit Copy types.
     pub(super) init_cell: Option<*const Cell<bool>>,
-    /// Keeps `CaptureCell` / `ModuleSlot` alive for the duration of the operation.
-    pub(super) _keep_capture: Option<Rc<CaptureCell>>,
+    /// Keeps `ModuleSlot` alive for the duration of the operation (`CaptureCell` is already kept
+    /// alive by the active stack frame's owned `Rc<CaptureCell>` slot).
     pub(super) _keep_module: Option<Rc<ModuleSlot>>,
 }
 
@@ -70,7 +70,6 @@ impl VirtualMachine<'_> {
                     depth: frame_depth,
                     origin: ModuleSlotOrigin::Local,
                     init_cell: None,
-                    _keep_capture: None,
                     _keep_module: None,
                 })
             }
@@ -81,14 +80,13 @@ impl VirtualMachine<'_> {
                         span,
                     ));
                 }
-                let cell = unsafe {
-                    Rc::clone(
-                        &*base
-                            .add(slot.byte_offset as usize)
-                            .cast::<Rc<CaptureCell>>(),
-                    )
+                // SAFETY: the active frame owns this `Rc<CaptureCell>` for the duration of the op.
+                let cell: &CaptureCell = unsafe {
+                    &*base
+                        .add(slot.byte_offset as usize)
+                        .cast::<Rc<CaptureCell>>()
                 };
-                let ptr = cell.data.as_ptr();
+                let ptr = cell.data_ptr();
                 let flags = cell.drop_flags_ptr();
                 let header = Some(cell.header_ptr());
                 let mutable = cell.mutable;
@@ -104,7 +102,6 @@ impl VirtualMachine<'_> {
                     depth: 0,
                     origin: ModuleSlotOrigin::Local,
                     init_cell,
-                    _keep_capture: Some(cell),
                     _keep_module: None,
                 })
             }
@@ -137,7 +134,6 @@ impl VirtualMachine<'_> {
                     depth: 0,
                     origin,
                     init_cell,
-                    _keep_capture: None,
                     _keep_module: Some(ms),
                 })
             }
@@ -251,7 +247,7 @@ impl VirtualMachine<'_> {
                 )?;
                 let layout = layouts.get(slot.layout_id);
                 unsafe {
-                    self.move_reg_into(base, src, cell.data.as_ptr());
+                    self.move_reg_into(base, src, cell.data_ptr());
                     if layout.drop_bits > 0 {
                         raw_ops::bits_set_range(cell.drop_flags_ptr(), 0, layout.drop_bits);
                     }

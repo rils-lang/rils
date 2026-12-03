@@ -215,21 +215,6 @@ impl VirtualMachine<'_> {
                     span,
                 )?;
             }
-            ColdOp::CallValue {
-                dst,
-                callee,
-                args_idx,
-            } => {
-                self.state.frames[frame_idx].pc = next_pc as u32;
-                self.exec_call_value(
-                    base,
-                    dst,
-                    callee,
-                    &compiled.arg_lists[args_idx as usize],
-                    span,
-                )?;
-                return Ok(ColdOutcome::FrameChanged);
-            }
             ColdOp::CallNative {
                 dst,
                 import,

@@ -14,8 +14,8 @@ use super::*;
 use crate::image::{
     FramePlan, VmLayoutKind,
     borrow::{
-        BorrowHeader, CaptureCell, DynamicRefGuard, HeapTempGuard, ModuleSlot, ModuleSlotOrigin,
-        VmRef, VmRefKind, VmSliceRef,
+        BorrowHeader, DynamicRefGuard, HeapTempGuard, ModuleSlot, ModuleSlotOrigin, VmRef,
+        VmRefKind, VmSliceRef,
     },
     bridge::{self, SlotReadMode},
     containers::{ContainerBorrowLease, RawCollectionData, VmCollection, VmCollectionKind},
@@ -38,7 +38,6 @@ enum PlaceCursor {
         heap_guard: Option<Rc<HeapTempGuard>>,
         /// `Some` when walking directly through a raw VM collection (`&v[i]` / `&v[i].field`).
         container_lease: Option<Rc<ContainerBorrowLease>>,
-        _keep_capture: Option<Rc<CaptureCell>>,
         _keep_module: Option<Rc<ModuleSlot>>,
     },
     Dynamic {
@@ -81,7 +80,6 @@ impl VirtualMachine<'_> {
             origin: resolved.origin,
             heap_guard: None,
             container_lease: None,
-            _keep_capture: resolved._keep_capture,
             _keep_module: resolved._keep_module,
         };
 
@@ -137,7 +135,6 @@ impl VirtualMachine<'_> {
                         origin: ModuleSlotOrigin::Local,
                         heap_guard: None,
                         container_lease: None,
-                        _keep_capture: None,
                         _keep_module: None,
                     }),
                     VmRefKind::HeapTemp(guard_ptr) => {
@@ -159,7 +156,6 @@ impl VirtualMachine<'_> {
                             origin: ModuleSlotOrigin::Local,
                             heap_guard: Some(guard),
                             container_lease: None,
-                            _keep_capture: None,
                             _keep_module: None,
                         })
                     }
@@ -181,7 +177,6 @@ impl VirtualMachine<'_> {
                             origin: ModuleSlotOrigin::Local,
                             heap_guard: None,
                             container_lease: Some(lease),
-                            _keep_capture: None,
                             _keep_module: None,
                         })
                     }
@@ -245,7 +240,6 @@ impl VirtualMachine<'_> {
                     origin,
                     heap_guard,
                     container_lease,
-                    _keep_capture,
                     _keep_module,
                     ..
                 },
@@ -300,7 +294,6 @@ impl VirtualMachine<'_> {
                     origin,
                     heap_guard,
                     container_lease,
-                    _keep_capture,
                     _keep_module,
                 })
             }
@@ -343,7 +336,6 @@ impl VirtualMachine<'_> {
                     origin,
                     heap_guard,
                     container_lease,
-                    _keep_capture,
                     _keep_module,
                     ..
                 },
@@ -408,7 +400,6 @@ impl VirtualMachine<'_> {
                     origin,
                     heap_guard,
                     container_lease,
-                    _keep_capture,
                     _keep_module,
                 })
             }
@@ -460,7 +451,6 @@ impl VirtualMachine<'_> {
                         origin: ModuleSlotOrigin::Local,
                         heap_guard: None,
                         container_lease: None,
-                        _keep_capture: None,
                         _keep_module: None,
                     }),
                     VmRefKind::HeapTemp(guard_ptr) => {
@@ -482,7 +472,6 @@ impl VirtualMachine<'_> {
                             origin: ModuleSlotOrigin::Local,
                             heap_guard: Some(guard),
                             container_lease: None,
-                            _keep_capture: None,
                             _keep_module: None,
                         })
                     }
@@ -504,7 +493,6 @@ impl VirtualMachine<'_> {
                             origin: ModuleSlotOrigin::Local,
                             heap_guard: None,
                             container_lease: Some(lease),
-                            _keep_capture: None,
                             _keep_module: None,
                         })
                     }
@@ -624,7 +612,6 @@ impl VirtualMachine<'_> {
                         origin: ModuleSlotOrigin::Local,
                         heap_guard: None,
                         container_lease: Some(lease),
-                        _keep_capture: None,
                         _keep_module: None,
                     });
                 }

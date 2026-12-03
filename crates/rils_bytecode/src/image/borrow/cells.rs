@@ -2,7 +2,7 @@
 
 use std::{
     alloc::{Layout, alloc, dealloc},
-    cell::Cell,
+    cell::{Cell, UnsafeCell},
     ptr::NonNull,
     rc::Rc,
 };
@@ -161,15 +161,20 @@ impl Drop for HeapTempGuard {
 }
 
 /// Heap-allocated cell for a local variable captured by one or more nested closures.
+///
+/// Payloads up to 16 bytes (`align <= 8`), single-node `BorrowHeader`s, and `<= 64` drop bits
+/// live inline inside the cell (1 heap allocation instead of 4 for scalar/small captures).
 pub(in crate::image) struct CaptureCell {
-    pub(in crate::image) data: NonNull<u8>,
-    alloc_layout: Option<Layout>,
+    inline_storage: UnsafeCell<[u64; 2]>,
+    heap_data: Option<(NonNull<u8>, Layout)>,
     pub(in crate::image) layout_id: LayoutId,
     layouts: Rc<LayoutTable>,
     pub(in crate::image) mutable: bool,
     pub(in crate::image) initialized: Cell<bool>,
-    pub(in crate::image) headers: Box<[BorrowHeader]>,
-    drop_flags: Box<[Cell<u64>]>,
+    inline_header: BorrowHeader,
+    extra_headers: Option<Box<[BorrowHeader]>>,
+    inline_drop_flag: Cell<u64>,
+    extra_drop_flags: Option<Box<[Cell<u64>]>>,
 }
 
 impl CaptureCell {
@@ -180,44 +185,85 @@ impl CaptureCell {
         frame_depth: u16,
         span: Span,
     ) -> Result<Rc<Self>, BytecodeError> {
-        let (data, alloc_layout) = alloc_raw_storage(layout_id, &layouts, span)?;
         let vm_layout = layouts.get(layout_id);
+        let heap_data = if vm_layout.size == 0 || (vm_layout.size <= 16 && vm_layout.align <= 8) {
+            None
+        } else {
+            let (ptr, layout) = alloc_raw_storage(layout_id, &layouts, span)?;
+            layout.map(|l| (ptr, l))
+        };
         let words = usize::from(vm_layout.drop_bits.div_ceil(64));
-        let drop_flags = (0..words)
-            .map(|_| Cell::new(0u64))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
-        let headers = build_headers(layout_id, &layouts, frame_depth);
+        let extra_drop_flags = if words <= 1 {
+            None
+        } else {
+            Some(
+                (0..words)
+                    .map(|_| Cell::new(0u64))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            )
+        };
+        let (inline_header, extra_headers) = if vm_layout.borrow_nodes <= 1 {
+            let mut specs = Vec::with_capacity(1);
+            layouts.populate_borrow_node_specs(layout_id, &mut specs);
+            let spec = specs[0];
+            (
+                BorrowHeader::with_coarse(frame_depth, spec.parent_delta, spec.coarse_leaf),
+                None,
+            )
+        } else {
+            (
+                BorrowHeader::with_coarse(frame_depth, 0, false),
+                Some(build_headers(layout_id, &layouts, frame_depth)),
+            )
+        };
         Ok(Rc::new(Self {
-            data,
-            alloc_layout,
+            inline_storage: UnsafeCell::new([0u64; 2]),
+            heap_data,
             layout_id,
             layouts,
             mutable,
             initialized: Cell::new(false),
-            headers,
-            drop_flags,
+            inline_header,
+            extra_headers,
+            inline_drop_flag: Cell::new(0),
+            extra_drop_flags,
         }))
     }
 
-    #[inline]
-    pub(in crate::image) fn drop_flags_ptr(&self) -> *mut u64 {
-        // `Cell<u64>` is `#[repr(transparent)]` over `u64`.
-        self.drop_flags.as_ptr() as *mut u64
+    #[inline(always)]
+    pub(in crate::image) fn data_ptr(&self) -> *mut u8 {
+        match self.heap_data {
+            Some((ptr, _)) => ptr.as_ptr(),
+            None => self.inline_storage.get().cast::<u8>(),
+        }
     }
 
-    #[inline]
+    #[inline(always)]
+    pub(in crate::image) fn drop_flags_ptr(&self) -> *mut u64 {
+        // `Cell<u64>` is `#[repr(transparent)]` over `u64`.
+        match self.extra_drop_flags.as_deref() {
+            Some(flags) => flags.as_ptr() as *mut u64,
+            None => self.inline_drop_flag.as_ptr(),
+        }
+    }
+
+    #[inline(always)]
     pub(in crate::image) fn header_ptr(&self) -> *const BorrowHeader {
-        self.headers.as_ptr()
+        match self.extra_headers.as_deref() {
+            Some(headers) => headers.as_ptr(),
+            None => &self.inline_header as *const BorrowHeader,
+        }
     }
 }
 
 impl Drop for CaptureCell {
     fn drop(&mut self) {
-        if !self.drop_flags.is_empty() {
+        let drop_bits = self.layouts.get(self.layout_id).drop_bits;
+        if drop_bits > 0 {
             unsafe {
                 raw_ops::drop_in_place(
-                    self.data.as_ptr(),
+                    self.data_ptr(),
                     self.layout_id,
                     self.drop_flags_ptr(),
                     0,
@@ -225,8 +271,8 @@ impl Drop for CaptureCell {
                 );
             }
         }
-        if let Some(layout) = self.alloc_layout {
-            unsafe { dealloc(self.data.as_ptr(), layout) };
+        if let Some((ptr, layout)) = self.heap_data {
+            unsafe { dealloc(ptr.as_ptr(), layout) };
         }
     }
 }

@@ -8,8 +8,8 @@ use crate::{
 };
 
 use super::{
-    CallDirectData, CallNativeRawData, ColdOp, CompiledPlace, CompiledPlaceStep, IterNextData,
-    SlotRef, SwitchTable, VmOp,
+    CallDirectData, CallDirectFastData, CallNativeRawData, CallValueData, ColdOp, CompiledPlace,
+    CompiledPlaceStep, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
     optimize::{USIZE_BYTES, pure_copy_size, ranges_overlap, read_count},
 };
 use crate::image::{BytecodeError, BytecodeFunction};
@@ -19,6 +19,9 @@ pub(super) fn count_reads(
     ops: &[VmOp],
     cold_ops: &[ColdOp],
     call_directs: &[CallDirectData],
+    call_values: &[CallValueData],
+    fast_calls: &[CallDirectFastData],
+    fast_param_copies: &[FastParamCopy],
     raw_native_calls: &[CallNativeRawData],
     iter_nexts: &[IterNextData],
     return_slots: &[SlotRef],
@@ -40,16 +43,23 @@ pub(super) fn count_reads(
             | VmOp::LoadImm32 { .. }
             | VmOp::LoadImm64 { .. }
             | VmOp::LoadImm128 { .. }
+            | VmOp::LoadCapture4 { .. }
+            | VmOp::LoadCapture8 { .. }
             | VmOp::DropLocal { .. }
             | VmOp::Jump { .. }
+            | VmOp::ReturnUnit
             | VmOp::MatchFail => {}
             VmOp::Copy4 { src_off, .. }
             | VmOp::Copy8 { src_off, .. }
             | VmOp::CopyBitwise { src_off, .. }
             | VmOp::LoadFieldChecked4 { src_off, .. }
             | VmOp::LoadFieldChecked8 { src_off, .. }
+            | VmOp::StoreCapture4 { src_off, .. }
+            | VmOp::StoreCapture8 { src_off, .. }
             | VmOp::NumUnary { src_off, .. }
-            | VmOp::IntCast { src_off, .. } => add(src_off),
+            | VmOp::IntCast { src_off, .. }
+            | VmOp::ReturnCopy4 { src_off }
+            | VmOp::ReturnCopy8 { src_off } => add(src_off),
             VmOp::AddI32 {
                 left_off,
                 right_off,
@@ -212,6 +222,21 @@ pub(super) fn count_reads(
                     add(arg.byte_offset);
                 }
             }
+            VmOp::CallDirectFast { call_idx } => {
+                let call = fast_calls[call_idx as usize];
+                let start = call.params_start as usize;
+                let end = start + call.param_count as usize;
+                for p in &fast_param_copies[start..end] {
+                    add(p.src_off);
+                }
+            }
+            VmOp::CallValue { call_idx } => {
+                let data = call_values[call_idx as usize];
+                add(data.callee.byte_offset);
+                for arg in &arg_lists[data.args_idx as usize] {
+                    add(arg.byte_offset);
+                }
+            }
             VmOp::CallNativeRaw { call_idx } => {
                 let data = raw_native_calls[call_idx as usize];
                 for arg in &arg_lists[data.args_idx as usize] {
@@ -263,14 +288,6 @@ pub(super) fn count_reads(
                 | ColdOp::BuildArray { args_idx, .. }
                 | ColdOp::CallNative { args_idx, .. }
                 | ColdOp::CallImport { args_idx, .. } => {
-                    for arg in &arg_lists[args_idx as usize] {
-                        add(arg.byte_offset);
-                    }
-                }
-                ColdOp::CallValue {
-                    callee, args_idx, ..
-                } => {
-                    add(callee.byte_offset);
                     for arg in &arg_lists[args_idx as usize] {
                         add(arg.byte_offset);
                     }
@@ -450,6 +467,8 @@ pub(super) fn pass_fuse_branches_and_sinks(
             }
             VmOp::DropLocal { .. }
             | VmOp::CallDirect { .. }
+            | VmOp::CallDirectFast { .. }
+            | VmOp::CallValue { .. }
             | VmOp::CallNativeRaw { .. }
             | VmOp::IteratorNext { .. }
             | VmOp::Cold { .. }
@@ -465,6 +484,9 @@ pub(super) fn pass_fuse_branches_and_sinks(
             | VmOp::BranchLtF32 { .. }
             | VmOp::SwitchTag { .. }
             | VmOp::Return { .. }
+            | VmOp::ReturnUnit
+            | VmOp::ReturnCopy4 { .. }
+            | VmOp::ReturnCopy8 { .. }
             | VmOp::MatchFail => {
                 imm32.clear();
             }
@@ -482,6 +504,7 @@ fn try_redirect_dst(op: &mut VmOp, old_dst: u32, new_dst: u32, width: u32) -> bo
     match (op, width) {
         (VmOp::LoadImm32 { dst_off, .. }, 4)
         | (VmOp::LoadFieldChecked4 { dst_off, .. }, 4)
+        | (VmOp::LoadCapture4 { dst_off, .. }, 4)
         | (VmOp::AddI32 { dst_off, .. }, 4)
         | (VmOp::SubI32 { dst_off, .. }, 4)
         | (VmOp::MulI32 { dst_off, .. }, 4)
@@ -501,6 +524,7 @@ fn try_redirect_dst(op: &mut VmOp, old_dst: u32, new_dst: u32, width: u32) -> bo
         }
         (VmOp::LoadImm64 { dst_off, .. }, 8)
         | (VmOp::LoadFieldChecked8 { dst_off, .. }, 8)
+        | (VmOp::LoadCapture8 { dst_off, .. }, 8)
         | (VmOp::AddF64 { dst_off, .. }, 8)
         | (VmOp::SubF64 { dst_off, .. }, 8)
         | (VmOp::MulF64 { dst_off, .. }, 8)
@@ -596,6 +620,7 @@ fn written_range(op: VmOp) -> Option<(u32, u32)> {
         VmOp::LoadImm32 { dst_off, .. }
         | VmOp::Copy4 { dst_off, .. }
         | VmOp::LoadFieldChecked4 { dst_off, .. }
+        | VmOp::LoadCapture4 { dst_off, .. }
         | VmOp::AddI32 { dst_off, .. }
         | VmOp::SubI32 { dst_off, .. }
         | VmOp::MulI32 { dst_off, .. }
@@ -611,6 +636,7 @@ fn written_range(op: VmOp) -> Option<(u32, u32)> {
         VmOp::LoadImm64 { dst_off, .. }
         | VmOp::Copy8 { dst_off, .. }
         | VmOp::LoadFieldChecked8 { dst_off, .. }
+        | VmOp::LoadCapture8 { dst_off, .. }
         | VmOp::AddF64 { dst_off, .. }
         | VmOp::SubF64 { dst_off, .. }
         | VmOp::MulF64 { dst_off, .. }
@@ -698,9 +724,7 @@ pub(super) fn compact_nops(
     }
 
     for table in switch_tables.iter_mut() {
-        for &mut (_, ref mut target) in table.iter_mut() {
-            *target = map_target(*target);
-        }
+        table.remap_targets(map_target);
     }
 
     *ops = new_ops;
@@ -711,6 +735,7 @@ pub(super) fn validate_and_compute_steps(
     function: &BytecodeFunction,
     ops: &[VmOp],
     cold_ops: &[ColdOp],
+    fast_calls: &[CallDirectFastData],
     switch_tables: &[SwitchTable],
 ) -> Result<Box<[u32]>, BytecodeError> {
     let len = ops.len();
@@ -759,7 +784,13 @@ pub(super) fn validate_and_compute_steps(
                 table_idx, default, ..
             } => {
                 check_target(default)?;
-                for &(_, target) in &switch_tables[table_idx as usize] {
+                let mut oob: Option<u32> = None;
+                switch_tables[table_idx as usize].for_each_target(|target| {
+                    if (target as usize) >= len && oob.is_none() {
+                        oob = Some(target);
+                    }
+                });
+                if let Some(target) = oob {
                     check_target(target)?;
                 }
             }
@@ -777,6 +808,15 @@ pub(super) fn validate_and_compute_steps(
                     function.span,
                 ));
             }
+            VmOp::CallDirectFast { call_idx } if (call_idx as usize) >= fast_calls.len() => {
+                return Err(BytecodeError::new(
+                    format!(
+                        "fast call index {call_idx} out of bounds in `{}`",
+                        function.name
+                    ),
+                    function.span,
+                ));
+            }
             _ => {}
         }
     }
@@ -788,6 +828,9 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::SwitchTag { .. }
             | VmOp::IteratorNext { .. }
             | VmOp::Return { .. }
+            | VmOp::ReturnUnit
+            | VmOp::ReturnCopy4 { .. }
+            | VmOp::ReturnCopy8 { .. }
             | VmOp::MatchFail
     ) {
         return Err(BytecodeError::new(
@@ -815,8 +858,13 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::SwitchTag { .. }
             | VmOp::IteratorNext { .. }
             | VmOp::CallDirect { .. }
+            | VmOp::CallDirectFast { .. }
+            | VmOp::CallValue { .. }
             | VmOp::CallNativeRaw { .. }
             | VmOp::Return { .. }
+            | VmOp::ReturnUnit
+            | VmOp::ReturnCopy4 { .. }
+            | VmOp::ReturnCopy8 { .. }
             | VmOp::MatchFail => true,
             VmOp::Cold { idx } => cold_ops[idx as usize].is_step_boundary(),
             _ => false,
