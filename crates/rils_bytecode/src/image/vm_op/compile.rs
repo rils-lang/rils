@@ -2,6 +2,7 @@
 
 use crate::{
     ast::BinaryOp,
+    mir::MirFieldAccess,
     types::{FloatType, IntegerType},
 };
 
@@ -16,7 +17,7 @@ use super::{
 };
 use crate::image::{
     BytecodeError, BytecodeFunction, BytecodeModule, Constant, FramePlan, Instruction, LayoutTable,
-    LocalStorageKind, VmLayoutKind, raw_native,
+    LocalStorageKind, RuntimeType, VmLayoutKind, raw_native,
 };
 
 impl CompiledFunction {
@@ -312,6 +313,32 @@ impl CompiledFunction {
                                 alive_bit: u32::from(slot.drop_bit_start),
                             }
                         }
+                    } else if slot.storage_kind == LocalStorageKind::Inline
+                        && slot.borrow_header_index == u16::MAX
+                        && slot.drop_bit_len == 1
+                        && dst.drop_bit_len == 1
+                        && slot.layout_id == dst.layout_id
+                        && let VmLayoutKind::VmRef { mutable, .. } = layout.kind
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(slot.byte_offset),
+                        )
+                    {
+                        if mutable {
+                            VmOp::MoveVmRef {
+                                dst_off,
+                                src_off,
+                                dst_bit: dst.drop_bit_start,
+                                src_bit: slot.drop_bit_start,
+                            }
+                        } else {
+                            VmOp::CloneVmRef {
+                                dst_off,
+                                src_off,
+                                dst_bit: dst.drop_bit_start,
+                                src_bit: slot.drop_bit_start,
+                            }
+                        }
                     } else {
                         push_cold(ColdOp::TakeLocal {
                             dst,
@@ -334,6 +361,24 @@ impl CompiledFunction {
                         && slot.layout_id == src.layout_id
                     {
                         copy_bitwise_op(slot.byte_offset, src.byte_offset, layout.size)
+                    } else if module_slot.is_none()
+                        && slot.storage_kind == LocalStorageKind::Inline
+                        && slot.borrow_header_index == u16::MAX
+                        && slot.drop_bit_len == 1
+                        && src.drop_bit_len == 1
+                        && slot.layout_id == src.layout_id
+                        && matches!(layout.kind, VmLayoutKind::VmRef { .. })
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(slot.byte_offset),
+                            u16::try_from(src.byte_offset),
+                        )
+                    {
+                        VmOp::MoveVmRef {
+                            dst_off,
+                            src_off,
+                            dst_bit: slot.drop_bit_start,
+                            src_bit: src.drop_bit_start,
+                        }
                     } else {
                         push_cold(ColdOp::InitLocal {
                             local: *local as u32,
@@ -392,6 +437,14 @@ impl CompiledFunction {
                     let slot = plan.local_slots[*local];
                     if slot.drop_bit_len == 0 {
                         VmOp::Nop
+                    } else if slot.storage_kind == LocalStorageKind::Inline
+                        && slot.drop_bit_len == 1
+                        && matches!(layouts.get(slot.layout_id).kind, VmLayoutKind::VmRef { .. })
+                    {
+                        VmOp::DropVmRef {
+                            ref_off: slot.byte_offset,
+                            drop_bit: u32::from(slot.drop_bit_start),
+                        }
                     } else {
                         VmOp::DropLocal {
                             local: *local as u32,
@@ -402,6 +455,13 @@ impl CompiledFunction {
                     let r = reg(*register);
                     if r.drop_bit_len == 0 {
                         VmOp::Nop
+                    } else if r.drop_bit_len == 1
+                        && matches!(layouts.get(r.layout_id).kind, VmLayoutKind::VmRef { .. })
+                    {
+                        VmOp::DropVmRef {
+                            ref_off: r.byte_offset,
+                            drop_bit: u32::from(r.drop_bit_start),
+                        }
                     } else {
                         push_cold(ColdOp::DropRegister { reg: r })
                     }
@@ -905,14 +965,25 @@ impl CompiledFunction {
                     ..
                 } => {
                     let dst = reg(*destination);
-                    let args_idx = push_args(fields);
                     match variant {
-                        Some(v) => push_cold(ColdOp::ConstructEnum {
-                            dst,
-                            variant: *v as u32,
-                            args_idx,
-                        }),
-                        None => push_cold(ColdOp::ConstructStruct { dst, args_idx }),
+                        Some(v) => {
+                            if let Some(fast) =
+                                try_fold_construct_enum1(dst, *v, fields, &reg, layouts)
+                            {
+                                fast
+                            } else {
+                                let args_idx = push_args(fields);
+                                push_cold(ColdOp::ConstructEnum {
+                                    dst,
+                                    variant: *v as u32,
+                                    args_idx,
+                                })
+                            }
+                        }
+                        None => {
+                            let args_idx = push_args(fields);
+                            push_cold(ColdOp::ConstructStruct { dst, args_idx })
+                        }
                     }
                 }
                 Instruction::BuildTuple {
@@ -1034,22 +1105,104 @@ impl CompiledFunction {
                 } => {
                     let dst_off = reg(*destination).byte_offset;
                     let src = reg(*source);
-                    if let VmLayoutKind::Variant {
-                        type_id: actual_tid,
-                        ..
-                    } = layouts.get(src.layout_id).kind
-                        && actual_tid == *type_id
-                    {
-                        VmOp::Copy4 {
+                    match layouts.get(src.layout_id).kind {
+                        VmLayoutKind::Variant {
+                            type_id: actual_tid,
+                            ..
+                        } if actual_tid == *type_id => VmOp::Copy4 {
                             dst_off,
                             src_off: src.byte_offset,
+                        },
+                        VmLayoutKind::Option { .. } => {
+                            if let Some(tags) = resolve_sum_tags(module, *type_id, false) {
+                                VmOp::ReadTagSum {
+                                    dst_off,
+                                    src_off: src.byte_offset,
+                                    tags,
+                                }
+                            } else {
+                                push_cold(ColdOp::ReadTag {
+                                    dst_off,
+                                    src,
+                                    type_id: *type_id as u32,
+                                })
+                            }
                         }
-                    } else {
-                        push_cold(ColdOp::ReadTag {
+                        VmLayoutKind::Result { .. } => {
+                            if let Some(tags) = resolve_sum_tags(module, *type_id, true) {
+                                VmOp::ReadTagSum {
+                                    dst_off,
+                                    src_off: src.byte_offset,
+                                    tags,
+                                }
+                            } else {
+                                push_cold(ColdOp::ReadTag {
+                                    dst_off,
+                                    src,
+                                    type_id: *type_id as u32,
+                                })
+                            }
+                        }
+                        VmLayoutKind::VmRef { inner, .. } => {
+                            let VmOp::Cold { idx: cold_idx } = push_cold(ColdOp::ReadTag {
+                                dst_off,
+                                src,
+                                type_id: *type_id as u32,
+                            }) else {
+                                unreachable!()
+                            };
+                            if let (Ok(d16), Ok(r16), Ok(c16)) = (
+                                u16::try_from(dst_off),
+                                u16::try_from(src.byte_offset),
+                                u16::try_from(cold_idx),
+                            ) {
+                                match layouts.get(inner).kind {
+                                    VmLayoutKind::Variant {
+                                        type_id: actual_tid,
+                                        ..
+                                    } if actual_tid == *type_id => VmOp::ReadTagRefU32 {
+                                        dst_off: d16,
+                                        ref_off: r16,
+                                        cold_idx: c16,
+                                    },
+                                    VmLayoutKind::Option { .. } => {
+                                        if let Some(tags) =
+                                            resolve_sum_tags(module, *type_id, false)
+                                        {
+                                            VmOp::ReadTagRefSum {
+                                                dst_off: d16,
+                                                ref_off: r16,
+                                                tags,
+                                                cold_idx: c16,
+                                            }
+                                        } else {
+                                            VmOp::Cold { idx: cold_idx }
+                                        }
+                                    }
+                                    VmLayoutKind::Result { .. } => {
+                                        if let Some(tags) = resolve_sum_tags(module, *type_id, true)
+                                        {
+                                            VmOp::ReadTagRefSum {
+                                                dst_off: d16,
+                                                ref_off: r16,
+                                                tags,
+                                                cold_idx: c16,
+                                            }
+                                        } else {
+                                            VmOp::Cold { idx: cold_idx }
+                                        }
+                                    }
+                                    _ => VmOp::Cold { idx: cold_idx },
+                                }
+                            } else {
+                                VmOp::Cold { idx: cold_idx }
+                            }
+                        }
+                        _ => push_cold(ColdOp::ReadTag {
                             dst_off,
                             src,
                             type_id: *type_id as u32,
-                        })
+                        }),
                     }
                 }
                 Instruction::ProjectField {
@@ -1059,14 +1212,46 @@ impl CompiledFunction {
                     variant,
                     field,
                     access,
-                } => push_cold(ColdOp::ProjectField {
-                    dst: reg(*destination),
-                    src: reg(*source),
-                    type_id: *type_id as u32,
-                    variant: variant.map_or(u32::MAX, |v| v as u32),
-                    field: *field as u32,
-                    access: *access,
-                }),
+                } => {
+                    let dst = reg(*destination);
+                    let src = reg(*source);
+                    let VmOp::Cold { idx: cold_idx } = push_cold(ColdOp::ProjectField {
+                        dst,
+                        src,
+                        type_id: *type_id as u32,
+                        variant: variant.map_or(u32::MAX, |v| v as u32),
+                        field: *field as u32,
+                        access: *access,
+                    }) else {
+                        unreachable!()
+                    };
+                    if let VmLayoutKind::VmRef { inner, .. } = layouts.get(src.layout_id).kind
+                        && dst.drop_bit_len == 1
+                        && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::VmRef { .. })
+                        && let Some((byte_off, hdr_delta)) =
+                            resolve_projection_offset_static(layouts, inner, *variant, *field)
+                        && hdr_delta < 0x8000
+                        && let (Ok(d16), Ok(s16), Ok(b16), Ok(c16)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(src.byte_offset),
+                            u16::try_from(byte_off),
+                            u16::try_from(cold_idx),
+                        )
+                    {
+                        let mutable = matches!(access, MirFieldAccess::BorrowMut);
+                        let hdr_delta_mut = hdr_delta | if mutable { 0x8000 } else { 0 };
+                        VmOp::ProjectRefField {
+                            dst_off: d16,
+                            src_off: s16,
+                            byte_off: b16,
+                            hdr_delta_mut,
+                            dst_bit: dst.drop_bit_start,
+                            cold_idx: c16,
+                        }
+                    } else {
+                        VmOp::Cold { idx: cold_idx }
+                    }
+                }
                 Instruction::Jump { target } => VmOp::Jump {
                     target: *target as u32,
                 },
@@ -1219,4 +1404,148 @@ impl CompiledFunction {
             raw_natives: raw_natives.into_boxed_slice(),
         })
     }
+}
+
+/// Resolves `Option` (`None`/`Some`) or `Result` (`Err`/`Ok`) variant discriminants once at link time.
+/// Encoded as `bits 0..15 = false_tag (None/Err)`, `bit 15 = is_result`, `bits 16..32 = true_tag (Some/Ok)`.
+fn resolve_sum_tags(module: &BytecodeModule, type_id: usize, is_result: bool) -> Option<u32> {
+    let Some(RuntimeType::Enum(decl)) = module.types.get(type_id) else {
+        return None;
+    };
+    let (false_tag, true_tag) = if let Some(builtin) =
+        rils_frontend::standard_library::BuiltinEnumDeclaration::named(&decl.name)
+    {
+        let (true_branch, false_branch) = if is_result {
+            (rils_builtins::SumBranch::Ok, rils_builtins::SumBranch::Err)
+        } else {
+            (
+                rils_builtins::SumBranch::Some,
+                rils_builtins::SumBranch::None,
+            )
+        };
+        let find = |branch| {
+            (0..builtin.variants.len())
+                .find(|&idx| builtin.native_branch(idx) == Some(branch))
+                .and_then(|idx| u16::try_from(idx).ok())
+        };
+        (find(false_branch)?, find(true_branch)?)
+    } else if is_result {
+        (1u16, 0u16)
+    } else {
+        (0u16, 1u16)
+    };
+    if false_tag >= 0x8000 {
+        return None;
+    }
+    let lo = u32::from(false_tag) | if is_result { 0x8000 } else { 0 };
+    Some(lo | (u32::from(true_tag) << 16))
+}
+
+/// Link-time equivalent of `VirtualMachine::resolve_projection_offset`.
+fn resolve_projection_offset_static(
+    layouts: &LayoutTable,
+    owner_layout_id: rils_native::LayoutId,
+    variant: Option<usize>,
+    field_idx: usize,
+) -> Option<(u32, u16)> {
+    match &layouts.get(owner_layout_id).kind {
+        VmLayoutKind::Record { fields, .. } | VmLayoutKind::Tuple { fields, .. } => {
+            let f = fields.get(field_idx)?;
+            Some((f.offset, f.borrow_node_offset))
+        }
+        VmLayoutKind::Option { item_offset, .. } if field_idx == 0 => Some((*item_offset, 1)),
+        VmLayoutKind::Result { payload_offset, .. } if field_idx == 0 => Some((*payload_offset, 1)),
+        VmLayoutKind::Variant {
+            payload_offset,
+            variants,
+            ..
+        } => {
+            let case = variants.get(variant?)?;
+            let field_off = match &layouts.get(case.payload_layout).kind {
+                VmLayoutKind::Tuple { fields, .. } => fields.get(field_idx)?.offset,
+                _ if field_idx == 0 => 0,
+                _ => return None,
+            };
+            Some((*payload_offset + field_off, 1))
+        }
+        _ => None,
+    }
+}
+
+/// Folds 0- or 1-field `VmLayoutKind::Variant` construction into compact [`VmOp::ConstructEnum1`].
+fn try_fold_construct_enum1(
+    dst: SlotRef,
+    variant: usize,
+    fields: &[usize],
+    reg: &impl Fn(usize) -> SlotRef,
+    layouts: &LayoutTable,
+) -> Option<VmOp> {
+    if fields.len() > 1 || variant > u8::MAX as usize {
+        return None;
+    }
+    let VmLayoutKind::Variant {
+        payload_offset,
+        variants,
+        ..
+    } = &layouts.get(dst.layout_id).kind
+    else {
+        return None;
+    };
+    let case = variants.get(variant)?;
+    if *payload_offset > u8::MAX as u32 {
+        return None;
+    }
+    let dst_off = u16::try_from(dst.byte_offset).ok()?;
+    let variant_and_payoff = (variant as u16) | ((*payload_offset as u16) << 8);
+    if fields.is_empty() {
+        if !matches!(layouts.get(case.payload_layout).kind, VmLayoutKind::Unit) {
+            return None;
+        }
+        return Some(VmOp::ConstructEnum1 {
+            dst_off,
+            src_off: 0,
+            variant_and_payoff,
+            dst_drop_start: dst.drop_bit_start,
+            src_bit_and_size: 0x0FFF,
+            dst_drop_len: dst.drop_bit_len,
+        });
+    }
+    let arg = reg(fields[0]);
+    if arg.drop_bit_len > 1 {
+        return None;
+    }
+    // Single-field tuple or direct payload: verify payload field offset == 0 and exact size.
+    let expected_layout = match &layouts.get(case.payload_layout).kind {
+        VmLayoutKind::Tuple { fields: tf, .. } if tf.len() == 1 && tf[0].offset == 0 => {
+            tf[0].layout_id
+        }
+        VmLayoutKind::Tuple { .. } | VmLayoutKind::Unit => return None,
+        _ => case.payload_layout,
+    };
+    if arg.layout_id != expected_layout {
+        return None;
+    }
+    let size = layouts.get(arg.layout_id).size;
+    let size_code: u16 = match size {
+        0 => 0,
+        4 => 4,
+        8 => 8,
+        _ => return None,
+    };
+    let src_off = u16::try_from(arg.byte_offset).ok()?;
+    let src_bit: u16 = if arg.drop_bit_len == 0 {
+        0x0FFF
+    } else if arg.drop_bit_start < 0x0FFF {
+        arg.drop_bit_start
+    } else {
+        return None;
+    };
+    Some(VmOp::ConstructEnum1 {
+        dst_off,
+        src_off,
+        variant_and_payoff,
+        dst_drop_start: dst.drop_bit_start,
+        src_bit_and_size: src_bit | (size_code << 12),
+        dst_drop_len: dst.drop_bit_len,
+    })
 }

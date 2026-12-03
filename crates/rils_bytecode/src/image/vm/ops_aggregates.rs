@@ -860,4 +860,42 @@ impl VirtualMachine<'_> {
             .map_err(|msg| BytecodeError::new(msg, span))?;
         Ok(VmRef::new_dynamic(guard, mutable))
     }
+
+    /// Rare fallback for [`VmOp::ReadRefField4`]/`8` when the parent `VmRef` is `Dynamic`.
+    pub(super) fn exec_read_ref_field_dynamic(
+        &self,
+        base: *mut u8,
+        dst_off: u16,
+        cold_op: &super::super::vm_op::ColdOp,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let super::super::vm_op::ColdOp::ProjectField {
+            dst: ref_slot,
+            src,
+            type_id,
+            variant,
+            field,
+            access,
+        } = *cold_op
+        else {
+            return Err(BytecodeError::new(
+                "invalid ReadRefField dynamic fallback",
+                span,
+            ));
+        };
+        self.exec_project_field(base, ref_slot, src, type_id, variant, field, access, span)?;
+        let VmLayoutKind::VmRef { inner, .. } = self.layouts().get(ref_slot.layout_id).kind else {
+            return Err(BytecodeError::new(
+                "expected reference layout in ReadRefField fallback",
+                span,
+            ));
+        };
+        let dst = SlotRef {
+            byte_offset: u32::from(dst_off),
+            layout_id: inner,
+            drop_bit_start: 0,
+            drop_bit_len: 0,
+        };
+        self.exec_deref(base, dst, ref_slot, span)
+    }
 }

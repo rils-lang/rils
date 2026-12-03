@@ -51,9 +51,28 @@ pub(super) fn count_reads(
             | VmOp::ReturnUnit
             | VmOp::ReturnFastDropUnit
             | VmOp::MatchFail => {}
-            VmOp::BorrowLocalFast { src_off, .. } => add(u32::from(src_off)),
-            VmOp::DerefFieldCopy4 { ref_off, .. } | VmOp::DerefFieldCopy8 { ref_off, .. } => {
+            VmOp::BorrowLocalFast { src_off, .. }
+            | VmOp::MoveVmRef { src_off, .. }
+            | VmOp::CloneVmRef { src_off, .. }
+            | VmOp::ProjectRefField { src_off, .. } => add(u32::from(src_off)),
+            VmOp::DerefFieldCopy4 { ref_off, .. }
+            | VmOp::DerefFieldCopy8 { ref_off, .. }
+            | VmOp::ReadTagRefSum { ref_off, .. }
+            | VmOp::ReadTagRefU32 { ref_off, .. }
+            | VmOp::ReadRefField4 { ref_off, .. }
+            | VmOp::ReadRefField8 { ref_off, .. } => {
                 add(u32::from(ref_off));
+            }
+            VmOp::ReadTagSum { src_off, .. } => add(src_off),
+            VmOp::DropVmRef { ref_off, .. } => add(ref_off),
+            VmOp::ConstructEnum1 {
+                src_off,
+                src_bit_and_size,
+                ..
+            } => {
+                if (src_bit_and_size >> 12) != 0 {
+                    add(u32::from(src_off));
+                }
             }
             VmOp::StoreDerefFieldCopy4 {
                 ref_off, src_off, ..
@@ -202,6 +221,16 @@ pub(super) fn count_reads(
                 right_off,
                 ..
             }
+            | VmOp::BranchEqI32 {
+                left_off,
+                right_off,
+                ..
+            }
+            | VmOp::BranchNeI32 {
+                left_off,
+                right_off,
+                ..
+            }
             | VmOp::BranchLtUsize {
                 left_off,
                 right_off,
@@ -226,7 +255,9 @@ pub(super) fn count_reads(
             | VmOp::RemI32Imm { left_off, .. }
             | VmOp::AddUsizeImm { left_off, .. }
             | VmOp::BranchLtI32Imm { left_off, .. }
-            | VmOp::BranchLeI32Imm { left_off, .. } => add(left_off),
+            | VmOp::BranchLeI32Imm { left_off, .. }
+            | VmOp::BranchEqI32Imm { left_off, .. }
+            | VmOp::BranchNeI32Imm { left_off, .. } => add(left_off),
             VmOp::Branch { cond_off, .. } | VmOp::BranchIfFalse { cond_off, .. } => add(cond_off),
             VmOp::SwitchTag { tag_off, .. } => add(tag_off),
             VmOp::IteratorNext { data_idx, .. } => {
@@ -427,6 +458,31 @@ pub(super) fn pass_fuse_branches_and_sinks(
                                 false_target: else_target,
                             },
                         }),
+                        VmOp::EqI32 {
+                            dst_off,
+                            left_off,
+                            right_off,
+                        } if dst_off == cond_off => {
+                            Some(if let Some(val) = lookup_imm32(&imm32, right_off) {
+                                VmOp::BranchEqI32Imm {
+                                    left_off,
+                                    imm: val as i32,
+                                    false_target: else_target,
+                                }
+                            } else if let Some(val) = lookup_imm32(&imm32, left_off) {
+                                VmOp::BranchEqI32Imm {
+                                    left_off: right_off,
+                                    imm: val as i32,
+                                    false_target: else_target,
+                                }
+                            } else {
+                                VmOp::BranchEqI32 {
+                                    left_off,
+                                    right_off,
+                                    false_target: else_target,
+                                }
+                            })
+                        }
                         VmOp::LtUsize {
                             dst_off,
                             left_off,
@@ -467,6 +523,45 @@ pub(super) fn pass_fuse_branches_and_sinks(
                         cond_off,
                         false_target: else_target,
                     };
+                }
+                imm32.clear();
+            }
+            VmOp::Branch {
+                cond_off,
+                then_target,
+                else_target,
+            } if else_target as usize == pc + 1 => {
+                if pure_copy_size(pure_copy_sizes, cond_off) == 1
+                    && read_count(read_counts, cond_off) == 1
+                    && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
+                    && let VmOp::EqI32 {
+                        dst_off,
+                        left_off,
+                        right_off,
+                    } = ops[prev_idx]
+                    && dst_off == cond_off
+                {
+                    let new_branch = if let Some(val) = lookup_imm32(&imm32, right_off) {
+                        VmOp::BranchNeI32Imm {
+                            left_off,
+                            imm: val as i32,
+                            false_target: then_target,
+                        }
+                    } else if let Some(val) = lookup_imm32(&imm32, left_off) {
+                        VmOp::BranchNeI32Imm {
+                            left_off: right_off,
+                            imm: val as i32,
+                            false_target: then_target,
+                        }
+                    } else {
+                        VmOp::BranchNeI32 {
+                            left_off,
+                            right_off,
+                            false_target: then_target,
+                        }
+                    };
+                    ops[prev_idx] = VmOp::Nop;
+                    ops[pc] = new_branch;
                 }
                 imm32.clear();
             }
@@ -522,6 +617,10 @@ pub(super) fn pass_fuse_branches_and_sinks(
             | VmOp::BranchLtI32Imm { .. }
             | VmOp::BranchLeI32 { .. }
             | VmOp::BranchLeI32Imm { .. }
+            | VmOp::BranchEqI32 { .. }
+            | VmOp::BranchEqI32Imm { .. }
+            | VmOp::BranchNeI32 { .. }
+            | VmOp::BranchNeI32Imm { .. }
             | VmOp::BranchLtUsize { .. }
             | VmOp::BranchLtF64 { .. }
             | VmOp::BranchLtF32 { .. }
@@ -556,7 +655,12 @@ fn try_redirect_dst(
     fast_calls: &mut [CallDirectFastData],
 ) -> bool {
     match (op, width) {
-        (VmOp::DerefFieldCopy4 { dst_off, .. }, 4) | (VmOp::DerefFieldCopy8 { dst_off, .. }, 8)
+        (VmOp::DerefFieldCopy4 { dst_off, .. }, 4)
+        | (VmOp::DerefFieldCopy8 { dst_off, .. }, 8)
+        | (VmOp::ReadRefField4 { dst_off, .. }, 4)
+        | (VmOp::ReadRefField8 { dst_off, .. }, 8)
+        | (VmOp::ReadTagRefSum { dst_off, .. }, 4)
+        | (VmOp::ReadTagRefU32 { dst_off, .. }, 4)
             if u32::from(*dst_off) == old_dst =>
         {
             if let Ok(dst16) = u16::try_from(new_dst) {
@@ -565,6 +669,10 @@ fn try_redirect_dst(
             } else {
                 false
             }
+        }
+        (VmOp::ReadTagSum { dst_off, .. }, 4) if *dst_off == old_dst => {
+            *dst_off = new_dst;
+            true
         }
         (VmOp::CallDirectFast { call_idx }, w) => {
             let call = &mut fast_calls[*call_idx as usize];
@@ -729,9 +837,18 @@ fn written_range(op: VmOp) -> Option<(u32, u32)> {
         VmOp::AddUsize { dst_off, .. } | VmOp::AddUsizeImm { dst_off, .. } => {
             Some((dst_off, USIZE_BYTES))
         }
-        VmOp::DerefFieldCopy4 { dst_off, .. } => Some((u32::from(dst_off), 4)),
-        VmOp::DerefFieldCopy8 { dst_off, .. } => Some((u32::from(dst_off), 8)),
-        VmOp::BorrowLocalFast { dst_off, .. } => Some((u32::from(dst_off), 16)),
+        VmOp::DerefFieldCopy4 { dst_off, .. }
+        | VmOp::ReadTagRefSum { dst_off, .. }
+        | VmOp::ReadTagRefU32 { dst_off, .. }
+        | VmOp::ReadRefField4 { dst_off, .. } => Some((u32::from(dst_off), 4)),
+        VmOp::DerefFieldCopy8 { dst_off, .. } | VmOp::ReadRefField8 { dst_off, .. } => {
+            Some((u32::from(dst_off), 8))
+        }
+        VmOp::ReadTagSum { dst_off, .. } => Some((dst_off, 4)),
+        VmOp::BorrowLocalFast { dst_off, .. }
+        | VmOp::MoveVmRef { dst_off, .. }
+        | VmOp::CloneVmRef { dst_off, .. }
+        | VmOp::ProjectRefField { dst_off, .. } => Some((u32::from(dst_off), 16)),
         VmOp::LoadImm128 { dst_off, .. } => Some((dst_off, 16)),
         VmOp::CopyBitwise { dst_off, size, .. } => Some((dst_off, size)),
         VmOp::IntBin { dst_off, kind, .. } => Some((dst_off, int_size(kind))),
@@ -791,6 +908,10 @@ pub(super) fn compact_nops(
             | VmOp::BranchLtI32Imm { false_target, .. }
             | VmOp::BranchLeI32 { false_target, .. }
             | VmOp::BranchLeI32Imm { false_target, .. }
+            | VmOp::BranchEqI32 { false_target, .. }
+            | VmOp::BranchEqI32Imm { false_target, .. }
+            | VmOp::BranchNeI32 { false_target, .. }
+            | VmOp::BranchNeI32Imm { false_target, .. }
             | VmOp::BranchLtUsize { false_target, .. }
             | VmOp::BranchLtF64 { false_target, .. }
             | VmOp::BranchLtF32 { false_target, .. } => {
@@ -867,6 +988,10 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::BranchLtI32Imm { false_target, .. }
             | VmOp::BranchLeI32 { false_target, .. }
             | VmOp::BranchLeI32Imm { false_target, .. }
+            | VmOp::BranchEqI32 { false_target, .. }
+            | VmOp::BranchEqI32Imm { false_target, .. }
+            | VmOp::BranchNeI32 { false_target, .. }
+            | VmOp::BranchNeI32Imm { false_target, .. }
             | VmOp::BranchLtUsize { false_target, .. }
             | VmOp::BranchLtF64 { false_target, .. }
             | VmOp::BranchLtF32 { false_target, .. } => check_target(false_target)?,
@@ -895,6 +1020,21 @@ pub(super) fn validate_and_compute_steps(
             VmOp::Cold { idx } if (idx as usize) >= cold_ops.len() => {
                 return Err(BytecodeError::new(
                     format!("cold op index {idx} out of bounds in `{}`", function.name),
+                    function.span,
+                ));
+            }
+            VmOp::ReadTagRefSum { cold_idx, .. }
+            | VmOp::ReadTagRefU32 { cold_idx, .. }
+            | VmOp::ProjectRefField { cold_idx, .. }
+            | VmOp::ReadRefField4 { cold_idx, .. }
+            | VmOp::ReadRefField8 { cold_idx, .. }
+                if usize::from(cold_idx) >= cold_ops.len() =>
+            {
+                return Err(BytecodeError::new(
+                    format!(
+                        "fallback cold op index {cold_idx} out of bounds in `{}`",
+                        function.name
+                    ),
                     function.span,
                 ));
             }
@@ -968,6 +1108,10 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::BranchLtI32Imm { .. }
             | VmOp::BranchLeI32 { .. }
             | VmOp::BranchLeI32Imm { .. }
+            | VmOp::BranchEqI32 { .. }
+            | VmOp::BranchEqI32Imm { .. }
+            | VmOp::BranchNeI32 { .. }
+            | VmOp::BranchNeI32Imm { .. }
             | VmOp::BranchLtUsize { .. }
             | VmOp::BranchLtF64 { .. }
             | VmOp::BranchLtF32 { .. }

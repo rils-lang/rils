@@ -14,6 +14,7 @@ use super::SlotPlan;
 mod compile;
 mod finalize;
 mod optimize;
+mod peephole;
 mod places;
 #[cfg(test)]
 mod tests;
@@ -245,6 +246,79 @@ pub(in crate::image) enum VmOp {
         alive_bit: u16,
         place_idx: u16,
     },
+    /// Drops a single-bit inline `VmRef` slot (`bit_get` -> `bit_clear` -> `VmRef::drop_ref`).
+    DropVmRef {
+        ref_off: u32,
+        drop_bit: u32,
+    },
+    /// Moves a 16-byte `VmRef` from `src_off` into `dst_off` (dropping any old live `dst` ref).
+    MoveVmRef {
+        dst_off: u16,
+        src_off: u16,
+        dst_bit: u16,
+        src_bit: u16,
+    },
+    /// Clones a shared 16-byte `VmRef` from `src_off` into `dst_off` (checks `src_bit` live).
+    CloneVmRef {
+        dst_off: u16,
+        src_off: u16,
+        dst_bit: u16,
+        src_bit: u16,
+    },
+    /// Link-time resolved discriminant read for owned `Option<T>` / `Result<T, E>`.
+    /// `tags`: bits 0..15 = `false_tag` (`None`/`Err`), bit 15 = `is_result`, bits 16..32 = `true_tag` (`Some`/`Ok`).
+    ReadTagSum {
+        dst_off: u32,
+        src_off: u32,
+        tags: u32,
+    },
+    /// Link-time resolved discriminant read through `&Option<T>` / `&Result<T, E>` (falls back to `cold_idx` for `Dynamic`).
+    ReadTagRefSum {
+        dst_off: u16,
+        ref_off: u16,
+        tags: u32,
+        cold_idx: u16,
+    },
+    /// Direct `u32` discriminant read through `&Enum` (falls back to `cold_idx` for `Dynamic`).
+    ReadTagRefU32 {
+        dst_off: u16,
+        ref_off: u16,
+        cold_idx: u16,
+    },
+    /// Link-time resolved field/payload projection on a `VmRef` (`hdr_delta_mut`: bit 15 = `mutable`).
+    ProjectRefField {
+        dst_off: u16,
+        src_off: u16,
+        byte_off: u16,
+        hdr_delta_mut: u16,
+        dst_bit: u16,
+        cold_idx: u16,
+    },
+    /// Zero-borrow-churn 4-byte Copy read through a `VmRef` register at static `byte_off`.
+    ReadRefField4 {
+        dst_off: u16,
+        ref_off: u16,
+        byte_off: u16,
+        cold_idx: u16,
+    },
+    /// Zero-borrow-churn 8-byte Copy read through a `VmRef` register at static `byte_off`.
+    ReadRefField8 {
+        dst_off: u16,
+        ref_off: u16,
+        byte_off: u16,
+        cold_idx: u16,
+    },
+    /// Fast 0- or 1-field `VmLayoutKind::Variant` constructor.
+    /// `variant_and_payoff`: bits 0..8 = `variant`, bits 8..16 = `payload_offset`.
+    /// `src_bit_and_size`: bits 0..12 = `src_drop_bit` (`0xFFF` = none), bits 12..16 = `field_size` (0/4/8).
+    ConstructEnum1 {
+        dst_off: u16,
+        src_off: u16,
+        variant_and_payoff: u16,
+        dst_drop_start: u16,
+        src_bit_and_size: u16,
+        dst_drop_len: u16,
+    },
     DropLocal {
         local: u32,
     },
@@ -432,6 +506,28 @@ pub(in crate::image) enum VmOp {
         false_target: u32,
     },
     BranchLeI32Imm {
+        left_off: u32,
+        imm: i32,
+        false_target: u32,
+    },
+    BranchEqI32 {
+        left_off: u32,
+        right_off: u32,
+        false_target: u32,
+    },
+    BranchEqI32Imm {
+        left_off: u32,
+        imm: i32,
+        false_target: u32,
+    },
+    /// Jumps to `false_target` when `left == right` (falls through when `left != right`).
+    BranchNeI32 {
+        left_off: u32,
+        right_off: u32,
+        false_target: u32,
+    },
+    /// Jumps to `false_target` when `left == imm` (falls through when `left != imm`).
+    BranchNeI32Imm {
         left_off: u32,
         imm: i32,
         false_target: u32,

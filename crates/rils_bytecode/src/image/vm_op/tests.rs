@@ -864,3 +864,140 @@ fn record_borrows_uses_borrow_local_fast_deref_field_and_fast_ref_call() {
     );
     assert_eq!(assert_parity(source).unwrap(), "70");
 }
+
+#[test]
+fn match_uses_link_time_read_tag_zero_borrow_read_ref_field_branch_eq_imm_and_construct_enum1() {
+    let source = r#"
+        #[derive(Clone, Copy)]
+        enum Event { Empty, Pair(i32, i32) }
+        enum Node { Leaf(i32), Branch(Vec<Node>) }
+
+        pub fn probe_variants(count: i32) -> i32 {
+            let events: [Option<Event>; 4] = [
+                Some(Event::Empty),
+                Some(Event::Pair(0, 99)),
+                Some(Event::Pair(7, 3)),
+                None,
+            ];
+            let mut total = 0;
+            let mut i = 0;
+            while i < count {
+                let ev = events[(i as usize) % 4usize];
+                total = total + match &ev {
+                    Some(Event::Empty) => 1,
+                    Some(Event::Pair(0, _)) => 2,
+                    Some(Event::Pair(_, amount)) => *amount,
+                    None => 5,
+                };
+                i = i + 1;
+            }
+            total
+        }
+
+        pub fn probe_result(r: Result<i32, i32>) -> i32 {
+            let a = match &r {
+                Ok(v) => *v,
+                Err(e) => -*e,
+            };
+            let b = match r {
+                Ok(v) => v * 2,
+                Err(e) => e,
+            };
+            a + b
+        }
+
+        pub fn build_leaf(v: i32) -> Node {
+            Node::Leaf(v + 1)
+        }
+
+        pub fn sum_node(node: &Node) -> i32 {
+            match node {
+                Node::Leaf(v) => *v,
+                Node::Branch(children) => {
+                    let mut s = 0;
+                    for c in children.iter() {
+                        s = s + sum_node(c);
+                    }
+                    s
+                }
+            }
+        }
+
+        let n = build_leaf(41);
+        probe_variants(12) + probe_result(Ok(10)) + probe_result(Err(4)) + sum_node(&n)
+    "#;
+
+    let module = compile(source).unwrap();
+    let linked = module.link_standard().unwrap();
+
+    let pv_h = linked.function_handle("probe_variants").unwrap();
+    let pv_ops = &linked.inner.compiled_functions[pv_h.function].ops;
+    assert!(
+        pv_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadTagRefSum { .. })),
+        "expected ReadTagRefSum in probe_variants; ops = {:?}",
+        pv_ops
+    );
+    assert!(
+        pv_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadTagRefU32 { .. })),
+        "expected ReadTagRefU32 in probe_variants; ops = {:?}",
+        pv_ops
+    );
+    assert!(
+        pv_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadRefField4 { .. })),
+        "expected ReadRefField4 in probe_variants; ops = {:?}",
+        pv_ops
+    );
+    assert!(
+        pv_ops.iter().any(|op| matches!(
+            op,
+            VmOp::BranchEqI32Imm { .. } | VmOp::BranchNeI32Imm { .. }
+        )),
+        "expected BranchEqI32Imm/BranchNeI32Imm in probe_variants; ops = {:?}",
+        pv_ops
+    );
+
+    let pr_h = linked.function_handle("probe_result").unwrap();
+    let pr_ops = &linked.inner.compiled_functions[pr_h.function].ops;
+    assert!(
+        pr_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadTagRefSum { .. })),
+        "expected ReadTagRefSum in probe_result; ops = {:?}",
+        pr_ops
+    );
+
+    let bl_h = linked.function_handle("build_leaf").unwrap();
+    let bl_ops = &linked.inner.compiled_functions[bl_h.function].ops;
+    assert!(
+        bl_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ConstructEnum1 { .. })),
+        "expected ConstructEnum1 in build_leaf; ops = {:?}",
+        bl_ops
+    );
+
+    let sn_h = linked.function_handle("sum_node").unwrap();
+    let sn_ops = &linked.inner.compiled_functions[sn_h.function].ops;
+    assert!(
+        sn_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadTagRefU32 { .. })),
+        "expected ReadTagRefU32 in sum_node; ops = {:?}",
+        sn_ops
+    );
+    assert!(
+        sn_ops
+            .iter()
+            .any(|op| matches!(op, VmOp::ReadRefField4 { .. })),
+        "expected ReadRefField4 in sum_node; ops = {:?}",
+        sn_ops
+    );
+
+    assert_parity(source).unwrap();
+}

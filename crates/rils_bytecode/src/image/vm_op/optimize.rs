@@ -9,10 +9,10 @@ use super::{
         compact_nops, count_reads, dead_eliminable_dst, float_size, int_size,
         pass_fuse_branches_and_sinks, unary_kind_size, validate_and_compute_steps,
     },
+    peephole::{pass_fuse_local_deref_and_call_value, pass_fuse_ref_projections_and_scrutinee},
 };
 use crate::image::{
     BytecodeError, BytecodeFunction, FramePlan, Instruction, LayoutTable, LocalStorageKind,
-    VmLayoutKind,
 };
 
 pub(super) const USIZE_BYTES: u32 = std::mem::size_of::<usize>() as u32;
@@ -52,8 +52,26 @@ pub(super) fn optimize_and_finalize(
     let pure_copy_sizes = collect_pure_copy_sizes(function, plan, layouts, frame_len);
     let is_leader = compute_leaders(ops, switch_tables);
 
-    // Pass 0: fuse `TakeLocal(&Copy) + Deref` and `TakeLocal(Callable) + ... + CallValue`.
+    // Pass 0a: fuse `TakeLocal/CloneVmRef(&Copy) + Deref` and `TakeLocal(Callable) + ... + CallValue`.
     pass_fuse_local_deref_and_call_value(ops, &is_leader, plan, layouts, cold_ops, call_values);
+
+    // Pass 0b: fuse zero-borrow match projections (`ReadRefField4/8`) and elide synthetic scrutinee copies.
+    pass_fuse_ref_projections_and_scrutinee(
+        ops,
+        &is_leader,
+        plan,
+        layouts,
+        cold_ops,
+        call_directs,
+        call_values,
+        fast_calls,
+        fast_param_copies,
+        raw_native_calls,
+        iter_nexts,
+        return_slots,
+        arg_lists,
+        places,
+    );
 
     // Pass 1: intra-block Copy4/Copy8, capture & immediate forwarding + immediate arithmetic fusion.
     pass_forward_and_fuse_imm(
@@ -267,6 +285,10 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
             | VmOp::BranchLtI32Imm { false_target, .. }
             | VmOp::BranchLeI32 { false_target, .. }
             | VmOp::BranchLeI32Imm { false_target, .. }
+            | VmOp::BranchEqI32 { false_target, .. }
+            | VmOp::BranchEqI32Imm { false_target, .. }
+            | VmOp::BranchNeI32 { false_target, .. }
+            | VmOp::BranchNeI32Imm { false_target, .. }
             | VmOp::BranchLtUsize { false_target, .. }
             | VmOp::BranchLtF64 { false_target, .. }
             | VmOp::BranchLtF32 { false_target, .. } => {
@@ -305,233 +327,6 @@ fn compute_leaders(ops: &[VmOp], switch_tables: &[SwitchTable]) -> Vec<bool> {
         }
     }
     leaders
-}
-
-/// Fuses intra-block `TakeLocal(&Copy) + Deref` into `DerefFieldCopy4/8` and
-/// `TakeLocal(Callable) + pure scalar ops + CallValue` into direct-local `CallValue`.
-fn pass_fuse_local_deref_and_call_value(
-    ops: &mut [VmOp],
-    is_leader: &[bool],
-    plan: &FramePlan,
-    layouts: &LayoutTable,
-    cold_ops: &[ColdOp],
-    call_values: &mut [CallValueData],
-) {
-    let len = ops.len();
-    let mut i = 0;
-    while i < len {
-        let VmOp::Cold { idx } = ops[i] else {
-            i += 1;
-            continue;
-        };
-        let ColdOp::TakeLocal { dst, local } = cold_ops[idx as usize] else {
-            i += 1;
-            continue;
-        };
-        let slot = plan.local_slots[local as usize];
-        if slot.storage_kind != LocalStorageKind::Inline
-            || slot.borrow_header_index != u16::MAX
-            || slot.drop_bit_len != 1
-        {
-            i += 1;
-            continue;
-        }
-        match layouts.get(slot.layout_id).kind {
-            VmLayoutKind::VmRef { inner, .. } => {
-                // Fuse adjacent `TakeLocal(&Copy) + Deref` in the same basic block.
-                if i + 1 < len
-                    && !is_leader[i + 1]
-                    && let VmOp::Cold { idx: next_idx } = ops[i + 1]
-                    && let ColdOp::Deref {
-                        dst: deref_dst,
-                        src: deref_src,
-                    } = cold_ops[next_idx as usize]
-                    && deref_src.byte_offset == dst.byte_offset
-                    && deref_dst.drop_bit_len == 0
-                    && deref_dst.layout_id == inner
-                {
-                    let inner_layout = layouts.get(inner);
-                    if inner_layout.is_bitwise_copy()
-                        && !inner_layout.contains_refs()
-                        && let (Ok(dst_off), Ok(ref_off)) = (
-                            u16::try_from(deref_dst.byte_offset),
-                            u16::try_from(slot.byte_offset),
-                        )
-                    {
-                        let fused = match inner_layout.size {
-                            4 => Some(VmOp::DerefFieldCopy4 {
-                                dst_off,
-                                ref_off,
-                                field_off: 0,
-                                alive_bit: slot.drop_bit_start,
-                                place_idx: u16::MAX,
-                            }),
-                            8 => Some(VmOp::DerefFieldCopy8 {
-                                dst_off,
-                                ref_off,
-                                field_off: 0,
-                                alive_bit: slot.drop_bit_start,
-                                place_idx: u16::MAX,
-                            }),
-                            _ => None,
-                        };
-                        if let Some(op) = fused {
-                            ops[i] = op;
-                            ops[i + 1] = VmOp::Nop;
-                            i += 2;
-                            continue;
-                        }
-                    }
-                }
-            }
-            VmLayoutKind::Callable => {
-                // Scan forward within the same basic block over pure register ops to a consuming `CallValue`.
-                let mut j = i + 1;
-                while j < len && !is_leader[j] {
-                    match ops[j] {
-                        VmOp::CallValue { call_idx } => {
-                            let call = &mut call_values[call_idx as usize];
-                            if call.callee.byte_offset == dst.byte_offset
-                                && call.callee_local == u32::MAX
-                            {
-                                call.callee_local = local;
-                                ops[i] = VmOp::Nop;
-                            }
-                            break;
-                        }
-                        op if is_pure_register_op_not_touching(op, dst.byte_offset, 8) => {
-                            j += 1;
-                        }
-                        _ => break,
-                    }
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-}
-
-/// Returns `true` if `op` is a pure register-only instruction that cannot mutate locals,
-/// transfer control, or read/write the byte range `[off, off + size)`.
-fn is_pure_register_op_not_touching(op: VmOp, off: u32, size: u32) -> bool {
-    match op {
-        VmOp::Nop => true,
-        VmOp::LoadImm8 { dst_off, .. } => !ranges_overlap(dst_off, 1, off, size),
-        VmOp::LoadImm16 { dst_off, .. } => !ranges_overlap(dst_off, 2, off, size),
-        VmOp::LoadImm32 { dst_off, .. } => !ranges_overlap(dst_off, 4, off, size),
-        VmOp::LoadImm64 { dst_off, .. } => !ranges_overlap(dst_off, 8, off, size),
-        VmOp::LoadImm128 { dst_off, .. } => !ranges_overlap(dst_off, 16, off, size),
-        VmOp::Copy4 { dst_off, src_off }
-        | VmOp::LoadFieldChecked4 {
-            dst_off, src_off, ..
-        } => !ranges_overlap(dst_off, 4, off, size) && !ranges_overlap(src_off, 4, off, size),
-        VmOp::Copy8 { dst_off, src_off }
-        | VmOp::LoadFieldChecked8 {
-            dst_off, src_off, ..
-        } => !ranges_overlap(dst_off, 8, off, size) && !ranges_overlap(src_off, 8, off, size),
-        VmOp::CopyBitwise {
-            dst_off,
-            src_off,
-            size: sz,
-        } => !ranges_overlap(dst_off, sz, off, size) && !ranges_overlap(src_off, sz, off, size),
-        VmOp::AddI32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::SubI32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::MulI32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::RemI32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::AddF32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::SubF32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::MulF32 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::DivF32 {
-            dst_off,
-            left_off,
-            right_off,
-        } => {
-            !ranges_overlap(dst_off, 4, off, size)
-                && !ranges_overlap(left_off, 4, off, size)
-                && !ranges_overlap(right_off, 4, off, size)
-        }
-        VmOp::AddI32Imm {
-            dst_off, left_off, ..
-        }
-        | VmOp::SubI32Imm {
-            dst_off, left_off, ..
-        }
-        | VmOp::MulI32Imm {
-            dst_off, left_off, ..
-        }
-        | VmOp::RemI32Imm {
-            dst_off, left_off, ..
-        } => !ranges_overlap(dst_off, 4, off, size) && !ranges_overlap(left_off, 4, off, size),
-        VmOp::AddUsize {
-            dst_off,
-            left_off,
-            right_off,
-        } => {
-            !ranges_overlap(dst_off, USIZE_BYTES, off, size)
-                && !ranges_overlap(left_off, USIZE_BYTES, off, size)
-                && !ranges_overlap(right_off, USIZE_BYTES, off, size)
-        }
-        VmOp::AddUsizeImm {
-            dst_off, left_off, ..
-        } => {
-            !ranges_overlap(dst_off, USIZE_BYTES, off, size)
-                && !ranges_overlap(left_off, USIZE_BYTES, off, size)
-        }
-        VmOp::AddF64 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::SubF64 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::MulF64 {
-            dst_off,
-            left_off,
-            right_off,
-        }
-        | VmOp::DivF64 {
-            dst_off,
-            left_off,
-            right_off,
-        } => {
-            !ranges_overlap(dst_off, 8, off, size)
-                && !ranges_overlap(left_off, 8, off, size)
-                && !ranges_overlap(right_off, 8, off, size)
-        }
-        _ => false,
-    }
 }
 
 #[inline]
@@ -881,7 +676,10 @@ fn pass_forward_and_fuse_imm(
                 cap_src.clear();
                 cap_src.push((cap_off, real_src, 8));
             }
-            VmOp::BorrowLocalFast { dst_off, .. } => {
+            VmOp::BorrowLocalFast { dst_off, .. }
+            | VmOp::MoveVmRef { dst_off, .. }
+            | VmOp::CloneVmRef { dst_off, .. }
+            | VmOp::ProjectRefField { dst_off, .. } => {
                 invalidate_block_state(
                     &mut copy_src,
                     &mut imm32,
@@ -891,7 +689,20 @@ fn pass_forward_and_fuse_imm(
                     16,
                 );
             }
-            VmOp::DerefFieldCopy4 { dst_off, .. } => {
+            VmOp::ReadTagSum { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    4,
+                );
+            }
+            VmOp::DerefFieldCopy4 { dst_off, .. }
+            | VmOp::ReadTagRefSum { dst_off, .. }
+            | VmOp::ReadTagRefU32 { dst_off, .. }
+            | VmOp::ReadRefField4 { dst_off, .. } => {
                 invalidate_block_state(
                     &mut copy_src,
                     &mut imm32,
@@ -901,7 +712,7 @@ fn pass_forward_and_fuse_imm(
                     4,
                 );
             }
-            VmOp::DerefFieldCopy8 { dst_off, .. } => {
+            VmOp::DerefFieldCopy8 { dst_off, .. } | VmOp::ReadRefField8 { dst_off, .. } => {
                 invalidate_block_state(
                     &mut copy_src,
                     &mut imm32,
@@ -911,6 +722,36 @@ fn pass_forward_and_fuse_imm(
                     8,
                 );
             }
+            VmOp::ConstructEnum1 {
+                dst_off,
+                src_off,
+                variant_and_payoff,
+                dst_drop_start,
+                src_bit_and_size,
+                dst_drop_len,
+            } => {
+                let src_bit = src_bit_and_size & 0x0FFF;
+                let size_code = u32::from(src_bit_and_size >> 12);
+                let new_src = if src_bit == 0x0FFF && matches!(size_code, 4 | 8) {
+                    u16::try_from(resolve_copy(&copy_src, u32::from(src_off), size_code))
+                        .unwrap_or(src_off)
+                } else {
+                    src_off
+                };
+                *op = VmOp::ConstructEnum1 {
+                    dst_off,
+                    src_off: new_src,
+                    variant_and_payoff,
+                    dst_drop_start,
+                    src_bit_and_size,
+                    dst_drop_len,
+                };
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
+            }
+            VmOp::DropVmRef { .. } => {}
             VmOp::StoreDerefFieldCopy4 {
                 ref_off,
                 src_off,
@@ -1722,6 +1563,10 @@ fn pass_forward_and_fuse_imm(
             | VmOp::BranchLtI32Imm { .. }
             | VmOp::BranchLeI32 { .. }
             | VmOp::BranchLeI32Imm { .. }
+            | VmOp::BranchEqI32 { .. }
+            | VmOp::BranchEqI32Imm { .. }
+            | VmOp::BranchNeI32 { .. }
+            | VmOp::BranchNeI32Imm { .. }
             | VmOp::BranchLtUsize { .. }
             | VmOp::BranchLtF64 { .. }
             | VmOp::BranchLtF32 { .. }
