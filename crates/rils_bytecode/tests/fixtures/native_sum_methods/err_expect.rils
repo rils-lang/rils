@@ -1,2 +1,2 @@
-let failed: Result<i32, string> = Err("bad");
-failed.expect("failed")
+let failed: Result<i32, string> = Err("bad".to_string());
+failed.expect("failed".to_string())

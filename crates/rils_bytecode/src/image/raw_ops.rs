@@ -7,7 +7,7 @@ use rils_native::LayoutId;
 
 use super::{
     LayoutTable, VmLayoutKind,
-    borrow::{VmCallable, VmRef},
+    borrow::{VmCallable, VmRef, VmSliceRef, VmStrRef},
     containers::{RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, VmCursor},
 };
 
@@ -172,12 +172,29 @@ pub(in crate::image) unsafe fn drop_in_place(
         | VmLayoutKind::Integer(_)
         | VmLayoutKind::Float(_)
         | VmLayoutKind::Char
+        | VmLayoutKind::Str
         | VmLayoutKind::Slice { .. } => {}
         VmLayoutKind::String => {
             if unsafe { bit_get(flags, bit_start) } {
                 unsafe {
                     bit_clear(flags, bit_start);
                     ptr::drop_in_place(ptr.cast::<String>());
+                }
+            }
+        }
+        VmLayoutKind::StrRef => {
+            if unsafe { bit_get(flags, bit_start) } {
+                unsafe {
+                    bit_clear(flags, bit_start);
+                    (*ptr.cast::<VmStrRef>()).drop_ref();
+                }
+            }
+        }
+        VmLayoutKind::SliceRef { .. } => {
+            if unsafe { bit_get(flags, bit_start) } {
+                unsafe {
+                    bit_clear(flags, bit_start);
+                    (*ptr.cast::<VmSliceRef>()).drop_ref();
                 }
             }
         }
@@ -350,8 +367,11 @@ pub(in crate::image) unsafe fn drop_fully_initialized(
         | VmLayoutKind::Integer(_)
         | VmLayoutKind::Float(_)
         | VmLayoutKind::Char
+        | VmLayoutKind::Str
         | VmLayoutKind::Slice { .. } => {}
         VmLayoutKind::String => unsafe { ptr::drop_in_place(ptr.cast::<String>()) },
+        VmLayoutKind::StrRef => unsafe { (*ptr.cast::<VmStrRef>()).drop_ref() },
+        VmLayoutKind::SliceRef { .. } => unsafe { (*ptr.cast::<VmSliceRef>()).drop_ref() },
         VmLayoutKind::VmRef { .. } => unsafe { (*ptr.cast::<VmRef>()).drop_ref() },
         VmLayoutKind::Callable => unsafe { ptr::drop_in_place(ptr.cast::<VmCallable>()) },
         VmLayoutKind::Host { .. } => unsafe { ptr::drop_in_place(ptr.cast::<Rc<HostObject>>()) },
@@ -492,6 +512,19 @@ pub(in crate::image) unsafe fn copy_in_place(
         return Ok(());
     }
     match &layout.kind {
+        VmLayoutKind::StrRef => {
+            let cloned = unsafe { (*src.cast::<VmStrRef>()).clone_ref()? };
+            unsafe { ptr::write(dst.cast::<VmStrRef>(), cloned) };
+            Ok(())
+        }
+        VmLayoutKind::SliceRef { mutable, .. } => {
+            if *mutable {
+                return Err("cannot copy a mutable reference");
+            }
+            let cloned = unsafe { (*src.cast::<VmSliceRef>()).clone_ref()? };
+            unsafe { ptr::write(dst.cast::<VmSliceRef>(), cloned) };
+            Ok(())
+        }
         VmLayoutKind::VmRef { mutable, .. } => {
             if *mutable {
                 return Err("cannot copy a mutable reference");
@@ -652,6 +685,19 @@ pub(in crate::image) unsafe fn clone_constant_in_place(
         VmLayoutKind::String => {
             let s = unsafe { (*src.cast::<String>()).clone() };
             unsafe { ptr::write(dst.cast::<String>(), s) };
+            Ok(())
+        }
+        VmLayoutKind::StrRef => {
+            let cloned = unsafe { (*src.cast::<VmStrRef>()).clone_ref()? };
+            unsafe { ptr::write(dst.cast::<VmStrRef>(), cloned) };
+            Ok(())
+        }
+        VmLayoutKind::SliceRef { mutable, .. } => {
+            if *mutable {
+                return Err("cannot copy a mutable reference");
+            }
+            let cloned = unsafe { (*src.cast::<VmSliceRef>()).clone_ref()? };
+            unsafe { ptr::write(dst.cast::<VmSliceRef>(), cloned) };
             Ok(())
         }
         VmLayoutKind::VmRef { mutable, .. } => {
@@ -851,6 +897,20 @@ pub(in crate::image) unsafe fn check_no_ref_escape(
         return Ok(());
     }
     match &layout.kind {
+        VmLayoutKind::StrRef => {
+            let depth = unsafe { (*ptr.cast::<VmStrRef>()).frame_depth() };
+            if depth != super::borrow::BorrowHeader::STATIC_DEPTH && depth > max_allowed_depth {
+                return Err("reference cannot escape its lexical scope");
+            }
+            Ok(())
+        }
+        VmLayoutKind::SliceRef { .. } => {
+            let depth = unsafe { (*ptr.cast::<VmSliceRef>()).frame_depth() };
+            if depth != super::borrow::BorrowHeader::STATIC_DEPTH && depth > max_allowed_depth {
+                return Err("reference cannot escape its lexical scope");
+            }
+            Ok(())
+        }
         VmLayoutKind::VmRef { .. } => {
             let depth = unsafe { (*ptr.cast::<VmRef>()).frame_depth() };
             // `STATIC_DEPTH` (u16::MAX) represents global/module storage which never escapes.
@@ -1084,6 +1144,8 @@ pub(in crate::image) unsafe fn contains_mutable_ref(
         return false;
     }
     match &layout.kind {
+        VmLayoutKind::StrRef => false,
+        VmLayoutKind::SliceRef { .. } => unsafe { (*ptr.cast::<VmSliceRef>()).is_mutable() },
         VmLayoutKind::VmRef { .. } => unsafe { (*ptr.cast::<VmRef>()).is_mutable() },
         VmLayoutKind::Tuple { fields, .. } | VmLayoutKind::Record { fields, .. } => {
             fields.iter().any(|field| {
@@ -1210,6 +1272,8 @@ pub(in crate::image) unsafe fn has_active_dynamic_borrows(
                     | VmLayoutKind::Float(_)
                     | VmLayoutKind::Char
                     | VmLayoutKind::String
+                    | VmLayoutKind::StrRef
+                    | VmLayoutKind::SliceRef { .. }
                     | VmLayoutKind::VmRef { .. }
                     | VmLayoutKind::Callable
                     | VmLayoutKind::Host { .. }

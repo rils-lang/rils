@@ -11,7 +11,7 @@ let flag = true;
 let number = 1i32;
 let letter = 'a';
 let unit = ();
-let text = "hello";
+let text = "hello".to_string();
 assert!(flag.score() == 1);
 assert!(number.score() == 2);
 assert!(letter.score() == 3);

@@ -54,14 +54,19 @@ fn check_ops_and_patterns() -> bool {
 
     // Lowered match: borrowed & owned multi-level nominal + Option/Result patterns
     let mut packet = Packet::Named {
-        label: "pkt",
-        pair: Pair { left: "ok", right: 40 },
+        label: "pkt".to_string(),
+        pair: Pair { left: "ok".to_string(), right: 40 },
     };
     let borrowed_sum = match &mut packet {
-        Packet::Named { label: "wrong", pair: Pair { right, left: _ } } => *right,
-        Packet::Named { label: "pkt", pair: Pair { right, left } } => {
-            *right = *right + 2;
-            if *left == "ok" { *right } else { 0 }
+        Packet::Named { label, pair: Pair { right, left } } => {
+            if *label == "wrong" {
+                *right
+            } else if *label == "pkt" {
+                *right = *right + 2;
+                if *left == "ok" { *right } else { 0 }
+            } else {
+                0
+            }
         }
         _ => 0,
     };

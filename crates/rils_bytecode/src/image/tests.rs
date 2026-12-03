@@ -211,7 +211,7 @@ fn compiles_arithmetic_blocks_and_short_circuiting() {
                 selected
             "#,
     );
-    assert_matches_interpreter(r#"let text = "ri" + "ls"; text"#);
+    assert_matches_interpreter(r#"let text = "ri".to_string() + "ls"; text"#);
 }
 
 #[test]
@@ -350,12 +350,12 @@ fn option_and_result_helpers_match_interpreter() {
             let mut option = Some(40);
             let taken = option.take();
             assert!((option).is_none());
-            assert!(taken.expect("expected a value") == 40);
+            assert!(taken.expect("expected a value".to_string()) == 40);
 
             let ok: Result<i32, string> = Ok(2);
-            let err: Result<i32, string> = Err("failed");
-            assert!(ok.ok().expect("expected Ok") == 2);
-            assert!(err.err().expect("expected Err") == "failed");
+            let err: Result<i32, string> = Err("failed".to_string());
+            assert!(ok.ok().expect("expected Ok".to_string()) == 2);
+            assert!(err.err().expect("expected Err".to_string()) == "failed");
             true
         "#,
     );
@@ -396,7 +396,7 @@ fn established_option_and_result_methods_match_interpreter() {
             let ok: Result<i32, string> = Ok(42);
             assert!(ok.is_ok());
             assert!(ok.unwrap() == 42);
-            let err: Result<i32, string> = Err("failed");
+            let err: Result<i32, string> = Err("failed".to_string());
             assert!(err.is_err());
             err.unwrap_or(7)
         "#,
@@ -407,10 +407,10 @@ fn established_option_and_result_methods_match_interpreter() {
 fn result_error_extraction_matches_interpreter() {
     assert_matches_interpreter(
         r#"
-            let first: Result<i32, string> = Err("missing");
+            let first: Result<i32, string> = Err("missing".to_string());
             assert!(first.unwrap_err() == "missing");
-            let second: Result<i32, string> = Err("invalid");
-            second.expect_err("expected failure")
+            let second: Result<i32, string> = Err("invalid".to_string());
+            second.expect_err("expected failure".to_string())
         "#,
     );
 }
@@ -434,11 +434,11 @@ fn option_result_combinators_match_interpreter() {
             fn recover(value: string) -> Result<i32, usize> { Err(value.len()) }
             let ok: Result<i32, string> = Ok(10);
             assert!(ok.map(double).unwrap() == 20);
-            let failed: Result<i32, string> = Err("bad");
+            let failed: Result<i32, string> = Err("bad".to_string());
             assert!(failed.map_err(error_len).unwrap_err() == 3usize);
             let chained: Result<i32, string> = Ok(11);
             assert!(chained.and_then(ok_double).unwrap() == 22);
-            let recovered: Result<i32, string> = Err("oops");
+            let recovered: Result<i32, string> = Err("oops".to_string());
             recovered.or_else(recover).unwrap_err()
         "#,
     );
@@ -533,7 +533,7 @@ fn compiles_loop_values_and_moves() {
                 value
             "#,
     );
-    assert_matches_interpreter(r#"let text = "owned"; let moved = text; moved"#);
+    assert_matches_interpreter(r#"let text = "owned".to_string(); let moved = text; moved"#);
 }
 
 #[test]
@@ -960,12 +960,12 @@ fn compiles_closures_with_shared_mutable_captures() {
 fn links_and_executes_core_imports() {
     let source = r#"
             core::assert(true);
-            let text = "rils";
+            let text = "rils".to_string();
             let copied = Clone::clone(&text);
             let option = Some(copied);
             let missing: Option<i32> = None;
             if (option).is_some() && (missing).is_none() {
-            let missing: Result<i32, string> = Err("missing");
+            let missing: Result<i32, string> = Err("missing".to_string());
             Some(40).unwrap_or(0) + missing.unwrap_or(2)
             } else {
                 0
@@ -995,6 +995,7 @@ fn links_and_executes_core_imports() {
             "core::option::option::is_none",
             "core::option::option::unwrap_or",
             "core::result::result::unwrap_or",
+            "core::str::str::to_string",
         ])
     );
     assert!(
@@ -1265,11 +1266,11 @@ fn option_result_native_methods_and_global_helpers_match_interpreter() {
         let present = Some(1);
         let missing: Option<i32> = None;
         let success: Result<i32, string> = Ok(2);
-        let failure: Result<i32, string> = Err("failed");
+        let failure: Result<i32, string> = Err("failed".to_string());
         let global_success: Result<i32, string> = Ok(3);
-        let global_failure: Result<i32, string> = Err("failed");
+        let global_failure: Result<i32, string> = Err("failed".to_string());
         let extracted_success: Result<i32, string> = Ok(4);
-        let extracted_failure: Result<i32, string> = Err("error");
+        let extracted_failure: Result<i32, string> = Err("error".to_string());
         present.is_some() && missing.is_none()
             && success.is_ok() && failure.is_err()
             && extracted_success.ok().unwrap() == 4
@@ -1293,6 +1294,7 @@ fn option_result_native_methods_and_global_helpers_match_interpreter() {
             "core::result::result::ok",
             "core::result::result::err",
             "core::option::option::unwrap",
+            "core::str::str::to_string",
         ])
     );
     assert_eq!(
@@ -1317,10 +1319,7 @@ fn string_methods_use_native_imports_without_legacy_ids() {
         .collect::<HashSet<_>>();
     assert_eq!(
         symbols,
-        HashSet::from([
-            "core::string::string::contains",
-            "core::string::string::len"
-        ])
+        HashSet::from(["core::str::str::contains", "core::str::str::len"])
     );
     assert_eq!(
         module.execute_value().unwrap(),
@@ -1459,7 +1458,7 @@ fn compiles_hash_collections_with_interpreter_parity() {
     assert_matches_interpreter(
         r#"
             let mut inferred: HashMap<string, i32> = std::collections::HashMap::new();
-            let key = "answer";
+            let key = "answer".to_string();
             inferred.insert(key.clone(), 42);
             inferred.get_cloned(&key).unwrap()
         "#,
@@ -1467,7 +1466,7 @@ fn compiles_hash_collections_with_interpreter_parity() {
     assert_matches_interpreter(
         r#"
             let mut values: HashMap<string, i32> = HashMap::new();
-            let key = "answer";
+            let key = "answer".to_string();
             values.insert(key.clone(), 40);
             values.insert(key.clone(), 42);
             assert!(values.contains_key(&key));
@@ -1993,7 +1992,7 @@ fn compiles_nested_calls_and_owned_arguments() {
     assert_matches_interpreter(
         r#"
                 fn identity(value: string) -> string { value }
-                let text = "owned";
+                let text = "owned".to_string();
                 identity(text)
             "#,
     );
@@ -2065,12 +2064,12 @@ fn compiles_array_index_and_tuple_field_assignment() {
 fn compiles_option_result_and_question_mark() {
     assert_matches_interpreter("Some(42)");
     assert_matches_interpreter("let item: Option<i32> = None; item");
-    assert_matches_interpreter("let value: Result<string, i32> = Ok(\"value\"); value");
+    assert_matches_interpreter("let value: Result<string, i32> = Ok(\"value\".to_string()); value");
     assert_matches_interpreter("let value: Result<string, i32> = Err(7); value");
 
     let source = r#"
             fn read(flag: bool) -> Result<i32, string> {
-                if flag { Ok(20) } else { Err("missing") }
+                if flag { Ok(20) } else { Err("missing".to_string()) }
             }
 
             fn double(flag: bool) -> Result<i32, string> {
@@ -2097,7 +2096,7 @@ fn compiles_match_literals_options_results_and_bindings() {
     );
     assert_matches_interpreter(
         r#"
-                let value: Result<string, string> = Err("failed");
+                let value: Result<string, string> = Err("failed".to_string());
                 match value {
                     Ok(inner) => inner,
                     Err(message) => message,
@@ -2159,7 +2158,7 @@ fn compiles_local_and_element_borrows_and_dereference_assignment() {
     assert_matches_interpreter(
         r#"
                 fn run() -> string {
-                    let text = "owned";
+                    let text = "owned".to_string();
                     { let reference = &text; }
                     text
                 }

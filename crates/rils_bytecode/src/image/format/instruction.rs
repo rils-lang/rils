@@ -210,6 +210,24 @@ pub(super) fn write_instruction(
             writer.index(*source, "source")?;
             writer.bool(*mutable);
         }
+        Instruction::CoerceStr {
+            destination,
+            source,
+        } => {
+            writer.u8(59);
+            writer.index(*destination, "destination")?;
+            writer.index(*source, "source")?;
+        }
+        Instruction::CoerceSlice {
+            destination,
+            source,
+            mutable,
+        } => {
+            writer.u8(60);
+            writer.index(*destination, "destination")?;
+            writer.index(*source, "source")?;
+            writer.bool(*mutable);
+        }
         Instruction::CreateClosure {
             destination,
             function,
@@ -859,6 +877,15 @@ pub(super) fn read_instruction(
         48 => Instruction::FollowReference {
             destination: reader.index()?,
             source: reader.index()?,
+        },
+        59 => Instruction::CoerceStr {
+            destination: reader.index()?,
+            source: reader.index()?,
+        },
+        60 => Instruction::CoerceSlice {
+            destination: reader.index()?,
+            source: reader.index()?,
+            mutable: reader.bool()?,
         },
         value => {
             return Err(BytecodeFormatError::new(format!(

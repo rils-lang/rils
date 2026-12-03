@@ -29,6 +29,8 @@ mod float;
 mod maps;
 mod numeric;
 mod option_result;
+mod slice;
+mod str_slice;
 mod string;
 
 /// Link-time specialized native call plan stored in [`super::vm_op::CompiledFunction`].
@@ -40,6 +42,10 @@ pub(in crate::image) enum RawNativePlan {
     Float(float::FloatPlan),
     /// Tier 1 typed `String` raw stubs.
     String(string::StringPlan),
+    /// Tier 1 typed `&str` (`VmStrRef`) raw stubs.
+    StrSlice(str_slice::StrSlicePlan),
+    /// Tier 1/2 typed `&[T]` (`VmSliceRef`) raw stubs.
+    Slice(slice::SlicePlan),
     /// Tier 2/3 link-time specialized `Option<T>` and `Result<T, E>` plans.
     OptionResult(option_result::OptionResultPlan),
     /// Tier 2 raw string iterators and cursor `.next()` plans.
@@ -80,6 +86,20 @@ pub(in crate::image) fn link_call_site(
             string::link_string(owner_name, member.name, dst, args, layouts, fallback_import)
         {
             return Some(RawNativePlan::String(plan));
+        }
+        if let Some(plan) = str_slice::link_str_slice(owner_name, member.name, dst, args, layouts) {
+            return Some(RawNativePlan::StrSlice(plan));
+        }
+        if let Some(plan) = slice::link_slice(
+            owner_name,
+            member.name,
+            dst,
+            args,
+            layouts,
+            module,
+            fallback_import,
+        ) {
+            return Some(RawNativePlan::Slice(plan));
         }
         if let Some(plan) =
             cursor::link_cursor(owner_name, member.name, dst, args, layouts, fallback_import)
@@ -286,6 +306,36 @@ impl RawVmContext for VmRawContext<'_, '_> {
         }
     }
 
+    unsafe fn write_str_ref_slot(
+        &self,
+        text: &str,
+        dst: *mut u8,
+        id: LayoutId,
+    ) -> Result<(), RawNativeError> {
+        if !matches!(self.vm.layouts().get(id).kind, VmLayoutKind::StrRef) {
+            return Err(RawNativeError::from("layout mismatch: expected &str"));
+        }
+        unsafe {
+            ptr::write(
+                dst.cast::<super::borrow::VmStrRef>(),
+                super::borrow::VmStrRef::new_static(text),
+            );
+        }
+        Ok(())
+    }
+
+    unsafe fn read_str_ref_slot(
+        &self,
+        src: *const u8,
+        id: LayoutId,
+    ) -> Result<String, RawNativeError> {
+        if !matches!(self.vm.layouts().get(id).kind, VmLayoutKind::StrRef) {
+            return Err(RawNativeError::from("layout mismatch: expected &str"));
+        }
+        let str_ref = unsafe { *src.cast::<super::borrow::VmStrRef>() };
+        Ok(unsafe { str_ref.as_str() }.to_owned())
+    }
+
     unsafe fn drop_slot_in_place(&self, ptr: *mut u8, id: LayoutId) {
         unsafe { raw_ops::drop_fully_initialized(ptr, id, self.vm.layouts()) };
     }
@@ -398,6 +448,8 @@ impl VirtualMachine<'_> {
             RawNativePlan::Numeric(plan) => self.exec_numeric_raw(base, dst, *plan, args, span),
             RawNativePlan::Float(plan) => self.exec_float_raw(base, dst, *plan, args, span),
             RawNativePlan::String(plan) => self.exec_string_raw(base, dst, *plan, args, span),
+            RawNativePlan::StrSlice(plan) => self.exec_str_slice_raw(base, dst, *plan, args, span),
+            RawNativePlan::Slice(plan) => self.exec_slice_raw(base, dst, plan, args, span),
             RawNativePlan::OptionResult(plan) => {
                 self.exec_option_result_raw(base, dst, *plan, args, span)
             }

@@ -16,13 +16,13 @@ fn take<T>(event: left::Event<T>) -> string {
     match event {
         Payload { entry: Item { text, tag: _, number: _ }, code: 0u8 } => text,
         Payload { code: _, entry: Item { number: 42, text, tag: _ } } => text,
-        _ => "wrong branch",
+        _ => "wrong branch".to_string(),
     }
 }
 
 fn main() -> bool {
-    let mut narrow = Payload { entry: Item { tag: 1u8, text: "narrow", number: 40 }, code: 1u8 };
-    let mut wide = Payload { code: 2u8, entry: Item { text: "wide", number: 20, tag: 1u64 } };
+    let mut narrow = Payload { entry: Item { tag: 1u8, text: "narrow".to_string(), number: 40 }, code: 1u8 };
+    let mut wide = Payload { code: 2u8, entry: Item { text: "wide".to_string(), number: 20, tag: 1u64 } };
     update(&mut narrow, 2);
     update(&mut wide, 22);
     let other = right::Event::Data { entry: right::Entry { tag: 5u8, number: 42 }, code: 7u8 };

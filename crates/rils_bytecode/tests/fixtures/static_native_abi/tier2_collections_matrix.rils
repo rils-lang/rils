@@ -110,13 +110,13 @@ fn test_vec_and_indexing() -> bool {
 
 fn test_deque_and_heap() -> bool {
     let mut dq: VecDeque<string> = VecDeque::new();
-    dq.push_back("b".clone());
-    dq.push_front("a".clone());
-    dq.push_back("c".clone());
-    assert!(dq.front_cloned() == Some("a"));
-    assert!(dq.back_cloned() == Some("c"));
-    assert!(dq.pop_front() == Some("a"));
-    assert!(dq.pop_back() == Some("c"));
+    dq.push_back("b".to_string());
+    dq.push_front("a".to_string());
+    dq.push_back("c".to_string());
+    assert!(dq.front_cloned() == Some("a".to_string()));
+    assert!(dq.back_cloned() == Some("c".to_string()));
+    assert!(dq.pop_front() == Some("a".to_string()));
+    assert!(dq.pop_back() == Some("c".to_string()));
     assert!(dq.len() == 1usize);
 
     let mut heap: BinaryHeap<CustomKey> = BinaryHeap::new();
@@ -142,7 +142,7 @@ fn test_hash_and_btree_large() -> bool {
         let k = (i * 73 + 19) % 300;
         bm.insert(k, k * 2);
         bs.insert(k);
-        hm.insert((k, "k".clone()), k);
+        hm.insert((k, "k".to_string()), k);
         i = i + 1;
     }
     assert!(bm.len() == 300usize && bs.len() == 300usize && hm.len() == 300usize);
@@ -162,7 +162,7 @@ fn test_hash_and_btree_large() -> bool {
     // Delete 200 entries from BTreeMap, BTreeSet, and HashMap (forcing chunk collapse & tombstones)
     let mut j = 0;
     while j < 200 {
-        let hkey = (j, "k".clone());
+        let hkey = (j, "k".to_string());
         assert!(bm.remove(&j) == Some(j * 2));
         assert!(bs.remove(&j));
         assert!(hm.remove(&hkey) == Some(j));

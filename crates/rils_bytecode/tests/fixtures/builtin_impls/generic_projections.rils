@@ -18,7 +18,7 @@ fn first<I: Step>(value: I) -> Option<<I as Convert>::Item> {
     iterator.next()
 }
 
-let mut once = keep_iterator(Once { value: Some("owned") });
+let mut once = keep_iterator(Once { value: Some("owned".to_string()) });
 let text: <Once<string> as Convert>::Item = once.next().unwrap();
 let native = first(10..13);
 let cursor = first(Vec::from([20, 21]).into_iter());

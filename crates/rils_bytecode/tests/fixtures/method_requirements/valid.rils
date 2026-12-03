@@ -5,9 +5,9 @@ fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
 let cell = IntCell::new(21);
 let item = Cell::new(Item { value: 7 });
 let pair = Cell::new((true, 3));
-let text = Cell::new("before");
-let previous = text.replace("after");
-text.set("last");
+let text = Cell::new("before".to_string());
+let previous = text.replace("after".to_string());
+text.set("last".to_string());
 let copied_item = item.get();
 let copied_pair = pair.get();
 read(&cell) + IntCell::get(&cell) == 42

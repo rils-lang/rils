@@ -8,10 +8,12 @@ use std::{
 };
 
 mod cells;
+mod fat_refs;
 pub(in crate::image) use cells::{
     BoundReceiver, CaptureCell, DynamicRefGuard, HeapTempGuard, ModuleSlot, ModuleSlotOrigin,
     ModuleSlots, VmCallable, VmCallableData,
 };
+pub(in crate::image) use fat_refs::{VmSliceRef, VmStrRef};
 
 /// 8-byte inline borrow tracker placed in linear frame headers, `CaptureCell`, and `ModuleSlot`.
 ///

@@ -1,6 +1,6 @@
 struct Item { value: i32, text: string }
 fn run() -> i32 {
-let mut item = Item { value: 0, text: "owned" };
+let mut item = Item { value: 0, text: "owned".to_string() };
 let number = &mut item.value;
 *number = 37;
 match &item {

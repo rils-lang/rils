@@ -4,27 +4,27 @@ struct Holder { item: Option<Item> }
 fn text(item: Item) -> string { item.text }
 
 fn run() -> i32 {
-    let mut root: Option<Item> = Some(Item { number: 1, text: "root" });
+    let mut root: Option<Item> = Some(Item { number: 1, text: "root".to_string() });
     let first = &mut root;
-    let previous = first.replace(Item { number: 2, text: "replacement" });
+    let previous = first.replace(Item { number: 2, text: "replacement".to_string() });
     assert!(text(previous.unwrap()) == "root");
     let second = &mut *first;
     assert!(text(second.take().unwrap()) == "replacement");
     assert!(first.is_none());
-    assert!(first.replace(Item { number: 3, text: "again" }).is_none());
+    assert!(first.replace(Item { number: 3, text: "again".to_string() }).is_none());
     let third = &mut *first;
     assert!(text(third.take().unwrap()) == "again");
 
-    let mut holder = Holder { item: Some(Item { number: 4, text: "field" }) };
+    let mut holder = Holder { item: Some(Item { number: 4, text: "field".to_string() }) };
     assert!(text(holder.item.take().unwrap()) == "field");
     assert!(holder.item.is_none());
-    assert!(holder.item.replace(Item { number: 5, text: "field replacement" }).is_none());
+    assert!(holder.item.replace(Item { number: 5, text: "field replacement".to_string() }).is_none());
     assert!(text(holder.item.take().unwrap()) == "field replacement");
 
     let mut items: Vec<Option<Item>> = Vec::new();
-    items.push(Some(Item { number: 6, text: "sequence" }));
+    items.push(Some(Item { number: 6, text: "sequence".to_string() }));
     let child = &mut items[0usize];
-    assert!(text(child.replace(Item { number: 7, text: "sequence replacement" }).unwrap()) == "sequence");
+    assert!(text(child.replace(Item { number: 7, text: "sequence replacement".to_string() }).unwrap()) == "sequence");
     assert!(text(child.take().unwrap()) == "sequence replacement");
     assert!(child.is_none());
 

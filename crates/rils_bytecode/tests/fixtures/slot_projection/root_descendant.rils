@@ -1,8 +1,8 @@
 struct Item { text: string, value: i32 }
 {
-    let cell: RefCell<Item> = RefCell::new(Item { text: "before", value: 1 });
+    let cell: RefCell<Item> = RefCell::new(Item { text: "before".to_string(), value: 1 });
     let root = cell.borrow_mut();
     let descendant = &root.value;
-    *root = Item { text: "after", value: 42 };
+    *root = Item { text: "after".to_string(), value: 42 };
     *descendant
 }

@@ -18,7 +18,7 @@ use rils_value::DynamicValue;
 use crate::{
     image::{
         BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
-        borrow::{BorrowHeader, VmRef},
+        borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
     },
     types::{FloatType, IntegerType, Type},
@@ -51,6 +51,11 @@ fn fx_hash_bytes(mut acc: u64, bytes: &[u8]) -> u64 {
         acc = fx_mix(acc, u64::from_ne_bytes(tail));
     }
     fx_mix(acc, bytes.len() as u64)
+}
+
+#[inline(always)]
+pub(in crate::image) fn hash_str_bytes(s: &str) -> u64 {
+    fx_hash_bytes(0, s.as_bytes())
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +121,7 @@ pub(in crate::image) enum HashDispatch {
     Char,
     Int(IntegerType),
     String,
+    StrRef,
     Tuple(Box<[(u32, HashDispatch)]>),
     Array {
         length: usize,
@@ -185,6 +191,7 @@ impl HashDispatch {
             VmLayoutKind::Char => Self::Char,
             VmLayoutKind::Integer(kind) => Self::Int(*kind),
             VmLayoutKind::String => Self::String,
+            VmLayoutKind::StrRef => Self::StrRef,
             VmLayoutKind::Tuple { fields, .. } => {
                 let mut parts = Vec::with_capacity(fields.len());
                 for f in fields {
@@ -288,6 +295,10 @@ impl HashDispatch {
             }
             Self::String => {
                 let s = unsafe { &*ptr.cast::<String>() };
+                fx_hash_bytes(acc, s.as_bytes())
+            }
+            Self::StrRef => {
+                let s = unsafe { (*ptr.cast::<VmStrRef>()).as_str() };
                 fx_hash_bytes(acc, s.as_bytes())
             }
             Self::Tuple(fields) => {
@@ -467,6 +478,7 @@ pub(in crate::image) enum EqDispatch {
     Int(IntegerType),
     Float(FloatType),
     String,
+    StrRef,
     Tuple(Box<[(u32, EqDispatch)]>),
     Array {
         length: usize,
@@ -522,6 +534,7 @@ impl EqDispatch {
             VmLayoutKind::Integer(kind) => Self::Int(*kind),
             VmLayoutKind::Float(kind) => Self::Float(*kind),
             VmLayoutKind::String => Self::String,
+            VmLayoutKind::StrRef => Self::StrRef,
             VmLayoutKind::Tuple { fields, .. } => {
                 let mut parts = Vec::with_capacity(fields.len());
                 for f in fields {
@@ -634,6 +647,9 @@ impl EqDispatch {
                 ptr::read(a.cast::<f64>()) == ptr::read(b.cast::<f64>())
             },
             Self::String => unsafe { *a.cast::<String>() == *b.cast::<String>() },
+            Self::StrRef => unsafe {
+                (*a.cast::<VmStrRef>()).as_str() == (*b.cast::<VmStrRef>()).as_str()
+            },
             Self::Tuple(fields) => fields.iter().all(|(off, sub)| unsafe {
                 sub.eq_builtin(a.add(*off as usize), b.add(*off as usize))
             }),

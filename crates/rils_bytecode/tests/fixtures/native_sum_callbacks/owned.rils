@@ -4,7 +4,7 @@ enum Failure { Message(string) }
 
 fn identity(item: Item) -> Item { item }
 fn wrap(item: Item) -> Option<Item> { Some(item) }
-fn fallback() -> Option<Item> { Some(Item { text: "fallback" }) }
+fn fallback() -> Option<Item> { Some(Item { text: "fallback".to_string() }) }
 fn keep(item: &Item) -> bool { item.text.len() > 0usize }
 fn reject(item: &Item) -> bool { item.text.len() == 0usize }
 fn success(item: Item) -> Result<Item, Failure> { Ok(item) }
@@ -20,32 +20,32 @@ fn skip_error(error: Failure) -> string { loop {} }
 fn skip_recover(error: Failure) -> Result<Item, string> { loop {} }
 fn skip_success(item: Item) -> Result<Item, Failure> { loop {} }
 
-assert!(text(Some(Item { text: "map" }).map(identity).unwrap()) == "map");
+assert!(text(Some(Item { text: "map".to_string() }).map(identity).unwrap()) == "map");
 let absent_map: Option<Item> = None;
 assert!(absent_map.map(skip_item).is_none());
-assert!(text(Some(Item { text: "chain" }).and_then(wrap).unwrap()) == "chain");
+assert!(text(Some(Item { text: "chain".to_string() }).and_then(wrap).unwrap()) == "chain");
 let absent_chain: Option<Item> = None;
 assert!(absent_chain.and_then(skip_wrap).is_none());
 let absent_else: Option<Item> = None;
 assert!(text(absent_else.or_else(fallback).unwrap()) == "fallback");
-assert!(text(Some(Item { text: "keep" }).filter(keep).unwrap()) == "keep");
-assert!(Some(Item { text: "reject" }).filter(reject).is_none());
-assert!(text(Some(Item { text: "left" }).or_else(fallback).unwrap()) == "left");
+assert!(text(Some(Item { text: "keep".to_string() }).filter(keep).unwrap()) == "keep");
+assert!(Some(Item { text: "reject".to_string() }).filter(reject).is_none());
+assert!(text(Some(Item { text: "left".to_string() }).or_else(fallback).unwrap()) == "left");
 
-let good_map: Result<Item, Failure> = Ok(Item { text: "good" });
+let good_map: Result<Item, Failure> = Ok(Item { text: "good".to_string() });
 assert!(text(good_map.map(identity).unwrap()) == "good");
-let bad_map: Result<Item, Failure> = Err(Failure::Message("bad"));
+let bad_map: Result<Item, Failure> = Err(Failure::Message("bad".to_string()));
 assert!(change_error(bad_map.map(skip_item).unwrap_err()) == "bad");
-let bad_error: Result<Item, Failure> = Err(Failure::Message("changed"));
+let bad_error: Result<Item, Failure> = Err(Failure::Message("changed".to_string()));
 assert!(bad_error.map_err(change_error).unwrap_err() == "changed");
-let good_error: Result<Item, Failure> = Ok(Item { text: "untouched" });
+let good_error: Result<Item, Failure> = Ok(Item { text: "untouched".to_string() });
 assert!(text(good_error.map_err(skip_error).unwrap()) == "untouched");
-let good_chain: Result<Item, Failure> = Ok(Item { text: "chained" });
+let good_chain: Result<Item, Failure> = Ok(Item { text: "chained".to_string() });
 assert!(text(good_chain.and_then(success).unwrap()) == "chained");
-let bad_chain: Result<Item, Failure> = Err(Failure::Message("unchanged"));
+let bad_chain: Result<Item, Failure> = Err(Failure::Message("unchanged".to_string()));
 assert!(change_error(bad_chain.and_then(skip_success).unwrap_err()) == "unchanged");
-let bad_recover: Result<Item, Failure> = Err(Failure::Message("recovered"));
+let bad_recover: Result<Item, Failure> = Err(Failure::Message("recovered".to_string()));
 assert!(text(bad_recover.or_else(recover).unwrap()) == "recovered");
-let good_recover: Result<Item, Failure> = Ok(Item { text: "skipped" });
+let good_recover: Result<Item, Failure> = Ok(Item { text: "skipped".to_string() });
 assert!(text(good_recover.or_else(skip_recover).unwrap()) == "skipped");
 42

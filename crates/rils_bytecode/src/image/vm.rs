@@ -188,6 +188,15 @@ impl VirtualMachine<'_> {
                         );
                         self.mark_slot_init(base, dst);
                     },
+                    VmOp::LoadStrLit { dst, str_idx } => unsafe {
+                        let text = compiled.strings[str_idx as usize].as_str();
+                        ptr::write(
+                            base.add(dst.byte_offset as usize)
+                                .cast::<borrow::VmStrRef>(),
+                            borrow::VmStrRef::new_static(text),
+                        );
+                        self.mark_slot_init(base, dst);
+                    },
                     VmOp::Copy4 { dst_off, src_off } => unsafe {
                         let v = ptr::read(base.add(src_off as usize).cast::<u32>());
                         ptr::write(base.add(dst_off as usize).cast::<u32>(), v);
@@ -414,6 +423,12 @@ impl VirtualMachine<'_> {
                     }
                     VmOp::Reborrow { dst, src, mutable } => {
                         self.exec_reborrow(base, dst, src, mutable, spans[op_pc])?;
+                    }
+                    VmOp::CoerceStr { dst, src } => {
+                        self.exec_coerce_str(base, dst, src, spans[op_pc])?;
+                    }
+                    VmOp::CoerceSlice { dst, src, mutable } => {
+                        self.exec_coerce_slice(base, dst, src, mutable, spans[op_pc])?;
                     }
                     VmOp::FollowRef { dst, src } => {
                         self.exec_follow_ref(base, dst, src, spans[op_pc])?;

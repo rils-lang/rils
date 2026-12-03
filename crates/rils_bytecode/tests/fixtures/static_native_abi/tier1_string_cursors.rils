@@ -4,7 +4,7 @@ fn test_string_methods() -> bool {
     let empty = string::default();
     assert!(empty.is_empty() && empty.len() == 0usize);
 
-    let combined = "  Hello, ".clone() + "Rils!  ".clone();
+    let combined = "  Hello, ".to_string() + "Rils!  ";
     assert!(combined.contains("Rils"));
     assert!(combined.starts_with("  He"));
     assert!(combined.ends_with("!  "));
@@ -30,7 +30,7 @@ fn test_string_methods() -> bool {
 fn test_string_cursors() -> bool {
     // 1. split via `for` and explicit `.next()`, including trailing delimiter & empty pattern
     let csv = "alpha,beta,,delta,";
-    let mut parts: Vec<string> = Vec::new();
+    let mut parts: Vec<&str> = Vec::new();
     for p in csv.split(",") {
         parts.push(p);
     }
@@ -70,7 +70,7 @@ fn test_string_cursors() -> bool {
     assert!(byte_sum == 198usize);
 
     // 4. lines (LF and CRLF)
-    let mut lines: Vec<string> = Vec::new();
+    let mut lines: Vec<&str> = Vec::new();
     for line in "one\r\ntwo\nthree\n".lines() {
         lines.push(line);
     }

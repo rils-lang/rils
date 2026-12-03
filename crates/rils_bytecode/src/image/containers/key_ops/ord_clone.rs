@@ -11,7 +11,7 @@ use rils_native::LayoutId;
 use crate::{
     image::{
         BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
-        borrow::{BorrowHeader, VmRef},
+        borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
         raw_ops,
     },
@@ -31,6 +31,7 @@ pub(in crate::image) enum OrdDispatch {
     Char,
     Int(IntegerType),
     String,
+    StrRef,
     Tuple(Box<[(u32, OrdDispatch)]>),
     Array {
         length: usize,
@@ -81,6 +82,7 @@ impl OrdDispatch {
             VmLayoutKind::Char => Self::Char,
             VmLayoutKind::Integer(kind) => Self::Int(*kind),
             VmLayoutKind::String => Self::String,
+            VmLayoutKind::StrRef => Self::StrRef,
             VmLayoutKind::Tuple { fields, .. } => {
                 let mut parts = Vec::with_capacity(fields.len());
                 for f in fields {
@@ -187,6 +189,11 @@ impl OrdDispatch {
                 },
             },
             Self::String => unsafe { (*a.cast::<String>()).cmp(&*b.cast::<String>()) },
+            Self::StrRef => unsafe {
+                (*a.cast::<VmStrRef>())
+                    .as_str()
+                    .cmp((*b.cast::<VmStrRef>()).as_str())
+            },
             Self::Tuple(fields) => {
                 for (off, sub) in fields {
                     let ord =
@@ -409,7 +416,12 @@ impl CloneDispatch {
         }
         if layout.is_copy()
             && (!layout.contains_refs()
-                || matches!(layout.kind, VmLayoutKind::VmRef { mutable: false, .. }))
+                || matches!(
+                    layout.kind,
+                    VmLayoutKind::VmRef { mutable: false, .. }
+                        | VmLayoutKind::StrRef
+                        | VmLayoutKind::SliceRef { mutable: false, .. }
+                ))
         {
             return Self::CopyViaRawOps(layout_id);
         }

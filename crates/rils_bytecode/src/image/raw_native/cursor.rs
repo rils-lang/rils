@@ -7,6 +7,7 @@ use rils_native::LayoutId;
 
 use crate::image::{
     BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    borrow::VmStrRef,
     containers::{VmCursor, VmCursorState},
     raw_ops,
     vm_op::SlotRef,
@@ -14,18 +15,10 @@ use crate::image::{
 
 #[derive(Clone, Copy)]
 pub(in crate::image) enum CursorPlan {
-    StringSplit {
-        fallback_import: u32,
-    },
-    StringChars {
-        fallback_import: u32,
-    },
-    StringBytes {
-        fallback_import: u32,
-    },
-    StringLines {
-        fallback_import: u32,
-    },
+    StrSplit,
+    StrChars,
+    StrBytes,
+    StrLines,
     Next {
         item_layout: LayoutId,
         item_offset: u32,
@@ -33,12 +26,8 @@ pub(in crate::image) enum CursorPlan {
     },
 }
 
-fn is_ref_to_string(slot: SlotRef, layouts: &LayoutTable) -> bool {
-    matches!(
-        layouts.get(slot.layout_id).kind,
-        VmLayoutKind::VmRef { inner, .. }
-            if matches!(layouts.get(inner).kind, VmLayoutKind::String)
-    )
+fn is_str_ref(slot: SlotRef, layouts: &LayoutTable) -> bool {
+    matches!(layouts.get(slot.layout_id).kind, VmLayoutKind::StrRef)
 }
 
 pub(in crate::image) fn link_cursor(
@@ -49,7 +38,7 @@ pub(in crate::image) fn link_cursor(
     layouts: &LayoutTable,
     fallback_import: u32,
 ) -> Option<CursorPlan> {
-    if matches!(owner_name, "String" | "string") {
+    if matches!(owner_name, "str" | "Str") {
         if !matches!(
             layouts.get(dst.layout_id).kind,
             VmLayoutKind::VmCursor { .. }
@@ -59,19 +48,19 @@ pub(in crate::image) fn link_cursor(
         return match member_name {
             "split"
                 if args.len() == 2
-                    && is_ref_to_string(args[0], layouts)
-                    && matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::String) =>
+                    && is_str_ref(args[0], layouts)
+                    && is_str_ref(args[1], layouts) =>
             {
-                Some(CursorPlan::StringSplit { fallback_import })
+                Some(CursorPlan::StrSplit)
             }
-            "chars" if args.len() == 1 && is_ref_to_string(args[0], layouts) => {
-                Some(CursorPlan::StringChars { fallback_import })
+            "chars" if args.len() == 1 && is_str_ref(args[0], layouts) => {
+                Some(CursorPlan::StrChars)
             }
-            "bytes" if args.len() == 1 && is_ref_to_string(args[0], layouts) => {
-                Some(CursorPlan::StringBytes { fallback_import })
+            "bytes" if args.len() == 1 && is_str_ref(args[0], layouts) => {
+                Some(CursorPlan::StrBytes)
             }
-            "lines" if args.len() == 1 && is_ref_to_string(args[0], layouts) => {
-                Some(CursorPlan::StringLines { fallback_import })
+            "lines" if args.len() == 1 && is_str_ref(args[0], layouts) => {
+                Some(CursorPlan::StrLines)
             }
             _ => None,
         };
@@ -115,24 +104,22 @@ impl VirtualMachine<'_> {
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
         match plan {
-            CursorPlan::StringSplit { fallback_import } => {
-                let Some((_, s_ptr)) = self.deref_direct_ref(base, args[0]) else {
-                    return self.exec_call_native(base, dst, fallback_import, args, span);
-                };
-                let source = unsafe { &*s_ptr.cast::<String>() }.clone();
-                let pattern =
-                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<String>()) };
-                if args[1].drop_bit_len > 0 {
+            CursorPlan::StrSplit => {
+                let source =
+                    unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmStrRef>()) };
+                if args[0].drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(
                             base.cast::<u64>(),
-                            args[1].drop_bit_start,
-                            args[1].drop_bit_len,
+                            args[0].drop_bit_start,
+                            args[0].drop_bit_len,
                         );
                     }
                 }
-                self.exec_drop_register(base, args[0]);
-                let cursor = VmCursor::new(VmCursorState::StringSplit {
+                let pat_ref = unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                let pattern: Box<str> = unsafe { pat_ref.as_str() }.into();
+                self.exec_drop_register(base, args[1]);
+                let cursor = VmCursor::new(VmCursorState::StrSplit {
                     source,
                     pattern,
                     offset: 0,
@@ -145,24 +132,22 @@ impl VirtualMachine<'_> {
                 }
                 Ok(())
             }
-            CursorPlan::StringChars { fallback_import }
-            | CursorPlan::StringBytes { fallback_import }
-            | CursorPlan::StringLines { fallback_import } => {
-                let Some((_, s_ptr)) = self.deref_direct_ref(base, args[0]) else {
-                    return self.exec_call_native(base, dst, fallback_import, args, span);
-                };
-                let source = unsafe { &*s_ptr.cast::<String>() }.clone();
-                self.exec_drop_register(base, args[0]);
+            CursorPlan::StrChars | CursorPlan::StrBytes | CursorPlan::StrLines => {
+                let source =
+                    unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmStrRef>()) };
+                if args[0].drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            args[0].drop_bit_start,
+                            args[0].drop_bit_len,
+                        );
+                    }
+                }
                 let state = match plan {
-                    CursorPlan::StringChars { .. } => {
-                        VmCursorState::StringChars { source, offset: 0 }
-                    }
-                    CursorPlan::StringBytes { .. } => {
-                        VmCursorState::StringBytes { source, offset: 0 }
-                    }
-                    CursorPlan::StringLines { .. } => {
-                        VmCursorState::StringLines { source, offset: 0 }
-                    }
+                    CursorPlan::StrChars => VmCursorState::StrChars { source, offset: 0 },
+                    CursorPlan::StrBytes => VmCursorState::StrBytes { source, offset: 0 },
+                    CursorPlan::StrLines => VmCursorState::StrLines { source, offset: 0 },
                     _ => unreachable!(),
                 };
                 unsafe {

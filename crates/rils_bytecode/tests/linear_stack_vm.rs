@@ -53,11 +53,11 @@ fn sibling_field_borrows_allow_disjoint_mutation_and_reject_whole_overwrite() {
     let conflicting = r#"
         struct Pair { a: usize, b: string }
         fn overwrite_pair(whole: &mut Pair, field: &mut usize) -> usize {
-            *whole = Pair { a: 2usize, b: "y" };
+            *whole = Pair { a: 2usize, b: "y".to_string() };
             *field
         }
         fn run() -> usize {
-            let mut p = Pair { a: 1usize, b: "x" };
+            let mut p = Pair { a: 1usize, b: "x".to_string() };
             let whole = &mut p;
             let field = &mut p.a;
             overwrite_pair(whole, field)
@@ -116,7 +116,7 @@ fn external_ref_bridge_supports_vec_writeback_and_enforces_borrow_and_escape_rul
 
     let move_blocked = r#"
         fn move_blocked_while_in_vec() -> string {
-            let mut s = "live";
+            let mut s = "live".to_string();
             let mut refs: Vec<&mut string> = Vec::new();
             refs.push(&mut s);
             let moved = s;

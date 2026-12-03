@@ -18,7 +18,7 @@ use crate::{
     ast::{BinaryOp, UnaryOp},
     image::{
         BytecodeTraitImplementation, VmLayoutKind,
-        borrow::{BorrowHeader, VmRef},
+        borrow::{BorrowHeader, VmRef, VmSliceRef, VmStrRef},
         bridge::{self, SlotReadMode},
         instance::LinkedBytecodeInner,
         raw_ops,
@@ -168,7 +168,11 @@ pub(in crate::image) fn native_ref_param_mask(symbol: &str) -> u64 {
             }
             if let Some(sig) = member.signature {
                 for (i, param) in sig.parameters.iter().enumerate().take(63) {
-                    if matches!(param, rils_builtins::TypePattern::Reference { .. }) {
+                    if matches!(
+                        param,
+                        rils_builtins::TypePattern::Reference { .. }
+                            | rils_builtins::TypePattern::KeyRef(_)
+                    ) {
                         mask |= 1u64 << (i + 1);
                     }
                 }
@@ -551,7 +555,12 @@ impl VirtualMachine<'_> {
         let mut overflow_slots = Vec::new();
         let raw_slots: &[RawSlot] = if args.len() <= stack_slots.len() {
             for (i, &arg) in args.iter().enumerate() {
-                let is_ref = matches!(layouts.get(arg.layout_id).kind, VmLayoutKind::VmRef { .. });
+                let is_ref = matches!(
+                    layouts.get(arg.layout_id).kind,
+                    VmLayoutKind::VmRef { .. }
+                        | VmLayoutKind::StrRef
+                        | VmLayoutKind::SliceRef { .. }
+                );
                 if !is_ref && arg.drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
@@ -566,7 +575,12 @@ impl VirtualMachine<'_> {
             &stack_slots[..args.len()]
         } else {
             for &arg in args {
-                let is_ref = matches!(layouts.get(arg.layout_id).kind, VmLayoutKind::VmRef { .. });
+                let is_ref = matches!(
+                    layouts.get(arg.layout_id).kind,
+                    VmLayoutKind::VmRef { .. }
+                        | VmLayoutKind::StrRef
+                        | VmLayoutKind::SliceRef { .. }
+                );
                 if !is_ref && arg.drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(flags, arg.drop_bit_start, arg.drop_bit_len);
@@ -592,7 +606,7 @@ impl VirtualMachine<'_> {
         for &arg in args {
             if matches!(
                 self.layouts().get(arg.layout_id).kind,
-                VmLayoutKind::VmRef { .. }
+                VmLayoutKind::VmRef { .. } | VmLayoutKind::StrRef | VmLayoutKind::SliceRef { .. }
             ) && arg.drop_bit_len > 0
             {
                 self.exec_drop_register(base, arg);
@@ -750,6 +764,82 @@ impl VirtualMachine<'_> {
                     return Ok(());
                 }
             }
+            (VmLayoutKind::StrRef, VmLayoutKind::StrRef) => {
+                let a_ref = unsafe { *left_ptr.cast::<VmStrRef>() };
+                let b_ref = unsafe { *right_ptr.cast::<VmStrRef>() };
+                let res = match operator {
+                    BinaryOp::Equal => Some(unsafe { a_ref.as_str() == b_ref.as_str() }),
+                    BinaryOp::NotEqual => Some(unsafe { a_ref.as_str() != b_ref.as_str() }),
+                    BinaryOp::Less => Some(unsafe { a_ref.as_str() < b_ref.as_str() }),
+                    BinaryOp::LessEqual => Some(unsafe { a_ref.as_str() <= b_ref.as_str() }),
+                    BinaryOp::Greater => Some(unsafe { a_ref.as_str() > b_ref.as_str() }),
+                    BinaryOp::GreaterEqual => Some(unsafe { a_ref.as_str() >= b_ref.as_str() }),
+                    _ => None,
+                };
+                if let Some(r) = res {
+                    self.exec_drop_register(base, left);
+                    self.exec_drop_register(base, right);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                    return Ok(());
+                }
+            }
+            (VmLayoutKind::String, VmLayoutKind::StrRef) if operator == BinaryOp::Add => {
+                let flags = base.cast::<u64>();
+                let mut a = unsafe { ptr::read(left_ptr.cast::<String>()) };
+                if left.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(flags, left.drop_bit_start, left.drop_bit_len);
+                    }
+                }
+                let b_ref = unsafe { *right_ptr.cast::<VmStrRef>() };
+                a.push_str(unsafe { b_ref.as_str() });
+                self.exec_drop_register(base, right);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<String>(), a);
+                    self.mark_slot_init(base, dst);
+                }
+                return Ok(());
+            }
+            (VmLayoutKind::String, VmLayoutKind::StrRef) => {
+                let a = unsafe { (*left_ptr.cast::<String>()).as_str() };
+                let b_ref = unsafe { *right_ptr.cast::<VmStrRef>() };
+                let b = unsafe { b_ref.as_str() };
+                let res = match operator {
+                    BinaryOp::Equal => Some(a == b),
+                    BinaryOp::NotEqual => Some(a != b),
+                    BinaryOp::Less => Some(a < b),
+                    BinaryOp::LessEqual => Some(a <= b),
+                    BinaryOp::Greater => Some(a > b),
+                    BinaryOp::GreaterEqual => Some(a >= b),
+                    _ => None,
+                };
+                if let Some(r) = res {
+                    self.exec_drop_register(base, left);
+                    self.exec_drop_register(base, right);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                    return Ok(());
+                }
+            }
+            (VmLayoutKind::StrRef, VmLayoutKind::String) => {
+                let a_ref = unsafe { *left_ptr.cast::<VmStrRef>() };
+                let a = unsafe { a_ref.as_str() };
+                let b = unsafe { (*right_ptr.cast::<String>()).as_str() };
+                let res = match operator {
+                    BinaryOp::Equal => Some(a == b),
+                    BinaryOp::NotEqual => Some(a != b),
+                    BinaryOp::Less => Some(a < b),
+                    BinaryOp::LessEqual => Some(a <= b),
+                    BinaryOp::Greater => Some(a > b),
+                    BinaryOp::GreaterEqual => Some(a >= b),
+                    _ => None,
+                };
+                if let Some(r) = res {
+                    self.exec_drop_register(base, left);
+                    self.exec_drop_register(base, right);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
+                    return Ok(());
+                }
+            }
             (VmLayoutKind::String, VmLayoutKind::String) => {
                 let flags = base.cast::<u64>();
                 match operator {
@@ -889,6 +979,29 @@ impl VirtualMachine<'_> {
 
         if dst_is_cursor {
             match &layouts.get(src.layout_id).kind {
+                VmLayoutKind::SliceRef { stride, .. } => {
+                    let stride = *stride as usize;
+                    let slice = unsafe { ptr::read(src_ptr.cast::<VmSliceRef>()) };
+                    if src.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len);
+                        }
+                    }
+                    unsafe {
+                        ptr::write(
+                            dst_ptr.cast::<crate::image::containers::VmCursor>(),
+                            crate::image::containers::VmCursor::new(
+                                crate::image::containers::VmCursorState::SliceBorrow {
+                                    slice,
+                                    stride,
+                                    index: 0,
+                                },
+                            ),
+                        );
+                        self.mark_slot_init(base, dst);
+                    }
+                    return Ok(());
+                }
                 VmLayoutKind::VmCursor { .. } => {
                     // Already a raw VM cursor (`string::split`, `v.iter()`, etc.): move 8 bytes directly!
                     let cursor =

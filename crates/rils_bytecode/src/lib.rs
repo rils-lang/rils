@@ -73,7 +73,7 @@ pub use image::{
     DropLocalEntry, FieldLayout, FramePlan, FromRilsRef, FromRilsSlot, FunctionHandle,
     IntoRilsSlot, LayoutFlags, LayoutId, LayoutTable, LinkedBytecode, MAX_TYPED_ARGS,
     RawCursorVTable, RawHostFn, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
-    RefArg, RilsArgs, RilsHostArgs, RilsType, SlotPlan, TypedFallibleHostHandler, TypedFn,
+    RefArg, RefStr, RilsArgs, RilsHostArgs, RilsType, SlotPlan, TypedFallibleHostHandler, TypedFn,
     TypedHostHandler, VariantCaseLayout, VmInstance, VmLayout, VmLayoutKind,
 };
 pub use library::{LibraryFormatError, RilsLibrary};

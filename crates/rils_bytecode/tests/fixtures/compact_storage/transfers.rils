@@ -3,9 +3,9 @@ fn entry(name: string, score: i32) -> Entry {
     Entry { name: name, score: score, children: Vec::<Entry>::new() }
 }
 
-let source = [entry("first", 10), entry("second", 20), entry("third", 30)];
+let source = [entry("first".to_string(), 10), entry("second".to_string(), 20), entry("third".to_string(), 30)];
 let mut values = Vec::from(source);
-values.insert(1usize, entry("inserted", 12));
+values.insert(1usize, entry("inserted".to_string(), 12));
 let removed = values.remove(2usize);
 assert!(removed.name == "second");
 let last = values.swap_remove(1usize);
@@ -16,7 +16,7 @@ assert!(last.score == 12);
     let same = &mut values[0usize].score;
     *same = *same + 1;
 }
-values.push(entry("discarded", 99));
+values.push(entry("discarded".to_string(), 99));
 values.truncate(2usize);
 let mut total = 0;
 for value in values.into_iter() {

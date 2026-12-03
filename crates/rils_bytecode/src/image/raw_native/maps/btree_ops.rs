@@ -4,6 +4,7 @@ use std::{ptr, rc::Rc};
 
 use crate::image::{
     BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    borrow::VmStrRef,
     containers::{
         ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
         VmCursor, VmCursorState,
@@ -15,8 +16,8 @@ use crate::image::{
 };
 
 use super::{
-    MapSetPlan, clear_slot_bits, map_iter_dst_ref_offsets, map_layout_info, ref_to_map, ref_to_set,
-    take_collection_reg,
+    MapSetPlan, clear_slot_bits, map_iter_dst_ref_offsets, map_layout_info, match_query_key,
+    ref_to_map, ref_to_set, take_collection_reg,
 };
 
 pub(super) fn link_btree_map(
@@ -52,19 +53,18 @@ pub(super) fn link_btree_map(
         }
         "get_cloned" if args.len() == 2 => {
             let info = ref_to_map(args[0], false, VmCollectionKind::BTreeMap, layouts)?;
-            let VmLayoutKind::VmRef { inner, .. } = layouts.get(args[1].layout_id).kind else {
-                return None;
-            };
+            let str_ref_key = match_query_key(args[1], info.key_layout, layouts)?;
             let VmLayoutKind::Option { item, item_offset } = layouts.get(dst.layout_id).kind else {
                 return None;
             };
-            if inner != info.key_layout || item != info.val_layout {
+            if item != info.val_layout {
                 return None;
             }
             Some(MapSetPlan::BTreeMapGetCloned {
                 key_offset: info.key_offset,
                 val_offset: info.val_offset,
                 opt_item_offset: item_offset,
+                str_ref_key,
                 ord: OrdDispatch::resolve(info.key_layout, layouts, module),
                 clone_val: CloneDispatch::resolve(info.val_layout, layouts, module),
                 fallback_import,
@@ -72,29 +72,24 @@ pub(super) fn link_btree_map(
         }
         "contains_key" if args.len() == 2 => {
             let info = ref_to_map(args[0], false, VmCollectionKind::BTreeMap, layouts)?;
-            let VmLayoutKind::VmRef { inner, .. } = layouts.get(args[1].layout_id).kind else {
-                return None;
-            };
-            if inner != info.key_layout
-                || !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool)
-            {
+            let str_ref_key = match_query_key(args[1], info.key_layout, layouts)?;
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
                 return None;
             }
             Some(MapSetPlan::BTreeMapContainsKey {
                 key_offset: info.key_offset,
+                str_ref_key,
                 ord: OrdDispatch::resolve(info.key_layout, layouts, module),
                 fallback_import,
             })
         }
         "remove" if args.len() == 2 => {
             let info = ref_to_map(args[0], true, VmCollectionKind::BTreeMap, layouts)?;
-            let VmLayoutKind::VmRef { inner, .. } = layouts.get(args[1].layout_id).kind else {
-                return None;
-            };
+            let str_ref_key = match_query_key(args[1], info.key_layout, layouts)?;
             let VmLayoutKind::Option { item, item_offset } = layouts.get(dst.layout_id).kind else {
                 return None;
             };
-            if inner != info.key_layout || item != info.val_layout {
+            if item != info.val_layout {
                 return None;
             }
             Some(MapSetPlan::BTreeMapRemove {
@@ -104,6 +99,7 @@ pub(super) fn link_btree_map(
                 val_size: layouts.get(info.val_layout).size,
                 entry_size: layouts.get(info.entry_layout).size,
                 opt_item_offset: item_offset,
+                str_ref_key,
                 ord: OrdDispatch::resolve(info.key_layout, layouts, module),
                 fallback_import,
             })
@@ -170,28 +166,26 @@ pub(super) fn link_btree_set(
         }
         "contains" if args.len() == 2 => {
             let elem = ref_to_set(args[0], false, VmCollectionKind::BTreeSet, layouts)?;
-            let VmLayoutKind::VmRef { inner, .. } = layouts.get(args[1].layout_id).kind else {
-                return None;
-            };
-            if inner != elem || !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
+            let str_ref_key = match_query_key(args[1], elem, layouts)?;
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
                 return None;
             }
             Some(MapSetPlan::BTreeSetContains {
+                str_ref_key,
                 ord: OrdDispatch::resolve(elem, layouts, module),
                 fallback_import,
             })
         }
         "remove" if args.len() == 2 => {
             let elem = ref_to_set(args[0], true, VmCollectionKind::BTreeSet, layouts)?;
-            let VmLayoutKind::VmRef { inner, .. } = layouts.get(args[1].layout_id).kind else {
-                return None;
-            };
-            if inner != elem || !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
+            let str_ref_key = match_query_key(args[1], elem, layouts)?;
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) {
                 return None;
             }
             Some(MapSetPlan::BTreeSetRemove {
                 entry_layout: elem,
                 entry_size: layouts.get(elem).size,
+                str_ref_key,
                 ord: OrdDispatch::resolve(elem, layouts, module),
                 fallback_import,
             })
@@ -240,6 +234,27 @@ pub(super) fn link_btree_set(
 }
 
 impl VirtualMachine<'_> {
+    /// Zero-allocation `&str` binary search inside a `String`-keyed `BTreeMap`/`BTreeSet`.
+    #[inline]
+    unsafe fn ordered_lookup_str(
+        &self,
+        cell: &Rc<RawCollectionCell>,
+        query: &str,
+        key_offset: u32,
+    ) -> (usize, usize, bool) {
+        let data = unsafe { &*cell.data.get() };
+        let ordered = match data {
+            RawCollectionData::BTreeMap(o) | RawCollectionData::BTreeSet(o) => o,
+            _ => unreachable!(),
+        };
+        ordered
+            .binary_search::<std::convert::Infallible>(|entry_ptr| {
+                let kp = unsafe { entry_ptr.add(key_offset as usize) };
+                Ok(unsafe { (*kp.cast::<String>()).as_str().cmp(query) })
+            })
+            .unwrap()
+    }
+
     /// Binary searches `RawOrderedTable` for `key_ptr`, returning `(chunk_idx, elem_idx, found)`.
     #[inline]
     unsafe fn ordered_lookup(
@@ -467,45 +482,46 @@ impl VirtualMachine<'_> {
                 key_offset,
                 val_offset,
                 opt_item_offset,
+                str_ref_key,
                 ord,
                 clone_val,
                 fallback_import,
             } => {
-                let (Some((_, map_target)), Some((_, key_ptr))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
-                ) else {
+                let Some((_, map_target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
-                let res = unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) }
-                    .and_then(|(ci, ei, found)| {
-                        if !found {
-                            return Ok(false);
-                        }
-                        let val_ptr = {
-                            let RawCollectionData::BTreeMap(o) = (unsafe { &*cell.data.get() })
-                            else {
-                                unreachable!()
-                            };
-                            unsafe { o.chunks[ci].elem_ptr(ei).add(*val_offset as usize) }
+                let lookup = if *str_ref_key {
+                    let s_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    Ok(unsafe { self.ordered_lookup_str(&cell, s_ref.as_str(), *key_offset) })
+                } else {
+                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                        return self.exec_call_native(base, dst, *fallback_import, args, span);
+                    };
+                    unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) }
+                };
+                let res = lookup.and_then(|(ci, ei, found)| {
+                    if !found {
+                        return Ok(false);
+                    }
+                    let val_ptr = {
+                        let RawCollectionData::BTreeMap(o) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!()
                         };
-                        let _guard = if clone_val.is_builtin() {
-                            None
-                        } else {
-                            Some(IterBorrowGuard::acquire(&cell, span)?)
-                        };
-                        unsafe {
-                            clone_val
-                                .clone_raw(
-                                    self,
-                                    val_ptr,
-                                    dst_ptr.add(*opt_item_offset as usize),
-                                    span,
-                                )
-                                .map(|()| true)
-                        }
-                    });
+                        unsafe { o.chunks[ci].elem_ptr(ei).add(*val_offset as usize) }
+                    };
+                    let _guard = if clone_val.is_builtin() {
+                        None
+                    } else {
+                        Some(IterBorrowGuard::acquire(&cell, span)?)
+                    };
+                    unsafe {
+                        clone_val
+                            .clone_raw(self, val_ptr, dst_ptr.add(*opt_item_offset as usize), span)
+                            .map(|()| true)
+                    }
+                });
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 let present = res?;
@@ -517,17 +533,24 @@ impl VirtualMachine<'_> {
             }
             MapSetPlan::BTreeMapContainsKey {
                 key_offset,
+                str_ref_key,
                 ord,
                 fallback_import,
             } => {
-                let (Some((_, map_target)), Some((_, key_ptr))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
-                ) else {
+                let Some((_, map_target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
-                let res = unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) };
+                let res = if *str_ref_key {
+                    let s_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    Ok(unsafe { self.ordered_lookup_str(&cell, s_ref.as_str(), *key_offset) })
+                } else {
+                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                        return self.exec_call_native(base, dst, *fallback_import, args, span);
+                    };
+                    unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) }
+                };
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 let (_, _, found) = res?;
@@ -541,20 +564,27 @@ impl VirtualMachine<'_> {
                 val_size,
                 entry_size,
                 opt_item_offset,
+                str_ref_key,
                 ord,
                 fallback_import,
             } => {
-                let (Some((vm_ref, map_target)), Some((_, key_ptr))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
-                ) else {
+                let Some((vm_ref, map_target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 if !vm_ref.is_mutable() {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 }
                 let cell = Rc::clone(unsafe { &*map_target.cast::<VmCollection>() }.cell());
-                let lookup = unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) };
+                let lookup = if *str_ref_key {
+                    let s_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    Ok(unsafe { self.ordered_lookup_str(&cell, s_ref.as_str(), *key_offset) })
+                } else {
+                    let Some((_, key_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                        return self.exec_call_native(base, dst, *fallback_import, args, span);
+                    };
+                    unsafe { self.ordered_lookup(&cell, key_ptr, *key_offset, ord, span) }
+                };
                 let (ci, ei, found) = match lookup {
                     Ok(pos) => pos,
                     Err(err) => {
@@ -766,17 +796,24 @@ impl VirtualMachine<'_> {
                 Ok(())
             }
             MapSetPlan::BTreeSetContains {
+                str_ref_key,
                 ord,
                 fallback_import,
             } => {
-                let (Some((_, set_target)), Some((_, val_ptr))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
-                ) else {
+                let Some((_, set_target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
-                let res = unsafe { self.ordered_lookup(&cell, val_ptr, 0, ord, span) };
+                let res = if *str_ref_key {
+                    let s_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    Ok(unsafe { self.ordered_lookup_str(&cell, s_ref.as_str(), 0) })
+                } else {
+                    let Some((_, val_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                        return self.exec_call_native(base, dst, *fallback_import, args, span);
+                    };
+                    unsafe { self.ordered_lookup(&cell, val_ptr, 0, ord, span) }
+                };
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 let (_, _, found) = res?;
@@ -786,20 +823,27 @@ impl VirtualMachine<'_> {
             MapSetPlan::BTreeSetRemove {
                 entry_layout,
                 entry_size,
+                str_ref_key,
                 ord,
                 fallback_import,
             } => {
-                let (Some((vm_ref, set_target)), Some((_, val_ptr))) = (
-                    self.deref_direct_ref(base, args[0]),
-                    self.deref_direct_ref(base, args[1]),
-                ) else {
+                let Some((vm_ref, set_target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 if !vm_ref.is_mutable() {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 }
                 let cell = Rc::clone(unsafe { &*set_target.cast::<VmCollection>() }.cell());
-                let lookup = unsafe { self.ordered_lookup(&cell, val_ptr, 0, ord, span) };
+                let lookup = if *str_ref_key {
+                    let s_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    Ok(unsafe { self.ordered_lookup_str(&cell, s_ref.as_str(), 0) })
+                } else {
+                    let Some((_, val_ptr)) = self.deref_direct_ref(base, args[1]) else {
+                        return self.exec_call_native(base, dst, *fallback_import, args, span);
+                    };
+                    unsafe { self.ordered_lookup(&cell, val_ptr, 0, ord, span) }
+                };
                 let (ci, ei, found) = match lookup {
                     Ok(pos) => pos,
                     Err(err) => {

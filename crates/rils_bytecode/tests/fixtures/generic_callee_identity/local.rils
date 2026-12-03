@@ -1,7 +1,7 @@
 fn choose<T: Copy>(value: bool, other: T) -> T { other }
 fn explicit() -> string {
     fn choose<T>(value: T) -> T { value }
-    choose::<string>("owned")
+    choose::<string>("owned".to_string())
 }
 fn inferred() -> i32 {
     fn choose<T>(value: T) -> T { value }

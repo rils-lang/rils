@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod cleanup;
+mod coerce;
 mod control_flow;
 mod ir;
 mod patterns;
@@ -267,14 +268,10 @@ impl<'a> Builder<'a> {
             }
             HirExpression::Local { local, span } => {
                 let ty = self.local_types[*local].clone();
-                let destination = self.result_register(target, ty);
-                self.emit(
-                    MirInstruction::TakeLocal {
-                        destination,
-                        local: *local,
-                    },
-                    *span,
-                );
+                let local = *local;
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(MirInstruction::TakeLocal { destination, local }, *span);
+                });
             }
             HirExpression::Function { function, span } => {
                 let ty = self.function_type(*function);
@@ -334,15 +331,17 @@ impl<'a> Builder<'a> {
                     mutable: *mutable,
                     inner: Box::new(self.register_types[source].clone()),
                 };
-                let destination = self.result_register(target, ty);
-                self.emit(
-                    MirInstruction::BorrowTemporary {
-                        destination,
-                        source,
-                        mutable: *mutable,
-                    },
-                    *span,
-                );
+                let mutable = *mutable;
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::BorrowTemporary {
+                            destination,
+                            source,
+                            mutable,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::Reborrow {
                 reference,
@@ -358,20 +357,23 @@ impl<'a> Builder<'a> {
                     mutable: *mutable,
                     inner: Box::new(inner),
                 };
-                let destination = self.result_register(target, ty);
-                self.emit(
-                    MirInstruction::Reborrow {
-                        destination,
-                        source,
-                        mutable: *mutable,
-                    },
-                    *span,
-                );
+                let mutable = *mutable;
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::Reborrow {
+                            destination,
+                            source,
+                            mutable,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::Place { place, span } => {
                 let (place, ty) = self.place(place.local, &place.projections)?;
-                let destination = self.result_register(target, ty);
-                self.emit(MirInstruction::TakePlace { destination, place }, *span);
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(MirInstruction::TakePlace { destination, place }, *span);
+                });
             }
             HirExpression::ProjectTemporary {
                 owner,
@@ -381,6 +383,8 @@ impl<'a> Builder<'a> {
             } => self.project_temporary(owner, projections, *borrow, *span, target)?,
             HirExpression::Assign { local, value, span } => {
                 let value = self.expression(value)?;
+                let expected = self.local_types[*local].clone();
+                let value = self.coerce_register(value, &expected, *span);
                 self.emit(
                     MirInstruction::StoreLocal {
                         local: *local,
@@ -391,8 +395,9 @@ impl<'a> Builder<'a> {
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::AssignPlace { place, value, span } => {
-                let (place, _) = self.place(place.local, &place.projections)?;
+                let (place, place_ty) = self.place(place.local, &place.projections)?;
                 let source = self.expression(value)?;
+                let source = self.coerce_register(source, &place_ty, *span);
                 self.emit(MirInstruction::StorePlace { place, source }, *span);
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
@@ -403,6 +408,12 @@ impl<'a> Builder<'a> {
             } => {
                 let reference = self.expression(reference)?;
                 let value = self.expression(value)?;
+                let value = if let Type::Reference { inner, .. } = &self.register_types[reference] {
+                    let expected = (**inner).clone();
+                    self.coerce_register(value, &expected, *span)
+                } else {
+                    value
+                };
                 self.emit(
                     MirInstruction::StoreDereference {
                         reference,
@@ -421,15 +432,18 @@ impl<'a> Builder<'a> {
                     mutable: *mutable,
                     inner: Box::new(self.local_types[*local].clone()),
                 };
-                let destination = self.result_register(target, ty);
-                self.emit(
-                    MirInstruction::BorrowLocal {
-                        destination,
-                        local: *local,
-                        mutable: *mutable,
-                    },
-                    *span,
-                );
+                let local = *local;
+                let mutable = *mutable;
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::BorrowLocal {
+                            destination,
+                            local,
+                            mutable,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::BorrowPlace {
                 place,
@@ -441,15 +455,17 @@ impl<'a> Builder<'a> {
                     mutable: *mutable,
                     inner: Box::new(field_ty),
                 };
-                let destination = self.result_register(target, ty);
-                self.emit(
-                    MirInstruction::BorrowPlace {
-                        destination,
-                        place,
-                        mutable: *mutable,
-                    },
-                    *span,
-                );
+                let mutable = *mutable;
+                self.emit_into(target, ty, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::BorrowPlace {
+                            destination,
+                            place,
+                            mutable,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::Unary {
                 operator,
@@ -519,8 +535,11 @@ impl<'a> Builder<'a> {
                 result_type,
                 span,
             } => {
-                let left = self.expression(left)?;
-                let right = self.expression(right)?;
+                let mut left = self.expression(left)?;
+                let mut right = self.expression(right)?;
+                if numeric.is_none() {
+                    self.coerce_binary_operands(*operator, &mut left, &mut right, *span);
+                }
                 let destination = self.result_register(target, result_type.clone());
                 match *numeric {
                     Some(NumericBinaryKind::Integer(integer)) => self.emit(
@@ -565,20 +584,26 @@ impl<'a> Builder<'a> {
                 arguments,
                 span,
             } => {
-                let arguments = arguments
+                let expected_params = self.function_signatures[*function].0.clone();
+                let mut arguments = arguments
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
+                for (arg, expected) in arguments.iter_mut().zip(&expected_params) {
+                    *arg = self.coerce_register(*arg, expected, *span);
+                }
                 let return_type = self.function_signatures[*function].1.clone();
-                let destination = self.result_register(target, return_type);
-                self.emit(
-                    MirInstruction::Call {
-                        destination,
-                        function: *function,
-                        arguments,
-                    },
-                    *span,
-                );
+                let function = *function;
+                self.emit_into(target, return_type, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::Call {
+                            destination,
+                            function,
+                            arguments,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::CallValue {
                 callee,
@@ -586,23 +611,32 @@ impl<'a> Builder<'a> {
                 span,
             } => {
                 let callee = self.expression(callee)?;
-                let arguments = arguments
+                let mut arguments = arguments
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let return_type = match &self.register_types[callee] {
-                    Type::Function { return_type, .. } => (**return_type).clone(),
-                    _ => Type::Unit,
+                let (expected_params, return_type) = match &self.register_types[callee] {
+                    Type::Function {
+                        parameters,
+                        return_type,
+                    } => (parameters.clone(), (**return_type).clone()),
+                    _ => (None, Type::Unit),
                 };
-                let destination = self.result_register(target, return_type);
-                self.emit(
-                    MirInstruction::CallValue {
-                        destination,
-                        callee,
-                        arguments,
-                    },
-                    *span,
-                );
+                if let Some(params) = expected_params {
+                    for (arg, expected) in arguments.iter_mut().zip(&params) {
+                        *arg = self.coerce_register(*arg, expected, *span);
+                    }
+                }
+                self.emit_into(target, return_type, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::CallValue {
+                            destination,
+                            callee,
+                            arguments,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::CallImport {
                 name,
@@ -611,21 +645,38 @@ impl<'a> Builder<'a> {
                 arguments,
                 span,
             } => {
-                let arguments = arguments
+                let mut arguments = arguments
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
-                let destination = self.result_register(target, signature.return_type.clone());
-                self.emit(
-                    MirInstruction::CallImport {
-                        destination,
-                        name: name.clone(),
-                        signature: signature.clone(),
-                        capability: capability.clone(),
-                        arguments,
-                    },
-                    *span,
-                );
+                if let Some(params) = &signature.parameters {
+                    for (arg, expected) in arguments.iter_mut().zip(params) {
+                        *arg = self.coerce_register(*arg, expected, *span);
+                    }
+                } else if !arguments.is_empty()
+                    && matches!(
+                        name.as_str(),
+                        "core::format" | "std::io::print" | "std::io::println"
+                    )
+                {
+                    arguments[0] = self.coerce_register(arguments[0], &Type::str_ref(), *span);
+                }
+                let name = name.clone();
+                let signature = signature.clone();
+                let capability = capability.clone();
+                let return_type = signature.return_type.clone();
+                self.emit_into(target, return_type, *span, |builder, destination| {
+                    builder.emit(
+                        MirInstruction::CallImport {
+                            destination,
+                            name,
+                            signature,
+                            capability,
+                            arguments,
+                        },
+                        *span,
+                    );
+                });
             }
             HirExpression::CallNative {
                 symbol,
@@ -633,24 +684,33 @@ impl<'a> Builder<'a> {
                 arguments,
                 span,
             } => {
-                let arguments = arguments
+                let mut arguments = arguments
                     .iter()
                     .map(|argument| self.expression(argument))
                     .collect::<Result<Vec<_>, _>>()?;
+                self.coerce_native_arguments(symbol, &mut arguments, *span);
                 let parameter_types = arguments
                     .iter()
                     .map(|&arg| self.register_types[arg].clone())
                     .collect();
-                let destination = self.result_register(target, return_type.clone());
-                self.emit(
-                    MirInstruction::CallNative {
-                        destination,
-                        symbol: symbol.clone(),
-                        parameter_types,
-                        return_type: return_type.clone(),
-                        arguments,
-                    },
+                let symbol = symbol.clone();
+                let return_type = return_type.clone();
+                self.emit_into(
+                    target,
+                    return_type.clone(),
                     *span,
+                    |builder, destination| {
+                        builder.emit(
+                            MirInstruction::CallNative {
+                                destination,
+                                symbol,
+                                parameter_types,
+                                return_type,
+                                arguments,
+                            },
+                            *span,
+                        );
+                    },
                 );
             }
             HirExpression::IntoIterator {
@@ -675,10 +735,17 @@ impl<'a> Builder<'a> {
                 fields,
                 span,
             } => {
-                let fields = fields
+                let mut fields: Vec<(String, Register)> = fields
                     .iter()
                     .map(|(name, value)| Ok((name.clone(), self.expression(value)?)))
                     .collect::<Result<_, CompileError>>()?;
+                self.coerce_record_fields(
+                    *type_id,
+                    expected,
+                    variant.as_deref(),
+                    &mut fields,
+                    *span,
+                );
                 let destination = self.result_register(target, expected.clone());
                 self.emit(
                     MirInstruction::ConstructRecord {
@@ -698,10 +765,11 @@ impl<'a> Builder<'a> {
                 fields,
                 span,
             } => {
-                let fields = fields
+                let mut fields: Vec<Register> = fields
                     .iter()
                     .map(|value| self.expression(value))
                     .collect::<Result<_, _>>()?;
+                self.coerce_tuple_variant_fields(*type_id, expected, variant, &mut fields, *span);
                 let destination = self.result_register(target, expected.clone());
                 self.emit(
                     MirInstruction::ConstructTupleVariant {
@@ -736,10 +804,15 @@ impl<'a> Builder<'a> {
                 expected,
                 span,
             } => {
-                let elements = elements
+                let mut elements = elements
                     .iter()
                     .map(|element| self.expression(element))
                     .collect::<Result<Vec<_>, _>>()?;
+                if let Type::Tuple(expected_elems) = expected {
+                    for (elem, exp) in elements.iter_mut().zip(expected_elems) {
+                        *elem = self.coerce_register(*elem, exp, *span);
+                    }
+                }
                 let destination = self.result_register(target, expected.clone());
                 self.emit(
                     MirInstruction::BuildTuple {
@@ -756,10 +829,15 @@ impl<'a> Builder<'a> {
                 repeat,
                 span,
             } => {
-                let elements = elements
+                let mut elements = elements
                     .iter()
                     .map(|element| self.expression(element))
                     .collect::<Result<Vec<_>, _>>()?;
+                if let Type::Array { element: exp, .. } = expected {
+                    for elem in &mut elements {
+                        *elem = self.coerce_register(*elem, exp, *span);
+                    }
+                }
                 let destination = self.result_register(target, expected.clone());
                 if let Some(count) = repeat {
                     let count = self.expression(count)?;
@@ -817,6 +895,7 @@ impl<'a> Builder<'a> {
                 span,
             } => {
                 let source = self.expression(value)?;
+                let source = self.coerce_register(source, item_type, *span);
                 let destination =
                     self.result_register(target, Type::Option(Box::new(item_type.clone())));
                 self.emit(
@@ -834,6 +913,11 @@ impl<'a> Builder<'a> {
                 span,
             } => {
                 let source = self.expression(value)?;
+                let source = if let Type::Result(ok, _) = result_type {
+                    self.coerce_register(source, ok, *span)
+                } else {
+                    source
+                };
                 let destination = self.result_register(target, result_type.clone());
                 self.emit(
                     MirInstruction::BuildResultOk {
@@ -850,6 +934,11 @@ impl<'a> Builder<'a> {
                 span,
             } => {
                 let source = self.expression(value)?;
+                let source = if let Type::Result(_, err) = result_type {
+                    self.coerce_register(source, err, *span)
+                } else {
+                    source
+                };
                 let destination = self.result_register(target, result_type.clone());
                 self.emit(
                     MirInstruction::BuildResultErr {

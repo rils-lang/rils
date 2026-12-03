@@ -38,7 +38,7 @@ fn check_loops() -> bool {
         }
     };
     let owned: string = {
-        let s = "loop-string";
+        let s = "loop-string".to_string();
         loop {
             break s;
         }

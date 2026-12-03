@@ -4,13 +4,13 @@ struct Pair {
 }
 
 pub fn sibling_mutation_works() -> usize {
-    let mut p = Pair { a: 10usize, b: "init" };
+    let mut p = Pair { a: 10usize, b: "init".to_string() };
     {
         let ra = &mut p.a;
-        p.b = "updated";
+        p.b = "updated".to_string();
         *ra = *ra + p.b.len();
     }
-    p = Pair { a: p.a + 3usize, b: "replaced" };
+    p = Pair { a: p.a + 3usize, b: "replaced".to_string() };
     p.a + p.b.len()
 }
 

@@ -47,7 +47,7 @@ fn exclusive_mut_borrow_conflicts_are_rejected_consistently() {
         ),
         (
             "move while borrowed",
-            "fn f() { let mut s = \"hi\"; let a = &mut s; let m = s; *a = \"bye\"; } f()",
+            "fn f() { let mut s = \"hi\".to_string(); let a = &mut s; let m = s; *a = \"bye\".to_string(); } f()",
             "while it is referenced",
         ),
         (

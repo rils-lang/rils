@@ -13,9 +13,10 @@ use crate::image::{
     FramePlan, LocalStorageKind, VmLayoutKind,
     borrow::{
         BorrowHeader, CaptureCell, DynamicRefGuard, HeapTempGuard, ModuleSlot, ModuleSlotOrigin,
-        VmRef,
+        VmRef, VmRefKind, VmSliceRef, VmStrRef,
     },
     bridge::{self, SlotReadMode},
+    containers::{ContainerBorrowLease, RawCollectionData, VmCollection, VmCollectionKind},
     raw_ops,
     vm_op::SlotRef,
 };
@@ -226,40 +227,6 @@ impl VirtualMachine<'_> {
                             layouts,
                         );
                     }
-                }
-                // Handle unsized slice coercion `&[T; N]` / `&Vec<T>` -> `&[T]`.
-                if src.layout_id != slot.layout_id
-                    && let (
-                        VmLayoutKind::VmRef {
-                            inner: src_inner, ..
-                        },
-                        VmLayoutKind::VmRef {
-                            mutable: dst_mut,
-                            inner: dst_inner,
-                        },
-                    ) = (
-                        &layouts.get(src.layout_id).kind,
-                        &layouts.get(slot.layout_id).kind,
-                    )
-                    && matches!(layouts.get(*dst_inner).kind, VmLayoutKind::Slice { .. })
-                {
-                    let src_ref = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
-                    let coerced = unsafe {
-                        bridge::coerce_to_slice_vm_ref(src_ref, *src_inner, *dst_mut, self.linked)
-                            .map_err(|msg| BytecodeError::new(msg, span))?
-                    };
-                    if src.drop_bit_len > 0 {
-                        unsafe {
-                            raw_ops::bits_clear_range(flags, src.drop_bit_start, src.drop_bit_len);
-                        }
-                    }
-                    unsafe {
-                        ptr::write(dst_ptr.cast::<VmRef>(), coerced);
-                        if slot.drop_bit_len > 0 {
-                            raw_ops::bits_set_range(flags, slot.drop_bit_start, slot.drop_bit_len);
-                        }
-                    }
-                    return Ok(());
                 }
                 unsafe {
                     self.move_reg_into(base, src, dst_ptr);
@@ -696,49 +663,276 @@ impl VirtualMachine<'_> {
         mutable: bool,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let vm_ref = unsafe { ptr::read(base.add(src.byte_offset as usize).cast::<VmRef>()) };
-        let layouts = self.layouts();
-        let reborrowed = if src.layout_id != dst.layout_id
-            && let (
-                VmLayoutKind::VmRef {
-                    inner: src_inner, ..
-                },
-                VmLayoutKind::VmRef {
-                    inner: dst_inner, ..
-                },
-            ) = (
-                &layouts.get(src.layout_id).kind,
-                &layouts.get(dst.layout_id).kind,
-            )
-            && matches!(layouts.get(*dst_inner).kind, VmLayoutKind::Slice { .. })
-        {
-            if src.drop_bit_len > 0 {
-                unsafe {
-                    raw_ops::bits_clear_range(
-                        base.cast::<u64>(),
-                        src.drop_bit_start,
-                        src.drop_bit_len,
-                    );
+        let src_ptr = unsafe { base.add(src.byte_offset as usize) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        match &self.layouts().get(src.layout_id).kind {
+            VmLayoutKind::StrRef => {
+                if mutable {
+                    return Err(BytecodeError::new(
+                        "cannot mutably borrow through an immutable reference",
+                        span,
+                    ));
                 }
+                let str_ref = unsafe { ptr::read(src_ptr.cast::<VmStrRef>()) };
+                let cloned = unsafe {
+                    str_ref
+                        .clone_ref()
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmStrRef>(), cloned);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
             }
-            unsafe {
-                bridge::coerce_to_slice_vm_ref(vm_ref, *src_inner, mutable, self.linked)
-                    .map_err(|msg| BytecodeError::new(msg, span))?
+            VmLayoutKind::SliceRef { .. } => {
+                let slice_ref = unsafe { ptr::read(src_ptr.cast::<VmSliceRef>()) };
+                let reborrowed = unsafe {
+                    slice_ref
+                        .reborrow(mutable)
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmSliceRef>(), reborrowed);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
             }
-        } else {
-            let next = unsafe {
-                vm_ref
-                    .reborrow(mutable)
-                    .map_err(|msg| BytecodeError::new(msg, span))?
-            };
-            self.exec_drop_register(base, src);
-            next
+            _ => {
+                let vm_ref = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
+                let next = unsafe {
+                    vm_ref
+                        .reborrow(mutable)
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmRef>(), next);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn exec_coerce_str(
+        &self,
+        base: *mut u8,
+        dst: SlotRef,
+        src: SlotRef,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let src_ptr = unsafe { base.add(src.byte_offset as usize) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        let vm_ref = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
+        let str_ref = match vm_ref.kind() {
+            VmRefKind::Dynamic(guard_ptr) => {
+                let guard = unsafe { &*guard_ptr };
+                let len = guard
+                    .reference
+                    .with_str(str::len)
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let sliced = Rc::new(
+                    guard
+                        .reference
+                        .slice_str(0, len)
+                        .map_err(|msg| BytecodeError::new(msg, span))?,
+                );
+                let (raw_ptr, slen) = sliced
+                    .with_str(|s| (s.as_ptr(), s.len()))
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let next_guard = unsafe {
+                    DynamicRefGuard::new(sliced, guard.root_depth, guard.root_header)
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                };
+                self.exec_drop_register(base, src);
+                let text = if slen == 0 {
+                    ""
+                } else {
+                    unsafe {
+                        std::str::from_utf8_unchecked(std::slice::from_raw_parts(raw_ptr, slen))
+                    }
+                };
+                VmStrRef::new_dynamic(text, next_guard)
+            }
+            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                let s = unsafe { &*vm_ref.target.as_ptr().cast::<String>() };
+                // Transfer ownership of `vm_ref`'s lease directly into `VmStrRef` (zero refcount churn).
+                if src.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            src.drop_bit_start,
+                            src.drop_bit_len,
+                        );
+                    }
+                }
+                VmStrRef::from_str_and_guard(s.as_str(), vm_ref.guard_tagged)
+            }
         };
         unsafe {
-            ptr::write(
-                base.add(dst.byte_offset as usize).cast::<VmRef>(),
-                reborrowed,
-            );
+            ptr::write(dst_ptr.cast::<VmStrRef>(), str_ref);
+            self.mark_slot_init(base, dst);
+        }
+        Ok(())
+    }
+
+    pub(super) fn exec_coerce_slice(
+        &self,
+        base: *mut u8,
+        dst: SlotRef,
+        src: SlotRef,
+        mutable: bool,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let layouts = self.layouts();
+        let src_ptr = unsafe { base.add(src.byte_offset as usize) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        let vm_ref = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
+        if mutable && !vm_ref.is_mutable() {
+            return Err(BytecodeError::new(
+                "cannot mutably borrow through an immutable reference",
+                span,
+            ));
+        }
+        let VmLayoutKind::VmRef {
+            inner: src_inner, ..
+        } = layouts.get(src.layout_id).kind
+        else {
+            return Err(BytecodeError::new(
+                "slice coercion requires reference source",
+                span,
+            ));
+        };
+        let eff_mut = mutable && vm_ref.is_mutable();
+        let slice_ref = match &layouts.get(src_inner).kind {
+            VmLayoutKind::Array { length, .. } => {
+                let len = *length;
+                match vm_ref.kind() {
+                    VmRefKind::Dynamic(guard_ptr) => {
+                        let guard = unsafe { &*guard_ptr };
+                        let reference = if guard.reference.mutable != eff_mut {
+                            Rc::new(
+                                guard
+                                    .reference
+                                    .reborrow(eff_mut)
+                                    .map_err(|msg| BytecodeError::new(msg, span))?,
+                            )
+                        } else {
+                            Rc::clone(&guard.reference)
+                        };
+                        let next_guard = unsafe {
+                            DynamicRefGuard::new(reference, guard.root_depth, guard.root_header)
+                                .map_err(|msg| BytecodeError::new(msg, span))?
+                        };
+                        self.exec_drop_register(base, src);
+                        VmSliceRef::new_dynamic(len, next_guard, eff_mut)
+                    }
+                    VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                        if src.drop_bit_len > 0 {
+                            unsafe {
+                                raw_ops::bits_clear_range(
+                                    base.cast::<u64>(),
+                                    src.drop_bit_start,
+                                    src.drop_bit_len,
+                                );
+                            }
+                        }
+                        VmSliceRef::from_raw_and_guard(
+                            vm_ref.target,
+                            len,
+                            vm_ref.guard_tagged,
+                            eff_mut,
+                        )
+                    }
+                }
+            }
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                ..
+            } => match vm_ref.kind() {
+                VmRefKind::Dynamic(guard_ptr) => {
+                    let guard = unsafe { &*guard_ptr };
+                    let len = guard
+                        .reference
+                        .with_borrowed_target(|read| match read {
+                            rils_execution::value::borrowed::Read::View(view) => view
+                                .sequence_len()
+                                .ok()
+                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
+                                .unwrap_or(0),
+                            _ => 0,
+                        })
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    let reference = if guard.reference.mutable != eff_mut {
+                        Rc::new(
+                            guard
+                                .reference
+                                .reborrow(eff_mut)
+                                .map_err(|msg| BytecodeError::new(msg, span))?,
+                        )
+                    } else {
+                        Rc::clone(&guard.reference)
+                    };
+                    let next_guard = unsafe {
+                        DynamicRefGuard::new(reference, guard.root_depth, guard.root_header)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    self.exec_drop_register(base, src);
+                    VmSliceRef::new_dynamic(len, next_guard, eff_mut)
+                }
+                _ => {
+                    let col = unsafe { &*vm_ref.target.as_ptr().cast::<VmCollection>() };
+                    let cell = col.cell();
+                    let (data_ptr, len) = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!("Vec layout always stores RawCollectionData::Vec")
+                        };
+                        let len = buf.len();
+                        let ptr = if len == 0 {
+                            NonNull::dangling()
+                        } else {
+                            unsafe { NonNull::new_unchecked(buf.elem_ptr(0)) }
+                        };
+                        (ptr, len)
+                    };
+                    let root_depth = unsafe { vm_ref.frame_depth() };
+                    let root_header = match vm_ref.kind() {
+                        VmRefKind::Stack(h) => Some(h),
+                        _ => None,
+                    };
+                    let parent = match vm_ref.kind() {
+                        VmRefKind::Container(p) => Some(unsafe {
+                            Rc::increment_strong_count(p);
+                            Rc::from_raw(p)
+                        }),
+                        _ => None,
+                    };
+                    let lease = unsafe {
+                        ContainerBorrowLease::new_nested(
+                            Rc::clone(cell),
+                            false,
+                            root_depth,
+                            root_header,
+                            parent,
+                        )
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    self.exec_drop_register(base, src);
+                    VmSliceRef::new_container(data_ptr, len, lease, eff_mut)
+                }
+            },
+            _ => {
+                return Err(BytecodeError::new(
+                    "unsupported source layout for slice coercion",
+                    span,
+                ));
+            }
+        };
+        unsafe {
+            ptr::write(dst_ptr.cast::<VmSliceRef>(), slice_ref);
             self.mark_slot_init(base, dst);
         }
         Ok(())
@@ -752,6 +946,90 @@ impl VirtualMachine<'_> {
         span: Span,
     ) -> Result<(), BytecodeError> {
         let outer = unsafe { ptr::read(base.add(src.byte_offset as usize).cast::<VmRef>()) };
+        let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
+        match &self.layouts().get(dst.layout_id).kind {
+            VmLayoutKind::StrRef => {
+                let followed = if let Some(guard) = unsafe { outer.dynamic_guard() } {
+                    let nested = guard
+                        .reference
+                        .projection_next()
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                        .ok_or_else(|| {
+                            BytecodeError::new("cannot dereference a non-reference value", span)
+                        })?;
+                    let (raw_ptr, len) = nested
+                        .with_str(|s| (s.as_ptr(), s.len()))
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    let next_guard = unsafe {
+                        DynamicRefGuard::new(nested, guard.root_depth, guard.root_header)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    let text = if len == 0 {
+                        ""
+                    } else {
+                        unsafe {
+                            std::str::from_utf8_unchecked(std::slice::from_raw_parts(raw_ptr, len))
+                        }
+                    };
+                    VmStrRef::new_dynamic(text, next_guard)
+                } else {
+                    let inner = unsafe { ptr::read(outer.target.as_ptr().cast::<VmStrRef>()) };
+                    unsafe {
+                        inner
+                            .clone_ref()
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    }
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmStrRef>(), followed);
+                    self.mark_slot_init(base, dst);
+                }
+                return Ok(());
+            }
+            VmLayoutKind::SliceRef { .. } => {
+                let followed = if let Some(guard) = unsafe { outer.dynamic_guard() } {
+                    let nested = guard
+                        .reference
+                        .projection_next()
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                        .ok_or_else(|| {
+                            BytecodeError::new("cannot dereference a non-reference value", span)
+                        })?;
+                    let eff_mut = outer.is_mutable() && nested.mutable;
+                    let len = nested
+                        .with_borrowed_target(|read| match read {
+                            rils_execution::value::borrowed::Read::View(view) => view
+                                .sequence_len()
+                                .ok()
+                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
+                                .unwrap_or(0),
+                            _ => 0,
+                        })
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    let next_guard = unsafe {
+                        DynamicRefGuard::new(nested, guard.root_depth, guard.root_header)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    VmSliceRef::new_dynamic(len, next_guard, eff_mut)
+                } else {
+                    let inner = unsafe { ptr::read(outer.target.as_ptr().cast::<VmSliceRef>()) };
+                    let eff_mut = outer.is_mutable() && inner.is_mutable();
+                    unsafe {
+                        inner
+                            .reborrow(eff_mut)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    }
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmSliceRef>(), followed);
+                    self.mark_slot_init(base, dst);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
         let followed = if let Some(guard) = unsafe { outer.dynamic_guard() } {
             let nested = guard
                 .reference
@@ -777,7 +1055,7 @@ impl VirtualMachine<'_> {
         };
         self.exec_drop_register(base, src);
         unsafe {
-            ptr::write(base.add(dst.byte_offset as usize).cast::<VmRef>(), followed);
+            ptr::write(dst_ptr.cast::<VmRef>(), followed);
             self.mark_slot_init(base, dst);
         }
         Ok(())

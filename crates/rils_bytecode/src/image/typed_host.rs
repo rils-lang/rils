@@ -9,7 +9,7 @@ mod slots;
 
 pub use fn_handle::{MAX_TYPED_ARGS, RilsArgs, TypedFn};
 pub use host_args::{RawHostFn, RilsHostArgs, TypedFallibleHostHandler, TypedHostHandler};
-pub use slots::{FromRilsRef, FromRilsSlot, IntoRilsSlot, RefArg, RilsType};
+pub use slots::{FromRilsRef, FromRilsSlot, IntoRilsSlot, RefArg, RefStr, RilsType};
 
 /// Checks whether a Rust-side expected [`Type`] (where [`Type::Unknown`] acts as a wildcard for
 /// dynamic [`rils_execution::RilsValue`]) matches a concrete Rils bytecode [`Type`].

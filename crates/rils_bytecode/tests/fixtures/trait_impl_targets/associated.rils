@@ -5,7 +5,7 @@ assert!(bool::build());
 assert!(Flag::build());
 trait Consume { fn consume(self) -> usize; }
 impl Consume for string { fn consume(self) -> usize { self.len() } }
-let message = "hello";
+let message = "hello".to_string();
 assert!(message.consume() == 5usize);
 trait Count {
     fn count(&self) -> usize;

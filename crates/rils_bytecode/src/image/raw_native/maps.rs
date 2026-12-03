@@ -47,6 +47,7 @@ pub(in crate::image) enum MapSetPlan {
         key_offset: u32,
         val_offset: u32,
         opt_item_offset: u32,
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         clone_val: CloneDispatch,
@@ -54,6 +55,7 @@ pub(in crate::image) enum MapSetPlan {
     },
     HashMapContainsKey {
         key_offset: u32,
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -65,6 +67,7 @@ pub(in crate::image) enum MapSetPlan {
         val_size: u32,
         entry_size: u32,
         opt_item_offset: u32,
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -84,6 +87,7 @@ pub(in crate::image) enum MapSetPlan {
         fallback_import: u32,
     },
     HashSetContains {
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -91,6 +95,7 @@ pub(in crate::image) enum MapSetPlan {
     HashSetRemove {
         entry_layout: LayoutId,
         entry_size: u32,
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -114,12 +119,14 @@ pub(in crate::image) enum MapSetPlan {
         key_offset: u32,
         val_offset: u32,
         opt_item_offset: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         clone_val: CloneDispatch,
         fallback_import: u32,
     },
     BTreeMapContainsKey {
         key_offset: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -130,6 +137,7 @@ pub(in crate::image) enum MapSetPlan {
         val_size: u32,
         entry_size: u32,
         opt_item_offset: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -154,12 +162,14 @@ pub(in crate::image) enum MapSetPlan {
         fallback_import: u32,
     },
     BTreeSetContains {
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
     BTreeSetRemove {
         entry_layout: LayoutId,
         entry_size: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -229,6 +239,23 @@ pub(super) fn ref_to_map(
         return None;
     }
     map_layout_info(inner, expected_kind, layouts)
+}
+
+/// Checks if `arg` is a valid query key for `key_layout`, returning `Some(true)` when
+/// querying a `String`-keyed container with a 24B `&str` (`VmStrRef`), `Some(false)` for
+/// a standard `&K` `VmRef`, or `None` on mismatch.
+pub(super) fn match_query_key(
+    arg: SlotRef,
+    key_layout: LayoutId,
+    layouts: &LayoutTable,
+) -> Option<bool> {
+    match layouts.get(arg.layout_id).kind {
+        VmLayoutKind::StrRef if matches!(layouts.get(key_layout).kind, VmLayoutKind::String) => {
+            Some(true)
+        }
+        VmLayoutKind::VmRef { inner, .. } if inner == key_layout => Some(false),
+        _ => None,
+    }
 }
 
 pub(super) fn ref_to_set(

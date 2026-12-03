@@ -24,7 +24,7 @@ impl<T: OwnedTag> Take for Wrapper<T> {
 }
 // next receiver
 impl<T: MutableTag> Edit for Wrapper<T> {
-    fn action(&mut self) -> i32 { self.text = "changed"; 3 }
+    fn action(&mut self) -> i32 { self.text = "changed".to_string(); 3 }
 }
 // receiver uses
 trait Child: Inspect {}
@@ -35,21 +35,21 @@ fn observe_twice<T: Child>(item: T) -> T {
     item
 }
 type Alias = Wrapper<SharedValue>;
-let item: Alias = Wrapper { value: SharedValue { value: 1 }, text: "kept" };
+let item: Alias = Wrapper { value: SharedValue { value: 1 }, text: "kept".to_string() };
 assert!(item.action() == 1);
 assert!(Alias::action(&item) == 1);
 assert!(<Alias as Inspect>::action(&item) == 1);
 let kept = observe_twice(item);
 assert!(kept.text == "kept");
 
-let owned = Wrapper { value: OwnedValue { value: true }, text: "moved" };
+let owned = Wrapper { value: OwnedValue { value: true }, text: "moved".to_string() };
 assert!(owned.action() == 2);
-let bound_owned = Wrapper { value: OwnedValue { value: false }, text: "bound" };
+let bound_owned = Wrapper { value: OwnedValue { value: false }, text: "bound".to_string() };
 let callback = bound_owned.action;
 assert!(callback() == 2);
 
 {
-let mut changed = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
+let mut changed = Wrapper { value: MutableValue { value: 'a' }, text: "kept".to_string() };
 let first = &mut changed;
 assert!(first.action() == 3);
 let second = &mut changed;
@@ -61,11 +61,11 @@ mod neighbor {
     pub struct Wrapper { pub text: string }
     impl Wrapper { fn action(self) -> i32 { 8 } }
 }
-assert!(neighbor::Wrapper { text: "neighbor" }.action() == 8);
+assert!(neighbor::Wrapper { text: "neighbor".to_string() }.action() == 8);
 
 struct Local { text: string }
 impl Take for Local { fn action(self) -> i32 { 2 } }
 impl Local { fn action(&self) -> i32 { 4 } }
-let local = Local { text: "retained" };
+let local = Local { text: "retained".to_string() };
 assert!(local.action() == 4);
 local.text == "retained"

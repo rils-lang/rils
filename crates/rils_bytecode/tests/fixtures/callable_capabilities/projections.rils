@@ -9,7 +9,7 @@ fn consumer(text: string) -> fn() -> string {
     fn take() -> string { text }
     take
 }
-let callbacks = (consumer("left"), consumer("right"));
+let callbacks = (consumer("left".to_string()), consumer("right".to_string()));
 assert!(callbacks.0() == "left");
 assert!(callbacks.1() == "right");
 assert!(twice(counter()) == 3);

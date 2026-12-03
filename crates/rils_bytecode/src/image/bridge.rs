@@ -27,7 +27,10 @@ use crate::{
 
 use super::{
     RuntimeType, VmLayoutKind,
-    borrow::{BorrowHeader, DynamicRefGuard, VmCallable, VmCallableData, VmRef, VmRefKind},
+    borrow::{
+        BorrowHeader, DynamicRefGuard, VmCallable, VmCallableData, VmRef, VmRefKind, VmSliceRef,
+        VmStrRef,
+    },
     containers::{
         RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, VmCursor,
         VmCursorState,
@@ -181,59 +184,6 @@ impl Drop for AlignedTemp {
     }
 }
 
-/// Coerces an `&[T; N]` or `&Vec<T>` `VmRef` into a `VmRefKind::Dynamic` slice reference (`&[T]`)
-/// carrying its runtime length and retaining the source `BorrowHeader` guard.
-///
-/// Consumes `src_ref` (releasing its original borrow count once the new guard is established).
-///
-/// # Safety
-/// `src_ref` must be a live, valid `VmRef` whose target has layout `src_inner`.
-pub(in crate::image) unsafe fn coerce_to_slice_vm_ref(
-    src_ref: VmRef,
-    src_inner: LayoutId,
-    dst_mutable: bool,
-    linked: &Rc<LinkedBytecodeInner>,
-) -> Result<VmRef, String> {
-    let eff_mut = dst_mutable && src_ref.is_mutable();
-    if matches!(src_ref.kind(), VmRefKind::Dynamic(_)) {
-        let reborrowed = unsafe { src_ref.reborrow(eff_mut) }.map_err(str::to_owned)?;
-        unsafe { src_ref.drop_ref() };
-        return Ok(reborrowed);
-    }
-    let target = src_ref.target.as_ptr();
-    let depth = unsafe { src_ref.frame_depth() };
-    let root_header = match src_ref.kind() {
-        VmRefKind::Stack(h) => Some(h),
-        _ => None,
-    };
-    let val = if matches!(
-        linked.layout_table.get(src_inner).kind,
-        VmLayoutKind::Sequence { .. }
-    ) {
-        let target_val = unsafe { &mut *target.cast::<Value>() };
-        if let Value::Dynamic(object) = target_val
-            && object.is_inline()
-        {
-            let Value::Dynamic(object) =
-                std::mem::replace(target_val, Value::from(crate::value::native_unit()))
-            else {
-                unreachable!()
-            };
-            *target_val = Value::Dynamic(object.into_shared());
-        }
-        target_val.clone()
-    } else {
-        unsafe { slot_to_value_mode(target, src_inner, SlotReadMode::Snapshot, linked)? }
-    };
-    let slot = Rc::new(std::cell::RefCell::new(StorageSlot::uninitialized(eff_mut)));
-    slot.borrow_mut().initialize(val);
-    let reference = Rc::new(ReferenceValue::new_storage(slot, eff_mut));
-    let guard =
-        unsafe { DynamicRefGuard::new(reference, depth, root_header) }.map_err(str::to_owned)?;
-    unsafe { src_ref.drop_ref() };
-    Ok(VmRef::new_dynamic(guard, eff_mut))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::image) enum SlotReadMode {
     /// Moves ownership out of `ptr` (caller clears the source drop bit afterwards).
@@ -276,6 +226,72 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                 SlotReadMode::Snapshot => unsafe { (*ptr.cast::<String>()).clone() },
             };
             Ok(Value::from(crate::value::native_string(s)))
+        }
+        VmLayoutKind::StrRef => {
+            let str_ref = unsafe { *ptr.cast::<VmStrRef>() };
+            let out = match str_ref.guard_kind() {
+                None => Value::from_static_str(unsafe { str_ref.as_str() }),
+                Some(VmRefKind::Dynamic(guard)) => {
+                    let reference = unsafe { Rc::clone(&(*guard).reference) };
+                    Value::from_reference(reference)
+                }
+                Some(_) => Value::from_static_str(unsafe { str_ref.as_str() }),
+            };
+            if mode == SlotReadMode::Move {
+                unsafe { str_ref.drop_ref() };
+            }
+            Ok(out)
+        }
+        VmLayoutKind::SliceRef { item, stride, .. } => {
+            let slice_ref = unsafe { *ptr.cast::<VmSliceRef>() };
+            let out = match slice_ref.guard_kind() {
+                VmRefKind::Dynamic(guard) => {
+                    let reference = unsafe { Rc::clone(&(*guard).reference) };
+                    let effective = if reference.mutable != slice_ref.is_mutable() {
+                        Rc::new(reference.reborrow(slice_ref.is_mutable())?)
+                    } else {
+                        reference
+                    };
+                    Value::from_reference(effective)
+                }
+                _ => {
+                    let item_ty = layouts.get(*item).ty.clone();
+                    let seq_ty = Type::Named {
+                        name: "Vec".into(),
+                        arguments: vec![item_ty],
+                    };
+                    let dyn_layout = linked.native_context.layout(&seq_ty)?;
+                    let item_dyn_layout = dyn_layout.sequence_item()?;
+                    let mut codec = NativeRecordCodec::with_definitions(
+                        &linked.native_context.structs,
+                        &linked.native_context.enums,
+                    );
+                    let mut items = Vec::with_capacity(slice_ref.len);
+                    for i in 0..slice_ref.len {
+                        let elem_ptr =
+                            unsafe { slice_ref.ptr.as_ptr().add(i * (*stride as usize)) };
+                        let val = unsafe {
+                            slot_to_value_mode(elem_ptr, *item, SlotReadMode::Snapshot, linked)?
+                        };
+                        items.push(codec.into_native(val, Rc::clone(&item_dyn_layout))?);
+                    }
+                    let seq = rils_value::DynamicValue::sequence(dyn_layout, items)?;
+                    let seq_val =
+                        rils_execution::value::native_instance::from_native(seq, Rc::new(codec))?;
+                    let slot = Rc::new(std::cell::RefCell::new(StorageSlot::uninitialized(
+                        slice_ref.is_mutable(),
+                    )));
+                    slot.borrow_mut().initialize(seq_val);
+                    Value::from_reference(Rc::new(ReferenceValue::new_storage(
+                        slot,
+                        slice_ref.is_mutable(),
+                    )))
+                }
+            };
+            if mode == SlotReadMode::Move {
+                unsafe { slice_ref.drop_ref() };
+            }
+            Ok(out)
         }
         VmLayoutKind::VmRef { inner, .. } => {
             let vm_ref = unsafe { *ptr.cast::<VmRef>() };
@@ -568,6 +584,7 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
             };
             ctor.construct(values)
         }
+        VmLayoutKind::Str => Err("cannot materialize unsized str value".into()),
         VmLayoutKind::Slice { .. } => Err("cannot materialize unsized slice value".into()),
     }
 }
@@ -640,6 +657,80 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
             let s = crate::value::string_payload(&value)
                 .ok_or_else(|| format!("expected string, found {}", value.type_name()))?;
             unsafe { ptr::write(dst.cast::<String>(), s) };
+            Ok(())
+        }
+        VmLayoutKind::StrRef => {
+            let reference = value
+                .as_reference()
+                .ok_or_else(|| format!("expected &str, found {}", value.type_name()))?;
+            let str_ref = if reference.is_str_slice() {
+                let (raw_ptr, len) = reference.with_str(|s| (s.as_ptr(), s.len()))?;
+                let depth = if reference.is_static_reference() {
+                    BorrowHeader::STATIC_DEPTH
+                } else {
+                    reference
+                        .external_frame_depth()
+                        .unwrap_or(default_ref_depth)
+                };
+                let guard = unsafe { DynamicRefGuard::new(reference, depth, None) }
+                    .map_err(str::to_owned)?;
+                let text = if len == 0 {
+                    ""
+                } else {
+                    unsafe {
+                        std::str::from_utf8_unchecked(std::slice::from_raw_parts(raw_ptr, len))
+                    }
+                };
+                VmStrRef::new_dynamic(text, guard)
+            } else {
+                // Coerce `&string` ReferenceValue -> `&str`.
+                let len = reference
+                    .with_borrowed_target(|read| match read {
+                        Read::Leaf(leaf) => leaf.with_rust::<String, _>(String::len).ok(),
+                        _ => None,
+                    })?
+                    .ok_or_else(|| format!("expected &str, found {}", value.type_name()))?;
+                let sliced = Rc::new(reference.slice_str(0, len)?);
+                let (raw_ptr, slen) = sliced.with_str(|s| (s.as_ptr(), s.len()))?;
+                let depth = reference
+                    .external_frame_depth()
+                    .unwrap_or(default_ref_depth);
+                let guard =
+                    unsafe { DynamicRefGuard::new(sliced, depth, None) }.map_err(str::to_owned)?;
+                let text = if slen == 0 {
+                    ""
+                } else {
+                    unsafe {
+                        std::str::from_utf8_unchecked(std::slice::from_raw_parts(raw_ptr, slen))
+                    }
+                };
+                VmStrRef::new_dynamic(text, guard)
+            };
+            unsafe { ptr::write(dst.cast::<VmStrRef>(), str_ref) };
+            Ok(())
+        }
+        VmLayoutKind::SliceRef { mutable, .. } => {
+            let reference = value
+                .as_reference()
+                .ok_or_else(|| format!("expected slice reference, found {}", value.type_name()))?;
+            if *mutable && !reference.mutable {
+                return Err("cannot pass an immutable reference where `&mut` is required".into());
+            }
+            let len = reference.with_borrowed_target(|read| match read {
+                Read::View(view) => view
+                    .sequence_len()
+                    .ok()
+                    .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
+                    .unwrap_or(0),
+                _ => 0,
+            })?;
+            let depth = reference
+                .external_frame_depth()
+                .unwrap_or(default_ref_depth);
+            let guard =
+                unsafe { DynamicRefGuard::new(reference, depth, None) }.map_err(str::to_owned)?;
+            let slice_ref = VmSliceRef::new_dynamic(len, guard, *mutable);
+            unsafe { ptr::write(dst.cast::<VmSliceRef>(), slice_ref) };
             Ok(())
         }
         VmLayoutKind::VmRef { mutable, .. } => {
@@ -1078,6 +1169,7 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
             unsafe { ptr::write(dst.cast::<u32>(), tag as u32) };
             Ok(())
         }
+        VmLayoutKind::Str => Err("cannot store unsized str into slot".into()),
         VmLayoutKind::Slice { .. } => Err("cannot store unsized slice into slot".into()),
     }
 }

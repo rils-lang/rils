@@ -27,6 +27,15 @@ pub(super) enum Instruction {
         source: usize,
         mutable: bool,
     },
+    CoerceStr {
+        destination: usize,
+        source: usize,
+    },
+    CoerceSlice {
+        destination: usize,
+        source: usize,
+        mutable: bool,
+    },
     CreateClosure {
         destination: usize,
         function: usize,

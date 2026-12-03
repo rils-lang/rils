@@ -3,11 +3,11 @@ fn declared() -> Result<i32, string> {
     Ok(value)
 }
 fn inferred() {
-    let value: i32 = Err("missing")?;
+    let value: i32 = Err("missing".to_string())?;
     Ok(value)
 }
 fn outer() -> Result<i32, usize> {
-    fn inner() -> Result<i32, string> { Err("inner") }
+    fn inner() -> Result<i32, string> { Err("inner".to_string()) }
     let error = inner().unwrap_err();
     let length = error.len();
     if error == "inner" { Ok(22) } else { Err(length) }

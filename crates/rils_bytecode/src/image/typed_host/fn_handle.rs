@@ -438,8 +438,17 @@ impl<Args: RilsArgs, Ret: FromRilsSlot> TypedFn<Args, Ret> {
             vm: &mut exec,
             span,
         };
-        unsafe { Ret::read_from_slot(dst_ptr, self.return_layout, &mut ctx) }
-            .map_err(|msg| BytecodeError::new(msg, span))
+        let result = unsafe { Ret::read_from_slot(dst_ptr, self.return_layout, &mut ctx) }
+            .map_err(|msg| BytecodeError::new(msg, span));
+        if matches!(
+            linked.layout_table.get(self.return_layout).kind,
+            crate::image::VmLayoutKind::StrRef
+        ) {
+            unsafe {
+                raw_ops::drop_fully_initialized(dst_ptr, self.return_layout, &linked.layout_table);
+            }
+        }
+        result
     }
 }
 

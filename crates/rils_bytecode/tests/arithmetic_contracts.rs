@@ -109,7 +109,7 @@ fn arithmetic_preserves_move_and_type_constraints() {
     for expression in [
         "left + right",
         "left.add(right)",
-        "<string as core::ops::Add>::add(left, right)",
+        "<string as core::ops::Add<&str>>::add(left, right)",
     ] {
         let source =
             include_str!("fixtures/arithmetic_moved.rils").replace("__EXPRESSION__", expression);

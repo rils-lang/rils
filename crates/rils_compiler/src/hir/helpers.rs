@@ -351,7 +351,15 @@ impl<'a> FunctionLowerer<'a> {
             }
             ReceiverMode::Reference { mutable } if expr_depth > target_depth => {
                 let peel = expr_depth - target_depth;
-                if self.is_local_place_root(expression) {
+                let mut inner_ty = self.expression_type(expression);
+                for _ in 0..peel {
+                    inner_ty = match inner_ty {
+                        Some(Type::Reference { inner, .. }) => Some(*inner),
+                        other => other,
+                    };
+                }
+                let unsized_target = matches!(inner_ty, Some(Type::Str | Type::Slice(_)));
+                if !unsized_target && self.is_local_place_root(expression) {
                     let mut place = self.place(expression)?;
                     for _ in 0..peel {
                         place.projections.push(HirProjection::Deref);

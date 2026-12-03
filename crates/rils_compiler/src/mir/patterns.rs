@@ -745,6 +745,17 @@ impl Builder<'_> {
                             span,
                         );
                     }
+                    Type::Str => {
+                        self.emit(
+                            MirInstruction::Binary {
+                                destination: cond,
+                                left: cur_reg,
+                                operator: BinaryOp::Equal,
+                                right: const_reg,
+                            },
+                            span,
+                        );
+                    }
                     Type::String => {
                         let const_ref = self.register_typed(Type::Reference {
                             mutable: false,

@@ -2,7 +2,7 @@
 struct Item { value: i32, text: string }
 
 let mut map: HashMap<i32, Item> = HashMap::new();
-map.insert(1, Item { value: 37, text: "owned" });
+map.insert(1, Item { value: 37, text: "owned".to_string() });
 let mut result = 0;
 for entry in map.iter() {
     let mut copied: Item = entry.1.clone();

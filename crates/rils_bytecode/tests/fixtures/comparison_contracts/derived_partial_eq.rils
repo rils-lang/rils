@@ -8,8 +8,8 @@ struct Pair { digit: Digit, text: string }
 struct Generic<T> { value: T }
 #[derive(PartialEq)]
 enum Choice { Empty, Number(Digit), Named { value: Digit } }
-let left = Pair { digit: Digit { value: 11 }, text: "same" };
-let right = Pair { digit: Digit { value: 21 }, text: "same" };
+let left = Pair { digit: Digit { value: 11 }, text: "same".to_string() };
+let right = Pair { digit: Digit { value: 21 }, text: "same".to_string() };
 let a = Choice::Number(Digit { value: 12 });
 let b = Choice::Number(Digit { value: 22 });
 let c = Choice::Named { value: Digit { value: 12 } };

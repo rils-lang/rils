@@ -355,24 +355,29 @@ impl VmCursor {
 }
 
 pub(in crate::image) enum VmCursorState {
-    StringSplit {
-        source: String,
-        pattern: String,
+    StrSplit {
+        source: crate::image::borrow::VmStrRef,
+        pattern: Box<str>,
         offset: usize,
         started: bool,
         finished: bool,
     },
-    StringChars {
-        source: String,
+    StrChars {
+        source: crate::image::borrow::VmStrRef,
         offset: usize,
     },
-    StringBytes {
-        source: String,
+    StrBytes {
+        source: crate::image::borrow::VmStrRef,
         offset: usize,
     },
-    StringLines {
-        source: String,
+    StrLines {
+        source: crate::image::borrow::VmStrRef,
         offset: usize,
+    },
+    SliceBorrow {
+        slice: crate::image::borrow::VmSliceRef,
+        stride: usize,
+        index: usize,
     },
     SeqBorrow {
         lease: Rc<ContainerBorrowLease>,

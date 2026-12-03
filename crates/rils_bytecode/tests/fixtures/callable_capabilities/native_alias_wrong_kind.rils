@@ -1,5 +1,5 @@
 fn consumer() -> fn(string) -> string {
-    let captured = "once";
+    let captured = "once".to_string();
     fn take(input: string) -> string {
         assert!(false, "callback must not run");
         captured
@@ -7,4 +7,4 @@ fn consumer() -> fn(string) -> string {
     take
 }
 let apply = core::ops::apply_twice::<string>;
-apply("seed", consumer())
+apply("seed".to_string(), consumer())

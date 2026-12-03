@@ -6,7 +6,7 @@ fn keep(items: &Vec<Item>) -> bool {
 
 fn run() -> i32 {
     let mut items: Vec<Item> = Vec::new();
-    items.push(Item { text: "payload", number: 42 });
+    items.push(Item { text: "payload".to_string(), number: 42 });
     let mut retained = Some(items).filter(keep).unwrap();
     let item = retained.pop().unwrap();
     assert!(retained.is_empty());

@@ -1,8 +1,8 @@
 struct Item { value: i32, text: string }
 struct Outer { inner: Item }
-let mut outer = Outer { inner: Item { value: 37, text: "first" } };
+let mut outer = Outer { inner: Item { value: 37, text: "first".to_string() } };
 let moved = outer.inner.text;
 let number = outer.inner.value;
-outer.inner.text = "reset";
+outer.inner.text = "reset".to_string();
 let inner = outer.inner;
 if inner.text.len() == 5 { number + 5 } else { 0 }

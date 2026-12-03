@@ -94,6 +94,8 @@ impl Builder<'_> {
                 span,
             } => {
                 let source = self.expression(initializer)?;
+                let expected = self.local_types[*local].clone();
+                let source = self.coerce_register(source, &expected, *span);
                 self.emit(
                     MirInstruction::InitLocal {
                         module_slot: definition.and_then(|id| self.module_slots.get(&id).copied()),

@@ -59,7 +59,13 @@ pub(in crate::image) enum CompiledPlaceStep {
         elem_borrow_nodes: u16,
         per_elem_borrow: bool,
     },
-    /// Dynamic sequence/slice indexing (`Vec<T>` / `&[T]`).
+    /// Checked element projection into a 24-byte `VmSliceRef` (`&[T]` / `&mut [T]`).
+    SliceIndex {
+        index_off: u32,
+        item_layout: LayoutId,
+        stride: u32,
+    },
+    /// Dynamic sequence/slice indexing (`Vec<T>` / dynamic sequence).
     DynamicIndex { index_off: u32 },
     /// Fallback dynamic named field lookup (only for opaque/dynamic receivers).
     DynamicField { name: String },
@@ -97,6 +103,10 @@ pub(in crate::image) enum VmOp {
         idx: u32,
     },
     LoadString {
+        dst: SlotRef,
+        str_idx: u32,
+    },
+    LoadStrLit {
         dst: SlotRef,
         str_idx: u32,
     },
@@ -204,6 +214,15 @@ pub(in crate::image) enum VmOp {
         mutable: bool,
     },
     Reborrow {
+        dst: SlotRef,
+        src: SlotRef,
+        mutable: bool,
+    },
+    CoerceStr {
+        dst: SlotRef,
+        src: SlotRef,
+    },
+    CoerceSlice {
         dst: SlotRef,
         src: SlotRef,
         mutable: bool,
@@ -522,7 +541,11 @@ impl CompiledFunction {
                         Constant::String(s) => {
                             let str_idx = strings.len() as u32;
                             strings.push(s.clone());
-                            VmOp::LoadString { dst, str_idx }
+                            if matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::StrRef) {
+                                VmOp::LoadStrLit { dst, str_idx }
+                            } else {
+                                VmOp::LoadString { dst, str_idx }
+                            }
                         }
                     }
                 }
@@ -566,30 +589,54 @@ impl CompiledFunction {
                 } => {
                     let dst = reg(*destination);
                     let src = reg(*source);
-                    let (
-                        VmLayoutKind::VmRef {
-                            inner: dst_inner, ..
-                        },
-                        VmLayoutKind::VmRef {
-                            inner: src_inner, ..
-                        },
-                    ) = (
+                    match (
                         &layouts.get(dst.layout_id).kind,
                         &layouts.get(src.layout_id).kind,
-                    )
-                    else {
-                        return Err(BytecodeError::new(
-                            "reborrow requires reference operand and destination layouts",
-                            item.span,
-                        ));
-                    };
-                    ensure_layouts_compatible(*src_inner, *dst_inner, layouts, item.span)?;
+                    ) {
+                        (VmLayoutKind::StrRef, VmLayoutKind::StrRef) if !*mutable => {}
+                        (
+                            VmLayoutKind::SliceRef { item: dst_item, .. },
+                            VmLayoutKind::SliceRef { item: src_item, .. },
+                        ) if dst_item == src_item => {}
+                        (
+                            VmLayoutKind::VmRef {
+                                inner: dst_inner, ..
+                            },
+                            VmLayoutKind::VmRef {
+                                inner: src_inner, ..
+                            },
+                        ) => {
+                            ensure_layouts_compatible(*src_inner, *dst_inner, layouts, item.span)?;
+                        }
+                        _ => {
+                            return Err(BytecodeError::new(
+                                "reborrow requires compatible reference operand and destination layouts",
+                                item.span,
+                            ));
+                        }
+                    }
                     VmOp::Reborrow {
                         dst,
                         src,
                         mutable: *mutable,
                     }
                 }
+                Instruction::CoerceStr {
+                    destination,
+                    source,
+                } => VmOp::CoerceStr {
+                    dst: reg(*destination),
+                    src: reg(*source),
+                },
+                Instruction::CoerceSlice {
+                    destination,
+                    source,
+                    mutable,
+                } => VmOp::CoerceSlice {
+                    dst: reg(*destination),
+                    src: reg(*source),
+                    mutable: *mutable,
+                },
                 Instruction::CreateClosure {
                     destination,
                     function: callee,
@@ -770,13 +817,20 @@ impl CompiledFunction {
                             item.span,
                         ));
                     };
-                    let VmLayoutKind::VmRef { inner, .. } = layouts.get(mid).kind else {
-                        return Err(BytecodeError::new(
-                            "cannot follow reference to non-reference layout",
-                            item.span,
-                        ));
-                    };
-                    ensure_ref_layout(dst.layout_id, inner, layouts, item.span)?;
+                    match layouts.get(mid).kind {
+                        VmLayoutKind::VmRef { inner, .. } => {
+                            ensure_ref_layout(dst.layout_id, inner, layouts, item.span)?;
+                        }
+                        VmLayoutKind::StrRef | VmLayoutKind::SliceRef { .. } => {
+                            ensure_layouts_compatible(mid, dst.layout_id, layouts, item.span)?;
+                        }
+                        _ => {
+                            return Err(BytecodeError::new(
+                                "cannot follow reference to non-reference layout",
+                                item.span,
+                            ));
+                        }
+                    }
                     VmOp::FollowRef { dst, src }
                 }
                 Instruction::StoreDereference { reference, source } => {
@@ -1197,6 +1251,19 @@ fn ensure_layouts_compatible(
     let src_layout = layouts.get(src);
     let dst_layout = layouts.get(dst);
     let compatible = match (&src_layout.kind, &dst_layout.kind) {
+        (VmLayoutKind::StrRef, VmLayoutKind::StrRef) => true,
+        (
+            VmLayoutKind::SliceRef {
+                mutable: src_mut,
+                item: src_item,
+                ..
+            },
+            VmLayoutKind::SliceRef {
+                mutable: dst_mut,
+                item: dst_item,
+                ..
+            },
+        ) => src_item == dst_item && (!*dst_mut || *src_mut),
         (
             VmLayoutKind::VmRef {
                 inner: src_inner, ..
@@ -1204,22 +1271,7 @@ fn ensure_layouts_compatible(
             VmLayoutKind::VmRef {
                 inner: dst_inner, ..
             },
-        ) => {
-            src_inner == dst_inner
-                || match (&layouts.get(*src_inner).kind, &layouts.get(*dst_inner).kind) {
-                    (
-                        VmLayoutKind::Array { item, .. },
-                        VmLayoutKind::Slice { item: slice_item },
-                    ) => item == slice_item,
-                    (
-                        VmLayoutKind::Sequence { item_type },
-                        VmLayoutKind::Slice { item: slice_item },
-                    ) => item_type
-                        .as_ref()
-                        .is_some_and(|ty| ty == &layouts.get(*slice_item).ty),
-                    _ => false,
-                }
-        }
+        ) => src_inner == dst_inner,
         (
             VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque,
             VmLayoutKind::Sequence { .. } | VmLayoutKind::RustLeaf | VmLayoutKind::Opaque,
@@ -1436,6 +1488,14 @@ fn compile_place(
                             per_elem_drop: *length <= 64 && item_entry.drop_bits > 0,
                             elem_borrow_nodes: item_entry.borrow_nodes,
                             per_elem_borrow: *per_elem_borrow,
+                        });
+                        cur_layout = Some(*item);
+                    }
+                    VmLayoutKind::SliceRef { item, stride, .. } => {
+                        steps.push(CompiledPlaceStep::SliceIndex {
+                            index_off,
+                            item_layout: *item,
+                            stride: *stride,
                         });
                         cur_layout = Some(*item);
                     }

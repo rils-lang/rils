@@ -4,19 +4,19 @@ struct Table { rows: Vec<Row> }
 
 fn run() -> i32 {
     let mut rows: Vec<Row> = Vec::new();
-    rows.push(Row { item: Some(Item { text: "first", number: 10 }) });
-    rows.push(Row { item: Some(Item { text: "untouched", number: 12 }) });
+    rows.push(Row { item: Some(Item { text: "first".to_string(), number: 10 }) });
+    rows.push(Row { item: Some(Item { text: "untouched".to_string(), number: 12 }) });
     let mut table = Table { rows: rows };
     {
         let first = &mut table.rows[0usize].item;
-        let previous = first.replace(Item { text: "second", number: 20 }).unwrap();
+        let previous = first.replace(Item { text: "second".to_string(), number: 20 }).unwrap();
         assert!(previous.text == "first");
         let second = &mut *first;
         let current = second.take().unwrap();
         assert!(current.text == "second");
         assert!(first.is_none());
         let third = &mut *first;
-        assert!(third.replace(Item { text: "restored", number: 30 }).is_none());
+        assert!(third.replace(Item { text: "restored".to_string(), number: 30 }).is_none());
     }
     let restored = table.rows[0usize].item.take().unwrap();
     let untouched = table.rows[1usize].item.take().unwrap();

@@ -1,8 +1,8 @@
-fn concatenate<T: Add>(left: T, right: T) -> T::Output { left + right }
-let left = "航";
+fn concatenate<T: Add<&str>>(left: T, right: &str) -> T::Output { left + right }
+let left = "航".to_string();
 let right = "行";
 let operator = left + right;
-let method = "航".add("行");
-let qualified = <string as core::ops::Add>::add("航", "行");
-let generic = concatenate("航", "行");
+let method = "航".to_string().add("行");
+let qualified = <string as core::ops::Add<&str>>::add("航".to_string(), "行");
+let generic = concatenate("航".to_string(), "行");
 operator == "航行" && method == operator && qualified == operator && generic == operator

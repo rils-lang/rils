@@ -5,16 +5,16 @@ enum Choice { Empty, Item(Item) }
 fn build(text: string, count: i32) -> Option<Vec<Result<Choice, string>>> {
     let mut items: Vec<Result<Choice, string>> = Vec::new();
     items.push(Ok(Choice::Item(Item { text: text, count: count })));
-    items.push(Err("error"));
+    items.push(Err("error".to_string()));
     Some(items)
 }
 fn run() -> i32 {
-    assert!(build("same", 42) == build("same", 42));
-    assert!(build("same", 42) != build("same", 41));
+    assert!(build("same".to_string(), 42) == build("same".to_string(), 42));
+    assert!(build("same".to_string(), 42) != build("same".to_string(), 41));
     let none: Option<Vec<Result<Choice, string>>> = None;
-    assert!(build("same", 42) != none);
-    let ok: Result<Option<string>, string> = Ok(Some("text"));
-    let err: Result<Option<string>, string> = Err("text");
+    assert!(build("same".to_string(), 42) != none);
+    let ok: Result<Option<string>, string> = Ok(Some("text".to_string()));
+    let err: Result<Option<string>, string> = Err("text".to_string());
     assert!(ok != err);
     42
 }
