@@ -3,7 +3,7 @@
 use std::ptr;
 
 use crate::{
-    image::{BytecodeError, Span, VirtualMachine, vm_op::SlotRef},
+    image::{BytecodeError, Span, VirtualMachine, VmString, vm_op::SlotRef},
     types::IntegerType,
 };
 
@@ -193,7 +193,10 @@ impl VirtualMachine<'_> {
                                 );
                                 unsafe {
                                     ptr::write($dst_ptr.cast::<u32>(), 1u32);
-                                    ptr::write($dst_ptr.add($off as usize).cast::<String>(), msg);
+                                    ptr::write(
+                                        $dst_ptr.add($off as usize).cast::<VmString>(),
+                                        VmString::from_owned(msg),
+                                    );
                                 }
                             }
                         }

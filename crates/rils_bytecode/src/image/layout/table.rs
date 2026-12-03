@@ -589,8 +589,8 @@ impl LayoutTableBuilder<'_> {
             )),
             Type::String => Ok(VmLayout {
                 ty: ty.clone(),
-                size: checked_size(size_of::<String>())?,
-                align: checked_align(align_of::<String>())?,
+                size: checked_size(size_of::<super::super::VmString>())?,
+                align: checked_align(align_of::<super::super::VmString>())?,
                 drop_bits: 1,
                 borrow_nodes: 1,
                 flags: LayoutFlags::NEEDS_DROP,

@@ -17,7 +17,7 @@ use rils_value::DynamicValue;
 
 use crate::{
     image::{
-        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
         borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
     },
@@ -25,37 +25,74 @@ use crate::{
 };
 
 // ---------------------------------------------------------------------------
-// Fast non-cryptographic mixing for internal HashMap/HashSet built-in buckets.
+// Fast 64->128-bit folded multiplication hashing for internal HashMap/HashSet
+// built-in buckets.
+//
 // Entry iteration order is stored densely in `RawHashTable::entries`, so bucket
-// hash values are strictly internal and never observable by user code.
+// hash values are strictly internal and never observable by user code
+// (`core::hash::DefaultHasher` remains unchanged).
 // ---------------------------------------------------------------------------
 
-const FX_K: u64 = 0x517cc1b727220a95;
+const FOLD_SEED: u64 = 0x243f_6a88_85a3_08d3;
+const FOLD_MULT: u64 = 0x9e37_79b9_7f4a_7c15;
+const FOLD_MULT2: u64 = 0xbf58_476d_1ce4_e5b9;
 
 #[inline(always)]
-fn fx_mix(acc: u64, word: u64) -> u64 {
-    (acc.rotate_left(5) ^ word).wrapping_mul(FX_K)
+fn folded_multiply(x: u64, y: u64) -> u64 {
+    let prod = u128::from(x).wrapping_mul(u128::from(y));
+    (prod as u64) ^ ((prod >> 64) as u64)
 }
 
 #[inline(always)]
-fn fx_hash_bytes(mut acc: u64, bytes: &[u8]) -> u64 {
-    let mut chunks = bytes.chunks_exact(8);
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
-        acc = fx_mix(acc, word);
+fn fold_mix(acc: u64, word: u64) -> u64 {
+    folded_multiply(acc ^ FOLD_MULT, word ^ FOLD_MULT2)
+}
+
+#[inline(always)]
+fn fold_hash_bytes(acc: u64, bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    if len == 0 {
+        return folded_multiply(acc ^ FOLD_SEED, FOLD_MULT);
     }
-    let rem = chunks.remainder();
-    if !rem.is_empty() {
-        let mut tail = [0u8; 8];
-        tail[..rem.len()].copy_from_slice(rem);
-        acc = fx_mix(acc, u64::from_ne_bytes(tail));
+    if len <= 3 {
+        let word = u64::from(bytes[0])
+            | (u64::from(bytes[len >> 1]) << 8)
+            | (u64::from(bytes[len - 1]) << 16)
+            | ((len as u64) << 24);
+        return fold_mix(acc, word);
     }
-    fx_mix(acc, bytes.len() as u64)
+    if len <= 8 {
+        let lo = u64::from(u32::from_ne_bytes(bytes[..4].try_into().unwrap()));
+        let hi = u64::from(u32::from_ne_bytes(bytes[len - 4..].try_into().unwrap()));
+        return folded_multiply(
+            acc ^ (lo | (hi << 32)) ^ FOLD_MULT,
+            (len as u64) ^ FOLD_MULT2,
+        );
+    }
+    if len <= 16 {
+        let lo = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+        let hi = u64::from_ne_bytes(bytes[len - 8..].try_into().unwrap());
+        return folded_multiply(
+            acc ^ lo ^ FOLD_MULT,
+            hi ^ (len as u64).wrapping_mul(FOLD_SEED) ^ FOLD_MULT2,
+        );
+    }
+    let mut h = folded_multiply(acc ^ (len as u64), FOLD_MULT);
+    let mut rest = bytes;
+    while rest.len() > 16 {
+        let a = u64::from_ne_bytes(rest[..8].try_into().unwrap());
+        let b = u64::from_ne_bytes(rest[8..16].try_into().unwrap());
+        h = folded_multiply(h ^ a ^ FOLD_MULT, b ^ FOLD_MULT2);
+        rest = &rest[16..];
+    }
+    let a = u64::from_ne_bytes(bytes[len - 16..len - 8].try_into().unwrap());
+    let b = u64::from_ne_bytes(bytes[len - 8..].try_into().unwrap());
+    folded_multiply(h ^ a ^ FOLD_MULT, b ^ FOLD_MULT2)
 }
 
 #[inline(always)]
 pub(in crate::image) fn hash_str_bytes(s: &str) -> u64 {
-    fx_hash_bytes(0, s.as_bytes())
+    fold_hash_bytes(FOLD_SEED, s.as_bytes())
 }
 
 // ---------------------------------------------------------------------------
@@ -259,14 +296,14 @@ impl HashDispatch {
 
     #[inline]
     pub(in crate::image) unsafe fn hash_builtin(&self, ptr: *const u8) -> u64 {
-        unsafe { self.hash_builtin_acc(0, ptr) }
+        unsafe { self.hash_builtin_acc(FOLD_SEED, ptr) }
     }
 
     unsafe fn hash_builtin_acc(&self, acc: u64, ptr: *const u8) -> u64 {
         match self {
-            Self::Unit => fx_mix(acc, 0),
-            Self::Bool => fx_mix(acc, u64::from(unsafe { *ptr.cast::<bool>() })),
-            Self::Char => fx_mix(
+            Self::Unit => fold_mix(acc, 0),
+            Self::Bool => fold_mix(acc, u64::from(unsafe { *ptr.cast::<bool>() })),
+            Self::Char => fold_mix(
                 acc,
                 u64::from(unsafe { ptr::read(ptr.cast::<char>()) as u32 }),
             ),
@@ -284,22 +321,22 @@ impl HashDispatch {
                     IntegerType::Usize => (unsafe { ptr::read(ptr.cast::<usize>()) }) as u64,
                     IntegerType::I128 => {
                         let v = (unsafe { ptr::read(ptr.cast::<i128>()) }) as u128;
-                        return fx_mix(fx_mix(acc, v as u64), (v >> 64) as u64);
+                        return fold_mix(fold_mix(acc, v as u64), (v >> 64) as u64);
                     }
                     IntegerType::U128 => {
                         let v = unsafe { ptr::read(ptr.cast::<u128>()) };
-                        return fx_mix(fx_mix(acc, v as u64), (v >> 64) as u64);
+                        return fold_mix(fold_mix(acc, v as u64), (v >> 64) as u64);
                     }
                 };
-                fx_mix(acc, w)
+                fold_mix(acc, w)
             }
             Self::String => {
-                let s = unsafe { &*ptr.cast::<String>() };
-                fx_hash_bytes(acc, s.as_bytes())
+                let s = unsafe { &*ptr.cast::<VmString>() };
+                fold_hash_bytes(acc, s.as_bytes())
             }
             Self::StrRef => {
                 let s = unsafe { (*ptr.cast::<VmStrRef>()).as_str() };
-                fx_hash_bytes(acc, s.as_bytes())
+                fold_hash_bytes(acc, s.as_bytes())
             }
             Self::Tuple(fields) => {
                 let mut h = acc;
@@ -313,7 +350,7 @@ impl HashDispatch {
                 stride,
                 item,
             } => {
-                let mut h = fx_mix(acc, *length as u64);
+                let mut h = fold_mix(acc, *length as u64);
                 for i in 0..*length {
                     h = unsafe { item.hash_builtin_acc(h, ptr.add(i * (*stride as usize))) };
                 }
@@ -321,7 +358,7 @@ impl HashDispatch {
             }
             Self::Option { item_offset, item } => {
                 let tag = unsafe { *ptr };
-                let h = fx_mix(acc, u64::from(tag));
+                let h = fold_mix(acc, u64::from(tag));
                 if tag == 1 {
                     unsafe { item.hash_builtin_acc(h, ptr.add(*item_offset as usize)) }
                 } else {
@@ -334,7 +371,7 @@ impl HashDispatch {
                 err,
             } => {
                 let tag = unsafe { ptr::read(ptr.cast::<u32>()) };
-                let h = fx_mix(acc, u64::from(tag));
+                let h = fold_mix(acc, u64::from(tag));
                 let payload = unsafe { ptr.add(*payload_offset as usize) };
                 if tag == 0 {
                     unsafe { ok.hash_builtin_acc(h, payload) }
@@ -646,7 +683,7 @@ impl EqDispatch {
             Self::Float(FloatType::F64) => unsafe {
                 ptr::read(a.cast::<f64>()) == ptr::read(b.cast::<f64>())
             },
-            Self::String => unsafe { *a.cast::<String>() == *b.cast::<String>() },
+            Self::String => unsafe { *a.cast::<VmString>() == *b.cast::<VmString>() },
             Self::StrRef => unsafe {
                 (*a.cast::<VmStrRef>()).as_str() == (*b.cast::<VmStrRef>()).as_str()
             },
@@ -770,3 +807,76 @@ impl EqDispatch {
 
 mod ord_clone;
 pub(in crate::image) use ord_clone::{CloneDispatch, OrdDispatch};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folded_hash_spreads_aligned_integers_across_power_of_two_buckets() {
+        // Aligned multiples of 8 previously mapped exclusively to bucket indices divisible by 8
+        // under single-word `fx_mix` (`(0 ^ (k*8)) * FX_K`). Folded 128-bit multiplication
+        // must distribute low bits uniformly across all buckets.
+        let mut used = [false; 64];
+        for k in 0..256u64 {
+            let h = fold_mix(FOLD_SEED, k * 8);
+            used[(h as usize) & 63] = true;
+        }
+        let occupied = used.iter().filter(|&&b| b).count();
+        assert!(
+            occupied >= 56,
+            "expected aligned integer keys to cover most of 64 buckets, got only {occupied}"
+        );
+
+        let mut odd_count = 0usize;
+        for k in 0..256u64 {
+            let h = fold_mix(FOLD_SEED, k * 2);
+            if (h & 1) == 1 {
+                odd_count += 1;
+            }
+        }
+        assert!(
+            (90..=166).contains(&odd_count),
+            "expected even keys to produce balanced parity bits, got {odd_count}/256 odd hashes"
+        );
+    }
+
+    #[test]
+    fn folded_hash_bytes_covers_all_length_tiers_and_avoids_trivial_collisions() {
+        let samples = [
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abcde",
+            "abcdef",
+            "abcdefg",
+            "abcdefgh",
+            "abcdefghi",
+            "key_alpha_00",
+            "key_alpha_01",
+            "key_granite_30",
+            "1234567890123456",
+            "12345678901234567",
+            "12345678901234567890123",
+            "123456789012345678901234",
+            "a_much_longer_key_spanning_multiple_sixteen_byte_blocks_00",
+            "a_much_longer_key_spanning_multiple_sixteen_byte_blocks_01",
+        ];
+        let mut hashes = std::collections::HashSet::new();
+        for s in samples {
+            assert!(
+                hashes.insert(hash_str_bytes(s)),
+                "unexpected hash collision for `{s}`"
+            );
+        }
+        // Distinct repeated-character lengths must never collide despite overlapping reads.
+        assert_ne!(hash_str_bytes("aaaa"), hash_str_bytes("aaaaa"));
+        assert_ne!(hash_str_bytes("aaaaaaaa"), hash_str_bytes("aaaaaaaaa"));
+        assert_ne!(
+            hash_str_bytes("aaaaaaaaaaaaaaaa"),
+            hash_str_bytes("aaaaaaaaaaaaaaaaa")
+        );
+    }
+}

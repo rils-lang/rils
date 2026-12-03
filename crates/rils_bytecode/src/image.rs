@@ -37,6 +37,9 @@ mod verifier;
 mod vm;
 mod vm_op;
 mod vm_stack;
+mod vm_string;
+
+pub(in crate::image) use vm_string::VmString;
 
 pub(crate) use compiler::compile_program_with_host_and_session;
 #[cfg(test)]

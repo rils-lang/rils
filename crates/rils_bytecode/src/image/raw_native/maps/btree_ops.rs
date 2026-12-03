@@ -3,7 +3,7 @@
 use std::{ptr, rc::Rc};
 
 use crate::image::{
-    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
     borrow::VmStrRef,
     containers::{
         ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
@@ -250,7 +250,7 @@ impl VirtualMachine<'_> {
         ordered
             .binary_search::<std::convert::Infallible>(|entry_ptr| {
                 let kp = unsafe { entry_ptr.add(key_offset as usize) };
-                Ok(unsafe { (*kp.cast::<String>()).as_str().cmp(query) })
+                Ok(unsafe { (*kp.cast::<VmString>()).as_str().cmp(query) })
             })
             .unwrap()
     }

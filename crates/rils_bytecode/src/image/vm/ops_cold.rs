@@ -4,7 +4,7 @@ use std::ptr;
 
 use super::*;
 use crate::image::{
-    FramePlan, borrow,
+    FramePlan, VmString, borrow,
     vm_op::{ColdOp, CompiledFunction},
 };
 
@@ -31,8 +31,8 @@ impl VirtualMachine<'_> {
         match *cold {
             ColdOp::LoadString { dst, str_idx } => unsafe {
                 ptr::write(
-                    base.add(dst.byte_offset as usize).cast::<String>(),
-                    compiled.strings[str_idx as usize].clone(),
+                    base.add(dst.byte_offset as usize).cast::<VmString>(),
+                    VmString::from_str(&compiled.strings[str_idx as usize]),
                 );
                 self.mark_slot_init(base, dst);
             },

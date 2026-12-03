@@ -3,7 +3,7 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, vm_op::SlotRef,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString, vm_op::SlotRef,
 };
 
 use super::{OptionResultPlan, clear_slot_bits};
@@ -433,7 +433,7 @@ impl VirtualMachine<'_> {
                     );
                     self.exec_drop_register(base, args[0]);
                     let msg = unsafe {
-                        ptr::read(base.add(args[1].byte_offset as usize).cast::<String>())
+                        ptr::read(base.add(args[1].byte_offset as usize).cast::<VmString>())
                     };
                     unsafe { clear_slot_bits(base, args[1]) };
                     let text = formatted?;
@@ -503,7 +503,7 @@ impl VirtualMachine<'_> {
                     );
                     self.exec_drop_register(base, args[0]);
                     let msg = unsafe {
-                        ptr::read(base.add(args[1].byte_offset as usize).cast::<String>())
+                        ptr::read(base.add(args[1].byte_offset as usize).cast::<VmString>())
                     };
                     unsafe { clear_slot_bits(base, args[1]) };
                     let text = formatted?;

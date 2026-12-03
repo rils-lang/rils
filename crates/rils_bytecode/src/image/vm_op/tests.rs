@@ -573,3 +573,120 @@ fn integer_range_for_loops_inline_without_cursors_and_match_boundaries() {
     );
     assert_eq!(assert_parity(source).unwrap(), "143");
 }
+
+#[test]
+fn sso_string_and_folded_hash_preserve_semantics_and_insertion_order() {
+    let source = r#"
+        pub fn run() -> string {
+            // Inline (<= 23B) and heap (> 23B) strings + promotion via push/push_str
+            let mut s = string::from("abc");
+            let r_short: &str = &s;
+            let short_len = r_short.len();
+            s.push_str("_1234567890123456789"); // 23 bytes (exact inline cap)
+            let cap_len = s.as_str().len();
+            s.push('!'); // promotes to 24 bytes (heap)
+            let heap_len = s.as_str().len();
+            let cloned_heap = s.clone();
+            s.clear();
+            s.push_str("reused");
+            let cloned_reused = s.clone();
+
+            // Helper operations across inline and heap thresholds
+            let lo = "Hello_SSO".to_lowercase();
+            let hi = "world".to_uppercase();
+            let rep_in = "ab".repeat(4usize);
+            let rep_heap = "xyz_".repeat(8usize);
+            let joined = string::from("pre_") + &lo + "_" + &hi;
+
+            // HashMap<string, i32> with short + long keys and &str lookups
+            let mut hm: HashMap<string, i32> = HashMap::new();
+            hm.insert("k_short_01".to_string(), 10);
+            hm.insert("k_very_long_heap_backed_key_0001".to_string(), 20);
+            hm.insert("k_short_02".to_string(), 30);
+            hm.insert("k_short_01".to_string(), 15);
+            let mut order = string::new();
+            for entry in hm {
+                let k = entry.0;
+                order.push_str(&k);
+                order.push(':');
+                let v = entry.1;
+                if v == 15 { order.push_str("15"); }
+                else if v == 20 { order.push_str("20"); }
+                else { order.push_str("30"); }
+                order.push(',');
+            }
+
+            // BTreeMap<string, i32> with short + long keys
+            let mut bm: BTreeMap<string, i32> = BTreeMap::new();
+            bm.insert("zeta_short".to_string(), 1);
+            bm.insert("alpha_very_long_heap_key_beyond_23".to_string(), 2);
+            bm.insert("mid".to_string(), 3);
+            let bm_sum = bm.get_cloned("zeta_short").unwrap_or(0)
+                + bm.get_cloned("alpha_very_long_heap_key_beyond_23").unwrap_or(0)
+                + bm.get_cloned("mid").unwrap_or(0);
+
+            // Aligned integer keys in HashMap<i64, i32>
+            let mut im: HashMap<i64, i32> = HashMap::new();
+            let mut i: i64 = 0i64;
+            while i < 64i64 {
+                im.insert(i * 8i64, 1);
+                i = i + 1i64;
+            }
+            let mut im_sum = 0;
+            let mut j: i64 = 0i64;
+            while j < 64i64 {
+                let k = j * 8i64;
+                im_sum = im_sum + im.get_cloned(&k).unwrap_or(0);
+                j = j + 1i64;
+            }
+
+            // Borrowing inline & heap strings from a Vec
+            let mut vec: Vec<string> = Vec::new();
+            vec.push("inline_elem".to_string());
+            vec.push("heap_backed_element_string_over_23_bytes".to_string());
+            let mut v_len: usize = 0usize;
+            for item in vec.iter() {
+                v_len = v_len + item.len();
+            }
+
+            format!(
+                "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
+                short_len,
+                cap_len,
+                heap_len,
+                cloned_heap.as_str(),
+                cloned_reused.as_str(),
+                joined.as_str(),
+                rep_in.as_str(),
+                rep_heap.len(),
+                order.as_str(),
+                bm_sum,
+                im_sum,
+                v_len
+            )
+        }
+        run()
+    "#;
+    assert_parity(source).unwrap();
+
+    // Also verify TypedFn<String, String> round-trip for both short and long strings.
+    let typed_src = r#"
+        pub fn echo_append(s: string) -> string {
+            s + "_ok"
+        }
+    "#;
+    let module = compile(typed_src).unwrap();
+    let linked = module.link_standard().unwrap();
+    let func = linked.typed_fn::<(String,), String>("echo_append").unwrap();
+    let mut inst = linked.instantiate().unwrap();
+    assert_eq!(func.call(&mut inst, ("".to_owned(),)).unwrap(), "_ok");
+    assert_eq!(
+        func.call(&mut inst, ("short".to_owned(),)).unwrap(),
+        "short_ok"
+    );
+    let long = "x".repeat(40);
+    assert_eq!(
+        func.call(&mut inst, (long.clone(),)).unwrap(),
+        format!("{long}_ok")
+    );
+}

@@ -10,7 +10,7 @@ use rils_native::LayoutId;
 
 use crate::{
     image::{
-        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
         borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
         raw_ops,
@@ -188,7 +188,7 @@ impl OrdDispatch {
                     ptr::read(a.cast::<usize>()).cmp(&ptr::read(b.cast::<usize>()))
                 },
             },
-            Self::String => unsafe { (*a.cast::<String>()).cmp(&*b.cast::<String>()) },
+            Self::String => unsafe { (*a.cast::<VmString>()).cmp(&*b.cast::<VmString>()) },
             Self::StrRef => unsafe {
                 (*a.cast::<VmStrRef>())
                     .as_str()
@@ -514,8 +514,8 @@ impl CloneDispatch {
                 Ok(())
             }
             Self::String => {
-                let cloned = unsafe { &*src.cast::<String>() }.clone();
-                unsafe { ptr::write(dst.cast::<String>(), cloned) };
+                let cloned = unsafe { &*src.cast::<VmString>() }.clone();
+                unsafe { ptr::write(dst.cast::<VmString>(), cloned) };
                 Ok(())
             }
             Self::CopyViaRawOps(layout_id) => {

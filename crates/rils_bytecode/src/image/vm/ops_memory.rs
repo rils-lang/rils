@@ -754,7 +754,7 @@ impl VirtualMachine<'_> {
                 VmStrRef::new_dynamic(text, next_guard)
             }
             VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
-                let s = unsafe { &*vm_ref.target.as_ptr().cast::<String>() };
+                let s = unsafe { &*vm_ref.target.as_ptr().cast::<VmString>() };
                 // Transfer ownership of `vm_ref`'s lease directly into `VmStrRef` (zero refcount churn).
                 if src.drop_bit_len > 0 {
                     unsafe {
