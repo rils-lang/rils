@@ -20,7 +20,7 @@ impl custom::Iterator for custom::Counter {
     fn next(&mut self) -> i32 { self.value }
 }
 
-let mut native = Vec::from(["one", "two"]).into_iter();
+let mut native = Vec::from(["one".to_string(), "two".to_string()]).into_iter();
 native.next();
 let mut declared = real::Counter { value: 0 };
 declared.next();

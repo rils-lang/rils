@@ -23,7 +23,7 @@ fn capability_function_values_keep_contextual_signatures_in_the_editor() {
         ("number(", "i32"),
         ("text(", "string"),
         ("emit(", "string"),
-        ("query(", "string"),
+        ("query(", "&str"),
     ] {
         let pos = position(text, text.find(call).unwrap() + call.len());
         let help = server.signature_help(&json!({"textDocument": {"uri": uri}, "position": {"line": pos[0], "character": pos[1]}})).unwrap();
