@@ -156,7 +156,7 @@ impl Builder<'_> {
                 self.terminate(MirTerminator::Goto(continue_block), *span);
             }
             HirStatement::DropLocal { local, span } => {
-                self.emit(MirInstruction::DropLocal { local: *local }, *span);
+                self.clean_scope_value(ScopeCleanup::Local(*local), *span);
             }
             HirStatement::Expression {
                 expression,

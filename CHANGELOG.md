@@ -49,6 +49,7 @@
 - **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎并接入三层静态原生标准库 ABI：**
   - 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄、8 B 线性布局集合/游标与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader`、`VmRefKind::Container` 借用租约与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM。
   - 链接期将 12 种整数、`f32`/`f64`、`String`、`Option<T>` / `Result<T, E>`（含零-`Value` 可重入高阶回调 `map`/`map_err`/`and_then`/`or_else`/`filter`）、内置 `assert!`、字符串与集合迭代器游标（`VmCursor`）以及全部 7 类标准库集合（`Vec`、`VecDeque`、`BinaryHeap`、`HashMap`、`HashSet`、`BTreeMap`、`BTreeSet`，统一采用 8 B `VmCollection` 裸字节布局与链接期 `Hash`/`Eq`/`Ord`/`Clone` 分派）特化为 `VmOp::CallNativeRaw`，大幅消除标准库调用与集合操作中的 `Value` 装箱和堆分配，同时通过 `bridge` 与解释器保持完整语义一致。
+  - **字节码 VM 16 字节紧凑指令集、链接期超指令融合与基本块计步（不改变 `.rilbc` v9 磁盘格式）**：将 `VmOp` 从 40 B 压缩至精确 16 B（冷/多槽位操作移入 `ColdOp` 与调用/返回侧表），MIR 省略无副作用标量死 `DropLocal`/`DropRegister`，`FramePlan` 跳过未引用零析构寄存器；链接期执行基本块内 `Copy`/立即数前向传播、`AddI32Imm`/`SubI32Imm`/`MulI32Imm`/`RemI32Imm`/`AddUsizeImm` 融合、`BranchLt*`/`BranchLe*`/`BranchIfFalse` 比较分支融合、`Copy` 与单存活位结构体静态字段偏移折叠、单次使用结果下沉写入、死写消除与 `Nop` 压缩重映射；热循环直接内联 `f64`/`f32`/`usize` 算术与比较并改用链接期校验 + `straight_line_steps` 基本块批量计步，在完整保留溢出、除零、NaN 与 `max_steps` 语义一致性的同时大幅提升数值循环、浮点运算与结构体字段访问吞吐。
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。
 - 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
 

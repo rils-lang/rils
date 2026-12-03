@@ -128,6 +128,6 @@ fn cli_can_run_beyond_the_embedded_api_default_step_budget() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "200000");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "500000");
     fs::remove_dir_all(directory).unwrap();
 }

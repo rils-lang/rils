@@ -9,11 +9,44 @@ pub(super) enum ScopeCleanup {
 }
 
 impl Builder<'_> {
+    fn is_trivial_copy_scalar(ty: &Type) -> bool {
+        matches!(
+            ty,
+            Type::Bool | Type::Char | Type::Integer(_) | Type::Float(_)
+        )
+    }
+
+    fn local_needs_drop(&self, local: LocalId) -> bool {
+        if self.captured_locals.get(local).copied().unwrap_or(false)
+            || self.module_aliases.contains_key(&local)
+        {
+            return true;
+        }
+        match self.local_types.get(local) {
+            Some(Type::Unit) => false,
+            Some(ty) => !Self::is_trivial_copy_scalar(ty),
+            None => true,
+        }
+    }
+
+    fn register_needs_drop(&self, register: Register) -> bool {
+        match self.register_types.get(register) {
+            Some(ty) => !Self::is_trivial_copy_scalar(ty),
+            None => true,
+        }
+    }
+
     pub(super) fn clean_scope_value(&mut self, cleanup: ScopeCleanup, span: Span) {
         match cleanup {
-            ScopeCleanup::Local(local) => self.emit(MirInstruction::DropLocal { local }, span),
+            ScopeCleanup::Local(local) => {
+                if self.local_needs_drop(local) {
+                    self.emit(MirInstruction::DropLocal { local }, span);
+                }
+            }
             ScopeCleanup::Register(register) => {
-                self.emit(MirInstruction::DropRegister { register }, span);
+                if self.register_needs_drop(register) {
+                    self.emit(MirInstruction::DropRegister { register }, span);
+                }
             }
         }
     }

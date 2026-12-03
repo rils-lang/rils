@@ -65,6 +65,7 @@ struct Builder<'a> {
     types: &'a [HirTypeDefinition],
     function_signatures: &'a [(Vec<Type>, Type)],
     module_aliases: std::collections::HashMap<LocalId, usize>,
+    captured_locals: Vec<bool>,
     blocks: Vec<BasicBlock>,
     current: BlockId,
     constants: Vec<HirLiteral>,
@@ -88,6 +89,7 @@ impl<'a> Builder<'a> {
             types,
             function_signatures,
             module_aliases: Default::default(),
+            captured_locals: Vec::new(),
             blocks: vec![BasicBlock {
                 instructions: Vec::new(),
                 terminator: None,
@@ -112,6 +114,15 @@ impl<'a> Builder<'a> {
             .collect();
         self.local_mutability = function.local_mutability;
         self.local_types = function.local_types;
+        self.captured_locals = vec![false; function.local_count];
+        for &local in &function.captured_locals {
+            if let Some(slot) = self.captured_locals.get_mut(local) {
+                *slot = true;
+            }
+        }
+        for slot in self.captured_locals.iter_mut().take(function.capture_count) {
+            *slot = true;
+        }
         self.fn_return_type = function.return_type.clone();
         debug_assert_eq!(self.local_mutability.len(), function.local_count);
         debug_assert_eq!(self.local_types.len(), function.local_count);
@@ -187,6 +198,7 @@ impl<'a> Builder<'a> {
         let local = self.local_types.len();
         self.local_mutability.push(mutable);
         self.local_types.push(ty);
+        self.captured_locals.push(false);
         local
     }
 
