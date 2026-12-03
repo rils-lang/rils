@@ -785,7 +785,7 @@ impl VirtualMachine<'_> {
             }
             (VmLayoutKind::String, VmLayoutKind::StrRef) if operator == BinaryOp::Add => {
                 let flags = base.cast::<u64>();
-                let mut a = unsafe { ptr::read(left_ptr.cast::<String>()) };
+                let mut a = unsafe { ptr::read(left_ptr.cast::<VmString>()) };
                 if left.drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(flags, left.drop_bit_start, left.drop_bit_len);
@@ -795,13 +795,13 @@ impl VirtualMachine<'_> {
                 a.push_str(unsafe { b_ref.as_str() });
                 self.exec_drop_register(base, right);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), a);
+                    ptr::write(dst_ptr.cast::<VmString>(), a);
                     self.mark_slot_init(base, dst);
                 }
                 return Ok(());
             }
             (VmLayoutKind::String, VmLayoutKind::StrRef) => {
-                let a = unsafe { (*left_ptr.cast::<String>()).as_str() };
+                let a = unsafe { (*left_ptr.cast::<VmString>()).as_str() };
                 let b_ref = unsafe { *right_ptr.cast::<VmStrRef>() };
                 let b = unsafe { b_ref.as_str() };
                 let res = match operator {
@@ -823,7 +823,7 @@ impl VirtualMachine<'_> {
             (VmLayoutKind::StrRef, VmLayoutKind::String) => {
                 let a_ref = unsafe { *left_ptr.cast::<VmStrRef>() };
                 let a = unsafe { a_ref.as_str() };
-                let b = unsafe { (*right_ptr.cast::<String>()).as_str() };
+                let b = unsafe { (*right_ptr.cast::<VmString>()).as_str() };
                 let res = match operator {
                     BinaryOp::Equal => Some(a == b),
                     BinaryOp::NotEqual => Some(a != b),
@@ -844,7 +844,7 @@ impl VirtualMachine<'_> {
                 let flags = base.cast::<u64>();
                 match operator {
                     BinaryOp::Add => {
-                        let mut a = unsafe { ptr::read(left_ptr.cast::<String>()) };
+                        let mut a = unsafe { ptr::read(left_ptr.cast::<VmString>()) };
                         if left.drop_bit_len > 0 {
                             unsafe {
                                 raw_ops::bits_clear_range(
@@ -854,11 +854,11 @@ impl VirtualMachine<'_> {
                                 );
                             }
                         }
-                        let b = unsafe { &*right_ptr.cast::<String>() };
-                        a.push_str(b);
+                        let b = unsafe { &*right_ptr.cast::<VmString>() };
+                        a.push_str(b.as_str());
                         self.exec_drop_register(base, right);
                         unsafe {
-                            ptr::write(dst_ptr.cast::<String>(), a);
+                            ptr::write(dst_ptr.cast::<VmString>(), a);
                             self.mark_slot_init(base, dst);
                         }
                         return Ok(());
@@ -869,8 +869,8 @@ impl VirtualMachine<'_> {
                     | BinaryOp::LessEqual
                     | BinaryOp::Greater
                     | BinaryOp::GreaterEqual => {
-                        let a = unsafe { &*left_ptr.cast::<String>() };
-                        let b = unsafe { &*right_ptr.cast::<String>() };
+                        let a = unsafe { &*left_ptr.cast::<VmString>() };
+                        let b = unsafe { &*right_ptr.cast::<VmString>() };
                         let r = match operator {
                             BinaryOp::Equal => a == b,
                             BinaryOp::NotEqual => a != b,

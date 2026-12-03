@@ -70,7 +70,7 @@ mod tests {
     use crate::{
         BytecodeHost, ExecutionLimits, compile,
         image::{
-            Span,
+            Span, VmString,
             borrow::{BorrowHeader, VmRef},
             raw_native::VmRawContext,
             vm::{VirtualMachine, VmState},
@@ -115,7 +115,7 @@ mod tests {
         };
 
         let mut num = 21i32;
-        let mut text = String::from("rils");
+        let mut text = VmString::from_str("rils");
         let hdr_n = BorrowHeader::with_coarse(0, 0, true);
         let hdr_s = BorrowHeader::with_coarse(0, 0, true);
         let mut ref_n = unsafe {
@@ -128,7 +128,7 @@ mod tests {
         .unwrap();
         let mut ref_s = unsafe {
             VmRef::new_stack(
-                NonNull::new_unchecked((&mut text as *mut String).cast::<u8>()),
+                NonNull::new_unchecked((&mut text as *mut VmString).cast::<u8>()),
                 &hdr_s,
                 false,
             )
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(out, 25);
         // Verify original targets remain intact and valid
         assert_eq!(num, 21);
-        assert_eq!(text, "rils");
+        assert_eq!(text.as_str(), "rils");
         unsafe {
             ptr::read(&ref_n).drop_ref();
             ptr::read(&ref_s).drop_ref();

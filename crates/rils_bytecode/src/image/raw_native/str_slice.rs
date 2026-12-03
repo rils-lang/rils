@@ -3,7 +3,7 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, borrow::VmStrRef,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString, borrow::VmStrRef,
     vm_op::SlotRef,
 };
 
@@ -502,14 +502,14 @@ impl VirtualMachine<'_> {
                 let s = read_str_ref(args[0]);
                 let text = unsafe { s.as_str() };
                 let out = match plan {
-                    StrSlicePlan::ToString => text.to_owned(),
-                    StrSlicePlan::ToLowercase => text.to_lowercase(),
-                    StrSlicePlan::ToUppercase => text.to_uppercase(),
+                    StrSlicePlan::ToString => VmString::from_str(text),
+                    StrSlicePlan::ToLowercase => VmString::from_lowercase(text),
+                    StrSlicePlan::ToUppercase => VmString::from_uppercase(text),
                     _ => unreachable!(),
                 };
                 self.exec_drop_register(base, args[0]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), out);
+                    ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -518,12 +518,13 @@ impl VirtualMachine<'_> {
                 let s = read_str_ref(args[0]);
                 let from = read_str_ref(args[1]);
                 let to = read_str_ref(args[2]);
-                let out = unsafe { s.as_str().replace(from.as_str(), to.as_str()) };
+                let out =
+                    VmString::from_owned(unsafe { s.as_str().replace(from.as_str(), to.as_str()) });
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 self.exec_drop_register(base, args[2]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), out);
+                    ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -532,10 +533,10 @@ impl VirtualMachine<'_> {
                 let s = read_str_ref(args[0]);
                 let count =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
-                let out = unsafe { s.as_str().repeat(count) };
+                let out = VmString::repeat_str(unsafe { s.as_str() }, count);
                 self.exec_drop_register(base, args[0]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), out);
+                    ptr::write(dst_ptr.cast::<VmString>(), out);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())

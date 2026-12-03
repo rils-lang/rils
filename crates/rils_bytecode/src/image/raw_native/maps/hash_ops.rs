@@ -3,7 +3,7 @@
 use std::{ptr, rc::Rc};
 
 use crate::image::{
-    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
     borrow::VmStrRef,
     containers::{
         ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
@@ -342,7 +342,7 @@ impl VirtualMachine<'_> {
         let slot = table
             .find_slot::<std::convert::Infallible>(h, |slot| {
                 let kp = unsafe { table.entries.elem_ptr(slot).add(key_offset as usize) };
-                Ok(unsafe { (*kp.cast::<String>()).as_str() == query })
+                Ok(unsafe { (*kp.cast::<VmString>()).as_str() == query })
             })
             .unwrap();
         Ok((h, slot))

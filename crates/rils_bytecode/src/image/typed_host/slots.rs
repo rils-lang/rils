@@ -5,7 +5,10 @@ use std::ptr;
 use rils_execution::{RilsValue, Value};
 use rils_native::{LayoutId, RawVmContext};
 
-use crate::types::{FloatType, IntegerType, Type};
+use crate::{
+    image::VmString,
+    types::{FloatType, IntegerType, Type},
+};
 
 /// Associates a Rust type with its canonical Rils compile-time [`Type`].
 pub trait RilsType {
@@ -248,10 +251,10 @@ unsafe impl IntoRilsSlot for String {
         ctx: &mut dyn RawVmContext,
     ) -> Result<(), String> {
         let view = ctx.layout_view(layout);
-        if view.size as usize != std::mem::size_of::<String>() {
+        if view.size as usize != std::mem::size_of::<VmString>() {
             return Err("layout size mismatch: expected string".to_owned());
         }
-        unsafe { ptr::write(dst.cast::<String>(), self) };
+        unsafe { ptr::write(dst.cast::<VmString>(), VmString::from_owned(self)) };
         Ok(())
     }
 }
@@ -264,10 +267,10 @@ unsafe impl FromRilsSlot for String {
         ctx: &mut dyn RawVmContext,
     ) -> Result<Self, String> {
         let view = ctx.layout_view(layout);
-        if view.size as usize != std::mem::size_of::<String>() {
+        if view.size as usize != std::mem::size_of::<VmString>() {
             return Err("layout size mismatch: expected string".to_owned());
         }
-        Ok(unsafe { ptr::read(src.cast::<String>()) })
+        Ok(unsafe { ptr::read(src.cast::<VmString>()) }.into_string())
     }
 }
 
@@ -279,10 +282,10 @@ unsafe impl FromRilsRef for String {
         ctx: &mut dyn RawVmContext,
     ) -> Result<Self, String> {
         let view = ctx.layout_view(inner_layout);
-        if view.size as usize != std::mem::size_of::<String>() {
+        if view.size as usize != std::mem::size_of::<VmString>() {
             return Err("layout size mismatch: expected &string".to_owned());
         }
-        Ok(unsafe { &*target.cast::<String>() }.clone())
+        Ok(unsafe { &*target.cast::<VmString>() }.as_str().to_owned())
     }
 }
 

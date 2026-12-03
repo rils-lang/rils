@@ -3,7 +3,7 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
     borrow::{BorrowHeader, VmStrRef},
     raw_ops,
     vm_op::SlotRef,
@@ -134,8 +134,8 @@ pub(in crate::image) fn link_string(
 }
 
 #[inline]
-unsafe fn take_string_reg(base: *mut u8, slot: SlotRef) -> String {
-    let s = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<String>()) };
+unsafe fn take_string_reg(base: *mut u8, slot: SlotRef) -> VmString {
+    let s = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<VmString>()) };
     if slot.drop_bit_len > 0 {
         unsafe {
             raw_ops::bits_clear_range(base.cast::<u64>(), slot.drop_bit_start, slot.drop_bit_len)
@@ -157,17 +157,17 @@ impl VirtualMachine<'_> {
         match plan {
             StringPlan::New => {
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), String::new());
+                    ptr::write(dst_ptr.cast::<VmString>(), VmString::new());
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
             }
             StringPlan::FromStr => {
                 let s_ref = unsafe { *base.add(args[0].byte_offset as usize).cast::<VmStrRef>() };
-                let owned = unsafe { s_ref.as_str() }.to_owned();
+                let owned = VmString::from_str(unsafe { s_ref.as_str() });
                 self.exec_drop_register(base, args[0]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), owned);
+                    ptr::write(dst_ptr.cast::<VmString>(), owned);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -178,7 +178,7 @@ impl VirtualMachine<'_> {
                 a.push_str(unsafe { b_ref.as_str() });
                 self.exec_drop_register(base, args[1]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), a);
+                    ptr::write(dst_ptr.cast::<VmString>(), a);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -187,7 +187,7 @@ impl VirtualMachine<'_> {
                 let Some((vm_ref, s_ptr)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, fallback_import, args, span);
                 };
-                let s = unsafe { &*s_ptr.cast::<String>() };
+                let s = unsafe { &*s_ptr.cast::<VmString>() };
                 // Transfer `vm_ref`'s lease directly into `VmStrRef`.
                 if args[0].drop_bit_len > 0 {
                     unsafe {
@@ -225,7 +225,7 @@ impl VirtualMachine<'_> {
                 }
                 let ch =
                     unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<char>()) };
-                unsafe { (*s_ptr.cast::<String>()).push(ch) };
+                unsafe { (*s_ptr.cast::<VmString>()).push(ch) };
                 self.exec_drop_register(base, args[0]);
                 Ok(())
             }
@@ -248,7 +248,7 @@ impl VirtualMachine<'_> {
                     ));
                 }
                 let suffix = unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                unsafe { (*s_ptr.cast::<String>()).push_str(suffix.as_str()) };
+                unsafe { (*s_ptr.cast::<VmString>()).push_str(suffix.as_str()) };
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 Ok(())
@@ -271,7 +271,7 @@ impl VirtualMachine<'_> {
                         span,
                     ));
                 }
-                unsafe { (*s_ptr.cast::<String>()).clear() };
+                unsafe { (*s_ptr.cast::<VmString>()).clear() };
                 self.exec_drop_register(base, args[0]);
                 Ok(())
             }
@@ -279,10 +279,10 @@ impl VirtualMachine<'_> {
                 let Some((_, s_ptr)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, fallback_import, args, span);
                 };
-                let cloned = unsafe { &*s_ptr.cast::<String>() }.clone();
+                let cloned = unsafe { &*s_ptr.cast::<VmString>() }.clone();
                 self.exec_drop_register(base, args[0]);
                 unsafe {
-                    ptr::write(dst_ptr.cast::<String>(), cloned);
+                    ptr::write(dst_ptr.cast::<VmString>(), cloned);
                     self.mark_slot_init(base, dst);
                 }
                 Ok(())
@@ -294,7 +294,7 @@ impl VirtualMachine<'_> {
                 ) else {
                     return self.exec_call_native(base, dst, fallback_import, args, span);
                 };
-                let eq = unsafe { *a_ptr.cast::<String>() == *b_ptr.cast::<String>() };
+                let eq = unsafe { *a_ptr.cast::<VmString>() == *b_ptr.cast::<VmString>() };
                 self.exec_drop_register(base, args[0]);
                 self.exec_drop_register(base, args[1]);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), eq) };

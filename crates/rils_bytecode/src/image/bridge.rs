@@ -26,7 +26,7 @@ use crate::{
 };
 
 use super::{
-    RuntimeType, VmLayoutKind,
+    RuntimeType, VmLayoutKind, VmString,
     borrow::{
         BorrowHeader, DynamicRefGuard, VmCallable, VmCallableData, VmRef, VmRefKind, VmSliceRef,
         VmStrRef,
@@ -222,8 +222,8 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
         }))),
         VmLayoutKind::String => {
             let s = match mode {
-                SlotReadMode::Move => unsafe { ptr::read(ptr.cast::<String>()) },
-                SlotReadMode::Snapshot => unsafe { (*ptr.cast::<String>()).clone() },
+                SlotReadMode::Move => unsafe { ptr::read(ptr.cast::<VmString>()) }.into_string(),
+                SlotReadMode::Snapshot => unsafe { (*ptr.cast::<VmString>()).as_str().to_owned() },
             };
             Ok(Value::from(crate::value::native_string(s)))
         }
@@ -656,7 +656,7 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
         VmLayoutKind::String => {
             let s = crate::value::string_payload(&value)
                 .ok_or_else(|| format!("expected string, found {}", value.type_name()))?;
-            unsafe { ptr::write(dst.cast::<String>(), s) };
+            unsafe { ptr::write(dst.cast::<VmString>(), VmString::from_owned(s)) };
             Ok(())
         }
         VmLayoutKind::StrRef => {

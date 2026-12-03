@@ -6,7 +6,7 @@ use rils_execution::value::{HostObject, Value};
 use rils_native::LayoutId;
 
 use super::{
-    LayoutTable, VmLayoutKind,
+    LayoutTable, VmLayoutKind, VmString,
     borrow::{VmCallable, VmRef, VmSliceRef, VmStrRef},
     containers::{RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, VmCursor},
 };
@@ -178,7 +178,7 @@ pub(in crate::image) unsafe fn drop_in_place(
             if unsafe { bit_get(flags, bit_start) } {
                 unsafe {
                     bit_clear(flags, bit_start);
-                    ptr::drop_in_place(ptr.cast::<String>());
+                    ptr::drop_in_place(ptr.cast::<VmString>());
                 }
             }
         }
@@ -369,7 +369,7 @@ pub(in crate::image) unsafe fn drop_fully_initialized(
         | VmLayoutKind::Char
         | VmLayoutKind::Str
         | VmLayoutKind::Slice { .. } => {}
-        VmLayoutKind::String => unsafe { ptr::drop_in_place(ptr.cast::<String>()) },
+        VmLayoutKind::String => unsafe { ptr::drop_in_place(ptr.cast::<VmString>()) },
         VmLayoutKind::StrRef => unsafe { (*ptr.cast::<VmStrRef>()).drop_ref() },
         VmLayoutKind::SliceRef { .. } => unsafe { (*ptr.cast::<VmSliceRef>()).drop_ref() },
         VmLayoutKind::VmRef { .. } => unsafe { (*ptr.cast::<VmRef>()).drop_ref() },
@@ -683,8 +683,8 @@ pub(in crate::image) unsafe fn clone_constant_in_place(
     }
     match &layout.kind {
         VmLayoutKind::String => {
-            let s = unsafe { (*src.cast::<String>()).clone() };
-            unsafe { ptr::write(dst.cast::<String>(), s) };
+            let s = unsafe { (*src.cast::<VmString>()).clone() };
+            unsafe { ptr::write(dst.cast::<VmString>(), s) };
             Ok(())
         }
         VmLayoutKind::StrRef => {
