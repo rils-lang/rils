@@ -509,6 +509,237 @@ impl VirtualMachine<'_> {
                             )?;
                         }
                     },
+                    VmOp::DropVmRef { ref_off, drop_bit } => unsafe {
+                        let flags = base.cast::<u64>();
+                        if raw_ops::bit_get(flags, drop_bit as u16) {
+                            raw_ops::bit_clear(flags, drop_bit as u16);
+                            (*base.add(ref_off as usize).cast::<borrow::VmRef>()).drop_ref();
+                        }
+                    },
+                    VmOp::MoveVmRef {
+                        dst_off,
+                        src_off,
+                        dst_bit,
+                        src_bit,
+                    } => unsafe {
+                        let flags = base.cast::<u64>();
+                        if !raw_ops::bit_get(flags, src_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        raw_ops::bit_clear(flags, src_bit);
+                        let moved =
+                            ptr::read(base.add(usize::from(src_off)).cast::<borrow::VmRef>());
+                        if raw_ops::bit_get(flags, dst_bit) {
+                            (*base.add(usize::from(dst_off)).cast::<borrow::VmRef>()).drop_ref();
+                        }
+                        ptr::write(
+                            base.add(usize::from(dst_off)).cast::<borrow::VmRef>(),
+                            moved,
+                        );
+                        raw_ops::bit_set(flags, dst_bit);
+                    },
+                    VmOp::CloneVmRef {
+                        dst_off,
+                        src_off,
+                        dst_bit,
+                        src_bit,
+                    } => unsafe {
+                        let flags = base.cast::<u64>();
+                        if !raw_ops::bit_get(flags, src_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let cloned = (*base.add(usize::from(src_off)).cast::<borrow::VmRef>())
+                            .clone_ref()
+                            .map_err(|msg| BytecodeError::new(msg, spans[op_pc]))?;
+                        ptr::write(
+                            base.add(usize::from(dst_off)).cast::<borrow::VmRef>(),
+                            cloned,
+                        );
+                        raw_ops::bit_set(flags, dst_bit);
+                    },
+                    VmOp::ReadTagSum {
+                        dst_off,
+                        src_off,
+                        tags,
+                    } => unsafe {
+                        let is_result = (tags & 0x8000) != 0;
+                        let true_tag = tags >> 16;
+                        let false_tag = tags & 0x7FFF;
+                        let ptr = base.add(src_off as usize);
+                        let is_true = if is_result {
+                            ptr::read(ptr.cast::<u32>()) == 0
+                        } else {
+                            *ptr == 1
+                        };
+                        ptr::write(
+                            base.add(dst_off as usize).cast::<u32>(),
+                            if is_true { true_tag } else { false_tag },
+                        );
+                    },
+                    VmOp::ReadTagRefSum {
+                        dst_off,
+                        ref_off,
+                        tags,
+                        cold_idx,
+                    } => unsafe {
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let is_result = (tags & 0x8000) != 0;
+                            let true_tag = tags >> 16;
+                            let false_tag = tags & 0x7FFF;
+                            let ptr = vm_ref.target.as_ptr() as *const u8;
+                            let is_true = if is_result {
+                                ptr::read(ptr.cast::<u32>()) == 0
+                            } else {
+                                *ptr == 1
+                            };
+                            ptr::write(
+                                base.add(usize::from(dst_off)).cast::<u32>(),
+                                if is_true { true_tag } else { false_tag },
+                            );
+                        } else {
+                            let cold = compiled.cold_ops.get_unchecked(usize::from(cold_idx));
+                            self.exec_cold_op(
+                                frame_idx,
+                                base,
+                                plan,
+                                compiled,
+                                cold,
+                                pc,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::ReadTagRefU32 {
+                        dst_off,
+                        ref_off,
+                        cold_idx,
+                    } => unsafe {
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let tag = ptr::read(vm_ref.target.as_ptr().cast::<u32>());
+                            ptr::write(base.add(usize::from(dst_off)).cast::<u32>(), tag);
+                        } else {
+                            let cold = compiled.cold_ops.get_unchecked(usize::from(cold_idx));
+                            self.exec_cold_op(
+                                frame_idx,
+                                base,
+                                plan,
+                                compiled,
+                                cold,
+                                pc,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::ProjectRefField {
+                        dst_off,
+                        src_off,
+                        byte_off,
+                        hdr_delta_mut,
+                        dst_bit,
+                        cold_idx,
+                    } => unsafe {
+                        let vm_ref = *base.add(usize::from(src_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let mutable = (hdr_delta_mut & 0x8000) != 0;
+                            let hdr_delta = hdr_delta_mut & 0x7FFF;
+                            let child_ref = vm_ref
+                                .project_direct(u32::from(byte_off), hdr_delta, mutable)
+                                .map_err(|msg| BytecodeError::new(msg, spans[op_pc]))?;
+                            ptr::write(
+                                base.add(usize::from(dst_off)).cast::<borrow::VmRef>(),
+                                child_ref,
+                            );
+                            raw_ops::bit_set(base.cast::<u64>(), dst_bit);
+                        } else {
+                            let cold = compiled.cold_ops.get_unchecked(usize::from(cold_idx));
+                            self.exec_cold_op(
+                                frame_idx,
+                                base,
+                                plan,
+                                compiled,
+                                cold,
+                                pc,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::ReadRefField4 {
+                        dst_off,
+                        ref_off,
+                        byte_off,
+                        cold_idx,
+                    } => unsafe {
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let v = ptr::read(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(byte_off))
+                                    .cast::<u32>(),
+                            );
+                            ptr::write(base.add(usize::from(dst_off)).cast::<u32>(), v);
+                        } else {
+                            let cold = compiled.cold_ops.get_unchecked(usize::from(cold_idx));
+                            self.exec_read_ref_field_dynamic(base, dst_off, cold, spans[op_pc])?;
+                        }
+                    },
+                    VmOp::ReadRefField8 {
+                        dst_off,
+                        ref_off,
+                        byte_off,
+                        cold_idx,
+                    } => unsafe {
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let v = ptr::read(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(byte_off))
+                                    .cast::<u64>(),
+                            );
+                            ptr::write(base.add(usize::from(dst_off)).cast::<u64>(), v);
+                        } else {
+                            let cold = compiled.cold_ops.get_unchecked(usize::from(cold_idx));
+                            self.exec_read_ref_field_dynamic(base, dst_off, cold, spans[op_pc])?;
+                        }
+                    },
+                    VmOp::ConstructEnum1 {
+                        dst_off,
+                        src_off,
+                        variant_and_payoff,
+                        dst_drop_start,
+                        src_bit_and_size,
+                        dst_drop_len,
+                    } => unsafe {
+                        let dst_base = base.add(usize::from(dst_off));
+                        let variant = u32::from(variant_and_payoff & 0xFF);
+                        let payload_off = usize::from(variant_and_payoff >> 8);
+                        ptr::write(dst_base.cast::<u32>(), variant);
+                        let src_bit = src_bit_and_size & 0x0FFF;
+                        let size_code = src_bit_and_size >> 12;
+                        let flags = base.cast::<u64>();
+                        if src_bit != 0x0FFF {
+                            raw_ops::bit_clear(flags, src_bit);
+                        }
+                        match size_code {
+                            4 => {
+                                let v = ptr::read(base.add(usize::from(src_off)).cast::<u32>());
+                                ptr::write(dst_base.add(payload_off).cast::<u32>(), v);
+                            }
+                            8 => {
+                                let v = ptr::read(base.add(usize::from(src_off)).cast::<u64>());
+                                ptr::write(dst_base.add(payload_off).cast::<u64>(), v);
+                            }
+                            _ => {}
+                        }
+                        if dst_drop_len > 0 {
+                            raw_ops::bits_set_range(flags, dst_drop_start, dst_drop_len);
+                        }
+                    },
                     VmOp::DropLocal { local } => {
                         self.exec_drop_local(base, plan, local);
                     }
@@ -912,6 +1143,52 @@ impl VirtualMachine<'_> {
                     } => {
                         let a = unsafe { ptr::read(base.add(left_off as usize).cast::<i32>()) };
                         if a > imm {
+                            pc = false_target as usize;
+                        }
+                        charge_block_steps!(self, steps_table, spans, pc);
+                    }
+                    VmOp::BranchEqI32 {
+                        left_off,
+                        right_off,
+                        false_target,
+                    } => {
+                        let a = unsafe { ptr::read(base.add(left_off as usize).cast::<i32>()) };
+                        let b = unsafe { ptr::read(base.add(right_off as usize).cast::<i32>()) };
+                        if a != b {
+                            pc = false_target as usize;
+                        }
+                        charge_block_steps!(self, steps_table, spans, pc);
+                    }
+                    VmOp::BranchEqI32Imm {
+                        left_off,
+                        imm,
+                        false_target,
+                    } => {
+                        let a = unsafe { ptr::read(base.add(left_off as usize).cast::<i32>()) };
+                        if a != imm {
+                            pc = false_target as usize;
+                        }
+                        charge_block_steps!(self, steps_table, spans, pc);
+                    }
+                    VmOp::BranchNeI32 {
+                        left_off,
+                        right_off,
+                        false_target,
+                    } => {
+                        let a = unsafe { ptr::read(base.add(left_off as usize).cast::<i32>()) };
+                        let b = unsafe { ptr::read(base.add(right_off as usize).cast::<i32>()) };
+                        if a == b {
+                            pc = false_target as usize;
+                        }
+                        charge_block_steps!(self, steps_table, spans, pc);
+                    }
+                    VmOp::BranchNeI32Imm {
+                        left_off,
+                        imm,
+                        false_target,
+                    } => {
+                        let a = unsafe { ptr::read(base.add(left_off as usize).cast::<i32>()) };
+                        if a == imm {
                             pc = false_target as usize;
                         }
                         charge_block_steps!(self, steps_table, spans, pc);
