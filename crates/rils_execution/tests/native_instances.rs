@@ -926,12 +926,13 @@ fn generic_instance_fields_keep_reference_and_callback_identities() {
         vec![("item", Value::from_reference(reference.clone()))],
     );
     assert!(value.contains_local_reference(&environment));
-    let copied = value.clone_owned().unwrap();
-    drop(value);
-    let Some(extracted) = (place(&copied).field("item").unwrap().take().unwrap()).as_reference()
+    assert!(!value.is_copy());
+    assert!(value.clone_owned().is_err());
+    let Some(extracted) = (place(&value).field("item").unwrap().take().unwrap()).as_reference()
     else {
         panic!("reference")
     };
+    drop(value);
     assert!(Rc::ptr_eq(&extracted, &reference));
     extracted
         .write(Value::from(rils_execution::value::native_i32(42)))

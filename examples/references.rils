@@ -17,9 +17,8 @@ let mut counter = Counter { value: 0 };
 
 {
     let first = &mut counter.value;
-    let second = &mut counter.value;
     add(first, 20);
-    add(second, 22);
+    add(first, 22);
 }
 
 let copied = Clone::clone(&counter);

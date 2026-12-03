@@ -4,15 +4,17 @@ fn converted(values: &Vec<i32>) -> Iter<&i32> {
 let mut values = Vec::from([20, 21]);
 let mut total = 0;
 {
-    let first = &mut values[0];
-    let second = &mut values[1];
-    let mut cursor = Vec::from([first, second]).into_iter().into_iter();
+    let mut first_val = values[0];
+    let mut second_val = values[1];
+    let mut cursor = Vec::from([&mut first_val, &mut second_val]).into_iter().into_iter();
     loop {
         match cursor.next() {
             Some(value) => { *value = *value + 1; },
             None => { break; }
         }
     }
+    values[0] = first_val;
+    values[1] = second_val;
 }
 {
     let cursor = converted(&values);

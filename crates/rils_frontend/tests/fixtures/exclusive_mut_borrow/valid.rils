@@ -1,0 +1,35 @@
+struct Pair {
+    x: i32,
+    y: i32,
+}
+
+fn add(r: &mut i32, n: i32) {
+    *r = *r + n;
+}
+
+fn valid_nll_patterns() {
+    let mut x = 0;
+    let r = &mut x;
+    add(r, 1);
+    add(r, 2);
+    let s: &i32 = r;
+    let _ = *s;
+    let r2: &mut i32 = r;
+    *r2 = 3;
+
+    let mut p = Pair { x: 1, y: 2 };
+    let px = &mut p.x;
+    let py = &mut p.y;
+    *px = 10;
+    *py = 20;
+
+    let mut a = 1;
+    let mut b = 2;
+    let mut cur = &mut a;
+    let mut i = 0;
+    while i < 2 {
+        *cur = *cur + 1;
+        cur = &mut b;
+        i = i + 1;
+    }
+}

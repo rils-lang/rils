@@ -4,6 +4,6 @@ let number = 42;
     let mut inner = shared;
     let mut reference = &mut inner;
     let outer = &mut reference;
-    let extracted = *outer;
+    let extracted: &mut &i32 = *outer;
 }
 number

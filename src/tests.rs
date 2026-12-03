@@ -840,12 +840,13 @@ fn field_places_enforce_mutability_types_and_active_references() {
             {
                 let field = &mut outer.inner.value;
                 outer.inner = Inner { value: 2 };
+                *field = 3;
             }
         "#,
     )
     .unwrap_err();
     assert!(
-        borrowed.to_string().contains("while it is referenced"),
+        borrowed.to_string().contains("borrowed") || borrowed.to_string().contains("referenced"),
         "{borrowed}"
     );
 }
@@ -1529,14 +1530,32 @@ fn copy_structs_duplicate_their_storage() {
 
 #[test]
 fn multiple_mutable_references_share_a_local_storage_slot() {
+    let error = eval_value(
+        r#"
+            let mut value = 1;
+            {
+                let first: &mut i32 = &mut value;
+                let second: &mut i32 = &mut value;
+                *first = 20;
+                *second = *second + 22;
+            }
+            value
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("more than once at a time"),
+        "{error}"
+    );
+
     assert_eq!(
         integer(
             r#"
                 let mut value = 1;
                 {
                     let first: &mut i32 = &mut value;
-                    let second: &mut i32 = &mut value;
                     *first = 20;
+                    let second: &mut i32 = &mut *first;
                     *second = *second + 22;
                 }
                 value
@@ -1548,6 +1567,25 @@ fn multiple_mutable_references_share_a_local_storage_slot() {
 
 #[test]
 fn multiple_mutable_references_can_target_a_struct_field() {
+    let error = eval_value(
+        r#"
+            struct Counter { value: i32 }
+            let mut counter = Counter { value: 0 };
+            {
+                let first = &mut counter.value;
+                let second: &mut i32 = &mut counter.value;
+                *first = 20;
+                *second = *second + 22;
+            }
+            counter.value
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("more than once at a time"),
+        "{error}"
+    );
+
     assert_eq!(
         integer(
             r#"
@@ -1555,8 +1593,8 @@ fn multiple_mutable_references_can_target_a_struct_field() {
                 let mut counter = Counter { value: 0 };
                 {
                     let first = &mut counter.value;
-                    let second: &mut i32 = &mut counter.value;
                     *first = 20;
+                    let second: &mut i32 = &mut counter.value;
                     *second = *second + 22;
                 }
                 counter.value
@@ -1575,11 +1613,15 @@ fn field_references_keep_the_owner_storage_stable() {
             {
                 let text = &message.text;
                 let moved = message;
+                let _ = text.len();
             }
         "#,
     )
     .unwrap_err();
-    assert!(moved.to_string().contains("while it is referenced"));
+    assert!(
+        moved.to_string().contains("borrowed") || moved.to_string().contains("referenced"),
+        "{moved}"
+    );
 
     let replaced = eval_value(
         r#"
@@ -1588,11 +1630,15 @@ fn field_references_keep_the_owner_storage_stable() {
             {
                 let value = &counter.value;
                 counter = Counter { value: 2 };
+                let _ = *value;
             }
         "#,
     )
     .unwrap_err();
-    assert!(replaced.to_string().contains("field") && replaced.to_string().contains("referenced"));
+    assert!(
+        replaced.to_string().contains("borrowed") || replaced.to_string().contains("referenced"),
+        "{replaced}"
+    );
 }
 
 #[test]
@@ -1707,11 +1753,25 @@ fn reference_parameters_can_mutate_their_owner() {
 #[test]
 fn references_prevent_moves_but_not_in_place_assignment() {
     let borrowed =
-        eval_value(r#"let text = "hello"; { let reference = &text; text; }"#).unwrap_err();
-    assert!(borrowed.to_string().contains("while it is referenced"));
+        eval_value(r#"let text = "hello"; { let reference = &text; let moved = text; let _ = reference.len(); }"#)
+            .unwrap_err();
+    assert!(
+        borrowed.to_string().contains("borrowed") || borrowed.to_string().contains("referenced"),
+        "{borrowed}"
+    );
+
+    let assign_while_borrowed =
+        eval_value("let mut value = 1; { let reference = &mut value; value = 42; *reference }")
+            .unwrap_err();
+    assert!(
+        assign_while_borrowed.to_string().contains("borrowed"),
+        "{assign_while_borrowed}"
+    );
 
     assert_eq!(
-        integer("let mut value = 1; { let reference = &mut value; value = 42; *reference }"),
+        integer(
+            "let mut value = 1; { let reference = &mut value; *reference = 2; value = 42; value }"
+        ),
         42
     );
 }
@@ -1729,7 +1789,7 @@ fn references_cannot_escape_or_enter_owned_types() {
         "let value = 1; let global = &value;",
         "struct Invalid { value: &i32 }",
         "let escaped = { let value = 1; &value };",
-        "fn outer() { let value = 1; let reference = &value; fn nested() {} } outer()",
+        "fn outer() { let value = 1; let reference = &value; fn nested() {} let _ = *reference; } outer()",
     ] {
         let error = eval_value(source).unwrap_err();
         assert!(
@@ -2877,11 +2937,11 @@ fn collections_support_search_and_owned_vec_mutation() {
     assert!(error.to_string().contains("out of bounds"));
 
     let error = eval_value(
-        "fn mutate() { let mut values = Vec::from([1, 2]); let item = &values[0usize]; values.remove(0usize); } mutate();",
+        "fn mutate() { let mut values = Vec::from([1, 2]); let item = &values[0usize]; values.remove(0usize); let _ = *item; } mutate();",
     )
     .expect_err("reordering with an active element reference must fail");
     assert!(
-        error.to_string().contains("referenced"),
+        error.to_string().contains("borrowed") || error.to_string().contains("referenced"),
         "unexpected error: {error}"
     );
 }
@@ -3097,27 +3157,32 @@ fn collection_mutation_respects_active_element_references() {
         r#"
             {
                 let mut values = [1, 2];
-                let item = &mut values[0];
-                values[0] = 3;
-            }
-        "#,
-    )
-    .unwrap_err();
-    assert!(assign.to_string().contains("while it is referenced"));
-
-    let pop = eval_value(
-        r#"
-            {
-                let mut values = Vec::from([1]);
-                let item = &mut values[0];
-                values.pop();
+                let item = &mut values[0usize];
+                values[0usize] = 3;
+                *item = 4;
             }
         "#,
     )
     .unwrap_err();
     assert!(
-        pop.to_string()
-            .contains("cannot structurally mutate a sequence while an element is referenced")
+        assign.to_string().contains("borrowed") || assign.to_string().contains("referenced"),
+        "{assign}"
+    );
+
+    let pop = eval_value(
+        r#"
+            {
+                let mut values = Vec::from([1]);
+                let item = &mut values[0usize];
+                values.pop();
+                *item = 2;
+            }
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        pop.to_string().contains("borrow") || pop.to_string().contains("referenced"),
+        "{pop}"
     );
 }
 

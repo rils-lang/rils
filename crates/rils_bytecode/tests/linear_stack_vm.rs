@@ -50,16 +50,37 @@ fn sibling_field_borrows_allow_disjoint_mutation_and_reject_whole_overwrite() {
         assert_eq!(value.get_cloned::<usize>(), Ok(28usize), "{backend}");
     }
 
+    let conflicting = r#"
+        struct Pair { a: usize, b: string }
+        fn overwrite_pair(whole: &mut Pair, field: &mut usize) -> usize {
+            *whole = Pair { a: 2usize, b: "y" };
+            *field
+        }
+        fn run() -> usize {
+            let mut p = Pair { a: 1usize, b: "x" };
+            let whole = &mut p;
+            let field = &mut p.a;
+            overwrite_pair(whole, field)
+        }
+        run()
+    "#;
+    for err in [
+        compile(conflicting)
+            .err()
+            .expect("conflicting borrow must fail")
+            .to_string(),
+        rils_runtime::eval_value(conflicting)
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(
+            err.contains("borrow") || err.contains("referenced"),
+            "expected borrow rejection, got: {err}"
+        );
+    }
+
     let linked = compile(source).unwrap().link_standard().unwrap();
     let mut vm = linked.instantiate().unwrap();
-    let err = vm
-        .call("overwrite_while_field_borrowed", vec![])
-        .unwrap_err();
-    assert!(
-        err.message.contains("referenced"),
-        "expected borrow rejection, got: {err}"
-    );
-    // Instance remains clean and usable after borrow error unwind.
     assert_eq!(
         vm.call("sibling_mutation_works", vec![])
             .unwrap()
@@ -93,22 +114,60 @@ fn external_ref_bridge_supports_vec_writeback_and_enforces_borrow_and_escape_rul
     let source = include_str!("fixtures/linear_stack_vm/external_ref_vec_bridge.rils");
     assert_parity_i32(source, 100);
 
+    let move_blocked = r#"
+        fn move_blocked_while_in_vec() -> string {
+            let mut s = "live";
+            let mut refs: Vec<&mut string> = Vec::new();
+            refs.push(&mut s);
+            let moved = s;
+            let _ = refs.len();
+            moved
+        }
+        move_blocked_while_in_vec()
+    "#;
+    for move_err in [
+        compile(move_blocked)
+            .err()
+            .expect("move while borrowed must fail")
+            .to_string(),
+        rils_runtime::eval_value(move_blocked)
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(
+            move_err.contains("borrowed") || move_err.contains("referenced"),
+            "expected move rejection while in Vec, got: {move_err}"
+        );
+    }
+
+    let escape_source = r#"
+        fn escape_vec_of_local_ref() -> Vec<&mut i32> {
+            let mut local = 9;
+            let mut refs: Vec<&mut i32> = Vec::new();
+            refs.push(&mut local);
+            refs
+        }
+        escape_vec_of_local_ref()
+    "#;
+    for escape_err in [
+        compile(escape_source)
+            .err()
+            .expect("local-ref escape must fail")
+            .to_string(),
+        rils_runtime::eval_value(escape_source)
+            .unwrap_err()
+            .to_string(),
+    ] {
+        assert!(
+            escape_err.contains("escape")
+                || escape_err.contains("local")
+                || escape_err.contains("reference"),
+            "expected local-ref escape rejection, got: {escape_err}"
+        );
+    }
+
     let linked = compile(source).unwrap().link_standard().unwrap();
     let mut vm = linked.instantiate().unwrap();
-
-    let move_err = vm.call("move_blocked_while_in_vec", vec![]).unwrap_err();
-    assert!(
-        move_err.message.contains("referenced"),
-        "expected move rejection while in Vec, got: {move_err}"
-    );
-
-    let escape_err = vm.call("escape_vec_of_local_ref", vec![]).unwrap_err();
-    assert!(
-        escape_err.message.contains("escape")
-            || escape_err.message.contains("local")
-            || escape_err.message.contains("reference"),
-        "expected local-ref escape rejection, got: {escape_err}"
-    );
 
     assert_eq!(
         vm.call("vec_mut_refs_write_back", vec![])

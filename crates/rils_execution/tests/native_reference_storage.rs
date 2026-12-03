@@ -121,7 +121,13 @@ fn reference_reads_copy_values_but_never_clone_noncopy_payloads() {
             false,
         )));
         let nested = Rc::new(ReferenceValue::new_storage(nested_slot, false));
-        assert!(nested.read().unwrap_err().contains("shared reference"));
+        let nested_error = nested.read().unwrap_err();
+        assert!(
+            nested_error.contains("shared reference")
+                || nested_error.contains("cannot be read")
+                || nested_error.contains("non-Copy"),
+            "{nested_error}"
+        );
         let copied_reference = nested.projection_next().unwrap().unwrap();
         assert!(!copied_reference.mutable);
         let writing = slot.borrow_mut();
@@ -158,7 +164,22 @@ fn copied_native_leases_block_moves_until_the_last_copy_drops() {
         Value::from(rils_execution::value::native_string("owned")),
         true,
     )));
-    let reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+    let mut_reference =
+        Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+    assert!(matches!(mut_reference, Value::Dynamic(_)));
+    assert!(!mut_reference.is_copy());
+    let mut mut_binding = initialized(mut_reference, false);
+    let moved_mut = mut_binding.take().unwrap();
+    assert!(mut_binding.take().is_err());
+    moved_mut
+        .as_reference()
+        .unwrap()
+        .write(Value::from(rils_execution::value::native_string("changed")))
+        .unwrap();
+    drop(moved_mut);
+
+    let reference =
+        Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), false)));
     assert!(matches!(reference, Value::Dynamic(_)));
     assert!(reference.is_copy());
     let mut binding = initialized(reference, false);
@@ -166,11 +187,6 @@ fn copied_native_leases_block_moves_until_the_last_copy_drops() {
     let second = binding.take().unwrap();
     binding.clear();
     assert!(slot.borrow_mut().take().is_err());
-    first
-        .as_reference()
-        .unwrap()
-        .write(Value::from(rils_execution::value::native_string("changed")))
-        .unwrap();
     assert!(second.as_reference().unwrap().read().is_err());
     assert!(
         second
@@ -201,15 +217,28 @@ fn composed_reference_copies_preserve_identity_type_and_local_origin() {
         None,
     );
     let slot = environment.borrow().slot("number").unwrap();
+    let shared = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), false)));
+    let shared_ty = Type::of_value(&shared).unwrap();
+    let shared_tuple = TypedStorageContext::new(&[], &[])
+        .construct_tuple(
+            &Type::Tuple(vec![shared_ty.clone()]),
+            vec![shared.clone_owned().unwrap()],
+        )
+        .unwrap();
+    let shared_tuple = shared_tuple.clone_owned().unwrap();
+    assert!(shared_tuple.is_copy());
+    assert!(shared_tuple.contains_reference());
+    assert!(shared_tuple.contains_local_reference(&environment));
+    drop(shared_tuple);
+    drop(shared);
+
     let reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, true)));
     let ty = Type::of_value(&reference).unwrap();
     let tuple = TypedStorageContext::new(&[], &[])
-        .construct_tuple(
-            &Type::Tuple(vec![ty.clone()]),
-            vec![reference.clone_owned().unwrap()],
-        )
+        .construct_tuple(&Type::Tuple(vec![ty.clone()]), vec![reference])
         .unwrap();
-    let tuple = tuple.clone_owned().unwrap();
+    assert!(!tuple.is_copy());
+    assert!(tuple.clone_owned().is_err());
     assert!(tuple.contains_reference());
     assert!(tuple.contains_local_reference(&environment));
     let Value::Dynamic(tuple) = tuple else {
@@ -222,7 +251,6 @@ fn composed_reference_copies_preserve_identity_type_and_local_origin() {
         .take()
         .unwrap();
     assert_eq!(Type::of_value(&decoded), Some(ty));
-    assert!(decoded == reference);
     assert!(decoded.contains_local_reference(&environment));
     decoded
         .as_reference()
@@ -230,10 +258,19 @@ fn composed_reference_copies_preserve_identity_type_and_local_origin() {
         .write(Value::from(rils_execution::value::native_i32(42)))
         .unwrap();
     assert_eq!(
-        reference
+        decoded
             .as_reference()
             .unwrap()
             .read()
+            .unwrap()
+            .get_cloned::<i32>()
+            .ok(),
+        Some(42)
+    );
+    assert_eq!(
+        environment
+            .borrow()
+            .get("number")
             .unwrap()
             .get_cloned::<i32>()
             .ok(),

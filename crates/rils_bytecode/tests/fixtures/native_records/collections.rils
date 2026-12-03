@@ -18,8 +18,9 @@ fn run() -> i32 {
     assert!(data.values.pop().unwrap() == 9);
     {
         let first = &mut data.values;
-        let second = &mut data.values;
-        first.push(13); second.push(17);
+        first.push(13);
+        let second = &mut *first;
+        second.push(17);
     }
     let mut total = 0;
     for item in data.values.iter() { total = total + *item; }

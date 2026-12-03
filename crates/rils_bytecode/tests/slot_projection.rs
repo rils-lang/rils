@@ -71,12 +71,29 @@ fn slot_projection_leases_reject_invalid_operations_at_execution() {
             &["borrowed", "referenced", "BorrowedTarget", "iteration"][..],
         ),
     ] {
-        for (backend, result) in executions(name, source) {
-            let error = result.unwrap_err();
-            assert!(
-                messages.iter().any(|message| error.contains(message)),
-                "{backend}, {name}: {error}"
-            );
+        let interp_err = rils_runtime::eval_value(source).unwrap_err().to_string();
+        assert!(
+            messages.iter().any(|message| interp_err.contains(message)),
+            "interpreter, {name}: {interp_err}"
+        );
+        match compile(source) {
+            Err(error) => {
+                let error = error.to_string();
+                assert!(
+                    messages.iter().any(|message| error.contains(message)),
+                    "compile, {name}: {error}"
+                );
+            }
+            Ok(module) => {
+                let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+                for (backend, module) in [("VM", module), ("loaded VM", loaded)] {
+                    let error = module.execute_value().unwrap_err().to_string();
+                    assert!(
+                        messages.iter().any(|message| error.contains(message)),
+                        "{backend}, {name}: {error}"
+                    );
+                }
+            }
         }
     }
 }

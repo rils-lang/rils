@@ -3,8 +3,8 @@ let mut item = Item { value: 1 };
 {
     let pair = (&mut item, 0);
     let first = &mut pair.0.value;
-    let second = &mut pair.0.value;
     *first = 10;
-    *second = *first + 32;
+    let second = &mut pair.0.value;
+    *second = *second + 32;
 }
 item.value

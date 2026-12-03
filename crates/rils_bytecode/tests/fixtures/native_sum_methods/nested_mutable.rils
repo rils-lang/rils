@@ -9,13 +9,14 @@ fn run() -> i32 {
     let mut table = Table { rows: rows };
     {
         let first = &mut table.rows[0usize].item;
-        let second = &mut table.rows[0usize].item;
         let previous = first.replace(Item { text: "second", number: 20 }).unwrap();
         assert!(previous.text == "first");
+        let second = &mut *first;
         let current = second.take().unwrap();
         assert!(current.text == "second");
         assert!(first.is_none());
-        assert!(second.replace(Item { text: "restored", number: 30 }).is_none());
+        let third = &mut *first;
+        assert!(third.replace(Item { text: "restored", number: 30 }).is_none());
     }
     let restored = table.rows[0usize].item.take().unwrap();
     let untouched = table.rows[1usize].item.take().unwrap();

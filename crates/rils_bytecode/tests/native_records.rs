@@ -290,14 +290,30 @@ fn standard_io_errors_and_their_kinds_are_native_instances() {
 #[test]
 fn native_collection_receivers_retain_element_leases() {
     let source = include_str!("fixtures/native_records/referenced_collection.rils");
-    let module = compile(source).unwrap();
-    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
-    let errors = [
-        eval_value(source).unwrap_err().to_string(),
-        module.execute_value().unwrap_err().to_string(),
-        loaded.execute_value().unwrap_err().to_string(),
-    ];
-    for error in errors {
-        assert!(error.contains("referenced"), "{error}");
+    let interp_err = eval_value(source).unwrap_err().to_string();
+    assert!(
+        interp_err.contains("referenced") || interp_err.contains("borrow"),
+        "{interp_err}"
+    );
+    match compile(source) {
+        Err(error) => {
+            let msg = error.to_string();
+            assert!(
+                msg.contains("referenced") || msg.contains("borrow"),
+                "{msg}"
+            );
+        }
+        Ok(module) => {
+            let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+            for error in [
+                module.execute_value().unwrap_err().to_string(),
+                loaded.execute_value().unwrap_err().to_string(),
+            ] {
+                assert!(
+                    error.contains("referenced") || error.contains("borrow"),
+                    "{error}"
+                );
+            }
+        }
     }
 }

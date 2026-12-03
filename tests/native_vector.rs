@@ -87,8 +87,8 @@ fn native_vec_index_references_allow_sequential_alias_writes() {
         let mut values: Vec<i32> = Vec::new();
         values.push(3);
         let first = &mut values[0];
-        let second = &mut values[0];
         *first = 7;
+        let second = &mut values[0];
         *second = 9;
         values[0]
     "#;
@@ -138,10 +138,12 @@ fn native_vec_methods_and_borrowed_iteration_match_backends() {
 #[test]
 fn native_vec_rejects_growth_while_element_is_borrowed() {
     let source = "fn result() -> i32 { let mut v: Vec<i32> = Vec::new(); v.push(1); let item = &v[0]; v.push(2); *item } result()";
-    let compiled = compile(source).unwrap();
     for error in [
         eval_value(source).unwrap_err().to_string(),
-        compiled.execute_value().unwrap_err().to_string(),
+        compile(source)
+            .err()
+            .expect("compilation must fail")
+            .to_string(),
     ] {
         assert!(
             error.contains("structural") || error.contains("borrow"),
@@ -271,10 +273,12 @@ fn native_vec_moves_user_records_into_push_and_insert() {
 #[test]
 fn native_string_vec_rejects_growth_during_borrowed_iteration() {
     let source = "fn result() -> usize { let mut v: Vec<string> = Vec::new(); v.push(\"first\"); let mut it = v.iter(); let item = it.next().unwrap(); v.push(\"second\"); item.len() } result()";
-    let compiled = compile(source).unwrap();
     for error in [
         eval_value(source).unwrap_err().to_string(),
-        compiled.execute_value().unwrap_err().to_string(),
+        compile(source)
+            .err()
+            .expect("compilation must fail")
+            .to_string(),
     ] {
         assert!(
             error.contains("structural") || error.contains("borrow"),
@@ -384,11 +388,13 @@ fn nested_non_copy_borrowed_reads_use_recursive_native_clone() {
 
 #[test]
 fn nested_non_copy_borrow_preserves_structural_mutation_rule() {
-    let source = "fn result() -> usize { let mut v: Vec<Option<string>> = Vec::new(); v.push(Some(\"first\")); let item = &v[0]; v.push(Some(\"second\")); 0usize } result()";
-    let compiled = compile(source).unwrap();
+    let source = "fn result() -> usize { let mut v: Vec<Option<string>> = Vec::new(); v.push(Some(\"first\")); let item = &v[0]; v.push(Some(\"second\")); let _ = item.is_some(); 0usize } result()";
     for error in [
         eval_value(source).unwrap_err().to_string(),
-        compiled.execute_value().unwrap_err().to_string(),
+        compile(source)
+            .err()
+            .expect("compilation must fail")
+            .to_string(),
     ] {
         assert!(
             error.contains("structural") || error.contains("borrow"),

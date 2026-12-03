@@ -5,9 +5,9 @@ fn check() -> bool {
     let original = optional.unwrap();
     let mut copied = original;
     copied[0usize] = 8;
-    let reader = &copied[1usize];
     let writer = &mut copied[1usize];
     *writer = 9;
+    let reader = &copied[1usize];
     let expected = 8;
     if *reader != 9 || original[0usize] != 3 || copied.len() != 2usize || !copied.contains(&expected) { return false; }
     let mut sum = 0;
@@ -38,7 +38,7 @@ fn check() -> bool {
     let mut target = 11;
     let references: Option<[&mut i32; 1]> = Some([&mut target]);
     let refs = references.unwrap();
-    let access = refs[0usize];
+    let access: &mut i32 = refs[0usize];
     *access = 12;
     size == 11usize && target == 12
 }

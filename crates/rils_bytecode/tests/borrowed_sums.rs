@@ -71,17 +71,31 @@ fn replacing_a_sum_with_borrowed_children_is_rejected_in_every_backend() {
     ] {
         let error = eval_value(source).unwrap_err().to_string();
         assert!(
-            error.contains("BorrowedTarget") || error.contains("referenced"),
+            error.contains("BorrowedTarget")
+                || error.contains("referenced")
+                || error.contains("borrowed"),
             "interpreter: {error}"
         );
-        let module = compile(source).unwrap();
-        let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
-        for module in [module, loaded] {
-            let error = module.execute_value().unwrap_err().to_string();
-            assert!(
-                error.contains("BorrowedTarget") || error.contains("referenced"),
-                "VM: {error}"
-            );
+        match compile(source) {
+            Err(error) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains("borrowed") || message.contains("referenced"),
+                    "compile: {message}"
+                );
+            }
+            Ok(module) => {
+                let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+                for module in [module, loaded] {
+                    let error = module.execute_value().unwrap_err().to_string();
+                    assert!(
+                        error.contains("BorrowedTarget")
+                            || error.contains("referenced")
+                            || error.contains("borrowed"),
+                        "VM: {error}"
+                    );
+                }
+            }
         }
     }
 }

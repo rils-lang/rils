@@ -2,6 +2,6 @@ pub fn check() -> usize {
     let source = Vec::from(["one", "three", "seven"]);
     let mut borrowed = source.iter();
     let selected = borrowed.nth(1usize).unwrap();
-    let remaining = borrowed.count();
+    let remaining = source.into_iter().count();
     selected.len() + remaining
 }

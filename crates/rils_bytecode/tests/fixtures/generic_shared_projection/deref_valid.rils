@@ -1,5 +1,5 @@
 fn borrow_once<T: Copy>(input: &mut &mut T) {
-    let intermediate = *input;
+    let intermediate: &mut T = *input;
 }
 {
     let number = 42;

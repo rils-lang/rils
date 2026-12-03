@@ -1,0 +1,108 @@
+struct Pair {
+    x: i32,
+    y: i32,
+}
+
+fn add(target: &mut i32, delta: i32) {
+    *target = *target + delta;
+}
+
+fn read_ref(target: &i32) -> i32 {
+    *target
+}
+
+fn bump_pair(pair: &mut Pair) -> i32 {
+    let rx = &mut pair.x;
+    let ry = &mut pair.y;
+    *rx = *rx + 10;
+    *ry = *ry + 20;
+    *rx + *ry
+}
+
+fn run() -> i32 {
+    // 1. Sequential NLL borrows and implicit reborrow across repeated calls + downgrade
+    let mut x = 1;
+    let r = &mut x;
+    add(r, 4);
+    add(r, 5);
+    let shared: &i32 = r;
+    assert!(*shared == 10);
+    assert!(read_ref(r) == 10);
+    let r2: &mut i32 = r;
+    *r2 = *r2 + 2;
+    assert!(*r == 12);
+
+    // 2. NLL early drop releases runtime lease before owned move and Vec structural mutation
+    let mut text = "hello";
+    let r_text = &mut text;
+    *r_text = "world";
+    let moved_text = text;
+    assert!(moved_text == "world");
+
+    let mut items = Vec::from([1, 2, 3]);
+    let elem = &mut items[0usize];
+    *elem = 10;
+    items.push(4);
+    assert!(items.len() == 4usize && items[0usize] == 10);
+
+    // 3. Disjoint struct fields, disjoint tuple fields, and split reborrow through &mut Pair
+    let mut p = Pair { x: 1, y: 2 };
+    {
+        let px = &mut p.x;
+        let py = &mut p.y;
+        *px = *px + 3;
+        *py = *py + 4;
+    }
+    assert!(p.x == 4 && p.y == 6);
+    assert!(bump_pair(&mut p) == 40);
+
+    let mut tuple = (3, 7);
+    {
+        let t0 = &mut tuple.0;
+        let t1 = &mut tuple.1;
+        *t0 = *t0 + 1;
+        *t1 = *t1 + 2;
+    }
+    assert!(tuple.0 == 4 && tuple.1 == 9);
+
+    // 4. Explicit reborrow freeze released at NLL last use of child reborrow
+    let mut z = 5;
+    let outer = &mut z;
+    let inner = &mut *outer;
+    *inner = 8;
+    *outer = *outer + 2;
+    assert!(z == 10);
+
+    // 5. Double dereference through nested references (BytecodeProjection::Deref)
+    let mut base = 6;
+    let mut mid = &mut base;
+    let top = &mut mid;
+    **top = **top + 4;
+    assert!(base == 10);
+
+    // 6. Match scrutinee implicit reborrow without moving &mut Option<i32>
+    let mut opt: Option<i32> = Some(7);
+    let r_opt = &mut opt;
+    match r_opt {
+        Some(v) => { *v = *v + 3; }
+        None => {}
+    }
+    assert!(r_opt.is_some());
+    assert!(opt == Some(10));
+
+    // 7. Reassigning a mutable reference binding across loop iterations
+    let mut a = 1;
+    let mut b = 2;
+    let mut cursor = &mut a;
+    let mut step = 0;
+    while step < 2 {
+        *cursor = *cursor + 5;
+        cursor = &mut b;
+        step = step + 1;
+    }
+    assert!(a == 6 && b == 7);
+
+    x + p.x + p.y + tuple.0 + tuple.1 + z + base + a + b
+}
+
+run()

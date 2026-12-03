@@ -13,9 +13,9 @@ impl Toggle for bool { fn toggle(&mut self) { *self = !*self; } }
     assert!(borrowed.indirect() == 42);
     let mut flag = false;
     let first = &mut flag;
-    let second = &mut flag;
     first.toggle();
     assert!(flag);
+    let second = &mut flag;
     second.toggle();
     !flag
 }

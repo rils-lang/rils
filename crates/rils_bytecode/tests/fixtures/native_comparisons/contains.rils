@@ -12,8 +12,8 @@ fn run() -> i32 {
     assert!(texts.contains(&needle.text));
     {
         let first = &mut items[0];
-        let second = &mut items[0];
         assert!(texts.contains(&first.text));
+        let second = &mut *first;
         second.count = 43;
         assert!(first.count == 43);
     }

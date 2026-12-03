@@ -12,9 +12,9 @@ fn check() -> bool {
     let mut pair = values.pop().unwrap();
     let first = pair.0;
     pair.0 = "replacement";
-    let reader = &pair.1;
     let writer = &mut pair.1;
     *writer = 9;
+    let reader = &pair.1;
     if *reader != 9 || first.len() != 5usize || pair.0.len() != 11usize { return false; }
     let result: Result<(Item, i32), string> = Ok((Item { value: "item" }, 12));
     let result_pair = result.unwrap();
