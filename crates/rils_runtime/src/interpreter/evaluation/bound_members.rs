@@ -147,8 +147,11 @@ impl Interpreter {
     ) -> Result<Value, RuntimeError> {
         use rils_builtins::ReceiverMode;
         let mutable = match mode {
-            Some(ReceiverMode::Shared | ReceiverMode::Mutable) if borrowed => {
-                return self.evaluate(object, environment.clone());
+            Some(ReceiverMode::Shared) if borrowed => {
+                return self.reborrow_method_receiver(object, false, span, environment);
+            }
+            Some(ReceiverMode::Mutable) if borrowed => {
+                return self.reborrow_method_receiver(object, true, span, environment);
             }
             Some(ReceiverMode::Shared) => false,
             Some(ReceiverMode::Mutable) => true,
@@ -156,5 +159,37 @@ impl Interpreter {
         };
         self.value_place(object, environment, span)?
             .borrow(mutable, span)
+    }
+
+    fn reborrow_method_receiver(
+        &mut self,
+        object: &Expr,
+        mutable: bool,
+        span: Span,
+        environment: &EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
+        if matches!(
+            object,
+            Expr::Variable { .. }
+                | Expr::Path { .. }
+                | Expr::Member { .. }
+                | Expr::Index { .. }
+                | Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    ..
+                }
+        ) {
+            return self
+                .resolve_deref_operand(object, environment, span, true)?
+                .borrow(mutable, span);
+        }
+        let value = self.evaluate(object, environment.clone())?;
+        if let Some(reference) = value.as_reference() {
+            let reborrowed = reference
+                .reborrow(mutable)
+                .map_err(|message| RuntimeError::new(message, span))?;
+            return Ok(Value::from_reference(Rc::new(reborrowed)));
+        }
+        Ok(value)
     }
 }

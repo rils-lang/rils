@@ -17,8 +17,9 @@ impl Inferencer<'_> {
         else {
             return;
         };
-        let mut substitutions = HashMap::new();
-        infer_type_variables(&return_type, expected, &mut substitutions);
+        let mut return_subs = HashMap::new();
+        infer_type_variables(&return_type, expected, &mut return_subs);
+        let mut substitutions = return_subs.clone();
         for (parameter, argument) in parameters.iter().zip(arguments) {
             let id = self.expression_ids.id(argument);
             if let Some(actual) = self.result.expression_types_by_id.get(&id) {
@@ -28,7 +29,13 @@ impl Inferencer<'_> {
             }
         }
         for (parameter, argument) in parameters.iter().zip(arguments) {
-            self.apply_expected_type(argument, &parameter.substitute(&substitutions));
+            let allow_reborrow =
+                matches!(parameter.substitute(&return_subs), Type::Reference { .. });
+            self.apply_expected_type_mode(
+                argument,
+                &parameter.substitute(&substitutions),
+                allow_reborrow,
+            );
         }
         self.record_compatible_type(expression, expected);
     }

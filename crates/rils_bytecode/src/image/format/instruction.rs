@@ -22,6 +22,9 @@ pub(super) fn write_place(writer: &mut Writer, place: &BytecodePlace) -> Result<
                 writer.u8(3);
                 writer.index(*index, "tuple field")?;
             }
+            BytecodeProjection::Deref => {
+                writer.u8(4);
+            }
         }
     }
     Ok(())
@@ -40,6 +43,7 @@ pub(super) fn read_place(reader: &mut Reader<'_>) -> Result<BytecodePlace> {
                 index: reader.index()?,
             },
             3 => BytecodeProjection::TupleField(reader.index()?),
+            4 => BytecodeProjection::Deref,
             value => {
                 return Err(BytecodeFormatError::new(format!(
                     "invalid projection tag {value}"

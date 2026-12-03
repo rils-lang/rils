@@ -7,7 +7,19 @@ mod returns;
 
 impl Inferencer<'_> {
     pub(super) fn apply_expected_type(&mut self, expression: &Expr, expected: &Type) {
+        self.apply_expected_type_mode(expression, expected, true);
+    }
+
+    pub(super) fn apply_expected_type_mode(
+        &mut self,
+        expression: &Expr,
+        expected: &Type,
+        allow_reborrow: bool,
+    ) {
         let expected = self.resolve_numeric_type(expected, false);
+        if allow_reborrow {
+            self.record_implicit_reborrow(expression, &expected);
+        }
         if self.sum_constructor(expression) == Some("None") {
             if matches!(expected, Type::Option(_)) && is_known(&expected) {
                 let id = self.expression_ids.id(expression);
@@ -317,6 +329,30 @@ impl Inferencer<'_> {
             .is_some_and(|symbol| {
                 crate::standard_library::empty_native_self_factory_result_matches(symbol, expected)
             })
+    }
+
+    pub(super) fn record_implicit_reborrow(&mut self, expression: &Expr, expected: &Type) {
+        let Type::Reference {
+            mutable: expected_mut,
+            ..
+        } = expected
+        else {
+            return;
+        };
+        if matches!(
+            expression,
+            Expr::Borrow { .. } | Expr::Block(_) | Expr::If { .. } | Expr::Match { .. }
+        ) {
+            return;
+        }
+        let id = self.expression_ids.id(expression);
+        let Some(actual) = self.result.expression_types_by_id.get(&id).cloned() else {
+            return;
+        };
+        let actual = self.resolve_type(&actual);
+        if matches!(actual, Type::Reference { mutable: true, .. }) {
+            self.result.implicit_reborrows.insert(id, *expected_mut);
+        }
     }
 
     fn record_compatible_type(&mut self, expression: &Expr, expected: &Type) {

@@ -41,29 +41,37 @@ impl Checker<'_> {
         target: &Expr,
         mutable: bool,
         span: Span,
+        context_expr: Option<&Expr>,
     ) -> Option<ExpressionValue> {
         if let Some((path, item)) = self.data_place(target) {
-            let path = path.to_owned();
+            let path_name = path.to_owned();
             if mutable && !item.mutable {
                 self.diagnostic(
-                    format!("cannot mutably reference immutable data `{path}`"),
+                    format!("cannot mutably reference immutable data `{path_name}`"),
                     span,
                 );
             }
-            let interior = matches!(target, Expr::Index { .. } | Expr::Member { .. });
-            let borrow = Borrow {
-                root: path,
-                interior,
-                region: self.scopes.last().unwrap().region,
+            let place = self
+                .place_path(target)
+                .unwrap_or_else(|| PlacePath::static_root(path_name));
+            let access = if mutable {
+                AccessKind::BorrowMut
+            } else {
+                AccessKind::BorrowShared
             };
-            self.add_borrow(&borrow);
+            self.check_access(&place, access, context_expr.or(Some(target)), span);
+            let region = self.scopes.last().unwrap().region;
+            let loan_id = self.alloc_loan(place, mutable, region);
+            let loans = vec![loan_id];
+            self.push_in_flight(&loans);
             return Some(ExpressionValue {
-                reference_region: Some(borrow.region),
-                borrows: vec![borrow],
+                reference_region: Some(region),
+                loans,
             });
         }
         None
     }
+
     pub(super) fn assign_data(
         &mut self,
         target: &Expr,
@@ -71,24 +79,20 @@ impl Checker<'_> {
         span: Span,
     ) -> bool {
         if let Some((path, item)) = self.data_place(target) {
-            let path = path.to_owned();
+            let path_name = path.to_owned();
             if !item.mutable {
-                self.diagnostic(format!("cannot assign to immutable data `{path}`"), span);
+                self.diagnostic(
+                    format!("cannot assign to immutable data `{path_name}`"),
+                    span,
+                );
             }
             if reference_region.is_some() {
                 self.diagnostic("references cannot be stored in static data", span);
             }
-            if self
-                .active_borrows
-                .get(&path)
-                .is_some_and(|(_, interior)| *interior > 0)
-                && matches!(target, Expr::Path { .. } | Expr::Variable { .. })
-            {
-                self.diagnostic(
-                    format!("cannot replace `{path}` while one of its fields is referenced"),
-                    span,
-                );
-            }
+            let place = self
+                .place_path(target)
+                .unwrap_or_else(|| PlacePath::static_root(path_name));
+            self.check_access(&place, AccessKind::Write, Some(target), span);
             self.comparison_indices(target);
             return true;
         }

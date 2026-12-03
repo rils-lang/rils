@@ -592,6 +592,10 @@ impl LayoutTableBuilder<'_> {
             }),
             Type::Reference { mutable, inner } => {
                 let inner_id = self.intern(inner)?;
+                let mut flags = LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS);
+                if !*mutable {
+                    flags = flags.union(LayoutFlags::COPY);
+                }
                 // `VmRef` is 2 machine words: `{ target: NonNull<u8>, guard_tagged: usize }`.
                 Ok(VmLayout {
                     ty: ty.clone(),
@@ -599,9 +603,7 @@ impl LayoutTableBuilder<'_> {
                     align: checked_align(align_of::<usize>())?,
                     drop_bits: 1,
                     borrow_nodes: 1,
-                    flags: LayoutFlags::COPY
-                        .union(LayoutFlags::NEEDS_DROP)
-                        .union(LayoutFlags::CONTAINS_REFS),
+                    flags,
                     kind: VmLayoutKind::VmRef {
                         mutable: *mutable,
                         inner: inner_id,

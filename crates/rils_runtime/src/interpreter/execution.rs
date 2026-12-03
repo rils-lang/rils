@@ -39,6 +39,15 @@ impl Interpreter {
             if let Some(flow) = self.pending_loop_flow.take() {
                 return Ok(flow);
             }
+            if let Some(results) = self.typeck_results.as_ref() {
+                let def_spans = results.early_drops_after(statement.span());
+                if !def_spans.is_empty() {
+                    let env = environment.borrow();
+                    for &def_span in def_spans {
+                        env.clear_by_def_span(def_span);
+                    }
+                }
+            }
         }
         Ok(Flow::Value(result))
     }
@@ -88,6 +97,7 @@ impl Interpreter {
             Stmt::Use { imports, .. } => self.execute_imports(imports, &environment, None),
             Stmt::Let {
                 name,
+                name_span,
                 mutable,
                 type_annotation,
                 initializer,
@@ -131,12 +141,11 @@ impl Interpreter {
                         .apply_declared(value, expected)
                         .map_err(|message| RuntimeError::new(message, *span))?;
                 }
-                environment.borrow_mut().define(
-                    name.clone(),
-                    value,
-                    *mutable,
-                    contextual_type.cloned(),
-                );
+                {
+                    let mut env = environment.borrow_mut();
+                    env.define(name.clone(), value, *mutable, contextual_type.cloned());
+                    env.record_def_span(*name_span, name);
+                }
                 Ok(Flow::Value(Value::from(
                     rils_execution::value::native_unit(),
                 )))
@@ -390,6 +399,7 @@ impl Interpreter {
             },
             Stmt::For {
                 binding,
+                binding_span,
                 iterable,
                 body,
                 span,
@@ -456,9 +466,11 @@ impl Interpreter {
                     let Some(item) = item else { break };
 
                     let iteration_environment = Environment::child(loop_environment.clone());
-                    iteration_environment
-                        .borrow_mut()
-                        .define(binding.clone(), item, false, None);
+                    {
+                        let mut env = iteration_environment.borrow_mut();
+                        env.define(binding.clone(), item, false, None);
+                        env.record_def_span(*binding_span, binding);
+                    }
                     match self.execute_block(body, iteration_environment)? {
                         Flow::Value(_) => {}
                         returned @ Flow::Return(_) => return Ok(returned),

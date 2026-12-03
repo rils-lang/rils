@@ -413,7 +413,7 @@ impl DeclarationTypeResolver {
                 Type::Array { element, .. } | Type::ArrayParameter { element, .. } => {
                     satisfies(element, "Copy")
                 }
-                Type::Reference { .. }
+                Type::Reference { mutable: false, .. }
                 | Type::Function { .. }
                 | Type::IntegerVariable(_)
                 | Type::IntegerInference(_)
@@ -448,7 +448,11 @@ impl DeclarationTypeResolver {
                             && (name != "Default" || crate::default::default_plan(target).is_some())
                             && (*length == 0 && name == "Default" || satisfies(element, name))
                 }
-                Type::Reference { .. } | Type::Function { .. } if name == "Clone" => true,
+                Type::Reference { mutable: false, .. } | Type::Function { .. }
+                    if name == "Clone" =>
+                {
+                    true
+                }
                 Type::Named { name, .. } if self.is_declared_type(name) => false,
                 _ => crate::standard_library::builtin_implements_with(target, name, satisfies),
             }

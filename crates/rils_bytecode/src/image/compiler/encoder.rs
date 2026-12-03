@@ -15,6 +15,7 @@ fn encode_place(place: rils_compiler::mir::MirPlace) -> BytecodePlace {
                     BytecodeProjection::TupleField(index)
                 }
                 rils_compiler::mir::MirProjection::Index(index) => BytecodeProjection::Index(index),
+                rils_compiler::mir::MirProjection::Deref => BytecodeProjection::Deref,
             })
             .collect(),
     }

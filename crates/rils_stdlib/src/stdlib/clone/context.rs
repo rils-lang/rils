@@ -33,8 +33,15 @@ pub fn clone_value<C: NativeCallContext>(
     let receiver = context.shared_reference_once(value)?;
     let is_reference = context.read_once(&receiver, |read| {
         Ok(match read {
-            NativeRead::View(view) => matches!(view.layout()?.rils_type(), Type::Reference { .. }),
-            NativeRead::Leaf(leaf) => matches!(leaf.rils_type(), Type::Reference { .. }),
+            NativeRead::View(view) => {
+                matches!(
+                    view.layout()?.rils_type(),
+                    Type::Reference { mutable: false, .. }
+                )
+            }
+            NativeRead::Leaf(leaf) => {
+                matches!(leaf.rils_type(), Type::Reference { mutable: false, .. })
+            }
             NativeRead::Host(_) => false,
         })
     })?;

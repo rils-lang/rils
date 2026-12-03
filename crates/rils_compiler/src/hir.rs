@@ -209,4 +209,5 @@ struct FunctionLowerer<'a> {
     type_bounds: HashMap<String, Vec<Type>>,
     captured: HashSet<LocalId>,
     module_locals: HashMap<usize, LocalId>,
+    local_by_def_span: HashMap<Span, LocalId>,
 }

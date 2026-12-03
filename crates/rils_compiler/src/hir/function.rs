@@ -46,6 +46,7 @@ impl<'a> FunctionLowerer<'a> {
             type_bounds: HashMap::new(),
             captured: HashSet::new(),
             module_locals: HashMap::new(),
+            local_by_def_span: HashMap::new(),
         }
     }
 
@@ -196,9 +197,11 @@ impl<'a> FunctionLowerer<'a> {
                 } => {}
                 item if is_compile_time_declaration(item) => {}
                 item => {
+                    let stmt_span = item.span();
                     if let Some(statement) = self.statement(item)? {
                         output.push(statement);
                     }
+                    self.push_early_drops(stmt_span, output);
                 }
             }
         }
@@ -291,6 +294,7 @@ impl<'a> FunctionLowerer<'a> {
             let local = self.mutable.len();
             self.mutable.push(parameter.mutable);
             self.local_types.push(ty.clone());
+            self.local_by_def_span.insert(parameter.span, local);
             self.scopes[0].insert(parameter.name.clone(), ScopedBinding::Local(local));
         }
         let statements = self.statements(&declaration.body.statements)?;
@@ -345,11 +349,26 @@ impl<'a> FunctionLowerer<'a> {
     ) -> Result<Vec<HirStatement>, CompileError> {
         let mut lowered = Vec::with_capacity(statements.len());
         for statement in statements {
+            let stmt_span = statement.span();
             if let Some(statement) = self.statement(statement)? {
                 lowered.push(statement);
             }
+            self.push_early_drops(stmt_span, &mut lowered);
         }
         Ok(lowered)
+    }
+
+    fn push_early_drops(&self, stmt_span: Span, output: &mut Vec<HirStatement>) {
+        for &def_span in self.typeck_results.early_drops_after(stmt_span) {
+            if let Some(&local) = self.local_by_def_span.get(&def_span)
+                && self.should_drop_local_on_scope_exit(local)
+            {
+                output.push(HirStatement::DropLocal {
+                    local,
+                    span: stmt_span,
+                });
+            }
+        }
     }
 
     pub(super) fn statement(
@@ -392,6 +411,7 @@ impl<'a> FunctionLowerer<'a> {
                 let local = self.mutable.len();
                 self.mutable.push(*mutable);
                 self.local_types.push(local_type);
+                self.local_by_def_span.insert(*name_span, local);
                 self.scopes
                     .last_mut()
                     .unwrap()
@@ -449,6 +469,7 @@ impl<'a> FunctionLowerer<'a> {
                 let local = self.mutable.len();
                 self.mutable.push(false);
                 self.local_types.push(item_type);
+                self.local_by_def_span.insert(*binding_span, local);
                 self.scopes.push(HashMap::new());
                 self.scopes
                     .last_mut()

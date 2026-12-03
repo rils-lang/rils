@@ -1,0 +1,640 @@
+//! Backward AST liveness analysis for NLL-style last-use borrow release.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::{
+    ExprId,
+    ast::{Block, Expr, Pattern, Program, Stmt, UnaryOp},
+    semantic::ExpressionTypes,
+    source::Span,
+};
+
+#[derive(Default)]
+pub(super) struct LivenessMap {
+    /// Local binding declaration `Span`s live when evaluating `ExprId`.
+    pub(super) live_at_expr: HashMap<ExprId, HashSet<Span>>,
+    /// Local binding declaration `Span`s live immediately after `Stmt` completes.
+    pub(super) live_after_stmt: HashMap<Span, HashSet<Span>>,
+}
+
+impl LivenessMap {
+    pub(super) fn compute(program: &Program, expression_types: ExpressionTypes<'_>) -> Self {
+        let mut resolver = BindingResolver::new(expression_types);
+        resolver.resolve_statements(&program.statements);
+
+        let mut analyzer = BackwardAnalyzer {
+            expression_types,
+            var_defs: &resolver.var_defs,
+            nested_captures: &resolver.nested_captures,
+            result: Self::default(),
+        };
+        let mut live = HashSet::new();
+        analyzer.walk_statements(&program.statements, &mut live, None);
+        analyzer.result
+    }
+}
+
+/// Forward pass mapping each `Expr::Variable` (`ExprId`) to the declaration `Span` of the
+/// lexical local binding it resolves to, immune to later variable shadowing.
+struct BindingResolver<'a> {
+    expression_types: ExpressionTypes<'a>,
+    scopes: Vec<HashMap<String, Span>>,
+    var_defs: HashMap<ExprId, Span>,
+    /// Outer bindings referenced inside nested function bodies (keyed by function `body.span`).
+    nested_captures: HashMap<Span, HashSet<Span>>,
+    function_depths: Vec<usize>,
+}
+
+impl<'a> BindingResolver<'a> {
+    fn new(expression_types: ExpressionTypes<'a>) -> Self {
+        Self {
+            expression_types,
+            scopes: vec![HashMap::new()],
+            var_defs: HashMap::new(),
+            nested_captures: HashMap::new(),
+            function_depths: Vec::new(),
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<(usize, Span)> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(depth, scope)| scope.get(name).copied().map(|span| (depth, span)))
+    }
+
+    fn define(&mut self, name: &str, span: Span) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), span);
+        }
+    }
+
+    fn resolve_statements(&mut self, statements: &[Stmt]) {
+        for statement in statements {
+            self.resolve_statement(statement);
+        }
+    }
+
+    fn resolve_block(&mut self, block: &Block) {
+        self.scopes.push(HashMap::new());
+        self.resolve_statements(&block.statements);
+        self.scopes.pop();
+    }
+
+    fn resolve_statement(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::Module {
+                statements: Some(statements),
+                ..
+            } => {
+                self.scopes.push(HashMap::new());
+                self.resolve_statements(statements);
+                self.scopes.pop();
+            }
+            Stmt::Let {
+                name,
+                name_span,
+                kind,
+                initializer,
+                ..
+            } => {
+                if *kind != crate::ast::BindingKind::Local {
+                    return;
+                }
+                self.resolve_expr(initializer);
+                self.define(name, *name_span);
+            }
+            Stmt::Function {
+                name,
+                name_span,
+                parameters,
+                body,
+                ..
+            } => {
+                self.define(name, *name_span);
+                self.resolve_function(parameters, body);
+            }
+            Stmt::Impl { methods, .. } => {
+                for method in methods {
+                    self.resolve_function(&method.parameters, &method.body);
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                self.resolve_expr(condition);
+                self.resolve_block(body);
+            }
+            Stmt::Loop { body, .. } => self.resolve_block(body),
+            Stmt::For {
+                binding,
+                binding_span,
+                iterable,
+                body,
+                ..
+            } => {
+                self.resolve_expr(iterable);
+                self.scopes.push(HashMap::new());
+                self.define(binding, *binding_span);
+                self.resolve_statements(&body.statements);
+                self.scopes.pop();
+            }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
+                if let Some(value) = value {
+                    self.resolve_expr(value);
+                }
+            }
+            Stmt::Expr { expression, .. } => self.resolve_expr(expression),
+            Stmt::Module {
+                statements: None, ..
+            }
+            | Stmt::Use { .. }
+            | Stmt::Struct { .. }
+            | Stmt::Enum { .. }
+            | Stmt::Trait { .. }
+            | Stmt::TypeAlias { .. }
+            | Stmt::Continue { .. } => {}
+        }
+    }
+
+    fn resolve_function(&mut self, parameters: &[crate::ast::Parameter], body: &Block) {
+        let base_depth = self.scopes.len();
+        self.function_depths.push(base_depth);
+        self.scopes.push(HashMap::new());
+        for parameter in parameters {
+            self.define(&parameter.name, parameter.span);
+        }
+        let before = self.var_defs.len();
+        self.resolve_statements(&body.statements);
+        let _ = before;
+        self.scopes.pop();
+        self.function_depths.pop();
+    }
+
+    fn resolve_pattern(&mut self, pattern: &Pattern) {
+        match pattern {
+            Pattern::Binding { name, span } => self.define(name, *span),
+            Pattern::TupleVariant { fields, .. } => {
+                for field in fields {
+                    self.resolve_pattern(field);
+                }
+            }
+            Pattern::Record { fields, .. } => {
+                for (_, field) in fields {
+                    self.resolve_pattern(field);
+                }
+            }
+            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+        }
+    }
+
+    fn resolve_expr(&mut self, expression: &Expr) {
+        match expression {
+            Expr::Variable { name, .. } => {
+                if let Some((depth, def_span)) = self.lookup(name)
+                    && let Some(id) = self.expression_types.id(expression)
+                {
+                    self.var_defs.insert(id, def_span);
+                    if let Some(&fn_depth) = self.function_depths.last()
+                        && depth < fn_depth
+                    {
+                        // Outer capture: record on innermost enclosing function?
+                        // Closures cannot capture local references anyway, so we simply avoid
+                        // marking them dead across the function declaration.
+                        self.nested_captures
+                            .entry(Span::default())
+                            .or_default()
+                            .insert(def_span);
+                    }
+                }
+            }
+            Expr::Member { object, .. }
+            | Expr::Unary {
+                operand: object, ..
+            }
+            | Expr::Cast {
+                operand: object, ..
+            }
+            | Expr::Borrow { target: object, .. }
+            | Expr::Try {
+                operand: object, ..
+            } => self.resolve_expr(object),
+            Expr::Index { object, index, .. } => {
+                self.resolve_expr(object);
+                self.resolve_expr(index);
+            }
+            Expr::Binary { left, right, .. }
+            | Expr::Logical { left, right, .. }
+            | Expr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                self.resolve_expr(left);
+                self.resolve_expr(right);
+            }
+            Expr::Assign { target, value, .. } => {
+                self.resolve_expr(value);
+                self.resolve_expr(target);
+            }
+            Expr::Tuple { elements, .. } => {
+                for element in elements {
+                    self.resolve_expr(element);
+                }
+            }
+            Expr::Array {
+                elements, repeat, ..
+            } => {
+                for element in elements {
+                    self.resolve_expr(element);
+                }
+                if let Some(repeat) = repeat {
+                    self.resolve_expr(repeat);
+                }
+            }
+            Expr::RecordLiteral { fields, .. } => {
+                for field in fields {
+                    self.resolve_expr(&field.value);
+                }
+            }
+            Expr::Call {
+                callee, arguments, ..
+            } => {
+                self.resolve_expr(callee);
+                for argument in arguments {
+                    self.resolve_expr(argument);
+                }
+            }
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.resolve_expr(condition);
+                self.resolve_block(then_branch);
+                if let Some(branch) = else_branch {
+                    self.resolve_expr(branch);
+                }
+            }
+            Expr::Match { value, arms, .. } => {
+                self.resolve_expr(value);
+                for arm in arms {
+                    self.scopes.push(HashMap::new());
+                    let pattern = self.expression_types.arm_pattern(arm);
+                    self.resolve_pattern(pattern);
+                    self.resolve_expr(&arm.expression);
+                    self.scopes.pop();
+                }
+            }
+            Expr::Block(block) => self.resolve_block(block),
+            Expr::Literal { .. }
+            | Expr::Path { .. }
+            | Expr::GenericPath { .. }
+            | Expr::QualifiedPath { .. } => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LoopContext<'a> {
+    break_live: &'a HashSet<Span>,
+    continue_live: &'a HashSet<Span>,
+}
+
+struct BackwardAnalyzer<'a> {
+    expression_types: ExpressionTypes<'a>,
+    var_defs: &'a HashMap<ExprId, Span>,
+    nested_captures: &'a HashMap<Span, HashSet<Span>>,
+    result: LivenessMap,
+}
+
+impl<'a> BackwardAnalyzer<'a> {
+    fn walk_statements(
+        &mut self,
+        statements: &[Stmt],
+        live: &mut HashSet<Span>,
+        loop_ctx: Option<LoopContext<'_>>,
+    ) {
+        for statement in statements.iter().rev() {
+            let stmt_span = statement.span();
+            self.result
+                .live_after_stmt
+                .entry(stmt_span)
+                .and_modify(|existing| existing.extend(live.iter().copied()))
+                .or_insert_with(|| live.clone());
+            self.walk_statement(statement, live, loop_ctx);
+        }
+    }
+
+    fn walk_block(
+        &mut self,
+        block: &Block,
+        live: &mut HashSet<Span>,
+        loop_ctx: Option<LoopContext<'_>>,
+    ) {
+        self.walk_statements(&block.statements, live, loop_ctx);
+    }
+
+    fn walk_statement(
+        &mut self,
+        statement: &Stmt,
+        live: &mut HashSet<Span>,
+        loop_ctx: Option<LoopContext<'_>>,
+    ) {
+        match statement {
+            Stmt::Module {
+                statements: Some(statements),
+                ..
+            } => {
+                let mut module_live = HashSet::new();
+                self.walk_statements(statements, &mut module_live, None);
+            }
+            Stmt::Let {
+                name_span,
+                kind,
+                initializer,
+                ..
+            } => {
+                if *kind != crate::ast::BindingKind::Local {
+                    return;
+                }
+                live.remove(name_span);
+                self.walk_expr(initializer, live, loop_ctx);
+            }
+            Stmt::Function {
+                name_span, body, ..
+            } => {
+                live.remove(name_span);
+                if let Some(captured) = self.nested_captures.get(&Span::default()) {
+                    live.extend(captured.iter().copied());
+                }
+                let mut fn_live = HashSet::new();
+                self.walk_block(body, &mut fn_live, None);
+            }
+            Stmt::Impl { methods, .. } => {
+                for method in methods {
+                    let mut fn_live = HashSet::new();
+                    self.walk_block(&method.body, &mut fn_live, None);
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                let after = live.clone();
+                let mut head = after.clone();
+                // Fixed-point iteration over loop back-edge.
+                loop {
+                    let mut body_live = head.clone();
+                    let ctx = LoopContext {
+                        break_live: &after,
+                        continue_live: &head,
+                    };
+                    self.walk_block(body, &mut body_live, Some(ctx));
+                    let mut next_head = after.clone();
+                    next_head.extend(body_live);
+                    self.walk_expr(condition, &mut next_head, Some(ctx));
+                    if next_head == head {
+                        *live = head;
+                        break;
+                    }
+                    head = next_head;
+                }
+            }
+            Stmt::Loop { body, .. } => {
+                let after = live.clone();
+                let mut head = HashSet::new();
+                loop {
+                    let mut next_head = head.clone();
+                    let ctx = LoopContext {
+                        break_live: &after,
+                        continue_live: &head,
+                    };
+                    self.walk_block(body, &mut next_head, Some(ctx));
+                    if next_head == head {
+                        *live = head;
+                        break;
+                    }
+                    head = next_head;
+                }
+            }
+            Stmt::For {
+                binding_span,
+                iterable,
+                body,
+                ..
+            } => {
+                let after = live.clone();
+                let mut head = after.clone();
+                loop {
+                    let mut body_live = head.clone();
+                    let ctx = LoopContext {
+                        break_live: &after,
+                        continue_live: &head,
+                    };
+                    self.walk_block(body, &mut body_live, Some(ctx));
+                    body_live.remove(binding_span);
+                    let mut next_head = after.clone();
+                    next_head.extend(body_live);
+                    if next_head == head {
+                        *live = head;
+                        break;
+                    }
+                    head = next_head;
+                }
+                self.walk_expr(iterable, live, loop_ctx);
+            }
+            Stmt::Return { value, .. } => {
+                live.clear();
+                if let Some(value) = value {
+                    self.walk_expr(value, live, None);
+                }
+            }
+            Stmt::Break { value, .. } => {
+                live.clear();
+                if let Some(ctx) = loop_ctx {
+                    live.extend(ctx.break_live.iter().copied());
+                }
+                if let Some(value) = value {
+                    self.walk_expr(value, live, loop_ctx);
+                }
+            }
+            Stmt::Continue { .. } => {
+                live.clear();
+                if let Some(ctx) = loop_ctx {
+                    live.extend(ctx.continue_live.iter().copied());
+                }
+            }
+            Stmt::Expr { expression, .. } => self.walk_expr(expression, live, loop_ctx),
+            Stmt::Module {
+                statements: None, ..
+            }
+            | Stmt::Use { .. }
+            | Stmt::Struct { .. }
+            | Stmt::Enum { .. }
+            | Stmt::Trait { .. }
+            | Stmt::TypeAlias { .. } => {}
+        }
+    }
+
+    fn record_expr(&mut self, expression: &Expr, live: &HashSet<Span>) {
+        if let Some(id) = self.expression_types.id(expression) {
+            self.result
+                .live_at_expr
+                .entry(id)
+                .and_modify(|existing| existing.extend(live.iter().copied()))
+                .or_insert_with(|| live.clone());
+        }
+    }
+
+    fn remove_pattern_bindings(pattern: &Pattern, live: &mut HashSet<Span>) {
+        match pattern {
+            Pattern::Binding { span, .. } => {
+                live.remove(span);
+            }
+            Pattern::TupleVariant { fields, .. } => {
+                for field in fields {
+                    Self::remove_pattern_bindings(field, live);
+                }
+            }
+            Pattern::Record { fields, .. } => {
+                for (_, field) in fields {
+                    Self::remove_pattern_bindings(field, live);
+                }
+            }
+            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+        }
+    }
+
+    fn walk_expr(
+        &mut self,
+        expression: &Expr,
+        live: &mut HashSet<Span>,
+        loop_ctx: Option<LoopContext<'_>>,
+    ) {
+        self.record_expr(expression, live);
+        match expression {
+            Expr::Variable { .. } => {
+                if let Some(id) = self.expression_types.id(expression)
+                    && let Some(&def_span) = self.var_defs.get(&id)
+                {
+                    live.insert(def_span);
+                }
+            }
+            Expr::Assign { target, value, .. } => {
+                // Evaluation order in Rils: `value` runs first, then `target` is assigned.
+                // Walking backward: handle `target` first, then `value`.
+                match target.as_ref() {
+                    Expr::Variable { .. } => {
+                        // Full overwrite of a plain variable kills its prior value before `value`.
+                        self.record_expr(target, live);
+                        if let Some(id) = self.expression_types.id(target)
+                            && let Some(&def_span) = self.var_defs.get(&id)
+                        {
+                            live.remove(&def_span);
+                        }
+                    }
+                    Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        ..
+                    }
+                    | Expr::Member { .. }
+                    | Expr::Index { .. } => {
+                        // Projected or dereferenced assignment reads the base/reference/indices.
+                        self.walk_expr(target, live, loop_ctx);
+                    }
+                    _ => self.walk_expr(target, live, loop_ctx),
+                }
+                self.walk_expr(value, live, loop_ctx);
+            }
+            Expr::Member { object, .. }
+            | Expr::Unary {
+                operand: object, ..
+            }
+            | Expr::Cast {
+                operand: object, ..
+            }
+            | Expr::Borrow { target: object, .. }
+            | Expr::Try {
+                operand: object, ..
+            } => self.walk_expr(object, live, loop_ctx),
+            Expr::Index { object, index, .. } => {
+                self.walk_expr(index, live, loop_ctx);
+                self.walk_expr(object, live, loop_ctx);
+            }
+            Expr::Binary { left, right, .. }
+            | Expr::Logical { left, right, .. }
+            | Expr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                self.walk_expr(right, live, loop_ctx);
+                self.walk_expr(left, live, loop_ctx);
+            }
+            Expr::Tuple { elements, .. } => {
+                for element in elements.iter().rev() {
+                    self.walk_expr(element, live, loop_ctx);
+                }
+            }
+            Expr::Array {
+                elements, repeat, ..
+            } => {
+                if let Some(repeat) = repeat {
+                    self.walk_expr(repeat, live, loop_ctx);
+                }
+                for element in elements.iter().rev() {
+                    self.walk_expr(element, live, loop_ctx);
+                }
+            }
+            Expr::RecordLiteral { fields, .. } => {
+                for field in fields.iter().rev() {
+                    self.walk_expr(&field.value, live, loop_ctx);
+                }
+            }
+            Expr::Call {
+                callee, arguments, ..
+            } => {
+                for argument in arguments.iter().rev() {
+                    self.walk_expr(argument, live, loop_ctx);
+                }
+                self.walk_expr(callee, live, loop_ctx);
+            }
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let mut then_live = live.clone();
+                self.walk_block(then_branch, &mut then_live, loop_ctx);
+                let mut else_live = live.clone();
+                if let Some(branch) = else_branch {
+                    self.walk_expr(branch, &mut else_live, loop_ctx);
+                }
+                live.clear();
+                live.extend(then_live);
+                live.extend(else_live);
+                self.walk_expr(condition, live, loop_ctx);
+            }
+            Expr::Match { value, arms, .. } => {
+                let mut joined = HashSet::new();
+                for arm in arms {
+                    let mut arm_live = live.clone();
+                    self.walk_expr(&arm.expression, &mut arm_live, loop_ctx);
+                    let pattern = self.expression_types.arm_pattern(arm);
+                    Self::remove_pattern_bindings(pattern, &mut arm_live);
+                    joined.extend(arm_live);
+                }
+                *live = joined;
+                self.walk_expr(value, live, loop_ctx);
+            }
+            Expr::Block(block) => self.walk_block(block, live, loop_ctx),
+            Expr::Literal { .. }
+            | Expr::Path { .. }
+            | Expr::GenericPath { .. }
+            | Expr::QualifiedPath { .. } => {}
+        }
+    }
+}

@@ -1265,6 +1265,31 @@ fn compile_place(
     let mut cur_layout = Some(plan.local_slots[place.local].layout_id);
     let mut steps = Vec::with_capacity(place.projections.len());
     for projection in &place.projections {
+        if matches!(projection, BytecodeProjection::Deref) {
+            match cur_layout {
+                Some(id) => {
+                    let VmLayoutKind::VmRef { inner, .. } = layouts.get(id).kind else {
+                        return Err(BytecodeError::new(
+                            format!(
+                                "cannot dereference non-reference layout `{}`",
+                                layouts.get(id).ty
+                            ),
+                            span,
+                        ));
+                    };
+                    steps.push(CompiledPlaceStep::DerefRef {
+                        inner_layout: inner,
+                    });
+                    cur_layout = Some(inner);
+                }
+                None => {
+                    steps.push(CompiledPlaceStep::DerefRef {
+                        inner_layout: LayoutId(0),
+                    });
+                }
+            }
+            continue;
+        }
         while let Some(id) = cur_layout
             && let VmLayoutKind::VmRef { inner, .. } = layouts.get(id).kind
         {
@@ -1293,6 +1318,7 @@ fn compile_place(
         };
         let layout = layouts.get(id);
         match projection {
+            BytecodeProjection::Deref => unreachable!(),
             BytecodeProjection::RecordField { type_id, index } => match &layout.kind {
                 VmLayoutKind::Record {
                     type_id: actual_tid,

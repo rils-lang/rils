@@ -728,6 +728,10 @@ impl Analyzer {
             .resolved_patterns
             .extend(inference.resolved_patterns);
         self.result
+            .typeck_results
+            .implicit_reborrows
+            .extend(inference.implicit_reborrows);
+        self.result
             .diagnostics
             .extend(inference.pattern_diagnostics.iter().cloned());
         self.result.pattern_diagnostics = inference.pattern_diagnostics;
@@ -778,6 +782,7 @@ impl Analyzer {
         self.result
             .generic_ownership_diagnostics
             .extend(ownership.generic_diagnostics);
+        let early_drops = ownership.early_drops;
         let deferred_projections = ownership.deferred_projections;
         self.result.diagnostics.extend(crate::copy_types::validate(
             program,
@@ -825,6 +830,7 @@ impl Analyzer {
             &declaration_types,
             &self.module_path,
         ));
+        self.result.typeck_results.early_drops.extend(early_drops);
         for (initializer, diagnostic) in inference.inference_diagnostics {
             let cause = self.result.diagnostics.iter().find(|error| {
                 error.severity == DiagnosticSeverity::Error

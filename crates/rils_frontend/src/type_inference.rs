@@ -46,6 +46,7 @@ pub(crate) struct InferenceResult {
     pub inference_diagnostics: Vec<(Span, crate::analysis::AnalysisDiagnostic)>,
     pub pattern_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
+    pub implicit_reborrows: HashMap<ExprId, bool>,
     pub bound_receivers: HashMap<ExprId, Type>,
     pub sum_constructors: HashMap<ExprId, &'static str>,
     pub hints: Vec<RawTypeHint>,

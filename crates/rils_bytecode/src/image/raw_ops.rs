@@ -492,7 +492,10 @@ pub(in crate::image) unsafe fn copy_in_place(
         return Ok(());
     }
     match &layout.kind {
-        VmLayoutKind::VmRef { .. } => {
+        VmLayoutKind::VmRef { mutable, .. } => {
+            if *mutable {
+                return Err("cannot copy a mutable reference");
+            }
             let cloned = unsafe { (*src.cast::<VmRef>()).clone_ref()? };
             unsafe { ptr::write(dst.cast::<VmRef>(), cloned) };
             Ok(())
@@ -651,7 +654,10 @@ pub(in crate::image) unsafe fn clone_constant_in_place(
             unsafe { ptr::write(dst.cast::<String>(), s) };
             Ok(())
         }
-        VmLayoutKind::VmRef { .. } => {
+        VmLayoutKind::VmRef { mutable, .. } => {
+            if *mutable {
+                return Err("cannot copy a mutable reference");
+            }
             let cloned = unsafe { (*src.cast::<VmRef>()).clone_ref()? };
             unsafe { ptr::write(dst.cast::<VmRef>(), cloned) };
             Ok(())

@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 mod deferred_permissions;
 mod expressions;
+mod liveness;
+mod loans;
 mod module_data;
 mod receivers;
 mod reference_permissions;
@@ -11,6 +13,11 @@ pub use deferred_permissions::{
 pub(crate) use reference_permissions::carries_mutable_reference;
 mod regions;
 mod scopes;
+use liveness::LivenessMap;
+use loans::{
+    AccessKind, Loan, LoanId, PlaceElem, PlacePath, build_place_path, conflict_message,
+    extend_unique_loans, is_early_droppable_ref_type, loan_conflicts_with,
+};
 use regions::{RegionId, Regions};
 use rils_builtins::ReceiverMode;
 
@@ -27,6 +34,7 @@ pub(crate) struct OwnershipAnalysis {
     pub diagnostics: Vec<AnalysisDiagnostic>,
     pub generic_diagnostics: Vec<AnalysisDiagnostic>,
     pub deferred_projections: Vec<deferred_permissions::PendingProjection>,
+    pub early_drops: HashMap<Span, Vec<Span>>,
 }
 
 pub(crate) fn analyze(
@@ -35,11 +43,12 @@ pub(crate) fn analyze(
     expression_types: ExpressionTypes<'_>,
     declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
 ) -> OwnershipAnalysis {
-    Checker::new(binding_types, expression_types, declarations).run(program)
+    Checker::new(program, binding_types, expression_types, declarations).run(program)
 }
 
 #[derive(Clone)]
 struct Binding {
+    span: Span,
     module_data: bool,
     constructor: bool,
     mutable: bool,
@@ -47,27 +56,21 @@ struct Binding {
     moved: bool,
     moved_places: HashSet<String>,
     reference_region: Option<RegionId>,
+    loans: Vec<LoanId>,
+    early_dropped: bool,
 }
 
 #[derive(Clone)]
 struct Scope {
     region: RegionId,
     bindings: HashMap<String, Binding>,
-    retained_borrows: Vec<Borrow>,
     captured_by_function: bool,
-}
-
-#[derive(Clone, Debug)]
-struct Borrow {
-    root: String,
-    interior: bool,
-    region: RegionId,
 }
 
 #[derive(Default)]
 struct ExpressionValue {
     reference_region: Option<RegionId>,
-    borrows: Vec<Borrow>,
+    loans: Vec<LoanId>,
 }
 
 impl ExpressionValue {
@@ -76,7 +79,7 @@ impl ExpressionValue {
     }
 }
 
-type Snapshot = (Vec<Scope>, HashMap<String, (usize, usize)>);
+type Snapshot = (Vec<Scope>, Vec<LoanId>);
 
 struct Checker<'a> {
     binding_types: &'a HashMap<Span, Type>,
@@ -85,10 +88,13 @@ struct Checker<'a> {
     module_path: Vec<String>,
     scopes: Vec<Scope>,
     regions: Regions,
-    active_borrows: HashMap<String, (usize, usize)>,
+    liveness: LivenessMap,
+    loans: Vec<Loan>,
+    in_flight_loans: Vec<LoanId>,
     break_states: Vec<Vec<Snapshot>>,
     diagnostics: Vec<AnalysisDiagnostic>,
     generic_diagnostics: Vec<AnalysisDiagnostic>,
+    early_drops: HashMap<Span, Vec<Span>>,
     return_destinations: Vec<RegionId>,
     generic_assumptions: HashMap<String, Type>,
     deferred_owner: Option<Span>,
@@ -97,10 +103,12 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     fn new(
+        program: &Program,
         binding_types: &'a HashMap<Span, Type>,
         expression_types: ExpressionTypes<'a>,
         declarations: (&'a crate::semantic::DeclarationTypeResolver, &'a [String]),
     ) -> Self {
+        let liveness = LivenessMap::compute(program, expression_types);
         Self {
             binding_types,
             expression_types,
@@ -109,14 +117,16 @@ impl<'a> Checker<'a> {
             scopes: vec![Scope {
                 region: Regions::ROOT,
                 bindings: HashMap::new(),
-                retained_borrows: Vec::new(),
                 captured_by_function: false,
             }],
             regions: Regions::new(),
-            active_borrows: HashMap::new(),
+            liveness,
+            loans: Vec::new(),
+            in_flight_loans: Vec::new(),
             break_states: Vec::new(),
             diagnostics: Vec::new(),
             generic_diagnostics: Vec::new(),
+            early_drops: HashMap::new(),
             return_destinations: Vec::new(),
             generic_assumptions: HashMap::new(),
             deferred_owner: None,
@@ -130,12 +140,14 @@ impl<'a> Checker<'a> {
             diagnostics: self.diagnostics,
             generic_diagnostics: self.generic_diagnostics,
             deferred_projections: self.deferred_projections,
+            early_drops: self.early_drops,
         }
     }
 
     fn statements(&mut self, statements: &[Stmt]) {
         for statement in statements {
             self.statement(statement);
+            self.release_dead_bindings_after(statement.span());
         }
     }
 
@@ -214,8 +226,9 @@ impl<'a> Checker<'a> {
                         *span,
                     );
                 }
-                self.define_with_region(name, *name_span, *mutable, value.reference_region);
-                self.retain(value.borrows);
+                let loans = value.loans.clone();
+                self.remove_in_flight(&value.loans);
+                self.define_with_region(name, *name_span, *mutable, value.reference_region, loans);
             }
             Stmt::Function {
                 generic_parameters,
@@ -230,19 +243,10 @@ impl<'a> Checker<'a> {
                 if crate::ast::has_compiler_internal_attribute(attributes) {
                     return;
                 }
-                // A declaration retains its lexical environment chain. Merely storing or
-                // passing a function value does not capture its destination scope.
                 for scope in &mut self.scopes {
                     scope.captured_by_function = true;
                 }
-                if !self.active_borrows.is_empty()
-                    || self.scopes.iter().any(|scope| {
-                        scope
-                            .bindings
-                            .values()
-                            .any(|binding| matches!(binding.ty, Type::Reference { .. }))
-                    })
-                {
+                if self.has_visible_local_reference() {
                     self.diagnostic("functions cannot capture local references", body.span);
                 }
                 let previous = self.assume_generics(generic_parameters.iter());
@@ -318,14 +322,26 @@ impl<'a> Checker<'a> {
             Stmt::While {
                 condition, body, ..
             } => {
-                let condition = self.expression(condition);
-                self.discard(condition);
+                let condition_val = self.expression(condition);
+                self.discard(condition_val);
                 let snapshot = self.snapshot();
                 self.break_states.push(Vec::new());
                 self.block(body);
                 self.break_states.pop();
                 let body_state = self.snapshot();
-                self.restore(snapshot);
+                self.restore(snapshot.clone());
+                if self.merge_binding_loans(std::slice::from_ref(&body_state)) {
+                    // Re-check once with loop-carried outer binding loans merged in.
+                    let cond2 = self.expression(condition);
+                    self.discard(cond2);
+                    let before_second = self.diagnostics.len();
+                    let _ = before_second;
+                    self.break_states.push(Vec::new());
+                    self.block(body);
+                    self.break_states.pop();
+                    self.restore(snapshot);
+                    self.merge_binding_loans(std::slice::from_ref(&body_state));
+                }
                 self.merge_captured_scopes(&[body_state]);
             }
             Stmt::Loop { body, .. } => {
@@ -334,8 +350,16 @@ impl<'a> Checker<'a> {
                 self.block(body);
                 let breaks = self.break_states.pop().expect("loop state exists");
                 let body_state = self.snapshot();
-                self.restore(snapshot);
+                self.restore(snapshot.clone());
+                if self.merge_binding_loans(std::slice::from_ref(&body_state)) {
+                    self.break_states.push(Vec::new());
+                    self.block(body);
+                    self.break_states.pop();
+                    self.restore(snapshot);
+                    self.merge_binding_loans(std::slice::from_ref(&body_state));
+                }
                 self.merge_moved(&breaks);
+                self.merge_binding_loans(&breaks);
                 self.merge_captured_scopes(&breaks);
                 self.merge_captured_scopes(&[body_state]);
             }
@@ -346,18 +370,28 @@ impl<'a> Checker<'a> {
                 body,
                 ..
             } => {
-                let iterable = self.expression(iterable);
-                self.discard(iterable);
+                let iterable_val = self.expression(iterable);
+                let iter_region = iterable_val.reference_region;
+                let iter_loans = iterable_val.loans.clone();
+                // Keep iterator borrows active across the entire loop body!
                 let snapshot = self.snapshot();
                 self.break_states.push(Vec::new());
                 self.push_scope();
-                self.define(binding, *binding_span, false);
+                self.define_with_region(
+                    binding,
+                    *binding_span,
+                    false,
+                    iter_region,
+                    iter_loans.clone(),
+                );
                 self.statements(&body.statements);
                 self.pop_scope();
                 self.break_states.pop();
                 let body_state = self.snapshot();
                 self.restore(snapshot);
+                self.merge_binding_loans(std::slice::from_ref(&body_state));
                 self.merge_captured_scopes(&[body_state]);
+                self.discard(iterable_val);
             }
             Stmt::Return { value, span } => {
                 if let Some(value) = value {
@@ -402,7 +436,7 @@ impl<'a> Checker<'a> {
                 .get(&span)
                 .filter(|ty| ty.contains_reference())
                 .map(|_| Regions::ROOT);
-            self.define_with_region(name, span, mutable, parameter_region);
+            self.define_with_region(name, span, mutable, parameter_region, Vec::new());
         }
         let last = body.statements.len().saturating_sub(1);
         for (index, statement) in body.statements.iter().enumerate() {
@@ -418,6 +452,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.statement(statement);
+            self.release_dead_bindings_after(statement.span());
         }
         self.pop_scope();
         self.return_destinations.pop();
@@ -439,6 +474,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.statement(statement);
+            self.release_dead_bindings_after(statement.span());
         }
         let parent_region = self.scopes.last().expect("scope exists").region;
         let valid = result
@@ -455,7 +491,12 @@ impl<'a> Checker<'a> {
         result
     }
 
-    fn pattern(&mut self, pattern: &Pattern, reference_region: Option<RegionId>) {
+    fn pattern(
+        &mut self,
+        pattern: &Pattern,
+        reference_region: Option<RegionId>,
+        inherited_loans: &[LoanId],
+    ) {
         match pattern {
             Pattern::Binding { name, span } => {
                 if self
@@ -463,49 +504,86 @@ impl<'a> Checker<'a> {
                     .variant(name, &self.module_path)
                     .is_none()
                 {
-                    self.define_with_region(name, *span, false, reference_region);
+                    let ty = self
+                        .binding_types
+                        .get(span)
+                        .cloned()
+                        .unwrap_or(Type::Unknown);
+                    let loans = if ty.contains_reference() {
+                        inherited_loans.to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    self.define_with_region(name, *span, false, reference_region, loans);
                 }
             }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
-                    self.pattern(field, reference_region);
+                    self.pattern(field, reference_region, inherited_loans);
                 }
             }
             Pattern::Record { fields, .. } => {
                 for (_, field) in fields {
-                    self.pattern(field, reference_region);
+                    self.pattern(field, reference_region, inherited_loans);
                 }
             }
             _ => {}
         }
     }
 
+    fn place_path(&self, expression: &Expr) -> Option<PlacePath> {
+        let expr_types = self.expression_types;
+        build_place_path(
+            expression,
+            |name| {
+                self.lookup(name)
+                    .filter(|b| !b.module_data)
+                    .map(|b| (b.span, &b.ty))
+            },
+            |expr| self.data_place(expr).map(|(path, _)| path.to_owned()),
+            &|expr| expr_types.get(expr),
+        )
+    }
+
     fn take_variable(&mut self, name: &str, expression: &Expr) -> ExpressionValue {
         if self.check_data_move(expression) {
+            if let Some(path) = self.place_path(expression) {
+                self.check_access(&path, AccessKind::Read, Some(expression), expression.span());
+            }
             return self.typed_value(expression);
         }
         let span = expression.span();
         let Some(binding) = self.lookup(name).cloned() else {
             return self.typed_value(expression);
         };
+        let path = PlacePath::local(binding.span, name);
+        let is_copy = binding.constructor || self.is_copy(&binding.ty);
         if binding.moved {
             self.diagnostic(format!("use of moved value `{name}`"), span);
         } else if !binding.moved_places.is_empty() {
             self.diagnostic(format!("use of partially moved value `{name}`"), span);
-        } else if !binding.constructor && !self.is_copy(&binding.ty) {
-            if self.active_borrows.contains_key(name) {
-                self.diagnostic(format!("cannot move `{name}` while it is referenced"), span);
-            } else if let Some(binding) = self.lookup_mut(name) {
-                binding.moved = true;
+        } else if is_copy {
+            self.check_access(&path, AccessKind::Read, Some(expression), span);
+        } else {
+            let conflicted = self.check_access(&path, AccessKind::Move, Some(expression), span);
+            if !conflicted && let Some(binding_mut) = self.lookup_mut(name) {
+                binding_mut.moved = true;
             }
         }
+        let loans = if binding.ty.contains_reference() {
+            let carried = binding.loans.clone();
+            self.push_in_flight(&carried);
+            carried
+        } else {
+            Vec::new()
+        };
         ExpressionValue {
             reference_region: if binding.ty.contains_reference() {
                 binding.reference_region
             } else {
                 None
             },
-            borrows: Vec::new(),
+            loans,
         }
     }
 
@@ -526,11 +604,17 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn borrow_place(&mut self, target: &Expr, mutable: bool, span: Span) -> ExpressionValue {
-        if let Some(value) = self.borrow_data(target, mutable, span) {
+    fn borrow_place(
+        &mut self,
+        target: &Expr,
+        mutable: bool,
+        span: Span,
+        context_expr: Option<&Expr>,
+    ) -> ExpressionValue {
+        if let Some(value) = self.borrow_data(target, mutable, span, context_expr) {
             return value;
         }
-        let Some((root, interior)) = place_root(target) else {
+        let Some((root, _)) = place_root(target) else {
             return self.typed_value(target);
         };
         if let Some(binding) = self.lookup(&root).cloned() {
@@ -555,23 +639,100 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        let region = self
-            .lookup(&root)
-            .and_then(|binding| binding.reference_region)
+        let Some(path) = self.place_path(target) else {
+            return self.typed_value(target);
+        };
+        let access = if mutable {
+            AccessKind::BorrowMut
+        } else {
+            AccessKind::BorrowShared
+        };
+        self.check_access(&path, access, context_expr.or(Some(target)), span);
+
+        let root_binding = self.lookup(&root).cloned();
+        let region = root_binding
+            .as_ref()
+            .and_then(|binding| {
+                // Dereferencing through a reference binding inherits the referent's region;
+                // taking `&r` directly (without deref) borrows `r`'s own stack slot!
+                if path.starts_with_deref() {
+                    binding.reference_region
+                } else {
+                    None
+                }
+            })
             .or_else(|| {
                 self.binding_scope(&root)
                     .map(|index| self.scopes[index].region)
             })
             .unwrap_or(Regions::ROOT);
-        let borrow = Borrow {
-            root,
-            interior,
-            region,
-        };
-        self.add_borrow(&borrow);
+
+        let loan_id = self.alloc_loan(path.clone(), mutable, region);
+        let mut carried_loans = vec![loan_id];
+        // Borrowing or reborrowing a local that itself holds loans (e.g. `r2 = &mut *r1`,
+        // `rr = &r1`, or `h = &holder`) propagates its upstream loans so the original targets
+        // stay borrowed even if the intermediate binding is not directly mentioned again.
+        if let Some(binding) = root_binding
+            && !binding.loans.is_empty()
+        {
+            extend_unique_loans(&mut carried_loans, binding.loans);
+        }
+        self.push_in_flight(&carried_loans);
         ExpressionValue {
-            reference_region: Some(borrow.region),
-            borrows: vec![borrow],
+            reference_region: Some(region),
+            loans: carried_loans,
+        }
+    }
+
+    fn implicit_reborrow_place(&mut self, expression: &Expr, mutable: bool) -> ExpressionValue {
+        let span = expression.span();
+        if let Some((root, _)) = place_root(expression) {
+            if let Some(binding) = self.lookup(&root).cloned() {
+                if binding.moved {
+                    self.diagnostic(format!("use of moved value `{root}`"), span);
+                }
+                if let Some((_, place)) = place_key(expression)
+                    && !place.is_empty()
+                    && binding
+                        .moved_places
+                        .iter()
+                        .any(|moved| places_overlap(moved, &place))
+                {
+                    self.diagnostic(format!("use of moved place `{root}{place}`"), span);
+                }
+            }
+        }
+        let Some(mut path) = self.place_path(expression) else {
+            return self.expression_raw(expression);
+        };
+        path.elems.push(PlaceElem::Deref);
+        let access = if mutable {
+            AccessKind::BorrowMut
+        } else {
+            AccessKind::BorrowShared
+        };
+        self.check_access(&path, access, Some(expression), span);
+
+        let root_binding = place_root(expression).and_then(|(root, _)| self.lookup(&root).cloned());
+        let region = root_binding
+            .as_ref()
+            .and_then(|b| b.reference_region)
+            .or_else(|| {
+                place_root(expression)
+                    .and_then(|(root, _)| self.binding_scope(&root))
+                    .map(|idx| self.scopes[idx].region)
+            })
+            .unwrap_or(Regions::ROOT);
+
+        let loan_id = self.alloc_loan(path, mutable, region);
+        let mut carried_loans = vec![loan_id];
+        if let Some(binding) = root_binding {
+            extend_unique_loans(&mut carried_loans, binding.loans);
+        }
+        self.push_in_flight(&carried_loans);
+        ExpressionValue {
+            reference_region: Some(region),
+            loans: carried_loans,
         }
     }
 
@@ -593,6 +754,9 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        if let Some(path) = self.place_path(expression) {
+            self.check_access(&path, AccessKind::Read, Some(expression), expression.span());
+        }
     }
 
     fn move_place(&mut self, expression: &Expr) {
@@ -605,44 +769,43 @@ impl<'a> Checker<'a> {
         if place.is_empty() {
             return;
         }
-        if self.active_borrows.contains_key(&root) {
-            self.diagnostic(
-                format!("cannot move `{root}{place}` while it is referenced"),
-                expression.span(),
-            );
-            return;
+        if let Some(path) = self.place_path(expression) {
+            if self.check_access(&path, AccessKind::Move, Some(expression), expression.span()) {
+                return;
+            }
+            if path.elems.iter().any(|e| matches!(e, PlaceElem::Deref)) {
+                // Moving a non-Copy field through a reference is rejected at runtime/type level;
+                // do not mark the reference binding itself partially moved.
+                return;
+            }
         }
         if let Some(binding) = self.lookup_mut(&root) {
             binding.moved_places.insert(place);
         }
     }
 
-    fn assign_place(&mut self, target: &Expr, reference_region: Option<RegionId>, span: Span) {
+    fn assign_place(
+        &mut self,
+        target: &Expr,
+        reference_region: Option<RegionId>,
+        new_loans: Vec<LoanId>,
+        span: Span,
+    ) {
         if self.assign_data(target, reference_region, span) {
             return;
         }
         match target {
             Expr::Variable { name, .. } => {
                 let scope_index = self.binding_scope(name);
-                if let Some(binding) = self.lookup(name) {
+                if let Some(binding) = self.lookup(name).cloned() {
                     if !binding.mutable {
                         self.diagnostic(
                             format!("cannot assign to immutable variable `{name}`"),
                             span,
                         );
                     }
-                    if self
-                        .active_borrows
-                        .get(name)
-                        .is_some_and(|(_, interior)| *interior > 0)
-                    {
-                        self.diagnostic(
-                            format!(
-                                "cannot replace `{name}` while one of its fields is referenced"
-                            ),
-                            span,
-                        );
-                    }
+                    let path = PlacePath::local(binding.span, name);
+                    self.check_access(&path, AccessKind::Write, Some(target), span);
                 }
                 if reference_region.is_some_and(|source| {
                     scope_index.is_some_and(|index| {
@@ -654,7 +817,17 @@ impl<'a> Checker<'a> {
                 if let Some(binding) = self.lookup_mut(name) {
                     binding.moved = false;
                     binding.moved_places.clear();
-                    binding.reference_region = reference_region;
+                    binding.early_dropped = false;
+                    binding.reference_region = if binding.ty.contains_reference() {
+                        reference_region
+                    } else {
+                        None
+                    };
+                    binding.loans = if binding.ty.contains_reference() {
+                        new_loans
+                    } else {
+                        Vec::new()
+                    };
                 }
             }
             Expr::Unary {
@@ -679,7 +852,10 @@ impl<'a> Checker<'a> {
                 }
                 if place_root(operand).is_some() {
                     self.comparison_indices(operand);
-                    self.read_place(operand);
+                    if let Some(path) = self.place_path(target) {
+                        self.check_access(&path, AccessKind::Write, Some(target), span);
+                    }
+                    self.read_moved_only(operand);
                 } else {
                     let operand = self.expression(operand);
                     self.discard(operand);
@@ -696,7 +872,11 @@ impl<'a> Checker<'a> {
                         span,
                     );
                 }
+                self.comparison_indices(target);
                 self.read_assignment_place(target);
+                if let Some(path) = self.place_path(target) {
+                    self.check_access(&path, AccessKind::Write, Some(target), span);
+                }
                 if let Some((root, place)) = place_key(target)
                     && !place.is_empty()
                     && let Some(binding) = self.lookup_mut(&root)
@@ -704,7 +884,30 @@ impl<'a> Checker<'a> {
                     binding
                         .moved_places
                         .retain(|moved| !places_overlap(moved, &place));
+                    if !new_loans.is_empty() && binding.ty.contains_reference() {
+                        extend_unique_loans(&mut binding.loans, new_loans);
+                    }
                 }
+            }
+        }
+    }
+
+    fn read_moved_only(&mut self, expression: &Expr) {
+        if let Some((root, place)) = place_key(expression)
+            && let Some(binding) = self.lookup(&root)
+        {
+            if binding.moved {
+                self.diagnostic(format!("use of moved value `{root}`"), expression.span());
+            } else if !place.is_empty()
+                && binding
+                    .moved_places
+                    .iter()
+                    .any(|moved| places_overlap(moved, &place))
+            {
+                self.diagnostic(
+                    format!("use of moved place `{root}{place}`"),
+                    expression.span(),
+                );
             }
         }
     }
@@ -735,7 +938,7 @@ impl<'a> Checker<'a> {
     fn typed_value(&self, _expression: &Expr) -> ExpressionValue {
         ExpressionValue {
             reference_region: None,
-            borrows: Vec::new(),
+            loans: Vec::new(),
         }
     }
 
@@ -762,7 +965,7 @@ impl<'a> Checker<'a> {
     }
 
     fn define(&mut self, name: &str, span: Span, mutable: bool) {
-        self.define_with_region(name, span, mutable, None);
+        self.define_with_region(name, span, mutable, None, Vec::new());
     }
 
     fn define_with_region(
@@ -771,6 +974,7 @@ impl<'a> Checker<'a> {
         span: Span,
         mutable: bool,
         reference_region: Option<RegionId>,
+        loans: Vec<LoanId>,
     ) {
         let ty = self
             .binding_types
@@ -785,6 +989,7 @@ impl<'a> Checker<'a> {
             .insert(
                 name.into(),
                 Binding {
+                    span,
                     module_data: false,
                     constructor: false,
                     mutable,
@@ -796,6 +1001,8 @@ impl<'a> Checker<'a> {
                     } else {
                         None
                     },
+                    loans: if has_reference { loans } else { Vec::new() },
+                    early_dropped: false,
                 },
             );
     }

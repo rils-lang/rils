@@ -21,6 +21,13 @@ impl<'a> FunctionLowerer<'a> {
             ..
         } = expression
         {
+            if self.is_local_place_root(expression) {
+                return Ok(HirExpression::BorrowPlace {
+                    place: self.place(expression)?,
+                    mutable: false,
+                    span: expression.span(),
+                });
+            }
             return Ok(HirExpression::Reborrow {
                 reference: Box::new(self.expression(operand)?),
                 mutable: false,
@@ -159,6 +166,31 @@ impl<'a> FunctionLowerer<'a> {
                 }
             }
         })
+    }
+
+    pub(super) fn record_pattern_def_spans(&mut self, pattern: &crate::ast::Pattern) {
+        match pattern {
+            crate::ast::Pattern::Binding { name, span } => {
+                if let Some(ScopedBinding::Local(local)) =
+                    self.scopes.last().and_then(|scope| scope.get(name))
+                {
+                    self.local_by_def_span.insert(*span, *local);
+                }
+            }
+            crate::ast::Pattern::TupleVariant { fields, .. } => {
+                for field in fields {
+                    self.record_pattern_def_spans(field);
+                }
+            }
+            crate::ast::Pattern::Record { fields, .. } => {
+                for (_, field) in fields {
+                    self.record_pattern_def_spans(field);
+                }
+            }
+            crate::ast::Pattern::Wildcard { .. }
+            | crate::ast::Pattern::Literal { .. }
+            | crate::ast::Pattern::Path { .. } => {}
+        }
     }
 
     pub(super) fn pattern_field_type(
@@ -305,11 +337,32 @@ impl<'a> FunctionLowerer<'a> {
         match receiver {
             ReceiverMode::Owned => {
                 let peel = expr_depth.saturating_sub(target_depth);
+                if peel > 0 && self.is_local_place_root(expression) {
+                    let mut place = self.place(expression)?;
+                    for _ in 0..peel {
+                        place.projections.push(HirProjection::Deref);
+                    }
+                    return Ok(HirExpression::Place {
+                        place,
+                        span: expression.span(),
+                    });
+                }
                 self.dereference_layers(expression, peel)
             }
             ReceiverMode::Reference { mutable } if expr_depth > target_depth => {
-                let peel = expr_depth - target_depth - 1;
-                let reference = self.dereference_layers(expression, peel)?;
+                let peel = expr_depth - target_depth;
+                if self.is_local_place_root(expression) {
+                    let mut place = self.place(expression)?;
+                    for _ in 0..peel {
+                        place.projections.push(HirProjection::Deref);
+                    }
+                    return Ok(HirExpression::BorrowPlace {
+                        place,
+                        mutable,
+                        span: expression.span(),
+                    });
+                }
+                let reference = self.dereference_layers(expression, peel - 1)?;
                 Ok(HirExpression::Reborrow {
                     reference: Box::new(reference),
                     mutable,
@@ -378,9 +431,12 @@ impl<'a> FunctionLowerer<'a> {
                     ))
                 }
             }
-            Expr::Member { .. } | Expr::Index { .. } => {
-                self.projected_operand(expression, Some(mutable))
-            }
+            Expr::Member { .. }
+            | Expr::Index { .. }
+            | Expr::Unary {
+                operator: UnaryOp::Dereference,
+                ..
+            } => self.projected_operand(expression, Some(mutable)),
             _ => Ok(HirExpression::BorrowTemporary {
                 value: Box::new(self.expression(expression)?),
                 mutable,

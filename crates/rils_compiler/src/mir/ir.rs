@@ -24,6 +24,7 @@ pub enum MirProjection {
     RecordField { type_id: TypeId, index: usize },
     TupleField(usize),
     Index(Register),
+    Deref,
 }
 
 pub struct MirProgram {
