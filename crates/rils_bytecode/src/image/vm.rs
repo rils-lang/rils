@@ -285,7 +285,7 @@ impl VirtualMachine<'_> {
                         if !cell.initialized.get() {
                             return Err(moved_local_error(spans[op_pc]));
                         }
-                        let v = ptr::read(cell.data_ptr().cast::<u32>());
+                        let v = ptr::read(cell.inline_data_ptr().cast::<u32>());
                         ptr::write(base.add(dst_off as usize).cast::<u32>(), v);
                     },
                     VmOp::LoadCapture8 {
@@ -301,7 +301,7 @@ impl VirtualMachine<'_> {
                         if !cell.initialized.get() {
                             return Err(moved_local_error(spans[op_pc]));
                         }
-                        let v = ptr::read(cell.data_ptr().cast::<u64>());
+                        let v = ptr::read(cell.inline_data_ptr().cast::<u64>());
                         ptr::write(base.add(dst_off as usize).cast::<u64>(), v);
                     },
                     VmOp::StoreCapture4 {
@@ -317,11 +317,11 @@ impl VirtualMachine<'_> {
                         if !cell.mutable {
                             return Err(immutable_local_error(spans[op_pc]));
                         }
-                        if !borrow::BorrowHeader::can_overwrite(cell.header_ptr()) {
+                        if !borrow::BorrowHeader::can_overwrite(cell.inline_header_ptr()) {
                             return Err(referenced_replace_error(spans[op_pc]));
                         }
                         let v = ptr::read(base.add(src_off as usize).cast::<u32>());
-                        ptr::write(cell.data_ptr().cast::<u32>(), v);
+                        ptr::write(cell.inline_data_ptr().cast::<u32>(), v);
                         cell.initialized.set(true);
                     },
                     VmOp::StoreCapture8 {
@@ -337,12 +337,177 @@ impl VirtualMachine<'_> {
                         if !cell.mutable {
                             return Err(immutable_local_error(spans[op_pc]));
                         }
-                        if !borrow::BorrowHeader::can_overwrite(cell.header_ptr()) {
+                        if !borrow::BorrowHeader::can_overwrite(cell.inline_header_ptr()) {
                             return Err(referenced_replace_error(spans[op_pc]));
                         }
                         let v = ptr::read(base.add(src_off as usize).cast::<u64>());
-                        ptr::write(cell.data_ptr().cast::<u64>(), v);
+                        ptr::write(cell.inline_data_ptr().cast::<u64>(), v);
                         cell.initialized.set(true);
+                    },
+                    VmOp::BorrowLocalFast {
+                        dst_off,
+                        src_off,
+                        hdr_idx,
+                        dst_bit_mut,
+                        local_bit,
+                    } => unsafe {
+                        if local_bit != u16::MAX && !raw_ops::bit_get(base.cast::<u64>(), local_bit)
+                        {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let hdr = base
+                            .add(plan.borrow_headers_offset as usize)
+                            .cast::<borrow::BorrowHeader>()
+                            .add(usize::from(hdr_idx));
+                        let mutable = (dst_bit_mut & 0x8000) != 0;
+                        let dst_bit = dst_bit_mut & 0x7FFF;
+                        let vm_ref = borrow::VmRef::new_stack(
+                            NonNull::new_unchecked(base.add(usize::from(src_off))),
+                            hdr,
+                            mutable,
+                        )
+                        .map_err(|msg| BytecodeError::new(msg, spans[op_pc]))?;
+                        ptr::write(
+                            base.add(usize::from(dst_off)).cast::<borrow::VmRef>(),
+                            vm_ref,
+                        );
+                        raw_ops::bit_set(base.cast::<u64>(), dst_bit);
+                    },
+                    VmOp::DerefFieldCopy4 {
+                        dst_off,
+                        ref_off,
+                        field_off,
+                        alive_bit,
+                        place_idx,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let v = ptr::read(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(field_off))
+                                    .cast::<u32>(),
+                            );
+                            ptr::write(base.add(usize::from(dst_off)).cast::<u32>(), v);
+                        } else {
+                            self.exec_deref_field_fallback(
+                                base,
+                                plan,
+                                &compiled.places,
+                                dst_off,
+                                ref_off,
+                                place_idx,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::DerefFieldCopy8 {
+                        dst_off,
+                        ref_off,
+                        field_off,
+                        alive_bit,
+                        place_idx,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.dynamic_guard().is_none() {
+                            let v = ptr::read(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(field_off))
+                                    .cast::<u64>(),
+                            );
+                            ptr::write(base.add(usize::from(dst_off)).cast::<u64>(), v);
+                        } else {
+                            self.exec_deref_field_fallback(
+                                base,
+                                plan,
+                                &compiled.places,
+                                dst_off,
+                                ref_off,
+                                place_idx,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::StoreDerefFieldCopy4 {
+                        ref_off,
+                        src_off,
+                        field_off,
+                        alive_bit,
+                        place_idx,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.is_mutable()
+                            && vm_ref
+                                .stack_header()
+                                .is_some_and(|h| (*h).child_count() == 0)
+                        {
+                            let v = ptr::read(base.add(usize::from(src_off)).cast::<u32>());
+                            ptr::write(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(field_off))
+                                    .cast::<u32>(),
+                                v,
+                            );
+                        } else {
+                            self.exec_store_deref_field_fallback(
+                                base,
+                                plan,
+                                &compiled.places,
+                                src_off,
+                                place_idx,
+                                spans[op_pc],
+                            )?;
+                        }
+                    },
+                    VmOp::StoreDerefFieldCopy8 {
+                        ref_off,
+                        src_off,
+                        field_off,
+                        alive_bit,
+                        place_idx,
+                    } => unsafe {
+                        if !raw_ops::bit_get(base.cast::<u64>(), alive_bit) {
+                            return Err(moved_local_error(spans[op_pc]));
+                        }
+                        let vm_ref = *base.add(usize::from(ref_off)).cast::<borrow::VmRef>();
+                        if vm_ref.is_mutable()
+                            && vm_ref
+                                .stack_header()
+                                .is_some_and(|h| (*h).child_count() == 0)
+                        {
+                            let v = ptr::read(base.add(usize::from(src_off)).cast::<u64>());
+                            ptr::write(
+                                vm_ref
+                                    .target
+                                    .as_ptr()
+                                    .add(usize::from(field_off))
+                                    .cast::<u64>(),
+                                v,
+                            );
+                        } else {
+                            self.exec_store_deref_field_fallback(
+                                base,
+                                plan,
+                                &compiled.places,
+                                src_off,
+                                place_idx,
+                                spans[op_pc],
+                            )?;
+                        }
                     },
                     VmOp::DropLocal { local } => {
                         self.exec_drop_local(base, plan, local);
@@ -855,10 +1020,21 @@ impl VirtualMachine<'_> {
                             .stack
                             .alloc_frame(callee_plan.total_bytes, spans[op_pc])?;
                         let callee_raw = callee_base.as_ptr();
+                        if callee_plan.drop_flag_words == 1 {
+                            unsafe {
+                                ptr::write(
+                                    callee_raw.cast::<u64>(),
+                                    callee_plan.fast_entry_drop_mask,
+                                );
+                            }
+                        }
                         let start = call.params_start as usize;
                         let end = start + call.param_count as usize;
                         for &p in &compiled.fast_param_copies[start..end] {
                             unsafe {
+                                if p.clear_src_bit != u16::MAX {
+                                    raw_ops::bit_clear(base.cast::<u64>(), p.clear_src_bit);
+                                }
                                 match p.size {
                                     4 => {
                                         let v =
@@ -873,6 +1049,17 @@ impl VirtualMachine<'_> {
                                             ptr::read(base.add(p.src_off as usize).cast::<u64>());
                                         ptr::write(
                                             callee_raw.add(p.dst_off as usize).cast::<u64>(),
+                                            v,
+                                        );
+                                    }
+                                    16 => {
+                                        let v = ptr::read(
+                                            base.add(p.src_off as usize).cast::<borrow::VmRef>(),
+                                        );
+                                        ptr::write(
+                                            callee_raw
+                                                .add(p.dst_off as usize)
+                                                .cast::<borrow::VmRef>(),
                                             v,
                                         );
                                     }
@@ -909,16 +1096,141 @@ impl VirtualMachine<'_> {
                         charge_block_steps!(self, steps_table, spans, pc);
                     }
                     VmOp::CallValue { call_idx } => {
-                        let call = compiled.call_values[call_idx as usize];
+                        let call =
+                            unsafe { *compiled.call_values.get_unchecked(call_idx as usize) };
                         self.state.frames[frame_idx].pc = pc as u32;
-                        self.exec_call_value(
-                            base,
-                            call.dst,
-                            call.callee,
-                            &compiled.arg_lists[call.args_idx as usize],
-                            spans[op_pc],
-                        )?;
-                        break;
+                        let args = &compiled.arg_lists[call.args_idx as usize];
+                        let fast_switched = if call.callee_local != u32::MAX {
+                            let local_slot = plan.local_slots[call.callee_local as usize];
+                            if !unsafe {
+                                raw_ops::bit_get(base.cast::<u64>(), local_slot.drop_bit_start)
+                            } {
+                                return Err(moved_local_error(spans[op_pc]));
+                            }
+                            let callable = unsafe {
+                                &*base
+                                    .add(local_slot.byte_offset as usize)
+                                    .cast::<borrow::VmCallable>()
+                            };
+                            let fn_idx = callable.0.function;
+                            let callee_plan = &linked.frame_plans[fn_idx];
+                            if callable.0.bound_receiver.is_none()
+                                && callable.0.capability.is_repeatable()
+                                && callee_plan.is_fast_closure_frame
+                                && args.len() == callable.0.parameter_count
+                                && args.len() == callee_plan.parameter_count
+                                && callable.0.captures.len() == callee_plan.capture_count
+                            {
+                                self.ensure_call_capacity(spans[op_pc])?;
+                                let depth = (self.state.frames.len() + 1) as u16;
+                                let (callee_base, mark) = self
+                                    .state
+                                    .stack
+                                    .alloc_frame(callee_plan.total_bytes, spans[op_pc])?;
+                                let callee_raw = callee_base.as_ptr();
+                                if callee_plan.drop_flag_words == 1 {
+                                    unsafe {
+                                        ptr::write(
+                                            callee_raw.cast::<u64>(),
+                                            callee_plan.fast_entry_drop_mask,
+                                        );
+                                    }
+                                }
+                                for (i, cap) in callable.0.captures.iter().enumerate() {
+                                    let cap_slot = callee_plan.local_slots[i];
+                                    unsafe {
+                                        ptr::write(
+                                            callee_raw
+                                                .add(cap_slot.byte_offset as usize)
+                                                .cast::<Rc<borrow::CaptureCell>>(),
+                                            Rc::clone(cap),
+                                        );
+                                    }
+                                }
+                                for (i, &arg) in args.iter().enumerate() {
+                                    let param_slot =
+                                        callee_plan.local_slots[callee_plan.capture_count + i];
+                                    let size = linked.layout_table.get(param_slot.layout_id).size;
+                                    unsafe {
+                                        match size {
+                                            4 => ptr::write(
+                                                callee_raw
+                                                    .add(param_slot.byte_offset as usize)
+                                                    .cast::<u32>(),
+                                                ptr::read(
+                                                    base.add(arg.byte_offset as usize)
+                                                        .cast::<u32>(),
+                                                ),
+                                            ),
+                                            8 => ptr::write(
+                                                callee_raw
+                                                    .add(param_slot.byte_offset as usize)
+                                                    .cast::<u64>(),
+                                                ptr::read(
+                                                    base.add(arg.byte_offset as usize)
+                                                        .cast::<u64>(),
+                                                ),
+                                            ),
+                                            0 => {}
+                                            sz => ptr::copy_nonoverlapping(
+                                                base.add(arg.byte_offset as usize),
+                                                callee_raw.add(param_slot.byte_offset as usize),
+                                                sz as usize,
+                                            ),
+                                        }
+                                    }
+                                }
+                                let ret_size =
+                                    linked.layout_table.get(callee_plan.return_layout).size as u16;
+                                self.state.frames.push(CallFrame {
+                                    function: fn_idx as u32,
+                                    pc: 0,
+                                    base: callee_base,
+                                    mark,
+                                    depth,
+                                    return_action: if call.dst.drop_bit_len == 0 {
+                                        ReturnAction::CopySlot {
+                                            dst_off: call.dst.byte_offset,
+                                            size: ret_size,
+                                        }
+                                    } else {
+                                        ReturnAction::Register(call.dst)
+                                    },
+                                });
+                                frame_idx += 1;
+                                base = callee_raw;
+                                pc = 0;
+                                compiled = &linked.compiled_functions[fn_idx];
+                                plan = callee_plan;
+                                ops = compiled.ops.as_ref();
+                                spans = compiled.spans.as_ref();
+                                steps_table = compiled.straight_line_steps.as_ref();
+                                charge_block_steps!(self, steps_table, spans, pc);
+                                true
+                            } else {
+                                self.exec_take_local(
+                                    base,
+                                    plan,
+                                    call.callee,
+                                    call.callee_local,
+                                    spans[op_pc],
+                                )?;
+                                self.exec_call_value(
+                                    base,
+                                    call.dst,
+                                    call.callee,
+                                    args,
+                                    spans[op_pc],
+                                )?;
+                                false
+                            }
+                        } else {
+                            self.exec_call_value(base, call.dst, call.callee, args, spans[op_pc])?;
+                            false
+                        };
+                        if !fast_switched {
+                            break;
+                        }
                     }
                     VmOp::CallNativeRaw { call_idx } => {
                         let call = compiled.raw_native_calls[call_idx as usize];
@@ -1068,6 +1380,132 @@ impl VirtualMachine<'_> {
                             }
                         }
                     }
+                    VmOp::ReturnFastDropUnit => match self.state.frames[frame_idx].return_action {
+                        ReturnAction::CopySlot { .. }
+                        | ReturnAction::Register(SlotRef {
+                            drop_bit_len: 0, ..
+                        }) => {
+                            unsafe { drop_fast_frame_slots(base, plan) };
+                            let popped = self.state.frames.pop().unwrap();
+                            self.state.stack.restore(popped.mark);
+                            frame_idx -= 1;
+                            let caller = &self.state.frames[frame_idx];
+                            let caller_fn_idx = caller.function as usize;
+                            base = caller.base.as_ptr();
+                            pc = caller.pc as usize;
+                            compiled = &linked.compiled_functions[caller_fn_idx];
+                            plan = &linked.frame_plans[caller_fn_idx];
+                            ops = compiled.ops.as_ref();
+                            spans = compiled.spans.as_ref();
+                            steps_table = compiled.straight_line_steps.as_ref();
+                            charge_block_steps!(self, steps_table, spans, pc);
+                        }
+                        _ => {
+                            self.state.frames[frame_idx].pc = pc as u32;
+                            let src = SlotRef {
+                                byte_offset: 0,
+                                layout_id: plan.return_layout,
+                                drop_bit_start: 0,
+                                drop_bit_len: 0,
+                            };
+                            match self.exec_return(base, src, spans[op_pc])? {
+                                ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                ReturnOutcome::RawDone => return Ok(None),
+                                ReturnOutcome::Continue => {}
+                            }
+                            break;
+                        }
+                    },
+                    VmOp::ReturnFastDrop4 { src_off } => {
+                        match self.state.frames[frame_idx].return_action {
+                            ReturnAction::CopySlot { dst_off, .. }
+                            | ReturnAction::Register(SlotRef {
+                                byte_offset: dst_off,
+                                drop_bit_len: 0,
+                                ..
+                            }) => {
+                                let val =
+                                    unsafe { ptr::read(base.add(src_off as usize).cast::<u32>()) };
+                                unsafe { drop_fast_frame_slots(base, plan) };
+                                let popped = self.state.frames.pop().unwrap();
+                                self.state.stack.restore(popped.mark);
+                                frame_idx -= 1;
+                                let caller = &self.state.frames[frame_idx];
+                                let caller_fn_idx = caller.function as usize;
+                                base = caller.base.as_ptr();
+                                pc = caller.pc as usize;
+                                unsafe {
+                                    ptr::write(base.add(dst_off as usize).cast::<u32>(), val)
+                                };
+                                compiled = &linked.compiled_functions[caller_fn_idx];
+                                plan = &linked.frame_plans[caller_fn_idx];
+                                ops = compiled.ops.as_ref();
+                                spans = compiled.spans.as_ref();
+                                steps_table = compiled.straight_line_steps.as_ref();
+                                charge_block_steps!(self, steps_table, spans, pc);
+                            }
+                            _ => {
+                                self.state.frames[frame_idx].pc = pc as u32;
+                                let src = SlotRef {
+                                    byte_offset: src_off,
+                                    layout_id: plan.return_layout,
+                                    drop_bit_start: 0,
+                                    drop_bit_len: 0,
+                                };
+                                match self.exec_return(base, src, spans[op_pc])? {
+                                    ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                    ReturnOutcome::RawDone => return Ok(None),
+                                    ReturnOutcome::Continue => {}
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    VmOp::ReturnFastDrop8 { src_off } => {
+                        match self.state.frames[frame_idx].return_action {
+                            ReturnAction::CopySlot { dst_off, .. }
+                            | ReturnAction::Register(SlotRef {
+                                byte_offset: dst_off,
+                                drop_bit_len: 0,
+                                ..
+                            }) => {
+                                let val =
+                                    unsafe { ptr::read(base.add(src_off as usize).cast::<u64>()) };
+                                unsafe { drop_fast_frame_slots(base, plan) };
+                                let popped = self.state.frames.pop().unwrap();
+                                self.state.stack.restore(popped.mark);
+                                frame_idx -= 1;
+                                let caller = &self.state.frames[frame_idx];
+                                let caller_fn_idx = caller.function as usize;
+                                base = caller.base.as_ptr();
+                                pc = caller.pc as usize;
+                                unsafe {
+                                    ptr::write(base.add(dst_off as usize).cast::<u64>(), val)
+                                };
+                                compiled = &linked.compiled_functions[caller_fn_idx];
+                                plan = &linked.frame_plans[caller_fn_idx];
+                                ops = compiled.ops.as_ref();
+                                spans = compiled.spans.as_ref();
+                                steps_table = compiled.straight_line_steps.as_ref();
+                                charge_block_steps!(self, steps_table, spans, pc);
+                            }
+                            _ => {
+                                self.state.frames[frame_idx].pc = pc as u32;
+                                let src = SlotRef {
+                                    byte_offset: src_off,
+                                    layout_id: plan.return_layout,
+                                    drop_bit_start: 0,
+                                    drop_bit_len: 0,
+                                };
+                                match self.exec_return(base, src, spans[op_pc])? {
+                                    ReturnOutcome::Value(value) => return Ok(Some(value)),
+                                    ReturnOutcome::RawDone => return Ok(None),
+                                    ReturnOutcome::Continue => {}
+                                }
+                                break;
+                            }
+                        }
+                    }
                     VmOp::MatchFail => {
                         return Err(BytecodeError::new(
                             "non-exhaustive match reached at runtime",
@@ -1096,6 +1534,29 @@ impl VirtualMachine<'_> {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn drop_fast_frame_slots(base: *mut u8, plan: &FramePlan) {
+    let flags = unsafe { *base.cast::<u64>() };
+    if flags == 0 {
+        return;
+    }
+    if plan.capture_count > 0 {
+        for &(off, bit) in &plan.fast_drop_offsets {
+            if (flags & (1u64 << bit)) != 0 {
+                unsafe {
+                    ptr::drop_in_place(base.add(off as usize).cast::<Rc<borrow::CaptureCell>>());
+                }
+            }
+        }
+    } else {
+        for &(off, bit) in &plan.fast_drop_offsets {
+            if (flags & (1u64 << bit)) != 0 {
+                unsafe { (*base.add(off as usize).cast::<borrow::VmRef>()).drop_ref() };
             }
         }
     }

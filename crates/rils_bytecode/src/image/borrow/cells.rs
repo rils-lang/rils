@@ -255,6 +255,18 @@ impl CaptureCell {
             None => &self.inline_header as *const BorrowHeader,
         }
     }
+
+    #[inline(always)]
+    pub(in crate::image) fn inline_data_ptr(&self) -> *mut u8 {
+        debug_assert!(self.heap_data.is_none());
+        self.inline_storage.get().cast::<u8>()
+    }
+
+    #[inline(always)]
+    pub(in crate::image) fn inline_header_ptr(&self) -> *const BorrowHeader {
+        debug_assert!(self.extra_headers.is_none());
+        &self.inline_header as *const BorrowHeader
+    }
 }
 
 impl Drop for CaptureCell {

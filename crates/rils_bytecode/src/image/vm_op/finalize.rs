@@ -12,11 +12,12 @@ use super::{
     CompiledPlaceStep, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
     optimize::{USIZE_BYTES, pure_copy_size, ranges_overlap, read_count},
 };
-use crate::image::{BytecodeError, BytecodeFunction};
+use crate::image::{BytecodeError, BytecodeFunction, FramePlan, LayoutTable};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn count_reads(
     ops: &[VmOp],
+    plan: &FramePlan,
     cold_ops: &[ColdOp],
     call_directs: &[CallDirectData],
     call_values: &[CallValueData],
@@ -48,7 +49,21 @@ pub(super) fn count_reads(
             | VmOp::DropLocal { .. }
             | VmOp::Jump { .. }
             | VmOp::ReturnUnit
+            | VmOp::ReturnFastDropUnit
             | VmOp::MatchFail => {}
+            VmOp::BorrowLocalFast { src_off, .. } => add(u32::from(src_off)),
+            VmOp::DerefFieldCopy4 { ref_off, .. } | VmOp::DerefFieldCopy8 { ref_off, .. } => {
+                add(u32::from(ref_off));
+            }
+            VmOp::StoreDerefFieldCopy4 {
+                ref_off, src_off, ..
+            }
+            | VmOp::StoreDerefFieldCopy8 {
+                ref_off, src_off, ..
+            } => {
+                add(u32::from(ref_off));
+                add(u32::from(src_off));
+            }
             VmOp::Copy4 { src_off, .. }
             | VmOp::Copy8 { src_off, .. }
             | VmOp::CopyBitwise { src_off, .. }
@@ -59,7 +74,9 @@ pub(super) fn count_reads(
             | VmOp::NumUnary { src_off, .. }
             | VmOp::IntCast { src_off, .. }
             | VmOp::ReturnCopy4 { src_off }
-            | VmOp::ReturnCopy8 { src_off } => add(src_off),
+            | VmOp::ReturnCopy8 { src_off }
+            | VmOp::ReturnFastDrop4 { src_off }
+            | VmOp::ReturnFastDrop8 { src_off } => add(src_off),
             VmOp::AddI32 {
                 left_off,
                 right_off,
@@ -232,7 +249,11 @@ pub(super) fn count_reads(
             }
             VmOp::CallValue { call_idx } => {
                 let data = call_values[call_idx as usize];
-                add(data.callee.byte_offset);
+                if data.callee_local == u32::MAX {
+                    add(data.callee.byte_offset);
+                } else {
+                    add(plan.local_slots[data.callee_local as usize].byte_offset);
+                }
                 for arg in &arg_lists[data.args_idx as usize] {
                     add(arg.byte_offset);
                 }
@@ -335,11 +356,15 @@ fn prev_non_nop(ops: &[VmOp], is_leader: &[bool], pc: usize) -> Option<usize> {
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pass_fuse_branches_and_sinks(
     ops: &mut [VmOp],
     is_leader: &[bool],
     pure_copy_sizes: &[u8],
     read_counts: &[u32],
+    layouts: &LayoutTable,
+    call_values: &mut [CallValueData],
+    fast_calls: &mut [CallDirectFastData],
 ) {
     let mut imm32: Vec<(u32, u32)> = Vec::new();
     let len = ops.len();
@@ -449,7 +474,15 @@ pub(super) fn pass_fuse_branches_and_sinks(
                 if pure_copy_size(pure_copy_sizes, src_off) == 4
                     && read_count(read_counts, src_off) == 1
                     && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
-                    && try_redirect_dst(&mut ops[prev_idx], src_off, dst_off, 4)
+                    && try_redirect_dst(
+                        &mut ops[prev_idx],
+                        src_off,
+                        dst_off,
+                        4,
+                        layouts,
+                        call_values,
+                        fast_calls,
+                    )
                 {
                     ops[pc] = VmOp::Nop;
                 }
@@ -459,13 +492,23 @@ pub(super) fn pass_fuse_branches_and_sinks(
                 if pure_copy_size(pure_copy_sizes, src_off) == 8
                     && read_count(read_counts, src_off) == 1
                     && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
-                    && try_redirect_dst(&mut ops[prev_idx], src_off, dst_off, 8)
+                    && try_redirect_dst(
+                        &mut ops[prev_idx],
+                        src_off,
+                        dst_off,
+                        8,
+                        layouts,
+                        call_values,
+                        fast_calls,
+                    )
                 {
                     ops[pc] = VmOp::Nop;
                 }
                 imm32.retain(|&(k, _)| !ranges_overlap(k, 4, dst_off, 8));
             }
             VmOp::DropLocal { .. }
+            | VmOp::StoreDerefFieldCopy4 { .. }
+            | VmOp::StoreDerefFieldCopy8 { .. }
             | VmOp::CallDirect { .. }
             | VmOp::CallDirectFast { .. }
             | VmOp::CallValue { .. }
@@ -487,6 +530,9 @@ pub(super) fn pass_fuse_branches_and_sinks(
             | VmOp::ReturnUnit
             | VmOp::ReturnCopy4 { .. }
             | VmOp::ReturnCopy8 { .. }
+            | VmOp::ReturnFastDropUnit
+            | VmOp::ReturnFastDrop4 { .. }
+            | VmOp::ReturnFastDrop8 { .. }
             | VmOp::MatchFail => {
                 imm32.clear();
             }
@@ -500,8 +546,47 @@ pub(super) fn pass_fuse_branches_and_sinks(
 }
 
 /// If `op` produces a `width`-byte value directly into `old_dst`, rewrites its destination to `new_dst`.
-fn try_redirect_dst(op: &mut VmOp, old_dst: u32, new_dst: u32, width: u32) -> bool {
+fn try_redirect_dst(
+    op: &mut VmOp,
+    old_dst: u32,
+    new_dst: u32,
+    width: u32,
+    layouts: &LayoutTable,
+    call_values: &mut [CallValueData],
+    fast_calls: &mut [CallDirectFastData],
+) -> bool {
     match (op, width) {
+        (VmOp::DerefFieldCopy4 { dst_off, .. }, 4) | (VmOp::DerefFieldCopy8 { dst_off, .. }, 8)
+            if u32::from(*dst_off) == old_dst =>
+        {
+            if let Ok(dst16) = u16::try_from(new_dst) {
+                *dst_off = dst16;
+                true
+            } else {
+                false
+            }
+        }
+        (VmOp::CallDirectFast { call_idx }, w) => {
+            let call = &mut fast_calls[*call_idx as usize];
+            if call.dst_off == old_dst && u32::from(call.ret_size) == w {
+                call.dst_off = new_dst;
+                true
+            } else {
+                false
+            }
+        }
+        (VmOp::CallValue { call_idx }, w) => {
+            let call = &mut call_values[*call_idx as usize];
+            if call.dst.drop_bit_len == 0
+                && call.dst.byte_offset == old_dst
+                && layouts.get(call.dst.layout_id).size == w
+            {
+                call.dst.byte_offset = new_dst;
+                true
+            } else {
+                false
+            }
+        }
         (VmOp::LoadImm32 { dst_off, .. }, 4)
         | (VmOp::LoadFieldChecked4 { dst_off, .. }, 4)
         | (VmOp::LoadCapture4 { dst_off, .. }, 4)
@@ -644,6 +729,9 @@ fn written_range(op: VmOp) -> Option<(u32, u32)> {
         VmOp::AddUsize { dst_off, .. } | VmOp::AddUsizeImm { dst_off, .. } => {
             Some((dst_off, USIZE_BYTES))
         }
+        VmOp::DerefFieldCopy4 { dst_off, .. } => Some((u32::from(dst_off), 4)),
+        VmOp::DerefFieldCopy8 { dst_off, .. } => Some((u32::from(dst_off), 8)),
+        VmOp::BorrowLocalFast { dst_off, .. } => Some((u32::from(dst_off), 16)),
         VmOp::LoadImm128 { dst_off, .. } => Some((dst_off, 16)),
         VmOp::CopyBitwise { dst_off, size, .. } => Some((dst_off, size)),
         VmOp::IntBin { dst_off, kind, .. } => Some((dst_off, int_size(kind))),
@@ -736,6 +824,8 @@ pub(super) fn validate_and_compute_steps(
     ops: &[VmOp],
     cold_ops: &[ColdOp],
     fast_calls: &[CallDirectFastData],
+    call_values: &[CallValueData],
+    places: &[CompiledPlace],
     switch_tables: &[SwitchTable],
 ) -> Result<Box<[u32]>, BytecodeError> {
     let len = ops.len();
@@ -817,6 +907,29 @@ pub(super) fn validate_and_compute_steps(
                     function.span,
                 ));
             }
+            VmOp::CallValue { call_idx } if (call_idx as usize) >= call_values.len() => {
+                return Err(BytecodeError::new(
+                    format!(
+                        "call value index {call_idx} out of bounds in `{}`",
+                        function.name
+                    ),
+                    function.span,
+                ));
+            }
+            VmOp::DerefFieldCopy4 { place_idx, .. }
+            | VmOp::DerefFieldCopy8 { place_idx, .. }
+            | VmOp::StoreDerefFieldCopy4 { place_idx, .. }
+            | VmOp::StoreDerefFieldCopy8 { place_idx, .. }
+                if place_idx != u16::MAX && usize::from(place_idx) >= places.len() =>
+            {
+                return Err(BytecodeError::new(
+                    format!(
+                        "deref place index {place_idx} out of bounds in `{}`",
+                        function.name
+                    ),
+                    function.span,
+                ));
+            }
             _ => {}
         }
     }
@@ -831,6 +944,9 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::ReturnUnit
             | VmOp::ReturnCopy4 { .. }
             | VmOp::ReturnCopy8 { .. }
+            | VmOp::ReturnFastDropUnit
+            | VmOp::ReturnFastDrop4 { .. }
+            | VmOp::ReturnFastDrop8 { .. }
             | VmOp::MatchFail
     ) {
         return Err(BytecodeError::new(
@@ -865,6 +981,9 @@ pub(super) fn validate_and_compute_steps(
             | VmOp::ReturnUnit
             | VmOp::ReturnCopy4 { .. }
             | VmOp::ReturnCopy8 { .. }
+            | VmOp::ReturnFastDropUnit
+            | VmOp::ReturnFastDrop4 { .. }
+            | VmOp::ReturnFastDrop8 { .. }
             | VmOp::MatchFail => true,
             VmOp::Cold { idx } => cold_ops[idx as usize].is_step_boundary(),
             _ => false,

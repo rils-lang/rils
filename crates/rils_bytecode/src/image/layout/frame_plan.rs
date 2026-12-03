@@ -4,7 +4,7 @@ use std::mem::{align_of, size_of};
 
 use rils_native::LayoutId;
 
-use super::table::{BorrowNodeSpec, LayoutTable};
+use super::table::{BorrowNodeSpec, LayoutTable, VmLayoutKind};
 use crate::image::{BytecodeError, BytecodeFunction, Instruction, Span};
 
 /// Backing storage strategy for a local slot inside a linear VM stack frame.
@@ -66,9 +66,19 @@ pub struct FramePlan {
     /// `true` when the function has no captures, drop bits, borrow headers, or callable capability
     /// checks, and all parameters and return value are inline bitwise-Copy without references.
     pub is_trivial_copy_frame: bool,
-    /// `true` when the function has no borrow headers, no callable param checks, no register/temp
-    /// drops, and all parameters + return are inline bitwise-Copy (captures allowed).
+    /// `true` when the function has at most 1 drop word (captures only), no borrow headers, no
+    /// callable param checks, no register/temp drops, and inline bitwise-Copy params + return.
     pub is_fast_closure_frame: bool,
+    /// `true` when the function has no captures, 1 drop word containing only inline `VmRef` slots,
+    /// no borrow headers, no callable param checks, no temp drops, inline Copy/`VmRef` params, and
+    /// trivial-Copy return.
+    pub is_fast_ref_frame: bool,
+    /// Precomputed initial drop-flag word (`u64`) for fast-entry frames (`is_fast_ref_frame` or
+    /// `is_fast_closure_frame`).
+    pub fast_entry_drop_mask: u64,
+    /// Reverse-order `(byte_offset, drop_bit_start)` list dropped inline on fast return for
+    /// `is_fast_closure_frame` (`Rc<CaptureCell>`) or `is_fast_ref_frame` (`VmRef`).
+    pub fast_drop_offsets: Box<[(u32, u16)]>,
     pub has_callable_param_checks: bool,
 }
 
@@ -346,12 +356,68 @@ impl FramePlan {
             && !has_callable_param_checks
             && ret_trivial_copy
             && params_trivial_copy;
-        let is_fast_closure_frame = borrow_header_count == 0
+        let only_capture_local_drops = reverse_drop_order
+            .iter()
+            .all(|d| (d.local as usize) < function.capture_count);
+        let is_fast_closure_frame = drop_flag_words <= 1
+            && borrow_header_count == 0
             && !has_callable_param_checks
             && reverse_register_drops.is_empty()
             && reverse_temp_drops.is_empty()
+            && only_capture_local_drops
             && ret_trivial_copy
             && params_trivial_copy;
+
+        let is_vm_ref_drop = |entry: &DropLocalEntry| {
+            !entry.captured
+                && entry.drop_bit_len == 1
+                && matches!(
+                    layouts.get(entry.layout_id).kind,
+                    VmLayoutKind::VmRef { .. }
+                )
+        };
+        let params_copy_or_vm_ref = (0..function.parameter_count).all(|param| {
+            let slot = local_slots[function.capture_count + param];
+            let l = layouts.get(slot.layout_id);
+            slot.storage_kind == LocalStorageKind::Inline
+                && ((slot.drop_bit_len == 0 && l.is_bitwise_copy() && !l.contains_refs())
+                    || (slot.drop_bit_len == 1 && matches!(l.kind, VmLayoutKind::VmRef { .. })))
+        });
+        let is_fast_ref_frame = function.capture_count == 0
+            && drop_flag_words == 1
+            && borrow_header_count == 0
+            && !has_callable_param_checks
+            && reverse_temp_drops.is_empty()
+            && ret_trivial_copy
+            && params_copy_or_vm_ref
+            && reverse_drop_order.iter().all(is_vm_ref_drop)
+            && reverse_register_drops.iter().all(is_vm_ref_drop);
+
+        let mut fast_entry_drop_mask = 0u64;
+        let mut fast_drop_offsets = Vec::new();
+        if is_fast_closure_frame && !is_trivial_copy_frame {
+            for slot in local_slots.iter().take(function.capture_count) {
+                if slot.drop_bit_len == 1 {
+                    fast_entry_drop_mask |= 1u64 << slot.drop_bit_start;
+                }
+            }
+            for d in &reverse_drop_order {
+                fast_drop_offsets.push((d.byte_offset, d.drop_bit_start));
+            }
+        } else if is_fast_ref_frame {
+            for slot in local_slots.iter().take(function.parameter_count) {
+                if slot.drop_bit_len == 1 {
+                    fast_entry_drop_mask |= 1u64 << slot.drop_bit_start;
+                }
+            }
+            // Drop registers first, then locals in reverse order (matching `pop_and_drop_frame`).
+            for d in &reverse_register_drops {
+                fast_drop_offsets.push((d.byte_offset, d.drop_bit_start));
+            }
+            for d in &reverse_drop_order {
+                fast_drop_offsets.push((d.byte_offset, d.drop_bit_start));
+            }
+        }
 
         Ok(Self {
             total_bytes,
@@ -373,6 +439,9 @@ impl FramePlan {
             parameter_count: function.parameter_count,
             is_trivial_copy_frame,
             is_fast_closure_frame,
+            is_fast_ref_frame,
+            fast_entry_drop_mask,
+            fast_drop_offsets: fast_drop_offsets.into_boxed_slice(),
             has_callable_param_checks,
         })
     }

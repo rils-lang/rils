@@ -10,7 +10,8 @@ use super::{
     CompiledPlace, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp, optimize,
     places::{
         compile_place, copy_bitwise_op, ensure_layouts_compatible, ensure_ref_layout,
-        try_fold_store_place, try_fold_take_place,
+        try_fold_deref_store_place, try_fold_deref_take_place, try_fold_store_place,
+        try_fold_take_place,
     },
 };
 use crate::image::{
@@ -293,6 +294,8 @@ impl CompiledFunction {
                         copy_bitwise_op(dst.byte_offset, slot.byte_offset, layout.size)
                     } else if slot.storage_kind == LocalStorageKind::Captured
                         && layout.is_bitwise_copy()
+                        && layout.align <= 8
+                        && layout.borrow_nodes <= 1
                         && slot.layout_id == dst.layout_id
                         && matches!(layout.size, 4 | 8)
                     {
@@ -354,6 +357,8 @@ impl CompiledFunction {
                     } else if slot.storage_kind == LocalStorageKind::Captured
                         && layout.is_bitwise_copy()
                         && !layout.contains_refs()
+                        && layout.align <= 8
+                        && layout.borrow_nodes <= 1
                         && slot.layout_id == src.layout_id
                         && matches!(layout.size, 4 | 8)
                     {
@@ -409,11 +414,37 @@ impl CompiledFunction {
                     let dst = reg(*destination);
                     let slot = plan.local_slots[*local];
                     ensure_ref_layout(dst.layout_id, slot.layout_id, layouts, item.span)?;
-                    push_cold(ColdOp::BorrowLocal {
-                        dst,
-                        local: *local as u32,
-                        mutable: *mutable,
-                    })
+                    if slot.storage_kind == LocalStorageKind::Inline
+                        && slot.borrow_header_index != u16::MAX
+                        && slot.drop_bit_len <= 1
+                        && dst.drop_bit_len == 1
+                        && dst.drop_bit_start < 0x8000
+                        && (!*mutable || plan.local_mutability[*local])
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(slot.byte_offset),
+                        )
+                    {
+                        let local_bit = if slot.drop_bit_len == 0 {
+                            u16::MAX
+                        } else {
+                            slot.drop_bit_start
+                        };
+                        let dst_bit_mut = dst.drop_bit_start | if *mutable { 0x8000 } else { 0 };
+                        VmOp::BorrowLocalFast {
+                            dst_off,
+                            src_off,
+                            hdr_idx: slot.borrow_header_index,
+                            dst_bit_mut,
+                            local_bit,
+                        }
+                    } else {
+                        push_cold(ColdOp::BorrowLocal {
+                            dst,
+                            local: *local as u32,
+                            mutable: *mutable,
+                        })
+                    }
                 }
                 Instruction::TakePlace { destination, place } => {
                     let dst = reg(*destination);
@@ -427,8 +458,20 @@ impl CompiledFunction {
                         folded
                     } else {
                         let place_idx = places.len() as u32;
+                        let deref_folded = try_fold_deref_take_place(
+                            &compiled,
+                            place_idx,
+                            dst,
+                            place_layout,
+                            plan,
+                            layouts,
+                        );
                         places.push(compiled);
-                        push_cold(ColdOp::TakePlace { dst, place_idx })
+                        if let Some(op) = deref_folded {
+                            op
+                        } else {
+                            push_cold(ColdOp::TakePlace { dst, place_idx })
+                        }
                     }
                 }
                 Instruction::StorePlace { place, source } => {
@@ -443,8 +486,20 @@ impl CompiledFunction {
                         folded
                     } else {
                         let place_idx = places.len() as u32;
+                        let deref_folded = try_fold_deref_store_place(
+                            &compiled,
+                            place_idx,
+                            src,
+                            place_layout,
+                            plan,
+                            layouts,
+                        );
                         places.push(compiled);
-                        push_cold(ColdOp::StorePlace { place_idx, src })
+                        if let Some(op) = deref_folded {
+                            op
+                        } else {
+                            push_cold(ColdOp::StorePlace { place_idx, src })
+                        }
                     }
                 }
                 Instruction::BorrowPlace {
@@ -724,7 +779,8 @@ impl CompiledFunction {
                     let dst = reg(*destination);
                     let callee_plan = &frame_plans[*callee];
                     let ret_size = layouts.get(callee_plan.return_layout).size;
-                    let can_fast_call = callee_plan.is_trivial_copy_frame
+                    let can_fast_call = (callee_plan.is_trivial_copy_frame
+                        || callee_plan.is_fast_ref_frame)
                         && dst.drop_bit_len == 0
                         && dst.layout_id == callee_plan.return_layout
                         && ret_size <= u16::MAX as u32
@@ -733,7 +789,12 @@ impl CompiledFunction {
                         && arguments.iter().enumerate().all(|(i, &arg_r)| {
                             let arg = reg(arg_r);
                             let param = callee_plan.local_slots[i];
-                            arg.drop_bit_len == 0 && arg.layout_id == param.layout_id
+                            let size = layouts.get(param.layout_id).size;
+                            arg.layout_id == param.layout_id
+                                && arg.drop_bit_len == param.drop_bit_len
+                                && arg.drop_bit_len <= 1
+                                && arg.drop_bit_start < u16::MAX
+                                && size <= u16::MAX as u32
                         });
                     if can_fast_call {
                         let params_start = fast_param_copies.len() as u32;
@@ -742,10 +803,16 @@ impl CompiledFunction {
                             let param = callee_plan.local_slots[i];
                             let size = layouts.get(param.layout_id).size;
                             if size > 0 {
+                                let clear_src_bit = if arg.drop_bit_len == 1 {
+                                    arg.drop_bit_start
+                                } else {
+                                    u16::MAX
+                                };
                                 fast_param_copies.push(FastParamCopy {
                                     src_off: arg.byte_offset,
                                     dst_off: param.byte_offset,
-                                    size,
+                                    size: size as u16,
+                                    clear_src_bit,
                                 });
                             }
                         }
@@ -781,6 +848,7 @@ impl CompiledFunction {
                         dst: reg(*destination),
                         callee: reg(*callee),
                         args_idx,
+                        callee_local: u32::MAX,
                     });
                     VmOp::CallValue { call_idx }
                 }
@@ -1082,6 +1150,24 @@ impl CompiledFunction {
                                 VmOp::Return { slot_idx }
                             }
                         }
+                    } else if (plan.is_fast_closure_frame || plan.is_fast_ref_frame)
+                        && src.drop_bit_len == 0
+                        && src.layout_id == plan.return_layout
+                    {
+                        match layouts.get(src.layout_id).size {
+                            0 => VmOp::ReturnFastDropUnit,
+                            4 => VmOp::ReturnFastDrop4 {
+                                src_off: src.byte_offset,
+                            },
+                            8 => VmOp::ReturnFastDrop8 {
+                                src_off: src.byte_offset,
+                            },
+                            _ => {
+                                let slot_idx = return_slots.len() as u32;
+                                return_slots.push(src);
+                                VmOp::Return { slot_idx }
+                            }
+                        }
                     } else {
                         let slot_idx = return_slots.len() as u32;
                         return_slots.push(src);
@@ -1101,8 +1187,8 @@ impl CompiledFunction {
             &mut spans,
             &cold_ops,
             &mut call_directs,
-            &call_values,
-            &fast_calls,
+            &mut call_values,
+            &mut fast_calls,
             &mut fast_param_copies,
             &raw_native_calls,
             &iter_nexts,
