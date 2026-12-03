@@ -1,9 +1,9 @@
 use std::io::Error;
 use std::io::ErrorKind;
 
-fn roundtrip(path: string) -> Result<string, Error> {
-    std::fs::write(Clone::clone(&path), "hello from Rils")?;
-    let text = std::fs::read_to_string(Clone::clone(&path))?;
+fn roundtrip(path: &str) -> Result<string, Error> {
+    std::fs::write(path, "hello from Rils")?;
+    let text = std::fs::read_to_string(path)?;
     std::fs::remove_file(path)?;
     Ok(text)
 }

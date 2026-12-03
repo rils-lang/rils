@@ -87,6 +87,7 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRemove<T>> BTreeSet<T, S> {
         /// Removes a value and reports whether it was present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_where(T: Ord)]
         #[rils_sequence_context(rils_stdlib::storage::ordered::set_remove)]
         #[rils_return(bool)]
@@ -98,6 +99,7 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetSearch<T>> BTreeSet<T, S> {
         /// Returns whether a value is present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_where(T: Ord)]
         #[rils_sequence_context(rils_stdlib::storage::ordered::set_contains)]
         #[rils_return(bool)]

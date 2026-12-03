@@ -22,7 +22,7 @@ pub fn url_safe() -> Base64 {
 }
 
 /// Each position in the alphabet represents one six-bit value.
-pub fn with_alphabet(alphabet: string, padding: Padding) -> Result<Base64, string> {
+pub fn with_alphabet(alphabet: &str, padding: Padding) -> Result<Base64, &str> {
     if alphabet.len() != 64usize {
         return Err("expected 64 ASCII bytes in the alphabet");
     }
@@ -41,19 +41,19 @@ pub fn with_alphabet(alphabet: string, padding: Padding) -> Result<Base64, strin
     let mut symbols: Vec<string> = Vec::new();
     for symbol in alphabet.split("") {
         if !symbol.is_empty() {
-            symbols.push(symbol);
+            symbols.push(symbol.to_string());
         }
     }
     Ok(Base64 { symbols: symbols, digits: digits, padding: padding })
 }
 
-fn symbol(codec: &Base64, digit: u8) -> string {
-    codec.symbols[digit as usize].clone()
+fn symbol(codec: &Base64, digit: u8) -> &str {
+    codec.symbols[digit as usize].as_str()
 }
 
 /// Encode raw bytes, including values that cannot appear in UTF-8 text.
 pub fn encode(codec: &Base64, input: &[u8]) -> string {
-    let mut output = "";
+    let mut output = string::new();
     let mut offset = 0usize;
     while offset < input.len() {
         let remaining = input.len() - offset;
@@ -62,25 +62,26 @@ pub fn encode(codec: &Base64, input: &[u8]) -> string {
         let c = if remaining > 2 { input[offset + 2] } else { 0u8 };
 
         // Three bytes split into four digits of six bits each.
-        output = output + symbol(codec, a / 4u8) + symbol(codec, a % 4u8 * 16u8 + b / 16u8);
+        output.push_str(symbol(codec, a / 4u8));
+        output.push_str(symbol(codec, a % 4u8 * 16u8 + b / 16u8));
         if remaining > 1 {
-            output = output + symbol(codec, b % 16u8 * 4u8 + c / 64u8);
+            output.push_str(symbol(codec, b % 16u8 * 4u8 + c / 64u8));
         }
         if remaining > 2 {
-            output = output + symbol(codec, c % 64u8);
+            output.push_str(symbol(codec, c % 64u8));
         }
         offset = offset + 3;
     }
     if codec.padding == Padding::Required {
         while output.len() % 4usize != 0usize {
-            output = output + "=";
+            output.push('=');
         }
     }
     output
 }
 
 /// Accept only the canonical spelling for this alphabet and padding policy.
-pub fn decode(codec: &Base64, text: string) -> Result<Vec<u8>, string> {
+pub fn decode(codec: &Base64, text: &str) -> Result<Vec<u8>, &str> {
     let mut bytes: Vec<u8> = Vec::new();
     let mut count = 0usize;
     let mut previous = 0u8;

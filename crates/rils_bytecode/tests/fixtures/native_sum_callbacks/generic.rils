@@ -4,14 +4,14 @@ fn pass<T>(value: T) -> T { value }
 fn apply<T>(value: Option<T>) -> Option<T> { value.map(pass) }
 fn map_error<T, E>(value: Result<T, E>) -> Result<T, E> { value.map_err(pass) }
 fn capture() -> fn(Item) -> Item {
-    let text = "captured";
+    let text = "captured".to_string();
     fn replace(item: Item) -> Item { Item { text: text } }
     replace
 }
-assert!(text(apply(Some(Item { text: "generic" })).unwrap()) == "generic");
+assert!(text(apply(Some(Item { text: "generic".to_string() })).unwrap()) == "generic");
 let absent: Option<Item> = None;
 assert!(apply(absent).is_none());
-let failure: Result<i32, Item> = Err(Item { text: "error" });
+let failure: Result<i32, Item> = Err(Item { text: "error".to_string() });
 assert!(text(map_error(failure).unwrap_err()) == "error");
-assert!(text(Some(Item { text: "old" }).map(capture()).unwrap()) == "captured");
+assert!(text(Some(Item { text: "old".to_string() }).map(capture()).unwrap()) == "captured");
 42

@@ -1,4 +1,4 @@
 struct Item { value: string }
-let mut values: [Result<Item, i32>; 2] = [Err(0), Ok(Item { value: "old" })];
-values = [Ok(Item { value: "37" }), Err(37)];
+let mut values: [Result<Item, i32>; 2] = [Err(0), Ok(Item { value: "old".to_string() })];
+values = [Ok(Item { value: "37".to_string() }), Err(37)];
 values

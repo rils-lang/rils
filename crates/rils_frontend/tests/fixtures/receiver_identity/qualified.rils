@@ -1,5 +1,5 @@
 type Alias = Wrapper<SharedValue>;
-let item: Alias = Wrapper { value: SharedValue { value: 1 }, text: "kept" };
+let item: Alias = Wrapper { value: SharedValue { value: 1 }, text: "kept".to_string() };
 Alias::action(&item);
 <Alias as Observe>::action(&item);
 item.text

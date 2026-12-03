@@ -1,4 +1,4 @@
-fn string_keys() -> [string; 32] {
+fn string_keys() -> [&str; 32] {
     [
         "key_alpha_00", "key_beta_01", "key_gamma_02", "key_delta_03",
         "key_epsilon_04", "key_zeta_05", "key_eta_06", "key_theta_07",
@@ -17,9 +17,9 @@ pub fn hash_map_strings(count: i32) -> i32 {
     let mut i = 0;
     let mut slot: usize = 0usize;
     while i < count {
-        let key = keys[slot].clone();
-        let previous = counts.get_cloned(&key).unwrap_or(0);
-        counts.insert(key, previous + 1);
+        let key = keys[slot];
+        let previous = counts.get_cloned(key).unwrap_or(0);
+        counts.insert(key.to_string(), previous + 1);
         slot = (slot + 1usize) % 32usize;
         i = i + 1;
     }
@@ -27,7 +27,7 @@ pub fn hash_map_strings(count: i32) -> i32 {
     let mut index: usize = 0usize;
     let mut weight = 1;
     while index < 32usize {
-        total = total + weight * counts.get_cloned(&keys[index]).unwrap_or(0);
+        total = total + weight * counts.get_cloned(keys[index]).unwrap_or(0);
         index = index + 1usize;
         weight = weight + 1;
     }
@@ -60,9 +60,9 @@ pub fn btree_map_strings(count: i32) -> i32 {
     let mut i = 0;
     let mut slot: usize = 3usize;
     while i < count {
-        let key = keys[slot].clone();
-        let previous = counts.get_cloned(&key).unwrap_or(0);
-        counts.insert(key, previous + 1);
+        let key = keys[slot];
+        let previous = counts.get_cloned(key).unwrap_or(0);
+        counts.insert(key.to_string(), previous + 1);
         slot = (slot + 7usize) % 32usize;
         i = i + 1;
     }
@@ -70,7 +70,7 @@ pub fn btree_map_strings(count: i32) -> i32 {
     let mut index: usize = 0usize;
     let mut weight = 1;
     while index < 32usize {
-        total = total + weight * counts.get_cloned(&keys[index]).unwrap_or(0);
+        total = total + weight * counts.get_cloned(keys[index]).unwrap_or(0);
         index = index + 1usize;
         weight = weight + 1;
     }

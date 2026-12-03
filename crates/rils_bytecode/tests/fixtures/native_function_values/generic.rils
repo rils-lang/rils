@@ -9,5 +9,5 @@ let push_text = Vec::<string>::push;
 let mut numbers = make();
 let mut texts = make_texts();
 push_number(&mut numbers, 42);
-push_text(&mut texts, "text");
+push_text(&mut texts, "text".to_string());
 take(&mut numbers).unwrap() == 42 && take(&mut texts).unwrap() == "text"

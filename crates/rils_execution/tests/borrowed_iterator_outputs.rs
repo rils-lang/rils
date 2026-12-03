@@ -40,7 +40,7 @@ fn text(value: &str) -> Value {
     Value::Native(
         NativeObject::new(
             Rc::new(NativeType::new::<Text>(Type::String)),
-            Text::from(value.to_owned()),
+            Text::from(value),
         )
         .unwrap(),
     )

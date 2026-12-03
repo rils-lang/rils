@@ -51,6 +51,11 @@ impl ReferenceValue {
 }
 
 impl Value {
+    /// Creates a zero-copy static `&str` value (e.g. from a string literal).
+    pub fn from_static_str(text: impl Into<Rc<str>>) -> Self {
+        Self::from_reference(Rc::new(ReferenceValue::new_static_str(text)))
+    }
+
     pub fn from_reference(reference: Rc<ReferenceValue>) -> Self {
         // A place may temporarily have no readable payload (for example after
         // a move). The lease still exists and subsequent access reports that

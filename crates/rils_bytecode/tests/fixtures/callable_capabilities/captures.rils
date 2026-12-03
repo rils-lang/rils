@@ -12,7 +12,7 @@ fn counter() -> fn() -> i32 {
     next
 }
 fn consumer() -> fn() -> string {
-    let value = "rils";
+    let value = "rils".to_string();
     fn take() -> string { value }
     take
 }

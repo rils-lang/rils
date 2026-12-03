@@ -54,6 +54,7 @@ pub(super) fn write_type(writer: &mut Writer, value: &Type, depth: usize) -> Res
         }
         Type::Char => writer.u8(6),
         Type::String => writer.u8(7),
+        Type::Str => writer.u8(23),
         Type::Tuple(elements) => {
             writer.u8(8);
             writer.len(elements.len(), "tuple type")?;
@@ -180,6 +181,7 @@ pub(super) fn read_type(reader: &mut Reader<'_>) -> Result<Type> {
         5 => Ok(Type::FloatVariable(reader.span()?)),
         6 => Ok(Type::Char),
         7 => Ok(Type::String),
+        23 => Ok(Type::Str),
         8 => Ok(Type::Tuple(reader.collection(read_type)?)),
         9 => Ok(Type::Array {
             element: Box::new(read_type(reader)?),

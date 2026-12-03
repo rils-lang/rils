@@ -88,6 +88,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapRemove<K>> BTreeMap<K, V, S> {
         /// Removes a key and returns its value.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_where(K: Ord)]
         #[rils_sequence_context(rils_stdlib::storage::ordered::map_remove)]
         #[rils_return(Option<V>)]
@@ -98,6 +99,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapSearch<K>> BTreeMap<K, V, S> {
         /// Returns whether a key is present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_where(K: Ord)]
         #[rils_sequence_context(rils_stdlib::storage::ordered::map_contains)]
         #[rils_return(bool)]
@@ -109,6 +111,7 @@ mod native {
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> BTreeMap<K, V, S> {
         /// Explicitly clones the value for a key.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_where(K: Ord, V: Clone)]
         #[rils_sequence_context(rils_stdlib::storage::ordered::map_get_cloned)]
         #[rils_return(Option<V>)]

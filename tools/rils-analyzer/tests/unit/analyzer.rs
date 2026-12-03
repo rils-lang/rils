@@ -257,7 +257,7 @@ fn provides_signature_help_for_builtin_methods() {
         .unwrap();
     assert_eq!(
         help["signatures"][0]["label"],
-        "fn replace(string, string) -> string"
+        "fn replace(&str, &str) -> string"
     );
     assert_eq!(help["activeParameter"], 1);
 }
@@ -2554,7 +2554,7 @@ fn publishes_control_flow_diagnostics() {
 
 #[test]
 fn publishes_ownership_diagnostics() {
-    let text = "fn invalid() { let value = \"owned\"; let moved = value; value; }";
+    let text = "fn invalid() { let value = \"owned\".to_string(); let moved = value; value; }";
     let result = rils_frontend::analysis::analyze(text);
     let output = diagnostics(text, &result);
     assert_eq!(output.len(), 1);
@@ -2601,4 +2601,79 @@ fn file_uris_round_trip_for_workspace_indexing() {
         decoded.canonicalize().unwrap(),
         path.canonicalize().unwrap()
     );
+}
+
+#[test]
+fn completes_str_and_string_members_and_format_macro() {
+    let text = include_str!("../fixtures/str_and_string_completion.rils");
+    let uri = "file:///str-and-string-completion.rils".to_owned();
+    let server = test_server(&uri, text, HostContract::new());
+
+    // Hover on `&str` literal binding and `format!` owned `string` binding
+    let slice_hover = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 0, "character": 5 }
+        }))
+        .unwrap();
+    assert!(
+        slice_hover["contents"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("&str")),
+        "{slice_hover}"
+    );
+    let owned_hover = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 5 }
+        }))
+        .unwrap();
+    assert!(
+        owned_hover["contents"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("string")),
+        "{owned_hover}"
+    );
+
+    // `&str` completion offers `str` methods (e.g. `trim`, `split_once`, `to_string`)
+    let slice_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 2, "character": 6 }
+        }))
+        .unwrap();
+    let slice_arr = slice_items.as_array().unwrap();
+    for expected in ["trim", "split_once", "to_string", "strip_prefix", "len"] {
+        assert!(
+            slice_arr
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on &str: {slice_items}"
+        );
+    }
+
+    // Owned `string` completion offers BOTH `string` inherent methods AND deref `str` methods
+    let owned_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 3, "character": 6 }
+        }))
+        .unwrap();
+    let owned_arr = owned_items.as_array().unwrap();
+    for expected in [
+        "push",
+        "push_str",
+        "as_str",
+        "clear",
+        "trim",
+        "split_once",
+        "len",
+    ] {
+        assert!(
+            owned_arr
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on string: {owned_items}"
+        );
+    }
 }

@@ -178,6 +178,22 @@ fn encode_function(
                         source,
                         mutable,
                     },
+                    MirInstruction::CoerceStr {
+                        destination,
+                        source,
+                    } => Instruction::CoerceStr {
+                        destination,
+                        source,
+                    },
+                    MirInstruction::CoerceSlice {
+                        destination,
+                        source,
+                        mutable,
+                    } => Instruction::CoerceSlice {
+                        destination,
+                        source,
+                        mutable,
+                    },
                     MirInstruction::CreateClosure {
                         destination,
                         function,

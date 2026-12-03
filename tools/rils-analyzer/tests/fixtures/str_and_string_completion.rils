@@ -1,0 +1,4 @@
+let slice = "  hello  ";
+let owned = format!("value={}", slice.trim());
+slice.len();
+owned.len();

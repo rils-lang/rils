@@ -467,6 +467,7 @@ fn expand_with_layouts(
                 }
             });
             if emit_layouts
+                && !super::str_slice::is_str(&id_path)
                 && let Item::Struct(structure) = item
                 && structure::supports_layout(structure)
             {
@@ -655,13 +656,7 @@ fn expand_with_layouts(
                     }
                     _ => None,
                 });
-                let supports_context = context_owner
-                    .map(|owner| {
-                        marker_path(&owner.attrs, "rils_struct", &path, &owner.ident)
-                            .map(|path| !super::string::is_string(&path))
-                    })
-                    .transpose()?
-                    .unwrap_or(false);
+                let supports_context = context_owner.is_some();
                 let supports_sequence_context = context_owner
                     .map(structure::storage::kind)
                     .transpose()?
@@ -726,6 +721,8 @@ fn expand_with_layouts(
                                 && !attr.path().is_ident("rils_sequence_context")
                                 && !attr.path().is_ident("rils_callback_fixed")
                                 && !attr.path().is_ident("rils_callback_receiver")
+                                && !attr.path().is_ident("rils_key_ref")
+                                && !attr.path().is_ident("rils_receiver_only_borrow")
                         });
                     }
                 }

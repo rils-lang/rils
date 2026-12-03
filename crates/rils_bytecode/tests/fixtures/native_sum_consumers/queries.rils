@@ -1,9 +1,9 @@
 struct Item { value: i32, text: string }
 fn run() -> i32 {
-    let some: Option<Item> = Some(Item { value: 1, text: "some" });
+    let some: Option<Item> = Some(Item { value: 1, text: "some".to_string() });
     let none: Option<Item> = None;
-    let ok: Result<Item, Item> = Ok(Item { value: 21, text: "ok" });
-    let err: Result<Item, Item> = Err(Item { value: 21, text: "err" });
+    let ok: Result<Item, Item> = Ok(Item { value: 21, text: "ok".to_string() });
+    let err: Result<Item, Item> = Err(Item { value: 21, text: "err".to_string() });
     if !some.is_some() || some.is_none() || none.is_some() || !none.is_none() {
         return 1;
     }

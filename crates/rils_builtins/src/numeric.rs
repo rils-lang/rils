@@ -21,6 +21,8 @@ pub enum TypePattern {
     Bool,
     Char,
     String,
+    Str,
+    KeyRef(&'static str),
     F32,
     F64,
     U32,

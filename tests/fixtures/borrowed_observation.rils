@@ -2,7 +2,7 @@
 struct Label { text: string }
 
 fn check() -> bool {
-    let label = Label { text: "kept" };
+    let label = Label { text: "kept".to_string() };
     {
         let reference = &label;
         let nested = &reference;

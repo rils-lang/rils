@@ -4,5 +4,5 @@ fn make<T>(value: T) -> fn() -> Choice<T> {
     fn callback() -> Choice<T> { Choice::Empty }
     callback
 }
-let callback = make("owned");
+let callback = make("owned".to_string());
 callback()

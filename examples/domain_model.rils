@@ -1,5 +1,5 @@
 trait Labeled {
-    fn label(&self) -> string;
+    fn label(&self) -> &str;
 }
 
 struct Measurement {
@@ -7,7 +7,7 @@ struct Measurement {
 }
 
 impl Labeled for Measurement {
-    fn label(&self) -> string {
+    fn label(&self) -> &str {
         "measurement"
     }
 }
@@ -40,7 +40,7 @@ fn normalize(reading: IntReading) -> i32 {
     }
 }
 
-let pair: Pair<string, i32> = Pair {
+let pair: Pair<&str, i32> = Pair {
     first: "temperature",
     second: 40,
 };

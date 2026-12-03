@@ -7,7 +7,7 @@ fn run_local_generics() -> bool {
     }
     let a: i32 = id(21);
     let b: f64 = id(2.5);
-    let c: string = id("ok");
+    let c: string = id("ok".to_string());
     let d: Boxed = id(Boxed { value: 9 });
 
     // Local generic function value at concrete contextual signature

@@ -10,6 +10,7 @@ use rils_value::{
 pub enum NativeRead<'a> {
     View(DynamicValueRef<'a>),
     Leaf(NativeLeafRef<'a>),
+    Str(&'a str),
     Host(Type),
 }
 
@@ -18,7 +19,15 @@ impl NativeRead<'_> {
         match self {
             Self::View(view) => view.with_rust(callback),
             Self::Leaf(leaf) => leaf.with_rust(callback),
-            Self::Host(_) => Err("expected native storage".into()),
+            Self::Str(_) | Self::Host(_) => Err("expected native storage".into()),
+        }
+    }
+
+    /// Borrow UTF-8 text from a `&str` slice without allocating.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Str(text) => Some(text),
+            _ => None,
         }
     }
 }
@@ -133,5 +142,13 @@ pub trait NativeCallContext {
         iterator_type: Type,
         item_layout: Rc<DynamicLayout>,
         items: Vec<DynamicValue>,
+    ) -> Result<Self::Value, Self::Error>;
+    /// Create a zero-copy `&str` sub-slice borrowing from `receiver` (`&str` or `string`),
+    /// preserving static or local provenance.
+    fn slice_str(
+        &self,
+        receiver: &Self::Value,
+        start: usize,
+        end: usize,
     ) -> Result<Self::Value, Self::Error>;
 }

@@ -109,6 +109,12 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
             let compatible = match read {
                 NativeRead::View(view) => expected.compatible_with(view.layout()?.as_ref()),
                 NativeRead::Leaf(leaf) => expected.rils_type() == leaf.rils_type(),
+                NativeRead::Str(_) => {
+                    matches!(
+                        expected.rils_type(),
+                        rils_syntax::Type::String | rils_syntax::Type::Str
+                    )
+                }
                 NativeRead::Host(ty) => expected.rils_type() == &ty,
             };
             if compatible {

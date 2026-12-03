@@ -37,7 +37,7 @@ count = count + 1;
 其他值默认拥有唯一所有者，赋值、传参和返回会移动所有权：
 
 ```rust
-let text = "hello";
+let text = "hello".to_string();
 let moved = text;
 println!("{}", &moved); // 只借用 `moved`，不会 move
 ```
@@ -45,9 +45,11 @@ println!("{}", &moved); // 只借用 `moved`，不会 move
 需要独立副本时必须显式克隆。`clone` 接受引用，因此不会移动原值：
 
 ```rust
-let text = "hello";
+let text = "hello".to_string();
 let copied = text.clone();
 ```
+
+静态字符串字面量 `"hello"` 及其经 `const`/`static` 传播的 `&str` 具有静态来源，属于 `Copy`，可直接存入顶层绑定、跨作用域返回或被闭包捕获；而从局部 `string` 借出的 `&str` 仍受下述词法借用与 NLL 约束。
 
 `&T` 是局部只读（共享）引用，`&mut T` 是局部独占可写引用。Rils 采用 Rust 式独占可变借用规则（Aliasing XOR Mutability）：
 

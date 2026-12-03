@@ -16,7 +16,7 @@ pub fn write_str<C: NativeCallContext>(
         return Err("native method expects two arguments".to_owned().into());
     };
     let text = context.read(value, read_text)?;
-    context.with_mut::<Formatter, _>(receiver, |formatter| formatter.write_str(text.into()))?;
+    context.with_mut::<Formatter, _>(receiver, |formatter| formatter.write_str(&text))?;
     success(context)
 }
 
@@ -186,6 +186,7 @@ fn write_native_child<C: NativeCallContext>(
             NativeRead::Leaf(leaf) => registry
                 .render_leaf(&leaf, &spec)
                 .unwrap_or_else(|| Ok(format!("<{}>", leaf.rils_type()))),
+            NativeRead::Str(text) => render_str(text, &spec),
             NativeRead::Host(ty) => Ok(format!("<{ty}>")),
         }
     })?;
@@ -224,14 +225,35 @@ fn format_child<C: NativeCallContext>(
                     Some(result) => result?,
                     None => write!(formatter, "<{}>", leaf.rils_type()),
                 },
+                NativeRead::Str(text) => format_str(text, formatter, spec)?,
                 NativeRead::Host(ty) => write!(formatter, "<{ty}>"),
             })
         })
         .map_err(|_| fmt::Error)?
 }
 
+fn format_str(
+    text: &str,
+    formatter: &mut fmt::Formatter<'_>,
+    spec: &FormatSpec,
+) -> Result<fmt::Result, String> {
+    let owned = text.to_owned();
+    <crate::stdlib::string::format::NativeFormat as rils_native::LeafFormatPolicy<String>>::format(
+        &owned, formatter, spec,
+    )
+}
+
+fn render_str(text: &str, spec: &FormatSpec) -> Result<String, String> {
+    struct Adapter<'a>(&'a str, &'a FormatSpec);
+    impl fmt::Display for Adapter<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            format_str(self.0, formatter, self.1).unwrap_or(Err(fmt::Error))
+        }
+    }
+    let rendered = Adapter(text, spec).to_string();
+    Ok(super::finish_rendered(rendered, spec))
+}
+
 fn read_text(value: NativeRead<'_>) -> Result<String, String> {
-    value.with_rust::<String, _>(Clone::clone).or_else(|_| {
-        value.with_rust::<crate::stdlib::string::String, _>(|text| text.as_ref().clone())
-    })
+    crate::stdlib::str_slice::context::with_text(&value, str::to_owned)
 }

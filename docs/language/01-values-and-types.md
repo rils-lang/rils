@@ -14,9 +14,10 @@ Rust 宿主读取兼容 HashMap/BTreeMap 的拥有型迭代条目时，也会得
 | `u8`～`u128`、`usize` | `42u8`、`1usize` |
 | `f32`、`f64` | `3.14f32`、`3.14` |
 | `char` | `'a'`、`'你'`、`'\n'` |
-| `string` | `"hello\n"` |
-| `&T` | 局部只读引用 |
-| `&mut T` | 局部可写引用，可同时存在多个 |
+| `&str` | `"hello\n"`（静态/借用 UTF-8 字符串切片，`Copy`） |
+| `string` | `"hello".to_string()`、`string::from("hi")`、`format!(...)`（拥有型可变 UTF-8 字符串） |
+| `&T` | 局部共享只读引用（`Copy + Clone`） |
+| `&mut T` | 局部独占可写引用（`!Copy + !Clone`） |
 | `Option<T>` | `Some(42)`、`None` |
 | `fn(A, B) -> R` | 保留参数与返回值签名的函数 |
 | `function` | 签名未知的兼容函数类型 |
@@ -89,12 +90,22 @@ let value = nil;
 // error: `nil` has been removed; use `None` with an `Option<T>` type
 ```
 
+## 字符串切片 `&str` 与拥有型 `string`
+
+Rils 采用 Rust 风格的字符串分层：
+
+- **默认字符串字面量为静态 `&str`**：`"hello"`、模块 `const`/`static` 中的字符串以及从静态 `&str` 切片得到的子串（如 `"  hi  ".trim()`）均具有静态来源，属于 `Copy + Clone`，可直接用于顶层绑定、`const`/`static`、`match` 模式、函数返回值（如 `Result<T, &str>`）与闭包捕获，全程零堆分配。
+- **`str` 为 unsized 切片类型**：只能通过 `&str` 使用，禁止直接声明裸 `str` 值/参数、`&mut str`、解引用 `*s`，也禁止在非泛型 `struct`/`enum` 中直接声明 `&str` 字段。
+- **拥有型 `string`**：需要堆上独立拥有或就地修改时使用 `string`，通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或 `format!(...)` 构造；提供 `as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)`、`clear(&mut self)`、`clone(&self) -> string` 与消费式拼接 `string + &str`（也支持 `string + &other_string`）。
+- **零拷贝方法与隐式强制**：`core::str::str` 上的共享方法（`len`、`is_empty`、`contains`、`starts_with`、`ends_with`、`find`、`rfind`、`trim`/`trim_start`/`trim_end`、`strip_prefix`/`strip_suffix`、`split_once`、`get(start..end)`、`split`/`lines`/`chars`/`bytes`、`replace`/`repeat`/`to_lowercase`/`to_uppercase`/`to_string`）同时支持 `&str` 与拥有型 `string` 接收者；`&string` 在参数、带标注 `let`、赋值、返回及 `string + &str` 位点自动强制为 `&str`；`string` 与 `&str` 支持直接 `==`/`!=`/`<`/`<=`/`>`/`>=` 比较。
+- **来源与借用检查**：从局部 `string` 借出的 `&str`（如 `owned.as_str()`、`owned.trim()`、`owned.split(",")`）遵循词法借用与 NLL 规则，不能从定义函数返回或被闭包捕获，存活期间禁止修改或移动原 `string`；`strip_prefix`/`strip_suffix`/`split_once`/`split` 的结果仅依赖 receiver 的借用来源，不受临时 pattern 实参作用域限制。
+
 ## 单元类型
 
 空代码块、没有返回值的函数、带分号的表达式和 `while` 循环产生 `()`：
 
 ```rust
-fn log(message: string) -> () {
+fn log(message: &str) -> () {
     println!("{}", message);
 }
 
@@ -183,7 +194,7 @@ match user {
 `Result<T, E>` 是内置的成功/失败类型，使用 `Ok(value)` 和 `Err(error)` 构造：
 
 ```rust
-fn load(success: bool) -> Result<i32, string> {
+fn load(success: bool) -> Result<i32, &str> {
     if success { Ok(42) } else { Err("load failed") }
 }
 ```
@@ -210,7 +221,7 @@ Result 还提供 `expect/ok/err/unwrap_err/expect_err`，以及拥有型高阶�
 返回标注决定，因此 `Result<string, E>` 可以在返回 `Result<(), E>` 的函数中使用 `?`：
 
 ```rust
-fn add_two(success: bool) -> Result<i32, string> {
+fn add_two(success: bool) -> Result<i32, &str> {
     let value = load(success)?;
     Ok(value + 2)
 }

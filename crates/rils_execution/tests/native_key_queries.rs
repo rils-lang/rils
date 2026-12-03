@@ -248,7 +248,7 @@ fn all_native_collections_query_keys_without_clone_registration() {
         let query = Value::from(
             NativeObject::new(
                 Rc::new(NativeType::new::<Text>(Type::String)),
-                Text::from("key 🦀".to_owned()),
+                Text::from("key 🦀"),
             )
             .unwrap(),
         );

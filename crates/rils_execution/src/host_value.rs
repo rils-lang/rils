@@ -101,7 +101,7 @@ impl RilsValue {
         }
     }
 
-    pub fn with_ref<T: RilsHostType, R>(
+    pub fn with_ref<T: RilsHostType + ?Sized, R>(
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
@@ -201,7 +201,7 @@ pub(crate) fn with_rust_value<T: 'static, R>(
     }
 }
 
-pub(crate) fn with_host_value<T: RilsHostType, R>(
+pub(crate) fn with_host_value<T: RilsHostType + ?Sized, R>(
     value: &Value,
     callback: impl FnOnce(&T) -> R,
 ) -> Result<R, String> {

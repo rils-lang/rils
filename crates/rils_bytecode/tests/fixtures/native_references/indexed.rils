@@ -2,10 +2,10 @@ struct Inner { text: string, count: i32 }
 struct Outer { items: Vec<Inner>, pair: (Inner, [i32; 2]) }
 {
     let mut items: Vec<Inner> = Vec::new();
-    items.push(Inner { text: "first", count: 1 });
+    items.push(Inner { text: "first".to_string(), count: 1 });
     let cell: RefCell<Outer> = RefCell::new(Outer {
         items: items,
-        pair: (Inner { text: "second", count: 2 }, [3, 4])
+        pair: (Inner { text: "second".to_string(), count: 2 }, [3, 4])
     });
     let item = cell.borrow_mut();
     item.items[0].count = 20;

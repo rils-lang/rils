@@ -5,9 +5,9 @@ pub use rils_bytecode::{
     BytecodeFormatError, BytecodeHost, BytecodeImport, BytecodeModule, CompileError, FromRilsRef,
     FromRilsSlot, FunctionHandle, IntoRilsSlot, LibraryFormatError, LinkedBytecode, MAX_TYPED_ARGS,
     RawCursorVTable, RawHostFn, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
-    RefArg, RilsArgs, RilsHostArgs, RilsLibrary, RilsType, TypedFallibleHostHandler, TypedFn,
-    TypedHostHandler, VmInstance, compile, compile_file, compile_file_with_host, compile_library,
-    compile_with_host,
+    RefArg, RefStr, RilsArgs, RilsHostArgs, RilsLibrary, RilsType, TypedFallibleHostHandler,
+    TypedFn, TypedHostHandler, VmInstance, compile, compile_file, compile_file_with_host,
+    compile_library, compile_with_host,
 };
 pub use rils_runtime::*;
 

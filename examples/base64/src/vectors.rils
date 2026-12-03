@@ -30,14 +30,17 @@ pub fn check(padded: &Base64, compact: &Base64) {
     }
 
     let prefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let url_padded = with_alphabet(prefix.clone() + "-_", Padding::Required).unwrap();
+    let url_alphabet = format!("{}-_", prefix);
+    let url_padded = with_alphabet(&url_alphabet, Padding::Required).unwrap();
     let raw = [251u8, 255u8];
     assert!(encode(&url_padded, &raw) == "-_8=");
     assert!(decode(&url_padded, "-_8=").unwrap() == Vec::from(raw));
 
     assert!(with_alphabet("short", Padding::Required).is_err());
-    assert!(with_alphabet("A".repeat(64), Padding::Required).is_err());
+    let repeated = "A".repeat(64);
+    assert!(with_alphabet(&repeated, Padding::Required).is_err());
     for ending in ["+=", "+ ", "é"] {
-        assert!(with_alphabet(prefix.clone() + ending, Padding::Omitted).is_err());
+        let candidate = format!("{}{}", prefix, ending);
+        assert!(with_alphabet(&candidate, Padding::Omitted).is_err());
     }
 }

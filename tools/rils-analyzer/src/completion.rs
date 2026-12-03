@@ -201,9 +201,11 @@ impl Server {
                 }
                 let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type);
                 if let Some(owner) = owner {
+                    let extra_owner = (owner == "string").then_some("str");
                     inherent_items.extend(
                         rils_builtins::builtin(owner)
                             .into_iter()
+                            .chain(extra_owner.and_then(rils_builtins::builtin))
                             .flat_map(|declaration| declaration.members)
                             .filter(|member| {
                                 member.kind == rils_builtins::BuiltinMemberKind::Method

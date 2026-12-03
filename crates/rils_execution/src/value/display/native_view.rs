@@ -80,6 +80,7 @@ pub(super) fn format_reference(
     };
     match reference.with_borrowed_target(|value| match value {
         Read::View(view) => format_view(view, formatter, spec, codec.as_deref()),
+        Read::Str(text) => format_str(text, formatter, spec),
         Read::Host(object) => write!(formatter, "<{}>", object.type_definition.name),
         Read::Leaf(leaf) if leaf.is_rust_type::<Rc<ReferenceValue>>() => leaf
             .with_rust::<Rc<ReferenceValue>, _>(|reference| {
@@ -153,9 +154,50 @@ pub(crate) fn render_registered(
     with_referent(value, |value| match value {
         Read::View(view) => registry.render_view(&view, spec, &child),
         Read::Leaf(leaf) => registry.render_leaf(&leaf, spec),
+        Read::Str(text) => Some(render_str(text, spec)),
         Read::Host(_) => None,
     })?
     .transpose()
+}
+
+fn format_str(text: &str, formatter: &mut Formatter<'_>, spec: &FormatSpec) -> fmt::Result {
+    let owned = text.to_owned();
+    <rils_stdlib::stdlib::string::format::NativeFormat as rils_native::LeafFormatPolicy<String>>::format(
+        &owned, formatter, spec,
+    )
+    .unwrap_or(Err(fmt::Error))
+}
+
+fn render_str(text: &str, spec: &FormatSpec) -> Result<String, String> {
+    let owned = text.to_owned();
+    let mut rendered = String::new();
+    struct Adapter<'a>(
+        &'a String,
+        &'a FormatSpec,
+        std::cell::RefCell<Option<String>>,
+    );
+    impl fmt::Display for Adapter<'_> {
+        fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+            match <rils_stdlib::stdlib::string::format::NativeFormat as rils_native::LeafFormatPolicy<String>>::format(
+                self.0, formatter, self.1,
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    *self.2.borrow_mut() = Some(error);
+                    Err(fmt::Error)
+                }
+            }
+        }
+    }
+    let adapter = Adapter(&owned, spec, std::cell::RefCell::new(None));
+    use std::fmt::Write as _;
+    if write!(&mut rendered, "{adapter}").is_err() {
+        if let Some(error) = adapter.2.into_inner() {
+            return Err(error);
+        }
+        return Err("failed to format str".into());
+    }
+    Ok(rils_stdlib::stdlib::fmt::finish_rendered(rendered, spec))
 }
 
 fn format_view(

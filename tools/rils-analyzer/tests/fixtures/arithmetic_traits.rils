@@ -4,4 +4,4 @@ value.sub(3i32);
 value.mul(3i32);
 value.div(3i32);
 value.rem(3i32);
-"left".add("right");
+"left".to_string().add("right");

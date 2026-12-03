@@ -192,11 +192,11 @@ fn all_seven_collections_and_cursors_link_to_8_byte_vm_layouts() {
 
     let iter_ty = Type::Named {
         name: "Iter".into(),
-        arguments: vec![Type::String],
+        arguments: vec![Type::str_ref()],
     };
     let iter_id = table
         .layout_id(&iter_ty)
-        .expect("missing Iter<string> layout");
+        .expect("missing Iter<&str> layout");
     let iter_layout = table.get(iter_id);
     assert!(matches!(iter_layout.kind, VmLayoutKind::VmCursor { .. }));
     assert_eq!(iter_layout.size, 8);

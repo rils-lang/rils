@@ -1,2 +1,2 @@
 struct Item { value: string }
-if false { Some(Item { value: "37" }) } else { None }
+if false { Some(Item { value: "37".to_string() }) } else { None }

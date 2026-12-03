@@ -1,10 +1,10 @@
 struct Item { value: i32, text: string }
 fn success() -> Result<Item, string> {
-    Ok(Item { value: 20, text: "owned" })
+    Ok(Item { value: 20, text: "owned".to_string() })
 }
-fn failure() -> Result<i32, string> { Err("missing") }
+fn failure() -> Result<i32, string> { Err("missing".to_string()) }
 fn make<T>(hint: T) -> fn() -> Result<T, string> {
-    fn later() -> Result<T, string> { Err("deferred") }
+    fn later() -> Result<T, string> { Err("deferred".to_string()) }
     later
 }
-let saved = make(Item { value: 0, text: "hint" });
+let saved = make(Item { value: 0, text: "hint".to_string() });

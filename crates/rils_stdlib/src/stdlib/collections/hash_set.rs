@@ -88,6 +88,7 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetRemove<T>> HashSet<T, S> {
         /// Removes a value and reports whether it was present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_sequence_context(rils_stdlib::storage::hashed::set_remove)]
         #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(bool)]
@@ -99,6 +100,7 @@ mod native {
     impl<T, S: rils_stdlib::storage::SetSearch<T>> HashSet<T, S> {
         /// Returns whether a value is present.
         #[export_rils]
+        #[rils_key_ref]
         #[rils_sequence_context(rils_stdlib::storage::hashed::set_contains)]
         #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
         #[rils_return(bool)]

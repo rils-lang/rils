@@ -109,6 +109,11 @@ fn hash_value<C: NativeCallContext>(
                 layout.rils_type()
             ))
         }
+        NativeRead::Str(text) => {
+            let mut chunks = Chunks::default();
+            text.hash(&mut chunks);
+            Ok(HashPlan::Leaf(chunks.into_bytes()?))
+        }
         NativeRead::Host(ty) => Err(format!("{ty} has no registered native hash")),
     })?;
     match plan {

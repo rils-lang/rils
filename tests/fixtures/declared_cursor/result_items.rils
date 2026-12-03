@@ -1,17 +1,17 @@
 // A cursor failure is distinct from an Err carried by its language Item.
 fn make_vec() -> Vec<Result<i32, string>> {
     let mut values: Vec<Result<i32, string>> = Vec::new();
-    values.push(Err("first"));
+    values.push(Err("first".to_string()));
     values.push(Ok(42));
-    values.push(Err("last"));
+    values.push(Err("last".to_string()));
     values
 }
 
 fn make_deque() -> VecDeque<Result<i32, string>> {
     let mut values: VecDeque<Result<i32, string>> = VecDeque::new();
-    values.push_back(Err("first"));
+    values.push_back(Err("first".to_string()));
     values.push_back(Ok(42));
-    values.push_back(Err("last"));
+    values.push_back(Err("last".to_string()));
     values
 }
 

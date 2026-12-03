@@ -8,7 +8,7 @@ use std::{
 use rils_native::LayoutId;
 
 use crate::image::{
-    borrow::{BorrowHeader, VmRef},
+    borrow::{BorrowHeader, DynamicRefGuard, VmRef, VmRefKind, VmStrRef},
     bridge,
     instance::LinkedBytecodeInner,
     raw_ops,
@@ -19,6 +19,15 @@ use super::{RawCollectionData, VmCursor, VmCursorState};
 impl Drop for VmCursorState {
     fn drop(&mut self) {
         match self {
+            Self::StrSplit { source, .. }
+            | Self::StrChars { source, .. }
+            | Self::StrBytes { source, .. }
+            | Self::StrLines { source, .. } => {
+                unsafe { source.drop_ref() };
+            }
+            Self::SliceBorrow { slice, .. } => {
+                unsafe { slice.drop_ref() };
+            }
             Self::SeqOwned { cell, index } => {
                 // SAFETY: `SeqOwned` exclusively owns `cell` after `into_iter(self)`.
                 let data = unsafe { &mut *cell.data.get() };
@@ -68,6 +77,23 @@ impl VmCursor {
         max_allowed_depth: u16,
     ) -> Result<(), &'static str> {
         match self.0.as_ref() {
+            VmCursorState::StrSplit { source, .. }
+            | VmCursorState::StrChars { source, .. }
+            | VmCursorState::StrBytes { source, .. }
+            | VmCursorState::StrLines { source, .. } => {
+                let depth = unsafe { source.frame_depth() };
+                if depth != BorrowHeader::STATIC_DEPTH && depth > max_allowed_depth {
+                    return Err("reference cannot escape its lexical scope");
+                }
+                Ok(())
+            }
+            VmCursorState::SliceBorrow { slice, .. } => {
+                let depth = unsafe { slice.frame_depth() };
+                if depth != BorrowHeader::STATIC_DEPTH && depth > max_allowed_depth {
+                    return Err("reference cannot escape its lexical scope");
+                }
+                Ok(())
+            }
             VmCursorState::SeqBorrow { lease, .. }
             | VmCursorState::MapBorrow { lease, .. }
             | VmCursorState::OrderedSetBorrow { lease, .. }
@@ -151,7 +177,6 @@ impl VmCursor {
             VmCursorState::Dynamic(val) => {
                 raw_ops::check_value_ref_escape_pub(val, max_allowed_depth)
             }
-            _ => Ok(()),
         }
     }
 
@@ -168,7 +193,7 @@ impl VmCursor {
         linked: &Rc<LinkedBytecodeInner>,
     ) -> Result<bool, String> {
         match self.0.as_mut() {
-            VmCursorState::StringSplit {
+            VmCursorState::StrSplit {
                 source,
                 pattern,
                 offset,
@@ -178,58 +203,109 @@ impl VmCursor {
                 if *finished {
                     return Ok(false);
                 }
-                let item = if pattern.is_empty() {
+                let text = unsafe { source.as_str() };
+                let (start, end) = if pattern.is_empty() {
                     if !*started {
                         *started = true;
-                        String::new()
-                    } else if let Some(ch) = source[*offset..].chars().next() {
-                        *offset += ch.len_utf8();
-                        ch.to_string()
+                        (0, 0)
+                    } else if let Some(ch) = text[*offset..].chars().next() {
+                        let start = *offset;
+                        let end = start + ch.len_utf8();
+                        *offset = end;
+                        (start, end)
                     } else {
                         *finished = true;
-                        String::new()
+                        (text.len(), text.len())
                     }
                 } else {
-                    let rest = &source[*offset..];
-                    if let Some(end) = rest.find(pattern.as_str()) {
-                        *offset += end + pattern.len();
-                        rest[..end].to_owned()
+                    let start = *offset;
+                    let rest = &text[start..];
+                    if let Some(rel_end) = rest.find(pattern.as_ref()) {
+                        *offset = start + rel_end + pattern.len();
+                        (start, start + rel_end)
                     } else {
                         *finished = true;
-                        rest.to_owned()
+                        (start, text.len())
                     }
                 };
-                unsafe { ptr::write(dst_ptr.cast::<String>(), item) };
+                let item = unsafe { source.subslice(start, end) }.map_err(str::to_owned)?;
+                unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
                 Ok(true)
             }
-            VmCursorState::StringChars { source, offset } => {
-                let Some(ch) = source.get(*offset..).and_then(|s| s.chars().next()) else {
+            VmCursorState::StrChars { source, offset } => {
+                let text = unsafe { source.as_str() };
+                let Some(ch) = text.get(*offset..).and_then(|s| s.chars().next()) else {
                     return Ok(false);
                 };
                 *offset += ch.len_utf8();
                 unsafe { ptr::write(dst_ptr.cast::<char>(), ch) };
                 Ok(true)
             }
-            VmCursorState::StringBytes { source, offset } => {
-                let Some(&byte) = source.as_bytes().get(*offset) else {
+            VmCursorState::StrBytes { source, offset } => {
+                let text = unsafe { source.as_str() };
+                let Some(&byte) = text.as_bytes().get(*offset) else {
                     return Ok(false);
                 };
                 *offset += 1;
                 unsafe { *dst_ptr = byte };
                 Ok(true)
             }
-            VmCursorState::StringLines { source, offset } => {
-                let Some(rest) = source.get(*offset..) else {
+            VmCursorState::StrLines { source, offset } => {
+                let text = unsafe { source.as_str() };
+                let Some(rest) = text.get(*offset..) else {
                     return Ok(false);
                 };
                 if rest.is_empty() {
                     return Ok(false);
                 }
-                let end = rest.find('\n').unwrap_or(rest.len());
-                let line = &rest[..end];
-                *offset += end + usize::from(end < rest.len());
-                let out = line.strip_suffix('\r').unwrap_or(line).to_owned();
-                unsafe { ptr::write(dst_ptr.cast::<String>(), out) };
+                let start = *offset;
+                let rel_end = rest.find('\n').unwrap_or(rest.len());
+                let line_len = if rel_end > 0 && rest.as_bytes()[rel_end - 1] == b'\r' {
+                    rel_end - 1
+                } else {
+                    rel_end
+                };
+                *offset = start + rel_end + usize::from(rel_end < rest.len());
+                let item =
+                    unsafe { source.subslice(start, start + line_len) }.map_err(str::to_owned)?;
+                unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
+                Ok(true)
+            }
+            VmCursorState::SliceBorrow {
+                slice,
+                stride,
+                index,
+            } => {
+                if *index >= slice.len {
+                    return Ok(false);
+                }
+                let cur = *index;
+                *index += 1;
+                let vm_ref = match slice.guard_kind() {
+                    VmRefKind::Dynamic(guard) => {
+                        let guard_ref = unsafe { &*guard };
+                        let indexed =
+                            guard_ref
+                                .reference
+                                .project_native_index(cur)?
+                                .ok_or_else(|| {
+                                    "slice cursor projection does not match its native reference"
+                                        .to_owned()
+                                })?;
+                        let next_guard = unsafe {
+                            DynamicRefGuard::new(
+                                Rc::new(indexed),
+                                guard_ref.root_depth,
+                                guard_ref.root_header,
+                            )
+                        }
+                        .map_err(str::to_owned)?;
+                        VmRef::new_dynamic(next_guard, false)
+                    }
+                    _ => unsafe { slice.element_vm_ref(cur, *stride, false) }
+                        .map_err(str::to_owned)?,
+                };
+                unsafe { ptr::write(dst_ptr.cast::<VmRef>(), vm_ref) };
                 Ok(true)
             }
             VmCursorState::SeqBorrow { lease, index } => {

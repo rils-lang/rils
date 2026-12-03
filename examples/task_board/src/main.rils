@@ -7,12 +7,12 @@ use crate::{
 
 fn main() -> i32 {
     let mut board = new_board();
-    add_task(&mut board, high_task(1, "ship bytecode", 8));
+    add_task(&mut board, high_task(1, "ship bytecode".to_string(), 8));
     add_task(
         &mut board,
-        complete_task(normal_task(2, "write migration guide", 3))
+        complete_task(normal_task(2, "write migration guide".to_string(), 3))
     );
-    add_task(&mut board, low_task(3, "triage feedback", 2));
+    add_task(&mut board, low_task(3, "triage feedback".to_string(), 2));
 
     let summary = summarize_board(board);
     let limits = planning_limits(2, 25);

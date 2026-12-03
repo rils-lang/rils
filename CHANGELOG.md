@@ -7,16 +7,28 @@
 
 ### Breaking Changes
 
+- **引入 Rust 风格 `&str` 字符串切片，字符串字面量默认类型改为静态 `&str`。**
+  - 新增 unsized 内建类型 `str` 与共享切片引用 `&str`；所有字符串字面量 `"..."` 默认类型为静态 `&str`（`Copy + Clone`，零堆分配，可用于 `const`/`static`、顶层绑定、`match` 模式、函数返回与闭包捕获）。
+  - 拥有型 `string` 不再由裸字面量隐式产生，需通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或新内置宏 `format!(...)` 构造；`string` 拼接改为 `string + &str`（也接受 `string + &other_string`），并支持 `string == &str` / `&str == string` 与 `PartialOrd` 跨类型比较。
+  - 原 `string` 上的只读查询与切片方法迁至 `core::str::str`（`len`/`is_empty`/`contains`/`starts_with`/`ends_with`/`find`/`rfind`/`trim*`/`strip_*`/`split_once`/`get`/`split`/`lines`/`chars`/`bytes`/`replace`/`repeat`/`to_lowercase`/`to_uppercase`/`to_string`），对 `&str` 与拥有型 `string` 均可用；其中 `trim*`/`strip_*`/`split_once`/`get` 返回零拷贝 `&str`（`Option<&str>` / `Option<(&str, &str)>`），`split`/`lines` 返回零拷贝 `Iter<&str>`，且仅绑定 receiver 的借用来源。
+  - 拥有型 `string` 新增 `new()`、`from(&str)`、`as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)`、`clear(&mut self)`；`&string` 在参数、带标注 `let`、赋值与返回位点自动强制为 `&str`。
+  - `std::fs` 路径与写入参数改为 `&str`；`HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `string` 键查询/删除接口改为按 `KeyRef` 接受 `&str`（同时接受 `&string`）实现零分配查找；禁止裸 `str`、`&mut str`、解引用 `*s` 及在非泛型 struct/enum 中直接声明 `&str` 字段。
+  - Host Manifest（JSON 与二进制 v5 tag `19`）与强类型 Rust 宿主 API 新增 `&str` 支持：`TypedFn` 的 `&str` 现映射为 Rils `&str`（传入 Rils `string` 请使用 `String`），新增 `RefStr` 用于 `register_typed` 与 `TypedFn` 返回值。
 - **独占可变借用语义（Rust 风格 Aliasing XOR Mutability）。**
   - `&mut T` 改为独占可变引用且不再实现 `Copy` / `Clone`（`&T` 继续为 `Copy + Clone`）；同一 place 在同一存活区间内只能存在任意多个 `&T` 或至多一个 `&mut T`，借用存活期间禁止通过冲突路径读、写、移动或再次借用。
   - 引入基于逆向活跃性分析的 NLL 最后使用点释放（并同步在 MIR/VM 与解释器生成提前 `DropLocal`/槽位清理以归还运行时租约）、函数参数/带标注 `let`/赋值/`return`/`match` 的隐式 reborrow、结构体与元组不相交字段拆分借用（数组与 `Vec` 索引按保守冲突处理），以及非消费式 `BytecodeProjection::Deref`（tag 4）解引用投影。
 - **`.rilbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
   - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
-  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、带源类型的 `Cast { from, target }`（42）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
+  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59）、`CoerceSlice`（60）、带源类型的 `Cast { from, target }`（42）、`Type::Str`（类型表 tag 23 / 规范类型 tag 15）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
   - 所有既有 v8 `.rilbc`、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码重新编译。
 
 ### Migration
 
+- **`&str` 字符串字面量与拥有型 `string`：**
+  - 仅用于只读传递、格式化、模式匹配、常量/静态配置或错误消息的参数、返回值与 `const`/`static` 推荐改用 `&str`（例如 `fn log(msg: &str)`、`Result<T, &str>`、`const NAME: &str = "rils";`）。
+  - 需要构造或存入结构体/集合的拥有型 `string`（例如 `struct User { name: string }`、`Vec<string>`、`HashMap<string, V>` 的 `insert` 键、以及测试非 `Copy` 所有权移动的场景）请将字面量改为 `"value".to_string()`、`string::from("value")` 或 `format!(...)`。
+  - 字符串拼接将 `"a" + "b"` 改为 `format!("{}{}", a, b)` 或 `"a".to_string() + "b"`；`s1 + s2`（两侧均为 `string`）改为 `s1 + &s2` 或使用 `s1.push_str(&s2)`。
+  - `std::fs::*` 与 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 查找可直接传 `"lit"` 或 `&owned_string`，无需再 `.clone()`；使用 `TypedFn` 调用接收 Rils `string` 的脚本函数时将 Rust 参数类型从 `&str` 改为 `String`，对接 Rils `&str` 时使用 `&str` 或 `RefStr`。
 - **独占可变引用与 NLL：**
   - 将同一 place 上重叠的多个 `&mut` 改为顺序借用（借助 NLL，前一个 `&mut` 最后一次使用结束后即可再次 `&mut`）、显式/隐式 reborrow（如 `let r2: &mut T = r1;` / `let r2 = &mut *r1;`），或拆分为结构体/元组的不相交字段借用（`&mut p.x` 与 `&mut p.y`）。
   - 不要把 `&mut T` 传给要求 `T: Copy` 或 `T: Clone` 的泛型函数；从 `&mut &mut T` 或 `&mut (&mut T, ...)` 借出内部可变引用时，显式标注目标类型（`let r: &mut T = *outer;`）或使用 `&mut **outer` 执行 reborrow。
@@ -24,6 +36,8 @@
 
 ### Added
 
+- 新增内置 `format!(...)` 格式化宏（与 `print!`/`println!` 共用编译期格式串检查与参数临时借用，返回拥有型 `string`）。
+- 字节码 VM 引入 24 字节零分配胖引用 `VmStrRef`（`&str`）与 `VmSliceRef`（`&[T]`/`&mut [T]`），新增 `VmOp::LoadStrLit` / `CoerceStr` / `CoerceSlice`、`CompiledPlaceStep::SliceIndex`、零拷贝 `str`/`slice` 游标与 Tier 1/2 原生桩，以及 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `&str` 零分配查询。
 - 支持块尾 `loop` / `while` / `for` 的 `break expr` 结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。
 - `BytecodeModule::link(&host)` 在链接期构建目标平台 `LayoutTable`（`LayoutId` / `VmLayout`）、每函数 16 字节对齐的 `FramePlan` 与扁平偏移寻址的 `VmOp` 指令流。
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。

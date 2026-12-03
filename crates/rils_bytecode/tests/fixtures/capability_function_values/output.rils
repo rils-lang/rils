@@ -1,7 +1,7 @@
 use std::io::println as line;
-let write: fn(string) -> () = std::io::print;
-let formatted: fn(string, i32) -> () = line;
-let plain: fn(string) -> () = line;
+let write: fn(&str) -> () = std::io::print;
+let formatted: fn(&str, i32) -> () = line;
+let plain: fn(&str) -> () = line;
 write("hello");
 formatted("value:{}", 42);
 plain("done");

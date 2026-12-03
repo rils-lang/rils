@@ -15,7 +15,7 @@ use crate::image::{
     FramePlan, VmLayoutKind,
     borrow::{
         BorrowHeader, CaptureCell, DynamicRefGuard, HeapTempGuard, ModuleSlot, ModuleSlotOrigin,
-        VmRef, VmRefKind,
+        VmRef, VmRefKind, VmSliceRef,
     },
     bridge::{self, SlotReadMode},
     containers::{ContainerBorrowLease, RawCollectionData, VmCollection, VmCollectionKind},
@@ -413,6 +413,124 @@ impl VirtualMachine<'_> {
                 })
             }
             (
+                PlaceCursor::Direct {
+                    ptr,
+                    flags,
+                    mutable: outer_mutable,
+                    through_ref: outer_through_ref,
+                    ..
+                },
+                CompiledPlaceStep::SliceIndex {
+                    index_off,
+                    item_layout,
+                    stride,
+                },
+            ) => {
+                if let Some((f, bs)) = flags
+                    && !unsafe { raw_ops::bit_get(f, bs) }
+                {
+                    return Err(BytecodeError::new(
+                        "use of moved or uninitialized local",
+                        span,
+                    ));
+                }
+                let slice_ref = unsafe { ptr::read(ptr.cast::<VmSliceRef>()) };
+                let index = unsafe { ptr::read(base.add(*index_off as usize).cast::<usize>()) };
+                if index >= slice_ref.len {
+                    return Err(BytecodeError::new(
+                        format!("sequence index {index} is out of bounds"),
+                        span,
+                    ));
+                }
+                let eff_mut = if outer_through_ref {
+                    outer_mutable && slice_ref.is_mutable()
+                } else {
+                    slice_ref.is_mutable()
+                };
+                match slice_ref.guard_kind() {
+                    VmRefKind::Stack(header) => Ok(PlaceCursor::Direct {
+                        ptr: unsafe { slice_ref.ptr.as_ptr().add(index * (*stride as usize)) },
+                        layout_id: *item_layout,
+                        flags: None,
+                        header: Some(header),
+                        mutable: eff_mut,
+                        depth: unsafe { (*header).frame_depth() },
+                        through_ref: true,
+                        via_index: true,
+                        origin: ModuleSlotOrigin::Local,
+                        heap_guard: None,
+                        container_lease: None,
+                        _keep_capture: None,
+                        _keep_module: None,
+                    }),
+                    VmRefKind::HeapTemp(guard_ptr) => {
+                        let guard = unsafe {
+                            Rc::increment_strong_count(guard_ptr);
+                            Rc::from_raw(guard_ptr)
+                        };
+                        let depth = guard.frame_depth;
+                        let header = Some(guard.headers.as_ptr());
+                        Ok(PlaceCursor::Direct {
+                            ptr: unsafe { slice_ref.ptr.as_ptr().add(index * (*stride as usize)) },
+                            layout_id: *item_layout,
+                            flags: None,
+                            header,
+                            mutable: eff_mut,
+                            depth,
+                            through_ref: true,
+                            via_index: true,
+                            origin: ModuleSlotOrigin::Local,
+                            heap_guard: Some(guard),
+                            container_lease: None,
+                            _keep_capture: None,
+                            _keep_module: None,
+                        })
+                    }
+                    VmRefKind::Container(lease_ptr) => {
+                        let lease = unsafe {
+                            Rc::increment_strong_count(lease_ptr);
+                            Rc::from_raw(lease_ptr)
+                        };
+                        let depth = lease.root_depth;
+                        Ok(PlaceCursor::Direct {
+                            ptr: unsafe { slice_ref.ptr.as_ptr().add(index * (*stride as usize)) },
+                            layout_id: *item_layout,
+                            flags: None,
+                            header: None,
+                            mutable: eff_mut,
+                            depth,
+                            through_ref: true,
+                            via_index: true,
+                            origin: ModuleSlotOrigin::Local,
+                            heap_guard: None,
+                            container_lease: Some(lease),
+                            _keep_capture: None,
+                            _keep_module: None,
+                        })
+                    }
+                    VmRefKind::Dynamic(guard_ptr) => {
+                        let guard = unsafe { &*guard_ptr };
+                        let projected = guard
+                            .reference
+                            .project_native_index(index)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                            .ok_or_else(|| {
+                                BytecodeError::new(
+                                    "place projection does not match its native reference",
+                                    span,
+                                )
+                            })?;
+                        Ok(PlaceCursor::Dynamic {
+                            reference: Rc::new(projected),
+                            root_depth: guard.root_depth,
+                            root_header: guard.root_header,
+                            mutable: eff_mut && guard.reference.mutable,
+                            via_index: true,
+                        })
+                    }
+                }
+            }
+            (
                 PlaceCursor::Dynamic {
                     reference,
                     root_depth,
@@ -421,6 +539,7 @@ impl VirtualMachine<'_> {
                     ..
                 },
                 CompiledPlaceStep::ArrayIndex { index_off, .. }
+                | CompiledPlaceStep::SliceIndex { index_off, .. }
                 | CompiledPlaceStep::DynamicIndex { index_off, .. },
             ) => {
                 let index = unsafe { ptr::read(base.add(*index_off as usize).cast::<usize>()) };

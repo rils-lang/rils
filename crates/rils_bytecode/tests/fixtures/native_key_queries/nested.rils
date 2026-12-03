@@ -3,16 +3,16 @@ struct Key { text: string, number: i32 }
 #[derive(PartialEq, Eq, Hash)]
 enum Tag { Empty, Tuple(string), Record { text: string, number: i32 } }
 let mut records: HashMap<Key, i32> = HashMap::new();
-records.insert(Key { text: "owned", number: 7 }, 42);
-let query = Key { text: "owned", number: 7 };
+records.insert(Key { text: "owned".to_string(), number: 7 }, 42);
+let query = Key { text: "owned".to_string(), number: 7 };
 let found = records.get_cloned(&query) == Some(42);
 let mut tags: HashSet<Option<Result<Tag, string>>> = HashSet::new();
-tags.insert(Some(Ok(Tag::Record { text: "tag", number: 3 })));
-tags.insert(Some(Err("failed")));
+tags.insert(Some(Ok(Tag::Record { text: "tag".to_string(), number: 3 })));
+tags.insert(Some(Err("failed".to_string())));
 tags.insert(None);
-let present: Option<Result<Tag, string>> = Some(Ok(Tag::Record { text: "tag", number: 3 }));
+let present: Option<Result<Tag, string>> = Some(Ok(Tag::Record { text: "tag".to_string(), number: 3 }));
 let absent: Option<Result<Tag, string>> = Some(Ok(Tag::Empty));
-let failed: Option<Result<Tag, string>> = Some(Err("failed"));
+let failed: Option<Result<Tag, string>> = Some(Err("failed".to_string()));
 let none: Option<Result<Tag, string>> = None;
 let result = found && records.contains_key(&query) && tags.contains(&present) && !tags.contains(&absent)
     && tags.contains(&failed) && tags.contains(&none);

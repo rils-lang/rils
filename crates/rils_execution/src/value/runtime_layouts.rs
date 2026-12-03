@@ -253,7 +253,7 @@ pub(super) fn contains_reference(view: DynamicValueRef<'_>) -> Result<bool, Stri
     view.any_leaf(&mut |leaf| {
         let layout = leaf.layout()?;
         if layout.is_rust_type::<Rc<ReferenceValue>>() {
-            Ok(true)
+            leaf.with_rust::<Rc<ReferenceValue>, _>(|reference| !reference.is_static_reference())
         } else if layout.is_rust_type::<Callable>() {
             leaf.with_rust::<Callable, _>(Callable::contains_reference)
         } else {

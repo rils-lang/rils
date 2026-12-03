@@ -15,6 +15,7 @@ enum EncodedCanonicalType {
     Float(FloatType),
     Char,
     String,
+    Str,
     Tuple(Vec<usize>),
     Array {
         element: usize,
@@ -66,6 +67,7 @@ impl CanonicalTypeTable {
             Type::Float(kind) => EncodedCanonicalType::Float(*kind),
             Type::Char => EncodedCanonicalType::Char,
             Type::String => EncodedCanonicalType::String,
+            Type::Str => EncodedCanonicalType::Str,
             Type::Tuple(elements) => EncodedCanonicalType::Tuple(
                 elements
                     .iter()
@@ -198,6 +200,7 @@ impl CanonicalTypeTable {
                     writer.u8(14);
                     writer.index(*length, "const usize")?;
                 }
+                EncodedCanonicalType::Str => writer.u8(15),
             }
         }
         Ok(())
@@ -388,6 +391,7 @@ pub(super) fn read_canonical_types(reader: &mut Reader<'_>) -> Result<Vec<Type>>
                 (Type::Named { name, arguments }, max_depth + 1, total_weight)
             }
             14 => (Type::ConstUsize(reader.index()?), 1, 1),
+            15 => (Type::Str, 1, 1),
             tag => {
                 return Err(BytecodeFormatError::new(format!(
                     "invalid canonical type tag {tag}"

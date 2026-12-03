@@ -84,7 +84,7 @@ fn requires_supertraits_for_trait_implementations() {
 fn records_impls_whose_method_contracts_were_checked() {
     let program = parse(
         lex(
-            "trait Describe { fn describe(self) -> string; } struct State; impl Describe for State { fn describe(self) -> string { \"state\" } }",
+            "trait Describe { fn describe(self) -> &str; } struct State; impl Describe for State { fn describe(self) -> &str { \"state\" } }",
         )
         .unwrap(),
     )

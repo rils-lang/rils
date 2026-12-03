@@ -173,8 +173,7 @@ fn declared_scalar_wrappers_round_trip_without_changing_layout() {
 
     let string = DynamicLayout::of::<NativeString>(Type::String);
     let plan = context.plan::<String>(string.clone()).unwrap();
-    let mut value =
-        DynamicValue::from_rust(string.clone(), NativeString::from(String::from("a"))).unwrap();
+    let mut value = DynamicValue::from_rust(string.clone(), NativeString::from("a")).unwrap();
     plan.edit(&mut value, |value| value.push('b')).unwrap();
     assert!(string.compatible_with(value.descriptor()));
     assert!(

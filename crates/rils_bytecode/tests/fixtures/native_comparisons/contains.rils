@@ -2,13 +2,13 @@
 struct Item { text: string, count: i32 }
 fn run() -> i32 {
     let mut items: Vec<Item> = Vec::new();
-    items.push(Item { text: "owned", count: 42 });
-    let needle = Item { text: "owned", count: 42 };
-    let absent = Item { text: "owned", count: 41 };
+    items.push(Item { text: "owned".to_string(), count: 42 });
+    let needle = Item { text: "owned".to_string(), count: 42 };
+    let absent = Item { text: "owned".to_string(), count: 41 };
     assert!(items.contains(&needle));
     assert!(!items.contains(&absent));
     let mut texts: Vec<string> = Vec::new();
-    texts.push("owned");
+    texts.push("owned".to_string());
     assert!(texts.contains(&needle.text));
     {
         let first = &mut items[0];

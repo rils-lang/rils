@@ -66,7 +66,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                 name: #name, trait_name: None, kind: #kind,
                 signature: Some(crate::BuiltinSignature { parameter_names: &[#(#names),*], parameter_capabilities: &[], parameters: &[#(#parameters),*], result: #result, variadic: false }),
                 value_type: #value_type, receiver: None, native_symbol: Some(#symbol), native_bridge: true,
-                required: true, type_parameters: &[], documentation: #documentation,
+                required: true, borrows_from_receiver_only: false, type_parameters: &[], documentation: #documentation,
             }
         })
     }).collect()

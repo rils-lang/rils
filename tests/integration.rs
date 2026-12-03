@@ -47,3 +47,4 @@ mod native_usize;
 mod native_vec_deque;
 mod native_vector;
 mod reexports;
+mod stage7_str_and_slices;

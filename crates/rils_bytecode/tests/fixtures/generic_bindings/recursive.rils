@@ -11,13 +11,13 @@ mod factories {
 use factories::make as factory;
 let first = identity(4);
 let second = identity(true);
-let text = countdown("owned", 4);
+let text = countdown("owned".to_string(), 4);
 let flag = factories::make::<bool>();
 let marker = factory::<char>();
 let f: fn() -> i32 = make;
 let g = make::<bool>;
 assert!(first == 4 && second && text == "owned");
 assert!(!flag && marker == '\0' && f() == 0 && !g());
-let shadowed = { let pick = owned; pick("owned") == "owned" };
+let shadowed = { let pick = owned; pick("owned".to_string()) == "owned" };
 assert!(shadowed);
 true

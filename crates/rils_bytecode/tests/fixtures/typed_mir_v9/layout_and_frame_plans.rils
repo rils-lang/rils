@@ -48,15 +48,15 @@ pub fn captures(a: i32, unused: i32) -> i32 {
 
 pub fn inspect_layouts() -> bool {
     let cp = CopyPair { a: 1u8, b: 2i64 };
-    let op = OwnedPair { tag: 3u8, text: "hi" };
+    let op = OwnedPair { tag: 3u8, text: "hi".to_string() };
     let x = 42;
     let holder = RefHolder { r: &x };
     let opt_i32: Option<i32> = Some(1);
-    let opt_str: Option<string> = Some("s");
+    let opt_str: Option<string> = Some("s".to_string());
     let opt_ref: Option<&i32> = Some(&x);
     let res: Result<i64, string> = Ok(9i64);
     let copy_arr: [i32; 4] = [1, 2, 3, 4];
-    let small_owned_arr: [string; 3] = ["a", "b", "c"];
+    let small_owned_arr: [string; 3] = ["a".to_string(), "b".to_string(), "c".to_string()];
     let big_owned_arr: Option<[string; 65]> = None;
     let shape = Shape::Rect { w: 3, h: 4i64 };
     let tree = Tree { value: 1, children: Vec::<Tree>::new() };

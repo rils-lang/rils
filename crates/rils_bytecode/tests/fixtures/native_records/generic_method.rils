@@ -4,6 +4,6 @@ impl<T> Holder<T> {
     fn missing(self) -> Choice<T> { Choice::Empty }
     fn borrowed(&self) -> Choice<T> { Choice::Empty }
 }
-let holder = Holder { item: "owned" };
+let holder = Holder { item: "owned".to_string() };
 assert!({ let _checked: Choice<string> = holder.borrowed(); true });
 holder.missing()

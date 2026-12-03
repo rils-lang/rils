@@ -5,7 +5,7 @@ fn rust_registered_clone_derive_runs_in_both_backends() {
     let source = r#"
         #[derive(Clone)]
         struct Label { text: string, value: i32 }
-        let original = Label { text: "hi", value: 41 };
+        let original = Label { text: "hi".to_string(), value: 41 };
         let duplicated = original.clone();
         duplicated.value + 1
     "#;
@@ -104,7 +104,7 @@ fn native_clone_derive_supports_every_enum_variant_shape() {
         }
         let quit = Message::Quit;
         let moved = Message::Move(20, 21);
-        let written = Message::Write { text: "hi" };
+        let written = Message::Write { text: "hi".to_string() };
         let a = quit.clone();
         let b = moved.clone();
         let c = written.clone();
@@ -266,15 +266,15 @@ fn derived_eq_and_hash_support_struct_and_enum_collection_keys() {
         #[derive(PartialEq, Eq, Hash)]
         enum Signal { Stop, Number(i32), Named { label: string } }
         let mut map: HashMap<Key, i32> = HashMap::new();
-        map.insert(Key { code: 7, label: "seven" }, 40);
-        let matching = Key { code: 7, label: "seven" };
+        map.insert(Key { code: 7, label: "seven".to_string() }, 40);
+        let matching = Key { code: 7, label: "seven".to_string() };
         let mut set: HashSet<Signal> = HashSet::new();
         set.insert(Signal::Stop);
         set.insert(Signal::Number(2));
-        set.insert(Signal::Named { label: "ok" });
+        set.insert(Signal::Named { label: "ok".to_string() });
         let stop = Signal::Stop;
         let number = Signal::Number(2);
-        let named = Signal::Named { label: "ok" };
+        let named = Signal::Named { label: "ok".to_string() };
         if set.contains(&stop) && set.contains(&number) && set.contains(&named) && set.len() == 3usize {
             map.get_cloned(&matching).unwrap() + 2
         } else { 0 }
@@ -314,10 +314,10 @@ fn derived_structural_key_handles_composite_fields_and_replacement() {
         #[derive(PartialEq, Eq, Hash)]
         struct Key { parts: (i32, string), optional: Option<i32> }
         let mut map: HashMap<Key, i32> = HashMap::new();
-        let first = Key { parts: (1, "one"), optional: Some(2) };
-        let same = Key { parts: (1, "one"), optional: Some(2) };
-        let different = Key { parts: (1, "one"), optional: None };
-        let lookup = Key { parts: (1, "one"), optional: Some(2) };
+        let first = Key { parts: (1, "one".to_string()), optional: Some(2) };
+        let same = Key { parts: (1, "one".to_string()), optional: Some(2) };
+        let different = Key { parts: (1, "one".to_string()), optional: None };
+        let lookup = Key { parts: (1, "one".to_string()), optional: Some(2) };
         map.insert(first, 20);
         let prior = map.insert(same, 22).unwrap();
         if map.len() == 1usize && !map.contains_key(&different) {

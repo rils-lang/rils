@@ -125,6 +125,7 @@ impl Inferencer<'_> {
         };
         types.try_fold(first, |left, right| {
             self.merge_inferred_types(&left, &right)
+                .or_else(|| self.merge_inferred_types(&right, &left))
         })
     }
 

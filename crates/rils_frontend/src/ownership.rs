@@ -702,6 +702,23 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        let root_binding = place_root(expression).and_then(|(root, _)| self.lookup(&root).cloned());
+        // Static references (e.g. `let s = "lit";` with `reference_region == None`) reborrow
+        // as immutable `&str` without tying their lifetime to the local binding slot `s`.
+        if !mutable
+            && root_binding
+                .as_ref()
+                .is_some_and(|b| b.reference_region.is_none() && b.loans.is_empty())
+            && matches!(
+                self.expression_types.get(expression),
+                Some(Type::Reference { mutable: false, .. })
+            )
+        {
+            if let Some(binding_path) = self.place_path(expression) {
+                self.check_access(&binding_path, AccessKind::Read, Some(expression), span);
+            }
+            return ExpressionValue::default();
+        }
         let Some(mut path) = self.place_path(expression) else {
             return self.expression_raw(expression);
         };
@@ -713,7 +730,6 @@ impl<'a> Checker<'a> {
         };
         self.check_access(&path, access, Some(expression), span);
 
-        let root_binding = place_root(expression).and_then(|(root, _)| self.lookup(&root).cloned());
         let region = root_binding
             .as_ref()
             .and_then(|b| b.reference_region)
@@ -807,7 +823,17 @@ impl<'a> Checker<'a> {
                     let path = PlacePath::local(binding.span, name);
                     self.check_access(&path, AccessKind::Write, Some(target), span);
                 }
-                if reference_region.is_some_and(|source| {
+                if reference_region.is_some()
+                    && scope_index
+                        .is_some_and(|index| index == 0 || self.scopes[index].captured_by_function)
+                {
+                    let message = if scope_index == Some(0) {
+                        "references cannot be stored in global bindings"
+                    } else {
+                        "a reference cannot be introduced into a scope captured by a local function"
+                    };
+                    self.diagnostic(message, span);
+                } else if reference_region.is_some_and(|source| {
                     scope_index.is_some_and(|index| {
                         !self.regions.outlives(source, self.scopes[index].region)
                     })

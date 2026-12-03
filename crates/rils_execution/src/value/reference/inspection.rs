@@ -47,6 +47,7 @@ impl ReferenceValue {
         self.with_borrowed_target(|value| match value {
             Read::View(view) => Ok(inspect(view.layout()?.rils_type())),
             Read::Leaf(leaf) => Ok(inspect(leaf.rils_type())),
+            Read::Str(_) => Ok(inspect(&crate::Type::Str)),
             Read::Host(object) => Ok(inspect(&crate::Type::named(&object.type_definition.name))),
         })?
     }
@@ -55,12 +56,13 @@ impl ReferenceValue {
         self.with_borrowed_target(|value| match value {
             Read::View(view) => super::super::runtime_layouts::accepts_view(view, expected),
             Read::Leaf(leaf) => Ok(crate::types::merge_types(expected, leaf.rils_type()).is_some()),
+            Read::Str(_) => Ok(crate::types::merge_types(expected, &crate::Type::Str).is_some()),
             Read::Host(object) => Ok(crate::runtime_type::accepts_host(expected, object)),
         })?
     }
 
     /// Inspect one reference target, preserving any reference stored inside it.
-    pub(crate) fn with_borrowed_target<R>(
+    pub fn with_borrowed_target<R>(
         &self,
         callback: impl for<'a> FnOnce(Read<'a>) -> R,
     ) -> Result<R, String> {
@@ -76,6 +78,12 @@ impl ReferenceValue {
                 let value = external.snapshot()?;
                 with_raw_read(&value, callback)
             }
+            ReferenceTarget::StrSlice { base, start, end } => match base {
+                super::StrBacking::Static(text) => Ok(callback(Read::Str(&text[*start..*end]))),
+                super::StrBacking::Reference(source) => {
+                    source.with_str(|full| callback(Read::Str(&full[*start..*end])))
+                }
+            },
         }
     }
 }

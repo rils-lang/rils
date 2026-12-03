@@ -91,6 +91,15 @@ pub enum MirInstruction {
         source: Register,
         mutable: bool,
     },
+    CoerceStr {
+        destination: Register,
+        source: Register,
+    },
+    CoerceSlice {
+        destination: Register,
+        source: Register,
+        mutable: bool,
+    },
     CreateClosure {
         destination: Register,
         function: FunctionId,

@@ -6,17 +6,17 @@ fn length(values: Vec<Item>) -> usize { values.len() }
 fn increment(value: i32) -> i32 { value + 1 }
 
 fn main() -> i32 {
-    let mut pair = (Item { text: "first" }, [1, 2]);
+    let mut pair = (Item { text: "first".to_string() }, [1, 2]);
     let first = pair.0;
-    pair.0 = Item { text: "replacement" };
+    pair.0 = Item { text: "replacement".to_string() };
     assert!(first.text == "first");
     assert!(pair.0.text == "replacement");
     let copy = pair.1;
     pair.1[0usize] = 3;
     assert!(copy[0usize] == 1);
 
-    let mut records: Vec<Item> = empty(Item { text: "type witness" });
-    records.push(Item { text: "moved" });
+    let mut records: Vec<Item> = empty(Item { text: "type witness".to_string() });
+    records.push(Item { text: "moved".to_string() });
     let record = records.pop().unwrap();
     assert!(record.text == "moved");
     assert!(records.pop().is_none());

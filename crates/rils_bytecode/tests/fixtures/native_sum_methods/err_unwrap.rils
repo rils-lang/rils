@@ -1,2 +1,2 @@
-let failed: Result<i32, string> = Err("bad");
+let failed: Result<i32, string> = Err("bad".to_string());
 failed.unwrap()

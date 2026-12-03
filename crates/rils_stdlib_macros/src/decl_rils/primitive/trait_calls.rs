@@ -150,7 +150,7 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                         parameters: &[#(#parameters),*], result: crate::TypePattern::SelfType, variadic: false,
                     }),
                     value_type: None, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,
-                    required: true, type_parameters: &[], documentation: #documentation,
+                    required: true, borrows_from_receiver_only: false, type_parameters: &[], documentation: #documentation,
                 }
             });
         }

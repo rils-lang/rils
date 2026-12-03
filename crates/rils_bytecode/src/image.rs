@@ -57,7 +57,7 @@ pub use rils_native::{
     RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
 };
 pub use typed_host::{
-    FromRilsRef, FromRilsSlot, IntoRilsSlot, MAX_TYPED_ARGS, RawHostFn, RefArg, RilsArgs,
+    FromRilsRef, FromRilsSlot, IntoRilsSlot, MAX_TYPED_ARGS, RawHostFn, RefArg, RefStr, RilsArgs,
     RilsHostArgs, RilsType, TypedFallibleHostHandler, TypedFn, TypedHostHandler,
 };
 use vm::VirtualMachine;

@@ -77,7 +77,7 @@ fn native_binary_heap_matches_in_interpreter_and_vm() {
         (
             r#"
                 let mut heap: BinaryHeap<string> = BinaryHeap::new();
-                heap.push("a"); heap.push("z");
+                heap.push("a".to_string()); heap.push("z".to_string());
                 heap.pop().unwrap()
             "#,
             Value::from(rils::value::native_string("z")),
@@ -100,12 +100,12 @@ fn native_binary_heap_matches_in_interpreter_and_vm() {
 fn native_binary_heap_moves_string_arguments_and_keeps_order() {
     let source = r#"
         let mut heap: BinaryHeap<string> = BinaryHeap::new();
-        let largest: string = "zebra";
+        let largest: string = "zebra".to_string();
         heap.push(largest);
-        heap.push("apple");
+        heap.push("apple".to_string());
         let top = heap.peek_cloned().unwrap();
         let first = heap.pop().unwrap();
-        if top == "zebra" && first == "zebra" { heap.pop().unwrap() } else { "wrong" }
+        if top == "zebra" && first == "zebra" { heap.pop().unwrap() } else { "wrong".to_string() }
     "#;
     let compiled = compile(source).unwrap();
     let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();

@@ -90,6 +90,13 @@ pub enum VmLayoutKind {
     Float(FloatType),
     Char,
     String,
+    Str,
+    StrRef,
+    SliceRef {
+        mutable: bool,
+        item: LayoutId,
+        stride: u32,
+    },
     VmRef {
         mutable: bool,
         inner: LayoutId,
@@ -590,6 +597,57 @@ impl LayoutTableBuilder<'_> {
                 kind: VmLayoutKind::String,
                 dynamic_layout: OnceCell::new(),
             }),
+            Type::Str => Ok(VmLayout {
+                ty: ty.clone(),
+                size: 0,
+                align: 1,
+                drop_bits: 0,
+                borrow_nodes: 1,
+                flags: LayoutFlags::empty(),
+                kind: VmLayoutKind::Str,
+                dynamic_layout: OnceCell::new(),
+            }),
+            Type::Reference {
+                mutable: false,
+                inner,
+            } if matches!(inner.as_ref(), Type::Str) => Ok(VmLayout {
+                ty: ty.clone(),
+                size: checked_size(size_of::<super::super::borrow::VmStrRef>())?,
+                align: checked_align(align_of::<super::super::borrow::VmStrRef>())?,
+                drop_bits: 1,
+                borrow_nodes: 1,
+                flags: LayoutFlags::COPY
+                    .union(LayoutFlags::NEEDS_DROP)
+                    .union(LayoutFlags::CONTAINS_REFS),
+                kind: VmLayoutKind::StrRef,
+                dynamic_layout: OnceCell::new(),
+            }),
+            Type::Reference { mutable, inner } if matches!(inner.as_ref(), Type::Slice(_)) => {
+                let Type::Slice(element) = inner.as_ref() else {
+                    unreachable!()
+                };
+                let item_id = self.intern(element)?;
+                let item_layout = self.layouts[item_id.0 as usize].alloc_layout()?;
+                let stride = checked_size(item_layout.pad_to_align().size())?;
+                let mut flags = LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS);
+                if !*mutable {
+                    flags = flags.union(LayoutFlags::COPY);
+                }
+                Ok(VmLayout {
+                    ty: ty.clone(),
+                    size: checked_size(size_of::<super::super::borrow::VmSliceRef>())?,
+                    align: checked_align(align_of::<super::super::borrow::VmSliceRef>())?,
+                    drop_bits: 1,
+                    borrow_nodes: 1,
+                    flags,
+                    kind: VmLayoutKind::SliceRef {
+                        mutable: *mutable,
+                        item: item_id,
+                        stride,
+                    },
+                    dynamic_layout: OnceCell::new(),
+                })
+            }
             Type::Reference { mutable, inner } => {
                 let inner_id = self.intern(inner)?;
                 let mut flags = LayoutFlags::NEEDS_DROP.union(LayoutFlags::CONTAINS_REFS);

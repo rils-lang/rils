@@ -26,18 +26,18 @@ fn run() -> i32 {
     for item in data.values.iter() { total = total + *item; }
     assert!(total == 41);
     data.values.clear(); assert!(data.values.is_empty());
-    data.queue.push_back("back"); data.queue.push_front("front");
+    data.queue.push_back("back".to_string()); data.queue.push_front("front".to_string());
     assert!(data.queue.pop_back().unwrap() == "back");
     assert!(data.queue.pop_front().unwrap() == "front");
     data.heap.push(5); data.heap.push(8); data.heap.push(2);
     assert!(data.heap.pop().unwrap() == 8);
     assert!(data.heap.peek_cloned().unwrap() == 5);
     let one = 1; let two = 2; let three = 3;
-    data.map.insert(1, "first"); data.map.insert(1, "replaced");
+    data.map.insert(1, "first".to_string()); data.map.insert(1, "replaced".to_string());
     assert!(data.map.get_cloned(&one).unwrap() == "replaced");
     for entry in data.map.iter() { assert!(*entry.0 == 1); assert!(entry.1.len() == 8); }
     assert!(data.map.remove(&one).unwrap() == "replaced");
-    data.sorted.insert(3, "three"); data.sorted.insert(1, "one");
+    data.sorted.insert(3, "three".to_string()); data.sorted.insert(1, "one".to_string());
     assert!(data.sorted.first_key_cloned().unwrap() == 1);
     assert!(data.sorted.remove(&three).unwrap() == "three");
     assert!(data.set.insert(2)); assert!(!data.set.insert(2));

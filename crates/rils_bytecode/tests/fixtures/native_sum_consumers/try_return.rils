@@ -1,8 +1,8 @@
 struct Error { message: string }
-fn fail() -> Result<i32, Error> { Err(Error { message: "owned" }) }
+fn fail() -> Result<i32, Error> { Err(Error { message: "owned".to_string() }) }
 fn propagate() -> Result<string, Error> {
     let value = fail()?;
-    if value == 0 { Ok("zero") } else { Ok("nonzero") }
+    if value == 0 { Ok("zero".to_string()) } else { Ok("nonzero".to_string()) }
 }
 match propagate() {
     Err(Error { message }) => if message == "owned" { 42 } else { 0 },

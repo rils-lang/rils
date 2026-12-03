@@ -2,11 +2,21 @@
 use rils_value::{DynamicValueRef, NativeLeafRef};
 
 /// Maps a Rust host type to the exact Rust payload stored for its Rils type.
-pub trait RilsHostType: Sized + 'static {
+pub trait RilsHostType: 'static {
     type Native: 'static;
 
-    fn from_native(value: Self::Native) -> Self;
+    fn from_native(_value: Self::Native) -> Self
+    where
+        Self: Sized,
+    {
+        unreachable!("from_native is only implemented for sized host types")
+    }
     fn as_native_ref(value: &Self::Native) -> &Self;
+
+    /// Borrow a string slice (`&str`) directly without copying into an owned `String`.
+    fn with_str_slice<R>(_value: &str, _callback: impl FnOnce(&Self) -> R) -> Result<R, String> {
+        Err("expected a non-string host value".into())
+    }
 
     /// Borrow a composed leaf. A type may use a different native
     /// representation for an inline field than for its standalone wrapper.
@@ -67,5 +77,22 @@ impl RilsHostType for String {
 
     fn as_native_ref(value: &Self::Native) -> &Self {
         value.as_ref()
+    }
+
+    fn with_str_slice<R>(value: &str, callback: impl FnOnce(&Self) -> R) -> Result<R, String> {
+        let owned = value.to_owned();
+        Ok(callback(&owned))
+    }
+}
+
+impl RilsHostType for str {
+    type Native = crate::stdlib::string::String;
+
+    fn as_native_ref(value: &Self::Native) -> &Self {
+        value.as_ref().as_str()
+    }
+
+    fn with_str_slice<R>(value: &str, callback: impl FnOnce(&Self) -> R) -> Result<R, String> {
+        Ok(callback(value))
     }
 }

@@ -1,5 +1,5 @@
 fn consumer() -> fn() -> string {
-    let text = "once";
+    let text = "once".to_string();
     fn take() -> string { text }
     take
 }

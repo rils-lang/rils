@@ -58,6 +58,9 @@ pub struct BuiltinMember {
     pub native_bridge: bool,
     /// Whether a trait member must be supplied by user implementations.
     pub required: bool,
+    /// When true, any reference returned by this method borrows exclusively from `self`
+    /// (ignoring the lexical provenance of non-receiver arguments such as search patterns).
+    pub borrows_from_receiver_only: bool,
     pub type_parameters: &'static [&'static str],
     pub documentation: &'static str,
 }

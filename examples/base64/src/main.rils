@@ -18,9 +18,9 @@ fn main() -> string {
     println!("device payload: {}", packet);
 
     assert!(data == "+/8A+g==" && token == "-_8A-g" && packet == ".~y0.W==");
-    assert!(decode(&data_url, data).unwrap() == attachment);
-    assert!(decode(&device, packet).unwrap() == attachment);
-    assert!(decode(&url, token.clone()).unwrap() == attachment);
+    assert!(decode(&data_url, &data).unwrap() == attachment);
+    assert!(decode(&device, &packet).unwrap() == attachment);
+    assert!(decode(&url, &token).unwrap() == attachment);
     crate::vectors::check(&data_url, &url);
     token
 }

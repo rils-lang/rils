@@ -6,7 +6,7 @@ mod model {
     }
     fn bounded<T: Identity>(value: T) -> T { value }
     pub fn make() -> Item {
-        let item = Item { value: "37" };
+        let item = Item { value: "37".to_string() };
         let checked = bounded(item);
         <Item as Identity>::identity(checked)
     }

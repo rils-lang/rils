@@ -147,38 +147,7 @@ impl VirtualMachine<'_> {
         let layouts = self.layouts();
         let layout = layouts.get(slot.layout_id);
         let flags = callee_base.cast::<u64>();
-        // Unsized slice coercion: `&[T; N]` or `&Vec<T>` -> `&[T]`.
-        if src_layout_id != slot.layout_id
-            && let (
-                VmLayoutKind::VmRef {
-                    inner: src_inner, ..
-                },
-                VmLayoutKind::VmRef {
-                    mutable: dst_mut,
-                    inner: dst_inner,
-                },
-            ) = (&layouts.get(src_layout_id).kind, &layout.kind)
-            && matches!(layouts.get(*dst_inner).kind, VmLayoutKind::Slice { .. })
-        {
-            let src_ref = unsafe { ptr::read(src_ptr.cast::<crate::image::borrow::VmRef>()) };
-            let coerced = unsafe {
-                bridge::coerce_to_slice_vm_ref(src_ref, *src_inner, *dst_mut, self.linked)
-                    .map_err(|msg| BytecodeError::new(msg, span))?
-            };
-            debug_assert_eq!(slot.storage_kind, LocalStorageKind::Inline);
-            unsafe {
-                ptr::write(
-                    callee_base
-                        .add(slot.byte_offset as usize)
-                        .cast::<crate::image::borrow::VmRef>(),
-                    coerced,
-                );
-                if slot.drop_bit_len > 0 {
-                    raw_ops::bits_set_range(flags, slot.drop_bit_start, slot.drop_bit_len);
-                }
-            }
-            return Ok(());
-        }
+        let _ = src_layout_id;
         match slot.storage_kind {
             LocalStorageKind::Inline => {
                 if layout.size > 0 {

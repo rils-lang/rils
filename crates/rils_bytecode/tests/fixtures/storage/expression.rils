@@ -1,2 +1,2 @@
 struct Item { value: string }
-Some(Item { value: "37" })
+Some(Item { value: "37".to_string() })

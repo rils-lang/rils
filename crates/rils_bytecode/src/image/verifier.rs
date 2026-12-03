@@ -380,6 +380,66 @@ impl BytecodeModule {
                         ));
                     }
                 }
+                Instruction::CoerceStr {
+                    destination,
+                    source,
+                } => {
+                    if invalid_register(*destination)
+                        || invalid_register(*source)
+                        || function.register_types[*destination] != Type::str_ref()
+                        || !matches!(
+                            &function.register_types[*source],
+                            Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::String)
+                        )
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid string slice coercion operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::CoerceSlice {
+                    destination,
+                    source,
+                    mutable,
+                } => {
+                    let valid = !invalid_register(*destination)
+                        && !invalid_register(*source)
+                        && match (
+                            &function.register_types[*destination],
+                            &function.register_types[*source],
+                        ) {
+                            (
+                                Type::Reference {
+                                    mutable: dst_mut,
+                                    inner: dst_inner,
+                                },
+                                Type::Reference {
+                                    mutable: src_mut,
+                                    inner: src_inner,
+                                },
+                            ) if *dst_mut == *mutable && (!*mutable || *src_mut) => {
+                                match (dst_inner.as_ref(), src_inner.as_ref()) {
+                                    (Type::Slice(dst_elem), Type::Array { element, .. }) => {
+                                        dst_elem == element
+                                    }
+                                    (Type::Slice(dst_elem), Type::Named { name, arguments })
+                                        if name == "Vec" && arguments.len() == 1 =>
+                                    {
+                                        dst_elem.as_ref() == &arguments[0]
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            _ => false,
+                        };
+                    if !valid {
+                        return Err(BytecodeError::new(
+                            "invalid slice coercion operands",
+                            instruction.span,
+                        ));
+                    }
+                }
                 Instruction::CreateClosure {
                     destination,
                     function: callee,
@@ -979,10 +1039,14 @@ impl BytecodeModule {
         match ty {
             Type::IntegerVariable(span) | Type::FloatVariable(span) => self.valid_span(*span),
             Type::Tuple(elements) => elements.iter().all(|element| self.valid_type(element)),
+            Type::Str => false,
+            Type::Reference { mutable, inner } => match inner.as_ref() {
+                Type::Str => !*mutable,
+                other => self.valid_type(other),
+            },
             Type::Array { element, .. }
             | Type::ArrayParameter { element, .. }
             | Type::Slice(element)
-            | Type::Reference { inner: element, .. }
             | Type::Option(element) => self.valid_type(element),
             Type::Function {
                 parameters,

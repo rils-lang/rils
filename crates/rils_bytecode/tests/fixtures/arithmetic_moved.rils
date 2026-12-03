@@ -1,4 +1,4 @@
-let left = "left";
+let left = "left".to_string();
 let right = "right";
 let result = __EXPRESSION__;
 left

@@ -1,5 +1,5 @@
 fn consumer() -> fn(string) -> string {
-    let captured = "once";
+    let captured = "once".to_string();
     fn take(input: string) -> string { captured }
     take
 }
@@ -12,8 +12,8 @@ fn double(input: i32) -> i32 { input * 2 }
 fn forward<F: FnMut<(i32,), i32>>(callback: F) -> i32 {
     core::ops::apply_twice(1, callback)
 }
-assert!(Some("seed").map(consumer()).unwrap() == "once");
-let error: Result<i32, string> = Err("seed");
+assert!(Some("seed".to_string()).map(consumer()).unwrap() == "once");
+let error: Result<i32, string> = Err("seed".to_string());
 assert!(error.map_err(consumer()).unwrap_err() == "once");
 let absent: Option<string> = None;
 assert!(absent.map(consumer()).is_none());

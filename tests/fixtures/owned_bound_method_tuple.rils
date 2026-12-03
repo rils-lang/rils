@@ -2,7 +2,7 @@ struct Item { text: string }
 impl Item {
     fn finish(self) -> string { self.text }
 }
-let item = Item { text: "moved" };
+let item = Item { text: "moved".to_string() };
 let methods = (item.finish,);
 let finish = methods.0;
 finish()

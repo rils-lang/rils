@@ -1,6 +1,6 @@
 struct Item { value: string }
-let value = match if true { Ok(Item { value: "37" }) } else { Err(0) } {
+let value = match if true { Ok(Item { value: "37".to_string() }) } else { Err(0) } {
     Ok(item) => item.value,
-    Err(_) => "wrong",
+    Err(_) => "wrong".to_string(),
 };
-(value, Some(Item { value: "37" }).is_some())
+(value, Some(Item { value: "37".to_string() }).is_some())

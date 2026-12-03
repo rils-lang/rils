@@ -205,7 +205,7 @@ fn evaluates_binary_heap_max_order_and_empty_cases() {
         ),
         (
             r#"let mut heap: BinaryHeap<string> = BinaryHeap::new();
-               heap.push("a"); heap.push("z"); heap.pop().unwrap()"#,
+               heap.push("a".to_string()); heap.push("z".to_string()); heap.pop().unwrap()"#,
             Value::from(rils_execution::value::native_string("z")),
         ),
         (
@@ -248,9 +248,9 @@ fn binary_heap_rejects_unorderable_values() {
 fn evaluates_btree_map_ordered_operations() {
     let source = r#"
         let mut map: BTreeMap<i32, string> = BTreeMap::new();
-        map.insert(3, "three");
-        map.insert(1, "one");
-        map.insert(2, "two");
+        map.insert(3, "three".to_string());
+        map.insert(1, "one".to_string());
+        map.insert(2, "two".to_string());
         let first = map.first_key_cloned().unwrap();
         let last = map.last_key_cloned().unwrap();
         let key = 2;
@@ -266,7 +266,7 @@ fn evaluates_btree_map_ordered_operations() {
         Value::from(rils_execution::value::native_i32(10))
     );
     assert_eq!(
-        eval_value(r#"let mut map: BTreeMap<string, i32> = std::collections::BTreeMap::new(); map.insert("b", 2); map.insert("a", 1); map.first_key_cloned().unwrap()"#).unwrap(),
+        eval_value(r#"let mut map: BTreeMap<string, i32> = std::collections::BTreeMap::new(); map.insert("b".to_string(), 2); map.insert("a".to_string(), 1); map.first_key_cloned().unwrap()"#).unwrap(),
         Value::from(rils_execution::value::native_string("a"))
     );
     assert_eq!(
@@ -548,7 +548,7 @@ fn hash_maps_can_carry_reference_values_locally() {
         r#"
         fn run() -> i32 {
             let mut values: HashMap<string, &i32> = HashMap::new();
-            let key = "answer";
+            let key = "answer".to_string();
             let source = 42;
             values.insert(key.clone(), &source);
             let found = values.get_cloned(&key);

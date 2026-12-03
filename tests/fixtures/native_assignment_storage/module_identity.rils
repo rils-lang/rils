@@ -1,6 +1,6 @@
 mod left {
     pub struct Item { value: string }
-    pub fn make() -> Item { Item { value: "37" } }
+    pub fn make() -> Item { Item { value: "37".to_string() } }
 }
 mod right {
     pub struct Item { value: i32 }

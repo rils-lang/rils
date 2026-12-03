@@ -289,7 +289,7 @@ unsafe impl FromRilsRef for String {
 impl RilsType for &str {
     #[inline]
     fn rils_type() -> Type {
-        Type::String
+        Type::str_ref()
     }
 }
 
@@ -301,7 +301,68 @@ unsafe impl IntoRilsSlot for &str {
         layout: LayoutId,
         ctx: &mut dyn RawVmContext,
     ) -> Result<(), String> {
-        unsafe { self.to_owned().write_to_slot(dst, layout, ctx) }
+        unsafe { ctx.write_str_ref_slot(self, dst, layout) }.map_err(|err| err.message)
+    }
+}
+
+/// Strongly-typed host parameter / return wrapper representing a Rils `&str` slice.
+///
+/// Maps directly to Rils `&str` (`VmStrRef`) in `BytecodeHost::register_typed*` and
+/// `TypedFn<Args, RefStr>` without boxing into `rils_execution::Value`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RefStr(pub String);
+
+impl RefStr {
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    #[inline]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::ops::Deref for RefStr {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl AsRef<str> for RefStr {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::fmt::Display for RefStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl RilsType for RefStr {
+    #[inline]
+    fn rils_type() -> Type {
+        Type::str_ref()
+    }
+}
+
+unsafe impl FromRilsSlot for RefStr {
+    #[inline]
+    unsafe fn read_from_slot(
+        src: *mut u8,
+        layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let text = unsafe { ctx.read_str_ref_slot(src as *const u8, layout) }
+            .map_err(|err| err.message)?;
+        Ok(RefStr(text))
     }
 }
 

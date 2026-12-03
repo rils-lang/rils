@@ -42,6 +42,7 @@ pub fn clone_value<C: NativeCallContext>(
             NativeRead::Leaf(leaf) => {
                 matches!(leaf.rils_type(), Type::Reference { mutable: false, .. })
             }
+            NativeRead::Str(_) => true,
             NativeRead::Host(_) => false,
         })
     })?;
@@ -56,7 +57,7 @@ pub fn clone_value<C: NativeCallContext>(
         return Ok(cloned);
     }
     let plan = context.read_once(&receiver, |read| match read {
-        NativeRead::Leaf(_) | NativeRead::Host(_) => Ok(ClonePlan::Leaf),
+        NativeRead::Leaf(_) | NativeRead::Str(_) | NativeRead::Host(_) => Ok(ClonePlan::Leaf),
         NativeRead::View(view) => {
             let layout = view.layout()?;
             if layout.is_rust_value() {

@@ -597,7 +597,13 @@ impl<'a> Inferencer<'a> {
             return member;
         }
         if let Type::Reference { inner, .. } = object_type {
-            return self.field_type(inner, field);
+            let inner_member = self.field_type(inner, field);
+            if inner_member != Type::Unknown {
+                return inner_member;
+            }
+            return self
+                .native_trait_member_type(object_type, field)
+                .unwrap_or(Type::Unknown);
         }
         if let Type::Integer(integer) = object_type
             && let Some(intrinsic) = rils_builtins::integer_method(field)
@@ -623,6 +629,7 @@ impl<'a> Inferencer<'a> {
             return member;
         }
         if field == "clone"
+            && !matches!(object_type, Type::Str | Type::Slice(_))
             && crate::standard_library::builtin_owner_name(object_type).is_some()
             && let Some(member) =
                 crate::standard_library::builtin_trait_member_type("Clone", object_type, field)
@@ -850,7 +857,7 @@ fn literal_type(literal: &Literal, id: ExprId) -> Type {
         Literal::Char(_) => Type::Char,
         Literal::Integer(_) => Type::IntegerInference(id),
         Literal::Float(_) => Type::FloatInference(id),
-        Literal::String(_) => Type::String,
+        Literal::String(_) => Type::str_ref(),
     }
 }
 

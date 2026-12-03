@@ -381,7 +381,7 @@ fn nested(text: &str, count: i32, length: usize) -> Value {
                                 vec![
                                     DynamicValue::from_rust(
                                         string.clone(),
-                                        NativeString::from(text.to_owned()),
+                                        NativeString::from(text),
                                     )
                                     .unwrap(),
                                     DynamicValue::from_rust(number.clone(), count).unwrap(),
@@ -477,7 +477,7 @@ fn vec_contains_reads_borrowed_string_and_record_needles() {
     let values = value(
         DynamicValue::sequence(
             vector,
-            vec![DynamicValue::from_rust(string, NativeString::from("needle".to_owned())).unwrap()],
+            vec![DynamicValue::from_rust(string, NativeString::from("needle")).unwrap()],
         )
         .unwrap(),
     );
@@ -543,10 +543,7 @@ fn comparison_rejects_native_fields_that_have_been_moved() {
     let make = || {
         DynamicValue::record(
             layout.clone(),
-            vec![
-                DynamicValue::from_rust(string.clone(), NativeString::from("owned".to_owned()))
-                    .unwrap(),
-            ],
+            vec![DynamicValue::from_rust(string.clone(), NativeString::from("owned")).unwrap()],
         )
         .unwrap()
     };

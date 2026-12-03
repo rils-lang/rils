@@ -7,10 +7,10 @@ const CODE: i32 = 1;
 fn shadow(OK: i32) -> bool {
     match 2i32 { OK => OK == 2 }
 }
-const WORD: string = "ready";
-struct Message { text: string }
-fn nested(text: string) -> bool {
-    let message: Option<Message> = Some(Message { text: text });
+const WORD: &str = "ready";
+struct Message<T> { text: T }
+fn nested(text: &str) -> bool {
+    let message: Option<Message<&str>> = Some(Message { text: text });
     match &message {
         Some(Message { text: WORD }) => true,
         Some(other) => other.text.len() == 0,

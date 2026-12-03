@@ -55,6 +55,7 @@ impl Type {
             Self::FloatVariable(_) | Self::FloatInference(_) => f.write_str("{f64}"),
             Self::Char => f.name("char", Builtin),
             Self::String => f.name("string", Builtin),
+            Self::Str => f.name("str", Builtin),
             Self::Tuple(elements) => {
                 f.write_char('(')?;
                 list(f, elements)?;

@@ -3,25 +3,25 @@ use rils::{BytecodeModule, Value, compile, eval_value};
 #[test]
 fn consuming_result_methods_move_non_copy_native_payloads() {
     for source in [
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
             let mut recovered = value.unwrap(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
             let mut recovered = value.unwrap_or(Vec::new()); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
-            let mut recovered = value.expect("missing"); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+            let mut recovered = value.expect("missing".to_string()); recovered.pop().unwrap()"#,
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<i32, Vec<string>> = Err(items);
             let mut recovered = value.unwrap_err(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<i32, Vec<string>> = Err(items);
-            let mut recovered = value.expect_err("missing"); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+            let mut recovered = value.expect_err("missing".to_string()); recovered.pop().unwrap()"#,
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
             let mut recovered = value.ok().unwrap(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<i32, Vec<string>> = Err(items);
             let mut recovered = value.err().unwrap(); recovered.pop().unwrap()"#,
     ] {
@@ -50,7 +50,7 @@ fn concrete_results_use_native_layout_in_both_backends() {
             "Ok(7)",
         ),
         (
-            "let result: Result<i32, string> = Err(\"failed\"); result",
+            "let result: Result<i32, string> = Err(\"failed\".to_string()); result",
             "Err(failed)",
             "Err(\"failed\")",
         ),
@@ -103,9 +103,9 @@ fn native_results_keep_pattern_and_method_behavior() {
 #[test]
 fn concrete_result_error_paths_match_across_backends() {
     for source in [
-        "let value: Result<i32, string> = Err(\"missing\"); value.unwrap_or(7)",
-        "let value: Result<i32, string> = Err(\"missing\"); match value { Ok(number) => number, Err(_) => 7 }",
-        "fn inner() -> Result<i32, string> { let value: Result<i32, string> = Err(\"missing\"); Ok(value?) } match inner() { Ok(_) => 0, Err(_) => 7 }",
+        "let value: Result<i32, string> = Err(\"missing\".to_string()); value.unwrap_or(7)",
+        "let value: Result<i32, string> = Err(\"missing\".to_string()); match value { Ok(number) => number, Err(_) => 7 }",
+        "fn inner() -> Result<i32, string> { let value: Result<i32, string> = Err(\"missing\".to_string()); Ok(value?) } match inner() { Ok(_) => 0, Err(_) => 7 }",
     ] {
         assert_eq!(
             eval_value(source).unwrap(),
@@ -143,11 +143,11 @@ fn copy_composite_result_payload_uses_native_layout() {
 fn noncopy_composite_result_payload_uses_native_layout() {
     for (source, expected) in [
         (
-            "let value: Result<Option<string>, string> = Ok(Some(\"hello\")); value",
+            "let value: Result<Option<string>, string> = Ok(Some(\"hello\".to_string())); value",
             "Ok(Some(hello))",
         ),
         (
-            "let value: Result<Option<string>, string> = Err(\"failure\"); value",
+            "let value: Result<Option<string>, string> = Err(\"failure\".to_string()); value",
             "Err(failure)",
         ),
     ] {

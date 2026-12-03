@@ -164,9 +164,7 @@ impl Interpreter {
                         })?,
                     )),
                     Literal::Float(value) => Value::from(rils_execution::value::native_f64(*value)),
-                    Literal::String(value) => {
-                        Value::from(rils_execution::value::native_string(value.clone()))
-                    }
+                    Literal::String(value) => Value::from_static_str(value.as_str()),
                 })
             }
             Expr::Tuple { .. } | Expr::Array { .. } => {

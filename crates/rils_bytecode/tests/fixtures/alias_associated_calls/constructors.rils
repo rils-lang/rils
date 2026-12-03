@@ -5,7 +5,7 @@ mod model {
 use model::Named as Points;
 type Scores<K> = HashMap<K, i32>;
 let mut scores: Scores<string> = Scores::new();
-scores.insert("answer", 42);
+scores.insert("answer".to_string(), 42);
 let mut points: Points<i32> = Points::default();
 points.insert(1, 42);
 let mut inferred = Points::new();

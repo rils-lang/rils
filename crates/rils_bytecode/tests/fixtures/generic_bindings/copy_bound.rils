@@ -1,2 +1,2 @@
 fn duplicate<T: Copy>(value: T) -> (T, T) { (value, value) }
-duplicate(Some("owned"))
+duplicate(Some("owned".to_string()))

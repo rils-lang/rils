@@ -135,11 +135,15 @@ fn erase_type_variables(ty: Type) -> Type {
 }
 
 pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
-    let (_, self_type, mut generics) = builtin_owner(object)?;
+    let (_, mut self_type, mut generics) = builtin_owner(object)?;
     let Some(member) = builtin_member_for_type(object, name) else {
         let trait_name = defaults::builtin_default_signature_owner(object, name)?;
         return builtin_trait_member_type(trait_name, object, name);
     };
+    if matches!(self_type, Type::String) && rils_builtins::builtin_member("string", name).is_none()
+    {
+        self_type = Type::Str;
+    }
     if member.kind == rils_builtins::BuiltinMemberKind::Constant {
         return None;
     }
@@ -294,7 +298,14 @@ pub fn builtin_member_for_type(
     name: &str,
 ) -> Option<&'static rils_builtins::BuiltinMember> {
     let (owner, _, _) = builtin_owner(object)?;
-    let member = rils_builtins::builtin_member(owner, name)?;
+    let member = rils_builtins::builtin_member(owner, name).or_else(|| {
+        (owner == "string")
+            .then(|| {
+                rils_builtins::builtin_member("str", name)
+                    .filter(|member| member.receiver == Some(rils_builtins::ReceiverMode::Shared))
+            })
+            .flatten()
+    })?;
     builtin_member_receiver_available(object, member).then_some(member)
 }
 
@@ -457,6 +468,7 @@ pub fn builtin_type_arguments(
         Type::Integer(integer) => (integer.name(), Vec::new()),
         Type::Float(float) => (float.name(), Vec::new()),
         Type::String => ("string", Vec::new()),
+        Type::Str => ("str", Vec::new()),
         Type::Option(item) => ("Option", vec![item.as_ref()]),
         Type::Result(ok, error) => ("Result", vec![ok.as_ref(), error.as_ref()]),
         Type::Named { name, arguments } => (name.as_str(), arguments.iter().collect()),
@@ -657,6 +669,18 @@ pub fn resolve_member_pattern(
                 .map(|argument| resolve_member_pattern(argument, self_type, generics))
                 .collect(),
         },
+        TypePattern::Str => Type::Str,
+        TypePattern::KeyRef(name) => match generics.get(name) {
+            Some(Type::String) => Type::str_ref(),
+            Some(ty) => Type::Reference {
+                mutable: false,
+                inner: Box::new(ty.clone()),
+            },
+            None => Type::Reference {
+                mutable: false,
+                inner: Box::new(Type::Variable(name.into())),
+            },
+        },
         other => resolve_type_pattern(other),
     }
 }
@@ -670,6 +694,11 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
         TypePattern::Bool => Type::Bool,
         TypePattern::Char => Type::Char,
         TypePattern::String => Type::String,
+        TypePattern::Str => Type::Str,
+        TypePattern::KeyRef(name) => Type::Reference {
+            mutable: false,
+            inner: Box::new(Type::Variable(name.into())),
+        },
         TypePattern::F32 => Type::Float(crate::types::FloatType::F32),
         TypePattern::F64 => Type::Float(crate::types::FloatType::F64),
         TypePattern::U32 => Type::Integer(crate::types::IntegerType::U32),

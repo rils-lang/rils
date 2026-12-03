@@ -1,6 +1,6 @@
 use std::{cell::RefCell, hint::black_box};
 
-use rils_bytecode::{BytecodeHost, HostContract, compile_with_host};
+use rils_bytecode::{BytecodeHost, HostContract, RefStr, compile_with_host};
 use rils_execution::{
     FunctionSignature, Type,
     value::{native_i32, native_string, native_usize},
@@ -25,7 +25,7 @@ const CAPABILITY: &str = "bench::host";
 
 pub(super) fn bench_host() -> Result<(HostContract, BytecodeHost), String> {
     let mix_sig = FunctionSignature::fixed(vec![Type::I32, Type::I32], Type::I32);
-    let tag_sig = FunctionSignature::fixed(vec![Type::String, Type::I32], Type::String);
+    let tag_sig = FunctionSignature::fixed(vec![Type::str_ref(), Type::I32], Type::String);
 
     let mut contract = HostContract::new();
     contract
@@ -44,7 +44,7 @@ pub(super) fn bench_host() -> Result<(HostContract, BytecodeHost), String> {
 
 fn bench_typed_host() -> Result<(HostContract, BytecodeHost), String> {
     let mix_sig = FunctionSignature::fixed(vec![Type::I32, Type::I32], Type::I32);
-    let tag_sig = FunctionSignature::fixed(vec![Type::String, Type::I32], Type::String);
+    let tag_sig = FunctionSignature::fixed(vec![Type::str_ref(), Type::I32], Type::String);
 
     let mut contract = HostContract::new();
     contract
@@ -60,7 +60,7 @@ fn bench_typed_host() -> Result<(HostContract, BytecodeHost), String> {
     host.register_typed(
         "bench::tag_string",
         CAPABILITY,
-        |prefix: String, id: i32| format!("{prefix}:{id}"),
+        |prefix: RefStr, id: i32| format!("{}:{id}", prefix.0),
     )?;
     Ok((contract, host))
 }

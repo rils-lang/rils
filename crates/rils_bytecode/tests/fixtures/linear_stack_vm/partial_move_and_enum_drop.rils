@@ -24,14 +24,14 @@ fn check() -> bool {
     {
         let mut m = Mixed {
             tag: 40usize,
-            label: "hello",
+            label: "hello".to_string(),
             owner: keep_rc.clone(),
         };
         assert!(keep_rc.strong_count() == 2usize);
         let moved_label = m.label;
         assert!(m.tag == 40usize);
         assert!(moved_label == "hello");
-        m.label = "world";
+        m.label = "world".to_string();
         let final_tag = m.tag + m.label.len();
         assert!(final_tag == 45usize);
     }

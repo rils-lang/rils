@@ -3,7 +3,7 @@ struct Packet { item: Item, pair: (i32, string), values: [i32; 2] }
 
 fn make(calls: &mut i32) -> Packet {
     *calls = *calls + 1;
-    Packet { item: Item { number: 7 }, pair: (3, "payload"), values: [5, 11] }
+    Packet { item: Item { number: 7 }, pair: (3, "payload".to_string()), values: [5, 11] }
 }
 fn index(calls: &mut i32) -> usize {
     *calls = *calls * 10;

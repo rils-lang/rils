@@ -4,3 +4,11 @@
 #[arity(1, 2)]
 #[variadic]
 pub fn assert() {}
+
+/// Formats borrowed arguments into a new owned `string`.
+#[entry]
+#[native_macro(format)]
+#[arity(1, unbounded)]
+#[format_args(0)]
+#[variadic]
+pub fn format() -> string {}
