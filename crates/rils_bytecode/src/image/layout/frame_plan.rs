@@ -73,8 +73,14 @@ impl FramePlan {
         let mut borrowed_locals = vec![false; function.local_count];
         let mut module_bound = vec![false; function.local_count];
         let mut iterator_regs = vec![false; function.register_count];
+        let mut used_regs = vec![false; function.register_count];
         let mut temp_sources = Vec::new();
         for item in &function.instructions {
+            item.instruction.visit_non_drop_registers(|reg| {
+                if let Some(slot) = used_regs.get_mut(reg) {
+                    *slot = true;
+                }
+            });
             match &item.instruction {
                 Instruction::BorrowLocal { local, .. } => {
                     if let Some(slot) = borrowed_locals.get_mut(*local) {
@@ -264,12 +270,19 @@ impl FramePlan {
         }
 
         let mut register_slots = Vec::with_capacity(function.register_count);
-        for (layout_id, drop_bit_start, drop_bit_len) in register_specs {
+        for (register, (layout_id, drop_bit_start, drop_bit_len)) in
+            register_specs.into_iter().enumerate()
+        {
             let layout = layouts.get(layout_id);
-            let byte_offset = align_up(cursor, u32::from(layout.align), function.span)?;
-            cursor = byte_offset
-                .checked_add(layout.size)
-                .ok_or_else(|| BytecodeError::new("frame size overflow", function.span))?;
+            let byte_offset = if drop_bit_len == 0 && !used_regs[register] {
+                0
+            } else {
+                let off = align_up(cursor, u32::from(layout.align), function.span)?;
+                cursor = off
+                    .checked_add(layout.size)
+                    .ok_or_else(|| BytecodeError::new("frame size overflow", function.span))?;
+                off
+            };
             register_slots.push(SlotPlan {
                 byte_offset,
                 layout_id,
