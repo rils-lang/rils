@@ -11,7 +11,7 @@ fn check() -> bool {
     if matrix[1usize][0usize] != 3 || narrow[0usize].1[0usize] != 2u16 { return false; }
     let repeated = [7; 3];
     if repeated.len() != 3usize { return false; }
-    let wrapped = wrap(Item { text: "owned" });
+    let wrapped = wrap(Item { text: "owned".to_string() });
     let payload = wrapped.0;
     let empty = wrapped.1;
     if payload.text != "owned" || !empty.is_empty() { return false; }

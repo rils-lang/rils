@@ -491,7 +491,7 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         integer(
             r#"
                 fn answer(success: bool) -> Result<i32, string> {
-                    if success { Ok(42) } else { Err("failed") }
+                    if success { Ok(42) } else { Err("failed".to_string()) }
                 }
 
                 let success = answer(true);
@@ -513,7 +513,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
     assert_eq!(
-        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
+        integer(
+            "let value: Result<i32, string> = Err(\"failed\".to_string()); value.unwrap_or(42)"
+        ),
         42
     );
     assert_eq!(
@@ -527,7 +529,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
     assert_eq!(
-        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
+        integer(
+            "let value: Result<i32, string> = Err(\"failed\".to_string()); value.unwrap_or(42)"
+        ),
         42
     );
     assert_eq!(
@@ -541,10 +545,10 @@ fn result_supports_error_side_extraction() {
     assert_eq!(
         eval_value(
             r#"
-                let first: Result<i32, string> = Err("missing");
+                let first: Result<i32, string> = Err("missing".to_string());
                 assert!(first.unwrap_err() == "missing");
-                let second: Result<i32, string> = Err("invalid");
-                second.expect_err("expected failure")
+                let second: Result<i32, string> = Err("invalid".to_string());
+                second.expect_err("expected failure".to_string())
             "#
         )
         .unwrap(),
@@ -616,7 +620,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
         integer(
             r#"
                 fn source(success: bool) -> Result<i32, string> {
-                    if success { Ok(40) } else { Err("failed") }
+                    if success { Ok(40) } else { Err("failed".to_string()) }
                 }
 
                 fn add_two(success: bool) -> Result<i32, string> {
@@ -633,7 +637,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
     assert_eq!(
         integer(
             r#"
-                fn fail() -> Result<i32, string> { Err("failed") }
+                fn fail() -> Result<i32, string> { Err("failed".to_string()) }
                 fn propagate() -> Result<i32, string> {
                     let value = fail()?;
                     assert!(false);
@@ -663,7 +667,7 @@ fn question_mark_reports_invalid_context_and_return_type() {
 
     let incompatible_error = eval_value(
         r#"
-            fn source() -> Result<i32, string> { Err("failed") }
+            fn source() -> Result<i32, string> { Err("failed".to_string()) }
             fn bad() -> Result<i32, i32> {
                 let value = source()?;
                 Ok(value)
@@ -1235,7 +1239,7 @@ fn trait_methods_keep_their_trait_identity_and_support_ufcs() {
 
                 let both = Both { inner: 20 };
                 let left_item: <Both as Left>::Item = 1;
-                let right_item: <Both as Right>::Item = "ok";
+                let right_item: <Both as Right>::Item = "ok".to_string();
                 assert!(left_item == 1);
                 assert!(right_item == "ok");
                 assert!(Left::value(&both) == 20);
@@ -1298,13 +1302,13 @@ fn builtin_clone_trait_provides_clone_method_for_owned_values() {
             #[derive(Clone)]
             struct Label { text: string }
 
-            let text = "Rils";
+            let text = "Rils".to_string();
             let text_copy = text.clone();
             let text_ufcs = Clone::clone(&text);
 
-            let label = Label { text: "Rils" };
+            let label = Label { text: "Rils".to_string() };
             let label_copy = label.clone();
-            text + text_copy + text_ufcs + label.text + label_copy.text
+            text + text_copy.as_str() + text_ufcs.as_str() + label.text.as_str() + label_copy.text.as_str()
         "#,
     )
     .unwrap();
@@ -1481,7 +1485,8 @@ fn immutable_bindings_reject_assignment() {
 
 #[test]
 fn owned_values_move_while_copy_values_remain_available() {
-    let moved = eval_value(r#"let text = "hello"; let owned = text; text"#).unwrap_err();
+    let moved =
+        eval_value(r#"let text = "hello".to_string(); let owned = text; text"#).unwrap_err();
     assert!(moved.to_string().contains("moved value `text`"));
 
     assert_eq!(
@@ -1496,9 +1501,9 @@ fn clone_explicitly_duplicates_owned_values() {
         r#"
             #[derive(Clone)]
             struct Message { text: string }
-            let original = Message { text: "hello" };
+            let original = Message { text: "hello".to_string() };
             let copied = Clone::clone(&original);
-            original.text + copied.text
+            original.text + copied.text.as_str()
         "#,
     )
     .unwrap();
@@ -1752,9 +1757,10 @@ fn reference_parameters_can_mutate_their_owner() {
 
 #[test]
 fn references_prevent_moves_but_not_in_place_assignment() {
-    let borrowed =
-        eval_value(r#"let text = "hello"; { let reference = &text; let moved = text; let _ = reference.len(); }"#)
-            .unwrap_err();
+    let borrowed = eval_value(
+        r#"let text = "hello".to_string(); { let reference = &text; let moved = text; let _ = reference.len(); }"#,
+    )
+    .unwrap_err();
     assert!(
         borrowed.to_string().contains("borrowed") || borrowed.to_string().contains("referenced"),
         "{borrowed}"
@@ -1900,11 +1906,11 @@ fn option_and_result_support_lazy_combinators() {
                 fn recover(value: string) -> Result<i32, usize> { Err(value.len()) }
                 let ok: Result<i32, string> = Ok(10);
                 assert!(ok.map(double).unwrap() == 20);
-                let failed: Result<i32, string> = Err("bad");
+                let failed: Result<i32, string> = Err("bad".to_string());
                 assert!(failed.map_err(error_len).unwrap_err() == 3usize);
                 let chained: Result<i32, string> = Ok(11);
                 assert!(chained.and_then(ok_double).unwrap() == 22);
-                let recovered: Result<i32, string> = Err("oops");
+                let recovered: Result<i32, string> = Err("oops".to_string());
                 assert!(recovered.or_else(recover).unwrap_err() == 4usize);
                 4
             "#,
@@ -2165,7 +2171,7 @@ fn enums_support_unit_tuple_and_record_variants() {
 
                 score(Message::Quit)
                     + score(Message::Move(20, 22))
-                    + score(Message::Write { text: "other" })
+                    + score(Message::Write { text: "other".to_string() })
                 "#
         ),
         43
@@ -2242,7 +2248,7 @@ fn generic_functions_infer_and_reuse_type_parameters() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("i32") && message.contains("string"),
+        message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2268,7 +2274,7 @@ fn generic_structs_and_impl_methods_preserve_arguments() {
 
                 let pair: Pair<i32, string> = Pair {
                     first: 42,
-                    second: "Rils",
+                    second: "Rils".to_string(),
                 };
                 pair.swap().second
                 "#
@@ -2317,7 +2323,7 @@ fn generic_enums_support_partial_inference_and_annotations() {
                     }
                 }
 
-                let failure: Outcome<i32, string> = Outcome::Err("failed");
+                let failure: Outcome<i32, string> = Outcome::Err("failed".to_string());
                 value_or(failure, 42)
                 "#
         ),
@@ -2339,7 +2345,7 @@ fn generic_record_fields_must_infer_consistently() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("field") && message.contains("i32") && message.contains("string"),
+        message.contains("field") && message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2371,7 +2377,7 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("type mismatch") && message.contains("i32") && message.contains("string"),
+        message.contains("type mismatch") && message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2391,7 +2397,7 @@ fn traits_define_and_dispatch_required_methods() {
 
             impl Describe for Point {
                 fn describe(self) -> string {
-                    "point"
+                    "point".to_string()
                 }
             }
 
@@ -2413,7 +2419,7 @@ fn generic_trait_bounds_are_enforced() {
             struct Hidden { value: i32 }
 
             impl Describe for Point {
-                fn describe(self) -> string { "point" }
+                fn describe(self) -> string { "point".to_string() }
             }
 
             fn describe<T: Describe>(value: T) -> string {
@@ -2475,7 +2481,7 @@ fn generic_types_can_implement_traits_for_all_arguments() {
 
             impl<T> Describe for Wrapper<T> {
                 fn describe(self) -> string {
-                    "wrapper"
+                    "wrapper".to_string()
                 }
             }
 
@@ -2591,7 +2597,7 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
     let error = eval_value(
         r#"
             fn require_copy<T: Copy>(value: T) -> T { value }
-            require_copy("not copy")
+            require_copy("not copy".to_string())
         "#,
     )
     .unwrap_err();
@@ -2614,9 +2620,9 @@ fn nominal_types_can_implement_builtin_clone_and_copy() {
                 }
             }
 
-            let label = Label { text: "Rils" };
+            let label = Label { text: "Rils".to_string() };
             let copied = label.clone();
-            label.text + copied.text
+            label.text + copied.text.as_str()
         "#,
     )
     .unwrap();
@@ -2869,7 +2875,7 @@ fn hash_map_supports_owned_lookup_replacement_and_removal() {
         integer(
             r#"
                 let mut scores: HashMap<string, i32> = HashMap::new();
-                let alice = "alice";
+                let alice = "alice".to_string();
                 assert!(scores.is_empty());
                 assert!(scores.insert(alice.clone(), 20).is_none());
                 assert!(scores.insert(alice.clone(), 40).unwrap() == 20);
@@ -3010,14 +3016,14 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
 #[test]
 fn equality_borrows_string_index_but_explicit_move_is_rejected() {
     let borrowed = r#"
-        let values = ["first", "second"];
+        let values = ["first".to_string(), "second".to_string()];
         assert!(values[0usize] == "first");
     "#;
     eval_value(borrowed).unwrap();
     compile(borrowed).unwrap().execute_value().unwrap();
     let error = match compile(
         r#"
-            let values = ["first", "second"];
+            let values = ["first".to_string(), "second".to_string()];
             let value = values[0usize];
         "#,
     ) {
@@ -3131,7 +3137,7 @@ fn iterator_predicates_short_circuit_and_filter_owned_values_by_reference() {
             assert!(calls == 2);
 
             fn non_empty(value: &string) -> bool { !value.is_empty() }
-            let mut values = ["first", "", "last"]
+            let mut values = ["first".to_string(), "".to_string(), "last".to_string()]
                 .into_iter()
                 .filter(non_empty)
                 .collect_vec();
@@ -3323,7 +3329,7 @@ fn typed_host_functions_validate_arguments_and_returns() {
     assert!(
         argument_error
             .to_string()
-            .contains("expected i32, found string"),
+            .contains("expected i32, found &str"),
         "{argument_error}"
     );
 

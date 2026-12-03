@@ -3,22 +3,22 @@ use rils::{BytecodeModule, Value, compile, eval_value};
 #[test]
 fn consuming_option_methods_move_non_copy_native_payloads() {
     for source in [
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
             let mut recovered = value.unwrap_or(Vec::new()); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
-            let mut recovered = value.expect("missing"); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+            let mut recovered = value.expect("missing".to_string()); recovered.pop().unwrap()"#,
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
             let mut recovered = value.or(None).unwrap(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
             let mut recovered = value.xor(None).unwrap(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let mut value: Option<Vec<string>> = Some(items);
             let mut recovered = value.take().unwrap(); recovered.pop().unwrap()"#,
-        r#"let mut items: Vec<string> = Vec::new(); items.push("first");
+        r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let mut value: Option<Vec<string>> = Some(items);
             let mut recovered = value.replace(Vec::new()).unwrap(); recovered.pop().unwrap()"#,
     ] {
@@ -87,7 +87,7 @@ fn concrete_options_use_native_layout_in_both_backends() {
         ("Some(7i32)", "Option<i32>", true, "Some(7)", "Some(7)"),
         ("Some(4usize)", "Option<usize>", true, "Some(4)", "Some(4)"),
         (
-            "Some(\"native\")",
+            "Some(\"native\".to_string())",
             "Option<string>",
             false,
             "Some(native)",
@@ -160,7 +160,7 @@ fn options_of_native_containers_use_composed_layouts() {
         (
             r#"
                 let mut heap: BinaryHeap<string> = BinaryHeap::new();
-                heap.push("z");
+                heap.push("z".to_string());
                 Some(heap)
             "#,
             "Option<BinaryHeap<string>>",
@@ -270,7 +270,7 @@ fn options_move_native_containers_through_unwrap() {
         (
             r#"
                 let mut heap: BinaryHeap<string> = BinaryHeap::new();
-                heap.push("z");
+                heap.push("z".to_string());
                 let value: Option<BinaryHeap<string>> = Some(heap);
                 let mut recovered = value.unwrap();
                 recovered.pop().unwrap()
@@ -285,7 +285,7 @@ fn options_move_native_containers_through_unwrap() {
 
 #[test]
 fn owned_some_moves_string_and_legacy_items_keep_their_value() {
-    let source = "let text = \"moved\"; Some(text)";
+    let source = "let text = \"moved\".to_string(); Some(text)";
     assert_dynamic_option(
         eval_value(source).unwrap(),
         "Option<string>",
@@ -459,15 +459,15 @@ fn string_methods_return_native_options() {
         ),
         (
             "\"native\".strip_prefix(\"na\")",
-            "Option<string>",
-            false,
+            "Option<&str>",
+            true,
             "Some(tive)",
             "Some(\"tive\")",
         ),
         (
             "\"native\".strip_suffix(\"ve\")",
-            "Option<string>",
-            false,
+            "Option<&str>",
+            true,
             "Some(nati)",
             "Some(\"nati\")",
         ),
@@ -480,8 +480,8 @@ fn string_methods_return_native_options() {
         ),
         (
             "\"native\".strip_prefix(\"missing\")",
-            "Option<string>",
-            false,
+            "Option<&str>",
+            true,
             "None",
             "None",
         ),
@@ -598,7 +598,7 @@ fn contextual_none_uses_native_storage_across_backends() {
             false,
         ),
         (
-            "let mut value: Option<string> = Some(\"old\"); value = None; value",
+            "let mut value: Option<string> = Some(\"old\".to_string()); value = None; value",
             "Option<string>",
             false,
         ),

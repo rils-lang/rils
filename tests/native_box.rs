@@ -30,7 +30,7 @@ fn explicit_box_type_arguments_are_checked() {
 #[test]
 fn box_moves_non_copy_string_values() {
     assert_both(
-        "let value: string = \"hello\"; Box::new(value).into_inner()",
+        "let value: string = \"hello\".to_string(); Box::new(value).into_inner()",
         Value::from(rils::value::native_string("hello")),
     );
 }

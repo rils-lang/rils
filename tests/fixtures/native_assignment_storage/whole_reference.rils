@@ -2,8 +2,8 @@ struct Item { value: string }
 let mut values: (Option<Item>, [Result<Item, i32>; 2]) = (None, [Err(0), Err(0)]);
 {
     let first = &mut values;
-    *first = (Some(Item { value: "old" }), [Err(0), Err(0)]);
+    *first = (Some(Item { value: "old".to_string() }), [Err(0), Err(0)]);
     let second = &mut values;
-    *second = (None, [Ok(Item { value: "37" }), Err(37)]);
+    *second = (None, [Ok(Item { value: "37".to_string() }), Err(37)]);
 }
 values

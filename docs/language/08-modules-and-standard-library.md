@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `print!(format, values...)` | 宏 | 按 Rust 风格格式串输出，不换行，返回 `()` |
 | `println!(format, values...)` | 宏 | 按 Rust 风格格式串输出并换行，返回 `()`；也支持空的 `println!()` |
+| `format!(format, values...)` | 宏 | 按 Rust 风格格式串格式化并返回拥有型 `string`，按临时借用读取参数 |
 | `assert!(condition, message?)` | 宏 | 要求布尔条件为真 |
 
 标准库不自动向全局环境提供普通函数；函数必须通过模块路径访问，或由用户显式 `use` 导入。
@@ -18,8 +19,10 @@ Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
 `Clone::clone(&value)`，状态查询使用 `.is_some()`、`.is_none()`、`.is_ok()`、`.is_err()`。
 对应的独立函数及旧模块导出均不再提供。
 
-`print`、`println` 和 `assert` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
+`print`、`println`、`format` 和 `assert` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
 调用写法会被视为普通的未定义名称。
+
+`std::fs` 文件路径与写入内容接口统一接受 `&str`（同时接受 `&string` 自动强制）；`HashMap<string, V>`、`BTreeMap<string, V>`、`HashSet<string>` 与 `BTreeSet<string>` 的查询/删除方法（`contains_key`/`get_cloned`/`contains`/`remove`）支持直接传入 `&str` 或 `&string` 进行零分配查找。
 
 也可通过 `std::io::print`、`std::io::println` 和 `core::assert` 调用对应函数，
 其行为与宏共用标准库实现。格式宏会提前检查字面格式串，并临时借用待格式化参数；

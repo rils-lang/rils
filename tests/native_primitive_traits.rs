@@ -39,9 +39,9 @@ fn integer_and_string_keys_work_and_float_keys_are_rejected() {
         let mut integers: HashSet<i32> = HashSet::new();
         let mut strings: HashSet<string> = HashSet::new();
         integers.insert(42);
-        strings.insert("answer");
+        strings.insert("answer".to_string());
         let integer = 42;
-        let text = "answer";
+        let text = "answer".to_string();
         integers.contains(&integer) && strings.contains(&text)
     "#;
     assert_eq!(

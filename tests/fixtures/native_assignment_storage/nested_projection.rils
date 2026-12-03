@@ -3,16 +3,16 @@ struct Group { items: Vec<Item> }
 
 fn check() -> bool {
     let mut group = Group { items: Vec::new() };
-    group.items.push(Item { text: "before" });
-    group.items[0].text = "direct";
+    group.items.push(Item { text: "before".to_string() });
+    group.items[0].text = "direct".to_string();
     {
         let reference = &mut group;
-        reference.items[0].text = "borrowed";
+        reference.items[0].text = "borrowed".to_string();
         let field = &mut reference.items[0].text;
-        *field = "after";
+        *field = "after".to_string();
     };
     let cloned = group.items[0].text.clone();
-    group.items[0].text = "changed";
+    group.items[0].text = "changed".to_string();
     let text = &group.items[0].text;
     cloned == "after" && text.len() == 7usize
 }

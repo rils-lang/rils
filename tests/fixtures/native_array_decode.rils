@@ -20,13 +20,13 @@ fn check() -> bool {
     matrix[0usize][1usize] = 10;
     if matrix[0usize][1usize] != 10 { return false; }
     let mut rows: Vec<[string; 2]> = Vec::new();
-    rows.push(["one", "three"]);
+    rows.push(["one".to_string(), "three".to_string()]);
     let row = rows.pop().unwrap();
-    let query = "one";
+    let query = "one".to_string();
     if row.len() != 2usize || !row.contains(&query) { return false; }
     let mut size = 0usize;
     for text in row { size = size + text.len(); }
-    let holder = Holder { items: [Item { value: "a" }, Item { value: "bb" }] };
+    let holder = Holder { items: [Item { value: "a".to_string() }, Item { value: "bb".to_string() }] };
     let items = holder.items;
     let converted: Vec<Item> = Vec::from(items);
     for item in converted { size = size + item.value.len(); }

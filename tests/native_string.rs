@@ -11,8 +11,8 @@ fn assert_native_string(value: Value, expected: &str) {
 #[test]
 fn native_string_matches_in_interpreter_vm_and_loaded_bytecode() {
     for (source, expected) in [
-        ("\"héllo\"", "héllo"),
-        ("\"a\" + \"b\"", "ab"),
+        ("\"héllo\".to_string()", "héllo"),
+        ("\"a\".to_string() + \"b\"", "ab"),
         (include_str!("fixtures/native_string.rils"), "HÉLLO!"),
     ] {
         assert_native_string(eval_value(source).unwrap(), expected);

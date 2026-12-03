@@ -1,0 +1,5 @@
+fn leak() -> &str {
+    let local = "temp".to_string();
+    local.trim()
+}
+leak()

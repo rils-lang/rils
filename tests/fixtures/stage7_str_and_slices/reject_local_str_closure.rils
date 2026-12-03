@@ -1,0 +1,9 @@
+fn make_closure() -> fn() -> usize {
+    let local = "temp".to_string();
+    let borrowed = local.as_str();
+    fn measure() -> usize {
+        borrowed.len()
+    }
+    measure
+}
+make_closure()

@@ -73,7 +73,7 @@ fn borrowed_iter_reads_user_struct_with_owned_string_field() {
         struct Item { value: string }
         fn run() -> usize {
             let mut items: Vec<Item> = Vec::new();
-            items.push(Item { value: "hello" });
+            items.push(Item { value: "hello".to_string() });
             let mut iterator = items.iter();
             let item = iterator.next().unwrap();
             let text = &item.value;

@@ -86,9 +86,9 @@ fn borrowed_slices_read_fixed_arrays_without_moving_them() {
 fn borrowed_slices_accept_non_copy_arrays_and_vectors() {
     let source = r#"
         fn count(values: &[string]) -> usize { values.len() }
-        let values: [string; 2] = ["left", "right"];
+        let values: [string; 2] = ["left".to_string(), "right".to_string()];
         let mut vector: Vec<string> = Vec::new();
-        vector.push("third");
+        vector.push("third".to_string());
         count(&values) + count(&vector) + values.len()
     "#;
     assert_eq!(

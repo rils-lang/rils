@@ -1,0 +1,7 @@
+fn bad() -> usize {
+    let mut s = "hi".to_string();
+    let r = s.as_str();
+    s.push('!');
+    r.len()
+}
+bad()
