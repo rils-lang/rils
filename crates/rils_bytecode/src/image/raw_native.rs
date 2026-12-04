@@ -13,14 +13,14 @@ use rils_native::{
 };
 
 use super::{
-    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
-    borrow::{VmRef, VmRefKind},
+    BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
+    borrow::{VmRef, VmRefKind, VmStrRef},
     bridge::{self, SlotReadMode},
     containers::{
         RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, raw_buf::RawBuf,
     },
     raw_ops,
-    vm_op::SlotRef,
+    vm_op::{DirectLocalBorrow, SlotRef},
 };
 
 mod collections;
@@ -59,6 +59,84 @@ pub(in crate::image) enum RawNativePlan {
         func: RawNativeFn,
         ref_param_mask: u64,
     },
+}
+
+impl RawNativePlan {
+    /// Returns `true` if this plan never invokes re-entrant Rils callbacks or pushes VM frames.
+    #[inline]
+    pub(in crate::image) fn is_non_reentrant(&self) -> bool {
+        match self {
+            Self::Numeric(_) | Self::Float(_) | Self::String(_) | Self::StrSlice(_) => true,
+            Self::Slice(plan) => match plan {
+                slice::SlicePlan::Len | slice::SlicePlan::IsEmpty | slice::SlicePlan::Iter => true,
+                slice::SlicePlan::Contains { eq, .. } | slice::SlicePlan::Eq { eq, .. } => {
+                    eq.is_builtin()
+                }
+            },
+            Self::OptionResult(plan) => matches!(
+                plan,
+                option_result::OptionResultPlan::OptionDefault
+                    | option_result::OptionResultPlan::OptionIsSome { .. }
+                    | option_result::OptionResultPlan::OptionIsNone { .. }
+                    | option_result::OptionResultPlan::OptionUnwrap { .. }
+                    | option_result::OptionResultPlan::OptionExpect { .. }
+                    | option_result::OptionResultPlan::OptionUnwrapOr { .. }
+                    | option_result::OptionResultPlan::OptionTake { .. }
+                    | option_result::OptionResultPlan::OptionReplace { .. }
+                    | option_result::OptionResultPlan::OptionOr
+                    | option_result::OptionResultPlan::OptionXor
+                    | option_result::OptionResultPlan::ResultIsOk { .. }
+                    | option_result::OptionResultPlan::ResultIsErr { .. }
+                    | option_result::OptionResultPlan::ResultOk { .. }
+                    | option_result::OptionResultPlan::ResultErr { .. }
+                    | option_result::OptionResultPlan::ResultUnwrapOr { .. }
+            ),
+            Self::Cursor(plan) => !matches!(plan, cursor::CursorPlan::Next { .. }),
+            Self::SeqCollection(plan) => plan.is_non_reentrant(),
+            Self::MapSet(plan) => plan.is_non_reentrant(),
+            Self::DirectFn { .. } => false,
+        }
+    }
+
+    /// Returns `true` if `args[0]` is a non-escaping `VmRef` receiver that can be fused directly
+    /// from an ephemeral `BorrowLocalFast` without allocating a `VmRef` or toggling `BorrowHeader`.
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg0(&self) -> bool {
+        match self {
+            Self::SeqCollection(plan) => plan.supports_direct_arg0(),
+            Self::MapSet(plan) => plan.supports_direct_arg0(),
+            _ => false,
+        }
+    }
+
+    /// Returns `true` if `args[1]` is a non-escaping `VmRef` key/other arg that can be fused
+    /// directly from an ephemeral `BorrowLocalFast`.
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg1(&self) -> bool {
+        match self {
+            Self::SeqCollection(plan) => plan.supports_direct_arg1(),
+            Self::MapSet(plan) => plan.supports_direct_arg1(),
+            _ => false,
+        }
+    }
+
+    /// Returns `true` if this plan is `core::str::str::len`.
+    #[inline]
+    pub(in crate::image) fn is_str_slice_len(&self) -> bool {
+        matches!(self, Self::StrSlice(str_slice::StrSlicePlan::Len))
+    }
+
+    /// Returns `Some((item_offset, item_size))` if this plan is `Option::unwrap_or`.
+    #[inline]
+    pub(in crate::image) fn option_unwrap_or_info(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::OptionResult(option_result::OptionResultPlan::OptionUnwrapOr {
+                item_offset,
+                item_size,
+            }) => Some((*item_offset, *item_size)),
+            _ => None,
+        }
+    }
 }
 
 /// Attempts to resolve a `CallNative` call site into a zero-`Value` [`RawNativePlan`].
@@ -436,12 +514,16 @@ impl RawVmContext for VmRawContext<'_, '_> {
 }
 
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::image) fn exec_call_native_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &RawNativePlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
+        direct_arg1: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         match plan {
@@ -454,10 +536,26 @@ impl VirtualMachine<'_> {
                 self.exec_option_result_raw(base, dst, *plan, args, span)
             }
             RawNativePlan::Cursor(plan) => self.exec_cursor_raw(base, dst, *plan, args, span),
-            RawNativePlan::SeqCollection(plan) => {
-                self.exec_seq_collection_raw(base, dst, plan, args, span)
-            }
-            RawNativePlan::MapSet(plan) => self.exec_map_set_raw(base, dst, plan, args, span),
+            RawNativePlan::SeqCollection(plan) => self.exec_seq_collection_raw(
+                base,
+                frame_depth,
+                dst,
+                plan,
+                args,
+                direct_arg0,
+                direct_arg1,
+                span,
+            ),
+            RawNativePlan::MapSet(plan) => self.exec_map_set_raw(
+                base,
+                frame_depth,
+                dst,
+                plan,
+                args,
+                direct_arg0,
+                direct_arg1,
+                span,
+            ),
             RawNativePlan::DirectFn {
                 func,
                 ref_param_mask,
@@ -513,23 +611,107 @@ impl VirtualMachine<'_> {
         }
     }
 
-    /// Resolves a direct linear `VmRef` (`Stack` / `HeapTemp`) to its target pointer and
-    /// `BorrowHeader` / depth, returning `None` if backed by a legacy `DynamicRefGuard`.
-    #[inline]
+    /// Resolves a direct linear `VmRef` (`Stack` / `HeapTemp` / `Container`) to its target pointer
+    /// without re-checking `LayoutTable` (callers already validated `VmRef` at link time).
+    #[inline(always)]
     pub(in crate::image) fn deref_direct_ref(
         &self,
         base: *mut u8,
         slot: SlotRef,
     ) -> Option<(VmRef, *mut u8)> {
-        let VmLayoutKind::VmRef { .. } = self.layouts().get(slot.layout_id).kind else {
-            return None;
-        };
         let vm_ref = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<VmRef>()) };
-        match vm_ref.kind() {
-            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
-                Some((vm_ref, vm_ref.target.as_ptr()))
+        if unsafe { vm_ref.dynamic_guard() }.is_none() {
+            Some((vm_ref, vm_ref.target.as_ptr()))
+        } else {
+            None
+        }
+    }
+
+    /// Resolves either a fused ephemeral [`DirectLocalBorrow`] (zero `VmRef`/`BorrowHeader` churn)
+    /// or a standard `VmRef` argument slot into `(target_depth, target_ptr)`.
+    ///
+    /// Returns `Ok(None)` when the `VmRef` is dynamic or fails mutability and must take the
+    /// `exec_call_native` fallback.
+    #[inline(always)]
+    pub(in crate::image) fn resolve_direct_ref(
+        &self,
+        base: *mut u8,
+        frame_depth: u16,
+        slot: SlotRef,
+        direct: Option<DirectLocalBorrow>,
+        require_mut: bool,
+        span: Span,
+    ) -> Result<Option<(u16, *mut u8)>, BytecodeError> {
+        if let Some(d) = direct {
+            if require_mut && !d.mutable {
+                return Err(BytecodeError::new(
+                    "cannot mutably borrow immutable local",
+                    span,
+                ));
             }
-            VmRefKind::Dynamic(_) => None,
+            unsafe {
+                if d.local_bit != u16::MAX && !raw_ops::bit_get(base.cast::<u64>(), d.local_bit) {
+                    return Err(BytecodeError::new(
+                        "use of moved or uninitialized local",
+                        span,
+                    ));
+                }
+                return Ok(Some((frame_depth, base.add(usize::from(d.src_off)))));
+            }
+        }
+        let Some((vm_ref, target)) = self.deref_direct_ref(base, slot) else {
+            return Ok(None);
+        };
+        if require_mut && !vm_ref.is_mutable() {
+            return Ok(None);
+        }
+        Ok(Some((unsafe { vm_ref.frame_depth() }, target)))
+    }
+
+    /// Fast inline drop for a known `VmRef` register argument (skips `LayoutTable` lookup).
+    #[inline(always)]
+    pub(in crate::image) fn drop_vm_ref_slot(
+        &self,
+        base: *mut u8,
+        slot: SlotRef,
+        direct: Option<DirectLocalBorrow>,
+    ) {
+        if direct.is_none() && slot.drop_bit_len > 0 {
+            let flags = base.cast::<u64>();
+            unsafe {
+                if raw_ops::bit_get(flags, slot.drop_bit_start) {
+                    raw_ops::bit_clear(flags, slot.drop_bit_start);
+                    (*base.add(slot.byte_offset as usize).cast::<VmRef>()).drop_ref();
+                }
+            }
+        }
+    }
+
+    /// Fast inline drop for a known `VmStrRef` (`&str`) register argument.
+    #[inline(always)]
+    pub(in crate::image) fn drop_str_ref_slot(&self, base: *mut u8, slot: SlotRef) {
+        if slot.drop_bit_len > 0 {
+            let flags = base.cast::<u64>();
+            unsafe {
+                if raw_ops::bit_get(flags, slot.drop_bit_start) {
+                    raw_ops::bit_clear(flags, slot.drop_bit_start);
+                    (*base.add(slot.byte_offset as usize).cast::<VmStrRef>()).drop_ref();
+                }
+            }
+        }
+    }
+
+    /// Fast inline drop for a known `VmString` register argument (1-byte inline SSO fast path).
+    #[inline(always)]
+    pub(in crate::image) fn drop_vm_string_slot(&self, base: *mut u8, slot: SlotRef) {
+        if slot.drop_bit_len > 0 {
+            let flags = base.cast::<u64>();
+            unsafe {
+                if raw_ops::bit_get(flags, slot.drop_bit_start) {
+                    raw_ops::bit_clear(flags, slot.drop_bit_start);
+                    ptr::drop_in_place(base.add(slot.byte_offset as usize).cast::<VmString>());
+                }
+            }
         }
     }
 }

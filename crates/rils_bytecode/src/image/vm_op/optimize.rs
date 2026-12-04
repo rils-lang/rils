@@ -1,10 +1,11 @@
 //! Link-time intra-block forwarding, immediate fusion, and optimization pipeline orchestration.
 
-use crate::source::Span;
+use crate::{ast::BinaryOp, source::Span, types::IntegerType};
 
 use super::{
     CallDirectData, CallDirectFastData, CallNativeRawData, CallValueData, ColdOp, CompiledPlace,
-    FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
+    CompiledPlaceStep, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
+    direct_borrows::pass_fuse_direct_native_borrows,
     finalize::{
         compact_nops, count_reads, dead_eliminable_dst, float_size, int_size,
         pass_fuse_branches_and_sinks, unary_kind_size, validate_and_compute_steps,
@@ -13,6 +14,7 @@ use super::{
 };
 use crate::image::{
     BytecodeError, BytecodeFunction, FramePlan, Instruction, LayoutTable, LocalStorageKind,
+    raw_native::RawNativePlan,
 };
 
 pub(super) const USIZE_BYTES: u32 = std::mem::size_of::<usize>() as u32;
@@ -31,12 +33,13 @@ pub(super) fn optimize_and_finalize(
     call_values: &mut [CallValueData],
     fast_calls: &mut [CallDirectFastData],
     fast_param_copies: &mut [FastParamCopy],
-    raw_native_calls: &[CallNativeRawData],
+    raw_native_calls: &mut [CallNativeRawData],
+    raw_natives: &[RawNativePlan],
     iter_nexts: &[IterNextData],
     return_slots: &mut [SlotRef],
     arg_lists: &mut [Box<[SlotRef]>],
     switch_tables: &mut [SwitchTable],
-    places: &[CompiledPlace],
+    places: &mut [CompiledPlace],
 ) -> Result<Box<[u32]>, BytecodeError> {
     if ops.is_empty() {
         return Err(BytecodeError::new(
@@ -73,18 +76,40 @@ pub(super) fn optimize_and_finalize(
         places,
     );
 
+    // Pass 0c: fuse ephemeral `BorrowLocalFast` into leaf `CallNativeRaw` receiver/key args.
+    pass_fuse_direct_native_borrows(
+        ops,
+        &is_leader,
+        plan,
+        layouts,
+        cold_ops,
+        call_directs,
+        call_values,
+        fast_calls,
+        fast_param_copies,
+        raw_native_calls,
+        raw_natives,
+        iter_nexts,
+        return_slots,
+        arg_lists,
+        places,
+    );
+
     // Pass 1: intra-block Copy4/Copy8, capture & immediate forwarding + immediate arithmetic fusion.
     pass_forward_and_fuse_imm(
         ops,
         &is_leader,
         &pure_copy_sizes,
         layouts,
+        cold_ops,
         call_directs,
         call_values,
         fast_calls,
         fast_param_copies,
+        raw_native_calls,
         return_slots,
         arg_lists,
+        places,
     );
 
     // Pass 2: compare-branch fusion and single-use sink-to-local fusion.
@@ -112,6 +137,8 @@ pub(super) fn optimize_and_finalize(
         layouts,
         call_values,
         fast_calls,
+        raw_native_calls,
+        arg_lists,
     );
 
     // Pass 3: dead side-effect-free pure-Copy register store elimination (fixed point).
@@ -157,6 +184,7 @@ pub(super) fn optimize_and_finalize(
         cold_ops,
         fast_calls,
         call_values,
+        raw_native_calls,
         places,
         switch_tables,
     )
@@ -395,12 +423,15 @@ fn pass_forward_and_fuse_imm(
     is_leader: &[bool],
     pure_copy_sizes: &[u8],
     layouts: &LayoutTable,
+    cold_ops: &[ColdOp],
     call_directs: &mut [CallDirectData],
     call_values: &[CallValueData],
     fast_calls: &[CallDirectFastData],
     fast_param_copies: &mut [FastParamCopy],
+    raw_native_calls: &[CallNativeRawData],
     return_slots: &mut [SlotRef],
     arg_lists: &mut [Box<[SlotRef]>],
+    places: &mut [CompiledPlace],
 ) {
     let mut copy_src: Vec<(u32, u32, u32)> = Vec::new();
     let mut imm32: Vec<(u32, u32)> = Vec::new();
@@ -752,6 +783,110 @@ fn pass_forward_and_fuse_imm(
                 cap_src.clear();
             }
             VmOp::DropVmRef { .. } => {}
+            VmOp::StrSliceLen { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    USIZE_BYTES,
+                );
+            }
+            VmOp::OptionUnwrapOr4 {
+                dst_off,
+                opt_off,
+                def_off,
+                item_off,
+            } => {
+                let new_def = u16::try_from(resolve_copy(&copy_src, u32::from(def_off), 4))
+                    .unwrap_or(def_off);
+                *op = VmOp::OptionUnwrapOr4 {
+                    dst_off,
+                    opt_off,
+                    def_off: new_def,
+                    item_off,
+                };
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    4,
+                );
+            }
+            VmOp::OptionUnwrapOr8 {
+                dst_off,
+                opt_off,
+                def_off,
+                item_off,
+            } => {
+                let new_def = u16::try_from(resolve_copy(&copy_src, u32::from(def_off), 8))
+                    .unwrap_or(def_off);
+                *op = VmOp::OptionUnwrapOr8 {
+                    dst_off,
+                    opt_off,
+                    def_off: new_def,
+                    item_off,
+                };
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    8,
+                );
+            }
+            VmOp::VecGet4 {
+                dst_off,
+                vec_off,
+                idx_off,
+                alive_bit,
+            } => {
+                let new_idx =
+                    u16::try_from(resolve_copy(&copy_src, u32::from(idx_off), USIZE_BYTES))
+                        .unwrap_or(idx_off);
+                *op = VmOp::VecGet4 {
+                    dst_off,
+                    vec_off,
+                    idx_off: new_idx,
+                    alive_bit,
+                };
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    4,
+                );
+            }
+            VmOp::VecGet8 {
+                dst_off,
+                vec_off,
+                idx_off,
+                alive_bit,
+            } => {
+                let new_idx =
+                    u16::try_from(resolve_copy(&copy_src, u32::from(idx_off), USIZE_BYTES))
+                        .unwrap_or(idx_off);
+                *op = VmOp::VecGet8 {
+                    dst_off,
+                    vec_off,
+                    idx_off: new_idx,
+                    alive_bit,
+                };
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    8,
+                );
+            }
             VmOp::StoreDerefFieldCopy4 {
                 ref_off,
                 src_off,
@@ -1107,6 +1242,25 @@ fn pass_forward_and_fuse_imm(
                     USIZE_BYTES,
                 );
             }
+            VmOp::RemUsizeImm {
+                dst_off,
+                left_off,
+                imm,
+            } => {
+                *op = VmOp::RemUsizeImm {
+                    dst_off,
+                    left_off: resolve_copy(&copy_src, left_off, USIZE_BYTES),
+                    imm,
+                };
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    dst_off,
+                    USIZE_BYTES,
+                );
+            }
             VmOp::LtUsize {
                 dst_off,
                 left_off,
@@ -1362,13 +1516,25 @@ fn pass_forward_and_fuse_imm(
                 kind,
             } => {
                 let sz = int_size(kind);
-                *op = VmOp::IntBin {
-                    dst_off,
-                    left_off: resolve_copy(&copy_src, left_off, sz),
-                    right_off: resolve_copy(&copy_src, right_off, sz),
-                    op: bin_op,
-                    kind,
-                };
+                if bin_op == BinaryOp::Remainder
+                    && kind == IntegerType::Usize
+                    && let Some(imm) = lookup_usize_imm_u32(&imm32, &imm64, right_off)
+                    && imm != 0
+                {
+                    *op = VmOp::RemUsizeImm {
+                        dst_off,
+                        left_off: resolve_copy(&copy_src, left_off, USIZE_BYTES),
+                        imm,
+                    };
+                } else {
+                    *op = VmOp::IntBin {
+                        dst_off,
+                        left_off: resolve_copy(&copy_src, left_off, sz),
+                        right_off: resolve_copy(&copy_src, right_off, sz),
+                        op: bin_op,
+                        kind,
+                    };
+                }
                 invalidate_block_state(
                     &mut copy_src,
                     &mut imm32,
@@ -1555,6 +1721,60 @@ fn pass_forward_and_fuse_imm(
                 imm64.clear();
                 cap_src.clear();
             }
+            VmOp::CallNativeRaw { call_idx } => {
+                let call = raw_native_calls[call_idx as usize];
+                for (i, arg) in arg_lists[call.args_idx as usize].iter_mut().enumerate() {
+                    if (i == 0 && call.direct_arg0.is_some())
+                        || (i == 1 && call.direct_arg1.is_some())
+                    {
+                        continue;
+                    }
+                    if arg.drop_bit_len == 0 {
+                        let size = layouts.get(arg.layout_id).size;
+                        arg.byte_offset = resolve_copy(&copy_src, arg.byte_offset, size);
+                    }
+                }
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
+            }
+            VmOp::Cold { idx } => {
+                match cold_ops[idx as usize] {
+                    ColdOp::TakePlace { place_idx, .. }
+                    | ColdOp::BorrowPlace { place_idx, .. }
+                    | ColdOp::StorePlace { place_idx, .. } => {
+                        for step in &mut places[place_idx as usize].steps {
+                            match step {
+                                CompiledPlaceStep::ArrayIndex { index_off, .. }
+                                | CompiledPlaceStep::SliceIndex { index_off, .. }
+                                | CompiledPlaceStep::DynamicIndex { index_off } => {
+                                    *index_off = resolve_copy(&copy_src, *index_off, USIZE_BYTES);
+                                }
+                                CompiledPlaceStep::DerefRef { .. }
+                                | CompiledPlaceStep::Field { .. }
+                                | CompiledPlaceStep::DynamicField { .. } => {}
+                            }
+                        }
+                    }
+                    ColdOp::ConstructStruct { args_idx, .. }
+                    | ColdOp::ConstructEnum { args_idx, .. }
+                    | ColdOp::BuildTuple { args_idx, .. }
+                    | ColdOp::BuildArray { args_idx, .. } => {
+                        for arg in arg_lists[args_idx as usize].iter_mut() {
+                            if arg.drop_bit_len == 0 {
+                                let size = layouts.get(arg.layout_id).size;
+                                arg.byte_offset = resolve_copy(&copy_src, arg.byte_offset, size);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                copy_src.clear();
+                imm32.clear();
+                imm64.clear();
+                cap_src.clear();
+            }
             VmOp::DropLocal { .. }
             | VmOp::Jump { .. }
             | VmOp::Branch { .. }
@@ -1571,9 +1791,7 @@ fn pass_forward_and_fuse_imm(
             | VmOp::BranchLtF64 { .. }
             | VmOp::BranchLtF32 { .. }
             | VmOp::IteratorNext { .. }
-            | VmOp::CallNativeRaw { .. }
-            | VmOp::MatchFail
-            | VmOp::Cold { .. } => {
+            | VmOp::MatchFail => {
                 copy_src.clear();
                 imm32.clear();
                 imm64.clear();

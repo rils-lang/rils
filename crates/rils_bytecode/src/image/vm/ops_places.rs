@@ -55,6 +55,7 @@ impl VirtualMachine<'_> {
         base: *mut u8,
         plan: &FramePlan,
         place: &CompiledPlace,
+        acquire_lease: bool,
         span: Span,
     ) -> Result<PlaceCursor, BytecodeError> {
         let resolved = self.resolve_local(base, plan, place.local as usize, span)?;
@@ -84,7 +85,7 @@ impl VirtualMachine<'_> {
         };
 
         for step in &place.steps {
-            cursor = self.advance_place_step(base, cursor, step, span)?;
+            cursor = self.advance_place_step(base, cursor, step, acquire_lease, span)?;
         }
         Ok(cursor)
     }
@@ -94,6 +95,7 @@ impl VirtualMachine<'_> {
         base: *mut u8,
         cursor: PlaceCursor,
         step: &CompiledPlaceStep,
+        acquire_lease: bool,
         span: Span,
     ) -> Result<PlaceCursor, BytecodeError> {
         let layouts = self.layouts();
@@ -590,16 +592,22 @@ impl VirtualMachine<'_> {
                         }
                         unsafe { buf.elem_ptr(index) }
                     };
-                    let lease = unsafe {
-                        ContainerBorrowLease::new_nested(
-                            Rc::clone(cell),
-                            false,
-                            depth,
-                            header,
-                            container_lease,
+                    let lease = if acquire_lease {
+                        Some(
+                            unsafe {
+                                ContainerBorrowLease::new_nested(
+                                    Rc::clone(cell),
+                                    false,
+                                    depth,
+                                    header,
+                                    container_lease,
+                                )
+                            }
+                            .map_err(|msg| BytecodeError::new(msg, span))?,
                         )
-                    }
-                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                    } else {
+                        None
+                    };
                     return Ok(PlaceCursor::Direct {
                         ptr: elem_ptr,
                         layout_id: elem_layout,
@@ -611,7 +619,7 @@ impl VirtualMachine<'_> {
                         via_index: true,
                         origin: ModuleSlotOrigin::Local,
                         heap_guard: None,
-                        container_lease: Some(lease),
+                        container_lease: lease,
                         _keep_module: None,
                     });
                 }
@@ -801,7 +809,7 @@ impl VirtualMachine<'_> {
             }
         }
 
-        let cursor = self.walk_place(base, plan, place, span)?;
+        let cursor = self.walk_place(base, plan, place, false, span)?;
         match cursor {
             PlaceCursor::Direct {
                 ptr,
@@ -1031,7 +1039,7 @@ impl VirtualMachine<'_> {
             }
         }
 
-        let cursor = self.walk_place(base, plan, place, span)?;
+        let cursor = self.walk_place(base, plan, place, true, span)?;
         match cursor {
             PlaceCursor::Direct {
                 ptr,
@@ -1152,7 +1160,7 @@ impl VirtualMachine<'_> {
         mutable: bool,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let cursor = self.walk_place(base, plan, place, span)?;
+        let cursor = self.walk_place(base, plan, place, true, span)?;
         let layouts = self.layouts();
         let vm_ref = match cursor {
             PlaceCursor::Direct {

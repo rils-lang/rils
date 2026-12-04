@@ -12,7 +12,7 @@ use crate::image::{
         key_ops::{CloneDispatch, EqDispatch, HashDispatch, OrdDispatch},
     },
     raw_ops,
-    vm_op::SlotRef,
+    vm_op::{DirectLocalBorrow, SlotRef},
 };
 
 mod btree_ops;
@@ -39,6 +39,9 @@ pub(in crate::image) enum MapSetPlan {
         key_size: u32,
         val_size: u32,
         opt_item_offset: u32,
+        check_key_refs: bool,
+        check_val_refs: bool,
+        key_is_string: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -64,6 +67,7 @@ pub(in crate::image) enum MapSetPlan {
         key_offset: u32,
         val_offset: u32,
         key_layout: LayoutId,
+        key_needs_drop: bool,
         val_size: u32,
         entry_size: u32,
         opt_item_offset: u32,
@@ -82,6 +86,8 @@ pub(in crate::image) enum MapSetPlan {
     HashMapIntoIter,
     // --- HashSet<T> ---
     HashSetInsert {
+        check_refs: bool,
+        key_is_string: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -94,6 +100,7 @@ pub(in crate::image) enum MapSetPlan {
     },
     HashSetRemove {
         entry_layout: LayoutId,
+        entry_needs_drop: bool,
         entry_size: u32,
         str_ref_key: bool,
         hash: HashDispatch,
@@ -112,6 +119,9 @@ pub(in crate::image) enum MapSetPlan {
         val_size: u32,
         entry_size: u32,
         opt_item_offset: u32,
+        check_key_refs: bool,
+        check_val_refs: bool,
+        key_is_string: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -134,6 +144,7 @@ pub(in crate::image) enum MapSetPlan {
         key_offset: u32,
         val_offset: u32,
         key_layout: LayoutId,
+        key_needs_drop: bool,
         val_size: u32,
         entry_size: u32,
         opt_item_offset: u32,
@@ -158,6 +169,8 @@ pub(in crate::image) enum MapSetPlan {
     BTreeMapIntoIter,
     // --- BTreeSet<T> ---
     BTreeSetInsert {
+        check_refs: bool,
+        key_is_string: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -168,6 +181,7 @@ pub(in crate::image) enum MapSetPlan {
     },
     BTreeSetRemove {
         entry_layout: LayoutId,
+        entry_needs_drop: bool,
         entry_size: u32,
         str_ref_key: bool,
         ord: OrdDispatch,
@@ -183,6 +197,105 @@ pub(in crate::image) enum MapSetPlan {
         fallback_import: u32,
     },
     BTreeSetIntoIter,
+}
+
+impl MapSetPlan {
+    #[inline]
+    pub(in crate::image) fn is_non_reentrant(&self) -> bool {
+        match self {
+            Self::New { .. }
+            | Self::Len { .. }
+            | Self::IsEmpty { .. }
+            | Self::Clear { .. }
+            | Self::HashMapIter { .. }
+            | Self::HashMapIntoIter
+            | Self::HashSetIter { .. }
+            | Self::HashSetIntoIter
+            | Self::BTreeMapIter { .. }
+            | Self::BTreeMapIntoIter
+            | Self::BTreeSetIter { .. }
+            | Self::BTreeSetIntoIter => true,
+            Self::HashMapInsert { hash, eq, .. }
+            | Self::HashMapContainsKey { hash, eq, .. }
+            | Self::HashMapRemove { hash, eq, .. }
+            | Self::HashSetInsert { hash, eq, .. }
+            | Self::HashSetContains { hash, eq, .. }
+            | Self::HashSetRemove { hash, eq, .. } => hash.is_builtin() && eq.is_builtin(),
+            Self::HashMapGetCloned {
+                hash,
+                eq,
+                clone_val,
+                ..
+            } => hash.is_builtin() && eq.is_builtin() && clone_val.is_builtin(),
+            Self::BTreeMapInsert { ord, .. }
+            | Self::BTreeMapContainsKey { ord, .. }
+            | Self::BTreeMapRemove { ord, .. }
+            | Self::BTreeSetInsert { ord, .. }
+            | Self::BTreeSetContains { ord, .. }
+            | Self::BTreeSetRemove { ord, .. } => ord.is_builtin(),
+            Self::BTreeMapGetCloned { ord, clone_val, .. } => {
+                ord.is_builtin() && clone_val.is_builtin()
+            }
+            Self::BTreeMapBoundaryKey { clone_key, .. } => clone_key.is_builtin(),
+            Self::BTreeSetBoundary { clone_elem, .. } => clone_elem.is_builtin(),
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg0(&self) -> bool {
+        self.is_non_reentrant()
+            && !matches!(
+                self,
+                Self::New { .. }
+                    | Self::HashMapIter { .. }
+                    | Self::HashMapIntoIter
+                    | Self::HashSetIter { .. }
+                    | Self::HashSetIntoIter
+                    | Self::BTreeMapIter { .. }
+                    | Self::BTreeMapIntoIter
+                    | Self::BTreeSetIter { .. }
+                    | Self::BTreeSetIntoIter
+            )
+    }
+
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg1(&self) -> bool {
+        self.is_non_reentrant()
+            && matches!(
+                self,
+                Self::HashMapGetCloned {
+                    str_ref_key: false,
+                    ..
+                } | Self::HashMapContainsKey {
+                    str_ref_key: false,
+                    ..
+                } | Self::HashMapRemove {
+                    str_ref_key: false,
+                    ..
+                } | Self::HashSetContains {
+                    str_ref_key: false,
+                    ..
+                } | Self::HashSetRemove {
+                    str_ref_key: false,
+                    ..
+                } | Self::BTreeMapGetCloned {
+                    str_ref_key: false,
+                    ..
+                } | Self::BTreeMapContainsKey {
+                    str_ref_key: false,
+                    ..
+                } | Self::BTreeMapRemove {
+                    str_ref_key: false,
+                    ..
+                } | Self::BTreeSetContains {
+                    str_ref_key: false,
+                    ..
+                } | Self::BTreeSetRemove {
+                    str_ref_key: false,
+                    ..
+                }
+            )
+    }
 }
 
 pub(super) struct MapLayoutInfo {
@@ -426,12 +539,16 @@ pub(super) unsafe fn clear_slot_bits(base: *mut u8, slot: SlotRef) {
 }
 
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::image) fn exec_map_set_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &MapSetPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
+        direct_arg1: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
@@ -449,34 +566,37 @@ impl VirtualMachine<'_> {
                 Ok(())
             }
             MapSetPlan::Len { fallback_import } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let len = unsafe { &*(&*target.cast::<VmCollection>()).cell().data.get() }.len();
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { ptr::write(dst_ptr.cast::<usize>(), len) };
                 Ok(())
             }
             MapSetPlan::IsEmpty { fallback_import } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let empty =
                     unsafe { &*(&*target.cast::<VmCollection>()).cell().data.get() }.is_empty();
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), empty) };
                 Ok(())
             }
             MapSetPlan::Clear { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let cell = unsafe { &*target.cast::<VmCollection>() }.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 match unsafe { &mut *cell.data.get() } {
@@ -488,7 +608,7 @@ impl VirtualMachine<'_> {
                     }
                     _ => unreachable!(),
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
 
@@ -502,10 +622,26 @@ impl VirtualMachine<'_> {
             | MapSetPlan::HashSetContains { .. }
             | MapSetPlan::HashSetRemove { .. }
             | MapSetPlan::HashSetIter { .. }
-            | MapSetPlan::HashSetIntoIter => {
-                self.exec_hash_map_set_raw(base, dst, plan, args, span)
-            }
-            _ => self.exec_btree_map_set_raw(base, dst, plan, args, span),
+            | MapSetPlan::HashSetIntoIter => self.exec_hash_map_set_raw(
+                base,
+                frame_depth,
+                dst,
+                plan,
+                args,
+                direct_arg0,
+                direct_arg1,
+                span,
+            ),
+            _ => self.exec_btree_map_set_raw(
+                base,
+                frame_depth,
+                dst,
+                plan,
+                args,
+                direct_arg0,
+                direct_arg1,
+                span,
+            ),
         }
     }
 }

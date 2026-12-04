@@ -1,10 +1,10 @@
 //! Two-level sorted chunk table for `BTreeMap<K, V>` / `BTreeSet<T>` and binary max-heap helpers.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, ptr};
 
 use rils_native::LayoutId;
 
-use crate::image::LayoutTable;
+use crate::image::{LayoutTable, VmString};
 
 use super::raw_buf::RawBuf;
 
@@ -55,28 +55,34 @@ impl RawOrderedTable {
         &self,
         mut cmp_entry: impl FnMut(*const u8) -> Result<Ordering, E>,
     ) -> Result<(usize, usize, bool), E> {
-        if self.chunks.is_empty() {
+        let num_chunks = self.chunks.len();
+        if num_chunks == 0 {
             return Ok((0, 0, false));
         }
-        // Binary search the first chunk whose last element is >= search_key.
-        let mut lo = 0usize;
-        let mut hi = self.chunks.len();
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let chunk = &self.chunks[mid];
-            let last_ptr = unsafe { chunk.elem_ptr(chunk.len() - 1) };
-            match cmp_entry(last_ptr)? {
-                Ordering::Less => lo = mid + 1,
-                Ordering::Equal => return Ok((mid, chunk.len() - 1, true)),
-                Ordering::Greater => hi = mid,
+        // Fast path: single-chunk table skips outer chunk binary search completely.
+        let lo = if num_chunks == 1 {
+            0
+        } else {
+            let mut lo = 0usize;
+            let mut hi = num_chunks;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let chunk = unsafe { self.chunks.get_unchecked(mid) };
+                let last_ptr = unsafe { chunk.elem_ptr(chunk.len() - 1) };
+                match cmp_entry(last_ptr)? {
+                    Ordering::Less => lo = mid + 1,
+                    Ordering::Equal => return Ok((mid, chunk.len() - 1, true)),
+                    Ordering::Greater => hi = mid,
+                }
             }
-        }
-        if lo == self.chunks.len() {
-            let last_chunk = self.chunks.len() - 1;
-            return Ok((last_chunk, self.chunks[last_chunk].len(), false));
-        }
+            if lo == num_chunks {
+                let last_chunk = num_chunks - 1;
+                return Ok((last_chunk, self.chunks[last_chunk].len(), false));
+            }
+            lo
+        };
         // Binary search inside `self.chunks[lo]`.
-        let chunk = &self.chunks[lo];
+        let chunk = unsafe { self.chunks.get_unchecked(lo) };
         let mut c_lo = 0usize;
         let mut c_hi = chunk.len();
         while c_lo < c_hi {
@@ -89,6 +95,62 @@ impl RawOrderedTable {
             }
         }
         Ok((lo, c_lo, false))
+    }
+
+    /// Monomorphized binary search for `i32` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn binary_search_i32(
+        &self,
+        key: i32,
+        key_offset: usize,
+    ) -> (usize, usize, bool) {
+        self.binary_search::<std::convert::Infallible>(|entry_ptr| {
+            let k = unsafe { ptr::read(entry_ptr.add(key_offset).cast::<i32>()) };
+            Ok(k.cmp(&key))
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized binary search for `i64` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn binary_search_i64(
+        &self,
+        key: i64,
+        key_offset: usize,
+    ) -> (usize, usize, bool) {
+        self.binary_search::<std::convert::Infallible>(|entry_ptr| {
+            let k = unsafe { ptr::read(entry_ptr.add(key_offset).cast::<i64>()) };
+            Ok(k.cmp(&key))
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized binary search for `usize` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn binary_search_usize(
+        &self,
+        key: usize,
+        key_offset: usize,
+    ) -> (usize, usize, bool) {
+        self.binary_search::<std::convert::Infallible>(|entry_ptr| {
+            let k = unsafe { ptr::read(entry_ptr.add(key_offset).cast::<usize>()) };
+            Ok(k.cmp(&key))
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized binary search for `VmString` keys at `key_offset` compared against `&str`.
+    #[inline]
+    pub(in crate::image) unsafe fn binary_search_str(
+        &self,
+        query: &str,
+        key_offset: usize,
+    ) -> (usize, usize, bool) {
+        self.binary_search::<std::convert::Infallible>(|entry_ptr| {
+            let s = unsafe { (*entry_ptr.add(key_offset).cast::<VmString>()).as_str() };
+            Ok(s.cmp(query))
+        })
+        .unwrap()
     }
 
     /// Inserts an initialized entry at `(chunk_idx, elem_idx)`, splitting full chunks in half.

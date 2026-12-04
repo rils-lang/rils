@@ -12,7 +12,7 @@ use crate::image::{
         key_ops::{CloneDispatch, EqDispatch, OrdDispatch},
     },
     raw_ops,
-    vm_op::SlotRef,
+    vm_op::{DirectLocalBorrow, SlotRef},
 };
 
 mod deque_heap;
@@ -34,6 +34,7 @@ pub(in crate::image) enum SeqCollectionPlan {
     },
     // --- Vec<T> ---
     VecPush {
+        check_refs: bool,
         fallback_import: u32,
     },
     VecPop {
@@ -41,6 +42,7 @@ pub(in crate::image) enum SeqCollectionPlan {
         fallback_import: u32,
     },
     VecInsert {
+        check_refs: bool,
         fallback_import: u32,
     },
     VecRemove {
@@ -53,6 +55,7 @@ pub(in crate::image) enum SeqCollectionPlan {
         fallback_import: u32,
     },
     VecExtend {
+        check_refs: bool,
         fallback_import: u32,
     },
     VecFromArray {
@@ -74,9 +77,11 @@ pub(in crate::image) enum SeqCollectionPlan {
     VecIntoIter,
     // --- VecDeque<T> ---
     DequePushBack {
+        check_refs: bool,
         fallback_import: u32,
     },
     DequePushFront {
+        check_refs: bool,
         fallback_import: u32,
     },
     DequePopFront {
@@ -100,6 +105,7 @@ pub(in crate::image) enum SeqCollectionPlan {
     DequeIntoIter,
     // --- BinaryHeap<T> ---
     HeapPush {
+        check_refs: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -114,6 +120,61 @@ pub(in crate::image) enum SeqCollectionPlan {
         fallback_import: u32,
     },
     HeapIntoIter,
+}
+
+impl SeqCollectionPlan {
+    #[inline]
+    pub(in crate::image) fn is_non_reentrant(&self) -> bool {
+        match self {
+            Self::New { .. }
+            | Self::Len { .. }
+            | Self::IsEmpty { .. }
+            | Self::Clear { .. }
+            | Self::VecPush { .. }
+            | Self::VecPop { .. }
+            | Self::VecInsert { .. }
+            | Self::VecRemove { .. }
+            | Self::VecSwapRemove { .. }
+            | Self::VecTruncate { .. }
+            | Self::VecExtend { .. }
+            | Self::VecFromArray { .. }
+            | Self::VecIter { .. }
+            | Self::VecIntoIter
+            | Self::DequePushBack { .. }
+            | Self::DequePushFront { .. }
+            | Self::DequePopFront { .. }
+            | Self::DequePopBack { .. }
+            | Self::DequeIntoIter
+            | Self::HeapIntoIter => true,
+            Self::VecContains { eq, .. } | Self::VecEq { eq, .. } => eq.is_builtin(),
+            Self::DequeFrontCloned { clone, .. }
+            | Self::DequeBackCloned { clone, .. }
+            | Self::HeapPeekCloned { clone, .. } => clone.is_builtin(),
+            Self::HeapPush { ord, .. } | Self::HeapPop { ord, .. } => ord.is_builtin(),
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg0(&self) -> bool {
+        self.is_non_reentrant()
+            && !matches!(
+                self,
+                Self::New { .. }
+                    | Self::VecFromArray { .. }
+                    | Self::VecIter { .. }
+                    | Self::VecIntoIter
+                    | Self::DequeIntoIter
+                    | Self::HeapIntoIter
+            )
+    }
+
+    #[inline]
+    pub(in crate::image) fn supports_direct_arg1(&self) -> bool {
+        match self {
+            Self::VecContains { eq, .. } | Self::VecEq { eq, .. } => eq.is_builtin(),
+            _ => false,
+        }
+    }
 }
 
 pub(super) fn collection_layout(
@@ -259,12 +320,16 @@ pub(super) unsafe fn take_collection_reg(base: *mut u8, slot: SlotRef) -> VmColl
 }
 
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::image) fn exec_seq_collection_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: &SeqCollectionPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
+        direct_arg1: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
@@ -282,36 +347,39 @@ impl VirtualMachine<'_> {
                 Ok(())
             }
             SeqCollectionPlan::Len { fallback_import } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let len = unsafe { &*col.cell().data.get() }.len();
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { ptr::write(dst_ptr.cast::<usize>(), len) };
                 Ok(())
             }
             SeqCollectionPlan::IsEmpty { fallback_import } => {
-                let Some((_, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let empty = unsafe { &*col.cell().data.get() }.is_empty();
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), empty) };
                 Ok(())
             }
             SeqCollectionPlan::Clear { fallback_import } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, *fallback_import, args, span);
-                }
                 let col = unsafe { &*target.cast::<VmCollection>() };
                 let cell = col.cell();
                 if let Err(msg) = cell.check_structural_mutation() {
-                    self.exec_drop_register(base, args[0]);
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
                     return Err(BytecodeError::new(msg, span));
                 }
                 let data = unsafe { &mut *cell.data.get() };
@@ -327,7 +395,7 @@ impl VirtualMachine<'_> {
                         o.clear(&cell.layouts)
                     }
                 }
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
             SeqCollectionPlan::VecPush { .. }
@@ -342,8 +410,17 @@ impl VirtualMachine<'_> {
             | SeqCollectionPlan::VecEq { .. }
             | SeqCollectionPlan::VecIter { .. }
             | SeqCollectionPlan::VecIntoIter
-            | SeqCollectionPlan::HeapIntoIter => self.exec_vec_raw(base, dst, plan, args, span),
-            _ => self.exec_deque_heap_raw(base, dst, plan, args, span),
+            | SeqCollectionPlan::HeapIntoIter => self.exec_vec_raw(
+                base,
+                frame_depth,
+                dst,
+                plan,
+                args,
+                direct_arg0,
+                direct_arg1,
+                span,
+            ),
+            _ => self.exec_deque_heap_raw(base, frame_depth, dst, plan, args, direct_arg0, span),
         }
     }
 }

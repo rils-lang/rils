@@ -1,8 +1,10 @@
 //! Dense-entry open-addressed hash table for VM `HashMap<K, V>` and `HashSet<T>`.
 
+use std::ptr;
+
 use rils_native::LayoutId;
 
-use crate::image::LayoutTable;
+use crate::image::{LayoutTable, VmString};
 
 use super::raw_buf::RawBuf;
 
@@ -95,18 +97,78 @@ impl RawHashTable {
         let mask = cap - 1;
         let mut idx = (hash as usize) & mask;
         loop {
-            let bucket = self.buckets[idx];
+            let bucket = unsafe { *self.buckets.get_unchecked(idx) };
             if bucket == EMPTY {
                 return Ok(None);
             }
             if bucket != TOMBSTONE {
                 let slot = bucket as usize;
-                if self.hashes[slot] == hash && matches_slot(slot)? {
+                if unsafe { *self.hashes.get_unchecked(slot) } == hash && matches_slot(slot)? {
                     return Ok(Some(slot));
                 }
             }
             idx = (idx + 1) & mask;
         }
+    }
+
+    /// Monomorphized probe loop for `i32` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn find_slot_i32(
+        &self,
+        hash: u64,
+        key: i32,
+        key_offset: usize,
+    ) -> Option<usize> {
+        self.find_slot::<std::convert::Infallible>(hash, |slot| {
+            let kp = unsafe { self.entries.elem_ptr(slot).add(key_offset) };
+            Ok(unsafe { ptr::read(kp.cast::<i32>()) } == key)
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized probe loop for `i64` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn find_slot_i64(
+        &self,
+        hash: u64,
+        key: i64,
+        key_offset: usize,
+    ) -> Option<usize> {
+        self.find_slot::<std::convert::Infallible>(hash, |slot| {
+            let kp = unsafe { self.entries.elem_ptr(slot).add(key_offset) };
+            Ok(unsafe { ptr::read(kp.cast::<i64>()) } == key)
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized probe loop for `usize` keys at `key_offset`.
+    #[inline]
+    pub(in crate::image) unsafe fn find_slot_usize(
+        &self,
+        hash: u64,
+        key: usize,
+        key_offset: usize,
+    ) -> Option<usize> {
+        self.find_slot::<std::convert::Infallible>(hash, |slot| {
+            let kp = unsafe { self.entries.elem_ptr(slot).add(key_offset) };
+            Ok(unsafe { ptr::read(kp.cast::<usize>()) } == key)
+        })
+        .unwrap()
+    }
+
+    /// Monomorphized probe loop for `VmString` keys at `key_offset` compared against `&str`.
+    #[inline]
+    pub(in crate::image) unsafe fn find_slot_str(
+        &self,
+        hash: u64,
+        query: &str,
+        key_offset: usize,
+    ) -> Option<usize> {
+        self.find_slot::<std::convert::Infallible>(hash, |slot| {
+            let kp = unsafe { self.entries.elem_ptr(slot).add(key_offset) };
+            Ok(unsafe { (*kp.cast::<VmString>()).as_str() } == query)
+        })
+        .unwrap()
     }
 
     /// Collects candidate entry indices whose stored hash equals `hash` (used before

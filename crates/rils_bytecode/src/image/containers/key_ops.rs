@@ -95,6 +95,21 @@ pub(in crate::image) fn hash_str_bytes(s: &str) -> u64 {
     fold_hash_bytes(FOLD_SEED, s.as_bytes())
 }
 
+#[inline(always)]
+pub(in crate::image) fn hash_i32(v: i32) -> u64 {
+    fold_mix(FOLD_SEED, v as i64 as u64)
+}
+
+#[inline(always)]
+pub(in crate::image) fn hash_i64(v: i64) -> u64 {
+    fold_mix(FOLD_SEED, v as u64)
+}
+
+#[inline(always)]
+pub(in crate::image) fn hash_usize(v: usize) -> u64 {
+    fold_mix(FOLD_SEED, v as u64)
+}
+
 // ---------------------------------------------------------------------------
 // Link-time trait method lookup helper
 // ---------------------------------------------------------------------------
