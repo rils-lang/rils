@@ -6,6 +6,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use rils_compiler::FunctionUnitCache;
+
 use crate::{BytecodeModule, RilsLibrary};
 
 use super::fingerprint::format_digest_hex;
@@ -15,12 +17,14 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug)]
 pub(crate) struct ArtifactDiskCache {
     artifacts_dir: PathBuf,
+    mir_units_dir: PathBuf,
 }
 
 impl ArtifactDiskCache {
     pub(crate) fn new(cache_dir: &Path) -> Self {
         Self {
             artifacts_dir: cache_dir.join("artifacts"),
+            mir_units_dir: cache_dir.join("mir_units"),
         }
     }
 
@@ -52,6 +56,19 @@ impl ArtifactDiskCache {
         let _ = write_atomic(&self.library_path(digest), &bytes);
     }
 
+    pub(crate) fn load_mir_cache(&self, project_digest: u128) -> Option<FunctionUnitCache> {
+        let path = self.mir_cache_path(project_digest);
+        let bytes = fs::read(&path).ok()?;
+        FunctionUnitCache::from_bytes(&bytes).ok()
+    }
+
+    pub(crate) fn store_mir_cache(&self, project_digest: u128, cache: &FunctionUnitCache) {
+        let Ok(bytes) = cache.to_bytes() else {
+            return;
+        };
+        let _ = write_atomic(&self.mir_cache_path(project_digest), &bytes);
+    }
+
     fn module_path(&self, digest: u128) -> PathBuf {
         self.artifacts_dir
             .join(format!("{}.rilbc", format_digest_hex(digest)))
@@ -60,6 +77,11 @@ impl ArtifactDiskCache {
     fn library_path(&self, digest: u128) -> PathBuf {
         self.artifacts_dir
             .join(format!("{}.rilslib", format_digest_hex(digest)))
+    }
+
+    fn mir_cache_path(&self, project_digest: u128) -> PathBuf {
+        self.mir_units_dir
+            .join(format!("{}.rilmir", format_digest_hex(project_digest)))
     }
 }
 

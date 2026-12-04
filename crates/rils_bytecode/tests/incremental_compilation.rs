@@ -395,6 +395,249 @@ fn incremental_library_and_legacy_external_mod_builds_work() {
 }
 
 #[test]
+fn cold_process_disk_mir_cache_hits_and_recovers_from_corruption() {
+    let ws = TempWorkspace::from_fixture("incremental_project");
+    let entry = ws.root.join("src/main.rils");
+    let cache_dir = ws.root.join(".rils-cache");
+
+    // Process 1: cold compile populates both `artifacts/*.rilbc` and `mir_units/*.rilmir`.
+    let first = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        first.stats.status,
+        Some(IncrementalCacheStatus::FullRebuild)
+    );
+    assert_eq!(eval_i32(&first.module), 51);
+
+    let mir_dir = cache_dir.join("mir_units");
+    let mir_files: Vec<_> = fs::read_dir(&mir_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rilmir"))
+        .collect();
+    assert!(
+        !mir_files.is_empty(),
+        "expected persisted .rilmir cache file"
+    );
+
+    // Edit 1 file so Tier 1 misses, then run a brand-new cold `compile_file_cached`.
+    let math_path = ws.root.join("src/math.rils");
+    fs::write(
+        &math_path,
+        "use crate::models::FACTOR;\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 40\n}\n\npub fn combine(a: i32, b: i32) -> i32 {\n    scale(a) + b\n}\n",
+    )
+    .unwrap();
+    let second_cold_process = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        second_cold_process.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(
+        second_cold_process.stats.reused_functions >= 6,
+        "expected cold-process disk Tier 2 hit, got {:?}",
+        second_cold_process.stats
+    );
+    let cold_ref = compile_file(&entry).unwrap();
+    assert_eq!(eval_i32(&second_cold_process.module), eval_i32(&cold_ref));
+
+    // Corrupt `.rilmir` files, edit math.rils again so Tier 1 misses, and verify graceful recovery.
+    for path in &mir_files {
+        fs::write(path, b"CORRUPTED_RILMIR_CACHE").unwrap();
+    }
+    fs::write(
+        &math_path,
+        "use crate::models::FACTOR;\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 60\n}\n\npub fn combine(a: i32, b: i32) -> i32 {\n    scale(a) + b\n}\n",
+    )
+    .unwrap();
+    let recovered = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        recovered.stats.status,
+        Some(IncrementalCacheStatus::FullRebuild)
+    );
+    let cold_ref2 = compile_file(&entry).unwrap();
+    assert_eq!(eval_i32(&recovered.module), eval_i32(&cold_ref2));
+
+    // Repaired `.rilmir` cache hits again on the next cold-process edit.
+    fs::write(
+        &math_path,
+        "use crate::models::FACTOR;\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 70\n}\n\npub fn combine(a: i32, b: i32) -> i32 {\n    scale(a) + b\n}\n",
+    )
+    .unwrap();
+    let after_repair = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        after_repair.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(after_repair.stats.reused_functions >= 6);
+    assert_eq!(
+        eval_i32(&after_repair.module),
+        eval_i32(&compile_file(&entry).unwrap())
+    );
+}
+
+#[test]
+fn relocatable_mir_cache_survives_function_additions_signature_changes_and_struct_edits() {
+    let ws = TempWorkspace::from_fixture("incremental_project");
+    let entry = ws.root.join("src/main.rils");
+    let math_path = ws.root.join("src/math.rils");
+    let models_path = ws.root.join("src/models.rils");
+    let cache_dir = ws.root.join(".rils-cache");
+    let mut compiler = IncrementalCompiler::with_cache_dir(&cache_dir);
+
+    assert_eq!(eval_i32(&compiler.compile_file(&entry).unwrap().module), 51);
+
+    // 1. Add a brand-new function at the top of `src/math.rils` (shifts FunctionIds project-wide).
+    fs::write(
+        &math_path,
+        "use crate::models::FACTOR;\n\npub fn bonus_shift(z: i32) -> i32 {\n    z + 7\n}\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 2\n}\n\npub fn combine(a: i32, b: i32) -> i32 {\n    scale(a) + bonus_shift(b)\n}\n",
+    )
+    .unwrap();
+    let after_add = compiler.compile_file(&entry).unwrap();
+    assert_eq!(
+        after_add.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(
+        after_add.stats.reused_functions >= 6,
+        "expected unrelated modules to reuse and relocate cached MIR after adding function, got {:?}",
+        after_add.stats
+    );
+    assert_eq!(
+        eval_i32(&after_add.module),
+        eval_i32(&compile_file(&entry).unwrap())
+    );
+    assert_eq!(eval_i32(&after_add.module), 58);
+
+    // 2. Change signature of `math::combine` and update caller in `src/main.rils`:
+    //    `models` and `helpers` functions MUST remain cached and relocated.
+    fs::write(
+        &math_path,
+        "use crate::models::FACTOR;\n\npub fn bonus_shift(z: i32) -> i32 {\n    z + 7\n}\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 2\n}\n\npub fn combine(a: i32, b: i32, extra: i32) -> i32 {\n    scale(a) + bonus_shift(b) + extra\n}\n",
+    )
+    .unwrap();
+    let main_src = fs::read_to_string(&entry).unwrap();
+    fs::write(
+        &entry,
+        main_src.replace("combine(2, 10)", "combine(2, 10, 5)"),
+    )
+    .unwrap();
+    let after_sig = compiler.compile_file(&entry).unwrap();
+    assert_eq!(
+        after_sig.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(
+        after_sig.stats.reused_functions >= 6,
+        "expected unrelated modules to stay cached on signature change, got {:?}",
+        after_sig.stats
+    );
+    assert_eq!(
+        eval_i32(&after_sig.module),
+        eval_i32(&compile_file(&entry).unwrap())
+    );
+    assert_eq!(eval_i32(&after_sig.module), 63);
+
+    // 3. Edit `struct Counter` fields in `src/models.rils`: functions using `Counter` recompile,
+    //    while unrelated functions in `helpers.rils` and `math.rils` remain reused!
+    let models_src = fs::read_to_string(&models_path).unwrap();
+    let models_v2 = models_src
+        .replace(
+            "pub struct Counter {\n    pub value: i32,\n}",
+            "pub struct Counter {\n    pub value: i32,\n    pub bias: i32,\n}",
+        )
+        .replace(
+            "Counter { value: value }",
+            "Counter { value: value, bias: 10 }",
+        )
+        .replace("self.value * FACTOR + 1", "self.value * FACTOR + self.bias");
+    fs::write(&models_path, models_v2).unwrap();
+    let after_struct = compiler.compile_file(&entry).unwrap();
+    assert_eq!(
+        after_struct.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(
+        after_struct.stats.reused_functions >= 4,
+        "expected helpers/math functions not using Counter to stay cached, got {:?}",
+        after_struct.stats
+    );
+    assert_eq!(
+        eval_i32(&after_struct.module),
+        eval_i32(&compile_file(&entry).unwrap())
+    );
+    assert_eq!(eval_i32(&after_struct.module), 72);
+}
+
+#[test]
+fn multi_package_dependency_project_reuses_dependency_units_across_sessions_and_cold_processes() {
+    let ws = TempWorkspace::empty();
+    let dep_root = ws.root.join("libdata");
+    let dep_src = dep_root.join("src");
+    let app_root = ws.root.join("app");
+    let app_src = app_root.join("src");
+    fs::create_dir_all(&dep_src).unwrap();
+    fs::create_dir_all(&app_src).unwrap();
+
+    fs::write(
+        dep_root.join("rils.toml"),
+        "[project]\nname = \"libdata\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dep_src.join("calc.rils"),
+        "pub fn double(x: i32) -> i32 { x * 2 }\npub fn triple(x: i32) -> i32 { x * 3 }\npub fn mix(a: i32, b: i32) -> i32 { double(a) + triple(b) }\n",
+    )
+    .unwrap();
+
+    fs::write(
+        app_root.join("rils.toml"),
+        "[project]\nname = \"app\"\nsrc = \"src\"\n\n[dependencies]\nlibdata = { path = \"../libdata\" }\n",
+    )
+    .unwrap();
+    let entry = app_src.join("main.rils");
+    fs::write(
+        &entry,
+        "use crate::libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) }\nrun()\n",
+    )
+    .unwrap();
+    let cache_dir = ws.root.join(".cache");
+
+    // Cold build.
+    let first = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(eval_i32(&first.module), 23);
+
+    // Edit ONLY app/src/main.rils and compile in a fresh cold process -> all 3 libdata functions reuse!
+    fs::write(
+        &entry,
+        "use crate::libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) + 100 }\nrun()\n",
+    )
+    .unwrap();
+    let app_edit = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        app_edit.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+    assert!(
+        app_edit.stats.reused_functions >= 3,
+        "expected all unchanged libdata dependency functions to hit disk MIR cache, got {:?}",
+        app_edit.stats
+    );
+    assert_eq!(eval_i32(&app_edit.module), 123);
+
+    // Edit dependency `libdata/src/calc.rils` -> invalidates dependency and updates result.
+    fs::write(
+        dep_src.join("calc.rils"),
+        "pub fn double(x: i32) -> i32 { x * 20 }\npub fn triple(x: i32) -> i32 { x * 3 }\npub fn mix(a: i32, b: i32) -> i32 { double(a) + triple(b) }\n",
+    )
+    .unwrap();
+    let dep_edit = compile_file_cached(&entry, &cache_dir).unwrap();
+    assert_eq!(
+        eval_i32(&dep_edit.module),
+        eval_i32(&compile_file(&entry).unwrap())
+    );
+    assert_eq!(eval_i32(&dep_edit.module), 195);
+}
+
+#[test]
 #[ignore = "manual release timing probe for multi-module incremental compilation"]
 fn measure_multi_module_incremental_speedup() {
     use std::time::Instant;
@@ -428,12 +671,12 @@ fn measure_multi_module_incremental_speedup() {
     fs::write(&entry, format!("{main_uses}\n{main_body}")).unwrap();
     let cache_dir = ws.root.join(".cache");
 
-    // Warmup + Cold compile_file
+    // Cold compile_file
     let cold_t0 = Instant::now();
     let cold = compile_file(&entry).unwrap();
     let cold_ms = cold_t0.elapsed().as_secs_f64() * 1000.0;
 
-    // First IncrementalCompiler build (cold session + writes disk cache)
+    // First IncrementalCompiler build (cold session + writes Tier 1 & Tier 2 disk caches)
     let mut compiler = IncrementalCompiler::with_cache_dir(&cache_dir);
     let inc_cold_t0 = Instant::now();
     let first = compiler.compile_file(&entry).unwrap();
@@ -458,11 +701,11 @@ fn measure_multi_module_incremental_speedup() {
         Some(IncrementalCacheStatus::ArtifactHit)
     );
 
-    // Tier 2: Single-file body edit (same-length literal edit in mod_00.rils)
+    // Tier 2 (warm session): Single-file body edit in mod_00.rils
     let target_mod = src_dir.join("mod_00.rils");
     let original = fs::read_to_string(&target_mod).unwrap();
     let edited = original.replacen("while i < 4", "while i < 5", 1);
-    fs::write(&target_mod, edited).unwrap();
+    fs::write(&target_mod, &edited).unwrap();
 
     let t2_t0 = Instant::now();
     let t2 = compiler.compile_file(&entry).unwrap();
@@ -473,9 +716,37 @@ fn measure_multi_module_incremental_speedup() {
     );
     assert_eq!(t2.stats.reparsed_files, 1);
 
+    // Tier 2 (warm session): Add brand-new function in mod_00.rils (shifts FunctionIds & spans!)
+    let added = format!("pub fn brand_new_helper(x: i32) -> i32 {{ x + 42 }}\n\n{edited}");
+    fs::write(&target_mod, &added).unwrap();
+    let t2_add_t0 = Instant::now();
+    let t2_add = compiler.compile_file(&entry).unwrap();
+    let t2_add_ms = t2_add_t0.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        t2_add.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+
+    // Tier 2 (COLD PROCESS via disk .rilmir): Edit mod_00.rils and run fresh `compile_file_cached`
+    let edited_cold = added.replacen("x + 42", "x + 99", 1);
+    fs::write(&target_mod, &edited_cold).unwrap();
+    let t2_cold_t0 = Instant::now();
+    let t2_cold = compile_file_cached(&entry, &cache_dir).unwrap();
+    let t2_cold_ms = t2_cold_t0.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        t2_cold.stats.status,
+        Some(IncrementalCacheStatus::IncrementalHit)
+    );
+
     eprintln!(
-        "\n[incremental-bench 40 modules / {} fns]\n  cold compile_file:     {cold_ms:.2} ms\n  inc first full build:  {inc_cold_ms:.2} ms\n  Tier 2 1-file edit:    {t2_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 1 disk hit:       {t1_disk_ms:.2} ms ({:.2}x vs cold)\n  Tier 1 memory hit:     {t1_mem_ms:.2} ms ({:.2}x vs cold)\n",
+        "\n[incremental-bench 40 modules / {} fns]\n  cold compile_file:           {cold_ms:.2} ms\n  inc first full build:        {inc_cold_ms:.2} ms\n  Tier 2 cold-process .rilmir: {t2_cold_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm new-fn/sig edit: {t2_add_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm 1-file body:     {t2_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 1 disk hit:             {t1_disk_ms:.2} ms ({:.2}x vs cold)\n  Tier 1 memory hit:           {t1_mem_ms:.2} ms ({:.2}x vs cold)\n",
         t2.stats.total_functions,
+        t2_cold.stats.reused_functions,
+        t2_cold.stats.total_functions,
+        cold_ms / t2_cold_ms,
+        t2_add.stats.reused_functions,
+        t2_add.stats.total_functions,
+        cold_ms / t2_add_ms,
         t2.stats.reused_functions,
         t2.stats.total_functions,
         cold_ms / t2_ms,

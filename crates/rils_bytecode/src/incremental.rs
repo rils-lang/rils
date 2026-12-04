@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rils_compiler::FunctionUnitCache;
+use rils_compiler::{Fingerprint128, FunctionUnitCache};
 use rils_driver::ProjectSources;
 use rils_project::{Project, ProjectKind};
 
@@ -275,12 +275,18 @@ impl IncrementalCompiler {
         }
 
         let project_key = project_session_key(path, project, target);
+        let mir_cache_digest = project_mir_cache_digest(&project_key);
         let had_existing_session = self.sources_by_project.contains_key(&project_key);
+        let disk = self.disk_cache();
         let sources = self
             .sources_by_project
             .entry(project_key.clone())
             .or_default();
-        let unit_cache = self.unit_caches.entry(project_key).or_default();
+        let unit_cache = self.unit_caches.entry(project_key).or_insert_with(|| {
+            disk.as_ref()
+                .and_then(|d| d.load_mir_cache(mir_cache_digest))
+                .unwrap_or_default()
+        });
 
         let result = (|| {
             let sync_report = rils_driver::sync_file_modules(
@@ -349,8 +355,11 @@ impl IncrementalCompiler {
 
         let (module, stats) = result.map_err(|error| locate_compile_error(error, sources))?;
 
-        if let Some(disk) = self.disk_cache() {
+        if let Some(disk) = disk {
             disk.store_module(fp.digest, &module);
+            if !unit_cache.is_empty() && stats.recompiled_functions > 0 {
+                disk.store_mir_cache(mir_cache_digest, unit_cache);
+            }
         }
         self.memory_modules.insert(fp.digest, module.clone());
         Ok(IncrementalBuildOutput { module, stats })
@@ -371,6 +380,12 @@ pub fn compile_library_cached(
     cache_dir: impl AsRef<Path>,
 ) -> Result<IncrementalLibraryOutput, CompileError> {
     IncrementalCompiler::with_cache_dir(cache_dir.as_ref()).compile_library(path)
+}
+
+fn project_mir_cache_digest(project_key: &Path) -> u128 {
+    let mut h = Fingerprint128::new();
+    h.write_str(&project_key.to_string_lossy());
+    h.finish()
 }
 
 fn project_session_key(path: &Path, project: &Project, target: BuildTargetKind) -> PathBuf {

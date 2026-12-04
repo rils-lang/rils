@@ -1,12 +1,17 @@
 //! The two module passes have different export inputs. Keep at most one result
 //! per module per pass; project-wide linking always sees the current bodies.
+use super::module_deps::{UnitDependencies, compute_affected_units};
 use super::*;
 use crate::{
     ast::{Program, Stmt},
     database::DeclarationIdentities,
     exports::ExportTable,
 };
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 pub(super) type Unit = (SourceId, Vec<String>, Program);
 
@@ -17,6 +22,7 @@ pub(crate) struct ModuleCache {
     scripts: BTreeMap<String, String>,
     identities: DeclarationIdentities,
     pub(super) units: Arc<[Unit]>,
+    pub(super) unit_deps: Vec<UnitDependencies>,
     pub(super) first: Pass,
     pub(super) second: Pass,
 }
@@ -29,31 +35,54 @@ impl ModuleCache {
         graph: &ModuleGraph,
         host: String,
     ) {
-        // Unchanged unit text alone is insufficient: an import, impl, visibility,
-        // signature, declaration ID or its target span may have changed elsewhere.
-        let compatible =
-            self.graph == *graph
-                && self.host == host
-                && self.scripts == syntax.scripts
-                && self.identities.same_bindings(&syntax.identities)
-                && self.units.len() == units.len()
-                && self.units.iter().zip(units).all(
-                    |((source, path, old), (next, module, new))| {
-                        source == next && path == module && same_declarations(old, new)
-                    },
-                );
+        let new_deps: Vec<UnitDependencies> = units
+            .iter()
+            .map(|(_, path, program)| UnitDependencies::extract(path, program))
+            .collect();
+
+        let structurally_same = self.graph == *graph
+            && self.host == host
+            && self.scripts == syntax.scripts
+            && self.units.len() == units.len()
+            && self
+                .units
+                .iter()
+                .zip(units)
+                .all(|((s1, p1, _), (s2, p2, _))| s1 == s2 && p1 == p2);
+
         self.first.units.resize(units.len(), None);
         self.second.units.resize(units.len(), None);
-        for (i, (_, _, program)) in units.iter().enumerate() {
-            if !compatible || self.units[i].2 != *program {
-                self.first.units[i] = None;
-                self.second.units[i] = None;
+
+        if !structurally_same {
+            self.first.units.fill(None);
+            self.second.units.fill(None);
+        } else {
+            let changed_id_sources = self.identities.changed_sources(&syntax.identities);
+            let mut changed_decl_indices = Vec::new();
+            for (i, (source, _, new_program)) in units.iter().enumerate() {
+                if !same_declarations(&self.units[i].2, new_program)
+                    || changed_id_sources.contains(source)
+                {
+                    changed_decl_indices.push(i);
+                }
+            }
+            let affected = if changed_decl_indices.is_empty() {
+                HashSet::new()
+            } else {
+                compute_affected_units(units, &self.units, &new_deps, &changed_decl_indices)
+            };
+            for (i, (_, _, program)) in units.iter().enumerate() {
+                if affected.contains(&i) || self.units[i].2 != *program {
+                    self.first.units[i] = None;
+                    self.second.units[i] = None;
+                }
             }
         }
         self.graph.clone_from(graph);
         self.host = host;
         self.scripts.clone_from(&syntax.scripts);
         self.identities = syntax.identities.clone();
+        self.unit_deps = new_deps;
     }
 }
 
@@ -185,9 +214,39 @@ pub(super) struct Pass {
 }
 
 impl Pass {
-    pub(super) fn for_exports(&mut self, exports: &ExportTable) -> &mut Self {
+    pub(super) fn for_exports(
+        &mut self,
+        exports: &ExportTable,
+        units: &[Unit],
+        unit_deps: &[UnitDependencies],
+    ) -> &mut Self {
         if self.exports != *exports {
-            self.units.fill(None);
+            let mut changed_keys: HashSet<&str> = HashSet::new();
+            for (key, value) in exports {
+                if self.exports.get(key) != Some(value) {
+                    changed_keys.insert(key.as_str());
+                }
+            }
+            for key in self.exports.keys() {
+                if !exports.contains_key(key) {
+                    changed_keys.insert(key.as_str());
+                }
+            }
+            if changed_keys.contains("") {
+                self.units.fill(None);
+            } else {
+                for (i, ((_, path, _), deps)) in units.iter().zip(unit_deps).enumerate() {
+                    if self.units[i].is_none() {
+                        continue;
+                    }
+                    let own_path = path.join("::");
+                    if changed_keys.contains(own_path.as_str())
+                        || changed_keys.iter().any(|k| deps.depends_on_module(k))
+                    {
+                        self.units[i] = None;
+                    }
+                }
+            }
             self.exports.clone_from(exports);
         }
         self

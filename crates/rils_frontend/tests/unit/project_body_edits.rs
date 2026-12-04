@@ -128,3 +128,54 @@ pub fn run() -> i32 { measure(7) }
     session.analyze_project_cached(project, &host).unwrap();
     assert_eq!(ANALYZED_SOURCES.take(), [models, models]);
 }
+
+#[test]
+fn signature_and_new_declaration_edits_skip_unrelated_sibling_modules() {
+    let mut session = CompilationSession::default();
+    let project = session.register_project("dep_graph_cache");
+    let host = HostContract::new();
+    let mod_a_src = "pub fn alpha(x: i32) -> i32 { x + 1 }\n";
+    let mod_b_src = "pub fn beta(y: i32) -> i32 { y * 2 }\n";
+    let app_src = "use crate::mod_a::alpha;\nuse crate::mod_b::beta;\npub fn run() -> i32 { alpha(1) + beta(2) }\n";
+    let mod_a = install(&mut session, project, "mod_a", mod_a_src);
+    let mod_b = install(&mut session, project, "mod_b", mod_b_src);
+    let app = install(&mut session, project, "app", app_src);
+
+    ANALYZED_SOURCES.take();
+    session.analyze_project_cached(project, &host).unwrap();
+    ANALYZED_SOURCES.take();
+
+    // Add a brand-new function and shift spans in `mod_a`: `mod_a` and `app` must re-analyze,
+    // while unrelated sibling `mod_b` MUST remain cached.
+    let mod_a_v2 =
+        "\npub fn helper() -> i32 { 10 }\npub fn alpha(x: i32) -> i32 { x + helper() }\n";
+    edit(&mut session, project, mod_a, mod_a_v2);
+    let updated = session.analyze_project_cached(project, &host).unwrap();
+    let reanalyzed = ANALYZED_SOURCES.take();
+    assert!(
+        reanalyzed.contains(&mod_a),
+        "mod_a should re-analyze: {reanalyzed:?}"
+    );
+    assert!(
+        reanalyzed.contains(&app),
+        "app imports mod_a and should re-analyze: {reanalyzed:?}"
+    );
+    assert!(
+        !reanalyzed.contains(&mod_b),
+        "unrelated sibling mod_b should stay cached: {reanalyzed:?}"
+    );
+    assert!(updated.analysis().first_error().is_none());
+
+    // Change signature of `mod_a::alpha` (breaks `app`, still unrelated to `mod_b`).
+    let mod_a_v3 = "pub fn alpha(x: i32, y: i32) -> i32 { x + y }\n";
+    edit(&mut session, project, mod_a, mod_a_v3);
+    let broken = session.analyze_project_cached(project, &host).unwrap();
+    let reanalyzed = ANALYZED_SOURCES.take();
+    assert!(reanalyzed.contains(&mod_a));
+    assert!(reanalyzed.contains(&app));
+    assert!(
+        !reanalyzed.contains(&mod_b),
+        "unrelated sibling mod_b should stay cached on mod_a signature change: {reanalyzed:?}"
+    );
+    assert!(broken.analysis().first_error().is_some());
+}

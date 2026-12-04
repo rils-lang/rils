@@ -1,15 +1,23 @@
-//! Per-function incremental MIR caching and interface fingerprinting for `rils_compiler`.
+//! Relocatable per-function incremental MIR caching, dependency validation, and disk persistence.
+
+mod codec;
+pub(crate) mod relocate;
+pub(crate) use relocate::remap_mir_function_ids_strict;
 
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    hir::{FunctionId, HirFunction},
-    mir::{MirFunction, MirInstruction},
+    hir::{FunctionId, HirFunction, TypeId},
+    mir::MirFunction,
+    source::SourceId,
     types::{FunctionSignature, Type},
 };
 
-/// Schema version baked into every interface and function cache key.
-pub const INCREMENTAL_COMPILER_SCHEMA_VERSION: u32 = 1;
+/// Schema version baked into every cached function key and `.rilmir` file header.
+pub const INCREMENTAL_COMPILER_SCHEMA_VERSION: u32 = 2;
+
+/// Upper bound on cached MIR units retained in a single cache instance.
+const MAX_RETAINED_UNITS: usize = 16_384;
 
 /// Fast, deterministic 128-bit FNV-1a streaming hasher for build fingerprints.
 #[derive(Clone, Copy, Debug)]
@@ -93,27 +101,34 @@ pub(crate) struct FunctionSideEffects {
     pub(crate) trait_instances: Vec<(Type, Type)>,
 }
 
-/// A cached, pre-compaction lowered `MirFunction` unit together with its owned local
-/// closures and symbolic dynamic call demands.
+/// A relocatable, dependency-checked cached `MirFunction` unit together with its owned local
+/// closures and symbolic relocation tables.
 #[derive(Clone)]
 pub(crate) struct CachedMirUnit {
     pub(crate) mir_function: MirFunction,
     /// `(raw_id_when_cached, nested_mir_function)` for local functions / closures owned by this unit.
     pub(crate) nested_closures: Vec<(FunctionId, MirFunction)>,
-    /// `(raw_id_when_cached, template_id, concrete_type_args)` for generic instantiations called by this unit.
-    pub(crate) generic_demands: Vec<(FunctionId, FunctionId, Vec<Type>)>,
-    /// `(raw_id_when_cached, native_symbol, fn_type_signature)` for native function values used by this unit.
-    pub(crate) native_demands: Vec<(FunctionId, &'static str, Type)>,
-    /// `(raw_id_when_cached, import_name, declared_signature, capability, fn_type_signature)` for host import values.
+    /// `(raw_id_when_cached, canonical_callee_key, callee_sig_hash)` for static direct callees.
+    pub(crate) direct_call_demands: Vec<(FunctionId, String, u128)>,
+    /// `(type_id_when_cached, canonical_type_name, type_def_hash)` for referenced nominal types.
+    pub(crate) type_demands: Vec<(TypeId, String, u128)>,
+    /// `(slot_when_cached, binding_key, slot_decl_hash)` for referenced `const`/`static`/module-let slots.
+    pub(crate) module_slot_demands: Vec<(usize, String, u128)>,
+    /// `(source_id_when_cached, source_name)` for spans inside this unit.
+    pub(crate) source_refs: Vec<(SourceId, String)>,
+    /// `(raw_id_when_cached, template_canonical_key, template_sig_hash, concrete_type_args)`.
+    pub(crate) generic_demands: Vec<(FunctionId, String, u128, Vec<Type>)>,
+    /// `(raw_id_when_cached, native_symbol, fn_type_signature)` for native function values.
+    pub(crate) native_demands: Vec<(FunctionId, String, Type)>,
+    /// `(raw_id_when_cached, import_name, declared_signature, capability, fn_type_signature)`.
     pub(crate) import_demands: Vec<(FunctionId, String, FunctionSignature, String, Type)>,
     pub(crate) side_effects: FunctionSideEffects,
 }
 
-/// Reusable in-memory cache of compiled per-function MIR units across incremental builds.
+/// Reusable, serializable cache of relocatable per-function MIR units across incremental builds.
 #[derive(Clone, Default)]
 pub struct FunctionUnitCache {
-    units: HashMap<u128, CachedMirUnit>,
-    last_interface_hash: Option<u128>,
+    pub(crate) units: HashMap<u128, CachedMirUnit>,
 }
 
 impl FunctionUnitCache {
@@ -131,15 +146,16 @@ impl FunctionUnitCache {
 
     pub fn clear(&mut self) {
         self.units.clear();
-        self.last_interface_hash = None;
     }
 
-    pub(crate) fn begin_build(&mut self, interface_hash: u128) {
-        if self.last_interface_hash != Some(interface_hash) {
-            // Keep memory bounded when project interface changes.
-            self.units.clear();
-            self.last_interface_hash = Some(interface_hash);
-        }
+    /// Serializes this cache into a versioned, CRC32-verified binary `.rilmir` payload.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        codec::encode_cache(self)
+    }
+
+    /// Loads and validates a `.rilmir` binary payload produced by [`Self::to_bytes`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        codec::decode_cache(bytes)
     }
 
     pub(crate) fn get(&self, key: u128) -> Option<&CachedMirUnit> {
@@ -148,6 +164,13 @@ impl FunctionUnitCache {
 
     pub(crate) fn insert(&mut self, key: u128, unit: CachedMirUnit) {
         self.units.insert(key, unit);
+    }
+
+    /// Bounds cache size after a build by pruning entries not touched during the build.
+    pub(crate) fn prune_if_oversized(&mut self, active_keys: &HashSet<u128>) {
+        if self.units.len() > MAX_RETAINED_UNITS {
+            self.units.retain(|k, _| active_keys.contains(k));
+        }
     }
 }
 
@@ -161,101 +184,8 @@ pub(crate) enum LoweredFunction {
 impl LoweredFunction {
     pub(crate) fn signature(&self) -> (Vec<Type>, Type) {
         match self {
-            Self::Hir(function) => (
-                function.parameter_types.clone(),
-                function.return_type.clone(),
-            ),
-            Self::CachedMir(function) => (
-                function.parameter_types.clone(),
-                function.return_type.clone(),
-            ),
-        }
-    }
-}
-
-/// Collects every `FunctionId` referenced by instructions inside `function`.
-pub(crate) fn collect_mir_function_ids(function: &MirFunction, out: &mut HashSet<FunctionId>) {
-    for block in &function.blocks {
-        for item in &block.instructions {
-            match &item.instruction {
-                MirInstruction::Call { function, .. }
-                | MirInstruction::LoadFunction { function, .. }
-                | MirInstruction::BindMethod { function, .. }
-                | MirInstruction::CreateClosure { function, .. } => {
-                    out.insert(*function);
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Remaps every `FunctionId` referenced by instructions inside `function` using `remap`.
-/// IDs absent from `remap` are left unchanged (used for partial local relocations).
-pub(crate) fn remap_mir_function_ids_partial(
-    function: &mut MirFunction,
-    remap: &HashMap<FunctionId, FunctionId>,
-) {
-    if remap.is_empty() {
-        return;
-    }
-    for block in &mut function.blocks {
-        for item in &mut block.instructions {
-            match &mut item.instruction {
-                MirInstruction::Call { function, .. }
-                | MirInstruction::LoadFunction { function, .. }
-                | MirInstruction::BindMethod { function, .. }
-                | MirInstruction::CreateClosure { function, .. } => {
-                    if let Some(&mapped) = remap.get(function) {
-                        *function = mapped;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Remaps every `FunctionId` in `function` through a dense compaction table, failing if any
-/// referenced ID is missing.
-pub(crate) fn remap_mir_function_ids_strict(
-    function: &mut MirFunction,
-    remap: &HashMap<FunctionId, FunctionId>,
-) -> Result<(), crate::bytecode::CompileError> {
-    for block in &mut function.blocks {
-        for item in &mut block.instructions {
-            match &mut item.instruction {
-                MirInstruction::Call { function, .. }
-                | MirInstruction::LoadFunction { function, .. }
-                | MirInstruction::BindMethod { function, .. }
-                | MirInstruction::CreateClosure { function, .. } => {
-                    *function = *remap.get(function).ok_or_else(|| {
-                        crate::bytecode::CompileError::unsupported(
-                            "generic function requires concrete type arguments",
-                            item.span,
-                        )
-                    })?;
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Maps dense compacted `FunctionId`s back to their pre-compaction raw IDs before caching.
-pub(crate) fn uncompact_mir_function_ids(function: &mut MirFunction, dense_to_raw: &[FunctionId]) {
-    for block in &mut function.blocks {
-        for item in &mut block.instructions {
-            match &mut item.instruction {
-                MirInstruction::Call { function, .. }
-                | MirInstruction::LoadFunction { function, .. }
-                | MirInstruction::BindMethod { function, .. }
-                | MirInstruction::CreateClosure { function, .. } => {
-                    *function = dense_to_raw[*function];
-                }
-                _ => {}
-            }
+            Self::Hir(f) => (f.parameter_types.clone(), f.return_type.clone()),
+            Self::CachedMir(f) => (f.parameter_types.clone(), f.return_type.clone()),
         }
     }
 }
