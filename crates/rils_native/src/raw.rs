@@ -87,6 +87,10 @@ pub type RawVecElemWriter<'a> =
 pub type RawVecElemReader<'a> =
     &'a mut dyn FnMut(*mut u8, &mut dyn RawVmContext) -> Result<(), String>;
 
+/// Callback borrowing one initialized element from `src` without consuming ownership.
+pub type RawVecElemRefReader<'a> =
+    &'a mut dyn FnMut(*const u8, &mut dyn RawVmContext) -> Result<(), String>;
+
 /// VM services exposed to raw native stubs and re-entrant host/stdlib callbacks.
 pub trait RawVmContext {
     /// Returns target-platform size, alignment, and ownership flags for `id`.
@@ -166,6 +170,22 @@ pub trait RawVmContext {
 
     /// Returns `(field_layout, field_offset)` for field `index` when `id` is a tuple layout.
     fn tuple_field_layout(&self, _id: LayoutId, _index: usize) -> Option<(LayoutId, u32)> {
+        None
+    }
+
+    /// Returns the number of declared fields when `id` is a record (`struct`) layout.
+    fn record_field_count(&self, _id: LayoutId) -> Option<usize> {
+        None
+    }
+
+    /// Returns `(field_layout, field_offset)` for field `name` when `id` is a record (`struct`)
+    /// layout.
+    fn record_field_layout(&self, _id: LayoutId, _name: &str) -> Option<(LayoutId, u32)> {
+        None
+    }
+
+    /// Returns `(elem_layout, length, stride)` when `id` is a fixed-size array (`[T; N]`) layout.
+    fn array_layout(&self, _id: LayoutId) -> Option<(LayoutId, usize, u32)> {
         None
     }
 
@@ -267,6 +287,22 @@ pub trait RawVmContext {
         _read_elem: RawVecElemReader<'_>,
     ) -> Result<(), RawNativeError> {
         Err(RawNativeError::from("raw Vec slot bridge is unavailable"))
+    }
+
+    /// Reads elements of a raw VM `Vec<T>` slot at `src` by shared reference without consuming
+    /// ownership, invoking `read_elem` with each element's initialized aligned pointer in order.
+    ///
+    /// # Safety
+    /// `src` must point to an initialized raw VM `Vec<T>` of `vec_layout`.
+    unsafe fn read_vec_ref_slot(
+        &mut self,
+        _src: *const u8,
+        _vec_layout: LayoutId,
+        _read_elem: RawVecElemRefReader<'_>,
+    ) -> Result<(), RawNativeError> {
+        Err(RawNativeError::from(
+            "raw Vec ref slot bridge is unavailable",
+        ))
     }
 }
 

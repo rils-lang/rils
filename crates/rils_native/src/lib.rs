@@ -26,8 +26,9 @@ pub use instance::NativeInstance;
 pub use opaque::OpaqueNative;
 pub use raw::{
     RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVecElemReader,
-    RawVecElemWriter, RawVmContext,
+    RawVecElemRefReader, RawVecElemWriter, RawVmContext,
 };
 pub use registry::{
     ElementRegistration, LayoutContext, LayoutFactory, LayoutRegistration, NativeRegistry,
 };
+pub use rils_syntax::format::FormatSpec;

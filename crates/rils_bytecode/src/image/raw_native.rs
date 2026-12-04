@@ -367,6 +367,35 @@ impl RawVmContext for VmRawContext<'_, '_> {
         }
     }
 
+    fn record_field_count(&self, id: LayoutId) -> Option<usize> {
+        match &self.vm.layouts().get(id).kind {
+            VmLayoutKind::Record { fields, .. } => Some(fields.len()),
+            _ => None,
+        }
+    }
+
+    fn record_field_layout(&self, id: LayoutId, name: &str) -> Option<(LayoutId, u32)> {
+        match &self.vm.layouts().get(id).kind {
+            VmLayoutKind::Record { fields, .. } => fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| (field.layout_id, field.offset)),
+            _ => None,
+        }
+    }
+
+    fn array_layout(&self, id: LayoutId) -> Option<(LayoutId, usize, u32)> {
+        match self.vm.layouts().get(id).kind {
+            VmLayoutKind::Array {
+                item,
+                length,
+                stride,
+                ..
+            } => Some((item, length, stride)),
+            _ => None,
+        }
+    }
+
     fn vec_elem_layout(&self, id: LayoutId) -> Option<LayoutId> {
         match self.vm.layouts().get(id).kind {
             VmLayoutKind::VmCollection {
@@ -510,6 +539,41 @@ impl RawVmContext for VmRawContext<'_, '_> {
         }
         buf.set_len_zero();
         unsafe { buf.drop_all(&layouts) };
+        Ok(())
+    }
+
+    unsafe fn read_vec_ref_slot(
+        &mut self,
+        src: *const u8,
+        vec_layout: LayoutId,
+        read_elem: rils_native::RawVecElemRefReader<'_>,
+    ) -> Result<(), RawNativeError> {
+        if self.vec_elem_layout(vec_layout).is_none() {
+            return Err(RawNativeError::from("source slot is not a raw Vec layout"));
+        }
+        let col = unsafe { &*src.cast::<VmCollection>() };
+        let cell = Rc::clone(&col.0);
+        let len = {
+            let data = unsafe { &*cell.data.get() };
+            match data {
+                RawCollectionData::Vec(buf) => buf.len(),
+                _ => {
+                    return Err(RawNativeError::from(
+                        "source collection slot does not hold Vec storage",
+                    ));
+                }
+            }
+        };
+        for i in 0..len {
+            let elem_ptr = {
+                let data = unsafe { &*cell.data.get() };
+                match data {
+                    RawCollectionData::Vec(buf) => unsafe { buf.elem_ptr(i) as *const u8 },
+                    _ => unreachable!(),
+                }
+            };
+            read_elem(elem_ptr, self).map_err(RawNativeError::from)?;
+        }
         Ok(())
     }
 }
