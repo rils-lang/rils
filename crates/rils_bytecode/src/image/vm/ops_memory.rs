@@ -206,9 +206,25 @@ impl VirtualMachine<'_> {
                         raw_ops::bits_any_set(flags, slot.drop_bit_start, slot.drop_bit_len)
                     }
                 {
-                    if unsafe {
-                        raw_ops::has_active_dynamic_borrows(dst_ptr, slot.layout_id, layouts)
-                    } {
+                    let check_dyn = !matches!(
+                        layouts.get(slot.layout_id).kind,
+                        VmLayoutKind::Unit
+                            | VmLayoutKind::Bool
+                            | VmLayoutKind::Char
+                            | VmLayoutKind::Integer(_)
+                            | VmLayoutKind::Float(_)
+                            | VmLayoutKind::String
+                            | VmLayoutKind::StrRef
+                            | VmLayoutKind::VmRef { .. }
+                            | VmLayoutKind::SliceRef { .. }
+                            | VmLayoutKind::VmCursor { .. }
+                            | VmLayoutKind::Callable
+                    );
+                    if check_dyn
+                        && unsafe {
+                            raw_ops::has_active_dynamic_borrows(dst_ptr, slot.layout_id, layouts)
+                        }
+                    {
                         return Err(BytecodeError::new(
                             "cannot replace a value while part of it is referenced",
                             span,
@@ -1298,5 +1314,44 @@ impl VirtualMachine<'_> {
             drop_bit_len: 0,
         };
         self.exec_store_place(base, plan, place, src, span)
+    }
+
+    /// Outlined move/clone of an inline 24-byte `VmStrRef` so `run_loop` avoids 24B/32B stack
+    /// temporaries and `Result<VmStrRef, String>` sret slots.
+    #[inline(never)]
+    pub(super) unsafe fn exec_copy_str_ref(
+        base: *mut u8,
+        dst_off: u16,
+        src_off: u16,
+        dst_bit_clone: u16,
+        src_bit: u16,
+        span: Span,
+    ) -> Result<(), BytecodeError> {
+        let flags = base.cast::<u64>();
+        if !unsafe { raw_ops::bit_get(flags, src_bit) } {
+            return Err(BytecodeError::new(
+                "use of moved or uninitialized local",
+                span,
+            ));
+        }
+        let is_clone = (dst_bit_clone & 0x8000) != 0;
+        let dst_bit = dst_bit_clone & 0x7FFF;
+        let value = if is_clone {
+            unsafe { (*base.add(usize::from(src_off)).cast::<VmStrRef>()).clone_ref() }
+                .map_err(|msg| BytecodeError::new(msg, span))?
+        } else {
+            unsafe {
+                raw_ops::bit_clear(flags, src_bit);
+                ptr::read(base.add(usize::from(src_off)).cast::<VmStrRef>())
+            }
+        };
+        if unsafe { raw_ops::bit_get(flags, dst_bit) } {
+            unsafe { (*base.add(usize::from(dst_off)).cast::<VmStrRef>()).drop_ref() };
+        }
+        unsafe {
+            ptr::write(base.add(usize::from(dst_off)).cast::<VmStrRef>(), value);
+            raw_ops::bit_set(flags, dst_bit);
+        }
+        Ok(())
     }
 }

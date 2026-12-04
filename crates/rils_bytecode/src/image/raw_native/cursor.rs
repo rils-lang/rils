@@ -6,11 +6,11 @@ use std::ptr;
 use rils_native::LayoutId;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
     borrow::VmStrRef,
-    containers::{VmCursor, VmCursorState},
+    containers::{SPLIT_EMPTY, SPLIT_SINGLE_BYTE, VmCursor, VmCursorState},
     raw_ops,
-    vm_op::SlotRef,
+    vm_op::{DirectLocalBorrow, SlotRef},
 };
 
 #[derive(Clone, Copy)]
@@ -94,12 +94,15 @@ pub(in crate::image) fn link_cursor(
 }
 
 impl VirtualMachine<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::image) fn exec_cursor_raw(
         &mut self,
         base: *mut u8,
+        frame_depth: u16,
         dst: SlotRef,
         plan: CursorPlan,
         args: &[SlotRef],
+        direct_arg0: Option<DirectLocalBorrow>,
         span: Span,
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
@@ -117,14 +120,21 @@ impl VirtualMachine<'_> {
                     }
                 }
                 let pat_ref = unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
-                let pattern: Box<str> = unsafe { pat_ref.as_str() }.into();
-                self.exec_drop_register(base, args[1]);
+                let pat_str = unsafe { pat_ref.as_str() };
+                let (pattern, single_byte, flags) = if pat_str.len() == 1 {
+                    (VmString::new(), pat_str.as_bytes()[0], SPLIT_SINGLE_BYTE)
+                } else if pat_str.is_empty() {
+                    (VmString::new(), 0, SPLIT_EMPTY)
+                } else {
+                    (VmString::from_str(pat_str), 0, 0)
+                };
+                self.drop_str_ref_slot(base, args[1]);
                 let cursor = VmCursor::new(VmCursorState::StrSplit {
                     source,
                     pattern,
                     offset: 0,
-                    started: false,
-                    finished: false,
+                    single_byte,
+                    flags,
                 });
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
@@ -161,12 +171,11 @@ impl VirtualMachine<'_> {
                 item_offset,
                 fallback_import,
             } => {
-                let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
                     return self.exec_call_native(base, dst, fallback_import, args, span);
                 };
-                if !vm_ref.is_mutable() {
-                    return self.exec_call_native(base, dst, fallback_import, args, span);
-                }
                 let cursor = unsafe { &mut *target.cast::<VmCursor>() };
                 let has_item = unsafe {
                     cursor.next_into_slot(
@@ -175,7 +184,7 @@ impl VirtualMachine<'_> {
                         self.linked,
                     )
                 };
-                self.exec_drop_register(base, args[0]);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 let has_item = has_item.map_err(|msg| BytecodeError::new(msg, span))?;
                 unsafe {
                     *dst_ptr = u8::from(has_item);

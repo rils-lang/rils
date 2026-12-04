@@ -135,6 +135,7 @@ pub(super) fn optimize_and_finalize(
         &pure_copy_sizes,
         &read_counts,
         layouts,
+        cold_ops,
         call_values,
         fast_calls,
         raw_native_calls,
@@ -720,6 +721,16 @@ fn pass_forward_and_fuse_imm(
                     16,
                 );
             }
+            VmOp::CopyStrRef { dst_off, .. } => {
+                invalidate_block_state(
+                    &mut copy_src,
+                    &mut imm32,
+                    &mut imm64,
+                    &mut cap_src,
+                    u32::from(dst_off),
+                    24,
+                );
+            }
             VmOp::ReadTagSum { dst_off, .. } => {
                 invalidate_block_state(
                     &mut copy_src,
@@ -782,7 +793,7 @@ fn pass_forward_and_fuse_imm(
                 imm64.clear();
                 cap_src.clear();
             }
-            VmOp::DropVmRef { .. } => {}
+            VmOp::DropVmRef { .. } | VmOp::DropStrRef { .. } => {}
             VmOp::StrSliceLen { dst_off, .. } => {
                 invalidate_block_state(
                     &mut copy_src,

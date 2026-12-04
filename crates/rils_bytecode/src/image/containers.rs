@@ -328,16 +328,21 @@ impl Drop for ContainerBorrowLease {
     }
 }
 
-/// Zero-boxing iterator cursor stored as an 8-byte `Box<VmCursorState>` inside VM frames.
+/// Zero-boxing iterator cursor stored inline inside VM frames (no `Box` heap allocation).
 #[repr(transparent)]
-pub(in crate::image) struct VmCursor(pub(in crate::image) Box<VmCursorState>);
+pub(in crate::image) struct VmCursor(pub(in crate::image) VmCursorState);
 
-const _: () = assert!(std::mem::size_of::<VmCursor>() == std::mem::size_of::<usize>());
+const _: () = assert!(std::mem::size_of::<VmCursor>() <= 64);
+
+pub(in crate::image) const SPLIT_SINGLE_BYTE: u8 = 1 << 0;
+pub(in crate::image) const SPLIT_EMPTY: u8 = 1 << 1;
+pub(in crate::image) const SPLIT_STARTED: u8 = 1 << 2;
+pub(in crate::image) const SPLIT_FINISHED: u8 = 1 << 3;
 
 impl VmCursor {
     #[inline]
     pub(in crate::image) fn new(state: VmCursorState) -> Self {
-        Self(Box::new(state))
+        Self(state)
     }
 
     pub(in crate::image) fn is_cursor_type_name(name: &str) -> bool {
@@ -357,10 +362,10 @@ impl VmCursor {
 pub(in crate::image) enum VmCursorState {
     StrSplit {
         source: crate::image::borrow::VmStrRef,
-        pattern: Box<str>,
+        pattern: crate::image::VmString,
         offset: usize,
-        started: bool,
-        finished: bool,
+        single_byte: u8,
+        flags: u8,
     },
     StrChars {
         source: crate::image::borrow::VmStrRef,
@@ -418,5 +423,5 @@ pub(in crate::image) enum VmCursorState {
         elem_idx: usize,
     },
     /// Seamless fallback wrapping any legacy `Value`-based `NativeCursor` or `BytecodeIteratorValue`.
-    Dynamic(Value),
+    Dynamic(Box<Value>),
 }

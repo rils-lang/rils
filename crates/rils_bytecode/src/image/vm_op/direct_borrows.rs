@@ -327,6 +327,7 @@ fn is_safe_intervening_op(op: VmOp) -> bool {
             | VmOp::ReadTagRefU32 { .. }
             | VmOp::ReadRefField4 { .. }
             | VmOp::ReadRefField8 { .. }
+            | VmOp::CopyStrRef { .. }
             | VmOp::StrSliceLen { .. }
             | VmOp::OptionUnwrapOr4 { .. }
             | VmOp::OptionUnwrapOr8 { .. }
