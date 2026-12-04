@@ -242,11 +242,30 @@ impl CompiledFunction {
                             ));
                         }
                     }
-                    push_cold(ColdOp::Reborrow {
-                        dst,
-                        src,
-                        mutable: *mutable,
-                    })
+                    if !*mutable
+                        && dst.drop_bit_len == 1
+                        && dst.drop_bit_start < 0x8000
+                        && src.drop_bit_len == 1
+                        && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::StrRef)
+                        && matches!(layouts.get(src.layout_id).kind, VmLayoutKind::StrRef)
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(src.byte_offset),
+                        )
+                    {
+                        VmOp::CopyStrRef {
+                            dst_off,
+                            src_off,
+                            dst_bit_clone: dst.drop_bit_start,
+                            src_bit: src.drop_bit_start,
+                        }
+                    } else {
+                        push_cold(ColdOp::Reborrow {
+                            dst,
+                            src,
+                            mutable: *mutable,
+                        })
+                    }
                 }
                 Instruction::CoerceStr {
                     destination,
@@ -339,6 +358,24 @@ impl CompiledFunction {
                                 src_bit: slot.drop_bit_start,
                             }
                         }
+                    } else if slot.storage_kind == LocalStorageKind::Inline
+                        && slot.borrow_header_index == u16::MAX
+                        && slot.drop_bit_len == 1
+                        && dst.drop_bit_len == 1
+                        && dst.drop_bit_start < 0x8000
+                        && slot.layout_id == dst.layout_id
+                        && matches!(layout.kind, VmLayoutKind::StrRef)
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(slot.byte_offset),
+                        )
+                    {
+                        VmOp::CopyStrRef {
+                            dst_off,
+                            src_off,
+                            dst_bit_clone: 0x8000 | dst.drop_bit_start,
+                            src_bit: slot.drop_bit_start,
+                        }
                     } else {
                         push_cold(ColdOp::TakeLocal {
                             dst,
@@ -377,6 +414,25 @@ impl CompiledFunction {
                             dst_off,
                             src_off,
                             dst_bit: slot.drop_bit_start,
+                            src_bit: src.drop_bit_start,
+                        }
+                    } else if module_slot.is_none()
+                        && slot.storage_kind == LocalStorageKind::Inline
+                        && slot.borrow_header_index == u16::MAX
+                        && slot.drop_bit_len == 1
+                        && slot.drop_bit_start < 0x8000
+                        && src.drop_bit_len == 1
+                        && slot.layout_id == src.layout_id
+                        && matches!(layout.kind, VmLayoutKind::StrRef)
+                        && let (Ok(dst_off), Ok(src_off)) = (
+                            u16::try_from(slot.byte_offset),
+                            u16::try_from(src.byte_offset),
+                        )
+                    {
+                        VmOp::CopyStrRef {
+                            dst_off,
+                            src_off,
+                            dst_bit_clone: slot.drop_bit_start,
                             src_bit: src.drop_bit_start,
                         }
                     } else {
@@ -445,6 +501,14 @@ impl CompiledFunction {
                             ref_off: slot.byte_offset,
                             drop_bit: u32::from(slot.drop_bit_start),
                         }
+                    } else if slot.storage_kind == LocalStorageKind::Inline
+                        && slot.drop_bit_len == 1
+                        && matches!(layouts.get(slot.layout_id).kind, VmLayoutKind::StrRef)
+                    {
+                        VmOp::DropStrRef {
+                            ref_off: slot.byte_offset,
+                            drop_bit: u32::from(slot.drop_bit_start),
+                        }
                     } else {
                         VmOp::DropLocal {
                             local: *local as u32,
@@ -459,6 +523,13 @@ impl CompiledFunction {
                         && matches!(layouts.get(r.layout_id).kind, VmLayoutKind::VmRef { .. })
                     {
                         VmOp::DropVmRef {
+                            ref_off: r.byte_offset,
+                            drop_bit: u32::from(r.drop_bit_start),
+                        }
+                    } else if r.drop_bit_len == 1
+                        && matches!(layouts.get(r.layout_id).kind, VmLayoutKind::StrRef)
+                    {
+                        VmOp::DropStrRef {
                             ref_off: r.byte_offset,
                             drop_bit: u32::from(r.drop_bit_start),
                         }
@@ -1351,10 +1422,16 @@ impl CompiledFunction {
                     some_target,
                     none_target,
                 } => {
+                    let iter = reg(*iterator);
+                    let is_cursor = matches!(
+                        layouts.get(iter.layout_id).kind,
+                        VmLayoutKind::VmCursor { .. }
+                    );
                     let data_idx = iter_nexts.len() as u32;
                     iter_nexts.push(IterNextData {
-                        iter: reg(*iterator),
+                        iter,
                         dst: reg(*destination),
+                        is_cursor,
                     });
                     VmOp::IteratorNext {
                         data_idx,

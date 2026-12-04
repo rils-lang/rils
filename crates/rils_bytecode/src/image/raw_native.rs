@@ -91,7 +91,7 @@ impl RawNativePlan {
                     | option_result::OptionResultPlan::ResultErr { .. }
                     | option_result::OptionResultPlan::ResultUnwrapOr { .. }
             ),
-            Self::Cursor(plan) => !matches!(plan, cursor::CursorPlan::Next { .. }),
+            Self::Cursor(_) => true,
             Self::SeqCollection(plan) => plan.is_non_reentrant(),
             Self::MapSet(plan) => plan.is_non_reentrant(),
             Self::DirectFn { .. } => false,
@@ -105,6 +105,7 @@ impl RawNativePlan {
         match self {
             Self::SeqCollection(plan) => plan.supports_direct_arg0(),
             Self::MapSet(plan) => plan.supports_direct_arg0(),
+            Self::Cursor(cursor::CursorPlan::Next { .. }) => true,
             _ => false,
         }
     }
@@ -535,7 +536,9 @@ impl VirtualMachine<'_> {
             RawNativePlan::OptionResult(plan) => {
                 self.exec_option_result_raw(base, dst, *plan, args, span)
             }
-            RawNativePlan::Cursor(plan) => self.exec_cursor_raw(base, dst, *plan, args, span),
+            RawNativePlan::Cursor(plan) => {
+                self.exec_cursor_raw(base, frame_depth, dst, *plan, args, direct_arg0, span)
+            }
             RawNativePlan::SeqCollection(plan) => self.exec_seq_collection_raw(
                 base,
                 frame_depth,

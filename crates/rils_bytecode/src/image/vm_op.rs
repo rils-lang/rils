@@ -151,6 +151,8 @@ pub(in crate::image) struct CallNativeRawData {
 pub(in crate::image) struct IterNextData {
     pub(in crate::image) iter: SlotRef,
     pub(in crate::image) dst: SlotRef,
+    /// Link-time flag: `true` when `iter.layout_id` is `VmLayoutKind::VmCursor`.
+    pub(in crate::image) is_cursor: bool,
 }
 
 /// Compact 16-byte linear-stack VM instruction compiled and optimized once per function at link time.
@@ -282,6 +284,19 @@ pub(in crate::image) enum VmOp {
         dst_bit: u16,
         src_bit: u16,
     },
+    /// Drops a single-bit inline 24-byte `VmStrRef` (`&str`) slot.
+    DropStrRef {
+        ref_off: u32,
+        drop_bit: u32,
+    },
+    /// Moves or clones a 24-byte `VmStrRef` from `src_off` into `dst_off` (dropping any old live `dst`).
+    /// `dst_bit_clone`: bit 15 = `is_clone` (`0` = move, `1` = clone), bits 0..15 = `dst_bit`.
+    CopyStrRef {
+        dst_off: u16,
+        src_off: u16,
+        dst_bit_clone: u16,
+        src_bit: u16,
+    },
     /// Link-time resolved discriminant read for owned `Option<T>` / `Result<T, E>`.
     /// `tags`: bits 0..15 = `false_tag` (`None`/`Err`), bit 15 = `is_result`, bits 16..32 = `true_tag` (`Some`/`Ok`).
     ReadTagSum {
@@ -336,7 +351,10 @@ pub(in crate::image) enum VmOp {
         src_bit_and_size: u16,
         dst_drop_len: u16,
     },
-    /// Inline `&str` (`VmStrRef`) length read (with optional inline `VmStrRef` drop when `src_bit != u32::MAX`).
+    /// Inline `&str` (`VmStrRef`) length read.
+    /// `src_bit == u32::MAX`: no drop/check.
+    /// `src_bit & 0x8000_0000 != 0`: verify local drop-bit `src_bit & 0x7FFF_FFFF` is live without dropping (fused `CloneStrRef + StrSliceLen`).
+    /// Otherwise: drop `VmStrRef` register using `src_bit` after reading `len`.
     StrSliceLen {
         dst_off: u32,
         src_off: u32,

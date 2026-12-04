@@ -557,6 +557,28 @@ impl VirtualMachine<'_> {
                         );
                         raw_ops::bit_set(flags, dst_bit);
                     },
+                    VmOp::DropStrRef { ref_off, drop_bit } => unsafe {
+                        let flags = base.cast::<u64>();
+                        if raw_ops::bit_get(flags, drop_bit as u16) {
+                            raw_ops::bit_clear(flags, drop_bit as u16);
+                            (*base.add(ref_off as usize).cast::<borrow::VmStrRef>()).drop_ref();
+                        }
+                    },
+                    VmOp::CopyStrRef {
+                        dst_off,
+                        src_off,
+                        dst_bit_clone,
+                        src_bit,
+                    } => unsafe {
+                        Self::exec_copy_str_ref(
+                            base,
+                            dst_off,
+                            src_off,
+                            dst_bit_clone,
+                            src_bit,
+                            spans[op_pc],
+                        )?;
+                    },
                     VmOp::ReadTagSum {
                         dst_off,
                         src_off,
@@ -745,17 +767,23 @@ impl VirtualMachine<'_> {
                         src_off,
                         src_bit,
                     } => unsafe {
-                        let str_ref =
-                            ptr::read(base.add(src_off as usize).cast::<borrow::VmStrRef>());
-                        let len = str_ref.len;
-                        if src_bit != u32::MAX {
-                            let flags = base.cast::<u64>();
-                            if raw_ops::bit_get(flags, src_bit as u16) {
+                        let flags = base.cast::<u64>();
+                        if src_bit != u32::MAX && (src_bit & 0x8000_0000) != 0 {
+                            if !raw_ops::bit_get(flags, (src_bit & 0x7FFF_FFFF) as u16) {
+                                return Err(moved_local_error(spans[op_pc]));
+                            }
+                            let len = (*base.add(src_off as usize).cast::<borrow::VmStrRef>()).len;
+                            ptr::write(base.add(dst_off as usize).cast::<usize>(), len);
+                        } else {
+                            let str_ref =
+                                ptr::read(base.add(src_off as usize).cast::<borrow::VmStrRef>());
+                            let len = str_ref.len;
+                            if src_bit != u32::MAX && raw_ops::bit_get(flags, src_bit as u16) {
                                 raw_ops::bit_clear(flags, src_bit as u16);
                                 str_ref.drop_ref();
                             }
+                            ptr::write(base.add(dst_off as usize).cast::<usize>(), len);
                         }
-                        ptr::write(base.add(dst_off as usize).cast::<usize>(), len);
                     },
                     VmOp::OptionUnwrapOr4 {
                         dst_off,
@@ -1369,13 +1397,12 @@ impl VirtualMachine<'_> {
                         some_target,
                         none_target,
                     } => {
-                        let data = compiled.iter_nexts[data_idx as usize];
+                        let data = unsafe { *compiled.iter_nexts.get_unchecked(data_idx as usize) };
                         self.state.frames[frame_idx].pc = pc as u32;
                         let depth_before = self.state.frames.len();
                         self.exec_iterator_next(
                             base,
-                            data.iter,
-                            data.dst,
+                            data,
                             some_target,
                             none_target,
                             spans[op_pc],

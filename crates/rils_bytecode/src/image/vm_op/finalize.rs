@@ -12,7 +12,7 @@ use super::{
     CompiledPlaceStep, FastParamCopy, IterNextData, SlotRef, SwitchTable, VmOp,
     optimize::{USIZE_BYTES, pure_copy_size, ranges_overlap, read_count},
 };
-use crate::image::{BytecodeError, BytecodeFunction, FramePlan, LayoutTable};
+use crate::image::{BytecodeError, BytecodeFunction, FramePlan, LayoutTable, VmLayoutKind};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn count_reads(
@@ -54,6 +54,7 @@ pub(super) fn count_reads(
             VmOp::BorrowLocalFast { src_off, .. }
             | VmOp::MoveVmRef { src_off, .. }
             | VmOp::CloneVmRef { src_off, .. }
+            | VmOp::CopyStrRef { src_off, .. }
             | VmOp::ProjectRefField { src_off, .. } => add(u32::from(src_off)),
             VmOp::DerefFieldCopy4 { ref_off, .. }
             | VmOp::DerefFieldCopy8 { ref_off, .. }
@@ -82,7 +83,7 @@ pub(super) fn count_reads(
                 add(u32::from(vec_off));
                 add(u32::from(idx_off));
             }
-            VmOp::DropVmRef { ref_off, .. } => add(ref_off),
+            VmOp::DropVmRef { ref_off, .. } | VmOp::DropStrRef { ref_off, .. } => add(ref_off),
             VmOp::ConstructEnum1 {
                 src_off,
                 src_bit_and_size,
@@ -423,6 +424,7 @@ pub(super) fn pass_fuse_branches_and_sinks(
     pure_copy_sizes: &[u8],
     read_counts: &[u32],
     layouts: &LayoutTable,
+    cold_ops: &[ColdOp],
     call_values: &mut [CallValueData],
     fast_calls: &mut [CallDirectFastData],
     raw_native_calls: &mut [CallNativeRawData],
@@ -596,6 +598,64 @@ pub(super) fn pass_fuse_branches_and_sinks(
                 }
                 imm32.clear();
             }
+            VmOp::CopyStrRef {
+                dst_off,
+                src_off,
+                dst_bit_clone,
+                src_bit,
+            } => {
+                if (dst_bit_clone & 0x8000) == 0
+                    && read_count(read_counts, u32::from(src_off)) == 1
+                    && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
+                    && let VmOp::CopyStrRef {
+                        dst_off: c_dst,
+                        src_off: c_src,
+                        dst_bit_clone: c_dst_bit_clone,
+                        src_bit: c_src_bit,
+                    } = ops[prev_idx]
+                    && (c_dst_bit_clone & 0x8000) != 0
+                    && c_dst == src_off
+                    && (c_dst_bit_clone & 0x7FFF) == src_bit
+                    && c_src != dst_off
+                {
+                    ops[prev_idx] = VmOp::Nop;
+                    ops[pc] = VmOp::CopyStrRef {
+                        dst_off,
+                        src_off: c_src,
+                        dst_bit_clone: 0x8000 | dst_bit_clone,
+                        src_bit: c_src_bit,
+                    };
+                }
+                imm32.retain(|&(k, _)| !ranges_overlap(k, 4, u32::from(dst_off), 24));
+            }
+            VmOp::StrSliceLen {
+                dst_off,
+                src_off,
+                src_bit,
+            } => {
+                if src_bit != u32::MAX
+                    && (src_bit & 0x8000_0000) == 0
+                    && read_count(read_counts, src_off) == 1
+                    && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
+                    && let VmOp::CopyStrRef {
+                        dst_off: c_dst,
+                        src_off: c_src,
+                        dst_bit_clone: c_dst_bit_clone,
+                        src_bit: c_src_bit,
+                    } = ops[prev_idx]
+                    && (c_dst_bit_clone & 0x8000) != 0
+                    && u32::from(c_dst) == src_off
+                    && u32::from(c_dst_bit_clone & 0x7FFF) == src_bit
+                {
+                    ops[prev_idx] = VmOp::Nop;
+                    ops[pc] = VmOp::StrSliceLen {
+                        dst_off,
+                        src_off: u32::from(c_src),
+                        src_bit: 0x8000_0000 | u32::from(c_src_bit),
+                    };
+                }
+                imm32.retain(|&(k, _)| !ranges_overlap(k, 4, dst_off, USIZE_BYTES));
+            }
             VmOp::Copy4 { dst_off, src_off } => {
                 if pure_copy_size(pure_copy_sizes, src_off) == 4
                     && read_count(read_counts, src_off) == 1
@@ -636,6 +696,65 @@ pub(super) fn pass_fuse_branches_and_sinks(
                 }
                 imm32.retain(|&(k, _)| !ranges_overlap(k, 4, dst_off, 8));
             }
+            VmOp::Cold { idx } => {
+                if let ColdOp::IntoIterator { dst, src } = cold_ops[idx as usize]
+                    && src.drop_bit_len == 1
+                    && dst.drop_bit_len == 1
+                    && matches!(
+                        layouts.get(src.layout_id).kind,
+                        VmLayoutKind::VmCursor { .. }
+                    )
+                    && matches!(
+                        layouts.get(dst.layout_id).kind,
+                        VmLayoutKind::VmCursor { .. }
+                    )
+                    && read_count(read_counts, src.byte_offset) == 1
+                    && let Some(prev_idx) = prev_non_nop(ops, is_leader, pc)
+                    && let VmOp::CallNativeRaw { call_idx } = ops[prev_idx]
+                {
+                    let call = &mut raw_native_calls[call_idx as usize];
+                    if call.dst.byte_offset == src.byte_offset
+                        && call.dst.drop_bit_start == src.drop_bit_start
+                        && call.dst.drop_bit_len == 1
+                    {
+                        let cursor_sz = layouts.get(call.dst.layout_id).size.max(1);
+                        let new_dst = dst.byte_offset;
+                        let overlaps_arg = arg_lists[call.args_idx as usize]
+                            .iter()
+                            .enumerate()
+                            .any(|(i, arg)| {
+                                if i == 0
+                                    && let Some(d) = call.direct_arg0
+                                {
+                                    return ranges_overlap(
+                                        new_dst,
+                                        cursor_sz,
+                                        u32::from(d.src_off),
+                                        16,
+                                    );
+                                }
+                                if i == 1
+                                    && let Some(d) = call.direct_arg1
+                                {
+                                    return ranges_overlap(
+                                        new_dst,
+                                        cursor_sz,
+                                        u32::from(d.src_off),
+                                        16,
+                                    );
+                                }
+                                let arg_sz = layouts.get(arg.layout_id).size.max(1);
+                                ranges_overlap(new_dst, cursor_sz, arg.byte_offset, arg_sz)
+                            });
+                        if !overlaps_arg {
+                            call.dst.byte_offset = new_dst;
+                            call.dst.drop_bit_start = dst.drop_bit_start;
+                            ops[pc] = VmOp::Nop;
+                        }
+                    }
+                }
+                imm32.clear();
+            }
             VmOp::DropLocal { .. }
             | VmOp::StoreDerefFieldCopy4 { .. }
             | VmOp::StoreDerefFieldCopy8 { .. }
@@ -644,7 +763,6 @@ pub(super) fn pass_fuse_branches_and_sinks(
             | VmOp::CallValue { .. }
             | VmOp::CallNativeRaw { .. }
             | VmOp::IteratorNext { .. }
-            | VmOp::Cold { .. }
             | VmOp::Jump { .. }
             | VmOp::Branch { .. }
             | VmOp::BranchIfFalse { .. }
@@ -932,6 +1050,7 @@ pub(super) fn written_range(op: VmOp) -> Option<(u32, u32)> {
         | VmOp::MoveVmRef { dst_off, .. }
         | VmOp::CloneVmRef { dst_off, .. }
         | VmOp::ProjectRefField { dst_off, .. } => Some((u32::from(dst_off), 16)),
+        VmOp::CopyStrRef { dst_off, .. } => Some((u32::from(dst_off), 24)),
         VmOp::LoadImm128 { dst_off, .. } => Some((dst_off, 16)),
         VmOp::CopyBitwise { dst_off, size, .. } => Some((dst_off, size)),
         VmOp::IntBin { dst_off, kind, .. } => Some((dst_off, int_size(kind))),

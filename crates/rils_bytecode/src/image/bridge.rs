@@ -410,14 +410,14 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
         VmLayoutKind::VmCursor { item_layout, .. } => {
             if mode == SlotReadMode::Snapshot {
                 let cursor = unsafe { &*ptr.cast::<VmCursor>() };
-                if let VmCursorState::Dynamic(val) = cursor.0.as_ref() {
-                    return Ok(val.clone_owned().unwrap_or_else(|_| val.clone()));
+                if let VmCursorState::Dynamic(val) = &cursor.0 {
+                    return Ok(val.clone_owned().unwrap_or_else(|_| val.as_ref().clone()));
                 }
                 return Err(format!("cannot snapshot active iterator `{}`", layout.ty));
             }
             let mut cursor = unsafe { ptr::read(ptr.cast::<VmCursor>()) };
-            if let VmCursorState::Dynamic(val) = cursor.0.as_ref() {
-                return Ok(val.clone());
+            if let VmCursorState::Dynamic(val) = &cursor.0 {
+                return Ok(val.as_ref().clone());
             }
             let item_id = item_layout
                 .ok_or_else(|| format!("iterator `{}` has unresolved item layout", layout.ty))?;
@@ -854,7 +854,7 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
             unsafe {
                 ptr::write(
                     dst.cast::<VmCursor>(),
-                    VmCursor::new(VmCursorState::Dynamic(value)),
+                    VmCursor::new(VmCursorState::Dynamic(Box::new(value))),
                 );
             }
             Ok(())

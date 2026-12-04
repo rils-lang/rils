@@ -659,6 +659,9 @@ fn count_slot_mentions(
             | VmOp::CloneVmRef {
                 dst_off, src_off, ..
             }
+            | VmOp::CopyStrRef {
+                dst_off, src_off, ..
+            }
             | VmOp::ProjectRefField {
                 dst_off, src_off, ..
             } => {
@@ -706,7 +709,7 @@ fn count_slot_mentions(
                     bump(u32::from(src_off));
                 }
             }
-            VmOp::DropVmRef { ref_off, .. } => bump(ref_off),
+            VmOp::DropVmRef { ref_off, .. } | VmOp::DropStrRef { ref_off, .. } => bump(ref_off),
             VmOp::DropLocal { local } => bump(plan.local_slots[local as usize].byte_offset),
             VmOp::AddI32 {
                 dst_off,

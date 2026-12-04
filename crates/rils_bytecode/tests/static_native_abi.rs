@@ -199,5 +199,9 @@ fn all_seven_collections_and_cursors_link_to_8_byte_vm_layouts() {
         .expect("missing Iter<&str> layout");
     let iter_layout = table.get(iter_id);
     assert!(matches!(iter_layout.kind, VmLayoutKind::VmCursor { .. }));
-    assert_eq!(iter_layout.size, 8);
+    assert!(
+        iter_layout.size <= 64 && iter_layout.size >= 32,
+        "inline zero-Box VmCursor must fit in <= 64 bytes, got {}",
+        iter_layout.size
+    );
 }

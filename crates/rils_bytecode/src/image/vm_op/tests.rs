@@ -1167,3 +1167,159 @@ fn collections_use_leaf_direct_borrows_hot_ops_monomorphized_maps_and_borrowless
 
     assert_parity(source).unwrap();
 }
+
+#[test]
+fn inline_cursors_elide_into_iter_fuse_next_and_str_ref_len_with_full_parity() {
+    let source = r#"
+        struct Countdown { cur: i32 }
+        impl Iterator for Countdown {
+            type Item = i32;
+            fn next(&mut self) -> Option<i32> {
+                if self.cur <= 0 {
+                    None
+                } else {
+                    let v = self.cur;
+                    self.cur = self.cur - 1;
+                    Some(v)
+                }
+            }
+        }
+
+        pub fn split_for_len(rounds: i32) -> usize {
+            let text = "alpha,beta,gamma,delta,epsilon";
+            let mut total = 0usize;
+            let mut i = 0;
+            while i < rounds {
+                for part in text.split(",") {
+                    total = total + part.len();
+                }
+                i = i + 1;
+            }
+            total
+        }
+
+        pub fn split_next_len(rounds: i32) -> usize {
+            let text = "alpha,beta,gamma,delta,epsilon";
+            let mut total = 0usize;
+            let mut i = 0;
+            while i < rounds {
+                let mut parts = text.split(",");
+                loop {
+                    match parts.next() {
+                        Some(part) => { total = total + part.len(); },
+                        None => { break; },
+                    }
+                }
+                i = i + 1;
+            }
+            total
+        }
+
+        pub fn all_cursors() -> string {
+            let s = "a,b,c";
+            let mut c_empty = 0usize;
+            for p in "ab".split("") {
+                c_empty = c_empty + 1usize + p.len();
+            }
+            let mut c_multi = 0usize;
+            for p in "one::two::three".split("::") {
+                c_multi = c_multi + p.len();
+            }
+            let long_sep = "---delimiter_longer_than_23_bytes---";
+            let long_text = format!("left{}right{}tail", long_sep, long_sep);
+            let mut c_long = 0usize;
+            for p in long_text.as_str().split(long_sep) {
+                c_long = c_long + p.len();
+            }
+            let mut c_lines = 0usize;
+            for line in "first\r\nsecond\nthird".lines() {
+                c_lines = c_lines + line.len();
+            }
+            let mut c_chars = 0usize;
+            for _ in s.chars() {
+                c_chars = c_chars + 1usize;
+            }
+            let mut c_bytes = 0usize;
+            for _ in s.bytes() {
+                c_bytes = c_bytes + 1usize;
+            }
+            let mut v: Vec<i32> = Vec::new();
+            v.push(10);
+            v.push(20);
+            v.push(30);
+            let mut c_vec = 0;
+            for x in v.iter() {
+                c_vec = c_vec + *x;
+            }
+            let mut c_custom = 0;
+            for x in Countdown { cur: 4 } {
+                c_custom = c_custom + x;
+            }
+            format!(
+                "{}/{}/{}/{}/{}/{}/{}/{}/{}/{}",
+                split_for_len(5),
+                split_next_len(5),
+                c_empty,
+                c_multi,
+                c_long,
+                c_lines,
+                c_chars,
+                c_bytes,
+                c_vec,
+                c_custom
+            )
+        }
+
+        all_cursors()
+    "#;
+
+    let module = compile(source).unwrap();
+    let linked = module.link_standard().unwrap();
+
+    let fl_h = linked.function_handle("split_for_len").unwrap();
+    let fl = &linked.inner.compiled_functions[fl_h.function];
+    assert!(
+        fl.iter_nexts.iter().all(|d| d.is_cursor),
+        "expected IterNextData::is_cursor == true in split_for_len"
+    );
+    assert!(
+        fl.ops
+            .iter()
+            .all(|op| !matches!(op, VmOp::Cold { idx } if matches!(fl.cold_ops[*idx as usize], ColdOp::IntoIterator { .. }))),
+        "expected ColdOp::IntoIterator on VmCursor to be fused directly into CallNativeRaw dst in split_for_len; ops = {:?}",
+        fl.ops
+    );
+    assert!(
+        fl.ops
+            .iter()
+            .any(|op| matches!(op, VmOp::CopyStrRef { dst_bit_clone, .. } if (*dst_bit_clone & 0x8000) == 0)),
+        "expected CopyStrRef (move) in split_for_len; ops = {:?}",
+        fl.ops
+    );
+    assert!(
+        fl.ops
+            .iter()
+            .any(|op| matches!(op, VmOp::DropStrRef { .. })),
+        "expected DropStrRef in split_for_len; ops = {:?}",
+        fl.ops
+    );
+    assert!(
+        fl.ops.iter().any(|op| matches!(
+            op,
+            VmOp::StrSliceLen { src_bit, .. } if *src_bit != u32::MAX && (*src_bit & 0x8000_0000) != 0
+        )),
+        "expected fused CloneStrRef + StrSliceLen in split_for_len; ops = {:?}",
+        fl.ops
+    );
+
+    let nl_h = linked.function_handle("split_next_len").unwrap();
+    let nl = &linked.inner.compiled_functions[nl_h.function];
+    assert!(
+        nl.raw_native_calls
+            .iter()
+            .any(|c| c.is_leaf && c.direct_arg0.is_some()),
+        "expected CursorPlan::Next to be leaf with fused direct_arg0 in split_next_len"
+    );
+
+    assert_parity(source).unwrap();
+}

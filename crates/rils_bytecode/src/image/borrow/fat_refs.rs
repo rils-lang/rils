@@ -316,7 +316,7 @@ unsafe fn guard_frame_depth(guard_tagged: usize) -> u16 {
     }
 }
 
-#[inline]
+#[inline(never)]
 unsafe fn clone_guard(guard_tagged: usize) -> Result<(), &'static str> {
     match decode_guard_kind(guard_tagged) {
         VmRefKind::Stack(header) => unsafe { BorrowHeader::inc_borrow(header) },
@@ -335,7 +335,7 @@ unsafe fn clone_guard(guard_tagged: usize) -> Result<(), &'static str> {
     }
 }
 
-#[inline]
+#[inline(never)]
 unsafe fn drop_guard(guard_tagged: usize) {
     match decode_guard_kind(guard_tagged) {
         VmRefKind::Stack(header) => unsafe { BorrowHeader::dec_borrow(header) },

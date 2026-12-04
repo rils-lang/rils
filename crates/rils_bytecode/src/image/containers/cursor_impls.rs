@@ -14,7 +14,10 @@ use crate::image::{
     raw_ops,
 };
 
-use super::{RawCollectionData, VmCursor, VmCursorState};
+use super::{
+    RawCollectionData, SPLIT_EMPTY, SPLIT_FINISHED, SPLIT_SINGLE_BYTE, SPLIT_STARTED, VmCursor,
+    VmCursorState,
+};
 
 impl Drop for VmCursorState {
     fn drop(&mut self) {
@@ -76,7 +79,7 @@ impl VmCursor {
         &self,
         max_allowed_depth: u16,
     ) -> Result<(), &'static str> {
-        match self.0.as_ref() {
+        match &self.0 {
             VmCursorState::StrSplit { source, .. }
             | VmCursorState::StrChars { source, .. }
             | VmCursorState::StrBytes { source, .. }
@@ -175,7 +178,7 @@ impl VmCursor {
                 Ok(())
             }
             VmCursorState::Dynamic(val) => {
-                raw_ops::check_value_ref_escape_pub(val, max_allowed_depth)
+                raw_ops::check_value_ref_escape_pub(val.as_ref(), max_allowed_depth)
             }
         }
     }
@@ -185,28 +188,38 @@ impl VmCursor {
     ///
     /// # Safety
     /// `dst_ptr` must point to properly aligned uninitialized storage matching `dst_layout`.
-    #[inline]
     pub(in crate::image) unsafe fn next_into_slot(
         &mut self,
         dst_ptr: *mut u8,
         dst_layout: LayoutId,
         linked: &Rc<LinkedBytecodeInner>,
     ) -> Result<bool, String> {
-        match self.0.as_mut() {
+        match &mut self.0 {
             VmCursorState::StrSplit {
                 source,
                 pattern,
                 offset,
-                started,
-                finished,
+                single_byte,
+                flags,
             } => {
-                if *finished {
+                if (*flags & SPLIT_FINISHED) != 0 {
                     return Ok(false);
                 }
                 let text = unsafe { source.as_str() };
-                let (start, end) = if pattern.is_empty() {
-                    if !*started {
-                        *started = true;
+                let (start, end) = if (*flags & SPLIT_SINGLE_BYTE) != 0 {
+                    let start = *offset;
+                    let bytes = text.as_bytes();
+                    let pat = *single_byte;
+                    if let Some(rel_end) = bytes[start..].iter().position(|&b| b == pat) {
+                        *offset = start + rel_end + 1;
+                        (start, start + rel_end)
+                    } else {
+                        *flags |= SPLIT_FINISHED;
+                        (start, bytes.len())
+                    }
+                } else if (*flags & SPLIT_EMPTY) != 0 {
+                    if (*flags & SPLIT_STARTED) == 0 {
+                        *flags |= SPLIT_STARTED;
                         (0, 0)
                     } else if let Some(ch) = text[*offset..].chars().next() {
                         let start = *offset;
@@ -214,17 +227,18 @@ impl VmCursor {
                         *offset = end;
                         (start, end)
                     } else {
-                        *finished = true;
+                        *flags |= SPLIT_FINISHED;
                         (text.len(), text.len())
                     }
                 } else {
                     let start = *offset;
+                    let pat = pattern.as_str();
                     let rest = &text[start..];
-                    if let Some(rel_end) = rest.find(pattern.as_ref()) {
-                        *offset = start + rel_end + pattern.len();
+                    if let Some(rel_end) = rest.find(pat) {
+                        *offset = start + rel_end + pat.len();
                         (start, start + rel_end)
                     } else {
-                        *finished = true;
+                        *flags |= SPLIT_FINISHED;
                         (start, text.len())
                     }
                 };
@@ -259,13 +273,17 @@ impl VmCursor {
                     return Ok(false);
                 }
                 let start = *offset;
-                let rel_end = rest.find('\n').unwrap_or(rest.len());
-                let line_len = if rel_end > 0 && rest.as_bytes()[rel_end - 1] == b'\r' {
+                let rest_bytes = rest.as_bytes();
+                let rel_end = rest_bytes
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .unwrap_or(rest_bytes.len());
+                let line_len = if rel_end > 0 && rest_bytes[rel_end - 1] == b'\r' {
                     rel_end - 1
                 } else {
                     rel_end
                 };
-                *offset = start + rel_end + usize::from(rel_end < rest.len());
+                *offset = start + rel_end + usize::from(rel_end < rest_bytes.len());
                 let item =
                     unsafe { source.subslice(start, start + line_len) }.map_err(str::to_owned)?;
                 unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
@@ -499,7 +517,7 @@ impl VmCursor {
                 Ok(true)
             }
             VmCursorState::Dynamic(iter_val) => {
-                let item = rils_execution::iteration::next_builtin(iter_val)
+                let item = rils_execution::iteration::next_builtin(iter_val.as_mut())
                     .ok_or_else(|| format!("{} is not an iterator", iter_val.type_name()))??;
                 match item {
                     Some(val) => {

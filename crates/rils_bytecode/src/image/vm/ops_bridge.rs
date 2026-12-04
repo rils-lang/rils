@@ -1104,23 +1104,50 @@ impl VirtualMachine<'_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn exec_iterator_next(
         &mut self,
         base: *mut u8,
-        iter: SlotRef,
-        dst: SlotRef,
+        data: super::vm_op::IterNextData,
         some_target: u32,
         none_target: u32,
         span: Span,
     ) -> Result<(), BytecodeError> {
+        let iter = data.iter;
+        let dst = data.dst;
         let iter_ptr = unsafe { base.add(iter.byte_offset as usize) };
-        if matches!(
-            self.layouts().get(iter.layout_id).kind,
-            VmLayoutKind::VmCursor { .. }
-        ) {
+        if data.is_cursor {
             let cursor = unsafe { &mut *iter_ptr.cast::<crate::image::containers::VmCursor>() };
-            if let crate::image::containers::VmCursorState::Dynamic(iter_val) = cursor.0.as_mut()
-                && let Value::Native(object) = iter_val
+            if !matches!(
+                cursor.0,
+                crate::image::containers::VmCursorState::Dynamic(_)
+            ) {
+                let has_item = unsafe {
+                    cursor.next_into_slot(
+                        base.add(dst.byte_offset as usize),
+                        dst.layout_id,
+                        self.linked,
+                    )
+                }
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                if has_item {
+                    if dst.drop_bit_len > 0 {
+                        unsafe {
+                            raw_ops::bits_set_range(
+                                base.cast::<u64>(),
+                                dst.drop_bit_start,
+                                dst.drop_bit_len,
+                            );
+                        }
+                    }
+                    self.frame_mut().pc = some_target;
+                } else {
+                    self.frame_mut().pc = none_target;
+                }
+                return Ok(());
+            }
+            if let crate::image::containers::VmCursorState::Dynamic(iter_val) = &mut cursor.0
+                && let Value::Native(object) = iter_val.as_ref()
                 && let Ok(script_iter) = object.with::<BytecodeIteratorValue, _>(Clone::clone)
             {
                 let reference = Value::from_reference(Rc::new(ReferenceValue::new_storage(
