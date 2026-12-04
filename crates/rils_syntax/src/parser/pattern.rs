@@ -9,6 +9,12 @@ impl Parser<'_> {
                 span: token.span,
             });
         }
+        if let TokenKind::SignedMinMagnitude(ty) = token.kind {
+            return Err(ParseError {
+                message: signed_min_out_of_range_message(ty),
+                span: token.span,
+            });
+        }
         match token.kind {
             TokenKind::Identifier(name) if name == "_" => {
                 Ok(Pattern::Wildcard { span: token.span })

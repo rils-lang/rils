@@ -100,6 +100,9 @@ pub(super) fn token_kinds_equal(left: &TokenKind, right: &TokenKind) -> bool {
     match (left, right) {
         (TokenKind::Identifier(left), TokenKind::Identifier(right)) => left == right,
         (TokenKind::Integer(left), TokenKind::Integer(right)) => left == right,
+        (TokenKind::SignedMinMagnitude(left), TokenKind::SignedMinMagnitude(right)) => {
+            left == right
+        }
         (TokenKind::Float(left), TokenKind::Float(right)) => left == right,
         (TokenKind::I8(left), TokenKind::I8(right)) => left == right,
         (TokenKind::I16(left), TokenKind::I16(right)) => left == right,

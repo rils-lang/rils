@@ -6,7 +6,7 @@ mod defaults;
 mod helpers;
 mod host;
 mod member;
-pub(super) use member::take_struct_field;
+pub(super) use member::{borrow_temporary_receiver, take_struct_field};
 mod native_trait;
 pub(super) mod path;
 mod trait_defaults;

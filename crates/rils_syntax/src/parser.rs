@@ -161,9 +161,33 @@ fn negated_scalar_literal(kind: &TokenKind) -> Option<Literal> {
         TokenKind::F32(value) => Literal::F32(-value),
         TokenKind::F64(value) => Literal::F64(-value),
         TokenKind::Integer(value) => Literal::Integer(value.checked_neg()?),
+        TokenKind::SignedMinMagnitude(None) => Literal::Integer(i128::MIN),
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::I8)) => Literal::I8(i8::MIN),
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::I16)) => {
+            Literal::I16(i16::MIN)
+        }
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::I32)) => {
+            Literal::I32(i32::MIN)
+        }
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::I64)) => {
+            Literal::I64(i64::MIN)
+        }
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::I128)) => {
+            Literal::I128(i128::MIN)
+        }
+        TokenKind::SignedMinMagnitude(Some(crate::types::IntegerType::Isize)) => {
+            Literal::Isize(isize::MIN)
+        }
         TokenKind::Float(value) => Literal::Float(-value),
         _ => return None,
     })
+}
+
+fn signed_min_out_of_range_message(ty: Option<crate::types::IntegerType>) -> String {
+    match ty {
+        Some(ty) => format!("{ty} literal is out of range"),
+        None => "integer literal is out of range".into(),
+    }
 }
 
 pub(crate) fn is_expression_fragment_stream(stream: &TokenStream) -> bool {
