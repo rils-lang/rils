@@ -71,10 +71,9 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 ### 基础内建入口
 
-`print!`、`println!`、`assert!` 使用声明驱动的上下文入口。
-`rils_builtins/stdlib` 的函数声明通过 `#[entry]` 标记，并可声明
-`#[native_macro(name)]`、`#[arity(min, max)]`（上限可为 `unbounded`）、
-`#[format_args(index)]` 和 `#[output]`。这些信息生成 `BuiltinDeclaration.entry`：
+`print!`、`println!`、`assert!`、`format!` 使用声明驱动的上下文入口，由
+`crates/rils_builtins/src/modules.rs` 静态声明为 `BuiltinDeclaration.entry`（包含宏名、
+最小/最大参数个数、格式串参数位置和输出能力标记）：
 宏展开检查参数和格式字符串，前端、所有权分析、HIR 与解释器复用格式参数位置，
 只临时借用宏格式字符串之后的参数。普通函数调用仍遵循其参数所有权规则。
 

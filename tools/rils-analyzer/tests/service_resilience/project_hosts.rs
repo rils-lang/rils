@@ -223,20 +223,6 @@ fn project_hosts_isolate_analysis_exports_queries_and_recovery() {
             "{members}"
         );
     }
-    // The shared language package must not inherit a consumer's host environment.
-    let language = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/rils_builtins/stdlib")
-        .canonicalize()
-        .unwrap()
-        .join("__host_probe.rils");
-    let members = query(
-        &mut client,
-        &uri(&language),
-        "module.rils",
-        "textDocument/completion",
-    )
-    .to_string();
-    assert!(!members.contains("only_"), "{members}");
     client.shutdown();
 }
 

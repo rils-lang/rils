@@ -4,20 +4,7 @@ use super::*;
 impl Server {
     pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
         let owner = self.project_for_source(source)?;
-        let mut affected = HashSet::from([owner.root().to_path_buf()]);
-        if let ProjectOrigin::Language(kind) = owner.origin() {
-            affected.extend(
-                self.projects
-                    .iter()
-                    .filter(|project| {
-                        project
-                            .language_dependencies()
-                            .any(|dependency| dependency == kind)
-                    })
-                    .map(|project| project.root().to_path_buf()),
-            );
-        }
-        Some(affected)
+        Some(HashSet::from([owner.root().to_path_buf()]))
     }
 
     pub(super) fn reanalyze_documents(&mut self) {
@@ -79,13 +66,6 @@ impl Server {
             self.compilation
                 .register_project(project_session_name(project));
         }
-        let standard_library = self
-            .projects
-            .iter()
-            .find(|project| {
-                project.origin() == ProjectOrigin::Language(LanguagePackageKind::StandardLibrary)
-            })
-            .and_then(|project| self.compilation.project_id(&project_session_name(project)));
         for project in &self.projects {
             if selected.is_some_and(|selected| !selected.contains(project.root())) {
                 continue;
@@ -94,15 +74,6 @@ impl Server {
                 .compilation
                 .register_project(project_session_name(project));
             let mut index = ProjectSemanticIndex::default();
-            for dependency in project.language_dependencies() {
-                match dependency {
-                    LanguagePackageKind::StandardLibrary => {
-                        if let Some(dependency) = standard_library {
-                            index.add_dependency(dependency);
-                        }
-                    }
-                }
-            }
             let mut programs = Vec::new();
             let mut scripts = Vec::new();
             for file in project.modules() {
@@ -118,9 +89,8 @@ impl Server {
                                 .last_valid_parse(document.source_id)
                         })
                     {
-                        if project.origin() == ProjectOrigin::Workspace
-                            && rils_frontend::source_file::kind(&program)
-                                == rils_frontend::source_file::FileKind::Script
+                        if rils_frontend::source_file::kind(&program)
+                            == rils_frontend::source_file::FileKind::Script
                         {
                             scripts.push((module, file, document.source_id, program));
                             continue;

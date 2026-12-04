@@ -297,20 +297,9 @@ dependencies = [
 name = "rils_builtins"
 version = "0.5.0"
 dependencies = [
- "rils_builtins_macros",
  "rils_stdlib",
  "rils_stdlib_macros",
  "rils_syntax",
-]
-
-[[package]]
-name = "rils_builtins_macros"
-version = "0.5.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "rils_syntax",
- "syn 2.0.117",
 ]
 
 [[package]]

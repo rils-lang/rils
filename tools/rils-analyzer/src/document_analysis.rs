@@ -61,9 +61,6 @@ impl Server {
         let mut role_error = None;
         let program = if rils_frontend::source_file::kind(program)
             == rils_frontend::source_file::FileKind::Script
-            && self
-                .project_for_source(source_id)
-                .is_none_or(|project| project.origin() == ProjectOrigin::Workspace)
         {
             scoped = program.clone();
             role_error =
@@ -132,9 +129,8 @@ impl Server {
         if let Some(project) = self.project_for_source(source)
             && let Some(snapshot) = self.project_snapshot(project)
             && snapshot.document(source).is_some()
-            && (project.origin() != ProjectOrigin::Workspace
-                || rils_frontend::source_file::kind(program)
-                    != rils_frontend::source_file::FileKind::Script)
+            && rils_frontend::source_file::kind(program)
+                != rils_frontend::source_file::FileKind::Script
         {
             return Some(snapshot.declarations());
         }

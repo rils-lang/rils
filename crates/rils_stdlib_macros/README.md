@@ -1,6 +1,6 @@
 # rils_stdlib_macros
 
-Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in catalog assembly remains in `rils_builtins_macros`.
+Procedural macros for Rust-backed Rils standard-library declarations. This crate owns `decl_rils`, declaration metadata, source, layout, native binding generation, and type-pattern parsing. Built-in module tree and prelude tables live statically in `rils_builtins`.
 
 ## Declaration-owned generic implementations
 

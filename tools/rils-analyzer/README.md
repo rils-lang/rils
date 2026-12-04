@@ -25,9 +25,7 @@ The executable is written to `target/debug/rils-analyzer` (or
 - UFCS method symbols with go-to-definition for `Trait::method` and `<Type as Trait>::method`
 - tuple fields, fixed arrays, `Vec<T>`, nested place borrowing and concrete index-expression analysis
 - `rils.toml` project discovery and `src` workspace indexing with cross-file locations
-- trusted standard-library package loading (`core`, `std`, and `prelude`) from the
-  toolchain sysroot; malformed workspace/package loads are reported without
-  terminating the LSP process
+- built-in standard-library metadata (`core`, `std`, and `prelude`) and synthesized `rils-stdlib:/` virtual documents embedded directly from `rils_builtins`; malformed workspace loads are reported without terminating the LSP process
 - module declarations, imports, visibility symbols, and namespace semantic tokens
 - verified `.rilhm` Host Manifest loading through the LSP `initializationOptions.hostManifestPaths`
 - recursive `.rils/manifest` discovery and deterministic multi-fragment contract merging

@@ -116,20 +116,6 @@ pub struct BuiltinModule {
     pub imports: &'static [(&'static str, &'static str)],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BuiltinSourceKind {
-    ModuleTree,
-    Catalog,
-    Type,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct BuiltinSource {
-    pub path: &'static str,
-    pub module: &'static str,
-    pub kind: BuiltinSourceKind,
-}
-
 /// A native standard-library type checked against its Rust trait binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinTraitImpl {
@@ -215,11 +201,12 @@ impl BuiltinDeclaration {
     }
 }
 
-rils_builtins_macros::builtin_stdlib! {
-    "stdlib";
-    pub static BUILTINS;
-    pub const BUILTIN_MODULES, BUILTIN_SOURCES;
-}
+pub static BUILTINS: &[BuiltinDeclaration] = crate::native_definitions::concat_declarations!(
+    crate::modules::CATALOG_DECLARATIONS,
+    crate::native_definitions::DECLARATIONS,
+);
+
+pub use crate::modules::BUILTIN_MODULES;
 
 pub use crate::native_definitions::float::INTRINSICS as FLOAT_INTRINSICS;
 pub use crate::native_definitions::integer::INTRINSICS as INTEGER_INTRINSICS;

@@ -1,6 +1,6 @@
 # rils_stdlib
 
-`rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
+`rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins` collects the generated declarations alongside its static module tree and prelude table. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
 Box/Rc/Weak select their Rust instances with `#[rils_native(opaque, RustTypePath)]`.
 Generated layouts instantiate each language parameter as `DynamicValue` and do not resolve
@@ -290,9 +290,7 @@ Iterator::next 的通用执行入口仍保留独立适配。
 未标记的方法保留为普通 Rust 辅助方法，不进入 Rils 的元信息或运行时绑定。
 内部定义可通过 `stdlib::prelude` 引用其他已定义的 Rust 标准库类型；这个模块只服务于 Rust 实现，不改变 Rils 侧的 prelude。
 运行时适配器把 Rils 值转换为该 Rust 类型，然后调用真实的方法；解释器的回调适配器使用同一方法的可失败辅助实现。
-`rils_builtins` 直接使用这些 Rust 定义生成
-Option、Result、整数、浮点数和 string API 的静态元信息，不再从对应的 `.rils` 文件重新解析元信息。
-Analyzer 目前仍加载未迁移的 `.rils` 语言包；已迁移的类型不再生成并提交重复源码。
+`rils_builtins` 直接使用这些 Rust 定义生成静态元信息，不再保留旧的 `stdlib/*.rils` 声明目录。
 导出宏可按需从 Rust 定义生成声明文本供解析测试使用，但不保存 `RILS_SOURCE` 常量。
 
 整数类型使用 `primitive_integer_family!(i8, i16, i32, ..., usize)`

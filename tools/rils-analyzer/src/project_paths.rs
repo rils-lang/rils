@@ -7,7 +7,6 @@ pub(super) struct ProjectPaths {
     uris: HashMap<PathBuf, String>,
     members: HashMap<String, (usize, Option<String>)>,
     roots: Vec<PathBuf>,
-    language_files: HashSet<String>,
 }
 
 impl ProjectPaths {
@@ -26,9 +25,6 @@ impl ProjectPaths {
                     .entry(path.to_owned())
                     .or_insert_with(|| path_to_file_uri(path));
                 paths.members.entry(uri.clone()).or_insert((index, module));
-                if matches!(project.origin(), ProjectOrigin::Language(_)) {
-                    paths.language_files.insert(uri.clone());
-                }
             }
         }
         paths
@@ -42,12 +38,8 @@ impl ProjectPaths {
         self.members.get(uri)?.1.as_deref()
     }
 
-    pub(super) fn capabilities(&self, uri: &str) -> ParseCapabilities {
-        if self.language_files.contains(uri) {
-            ParseCapabilities::STANDARD_LIBRARY
-        } else {
-            ParseCapabilities::USER
-        }
+    pub(super) fn capabilities(&self, _uri: &str) -> ParseCapabilities {
+        ParseCapabilities::USER
     }
 
     fn owner(&self, uri: &str) -> Option<usize> {

@@ -154,17 +154,16 @@ fn malformed_notifications_and_requests_do_not_kill_the_service() {
 }
 
 #[test]
-fn missing_sysroot_and_broken_workspace_do_not_block_loose_scripts() {
+fn broken_workspace_and_invalid_host_options_do_not_block_loose_scripts() {
     let scratch = Scratch::new();
     let mut client = Client::start(
         json!({"capabilities":{}, "rootUri":format!("file:///{}", scratch.0.join("missing").to_string_lossy().replace('\\', "/")),
         "initializationOptions":{"hostManifestPaths":42}}),
-        Some(&scratch.0),
+        None,
     );
     client.open_healthy();
     client.assert_healthy();
     let messages = format!("{:?}", client.notifications);
-    assert!(messages.contains("RILS_SYSROOT"));
     assert!(messages.contains("hostManifestPaths"));
     assert!(messages.contains("failed to"));
     client.shutdown();

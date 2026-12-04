@@ -1,7 +1,7 @@
 use rils_builtins::{
-    BUILTIN_MODULES, BUILTIN_SOURCES, BUILTINS, BuiltinBackend, BuiltinKind, BuiltinMemberKind,
-    BuiltinSourceKind, FLOAT_INTRINSICS, INTEGER_INTRINSICS, IntrinsicKind, TypePattern, builtin,
-    builtin_member, builtin_module_members, native_member,
+    BUILTIN_MODULES, BUILTINS, BuiltinBackend, BuiltinKind, BuiltinMemberKind, FLOAT_INTRINSICS,
+    INTEGER_INTRINSICS, IntrinsicKind, TypePattern, builtin, builtin_member,
+    builtin_module_members, native_member,
 };
 use rils_stdlib_macros::decl_rils_source;
 
@@ -71,60 +71,19 @@ fn exported_trait_methods_keep_their_trait_identity() {
 }
 
 #[test]
-fn stdlib_directory_generates_source_and_module_metadata() {
-    let mut discovered = Vec::new();
-    collect_rils_files(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"),
-        &mut discovered,
+fn module_tree_and_catalog_have_no_legacy_stdlib_directory() {
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("stdlib")
+            .exists(),
+        "legacy crates/rils_builtins/stdlib directory should be removed"
     );
-    discovered.sort();
-    let mut generated = BUILTIN_SOURCES
-        .iter()
-        .map(|source| {
-            source
-                .path
-                .strip_prefix("stdlib/")
-                .unwrap_or(source.path)
-                .to_owned()
-        })
-        .collect::<Vec<_>>();
-    generated.sort();
-    assert_eq!(generated, discovered);
-    assert!(BUILTIN_SOURCES.iter().any(|source| {
-        source.path == "stdlib/modules.rils" && source.kind == BuiltinSourceKind::ModuleTree
-    }));
-    for migrated in [
-        "core/bit_flags/bit_flags.rils",
-        "core/box.rils",
-        "core/clone/clone.rils",
-        "core/clone/copy.rils",
-        "core/cmp/eq.rils",
-        "core/collections/binary_heap.rils",
-        "core/collections/vec_deque.rils",
-        "core/default/default.rils",
-        "core/float.rils",
-        "core/format_error.rils",
-        "core/debug.rils",
-        "core/display.rils",
-        "core/formatter.rils",
-        "core/hash/hash.rils",
-        "core/integer.rils",
-        "core/iter/range.rils",
-        "core/option/option.rils",
-        "core/result/result.rils",
-        "core/rc.rils",
-        "core/weak.rils",
-        "core/cell.rils",
-        "core/string/string.rils",
-        "std/io/error.rils",
-        "std/io/error_kind.rils",
-    ] {
-        let legacy_path = format!("stdlib/{migrated}");
+    let mut seen_paths = std::collections::HashSet::new();
+    for module in BUILTIN_MODULES {
         assert!(
-            BUILTIN_SOURCES
-                .iter()
-                .all(|source| source.path != legacy_path),
-            "migrated source should not remain in the legacy catalog: {migrated}"
+            seen_paths.insert(module.path),
+            "duplicate module path `{}`",
+            module.path
         );
     }
     assert!(BUILTIN_MODULES.iter().any(|module| {
@@ -140,6 +99,11 @@ fn stdlib_directory_generates_source_and_module_metadata() {
                     "VecDeque",
                 ]
     }));
+    for root_module in ["core", "std", "prelude"] {
+        let decl = builtin(root_module).expect("root built-in module declaration");
+        assert_eq!(decl.kind, BuiltinKind::Module);
+        assert_eq!(decl.backend, BuiltinBackend::Metadata);
+    }
 }
 
 #[test]
@@ -187,24 +151,6 @@ fn native_symbols_are_unique_and_resolve_to_their_declarations() {
     assert!(!symbols.is_empty());
 }
 
-fn collect_rils_files(directory: &std::path::Path, files: &mut Vec<String>) {
-    for entry in std::fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect_rils_files(&path, files);
-        } else if path
-            .extension()
-            .is_some_and(|extension| extension == "rils")
-        {
-            files.push(
-                path.strip_prefix(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"))
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-    }
-}
 use rils_syntax::{FloatType, IntegerType, Type, ast::Stmt, lex, parse};
 
 #[test]
