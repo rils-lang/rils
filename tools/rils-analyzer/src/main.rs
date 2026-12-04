@@ -18,7 +18,7 @@ use rils_frontend::{
     parser::{ParseCapabilities, parse},
 };
 use rils_host::{HOST_CONTRACT_ABI_VERSION, HostContract};
-use rils_project::{LanguagePackageKind, Project, ProjectOrigin};
+use rils_project::Project;
 use serde_json::{Value, json};
 
 type AnyError = Box<dyn Error + Send + Sync>;
@@ -62,17 +62,12 @@ mod workspace;
 
 use support::*;
 
-use workspace::language_package_root;
 #[cfg(test)]
 use workspace::workspace_projects;
 
 #[cfg(test)]
 #[path = "../tests/unit/analyzer.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/language_package.rs"]
-mod language_package_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/workspace.rs"]

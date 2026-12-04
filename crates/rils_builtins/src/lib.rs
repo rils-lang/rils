@@ -2,6 +2,7 @@
 mod catalog;
 mod entries;
 mod imports;
+mod modules;
 pub mod native_definitions;
 mod numeric;
 

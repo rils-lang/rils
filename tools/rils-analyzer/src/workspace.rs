@@ -1,4 +1,4 @@
-//! Workspace and trusted language-package discovery.
+//! Workspace project discovery.
 
 use std::{
     fs,
@@ -16,19 +16,10 @@ pub(crate) struct WorkspaceLoad {
 
 #[cfg(test)]
 pub(crate) fn workspace_projects(root: &Path) -> Result<Vec<Project>, AnyError> {
-    Ok(workspace_projects_with_language(root, None)?.projects)
+    Ok(discover_workspace_projects(root)?.projects)
 }
 
-pub(crate) fn workspace_projects_with_language(
-    root: &Path,
-    language_root: Option<&Path>,
-) -> Result<WorkspaceLoad, AnyError> {
-    if language_root.is_some_and(|language_root| same_directory(root, language_root)) {
-        return Ok(WorkspaceLoad {
-            projects: Vec::new(),
-            errors: Vec::new(),
-        });
-    }
+pub(crate) fn discover_workspace_projects(root: &Path) -> Result<WorkspaceLoad, AnyError> {
     let manifest = root.join(rils_project::PROJECT_FILE_NAME);
     if manifest.is_file() {
         return Ok(WorkspaceLoad {
@@ -69,8 +60,6 @@ pub(crate) fn workspace_projects_with_language(
         if configured_roots
             .iter()
             .any(|configured_root: &PathBuf| project_root.starts_with(configured_root))
-            || language_root
-                .is_some_and(|language_root| same_directory(project_root, language_root))
         {
             continue;
         }
@@ -83,55 +72,6 @@ pub(crate) fn workspace_projects_with_language(
         }
     }
     Ok(WorkspaceLoad { projects, errors })
-}
-
-pub(crate) fn language_package_root() -> Result<PathBuf, String> {
-    resolve_language_package_root(
-        std::env::var_os("RILS_SYSROOT")
-            .map(PathBuf::from)
-            .as_deref(),
-        std::env::current_exe().ok().as_deref(),
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/rils_builtins/stdlib"),
-    )
-}
-
-pub(crate) fn resolve_language_package_root(
-    configured: Option<&Path>,
-    executable: Option<&Path>,
-    development_root: &Path,
-) -> Result<PathBuf, String> {
-    if let Some(configured) = configured {
-        let package = configured.join("packages/rils_stdlib");
-        if package.join(rils_project::PROJECT_FILE_NAME).is_file() {
-            return Ok(package);
-        }
-        return Err(format!(
-            "RILS_SYSROOT does not contain packages/rils_stdlib/rils.toml: {}",
-            configured.display()
-        ));
-    }
-    executable
-        .into_iter()
-        .flat_map(|path| {
-            path.parent()
-                .map(|parent| {
-                    vec![
-                        parent.join("../lib/rils/packages/rils_stdlib"),
-                        parent.join("../sysroot/packages/rils_stdlib"),
-                    ]
-                })
-                .unwrap_or_default()
-        })
-        .chain(std::iter::once(development_root.to_path_buf()))
-        .map(|path| path.components().collect::<PathBuf>())
-        .find(|path| path.join(rils_project::PROJECT_FILE_NAME).is_file())
-        .ok_or_else(|| {
-            "Rils standard library package was not found beside the analyzer executable".to_owned()
-        })
-}
-
-fn same_directory(left: &Path, right: &Path) -> bool {
-    crate::support::path_to_file_uri(left) == crate::support::path_to_file_uri(right)
 }
 
 pub(crate) fn collect_nested_project_manifests(

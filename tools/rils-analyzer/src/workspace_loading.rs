@@ -6,44 +6,17 @@ impl Server {
         let mut seen = HashSet::new();
         self.projects.clear();
         self.project_paths.take();
-        let stdlib_root = match language_package_root() {
-            Ok(root) => Some(root),
-            Err(error) => {
-                self.show_workspace_error(error)?;
-                None
-            }
-        };
-        if let Some(root) = stdlib_root.as_deref() {
-            match Project::from_language_package(
-                root.join(rils_project::PROJECT_FILE_NAME),
-                LanguagePackageKind::StandardLibrary,
-            ) {
-                Ok(project) => {
-                    seen.insert(project.root().to_path_buf());
-                    self.projects.push(project);
-                }
-                Err(error) => {
-                    self.show_workspace_error(format!("failed to load standard library: {error}"))?
-                }
-            }
-        }
         for root in workspace_roots(initialization) {
-            match workspace::workspace_projects_with_language(&root, stdlib_root.as_deref()) {
+            match workspace::discover_workspace_projects(&root) {
                 Ok(load) => {
                     for error in load.errors {
                         self.show_workspace_error(error)?;
                     }
-                    self.projects
-                        .extend(load.projects.into_iter().filter_map(|mut project| {
-                            if !seen.insert(project.root().to_path_buf()) {
-                                return None;
-                            }
-                            if stdlib_root.is_some() {
-                                project
-                                    .add_language_dependency(LanguagePackageKind::StandardLibrary);
-                            }
-                            Some(project)
-                        }));
+                    self.projects.extend(
+                        load.projects
+                            .into_iter()
+                            .filter(|project| seen.insert(project.root().to_path_buf())),
+                    );
                 }
                 Err(error) => self.show_workspace_error(format!(
                     "failed to load workspace `{}`: {error}",
@@ -90,29 +63,17 @@ impl Server {
         let Some(path) = file_uri_to_path(uri).filter(|path| path.is_file()) else {
             return Ok(false);
         };
-        let Some(mut project) = Project::discover_configured(&path, None)? else {
+        let Some(project) = Project::discover_configured(&path, None)? else {
             return Ok(false);
         };
         if project.module_for_file(&path).is_none() && project.prelude() != Some(path.as_path()) {
             return Ok(false);
-        }
-        if self
-            .projects
-            .iter()
-            .any(|p| p.origin() == ProjectOrigin::Language(LanguagePackageKind::StandardLibrary))
-        {
-            project.add_language_dependency(LanguagePackageKind::StandardLibrary);
         }
         let root_uri = path_to_file_uri(project.root());
         let existing = self
             .projects
             .iter()
             .position(|p| path_to_file_uri(p.root()) == root_uri);
-        if existing.is_some_and(|index| {
-            matches!(self.projects[index].origin(), ProjectOrigin::Language(_))
-        }) {
-            return Ok(false);
-        }
         let files = project_sources(&project).collect::<Vec<_>>();
         let id = self
             .compilation

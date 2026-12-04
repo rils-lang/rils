@@ -56,7 +56,8 @@
   - **链接期模式匹配、零借用抖动引用投影与枚举构造超指令（不改变 `.rilbc` v9 磁盘格式）**：链接期预解析 `Option`/`Result`/用户枚举标签并编译为 16 B `ReadTagSum`/`ReadTagRefSum`/`ReadTagRefU32`，新增 `DropVmRef`/`MoveVmRef`/`CloneVmRef`/`ProjectRefField`/`ConstructEnum1` 与 `BranchEqI32`/`BranchNeI32`（及立即数版本）；窥孔优化消除合成 `match` scrutinee 冗余借用并将字面量探测与 `Copy` 绑定坍缩为零借用 `ReadRefField4`/`8`，大幅提升枚举 `match` 分派、解构绑定与递归树遍历性能。
   - **叶节点 `CallNativeRaw` 零借用融合、单态化集合探测与紧凑集合/字符串热指令（不改变 `.rilbc` v9 磁盘格式）**：纯叶非重入 `CallNativeRaw` 跳过 `frame.pc` 写回与多余计步边界，并将一次性 `BorrowLocalFast` 直接融合进集合/映射接收者与键参数，配合参数前向传播、目标槽位下沉融合及 16 B `StrSliceLen`/`OptionUnwrapOr4/8`/`VecGet4/8`/`RemUsizeImm` 热指令；`HashMap`/`BTreeMap`/`Vec`/`VecDeque`/`BinaryHeap` 链接期跳过无引用元素的逃逸扫描，内建路径免除 `Rc::clone` 并针对 `i32`/`i64`/`usize`/`string`/`&str` 单态化探测、单块直查二分与堆调整，同时消除只读 `Vec` place 索引的 `ContainerBorrowLease` 堆分配。
   - **栈内联零分配游标与 `&str` 切片热指令融合（不改变 `.rilbc` v9 磁盘格式）**：`VmCursor` 由堆装箱改为 `<= 64 B` 栈内联存储（仅脚本 `Dynamic` 游标装箱），`str::split`/`lines` 采用单字节快扫与 SSO `VmString` 模式彻底消除游标与模式堆分配；`Cursor::next` 接入叶节点与 `direct_arg0` 直连融合，`CallNativeRaw + IntoIterator` 直接下沉游标目标并链接期预判 `IterNextData::is_cursor`；新增 `DropStrRef`/`CopyStrRef`（覆盖 `&str` 移动、克隆与共享 reborrow）并融合 `CopyStrRef(Clone) + StrSliceLen` 零克隆取长度，大幅提升字符串切片长度、字符串分割迭代与字符串键集合查询性能。
-- 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、标准库声明包与示例）及 `SHA256SUMS`。
+- 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、文档与示例）及 `SHA256SUMS`。
+- 移除残留的磁盘标准库声明目录 `crates/rils_builtins/stdlib` 与过程宏 crate `rils_builtins_macros`，将模块树、prelude 重导出与变参宏入口迁入 `rils_builtins` 静态 Rust 表；`rils-analyzer`、工具链压缩包与 VS Code VSIX 不再需要携带独立 `packages/rils_stdlib` 或配置 `RILS_SYSROOT`。
 - 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
 
 ### Fixed

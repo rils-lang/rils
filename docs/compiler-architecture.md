@@ -10,7 +10,7 @@
 rils_syntax (+ rils_syntax_macros)
     ├──→ rils_value ──→ rils_native ──→ rils_stdlib (+ rils_stdlib_macros)
     ├──→ rils_host                          ↓
-    ├──→ rils_project                  rils_builtins (+ rils_builtins_macros)
+    ├──→ rils_project                  rils_builtins
     └──────────────────────────┬────────────┘
                                ↓
                          rils_frontend
@@ -33,7 +33,7 @@ rils_syntax (+ rils_syntax_macros)
 - `rils_syntax`（与 `rils_syntax_macros`）：lexer、parser、AST、Span、基础类型表示和语义 ID 类型。
 - `rils_value` / `rils_native`：后端中立的原生值、组合动态布局（`DynamicLayout`/`DynamicValue`）、连续缓冲区与原生注册协议。
 - `rils_stdlib`（与 `rils_stdlib_macros`）：可信 Rust 标准库定义源；`#[decl_rils]` 把同一份 Rust 定义交给元信息目录与原生桥接生成器。
-- `rils_builtins`（与 `rils_builtins_macros`）：公开的标准库声明目录、文档与符号路径；绝大多数类型、trait、集合、数值、字符串和 IO/FS 声明均由 `rils_stdlib` 生成，仅保留极少模块树、prelude 变体和变参宏入口声明。
+- `rils_builtins`：公开的标准库声明目录、文档与符号路径；类型、trait、集合、数值、字符串和 IO/FS 声明均由 `rils_stdlib` 生成，模块树、prelude 重导出与变参宏入口由静态 Rust 表提供，不再包含外部 `.rils` 声明目录。
 - `rils_host`：Host Contract、Host 类型与函数声明、ABI 常量，以及 Manifest 编解码和验证。
 - `rils_project`：`rils.toml` 解析、模块目录发现与依赖包图。
 - `rils_frontend`：源码数据库、模块索引、静态分析、名称与调用解析、类型推断、所有权和引用逃逸检查。
