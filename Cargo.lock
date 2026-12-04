@@ -264,6 +264,7 @@ version = "0.5.0"
 dependencies = [
  "rils_bytecode",
  "rils_execution",
+ "rils_host_macros",
  "rils_runtime",
 ]
 
@@ -375,6 +376,18 @@ version = "0.5.0"
 dependencies = [
  "rils_syntax",
  "serde_json",
+]
+
+[[package]]
+name = "rils_host_macros"
+version = "0.5.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "rils",
+ "rils_bytecode",
+ "rils_native",
+ "syn 2.0.117",
 ]
 
 [[package]]

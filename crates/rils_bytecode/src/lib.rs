@@ -82,6 +82,7 @@ pub use incremental::{
     IncrementalLibraryOutput, compile_file_cached, compile_library_cached,
 };
 pub use library::{LibraryFormatError, RilsLibrary};
+pub use rils_frontend::types::Type;
 pub use rils_host::{
     HOST_CONTRACT_ABI_VERSION, HOST_CONTRACT_HASH_ALGORITHM, HOST_MANIFEST_FORMAT_VERSION,
     HOST_MANIFEST_HEADER_SIZE, HOST_MANIFEST_JSON_FORMAT_VERSION, HOST_MANIFEST_JSON_MAX_BYTES,

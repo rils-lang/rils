@@ -1,0 +1,28 @@
+[package]
+autotests = false
+name = "rils_host_macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Optional derive macros for strongly-typed Rust host structs in Rils"
+license.workspace = true
+repository.workspace = true
+include = ["/Cargo.toml", "/README.md", "/src/**"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "2.0", features = ["full"] }
+
+[dev-dependencies]
+rils = { path = "../..", features = ["derive"] }
+rils_bytecode.workspace = true
+rils_native.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

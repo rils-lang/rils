@@ -30,6 +30,16 @@ pub(in crate::image) fn typed_type_matches(expected: &Type, actual: &Type) -> bo
                     .all(|(e, a)| typed_type_matches(e, a))
         }
         (
+            Type::Array {
+                element: ee,
+                length: el,
+            },
+            Type::Array {
+                element: ae,
+                length: al,
+            },
+        ) => el == al && typed_type_matches(ee, ae),
+        (
             Type::Reference {
                 mutable: em,
                 inner: ei,
@@ -162,6 +172,154 @@ mod tests {
         unsafe {
             ptr::read(&ref_n).drop_ref();
             ptr::read(&ref_s).drop_ref();
+        }
+    }
+
+    #[test]
+    fn from_rils_ref_reads_composites_without_consuming_targets() {
+        let source = r#"
+            pub fn probe(
+                opt: &Option<string>,
+                res: &Result<i32, string>,
+                tup: &(i32, string),
+                arr: &[i32; 3],
+                vec: &Vec<string>
+            ) -> usize {
+                opt;
+                res;
+                tup;
+                arr;
+                vec.len()
+            }
+        "#;
+        let module = compile(source).unwrap();
+        let linked = module.link(&BytecodeHost::standard()).unwrap();
+        let opt_id = linked
+            .layout_table()
+            .layout_id(&Option::<String>::rils_type())
+            .unwrap();
+        let res_id = linked
+            .layout_table()
+            .layout_id(&Result::<i32, String>::rils_type())
+            .unwrap();
+        let tup_id = linked
+            .layout_table()
+            .layout_id(&<(i32, String)>::rils_type())
+            .unwrap();
+        let arr_id = linked
+            .layout_table()
+            .layout_id(&<[i32; 3]>::rils_type())
+            .unwrap();
+        let vec_id = linked
+            .layout_table()
+            .layout_id(&Vec::<String>::rils_type())
+            .unwrap();
+
+        let mut state = VmState::new(None, ExecutionLimits::default());
+        let mut vm = VirtualMachine::from_linked(&linked.inner, &mut state);
+        let mut ctx = VmRawContext {
+            vm: &mut vm,
+            span: Span::default(),
+        };
+
+        let mut opt_buf = [0u128; 4];
+        let mut res_buf = [0u128; 4];
+        let mut tup_buf = [0u128; 4];
+        let mut arr_buf = [0u128; 4];
+        let mut vec_buf = [0u128; 4];
+
+        unsafe {
+            Some("hello".to_owned())
+                .write_to_slot(opt_buf.as_mut_ptr().cast::<u8>(), opt_id, &mut ctx)
+                .unwrap();
+            Result::<i32, String>::Err("oops".to_owned())
+                .write_to_slot(res_buf.as_mut_ptr().cast::<u8>(), res_id, &mut ctx)
+                .unwrap();
+            (7i32, "pair".to_owned())
+                .write_to_slot(tup_buf.as_mut_ptr().cast::<u8>(), tup_id, &mut ctx)
+                .unwrap();
+            [10i32, 20, 30]
+                .write_to_slot(arr_buf.as_mut_ptr().cast::<u8>(), arr_id, &mut ctx)
+                .unwrap();
+            vec!["a".to_owned(), "bc".to_owned()]
+                .write_to_slot(vec_buf.as_mut_ptr().cast::<u8>(), vec_id, &mut ctx)
+                .unwrap();
+
+            // Read twice via FromRilsRef to prove the original slots are never moved/consumed.
+            for _ in 0..2 {
+                assert_eq!(
+                    Option::<String>::read_from_ref(
+                        opt_buf.as_ptr().cast::<u8>(),
+                        opt_id,
+                        &mut ctx
+                    )
+                    .unwrap(),
+                    Some("hello".to_owned())
+                );
+                assert_eq!(
+                    Result::<i32, String>::read_from_ref(
+                        res_buf.as_ptr().cast::<u8>(),
+                        res_id,
+                        &mut ctx
+                    )
+                    .unwrap(),
+                    Err("oops".to_owned())
+                );
+                assert_eq!(
+                    <(i32, String)>::read_from_ref(tup_buf.as_ptr().cast::<u8>(), tup_id, &mut ctx)
+                        .unwrap(),
+                    (7, "pair".to_owned())
+                );
+                assert_eq!(
+                    <[i32; 3]>::read_from_ref(arr_buf.as_ptr().cast::<u8>(), arr_id, &mut ctx)
+                        .unwrap(),
+                    [10, 20, 30]
+                );
+                assert_eq!(
+                    Vec::<String>::read_from_ref(vec_buf.as_ptr().cast::<u8>(), vec_id, &mut ctx)
+                        .unwrap(),
+                    vec!["a".to_owned(), "bc".to_owned()]
+                );
+            }
+
+            // Finally consume and drop cleanly via FromRilsSlot.
+            assert_eq!(
+                Option::<String>::read_from_slot(
+                    opt_buf.as_mut_ptr().cast::<u8>(),
+                    opt_id,
+                    &mut ctx
+                )
+                .unwrap(),
+                Some("hello".to_owned())
+            );
+            assert_eq!(
+                Result::<i32, String>::read_from_slot(
+                    res_buf.as_mut_ptr().cast::<u8>(),
+                    res_id,
+                    &mut ctx
+                )
+                .unwrap(),
+                Err("oops".to_owned())
+            );
+            assert_eq!(
+                <(i32, String)>::read_from_slot(
+                    tup_buf.as_mut_ptr().cast::<u8>(),
+                    tup_id,
+                    &mut ctx
+                )
+                .unwrap(),
+                (7, "pair".to_owned())
+            );
+            assert_eq!(
+                <[i32; 3]>::read_from_slot(arr_buf.as_mut_ptr().cast::<u8>(), arr_id, &mut ctx)
+                    .unwrap(),
+                [10, 20, 30]
+            );
+            assert_eq!(
+                Vec::<String>::read_from_slot(vec_buf.as_mut_ptr().cast::<u8>(), vec_id, &mut ctx)
+                    .unwrap(),
+                vec!["a".to_owned(), "bc".to_owned()]
+            );
         }
     }
 }

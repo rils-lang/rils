@@ -369,6 +369,19 @@ unsafe impl FromRilsSlot for RefStr {
     }
 }
 
+unsafe impl FromRilsRef for RefStr {
+    #[inline]
+    unsafe fn read_from_ref(
+        target: *const u8,
+        inner_layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let text =
+            unsafe { ctx.read_str_ref_slot(target, inner_layout) }.map_err(|err| err.message)?;
+        Ok(RefStr(text))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Option<T>, Result<T, E>, Tuples, Vec<T>, and dynamic RilsValue
 // ---------------------------------------------------------------------------
@@ -425,6 +438,29 @@ unsafe impl<T: FromRilsSlot> FromRilsSlot for Option<T> {
     }
 }
 
+unsafe impl<T: FromRilsRef> FromRilsRef for Option<T> {
+    unsafe fn read_from_ref(
+        target: *const u8,
+        inner_layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let (item_layout, item_offset) = ctx
+            .option_layout(inner_layout)
+            .ok_or_else(|| "layout mismatch: expected &Option<T>".to_owned())?;
+        let tag = unsafe { *target };
+        match tag {
+            0 => Ok(None),
+            1 => {
+                let item = unsafe {
+                    T::read_from_ref(target.add(item_offset as usize), item_layout, ctx)?
+                };
+                Ok(Some(item))
+            }
+            _ => Err(format!("invalid Option discriminant `{tag}`")),
+        }
+    }
+}
+
 impl<T: RilsType, E: RilsType> RilsType for Result<T, E> {
     fn rils_type() -> Type {
         Type::Result(Box::new(T::rils_type()), Box::new(E::rils_type()))
@@ -471,6 +507,25 @@ unsafe impl<T: FromRilsSlot, E: FromRilsSlot> FromRilsSlot for Result<T, E> {
         match tag {
             0 => Ok(Ok(unsafe { T::read_from_slot(payload, ok_layout, ctx)? })),
             1 => Ok(Err(unsafe { E::read_from_slot(payload, err_layout, ctx)? })),
+            _ => Err(format!("invalid Result discriminant `{tag}`")),
+        }
+    }
+}
+
+unsafe impl<T: FromRilsRef, E: FromRilsRef> FromRilsRef for Result<T, E> {
+    unsafe fn read_from_ref(
+        target: *const u8,
+        inner_layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let (ok_layout, err_layout, payload_offset) = ctx
+            .result_layout(inner_layout)
+            .ok_or_else(|| "layout mismatch: expected &Result<T, E>".to_owned())?;
+        let tag = unsafe { ptr::read(target.cast::<u32>()) };
+        let payload = unsafe { target.add(payload_offset as usize) };
+        match tag {
+            0 => Ok(Ok(unsafe { T::read_from_ref(payload, ok_layout, ctx)? })),
+            1 => Ok(Err(unsafe { E::read_from_ref(payload, err_layout, ctx)? })),
             _ => Err(format!("invalid Result discriminant `{tag}`")),
         }
     }
@@ -544,6 +599,22 @@ macro_rules! impl_tuple_slot {
                 Ok(($($v,)+))
             }
         }
+
+        unsafe impl<$($T: FromRilsRef),+> FromRilsRef for ($($T,)+) {
+            unsafe fn read_from_ref(
+                target: *const u8,
+                inner_layout: LayoutId,
+                ctx: &mut dyn RawVmContext,
+            ) -> Result<Self, String> {
+                $(
+                    let (f_layout, f_off) = ctx
+                        .tuple_field_layout(inner_layout, $idx)
+                        .ok_or_else(|| format!("layout mismatch: missing tuple field {}", $idx))?;
+                    let $v = unsafe { $T::read_from_ref(target.add(f_off as usize), f_layout, ctx)? };
+                )+
+                Ok(($($v,)+))
+            }
+        }
     };
 }
 
@@ -602,6 +673,122 @@ unsafe impl<T: FromRilsSlot> FromRilsSlot for Vec<T> {
         }
         .map_err(|err| err.message)?;
         Ok(out)
+    }
+}
+
+unsafe impl<T: FromRilsRef> FromRilsRef for Vec<T> {
+    unsafe fn read_from_ref(
+        target: *const u8,
+        inner_layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let elem_layout = ctx
+            .vec_elem_layout(inner_layout)
+            .ok_or_else(|| "layout mismatch: expected &Vec<T>".to_owned())?;
+        let mut out = Vec::new();
+        unsafe {
+            ctx.read_vec_ref_slot(target, inner_layout, &mut |elem_src, inner_ctx| {
+                out.push(T::read_from_ref(elem_src, elem_layout, inner_ctx)?);
+                Ok(())
+            })
+        }
+        .map_err(|err| err.message)?;
+        Ok(out)
+    }
+}
+
+impl<T: RilsType, const N: usize> RilsType for [T; N] {
+    fn rils_type() -> Type {
+        Type::Array {
+            element: Box::new(T::rils_type()),
+            length: N,
+        }
+    }
+}
+
+unsafe impl<T: IntoRilsSlot, const N: usize> IntoRilsSlot for [T; N] {
+    unsafe fn write_to_slot(
+        self,
+        dst: *mut u8,
+        layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<(), String> {
+        let Some((elem_layout, length, stride)) = ctx.array_layout(layout) else {
+            return Err(format!("layout mismatch: expected fixed array [T; {N}]"));
+        };
+        if length != N {
+            return Err(format!(
+                "layout mismatch: expected array of length {N}, found {length}"
+            ));
+        }
+        let stride = stride as usize;
+        for (i, item) in self.into_iter().enumerate() {
+            if let Err(err) = unsafe { item.write_to_slot(dst.add(i * stride), elem_layout, ctx) } {
+                for j in (0..i).rev() {
+                    unsafe { ctx.drop_slot_in_place(dst.add(j * stride), elem_layout) };
+                }
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+}
+
+unsafe impl<T: FromRilsSlot, const N: usize> FromRilsSlot for [T; N] {
+    unsafe fn read_from_slot(
+        src: *mut u8,
+        layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let Some((elem_layout, length, stride)) = ctx.array_layout(layout) else {
+            unsafe { ctx.drop_slot_in_place(src, layout) };
+            return Err(format!("layout mismatch: expected fixed array [T; {N}]"));
+        };
+        if length != N {
+            unsafe { ctx.drop_slot_in_place(src, layout) };
+            return Err(format!(
+                "layout mismatch: expected array of length {N}, found {length}"
+            ));
+        }
+        let stride = stride as usize;
+        let mut out = Vec::with_capacity(N);
+        for i in 0..N {
+            match unsafe { T::read_from_slot(src.add(i * stride), elem_layout, ctx) } {
+                Ok(val) => out.push(val),
+                Err(err) => {
+                    for j in (i + 1)..N {
+                        unsafe { ctx.drop_slot_in_place(src.add(j * stride), elem_layout) };
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        out.try_into()
+            .map_err(|_| format!("internal error converting Vec into [T; {N}]"))
+    }
+}
+
+unsafe impl<T: FromRilsRef, const N: usize> FromRilsRef for [T; N] {
+    unsafe fn read_from_ref(
+        target: *const u8,
+        inner_layout: LayoutId,
+        ctx: &mut dyn RawVmContext,
+    ) -> Result<Self, String> {
+        let Some((elem_layout, length, stride)) = ctx.array_layout(inner_layout) else {
+            return Err(format!("layout mismatch: expected fixed array &[T; {N}]"));
+        };
+        if length != N {
+            return Err(format!(
+                "layout mismatch: expected array of length {N}, found {length}"
+            ));
+        }
+        let stride = stride as usize;
+        let mut out = Vec::with_capacity(N);
+        for i in 0..N {
+            out.push(unsafe { T::read_from_ref(target.add(i * stride), elem_layout, ctx)? });
+        }
+        out.try_into()
+            .map_err(|_| format!("internal error converting Vec into [T; {N}]"))
     }
 }
 
