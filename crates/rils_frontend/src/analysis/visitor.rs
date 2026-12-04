@@ -649,31 +649,49 @@ impl Analyzer {
                         });
                     }
                 }
-                if let [type_name, member] = semantic_segments {
-                    let owner = if type_name == "Self" {
+                if let Some((member, owner_segments)) = semantic_segments
+                    .split_last()
+                    .filter(|(_, owner)| !owner.is_empty())
+                {
+                    let owner = if owner_segments == ["Self"] {
                         self.self_types.last().and_then(Clone::clone)
                     } else {
-                        Some(type_name.clone())
+                        Some(owner_segments.join("::"))
                     };
-                    if let Some(method) = owner.and_then(|owner| {
+                    let owner_arguments = match expression {
+                        Expr::GenericPath { arguments, .. } => arguments.as_slice(),
+                        _ => &[],
+                    };
+                    let resolved_method = owner.and_then(|owner| {
                         self.inherent_methods
                             .get(member)
                             .and_then(|methods| methods.iter().find(|method| method.owner == owner))
-                            .cloned()
-                    }) {
+                            .map(|method| {
+                                (method.span, method.detail.clone(), method.owner.clone())
+                            })
+                            .or_else(|| {
+                                self.declaration_types.associated_inherent_method_info(
+                                    &owner,
+                                    owner_arguments,
+                                    &self.module_path,
+                                    member,
+                                )
+                            })
+                    });
+                    if let Some((definition_span, detail, owner_name)) = resolved_method {
                         self.result.symbols.push(SymbolOccurrence {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
                             span: member_name_span(*span, member),
-                            definition_span: Some(method.span),
+                            definition_span: Some(definition_span),
                             symbol_id: None,
                             definition_id: None,
                             kind: SymbolKind::Method,
                             is_definition: false,
                             inferred_type: None,
-                            detail: Some(method.detail),
-                            container: Some(SymbolContainer::Type(method.owner)),
+                            detail: Some(detail),
+                            container: Some(SymbolContainer::Type(owner_name)),
                         });
                     }
                 }

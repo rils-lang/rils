@@ -11,21 +11,29 @@ use rils_builtins::ReceiverMode;
 #[derive(Clone, Debug)]
 pub(super) struct InherentMethod {
     pub receiver: Option<ReceiverMode>,
+    pub(super) receiver_type: Option<Type>,
     pub(super) definition: Span,
-    signature: Type,
+    pub(super) signature: Type,
+    pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
     generics: Vec<String>,
-    detail: String,
+    pub(super) detail: String,
 }
 
 impl From<&ImplMethod> for InherentMethod {
     fn from(method: &ImplMethod) -> Self {
         Self {
             receiver: receivers::source_receiver(&method.parameters),
+            receiver_type: method
+                .parameters
+                .first()
+                .filter(|p| p.name == "self")
+                .and_then(|p| p.type_annotation.clone()),
             definition: method.name_span,
             signature: signature_template(
                 &method.parameters,
                 method.return_type.clone().unwrap_or(Type::Unknown),
             ),
+            generic_parameters: method.generic_parameters.clone(),
             generics: method
                 .generic_parameters
                 .iter()
@@ -62,24 +70,86 @@ impl DeclarationTypeResolver {
             .map(|method| method.definition)
     }
 
+    pub(crate) fn associated_inherent_method_info(
+        &self,
+        owner: &str,
+        owner_arguments: &[Type],
+        module: &[String],
+        member: &str,
+    ) -> Option<(Span, String, String)> {
+        let mut resolved = self.associated_owner(
+            &Type::Named {
+                name: owner.to_owned(),
+                arguments: owner_arguments.to_vec(),
+            },
+            module,
+        );
+        let Type::Named {
+            name: canonical_owner,
+            arguments,
+        } = &mut resolved
+        else {
+            return None;
+        };
+        if self.traits.contains_key(canonical_owner.as_str()) {
+            return None;
+        }
+        let canonical_owner = canonical_owner.clone();
+        if arguments.is_empty()
+            && let Some(declaration) = self.type_parameters.get(&canonical_owner)
+        {
+            arguments.extend(
+                declaration
+                    .parameters
+                    .iter()
+                    .map(|p| Type::Variable(format!("#owner:{canonical_owner}:{}", p.name))),
+            );
+        }
+        let mut matches = self.inherent_methods.iter().filter_map(|decl| {
+            let (method, _) = decl.matching_method(self, &resolved, member)?;
+            Some((method.definition, method.detail.clone()))
+        });
+        if let Some((span, detail)) = matches.next() {
+            return matches
+                .next()
+                .is_none()
+                .then_some((span, detail, canonical_owner));
+        }
+        let mut by_owner = self.inherent_methods.iter().filter_map(|decl| {
+            let method = decl.methods.get(member)?;
+            let Type::Named { name, .. } = self.resolve(&decl.target, &decl.module) else {
+                return None;
+            };
+            (name == canonical_owner).then(|| (method.definition, method.detail.clone()))
+        });
+        let (span, detail) = by_owner.next()?;
+        by_owner
+            .next()
+            .is_none()
+            .then_some((span, detail, canonical_owner))
+    }
+
     pub(crate) fn source_method_instance(
         &self,
         target: &Type,
         name: &str,
     ) -> Option<receivers::SourceMethodInstance> {
-        let mut inherent = self
-            .inherent_methods
-            .iter()
-            .filter_map(|decl| decl.matching_method(self, target, name));
-        if let Some((method, bindings)) = inherent.next() {
-            return inherent
-                .next()
-                .is_none()
-                .then_some(receivers::SourceMethodInstance {
-                    definition: method.definition,
-                    bindings,
-                    missing_bounds: Vec::new(),
-                });
+        let mut inherent = self.inherent_methods.iter().filter_map(|decl| {
+            let (method, bindings) = decl.matching_method(self, target, name)?;
+            Some((decl, method, bindings))
+        });
+        if let Some((decl, method, bindings)) = inherent.next() {
+            if inherent.next().is_some() {
+                return None;
+            }
+            let (signature, receiver) = decl.resolved_method_types(self, method);
+            return Some(receivers::SourceMethodInstance {
+                definition: method.definition,
+                bindings,
+                missing_bounds: Vec::new(),
+                signature: Some(signature),
+                receiver,
+            });
         }
         let candidates = self.member_candidates(target, name)?;
         let mut eligible = candidates
@@ -94,6 +164,8 @@ impl DeclarationTypeResolver {
             definition: declaration.method_locations.get(name)?.1,
             bindings: self.implementation_bindings(declaration, target, Some(required))?,
             missing_bounds: Vec::new(),
+            signature: None,
+            receiver: None,
         })
     }
 

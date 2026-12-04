@@ -1,0 +1,29 @@
+use crate::models::{AliasCounter, Boxed, Counter, Token};
+
+fn run() -> i32 {
+    let mut c = Counter::new(4);
+    c.bump(2);
+    let s1 = c.score();
+    let s2 = Counter::score(&c);
+    let s3 = crate::models::Counter::score(&c);
+
+    let c2 = crate::models::Counter::new(5);
+    let c3 = AliasCounter::new(3);
+    let merged = c.combine(&c2);
+    let tagged = merged.with_tag(true);
+    let tag_bonus = if tagged.0 { tagged.1 } else { 0 };
+
+    let make = Counter::new;
+    let made = make(2).into_value();
+
+    let b1 = Boxed::new(10);
+    let b2 = Boxed::<i32>::new(20);
+    let pair = b1.dup();
+    let box_sum = *b1.get() + pair.0 + pair.1 + b2.into_inner();
+
+    let tok = Token::num(7).unwrap_or_zero();
+
+    s1 + s2 + s3 + c3.into_value() + tag_bonus + made + box_sum + tok
+}
+
+run()
