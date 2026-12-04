@@ -87,6 +87,7 @@ mod string_default;
 mod structural_sequences;
 mod sum_shadowing;
 mod sum_symbol_identity;
+mod temp_receiver_and_min_neg;
 mod trait_contract_identity;
 mod trait_impl_targets;
 mod typed_host_api;

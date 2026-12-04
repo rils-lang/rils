@@ -244,19 +244,49 @@ impl<'a> Lexer<'a> {
                 text.parse()
                     .map_err(|_| self.error("invalid f32 literal".into()))?,
             ),
-            (false, "") => TokenKind::Integer(
-                text.parse()
-                    .map_err(|_| self.error("integer literal is out of range".into()))?,
-            ),
-            (false, "i32") => TokenKind::I32(
-                text.parse()
-                    .map_err(|_| self.error("i32 literal is out of range".into()))?,
-            ),
-            (false, "i8") => TokenKind::I8(text.parse().map_err(|_| invalid())?),
-            (false, "i16") => TokenKind::I16(text.parse().map_err(|_| invalid())?),
-            (false, "i64") => TokenKind::I64(text.parse().map_err(|_| invalid())?),
-            (false, "i128") => TokenKind::I128(text.parse().map_err(|_| invalid())?),
-            (false, "isize") => TokenKind::Isize(text.parse().map_err(|_| invalid())?),
+            (false, "") => match text.parse::<i128>() {
+                Ok(value) => TokenKind::Integer(value),
+                Err(_) if text.parse::<u128>().ok() == Some(i128::MIN.unsigned_abs()) => {
+                    TokenKind::SignedMinMagnitude(None)
+                }
+                Err(_) => return Err(self.error("integer literal is out of range".into())),
+            },
+            (false, "i8") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::I8,
+                i8::MIN.unsigned_abs() as u128,
+                TokenKind::I8,
+            )?,
+            (false, "i16") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::I16,
+                i16::MIN.unsigned_abs() as u128,
+                TokenKind::I16,
+            )?,
+            (false, "i32") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::I32,
+                i32::MIN.unsigned_abs() as u128,
+                TokenKind::I32,
+            )?,
+            (false, "i64") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::I64,
+                i64::MIN.unsigned_abs() as u128,
+                TokenKind::I64,
+            )?,
+            (false, "i128") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::I128,
+                i128::MIN.unsigned_abs(),
+                TokenKind::I128,
+            )?,
+            (false, "isize") => self.signed_integer_token(
+                text,
+                crate::types::IntegerType::Isize,
+                isize::MIN.unsigned_abs() as u128,
+                TokenKind::Isize,
+            )?,
             (false, "u8") => TokenKind::U8(text.parse().map_err(|_| invalid())?),
             (false, "u16") => TokenKind::U16(text.parse().map_err(|_| invalid())?),
             (false, "u32") => TokenKind::U32(text.parse().map_err(|_| invalid())?),
@@ -267,6 +297,25 @@ impl<'a> Lexer<'a> {
         };
         self.add(kind);
         Ok(())
+    }
+
+    fn signed_integer_token<T>(
+        &self,
+        text: &str,
+        ty: crate::types::IntegerType,
+        min_magnitude: u128,
+        wrap: fn(T) -> TokenKind,
+    ) -> Result<TokenKind, LexError>
+    where
+        T: std::str::FromStr,
+    {
+        match text.parse::<T>() {
+            Ok(value) => Ok(wrap(value)),
+            Err(_) if text.parse::<u128>().ok() == Some(min_magnitude) => {
+                Ok(TokenKind::SignedMinMagnitude(Some(ty)))
+            }
+            Err(_) => Err(self.error(format!("{ty} literal is out of range"))),
+        }
     }
 
     fn identifier(&mut self) {

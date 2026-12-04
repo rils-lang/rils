@@ -211,6 +211,27 @@ impl Parser<'_> {
             });
         }
         if let Some(token) = self.take(&TokenKind::Minus) {
+            if !self.is_at_end()
+                && !matches!(
+                    self.stream
+                        .cursor_at(self.position + 1)
+                        .peek()
+                        .map(|next| &next.kind),
+                    Some(
+                        TokenKind::Dot
+                            | TokenKind::LeftParen
+                            | TokenKind::LeftBracket
+                            | TokenKind::Question
+                    )
+                )
+                && let Some(value) = negated_scalar_literal(&self.peek().kind)
+            {
+                let number = self.advance().clone();
+                return Ok(Expr::Literal {
+                    value,
+                    span: token.span.merge(number.span),
+                });
+            }
             let operand = self.unary()?;
             let span = token.span.merge(operand.span());
             return Ok(Expr::Unary {
@@ -328,6 +349,12 @@ impl Parser<'_> {
         if let Some(value) = scalar_literal(&token.kind) {
             return Ok(Expr::Literal {
                 value,
+                span: token.span,
+            });
+        }
+        if let TokenKind::SignedMinMagnitude(ty) = token.kind {
+            return Err(ParseError {
+                message: signed_min_out_of_range_message(ty),
                 span: token.span,
             });
         }

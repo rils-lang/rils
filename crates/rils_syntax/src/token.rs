@@ -52,6 +52,7 @@ pub enum TokenKind {
     F64(f64),
     Char(char),
     Integer(i128),
+    SignedMinMagnitude(Option<crate::types::IntegerType>),
     Float(f64),
     String(String),
     Let,
@@ -134,7 +135,8 @@ impl TokenKind {
             | Self::U64(_)
             | Self::U128(_)
             | Self::Usize(_)
-            | Self::Integer(_) => "integer",
+            | Self::Integer(_)
+            | Self::SignedMinMagnitude(_) => "integer",
             Self::F32(_) | Self::F64(_) | Self::Float(_) => "f64",
             Self::Char(_) => "char",
             Self::String(_) => "string",
