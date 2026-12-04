@@ -17,9 +17,29 @@ struct Snapshot {
 }
 
 impl DeclarationIdentities {
-    pub(crate) fn same_bindings(&self, other: &Self) -> bool {
-        self.0.definitions == other.0.definitions
-            && self.0.implementations == other.0.implementations
+    pub(crate) fn changed_sources(&self, other: &Self) -> std::collections::HashSet<SourceId> {
+        let mut changed = std::collections::HashSet::new();
+        for (span, id) in &self.0.definitions {
+            if other.0.definitions.get(span) != Some(id) {
+                changed.insert(span.source);
+            }
+        }
+        for (span, id) in &other.0.definitions {
+            if self.0.definitions.get(span) != Some(id) {
+                changed.insert(span.source);
+            }
+        }
+        for (span, id) in &self.0.implementations {
+            if other.0.implementations.get(span) != Some(id) {
+                changed.insert(span.source);
+            }
+        }
+        for (span, id) in &other.0.implementations {
+            if self.0.implementations.get(span) != Some(id) {
+                changed.insert(span.source);
+            }
+        }
+        changed
     }
     pub(crate) fn definition(&self, span: Span) -> Option<DefId> {
         self.0.definitions.get(&span).copied()

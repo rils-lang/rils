@@ -456,7 +456,7 @@ impl ProgramLowerer {
         }
         declarations.sort_by_key(|(id, _)| *id);
         let module_bindings =
-            module_bindings::ModuleBindings::new(&self.declaration_types, &self.def_map);
+            module_bindings::ModuleBindings::new(&self.declaration_types, &self.def_map, &[]);
         let generated = GeneratedFunctions {
             module_bindings: Rc::new(RefCell::new(module_bindings)),
             concrete_types: Rc::new(RefCell::new(HashSet::new())),

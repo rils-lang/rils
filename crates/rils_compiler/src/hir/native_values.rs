@@ -1,7 +1,7 @@
 //! Lower native associated function values through ordinary typed HIR functions.
 use super::*;
 
-pub(super) type NativeFunctionInstances = HashMap<(&'static str, Type), FunctionId>;
+pub(super) type NativeFunctionInstances = HashMap<(String, Type), FunctionId>;
 
 impl FunctionLowerer<'_> {
     pub(super) fn native_associated_symbol(
@@ -64,7 +64,7 @@ impl FunctionLowerer<'_> {
 
     pub(super) fn ensure_native_function_value(
         &self,
-        symbol: &'static str,
+        symbol: &str,
         signature: &Type,
         span: Span,
     ) -> Result<FunctionId, CompileError> {
@@ -83,7 +83,7 @@ impl FunctionLowerer<'_> {
             &parameters.iter().cloned().map(Some).collect::<Vec<_>>(),
             span,
         )?;
-        let key = (symbol, signature.clone());
+        let key = (symbol.to_owned(), signature.clone());
         if let Some(function) = self.generated.native_instances.borrow().get(&key).copied() {
             return Ok(function);
         }

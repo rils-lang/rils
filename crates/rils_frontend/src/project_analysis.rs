@@ -1,6 +1,7 @@
 use crate::exports::{collect_package_exports, resolve_package_reexports};
 use std::collections::{HashMap, HashSet};
 mod module_cache;
+mod module_deps;
 mod snapshot;
 pub(crate) use module_cache::ModuleCache;
 use module_cache::Pass;
@@ -148,7 +149,7 @@ fn analyze_project_snapshot(
     };
     let mut first_pass = cache
         .as_deref_mut()
-        .map(|cache| cache.first.for_exports(&exports));
+        .map(|cache| cache.first.for_exports(&exports, &units, &cache.unit_deps));
     let mut resolved_exports = inherited_exports.clone();
     for (index, unit @ (_, path, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(first_pass.as_deref_mut(), index, || {
@@ -176,9 +177,11 @@ fn analyze_project_snapshot(
         &declaration_types.packages,
     ));
     let mut documents = HashMap::new();
-    let mut second_pass = cache
-        .as_deref_mut()
-        .map(|cache| cache.second.for_exports(&resolved_exports));
+    let mut second_pass = cache.as_deref_mut().map(|cache| {
+        cache
+            .second
+            .for_exports(&resolved_exports, &units, &cache.unit_deps)
+    });
     for (index, unit @ (source, _, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(second_pass.as_deref_mut(), index, || {
             analyze_unit(unit, &resolved_exports)
