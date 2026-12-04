@@ -90,7 +90,7 @@ pub(super) fn collect_trait_callables(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum ReceiverMode {
     Owned,
     Reference { mutable: bool },

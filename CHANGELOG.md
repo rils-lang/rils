@@ -43,6 +43,7 @@
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。
 - `rils_native` 新增面向线性栈帧的零装箱原生 ABI 原语（`RawSlot`、`RawLayoutView`、`RawNativeError`、`RawCursorVTable`、`RawVmContext`、`RawNativeFn`），解释器继续沿用既有 `NativeCallContext`。
 - 新增零 `Value` 装箱强类型 Rust 宿主嵌入 API：`RilsType`、`IntoRilsSlot`、`FromRilsSlot`、`FromRilsRef`、`RefArg<T>`、`RilsArgs`、`RilsHostArgs`、`TypedFn<Args, Ret>`（通过 `LinkedBytecode::typed_fn` / `VmInstance::typed_fn` 查找期一次校验签名并缓存布局）、`VmInstance::call_dynamic`，以及 `BytecodeHost::register_typed`、`register_typed_fallible` 与面向底层宿主/下游 C ABI 的 `register_raw_host_function`（支持标量、`String`/`&str`、`Option`/`Result`、元组、`Vec<T>`、`RilsValue` 混用及同栈可重入脚本调用）。
+- 新增主仓库三层增量字节码编译能力：Rust API 新增 `IncrementalCompiler`、`compile_file_cached`、`compile_library_cached`、`IncrementalBuildOutput`、`IncrementalLibraryOutput`、`IncrementalBuildStats` 与 `IncrementalCacheStatus`（支持内存与磁盘 `.rilbc`/`.rilslib` Tier 1 产物缓存、持久化前端 `ModuleCache` 以及进程内逐函数 MIR 缓存 Tier 2，不改变 `.rilbc` v9 磁盘格式）；CLI `rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`，产物字节未变时跳过重写以保留文件 mtime。
 
 ### Changed
 
@@ -58,6 +59,7 @@
   - **栈内联零分配游标与 `&str` 切片热指令融合（不改变 `.rilbc` v9 磁盘格式）**：`VmCursor` 由堆装箱改为 `<= 64 B` 栈内联存储（仅脚本 `Dynamic` 游标装箱），`str::split`/`lines` 采用单字节快扫与 SSO `VmString` 模式彻底消除游标与模式堆分配；`Cursor::next` 接入叶节点与 `direct_arg0` 直连融合，`CallNativeRaw + IntoIterator` 直接下沉游标目标并链接期预判 `IterNextData::is_cursor`；新增 `DropStrRef`/`CopyStrRef`（覆盖 `&str` 移动、克隆与共享 reborrow）并融合 `CopyStrRef(Clone) + StrSliceLen` 零克隆取长度，大幅提升字符串切片长度、字符串分割迭代与字符串键集合查询性能。
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、文档与示例）及 `SHA256SUMS`。
 - 移除残留的磁盘标准库声明目录 `crates/rils_builtins/stdlib` 与过程宏 crate `rils_builtins_macros`，将模块树、prelude 重导出与变参宏入口迁入 `rils_builtins` 静态 Rust 表；`rils-analyzer`、工具链压缩包与 VS Code VSIX 不再需要携带独立 `packages/rils_stdlib` 或配置 `RILS_SYSROOT`。
+- 字节码编译接入单遍前端分析（预先幂等挂载标准库字节码 `impl`，无 trait 默认方法调用时免除第二遍全项目前端分析），并将 `rils_frontend` `ModuleCache` 方法体豁免扩展至 `impl` 方法体与内联 `mod`。
 - 将宿主无关的 C ABI（`rils_capi`）、`.NET Standard 2.1` C# facade（`Rils.CSharp`）及对应绑定/构建/Unity 导出脚本拆出至独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)，按稳定发布的 Rils 版本演进。
 
 ### Fixed

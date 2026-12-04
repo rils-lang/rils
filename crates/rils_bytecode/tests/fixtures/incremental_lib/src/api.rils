@@ -1,0 +1,5 @@
+use crate::base::base_value;
+
+pub fn compute(x: i32) -> i32 {
+    base_value() + x * 2
+}

@@ -108,6 +108,29 @@ impl FunctionLowerer<'_> {
                 span,
             ));
         }
+        let function =
+            self.ensure_import_function_value(name, declared, capability, &signature, span)?;
+        Ok(HirExpression::Function { function, span })
+    }
+
+    pub(super) fn ensure_import_function_value(
+        &self,
+        name: &str,
+        declared: &FunctionSignature,
+        capability: &str,
+        signature: &Type,
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
+        let Type::Function {
+            parameters: Some(parameters),
+            ..
+        } = signature
+        else {
+            return Err(CompileError::new(
+                "imported function value requires a fixed signature",
+                span,
+            ));
+        };
         let key = (
             name.to_owned(),
             declared.as_type(),
@@ -115,7 +138,7 @@ impl FunctionLowerer<'_> {
             signature.clone(),
         );
         if let Some(function) = self.generated.import_instances.borrow().get(&key).copied() {
-            return Ok(HirExpression::Function { function, span });
+            return Ok(function);
         }
         let body = HirExpression::CallImport {
             name: name.to_owned(),
@@ -128,7 +151,7 @@ impl FunctionLowerer<'_> {
         };
         let function = self.emit_function_value(
             format!("<import {name}: {signature}>"),
-            &signature,
+            signature,
             vec![None; parameters.len()],
             body,
             span,
@@ -137,6 +160,15 @@ impl FunctionLowerer<'_> {
             .import_instances
             .borrow_mut()
             .insert(key, function);
-        Ok(HirExpression::Function { function, span })
+        self.generated.import_records.borrow_mut().insert(
+            function,
+            (
+                name.to_owned(),
+                declared.clone(),
+                capability.to_owned(),
+                signature.clone(),
+            ),
+        );
+        Ok(function)
     }
 }

@@ -39,6 +39,54 @@ pub(super) fn compact(
         .collect())
 }
 
+pub(super) fn compact_mixed(
+    mut functions: Vec<(FunctionId, crate::incremental::LoweredFunction)>,
+    iterators: &mut HashMap<String, HirIteratorMethods>,
+    implementations: &mut [HirTraitImplementation],
+) -> Result<(Vec<crate::incremental::LoweredFunction>, Vec<FunctionId>), CompileError> {
+    functions.sort_by_key(|(id, _)| *id);
+    let dense_to_raw: Vec<FunctionId> = functions.iter().map(|(id, _)| *id).collect();
+    let indices = functions
+        .iter()
+        .enumerate()
+        .map(|(index, (id, _))| (*id, index))
+        .collect::<HashMap<_, _>>();
+    let visitor = Remap(&indices);
+    for (_, function) in &mut functions {
+        match function {
+            crate::incremental::LoweredFunction::Hir(hir_fn) => {
+                visitor.statements(&mut hir_fn.statements)?;
+            }
+            crate::incremental::LoweredFunction::CachedMir(mir_fn) => {
+                crate::incremental::remap_mir_function_ids_strict(mir_fn, &indices)?;
+            }
+        }
+    }
+    for methods in iterators.values_mut() {
+        for id in [&mut methods.into_iter, &mut methods.next]
+            .into_iter()
+            .flatten()
+        {
+            visitor.id(id, Span::default())?;
+        }
+    }
+    for implementation in implementations {
+        for id in implementation.methods.values_mut() {
+            visitor.id(id, Span::default())?;
+        }
+        for (_, id) in &mut implementation.generic_methods {
+            visitor.id(id, Span::default())?;
+        }
+    }
+    Ok((
+        functions
+            .into_iter()
+            .map(|(_, function)| function)
+            .collect(),
+        dense_to_raw,
+    ))
+}
+
 struct Remap<'a>(&'a HashMap<FunctionId, FunctionId>);
 impl Remap<'_> {
     fn id(&self, id: &mut FunctionId, span: Span) -> Result<(), CompileError> {

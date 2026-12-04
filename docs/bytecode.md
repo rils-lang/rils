@@ -104,6 +104,11 @@ Rils 的执行后端分为两条路径：树遍历解释器负责快速验证完
 ## 当前实现
 
 - **可复用链接与执行实例（`LinkedBytecode` / `VmInstance` / `FunctionHandle` / `TypedFn`）**：`BytecodeModule::link(&host)` 在一次调用内完成校验、宿主导入解析与类型/Copy 策略链接，产出可廉价克隆共享的 `LinkedBytecode`；`linked.instantiate()` / `instantiate_with_limits(...)` 创建各自隔离模块 `static`/`const` 槽位的可复用 `VmInstance`，在多次 `execute` / `call` / `call_handle` / `call_dynamic` / `TypedFn::call` / `construct_default` / `call_trait_method` 之间复用帧栈容量与布局/构造器缓存，不再逐次重跑 `verify` 与 `link`。`TypedFn<Args, Ret>` 在查找期校验签名并缓存目标平台 `LayoutId`，调用期直接读写线性帧槽位；`BytecodeHost` 内部按 `HostBindingKind::TypedRaw | DynamicValue` 分流，`register_typed`、`register_typed_fallible` 与 `register_raw_host_function` 跳过 `Vec<Value>` 装箱并支持通过 `RawVmContext::call_fn_reentrant` 在同一栈上重入脚本函数。`FunctionHandle` / `TypedFn` 均校验模块身份，避免跨模块误用；运行时错误后自动清理未完成帧并保持实例可继续使用。
+- **三层增量字节码编译（`IncrementalCompiler` / `compile_file_cached` / `compile_library_cached` / `--cache-dir`）**：不改变 `.rilbc` v9 磁盘格式与 verifier 流程，将热重编与冷构建解耦为三层缓存：
+  - **Tier 1 完整产物缓存（内存 + 磁盘）**：解析前对项目全部输入（`rils.toml`、`.rilhm`、prelude、依赖 prelude、全部源码模块或兼容 `mod xxx;` 树）与 `HostContract` 哈希、格式/语言/ABI 版本计算 128 位内容指纹；未变更时直接从内存或 `<cache_dir>/artifacts/<hash>.rilbc|.rilslib` 命中，加载时强制走完整 `from_bytes` verifier，损坏文件自动忽略并静默重编；磁盘写入采用临时文件原子重命名。
+  - **单次前端分析与持久化 `ModuleCache`**：在 `ProjectSources` 首次分析前幂等挂载标准库字节码 `impl`（无 trait 默认方法展开时完全免除第二遍全项目前端分析），`ProjectSources::analyze_project` 接入 `CompilationSession::analyze_project_cached`，并将 `ModuleCache` 的方法体豁免扩展至 `impl` 方法体与内联 `mod`；`sync_file_modules` 跳过未修改文件的重解析，只重新解析与分析变更文件。
+  - **Tier 2 进程内逐函数 MIR 缓存（`FunctionUnitCache`）**：在 `rils_compiler` 中按无 Span 污染的接口哈希（类型定义、函数/方法签名、宿主函数表、`const`/`static` 数据槽）与单函数指纹（函数 ID、限定名、来源、Span、函数体 AST）缓存非泛型 `MirFunction` 及归属局部闭包和泛型/原生/导入依赖；仅修改少量函数体时直接复用未变函数的 MIR 并重映射动态函数 ID（泛型模板始终按需重单态化）。
+  - **CLI 与写保护（Write-if-Changed）**：`rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`；命中且目标文件字节未变时跳过覆盖写入（保留目标文件 mtime，避免 Unity `AssetPostprocessor` 无效重导）。
 - **同 VM 可重入原生与 trait 回调**：原生回调（如 `Option::map`、`Iterator` 适配器）与上下文 trait 回调（`Hash`/`PartialEq`/`Ord`/`Display`/`Debug` 等）直接在同一 `VirtualMachine` 的帧栈上压帧执行并共享统一的 `max_steps` / `max_call_depth` 预算，不再每次回调新建嵌套 `VirtualMachine` 或为内部 trait 回调包装临时 `BytecodeFunctionValue`。
 
 Option/Result 的普通方法使用共享的签名生成桥接：`CallNative` 将拥有型参数交给原生转换，再调用标准库方法体。返回 sum 直接保留原生布局及声明；`take/replace` 通过同一可变视图访问局部、字段和集合元素，保留借用记录并拒绝替换有存活子引用的父值。VM 不另写方法分派或失败分支，方法错误保留调用源码范围；全局 `unwrap/unwrap_or` 由声明解析成同一 `CallNative`，旧字节码需重新编译；IO/FS 原生结果保留两侧类型及构造处的声明。指令及 v8 编码不变。
@@ -412,7 +417,9 @@ CLI 入口为：
 
 ```console
 rils compile scripts/main.rils -o scripts/main.rilbc
+rils compile --cache-dir .rils-cache scripts/main.rils -o scripts/main.rilbc
 rils compile --strip scripts/main.rils -o scripts/main-stripped.rilbc
+rils library compile --cache-dir .rils-cache path/to/lib -o lib.rilslib
 rils verify scripts/main.rilbc
 rils run scripts/main.rilbc
 rils run scripts/main.rils

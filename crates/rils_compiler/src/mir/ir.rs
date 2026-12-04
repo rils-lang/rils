@@ -14,11 +14,13 @@ pub type BlockId = usize;
 pub type Register = usize;
 pub type ConstantId = usize;
 
+#[derive(Clone)]
 pub struct MirPlace {
     pub local: LocalId,
     pub projections: Vec<MirProjection>,
 }
 
+#[derive(Clone)]
 pub enum MirProjection {
     Field(String),
     RecordField { type_id: TypeId, index: usize },
@@ -37,6 +39,7 @@ pub struct MirProgram {
     pub entry: FunctionId,
 }
 
+#[derive(Clone)]
 pub struct MirFunction {
     pub capability: rils_frontend::semantic::CallableKind,
     pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
@@ -57,16 +60,19 @@ pub struct MirFunction {
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub struct BasicBlock {
     pub instructions: Vec<SpannedInstruction>,
     pub terminator: Option<SpannedTerminator>,
 }
 
+#[derive(Clone)]
 pub struct SpannedInstruction {
     pub instruction: MirInstruction,
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub enum MirInstruction {
     LoadConstant {
         destination: Register,
@@ -303,11 +309,13 @@ pub enum MirInstruction {
     },
 }
 
+#[derive(Clone)]
 pub struct SpannedTerminator {
     pub terminator: MirTerminator,
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub enum MirTerminator {
     Goto(BlockId),
     Branch {

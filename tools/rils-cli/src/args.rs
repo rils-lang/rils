@@ -54,6 +54,9 @@ pub(crate) enum CliCommand {
         /// Omit internal diagnostic symbols and source locations.
         #[arg(long)]
         strip: bool,
+        /// Enable persistent incremental compilation cache in this directory.
+        #[arg(long, value_name = "DIR")]
+        cache_dir: Option<PathBuf>,
     },
     Verify {
         path: String,
@@ -91,8 +94,16 @@ pub(crate) struct OutputCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum LibraryCommand {
-    Compile(OutputCommand),
-    Verify { path: String },
+    Compile {
+        #[command(flatten)]
+        output: OutputCommand,
+        /// Enable persistent incremental compilation cache in this directory.
+        #[arg(long, value_name = "DIR")]
+        cache_dir: Option<PathBuf>,
+    },
+    Verify {
+        path: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

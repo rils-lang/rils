@@ -24,6 +24,7 @@ mod function_ids;
 mod function_values;
 mod helpers;
 mod import_values;
+mod incremental_lower;
 mod instance_obligations;
 mod instance_traits;
 mod instances;
@@ -41,7 +42,9 @@ mod trait_defaults;
 
 pub use ir::*;
 use literals::*;
-pub(crate) use program::{lower_project_with_host, lower_with_host};
+pub(crate) use program::{
+    lower_project_to_mir_with_cache, lower_project_with_host, lower_with_host,
+};
 use symbols::*;
 
 fn overload_score(host: &HostContract, expected: &[Type], actual: &[Type]) -> Option<usize> {
@@ -153,6 +156,8 @@ fn collect_host_use_aliases(
     }
 }
 
+type ImportRecordMap = HashMap<FunctionId, (String, FunctionSignature, String, Type)>;
+
 #[derive(Clone)]
 struct GeneratedFunctions<'a> {
     module_bindings: Rc<RefCell<module_bindings::ModuleBindings>>,
@@ -165,9 +170,31 @@ struct GeneratedFunctions<'a> {
     instances: Rc<RefCell<instances::FunctionInstances>>,
     native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
     import_instances: Rc<RefCell<import_values::ImportFunctionInstances>>,
+    import_records: Rc<RefCell<ImportRecordMap>>,
+    observer: Rc<RefCell<Option<crate::incremental::FunctionSideEffects>>>,
     instance_depth: Rc<Cell<usize>>,
     next_id: Rc<Cell<FunctionId>>,
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,
+}
+
+impl GeneratedFunctions<'_> {
+    fn observe_concrete_type(&self, ty: &Type) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.concrete_types.push(ty.clone());
+        }
+    }
+
+    fn observe_callback(&self, req: &(String, String, Vec<Type>)) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.callbacks.push(req.clone());
+        }
+    }
+
+    fn observe_trait_instance(&self, pair: &(Type, Type)) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.trait_instances.push(pair.clone());
+        }
+    }
 }
 
 #[derive(Default)]

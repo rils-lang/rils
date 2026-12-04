@@ -94,3 +94,37 @@ fn valid_base64_body_edits_only_run_module_passes_for_the_changed_source() {
         );
     }
 }
+
+#[test]
+fn impl_method_body_edits_only_rerun_the_changed_source() {
+    let mut session = CompilationSession::default();
+    let project = session.register_project("impl_cache");
+    let host = HostContract::new();
+    let models_src = "\
+pub struct Meter { pub count: i32 }
+impl Meter {
+    fn doubled(&self) -> i32 {
+        self.count * 2
+    }
+}
+pub fn measure(x: i32) -> i32 {
+    let m = Meter { count: x };
+    m.doubled()
+}
+";
+    let app_src = "\
+use crate::models::measure;
+pub fn run() -> i32 { measure(7) }
+";
+    let models = install(&mut session, project, "models", models_src);
+    let _app = install(&mut session, project, "app", app_src);
+    ANALYZED_SOURCES.take();
+    session.analyze_project_cached(project, &host).unwrap();
+    ANALYZED_SOURCES.take();
+
+    // Edit only the impl method body (preserving spans of subsequent declarations).
+    let edited = models_src.replace("self.count * 2", "self.count * 3");
+    edit(&mut session, project, models, &edited);
+    session.analyze_project_cached(project, &host).unwrap();
+    assert_eq!(ANALYZED_SOURCES.take(), [models, models]);
+}

@@ -1,0 +1,17 @@
+use crate::helpers::{apply_scale, sum_vec};
+use crate::math::{combine, scale};
+use crate::models::{eval_counter, new_counter, wrap_pair};
+
+fn run() -> i32 {
+    let c = new_counter(4);
+    let results = eval_counter(&c, 5);
+    let pair = wrap_pair(results.0, results.1);
+    let mut xs: Vec<i32> = Vec::new();
+    xs.push(pair.0);
+    xs.push(results.1);
+    xs.push(combine(2, 10));
+    xs.push(apply_scale(3, scale));
+    sum_vec(&xs)
+}
+
+run()

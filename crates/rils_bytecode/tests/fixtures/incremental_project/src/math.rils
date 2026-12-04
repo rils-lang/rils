@@ -1,0 +1,9 @@
+use crate::models::FACTOR;
+
+pub fn scale(x: i32) -> i32 {
+    x * FACTOR + 2
+}
+
+pub fn combine(a: i32, b: i32) -> i32 {
+    scale(a) + b
+}

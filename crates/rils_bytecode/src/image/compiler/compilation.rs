@@ -25,15 +25,17 @@ pub(crate) fn compile_program_with_host_and_sources(
     )?)
 }
 
-pub(crate) fn compile_program_with_host_and_session(
+pub(crate) fn compile_program_with_host_and_session_incremental(
     host: &HostContract,
-    session: &rils_frontend::CompilationSession,
+    session: &mut rils_frontend::CompilationSession,
     project: rils_frontend::ProjectId,
-) -> Result<BytecodeModule, CompileError> {
+    unit_cache: Option<&mut rils_compiler::FunctionUnitCache>,
+) -> Result<(BytecodeModule, rils_compiler::IncrementalLoweringStats), CompileError> {
     validate_contract_abi(host)?;
-    encode(rils_compiler::compile_program_with_host_and_session(
-        host, session, project,
-    )?)
+    let (mir, stats) = rils_compiler::compile_program_with_host_and_session_incremental(
+        host, session, project, unit_cache,
+    )?;
+    Ok((encode(mir)?, stats))
 }
 
 fn validate_contract_abi(host: &HostContract) -> Result<(), CompileError> {
