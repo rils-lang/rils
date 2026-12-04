@@ -156,7 +156,7 @@ ProjectId 在同一会话的工作区重建中保持不变；模块查询用 `Pr
 ```json
 {
   "hostManifestProjects": [
-    { "projectUri": "file:///workspace/game", "hostManifestPaths": ["/exports/game.rilhm"] }
+    { "projectUri": "file:///workspace/game", "hostManifestPaths": ["/exports/game.rilshm"] }
   ],
   "hostManifestPaths": []
 }
@@ -182,7 +182,7 @@ ProjectId 在同一会话的工作区重建中保持不变；模块查询用 `Pr
 收到 `exit` 后释放 IO 通道退出。
 
 VS Code 将显式配置连同项目归属发送给服务端，默认发现统一由 Analyzer 处理；插件监听工作区
-内的 `.rilhm`、`rils.toml` 和显式配置的外部 Manifest。工作区外仅由 `rils.toml` 引用的文件变化
+内的 `.rilshm`、`rils.toml` 和显式配置的外部 Manifest。工作区外仅由 `rils.toml` 引用的文件变化
 仍需客户端主动通知或重启 Analyzer。新增项目可通过打开其中的文件加载；更改工作区文件夹或已有项目的源目录后，重启可重新扫描完整工作区。
 以上恢复针对可预期的输入和文件错误，不承诺恢复内存耗尽、栈溢出或编译器内部不变量失效；
 初始化握手失败、损坏的协议流、客户端断开和输出通道失效仍会结束服务。

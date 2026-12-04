@@ -6,7 +6,7 @@ src = "scripts"
 prelude = "scripts/prelude.rils"
 
 [host]
-manifests = ["generated/project.rilhm"]
+manifests = ["generated/project.rilshm"]
 manifest_dirs = ["generated/modules"]
 
 [unity.bindings]

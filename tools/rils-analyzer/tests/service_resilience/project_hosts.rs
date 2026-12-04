@@ -64,7 +64,7 @@ fn workspace() -> Scratch {
             fs::copy(fixtures().join(name).join(file), root.join(file)).unwrap();
         }
         write_contract(
-            &root.join(".rils/manifest/host.rilhm"),
+            &root.join(".rils/manifest/host.rilshm"),
             &contract(id, ty, name),
         );
     }
@@ -138,7 +138,7 @@ fn assert_diagnostics(client: &Client, document: &str, empty: bool) {
 #[test]
 fn project_hosts_isolate_analysis_exports_queries_and_recovery() {
     let scratch = workspace();
-    let loose = scratch.0.join("loose.rilhm");
+    let loose = scratch.0.join("loose.rilshm");
     write_contract(&loose, &contract(301, Type::String, "loose"));
     let mut client = start(&scratch.0, json!({"hostManifestPaths":[loose]}));
     // Startup indexes closed files; a refresh publishes their diagnostics too.
@@ -233,10 +233,10 @@ fn project_hosts_reload_independently_and_rediscover_added_removed_and_configure
     let one = scratch.0.join("one");
     let two = scratch.0.join("two");
     write_contract(
-        &one.join(".rils/manifest/host.rilhm"),
+        &one.join(".rils/manifest/host.rilshm"),
         &contract(101, Type::String, "one"),
     );
-    fs::write(two.join(".rils/manifest/host.rilhm"), b"broken manifest").unwrap();
+    fs::write(two.join(".rils/manifest/host.rilshm"), b"broken manifest").unwrap();
     client.notify(
         "rils/hostManifestChanged",
         json!({"hostManifestProjects":[]}),
@@ -253,7 +253,7 @@ fn project_hosts_reload_independently_and_rediscover_added_removed_and_configure
                 && message.to_string().contains("invalid host manifest"))
     );
     write_contract(
-        &two.join(".rils/manifest/host.rilhm"),
+        &two.join(".rils/manifest/host.rilshm"),
         &contract(201, Type::I32, "two"),
     );
     let mut extra = HostContract::new();
@@ -265,7 +265,7 @@ fn project_hosts_reload_independently_and_rediscover_added_removed_and_configure
             "host",
         )
         .unwrap();
-    let extra_path = one.join(".rils/manifest/extra.rilhm");
+    let extra_path = one.join(".rils/manifest/extra.rilshm");
     write_contract(&extra_path, &extra);
     client.notify(
         "rils/hostManifestChanged",
@@ -299,7 +299,7 @@ fn project_hosts_reload_independently_and_rediscover_added_removed_and_configure
         .contains("added")
     );
     write_contract(
-        &one.join("selected.rilhm"),
+        &one.join("selected.rilshm"),
         &contract(401, Type::Bool, "selected"),
     );
     fs::copy(fixtures().join("configured.toml"), one.join("rils.toml")).unwrap();
@@ -325,7 +325,7 @@ fn project_hosts_reload_independently_and_rediscover_added_removed_and_configure
 #[test]
 fn project_hosts_overrides_and_malformed_selections_never_become_global() {
     let scratch = workspace();
-    let selected = scratch.0.join("external.rilhm");
+    let selected = scratch.0.join("external.rilshm");
     write_contract(&selected, &contract(401, Type::String, "external"));
     let one = uri(&scratch.0.join("one"));
     let mut client = start(
@@ -382,9 +382,9 @@ fn project_hosts_overrides_and_malformed_selections_never_become_global() {
 #[test]
 fn project_hosts_nested_projects_keep_their_own_contract_after_startup_fragment_failure() {
     let scratch = workspace();
-    let parent = scratch.0.join("parent.rilhm");
+    let parent = scratch.0.join("parent.rilshm");
     write_contract(&parent, &contract(501, Type::String, "parent"));
-    fs::write(scratch.0.join("one/.rils/manifest/broken.rilhm"), b"bad").unwrap();
+    fs::write(scratch.0.join("one/.rils/manifest/broken.rilshm"), b"bad").unwrap();
     let mut client = Client::start(
         json!({"capabilities":{}, "rootUri":uri(&scratch.0),
             "initializationOptions":{"hostManifestProjects":[
@@ -424,7 +424,7 @@ fn project_hosts_nested_projects_keep_their_own_contract_after_startup_fragment_
             .notifications
             .iter()
             .any(|message| message["method"] == "window/showMessage"
-                && message.to_string().contains("broken.rilhm"))
+                && message.to_string().contains("broken.rilshm"))
     );
     client.shutdown();
 }

@@ -1,4 +1,4 @@
-//! Link-time compilation and optimization of verified `.rilbc` v9 functions into compact 16-byte `VmOp`s.
+//! Link-time compilation and optimization of verified `.rilsbc` v9 functions into compact 16-byte `VmOp`s.
 
 use rils_native::LayoutId;
 

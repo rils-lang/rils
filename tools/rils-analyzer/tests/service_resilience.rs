@@ -46,9 +46,9 @@ fn contract(id: u64) -> HostContract {
 #[test]
 fn startup_isolates_manifest_failures_and_reload_preserves_last_good_contract() {
     let scratch = Scratch::new();
-    let good = scratch.0.join("a-good.rilhm");
-    let conflict = scratch.0.join("z-conflict.rilhm");
-    let abi = scratch.0.join("abi.rilhm");
+    let good = scratch.0.join("a-good.rilshm");
+    let conflict = scratch.0.join("z-conflict.rilshm");
+    let abi = scratch.0.join("abi.rilshm");
     fs::write(&good, contract(101).to_manifest_bytes().unwrap()).unwrap();
     let mut conflicting = contract(102);
     conflicting.register_module("should_not_leak", 1).unwrap();
@@ -63,7 +63,7 @@ fn startup_isolates_manifest_failures_and_reload_preserves_last_good_contract() 
     .unwrap();
     let mut client = Client::start(
         json!({"capabilities":{}, "initializationOptions":{"hostManifestPaths":[
-            fixture("invalid.rilhm"), good, conflict, abi, scratch.0.join("missing.rilhm")
+            fixture("invalid.rilshm"), good, conflict, abi, scratch.0.join("missing.rilshm")
         ]}}),
         None,
     );
@@ -100,7 +100,7 @@ fn startup_isolates_manifest_failures_and_reload_preserves_last_good_contract() 
     assert!(completion(&mut client).contains("host_answer"));
     client.notify(
         "rils/hostManifestChanged",
-        json!({"hostManifestPaths":[fixture("invalid.rilhm")]}),
+        json!({"hostManifestPaths":[fixture("invalid.rilshm")]}),
     );
     client.assert_healthy();
     assert!(completion(&mut client).contains("host_answer"));
@@ -181,8 +181,8 @@ fn discovered_bad_manifest_and_unreadable_source_leave_other_files_available() {
     )
     .unwrap();
     fs::copy(
-        fixture("invalid.rilhm"),
-        scratch.0.join(".rils/manifest/broken.rilhm"),
+        fixture("invalid.rilshm"),
+        scratch.0.join(".rils/manifest/broken.rilshm"),
     )
     .unwrap();
     fs::write(scratch.0.join("src/unreadable.rils"), [0xff, 0xfe]).unwrap();

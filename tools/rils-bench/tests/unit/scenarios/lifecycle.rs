@@ -15,7 +15,7 @@ fn compile_link_and_cold_start_probe_scenarios_succeed() {
 
     let temp_dir =
         std::env::temp_dir().join(format!("rils-bench-cold-start-{}", std::process::id()));
-    let image_path = temp_dir.join("probe.rilbc");
+    let image_path = temp_dir.join("probe.rilsbc");
     let size = write_cold_start_image(&image_path).expect("write cold-start image");
     assert!(size > 0);
     let probe = cold_start_probe(8, Some(&image_path)).expect("build cold-start probe");

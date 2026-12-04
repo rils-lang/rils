@@ -2385,7 +2385,7 @@ fn loads_binary_host_manifest_from_initialization_options() {
         )
         .unwrap();
     let path = std::env::temp_dir().join(format!(
-        "rils-analyzer-host-manifest-{}.rilhm",
+        "rils-analyzer-host-manifest-{}.rilshm",
         std::process::id()
     ));
     fs::write(&path, contract.to_manifest_bytes().unwrap()).unwrap();
@@ -2449,12 +2449,12 @@ fn discovers_and_merges_default_manifest_directory() {
         )
         .unwrap();
     fs::write(
-        root.join(".rils/manifest/object.rilhm"),
+        root.join(".rils/manifest/object.rilshm"),
         first.to_manifest_bytes().unwrap(),
     )
     .unwrap();
     fs::write(
-        root.join(".rils/manifest/identity.rilhm"),
+        root.join(".rils/manifest/identity.rilshm"),
         second.to_manifest_bytes().unwrap(),
     )
     .unwrap();

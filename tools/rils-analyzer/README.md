@@ -27,7 +27,7 @@ The executable is written to `target/debug/rils-analyzer` (or
 - `rils.toml` project discovery and `src` workspace indexing with cross-file locations
 - built-in standard-library metadata (`core`, `std`, and `prelude`) and synthesized `rils-stdlib:/` virtual documents embedded directly from `rils_builtins`; malformed workspace loads are reported without terminating the LSP process
 - module declarations, imports, visibility symbols, and namespace semantic tokens
-- verified `.rilhm` Host Manifest loading through the LSP `initializationOptions.hostManifestPaths`
+- verified `.rilshm` Host Manifest loading through the LSP `initializationOptions.hostManifestPaths`
 - recursive `.rils/manifest` discovery and deterministic multi-fragment contract merging
 - host module/member completion after `::`, including `use ... as ...` module aliases, signatures, and capabilities
 - host enum and variant hover, including underlying integer types, raw values, and `BitFlags` metadata

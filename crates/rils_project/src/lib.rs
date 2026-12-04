@@ -13,5 +13,5 @@ pub use types::{LanguagePackageKind, ProjectDependency, ProjectFile, ProjectKind
 
 pub const PROJECT_FILE_NAME: &str = "rils.toml";
 pub const DEFAULT_HOST_MANIFEST_PATHS: &[&str] =
-    &[".rils/host.rilhm", "host.rilhm", "rils-host.rilhm"];
+    &[".rils/host.rilshm", "host.rilshm", "rils-host.rilshm"];
 pub const DEFAULT_HOST_MANIFEST_DIR: &str = ".rils/manifest";

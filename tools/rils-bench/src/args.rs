@@ -339,7 +339,7 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) write_cold_start_image: Option<PathBuf>,
 
-    /// Precompiled .rilbc image path used by cold-start-probe.
+    /// Precompiled .rilsbc image path used by cold-start-probe.
     #[arg(long)]
     pub(crate) image_file: Option<PathBuf>,
 

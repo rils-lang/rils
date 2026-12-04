@@ -23,9 +23,9 @@ python tools/export-unity-package.py --output D:/Path/To/Assets/Rils.CSharp
 
 1. `rils_runtime_create` 创建 runtime，并可通过 `rils_runtime_set_max_steps` 设置单次调用预算。
 2. `rils_module_compile` 从 UTF-8 内存源码编译；`rils_module_compile_file` 从入口文件加载并递归解析外部模块；
-   `rils_module_load_bytecode` 从 bundle 提供的内存字节加载 `.rilbc`，`rils_module_load_bytecode_file` 用于普通文件。
+   `rils_module_load_bytecode` 从 bundle 提供的内存字节加载 `.rilsbc`，`rils_module_load_bytecode_file` 用于普通文件。
 3. 编译后的 module 可通过 `rils_module_bytecode_size` 查询大小，再用 `rils_module_write_bytecode` 写入
-   调用方缓冲区；也可用 `rils_module_write_bytecode_file` 直接生成 `.rilbc` 文件。
+   调用方缓冲区；也可用 `rils_module_write_bytecode_file` 直接生成 `.rilsbc` 文件。
 4. `rils_instance_create` 创建调用实例。
 5. `rils_instance_execute` 执行模块顶层入口；`rils_instance_call` 按完整名称调用无捕获的 `pub fn`。
 6. `rils_module_trait_implementation_*` 枚举字节码中的 trait 实现；
@@ -40,7 +40,7 @@ Runtime 还可在创建 module 前批量注册宿主函数描述、设置一个�
 module，冻结后也不能继续修改函数、dispatcher 或 capability。
 
 完整契约也可通过 `rils_runtime_register_host_manifest` 一次注册。该入口接受
-[Host Manifest v5](host-manifest.md) `.rilhm` 二进制数据；`rils_runtime_host_manifest_size` 和
+[Host Manifest v5](host-manifest.md) `.rilshm` 二进制数据；`rils_runtime_host_manifest_size` 和
 `rils_runtime_write_host_manifest` 可按两段式 API 导出经过 verifier 的规范二进制。JSON 只通过
 显式 CLI/Rust 工具进行导入导出，不属于 Runtime 默认路径。Manifest 声明 capability 不代表授权，
 仍需逐项调用 `rils_runtime_allow_capability`。
@@ -77,7 +77,7 @@ C/C# 通过 generation handle 管理其生命周期。普通宿主调用
 调用方不得释放。所有可失败入口都捕获 Rust panic，panic 不会穿过 C ABI。
 
 通过 `compile_file` 编译的项目或兼容模块树会保留每个脚本的 SourceId；编译错误和 VM 运行错误
-返回实际出错依赖文件的名称，而不是始终使用入口路径。从 `.rilbc` v8 bytes/file 加载后该映射仍然保留。
+返回实际出错依赖文件的名称，而不是始终使用入口路径。从 `.rilsbc` v8 bytes/file 加载后该映射仍然保留。
 
 输入 `RilsSlice` 仅在调用期间借用；输出句柄由创建者负责释放。`RilsValue.reserved` 必须为零，方便
 后续在不复用现有字段含义的前提下扩展协议。完整头文件见

@@ -1,13 +1,13 @@
 # 字节码与预编译设计
 
-当前实验性磁盘格式为尚未定型的 **v9**（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）；编码调整后，此前 v8 及更早版本生成的 `.rilbc`、`.bytes` 与内嵌字节码的 `.rilslib` 需要从源码重新编译。
+当前实验性磁盘格式为尚未定型的 **v9**（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）；编码调整后，此前 v8 及更早版本生成的 `.rilsbc`、`.bytes` 与内嵌字节码的 `.rilslib` 需要从源码重新编译。
 
-### `.rilbc` v9 与类型化 MIR 变更
+### `.rilsbc` v9 与类型化 MIR 变更
 
 - **完备单态化与精确闭包捕获**：局部泛型函数（含捕获外层局部、trait bound、返回位置泛型参数、函数值引用）在 HIR 阶段按调用点/上下文具体类型实参完全单态化，不再携带 `Type::Variable` 进入 MIR/VM；同时按精确自由变量集合计算局部函数捕获列表（无捕获局部函数降级为直接调用，递归局部函数不再自捕获）。块尾 `loop { break expr; }` 的退出值类型在前端共享推导并进入 HIR/MIR。
 - **类型化 MIR 与指令细化**：每个 `MirFunction` / `BytecodeFunction` 携带完整的具体 `register_types`、`local_types`、`parameter_types`、`return_type` 与有序 `captured_locals`。新增定型指令 `NumericUnary`（54）、`FloatBinary`（55）、`Cast { from, target }`（42）、`DropRegister`（53）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59，零分配 `&string -> &str` 租约移交）、`CoerceSlice`（60，零分配 `&[T; N]`/`&Vec<T>` -> 24 B `&[T]`/`&mut [T]`）、元组下标投影 `BytecodeProjection::TupleField`（tag 3）与非消费式解引用投影 `BytecodeProjection::Deref`（tag 4，精确解一层 `VmRef` 并在外层经共享引用进入时自动交集降权）；`match` 模式在 MIR 阶段完全降级为两阶段探测/绑定指令序列；NLL 借用检查产出的提前释放点在 HIR/MIR 中同步生成 `DropLocal` 以在最后使用点及时归还 `BorrowHeader` / `ContainerBorrowLease`。删除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）、`HirPattern` 磁盘编解码以及运行时 `Frame.type_bindings` / `resolve_type_bindings`。`CallNative` 对应的 `SECTION_NATIVE_IMPORTS` 保存调用点具体参数与返回类型，不再依赖 erased `Type::Unknown` 签名。
 - **平台无关规范类型表 `SECTION_CANONICAL_TYPES = 9`**：新增必选去重无环规范类型表段，以 `TypeId(u32)` 编码全部函数槽位、原生导入与构造指令的具体逻辑类型（含 `Type::Str` 编码 tag 23 与 `EncodedCanonicalType::Str` tag 15，verifier 拒绝裸 `str` 与 `&mut str`）；**绝不序列化** Rust `size`/`align`/`offset` 或 Rust enum discriminant。加载时校验子类型拓扑顺序、嵌套深度与 DAG 展开上限，拒绝循环与指数展开攻击。
-- **链接期目标平台 `LayoutTable`、`FramePlan` 与 16 字节 `VmOp` 超指令优化**：`BytecodeModule::link(&host)` 在校验、宿主导入解析与 `Copy` 策略链接后，于目标平台一次构建 `LayoutTable`（`LayoutId(u32) -> VmLayout`，覆盖标量、`VmRef` 16 B、`VmStrRef` 24 B、`VmSliceRef` 24 B、`Record`/`Tuple`/`Array`/`Option`/`Result`/`Variant`/`VmCollection` 8 B/`VmCursor` 内联 `<= 64 B`/`Sequence`/`RustLeaf`/`Host` 的对齐偏移、`drop_bits`、`borrow_nodes` 与 `CONTAINS_REFS`）、每函数 16 字节对齐的 `FramePlan`（跳过未引用零析构寄存器、记录 `drop_flag_words`、`borrow_header_count`、局部/寄存器/匿名临时槽位、捕获标记与逆序析构表），并将函数降级与优化为严格 **16 字节**的紧凑 `VmOp` 流（编译期静态断言 `size_of::<VmOp>() == 16`，不改变 `.rilbc` v9 磁盘格式）：
+- **链接期目标平台 `LayoutTable`、`FramePlan` 与 16 字节 `VmOp` 超指令优化**：`BytecodeModule::link(&host)` 在校验、宿主导入解析与 `Copy` 策略链接后，于目标平台一次构建 `LayoutTable`（`LayoutId(u32) -> VmLayout`，覆盖标量、`VmRef` 16 B、`VmStrRef` 24 B、`VmSliceRef` 24 B、`Record`/`Tuple`/`Array`/`Option`/`Result`/`Variant`/`VmCollection` 8 B/`VmCursor` 内联 `<= 64 B`/`Sequence`/`RustLeaf`/`Host` 的对齐偏移、`drop_bits`、`borrow_nodes` 与 `CONTAINS_REFS`）、每函数 16 字节对齐的 `FramePlan`（跳过未引用零析构寄存器、记录 `drop_flag_words`、`borrow_header_count`、局部/寄存器/匿名临时槽位、捕获标记与逆序析构表），并将函数降级与优化为严格 **16 字节**的紧凑 `VmOp` 流（编译期静态断言 `size_of::<VmOp>() == 16`，不改变 `.rilsbc` v9 磁盘格式）：
   - 多 `SlotRef` 与冷路径操作放入每函数 `ColdOp` / `CallDirectData` / `CallNativeRawData` / `IterNextData` / `return_slots` 侧表，`VmOp` 热指令集直接内联 `i32`/`usize`/`f64`/`f32` 算术与比较（完整保留溢出、浮点除零与 NaN 语义）、`Copy4`/`Copy8`、`DropLocal`、无借用 `Copy` 结构体/元组静态字段偏移折叠以及单存活位非 `Copy` 结构体字段快速读取（`LoadFieldChecked4`/`8`），并将拥有型 `Variant` 的 `ReadTag` 直接降为 `Copy4`；MIR 同时省略非捕获纯标量局部与寄存器的死 `DropLocal`/`DropRegister`。
   - 链接期单基本块窥孔优化执行 `Copy4`/`Copy8` 与立即数前向传播、立即数算术超指令融合（`AddI32Imm`/`SubI32Imm`/`MulI32Imm`/`RemI32Imm`/`AddUsizeImm`）、比较+分支融合（`BranchIfFalse`、`BranchLtI32`/`Imm`、`BranchLeI32`/`Imm`、`BranchLtUsize`、`BranchLtF64`/`F32`）、单次使用纯 Copy 寄存器目标槽位下沉融合、死纯 Copy 寄存器写消除以及 `Nop` 压缩与跳转/分支/`SwitchTag`/`IteratorNext` 目标重映射。
   - 链接期校验全部跳转目标与冷表索引并确认函数末尾无越界穿透，同时预计算 `straight_line_steps` 表；VM 热循环通过基本块入口/跳转/分支/调用恢复点按块批量计步，并以链接期验证保证免去逐指令步数与边界检查，仍严格执行 `ExecutionLimits::max_steps` 并保留准确错误源码范围。
@@ -20,7 +20,7 @@
   - **Tier 1**：12 种整数与 `f32`/`f64` 内建方法（`checked_*`/`overflowing_*`/`wrapping_*`/`saturating_*`/`try_from`/位操作/浮点数学）、标量 `Default`/`Clone`、`core::str::str` 全部切片方法（`len`/`is_empty`/`contains`/`starts_with`/`ends_with`/`find`/`rfind`/`trim*`/`strip_*`/`split_once`/`get`/`to_string`/`to_lowercase`/`to_uppercase`/`replace`/`repeat`）、`core::slice::slice` 切片方法（`len`/`is_empty`/`iter`/`contains`/`eq`）与拥有型 `string` 方法（`new`/`from`/`as_str`/`push`/`push_str`/`clear`/`clone`/`eq`/`add`）直接读写线性槽位字节；内置 `core::assert` 与 `format!` 也走快路径。
   - **Tier 2/3**：`Option<T>` / `Result<T, E>` 全部普通方法与高阶回调（`map`/`map_err`/`and_then`/`or_else`/`filter`）通过零-`Value` 可重入调用 `call_fn_raw` / `call_callable_raw` 直接在同一 `VmStack` 上压帧并返回到目标槽位。
   - **线性布局集合与零装箱游标**：`Vec<T>`、`VecDeque<T>`、`BinaryHeap<T>`、`HashMap<K, V>`、`HashSet<T>`、`BTreeMap<K, V>`、`BTreeSet<T>` 统一存储为 8 字节 `VmCollection(Rc<RawCollectionCell>)`，按 `LayoutTable` 元素步长连续存放裸字节（`RawBuf` 连续数组、`RawDequeBuf` 二次幂环形缓冲、`RawHashTable` 稠密条目+开放寻址索引、`RawOrderedTable` 两级 128 元素排序块表），链接期绑定 `HashDispatch`/`EqDispatch`/`OrdDispatch`/`CloneDispatch`（内建类型采用 64→128 位折叠乘法哈希与按长度分段短字节读取，消除二次幂桶低位聚集并保持 `RawHashTable` 稠密插入顺序与 `core::hash::DefaultHasher` 语义不变；同时支持 `StrRef` 零分配哈希与比较，使 `HashMap`/`HashSet`/`BTreeMap`/`BTreeSet` 的 `string` 键可直接用 `&str` 零分配查询与删除）；`Vec` 与 `&[T]` 索引通过 `ContainerBorrowLease` / `VmSliceRef` 强制与 `SequenceBorrowLedger` 一致的结构修改与迭代写保护；`Iter<T>` 与 `*IntoIter` 及 `for` 循环迭代器槽位使用栈内联 `<= 64` 字节 `VmCursor(VmCursorState)`（无 `Box` 堆分配，`StrSplit` 使用单字节快扫与 SSO `VmString` 零分配保存分隔符），零拷贝推进 `str`（`split`/`lines`/`chars`/`bytes`）、`slice`（`SliceBorrow`）与集合迭代，并经 `VmCursorState::Dynamic(Box<Value>)` 无缝兼容用户自定义 `Iterator`/`IntoIterator`。
-  - **24 字节小字符串优化（SSO `VmString`）**：VM 内部 `VmLayoutKind::String` 槽位采用与 `std::string::String` 等大等对齐的 24 字节（64 位平台）无自指针联合体 `VmString`（尾字节最高位标记堆/内联态）：`<= 23` 字节的 UTF-8 `string` 直接内联存储于栈帧或容器连续槽位中，零堆分配、零 `free` 析构、单次 24 字节复制克隆，`push`/`push_str` 超过 23 字节时平滑晋升堆缓冲；借用 `&string`/`&str` 期间由 `BorrowHeader` / `ContainerBorrowLease` 锁定原槽地址不移动，未借用时支持普通按位 move；跨边界接收宿主已分配 `String` 时直接零拷贝接管原堆缓冲，返回宿主时零拷贝还原。不改变 `.rilbc` v9 磁盘格式。
+  - **24 字节小字符串优化（SSO `VmString`）**：VM 内部 `VmLayoutKind::String` 槽位采用与 `std::string::String` 等大等对齐的 24 字节（64 位平台）无自指针联合体 `VmString`（尾字节最高位标记堆/内联态）：`<= 23` 字节的 UTF-8 `string` 直接内联存储于栈帧或容器连续槽位中，零堆分配、零 `free` 析构、单次 24 字节复制克隆，`push`/`push_str` 超过 23 字节时平滑晋升堆缓冲；借用 `&string`/`&str` 期间由 `BorrowHeader` / `ContainerBorrowLease` 锁定原槽地址不移动，未借用时支持普通按位 move；跨边界接收宿主已分配 `String` 时直接零拷贝接管原堆缓冲，返回宿主时零拷贝还原。不改变 `.rilsbc` v9 磁盘格式。
 
 对于 `make().items[i].value`，编译器先求值 `make()`，将结果放入临时局部槽，再依次计算索引并使用现有字段访问指令。读取完成后释放槽内剩余字段。局部变量上的字段访问直接使用原槽，两种路径均使用 v8 已有的指令编码。
 
@@ -57,11 +57,11 @@ sequence 声明现在显式选择原生存储后端；加载后由运行时注�
 参数与返回类型，不新增磁盘字段或格式版本。含这些导入的新字节码需要支持对应注册的运行时。
 当前读取会执行原生调用，尚未做声明驱动的常量折叠。
 
-多层引用的中间访问使用 `FollowReference`：VM 逐层保留引用来源，并将可写性限制为经过的每一层引用都可写；共享路径不能借内部 `&mut` 重新获得写权限。该指令加入未冻结的 v8，格式号不变；已有 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 需要从源码重新编译，新文件需要支持该指令的运行时。
+多层引用的中间访问使用 `FollowReference`：VM 逐层保留引用来源，并将可写性限制为经过的每一层引用都可写；共享路径不能借内部 `&mut` 重新获得写权限。该指令加入未冻结的 v8，格式号不变；已有 `.rilsbc`、`.bytes` 和包含旧字节码的 `.rilslib` 需要从源码重新编译，新文件需要支持该指令的运行时。
 
 HashMap/HashSet 的键操作通过标准库声明的上下文调用 `Hash` 和 `PartialEq`；固定 Hasher 的泛型回调依赖同样从声明收集并实例化。未冻结的 v8 字段编码未因集合迁移再次改变，但旧字节码缺少这些回调实例，必须从源码重新编译。
 
-标准库声明原生上下文的泛型 trait 回调依赖；编译器按调用处的具体实参生成脚本方法实例，trait 表保存各实例的函数索引，VM 按实参类型选择。verifier 校验索引、签名、捕获及重复项。此变更扩展 v8 trait 表编码而不改变版本号，已有 `.rilbc`、`.bytes` 和包含旧字节码的 `.rilslib` 必须从源码重新编译。
+标准库声明原生上下文的泛型 trait 回调依赖；编译器按调用处的具体实参生成脚本方法实例，trait 表保存各实例的函数索引，VM 按实参类型选择。verifier 校验索引、签名、捕获及重复项。此变更扩展 v8 trait 表编码而不改变版本号，已有 `.rilsbc`、`.bytes` 和包含旧字节码的 `.rilslib` 必须从源码重新编译。
 
 跨文件 trait 默认方法在项目语法单元注册完成后展开，再进入共享分析与 HIR。复制的方法保留 trait 定义模块作为词法环境，并分别获得函数体身份；签名先在定义模块解析，再代入 impl 的 `Self` 与关联类型。编译后使用普通函数和既有调用指令，解释器执行同一准备后的 AST，不增加磁盘格式字段。
 
@@ -73,7 +73,7 @@ struct、enum 和类型别名的尾部默认类型实参由共享前端补齐，
 
 数值运算和整数转换分派从标准库类型族声明生成，解释器与 VM 共用标准库算术实现。通用帧中的 `IntegerBinary` 校验两个动态操作数，并按指令声明的整数类型进入生成分派。`+ - * / %` 与显式 `Add/Sub/Mul/Div/Rem` 方法调用执行同一标准库方法体；原生 UFCS 根据具体 receiver 与 trait 身份解析符号。字符串 `Add` 使用拥有型原生调用，用户类型按具体 trait 实例调用编译方法。`Unary` 的取负和取反统一调用声明的 `Neg/Not`；原生与脚本实现使用既有拥有型调用和 trait 表，结果可以不同于操作数类型。`Not` 支持 bool 的逻辑反值及整数同宽度按位取反，无法满足 trait 的源码在静态检查时报错。整数溢出、除零、浮点行为和既有转换约束保持不变，本次不修改指令或磁盘编码；旧产物应重新编译以应用新的 trait 检查。
 
-链接 `.rilbc` v9 镜像时，VM 按 `LayoutTable` 与 `FramePlan` 为每个函数统一分配 16 字节对齐线性栈帧，旧版 v8 的 `ScalarPlan` 紧凑标量旁路与基于 `Value` 寄存器的通用帧已彻底退役。12 种整数、`f32`/`f64`、`bool`、`char`、`string`、inline `Record`/`Tuple`/`[T; N]`/`Option`/`Result`/enum、`VmCallable` 与 16 字节 `VmRef` 在同一帧内直接按预计算字节偏移读写；数值指令与普通结构/枚举/引用/调用指令在同一扁平 `VmOp` 分派循环内执行，每条原指令仍严格计步并保留原源码范围。
+链接 `.rilsbc` v9 镜像时，VM 按 `LayoutTable` 与 `FramePlan` 为每个函数统一分配 16 字节对齐线性栈帧，旧版 v8 的 `ScalarPlan` 紧凑标量旁路与基于 `Value` 寄存器的通用帧已彻底退役。12 种整数、`f32`/`f64`、`bool`、`char`、`string`、inline `Record`/`Tuple`/`[T; N]`/`Option`/`Result`/enum、`VmCallable` 与 16 字节 `VmRef` 在同一帧内直接按预计算字节偏移读写；数值指令与普通结构/枚举/引用/调用指令在同一扁平 `VmOp` 分派循环内执行，每条原指令仍严格计步并保留原源码范围。
 
 标准库热路径原生调用在链接期通过 `VmOp::CallNativeRaw` 与 `VmCollection` / `VmCursor` 直接在原始线性槽位上执行（不写入磁盘，旧版字节码格式 v9 编码不变）；未特化的原生方法、宿主 `CallImport` 与公开 `Value` 入口在边界处通过 `bridge`（含缓存构造器、`VmCollection`/`VmCursor` 双向编解码与 `ExternalReference`）与线性槽位互转。执行计划与 `VmOp` 流仅缓存在内存中的 `LinkedBytecode` 内，不写入磁盘。
 
@@ -94,7 +94,7 @@ HashMap/BTreeMap、HashSet/BTreeSet、VecDeque/BinaryHeap 已全部使用原生�
 tuple、数组和重复数组构造指令 `BuildTuple` / `BuildArray` / `BuildRepeatArray` 现携带完整
 类型见证，经 HIR/MIR 传递并在 VM 中替换泛型绑定，直接移入原生布局。verifier 检查类型形状、
 完整性、寄存器以及 tuple/数组列表长度，运行时验证子值布局。空数组保留元素类型与 Copy 策略。
-实验性 v8 的这三类操作数编码已改变，旧 `.rilbc` / `.bytes` / `.rilslib` 内字节码须重新编译，
+实验性 v8 的这三类操作数编码已改变，旧 `.rilsbc` / `.bytes` / `.rilslib` 内字节码须重新编译，
 格式号仍为 8。默认值复用相同构造路径。
 
 Rils 的执行后端分为两条路径：树遍历解释器负责快速验证完整语言语义；字节码后端把已经稳定的
@@ -104,10 +104,10 @@ Rils 的执行后端分为两条路径：树遍历解释器负责快速验证完
 ## 当前实现
 
 - **可复用链接与执行实例（`LinkedBytecode` / `VmInstance` / `FunctionHandle` / `TypedFn`）**：`BytecodeModule::link(&host)` 在一次调用内完成校验、宿主导入解析与类型/Copy 策略链接，产出可廉价克隆共享的 `LinkedBytecode`；`linked.instantiate()` / `instantiate_with_limits(...)` 创建各自隔离模块 `static`/`const` 槽位的可复用 `VmInstance`，在多次 `execute` / `call` / `call_handle` / `call_dynamic` / `TypedFn::call` / `construct_default` / `call_trait_method` 之间复用帧栈容量与布局/构造器缓存，不再逐次重跑 `verify` 与 `link`。`TypedFn<Args, Ret>` 在查找期校验签名并缓存目标平台 `LayoutId`，调用期直接读写线性帧槽位；`BytecodeHost` 内部按 `HostBindingKind::TypedRaw | DynamicValue` 分流，`register_typed`、`register_typed_fallible` 与 `register_raw_host_function` 跳过 `Vec<Value>` 装箱并支持通过 `RawVmContext::call_fn_reentrant` 在同一栈上重入脚本函数。`FunctionHandle` / `TypedFn` 均校验模块身份，避免跨模块误用；运行时错误后自动清理未完成帧并保持实例可继续使用。
-- **三层增量字节码编译（`IncrementalCompiler` / `compile_file_cached` / `compile_library_cached` / `--cache-dir`）**：不改变 `.rilbc` v9 磁盘格式与 verifier 流程，将热重编与冷构建解耦为三层缓存：
-  - **Tier 1 完整产物缓存（内存 + 磁盘）**：解析前对项目全部输入（`rils.toml`、`.rilhm`、prelude、依赖 prelude、全部源码模块或兼容 `mod xxx;` 树）与 `HostContract` 哈希、格式/语言/ABI 版本计算 128 位内容指纹；未变更时直接从内存或 `<cache_dir>/artifacts/<hash>.rilbc|.rilslib` 命中，加载时强制走完整 `from_bytes` verifier，损坏文件自动忽略并静默重编；磁盘写入采用临时文件原子重命名。
+- **三层增量字节码编译（`IncrementalCompiler` / `compile_file_cached` / `compile_library_cached` / `--cache-dir`）**：不改变 `.rilsbc` v9 磁盘格式与 verifier 流程，将热重编与冷构建解耦为三层缓存：
+  - **Tier 1 完整产物缓存（内存 + 磁盘）**：解析前对项目全部输入（`rils.toml`、`.rilshm`、prelude、依赖 prelude、全部源码模块或兼容 `mod xxx;` 树）与 `HostContract` 哈希、格式/语言/ABI 版本计算 128 位内容指纹；未变更时直接从内存或 `<cache_dir>/artifacts/<hash>.rilsbc|.rilslib` 命中，加载时强制走完整 `from_bytes` verifier，损坏文件自动忽略并静默重编；磁盘写入采用临时文件原子重命名。
   - **单次前端分析与依赖感知 `ModuleCache`**：在 `ProjectSources` 首次分析前幂等挂载标准库字节码 `impl`（无 trait 默认方法展开时完全免除第二遍全项目前端分析），`ProjectSources::analyze_project` 接入 `CompilationSession::analyze_project_cached`，并将 `ModuleCache` 扩展为同时支持 `impl` 方法体/内联 `mod` 豁免以及基于模块导入/路径依赖图的细粒度失效（新增函数、修改签名或位置偏移时仅重分析变更模块及其传递引用方，无关兄弟模块与导出表条目保持命中）；`sync_file_modules` 跳过未修改文件的重解析。
-  - **Tier 2 可重定位逐函数 MIR 缓存与 `.rilmir` 磁盘持久化（`FunctionUnitCache`）**：在 `rils_compiler` 中按逐函数键（全局 trait/impl 头哈希、单文件作用域哈希、规范函数名、函数签名、源码位置与归一化函数体 AST）缓存非泛型 `MirFunction` 及归属局部闭包，并记录逐单元依赖签名与重定位表（直接被调函数、引用类型、`const`/`static` 模块槽位、源码 `SourceId`、泛型模板实例化、原生/宿主导入需求与副作用）。即使新增/删除函数、修改某模块签名或结构体字段，未受影响的模块与 `[dependencies]` 依赖包仍可直接复用并重定位 `FunctionId`/`TypeId`/`module_slot`/`SourceId`（泛型模板始终按需重单态化）。启用 `--cache-dir` 时，缓存通过显式版本化、带 CRC32 校验与严格边界检查的二进制格式持久化至 `<cache_dir>/mir_units/<hash>.rilmir`，支持冷启动进程复用并在损坏时静默回退重编。
+  - **Tier 2 可重定位逐函数 MIR 缓存与 `.rilsmir` 磁盘持久化（`FunctionUnitCache`）**：在 `rils_compiler` 中按逐函数键（全局 trait/impl 头哈希、单文件作用域哈希、规范函数名、函数签名、源码位置与归一化函数体 AST）缓存非泛型 `MirFunction` 及归属局部闭包，并记录逐单元依赖签名与重定位表（直接被调函数、引用类型、`const`/`static` 模块槽位、源码 `SourceId`、泛型模板实例化、原生/宿主导入需求与副作用）。即使新增/删除函数、修改某模块签名或结构体字段，未受影响的模块与 `[dependencies]` 依赖包仍可直接复用并重定位 `FunctionId`/`TypeId`/`module_slot`/`SourceId`（泛型模板始终按需重单态化）。启用 `--cache-dir` 时，缓存通过显式版本化、带 CRC32 校验与严格边界检查的二进制格式持久化至 `<cache_dir>/mir_units/<hash>.rilsmir`，支持冷启动进程复用并在损坏时静默回退重编。
   - **CLI 与写保护（Write-if-Changed）**：`rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`；命中且目标文件字节未变时跳过覆盖写入（保留目标文件 mtime，避免 Unity `AssetPostprocessor` 无效重导）。
 - **同 VM 可重入原生与 trait 回调**：原生回调（如 `Option::map`、`Iterator` 适配器）与上下文 trait 回调（`Hash`/`PartialEq`/`Ord`/`Display`/`Debug` 等）直接在同一 `VirtualMachine` 的帧栈上压帧执行并共享统一的 `max_steps` / `max_call_depth` 预算，不再每次回调新建嵌套 `VirtualMachine` 或为内部 trait 回调包装临时 `BytecodeFunctionValue`。
 
@@ -183,11 +183,11 @@ source -> lexer/parser -> static analysis -> HIR -> MIR -> bytecode -> verifier 
 间接调用、嵌套函数、词法闭包和 `return`。迭代控制流支持 Range、拥有型数组、`Vec`、`HashMap`、
 `HashSet` 及脚本自定义 `Iterator` / `IntoIterator` 的 `for`，包括 `break value` 与 `continue`。
 `BinaryHeap<T>` 的构造、插入、弹出、堆顶克隆和清空通过标准库声明生成的原生导入符号调用共享运行时。
-类型化局部绑定中的 `VecDeque<T>` 和 `BinaryHeap<T>` 使用动态原生序列负载；`InitLocal` 指令新增可选声明类型，让 VM 在初始化时取得具体元素布局。未冻结的 v8 编码因此改变，旧 `.rilbc` 文件需从源码重新编译，格式号仍为 v8。
+类型化局部绑定中的 `VecDeque<T>` 和 `BinaryHeap<T>` 使用动态原生序列负载；`InitLocal` 指令新增可选声明类型，让 VM 在初始化时取得具体元素布局。未冻结的 v8 编码因此改变，旧 `.rilsbc` 文件需从源码重新编译，格式号仍为 v8。
 同一类型信息还用于补齐 `Result<T, E>` 局部值未出现分支的类型见证，使其能继续嵌入 `Option<Result<T, E>>` 的动态布局。
 `Option<T>`、`Result<T, E>` 和可能需要布局见证的命名类型参数，会在 HIR/MIR 降低时生成函数入口的 `TakeLocal`/`InitLocal`，直接使用已有指令完成参数负载转换；执行时可从实参推断其中的具体泛型实参，标量参数不增加这些指令。VM 构造 tuple enum 字段时也使用声明类型与推断出的泛型实参组合布局。此变化不新增 v8 操作码或字段。
 
-functions 表保存与参数数量一致的可选类型表及可选返回类型。HIR 保留解析后的用户类型路径；VM 从实参推断返回声明中的泛型参数，在普通返回和 `?` 提前返回时按具体声明组合原生负载。参数类型表受局部槽位数量上限约束，verifier 校验表长及递归类型中的 SourceId。`?`、拥有型 `match` 和用户迭代器消费原生分支，不要求用户负载实现 Clone。此调整改变尚未冻结的 v8 functions 编码；旧 `.rilbc` 需重新编译，格式号不递增。
+functions 表保存与参数数量一致的可选类型表及可选返回类型。HIR 保留解析后的用户类型路径；VM 从实参推断返回声明中的泛型参数，在普通返回和 `?` 提前返回时按具体声明组合原生负载。参数类型表受局部槽位数量上限约束，verifier 校验表长及递归类型中的 SourceId。`?`、拥有型 `match` 和用户迭代器消费原生分支，不要求用户负载实现 Clone。此调整改变尚未冻结的 v8 functions 编码；旧 `.rilsbc` 需重新编译，格式号不递增。
 
 函数记录在 `capture_count` 与源码范围之间保存一个调用能力字节，以及与参数数量相同的能力要求表（u32 长度、每项一个字节）。固定标签为 `0=无要求`、`1=FnOnce`、`2=FnMut`、`3=Fn`；函数自身不能使用 0。读取器拒绝未知标签和超长表，verifier 拒绝表长不符或非函数参数上的能力要求。函数签名仍只描述参数与返回值；共享前端提供捕获能力，VM 在直接、间接与原生回调入口校验参数能力，消费式函数值的别名共用一次调用状态。此调整继续使用未冻结的 v8，旧文件需重新编译。
 `BTreeMap<K, V>` 同样经标准库原生导入符号执行；`for` 的有序迭代复用现有拥有型迭代器值。
@@ -198,7 +198,7 @@ Rils 的显式所有权语义：Copy 值复制，其他值 move；索引不能�
 `match` 已支持字面量、通配、变量绑定，以及 struct/enum 模式编码。
 单元变体使用标签 11，元组变体使用标签 12。两者只保存类型表索引与声明中的变体序号。元组模式还保存子模式数量与子模式，零字段元组变体和单元变体有独立编码。
 加载器从标准库声明恢复 `Option` 和 `Result` 的原生负载投影。verifier 递归核对枚举类型、变体序号、形状、元组长度和绑定槽位。宿主枚举使用声明序号，整数判别值可以不连续。flags 类型的未命名位组合由兜底分支处理，穷尽检查会提示缺少的 `_`。
-旧实验性模式标签 3–9 已停用。含这些标签的 `.rilbc`、`.bytes` 和 `.rilslib` 需要从源码重新生成，并与支持新编码的运行时配套使用。格式号仍为 v8。
+旧实验性模式标签 3–9 已停用。含这些标签的 `.rilsbc`、`.bytes` 和 `.rilslib` 需要从源码重新生成，并与支持新编码的运行时配套使用。格式号仍为 v8。
 类型别名在静态阶段展开。泛型自由函数和模块函数在 HIR 降低时按调用处具体类型实例化，缓存键由函数身份与有序类型实参组成；先登记实例再降低方法体以支持递归。未使用的模板不进入函数表，输出前统一重排函数索引，包括函数值、闭包、trait 和迭代入口。无法推断类型或实例化持续膨胀时返回带源码位置的 CompileError；此机制复用现有字节码格式与 verifier。
 
 标准库泛型别名的关联直接调用复用共享的 owner 解析：省略的参数从结果上下文或调用实参推断，
@@ -307,7 +307,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 移动状态一并转移。该路径同样用于已有 v8 镜像。
 旧 Iterator 数字调用操作码已移除，相关旧字节码需从源码重新编译。
 旧 Sequence 的六个数字 ID（`0x0100` 至 `0x0105`）已移除。包含这些调用的旧
-`.rilbc` v8 文件不能继续使用；应从源码重新编译，Unity `.bytes` 和嵌入 `.rilslib` 的字节码模块也应重新生成。
+`.rilsbc` v8 文件不能继续使用；应从源码重新编译，Unity `.bytes` 和嵌入 `.rilslib` 的字节码模块也应重新生成。
 跨工具交换使用严格、确定性排序的 [Host Manifest v5](capi/host-manifest.md)，不直接序列化 Rust 结构。
 
 当前覆盖边界汇总如下：
@@ -322,7 +322,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 | 模块 | 已支持 | 内联模块、use/as、多段路径及 `compile_file` 外部模块链接 |
 | 迭代器 | 部分支持 | Range、数组、Vec、借用集合迭代器和自定义 Iterator/IntoIterator；适配器目前会预先收集结果 |
 | 标准库/宿主 | 部分支持 | core/Vec、内置宏、显式授权的 std::io/std::fs，以及编译期自定义 HostContract 已链接；解释器 Engine 与同一契约的整合待完成 |
-| 磁盘预编译 | 实验可用 | `.rilbc` v8、bytes/file API、CLI compile/verify/run；尚未承诺跨版本稳定 |
+| 磁盘预编译 | 实验可用 | `.rilsbc` v8、bytes/file API、CLI compile/verify/run；尚未承诺跨版本稳定 |
 
 Rust 宿主入口如下：
 
@@ -334,8 +334,8 @@ let value = module.execute()?;
 let game_scripts = rils::compile_file("scripts/main.rils")?;
 let image = game_scripts.to_bytes()?;
 let loaded = rils::BytecodeModule::from_bytes(&image)?;
-game_scripts.write_file("scripts/main.rilbc")?;
-let loaded_file = rils::BytecodeModule::read_file("scripts/main.rilbc")?;
+game_scripts.write_file("scripts/main.rilsbc")?;
+let loaded_file = rils::BytecodeModule::read_file("scripts/main.rilsbc")?;
 
 let io_script = rils::compile("std::fs::try_exists(\"save.dat\")")?;
 let mut host = rils::BytecodeHost::standard();
@@ -370,7 +370,7 @@ game.validate_host(&game_host)?;
 
 ## 磁盘格式
 
-当前已实现实验性 `.rilbc` v8。它采用带版本的显式小端容器，不直接序列化任何 Rust enum、地址或
+当前已实现实验性 `.rilsbc` v8。它采用带版本的显式小端容器，不直接序列化任何 Rust enum、地址或
 内存布局：
 `Range<T>` 等原生负载在加载后由运行时构造，字节码只保留构造指令与类型信息；所有整数宽度及 `f32`、`f64` 常量加载时构造成原生内联值。原生类型描述和 Rust 分配器所有权不进入磁盘格式。
 `BuildOptionNone` 和 `BuildOptionSome` 指令均携带必选的元素类型；VM 替换泛型绑定后，按当前可见声明解析子布局并构造原生 `Option<T>`，未解析类型或缺失布局报错。两条指令的编码已在未冻结的 v8 内调整，此前生成的 v8 文件必须重新编译。
@@ -397,7 +397,7 @@ section 拒绝加载，未知可选 section 在完成边界验证后跳过。
 
 由于语言当前存在 `usize`/`isize`，格式会记录目标指针宽度，32 位和 64 位产物不允许交叉加载，避免
 发生静默截断。`format version`（当前为 `8`）、`language version`（当前为 `0.4.0`）和 `host ABI`
-分别检查。当前格式仍处于 0.4.0 实验期，尚未承诺长期跨版本兼容。v8 编码增加泛型参数默认类型与关联投影的 trait 类型参数，格式号保持不变；旧 `.rilbc`、`.bytes` 和 `.rilslib` 需要从源码重新编译，不能仅凭相同格式号判断兼容性。
+分别检查。当前格式仍处于 0.4.0 实验期，尚未承诺长期跨版本兼容。v8 编码增加泛型参数默认类型与关联投影的 trait 类型参数，格式号保持不变；旧 `.rilsbc`、`.bytes` 和 `.rilslib` 需要从源码重新编译，不能仅凭相同格式号判断兼容性。
 类型表使用标签 `18` 编码切片类型 `[T]`，供 `&[T]` 参数使用；旧 v8 文件应从源码重新编译。
 泛型参数的 trait bound 现按结构化类型编码，包含 `Fn<(T,), U>` 等类型实参；此前生成的实验性 v8 文件需重新编译。
 泛型自由函数和方法参数的 `FnOnce`、`FnMut`、`Fn` bound 由共享前端检查签名、捕获能力和消费路径，再按具体签名实例化。类型声明、impl 级别与局部泛型函数的 callable bound 仍返回带范围的编译错误。
@@ -411,27 +411,27 @@ loader 仍拒绝未知或不支持对应调用方式的符号。带 capability �
 
 格式 v6 在 v5 的 trait implementation 表之外增加带显式 `IntegerType` 的 `IntegerBinary` 指令。
 静态分析无法证明类型的运算、浮点运算和字符串拼接仍使用通用 `Binary` 指令。旧 loader 不会误读
-这些内容；升级后的 loader 也会明确拒绝旧文件，项目需要从源码重新生成 `.rilbc`/`.bytes`。
+这些内容；升级后的 loader 也会明确拒绝旧文件，项目需要从源码重新生成 `.rilsbc`/`.bytes`。
 
 CLI 入口为：
 
 ```console
-rils compile scripts/main.rils -o scripts/main.rilbc
-rils compile --cache-dir .rils-cache scripts/main.rils -o scripts/main.rilbc
-rils compile --strip scripts/main.rils -o scripts/main-stripped.rilbc
+rils compile scripts/main.rils -o scripts/main.rilsbc
+rils compile --cache-dir .rils-cache scripts/main.rils -o scripts/main.rilsbc
+rils compile --strip scripts/main.rils -o scripts/main-stripped.rilsbc
 rils library compile --cache-dir .rils-cache path/to/lib -o lib.rilslib
-rils verify scripts/main.rilbc
-rils run scripts/main.rilbc
+rils verify scripts/main.rilsbc
+rils run scripts/main.rilsbc
 rils run scripts/main.rils
 ```
 
-`run` 可以直接执行 `.rils` 源文件，也可以执行 `.rilbc` 字节码；传入项目目录时会加载其 `rils.toml`。
-CLI 执行字节码时为宿主启用 `std::io`，普通和裁剪产物均可通过 `print!` 和 `println!` 写入终端。`rils run --print-result scripts/main.rilbc` 还会在成功退出时打印非 `()` 返回值。参见[命令行输出](installation.md#命令行输出)。
-CLI 默认步数预算为平台的 `usize::MAX`，可用 `rils run scripts/main.rilbc --max-steps 1000000`
+`run` 可以直接执行 `.rils` 源文件，也可以执行 `.rilsbc` 字节码；传入项目目录时会加载其 `rils.toml`。
+CLI 执行字节码时为宿主启用 `std::io`，普通和裁剪产物均可通过 `print!` 和 `println!` 写入终端。`rils run --print-result scripts/main.rilsbc` 还会在成功退出时打印非 `()` 返回值。参见[命令行输出](installation.md#命令行输出)。
+CLI 默认步数预算为平台的 `usize::MAX`，可用 `rils run scripts/main.rilsbc --max-steps 1000000`
 显式限额；源码、项目目录和 REPL 使用同一选项，详见[命令行执行步数](installation.md#命令行执行步数)。
 Rust 嵌入 API 的默认预算保持不变。
 `compile` 仍不访问文件；CLI 和 `compile_file` 采用统一的项目/兼容模块加载规则，将入口和模块
-链接为一个 `.rilbc`。C# 的 `RilsRuntime.LoadBytecode(byte[])` 可直接消费 AssetBundle 或
+链接为一个 `.rilsbc`。C# 的 `RilsRuntime.LoadBytecode(byte[])` 可直接消费 AssetBundle 或
 Addressables 中的 bytes，不要求发布包保留 `.rils` 文件布局。
 Unity Editor 也可通过 `RilsModule.GetBytecode()` 或 `WriteBytecodeFile(path)` 将 C API 编译得到的内存
 module 导出为构建产物。

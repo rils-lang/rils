@@ -4,7 +4,7 @@ Host Manifest 是编译器、Analyzer、字节码 imports、C ABI dispatcher 和
 宿主契约交换格式。它描述逻辑类型、函数声明和调用策略，不包含函数地址、托管对象引用或运行时
 授权结果。
 
-运行时规范格式是紧凑的 `.rilhm` 二进制文件。JSON 仅作为显式的 Editor/工具输入和诊断输出；
+运行时规范格式是紧凑的 `.rilshm` 二进制文件。JSON 仅作为显式的 Editor/工具输入和诊断输出；
 Runtime 和 Unity Player 的默认注册、查询及导出接口不生成或解析 JSON。
 
 v3 在 v2 命名对象和单继承的基础上增加字段化 inline value transport；v4 允许同一完整函数名
@@ -21,7 +21,7 @@ payload 组成：
 
 | 偏移 | 大小 | 字段 |
 |---:|---:|---|
-| 0 | 8 | magic：`RILHOST\0` |
+| 0 | 8 | magic：`RILSHM\0\0` |
 | 8 | 4 | binary format version，当前为 5 |
 | 12 | 4 | header size，固定为 64 |
 | 16 | 4 | host contract ABI version |
@@ -104,7 +104,7 @@ Verifier 在分配和建模过程中检查 magic、版本、头大小、总长�
 
 ## 版本与兼容
 
-- binary format version 描述 `.rilhm` 的物理编码；
+- binary format version 描述 `.rilshm` 的物理编码；
 - JSON format version 描述可选工具 schema，两者独立演进；
 - host contract ABI version 描述契约中的通用值协议，必须与 Runtime 匹配；
 - C API 的 `RILS_ABI_VERSION` 描述导出函数/结构体 ABI；enum 与 string transport 对应 C ABI version 7；
@@ -131,7 +131,7 @@ let hash = contract.contract_hash();
 let module = rils::compile_with_host(source, &contract)?;
 ```
 
-C ABI 的下列接口读写 `.rilhm` 二进制数据：
+C ABI 的下列接口读写 `.rilshm` 二进制数据：
 
 ```text
 rils_runtime_register_host_manifest
@@ -165,22 +165,22 @@ opaque handle 恢复为可参与继承检查的命名宿主值。C# facade 的 `
 
 ```text
 .rils/manifest/
-├─ unity-engine/core.rilhm
-├─ unity-engine/physics.rilhm
-└─ project/game.rilhm
+├─ unity-engine/core.rilshm
+├─ unity-engine/physics.rilshm
+└─ project/game.rilshm
 ```
 
-Analyzer 与源码编译入口递归读取所有 `.rilhm`，按规范化相对路径排序后确定性合并。相同的类型、
+Analyzer 与源码编译入口递归读取所有 `.rilshm`，按规范化相对路径排序后确定性合并。相同的类型、
 模块和函数声明可幂等去重；ABI/contract/module 版本不一致、类型基类或 transport 冲突、同名函数
 的映射参数签名重复、不同函数复用同一 ID，或合并后继承图非法，都会使链接失败。同名但参数签名
 不同的函数会合并成一个 overload set。
 
 ```text
-rils host-manifest link .rils/manifest -o Library/Rils/host.rilhm
+rils host-manifest link .rils/manifest -o Library/Rils/host.rilshm
 # 也可以传入项目根目录或 rils.toml，使用其中的 host 配置
 ```
 
-链接结果是 `.rilhm` v5，不携带 fragment 路径或生成器来源，整体 contract hash 只由规范化内容决定。
+链接结果是 `.rilshm` v5，不携带 fragment 路径或生成器来源，整体 contract hash 只由规范化内容决定。
 C API 也允许在冻结前重复注册兼容 fragment；Player 通常消费链接后的单一产物。
 
 ## 显式 JSON 工具
@@ -213,15 +213,15 @@ JSON v5 的 `types` 数组每项包含 `name`、`kind`、`transport`，opaque �
 转换：
 
 ```text
-rils host-manifest compile examples/unity-host-manifest.json -o unity-host.rilhm
-rils host-manifest export-json unity-host.rilhm -o unity-host.json
+rils host-manifest compile examples/unity-host-manifest.json -o unity-host.rilshm
+rils host-manifest export-json unity-host.rilshm -o unity-host.json
 ```
 
 Rust 工具也可以显式调用 `HostContract::from_manifest_json` 和 `to_manifest_json`。JSON 中的
 `contract_hash` 可省略；导出时会写入基于规范二进制内容计算的哈希。函数 ID 继续使用 `0x` 前缀的
 64 位十六进制字符串，避免 JavaScript 数字精度损失。
 
-VS Code 插件通过 `rils.hostManifest.path` 加载单一 `.rilhm`。未配置时，Analyzer 优先读取
+VS Code 插件通过 `rils.hostManifest.path` 加载单一 `.rilshm`。未配置时，Analyzer 优先读取
 `rils.toml` 的 `[host].manifests` / `manifest_dirs` / 兼容 `manifest`；没有显式配置时递归读取
 `.rils/manifest`。Analyzer 使用与 Runtime 相同的 verifier，将命名类型加入静态分析，并依据
 receiver 的实际类型和继承链提供宿主方法补全。

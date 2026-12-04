@@ -62,7 +62,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Optional path to a binary .rilhm host manifest, relative to the workspace folder or absolute. When empty, rils.toml and the conventional .rils/manifest directory are detected automatically."
+          "description": "Optional path to a binary .rilshm host manifest, relative to the workspace folder or absolute. When empty, rils.toml and the conventional .rils/manifest directory are detected automatically."
         },
         "rils.server.trace": {
           "type": "string",

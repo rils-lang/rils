@@ -7,7 +7,7 @@ fn cli_uses_a_platform_maximum_step_budget_without_changing_host_defaults() {
     for args in [
         vec!["rils"],
         vec!["rils", "repl"],
-        vec!["rils", "run", "app.rilbc"],
+        vec!["rils", "run", "app.rilsbc"],
     ] {
         let cli = Cli::try_parse_from(args).unwrap();
         let limits = cli.execution_limits();
@@ -25,8 +25,8 @@ fn execution_step_budget_is_global_and_positive() {
     for args in [
         vec!["rils", "--max-steps", "123", "app.rils"],
         vec!["rils", "app.rils", "--max-steps", "123"],
-        vec!["rils", "--max-steps", "123", "run", "app.rilbc"],
-        vec!["rils", "run", "app.rilbc", "--max-steps", "123"],
+        vec!["rils", "--max-steps", "123", "run", "app.rilsbc"],
+        vec!["rils", "run", "app.rilsbc", "--max-steps", "123"],
         vec!["rils", "repl", "--max-steps", "123"],
     ] {
         let cli = Cli::try_parse_from(args).unwrap();
@@ -48,14 +48,14 @@ fn print_result_applies_to_direct_and_explicit_run_commands() {
         vec!["rils", "--print-result", "run"],
         vec!["rils", "run", "--print-result"],
         vec!["rils", "app.rils", "--print-result"],
-        vec!["rils", "--print-result", "run", "app.rilbc"],
+        vec!["rils", "--print-result", "run", "app.rilsbc"],
     ] {
         let command = Cli::try_parse_from(args).unwrap().into_command().unwrap();
         assert!(matches!(command, CliCommand::Run(run) if run.print_result));
     }
     for args in [
         vec!["rils", "--print-result", "compile", "app.rils"],
-        vec!["rils", "verify", "app.rilbc", "--print-result"],
+        vec!["rils", "verify", "app.rilsbc", "--print-result"],
     ] {
         assert!(
             Cli::try_parse_from(args)
@@ -73,7 +73,7 @@ fn parses_nested_host_manifest_link_command() {
         "link",
         "project",
         "--output",
-        "host.rilhm",
+        "host.rilshm",
     ])
     .expect("parse host-manifest link");
 
@@ -81,7 +81,7 @@ fn parses_nested_host_manifest_link_command() {
         cli.command,
         Some(CliCommand::HostManifest {
             command: HostManifestCommand::Link { input, output }
-        }) if input == "project" && output == "host.rilhm"
+        }) if input == "project" && output == "host.rilshm"
     ));
 }
 
@@ -95,7 +95,7 @@ fn parses_compile_and_library_cache_dir_flags() {
         "--cache-dir",
         ".rils/cache",
         "-o",
-        "out.rilbc",
+        "out.rilsbc",
     ])
     .expect("parse compile --cache-dir");
     assert!(matches!(
@@ -106,7 +106,7 @@ fn parses_compile_and_library_cache_dir_flags() {
             output,
         }) if dir == std::path::Path::new(".rils/cache")
             && output.input == "src/main.rils"
-            && output.output.as_deref() == Some("out.rilbc")
+            && output.output.as_deref() == Some("out.rilsbc")
     ));
 
     let lib_cli = Cli::try_parse_from([

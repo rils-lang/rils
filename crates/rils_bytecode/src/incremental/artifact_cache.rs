@@ -71,7 +71,7 @@ impl ArtifactDiskCache {
 
     fn module_path(&self, digest: u128) -> PathBuf {
         self.artifacts_dir
-            .join(format!("{}.rilbc", format_digest_hex(digest)))
+            .join(format!("{}.rilsbc", format_digest_hex(digest)))
     }
 
     fn library_path(&self, digest: u128) -> PathBuf {
@@ -81,7 +81,7 @@ impl ArtifactDiskCache {
 
     fn mir_cache_path(&self, project_digest: u128) -> PathBuf {
         self.mir_units_dir
-            .join(format!("{}.rilmir", format_digest_hex(project_digest)))
+            .join(format!("{}.rilsmir", format_digest_hex(project_digest)))
     }
 }
 

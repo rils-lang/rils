@@ -1,4 +1,4 @@
-//! Initial lowering from verified `.rilbc` v9 [`Instruction`]s to [`VmOp`] + [`ColdOp`].
+//! Initial lowering from verified `.rilsbc` v9 [`Instruction`]s to [`VmOp`] + [`ColdOp`].
 
 use crate::{
     ast::BinaryOp,

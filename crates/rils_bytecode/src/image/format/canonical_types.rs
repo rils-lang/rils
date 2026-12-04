@@ -1,4 +1,4 @@
-//! Deduplicated, acyclic canonical type table for `.rilbc` v9.
+//! Deduplicated, acyclic canonical type table for `.rilsbc` v9.
 //!
 //! Stores logical types only (no target-dependent sizes, alignments, or offsets).
 //! Every child `TypeId` strictly precedes its parent so decoding is guaranteed acyclic.

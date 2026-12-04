@@ -61,7 +61,7 @@ impl RilsBehaviour for PlayerBehaviour {
 
 Unity 集成使用项目根目录下的 `.rils/manifest/` 作为生成的二进制宿主契约目录，
 不把 manifest 放进 `Assets`，也不把它作为 Unity 资源提交。Editor 扫描 `rils.toml` 指定的程序集
-并建立统一 Binding IR，再从同一 IR 生成 `.rils/manifest/unity/*.rilhm` 和
+并建立统一 Binding IR，再从同一 IR 生成 `.rils/manifest/unity/*.rilshm` 和
 `Assets/RilsGenerated/Bindings/*.g.cs`。前者只供 Rils 编译器、Analyzer 和导入器使用，不经过
 AssetDatabase；后者由 Unity 编译为 Mono/IL2CPP 可直接调用的静态 C# handler。
 生成 manifest 不执行 handler，也不创建假的 Unity 对象表。
@@ -71,7 +71,7 @@ AssetDatabase；后者由 Unity 编译为 Mono/IL2CPP 可直接调用的静态 C
 `python tools/generate-unity-bindings.py [--project <UnityProject>] [--check]` 稳定入口。
 导入器会用这些 fragment 校验带有 `unity_engine::*` 调用的脚本，并把合并后的 manifest 字节保存到对应的
 `RilsScriptAsset` 主资产。其 `RilsEntryAsset` 子资产共享这些数据，不重复存储。多个 fragment 会按路径排序后合并。这样 Player 运行时只依赖导入资产，不需要访问
-工程根目录的 `.rils` 文件；`.rils/manifest/*.rilhm` 作为动态生成物由集成项目的
+工程根目录的 `.rils` 文件；`.rils/manifest/*.rilshm` 作为动态生成物由集成项目的
 局部 `.gitignore` 忽略。
 
 生成的 Host Manifest v5 按程序集保存 fragment，声明扫描得到的所有可表达命名类型；例如：

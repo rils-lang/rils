@@ -92,7 +92,7 @@ polls can reuse three empty declaration maps and each of the 50,000 yielded item
 out of its Option without a temporary move-state table. The explicit count
 loop only tests the tag with `Some(_)`.
 
-The external `string_split.rilbc` runs the loop at script scope. Its median
+The external `string_split.rilsbc` runs the loop at script scope. Its median
 fell from 130.59 to 102.23 ms and cumulative allocated bytes from 232.48 to
 166.68 MB. All runs returned 260,000. Peak live allocation rose by less than
 1 KiB in the create and count controls and fell by about 1 KiB in the length controls.

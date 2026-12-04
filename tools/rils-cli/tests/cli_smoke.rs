@@ -25,7 +25,7 @@ fn temporary_directory() -> std::path::PathBuf {
 fn compiles_verifies_and_runs_a_bytecode_module() {
     let directory = temporary_directory();
     let source = directory.join("main.rils");
-    let bytecode = directory.join("main.rilbc");
+    let bytecode = directory.join("main.rilsbc");
     fs::write(&source, "40 + 2\n").expect("write CLI test source");
 
     let cli = env!("CARGO_BIN_EXE_rils");

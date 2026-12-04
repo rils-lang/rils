@@ -1,6 +1,6 @@
 ---
 name: rils-scripting
-description: Write, review, refactor, diagnose, precompile, and embed Rils (.rils/.rilbc) scripts using the language's current concrete numeric types, explicit move/Clone ownership, lexical references, modules, traits, collections, Result-based errors, bytecode VM, C API, and C# facade. Use for Rils gameplay or application logic, multi-file module compilation, bytecode packaging, and integration with embedded hosts such as Unity without inventing unavailable bindings.
+description: Write, review, refactor, diagnose, precompile, and embed Rils (.rils/.rilsbc) scripts using the language's current concrete numeric types, explicit move/Clone ownership, lexical references, modules, traits, collections, Result-based errors, bytecode VM, C API, and C# facade. Use for Rils gameplay or application logic, multi-file module compilation, bytecode packaging, and integration with embedded hosts such as Unity without inventing unavailable bindings.
 ---
 
 # Rils Scripting
@@ -12,7 +12,7 @@ description: Write, review, refactor, diagnose, precompile, and embed Rils (.ril
 3. Locate the host API declaration, generated binding file, or examples before calling Unity or other host functions.
 4. Treat APIs not present in those sources as unavailable. Propose the missing binding separately instead of fabricating it in Rils.
 5. Determine the Rils version used by the project. Use [references/language-0.1.md](references/language-0.1.md) as the bundled 0.1 baseline; prefer project-local documentation when it is newer.
-6. Determine whether the host consumes source, an in-memory module, or a `.rilbc` artifact. Do not assume a runtime file layout when the host uses bundles.
+6. Determine whether the host consumes source, an in-memory module, or a `.rilsbc` artifact. Do not assume a runtime file layout when the host uses bundles.
 
 Useful discovery commands:
 
@@ -48,7 +48,7 @@ Read [references/language-0.1.md](references/language-0.1.md) before implementin
 ## Integrate with Unity safely
 
 Read [references/unity-host-boundary.md](references/unity-host-boundary.md) when a task touches Unity lifecycle functions, engine objects, hot reload, persistence, or performance.
-Read [references/bytecode-and-csharp.md](references/bytecode-and-csharp.md) when a task touches `.rilbc`, AssetBundle/Addressables, `rils_capi`, native plugin layout, P/Invoke, or `Rils.CSharp`.
+Read [references/bytecode-and-csharp.md](references/bytecode-and-csharp.md) when a task touches `.rilsbc`, AssetBundle/Addressables, `rils_capi`, native plugin layout, P/Invoke, or `Rils.CSharp`.
 
 - Keep engine objects behind project-defined opaque handles or host types; do not assume raw C# or native object access.
 - Keep references and VM-local closures out of reload-persistent state.

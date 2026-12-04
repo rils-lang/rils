@@ -88,7 +88,7 @@ VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑
 ```console
 rils --print-result examples/hello.rils
 rils run --print-result path/to/project
-rils run --print-result scripts/main.rilbc
+rils run --print-result scripts/main.rilsbc
 ```
 
 ### 命令行执行步数
@@ -101,7 +101,7 @@ CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 10
 
 ```console
 rils --max-steps 1000000 examples/hello.rils
-rils run scripts/main.rilbc --max-steps 1000000
+rils run scripts/main.rilsbc --max-steps 1000000
 rils run path/to/project --max-steps 1000000
 rils repl --max-steps 1000000
 ```

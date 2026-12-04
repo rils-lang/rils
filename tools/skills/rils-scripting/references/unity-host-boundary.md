@@ -50,7 +50,7 @@ Model persistent data as owned, versionable state. If the project defines reload
 
 Keep transient caches reconstructible. Treat registered callbacks and event subscriptions as resources that must be detached when the owning script instance or module is unloaded.
 
-For release assets, compile the entry `.rils` and all `mod` dependencies into one `.rilbc` before building the
+For release assets, compile the entry `.rils` and all `mod` dependencies into one `.rilsbc` before building the
 Player. Store the bytes in the project's chosen AssetBundle or Addressables representation and pass them to
 `RilsRuntime.LoadBytecode(byte[])`. Do not require the original module directory inside the Player. Keep source in
 Editor-only assets only when development-time compilation or source diagnostics require it.

@@ -2,7 +2,7 @@
 //!
 //! Combines three layers of reuse while guaranteeing identical verified output to cold compiles:
 //! 1. **Tier 1 Artifact Cache** (in-memory & optional `--cache-dir` disk): content-addressed
-//!    `.rilbc`/`.rilslib` lookup over all project inputs and host contracts (zero parsing/analysis).
+//!    `.rilsbc`/`.rilslib` lookup over all project inputs and host contracts (zero parsing/analysis).
 //! 2. **Persistent Frontend Session** (`ProjectSources` + `SourceDatabase` + `ModuleCache`):
 //!    skips re-lexing, re-parsing, and re-analyzing unchanged modules on single-file edits.
 //! 3. **Tier 2 Per-Function MIR Cache** (`FunctionUnitCache`): skips HIR and MIR lowering for
