@@ -2,8 +2,7 @@
 
 宿主无关的原生 C ABI（`rils_capi`）与 `.NET Standard 2.1` C# facade（`Rils.CSharp`）已拆分至独立仓库
 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi) 维护，按稳定发布的 Rils 核心版本演进。
-当前 C ABI 版本为 `7`，对应 [Host Manifest v5](host-manifest.md) 与 Rils `v0.4.0`；接口仍处于实验阶段，
-不承诺跨版本 ABI 稳定性。
+当前已发布基线的 C ABI 版本为 `7`，对应 [Host Manifest v5](host-manifest.md) 与 Rils `v0.4.0`（Rils `v0.5.0` 的零装箱 raw VM 桥接与新版 C ABI 将在独立仓库 `rils-lang/rils-capi` 中按稳定版本跟进）；接口仍处于实验阶段，不承诺跨版本 ABI 稳定性。
 
 ## 构建、绑定与冒烟测试
 
