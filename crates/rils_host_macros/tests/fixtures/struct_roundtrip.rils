@@ -1,0 +1,115 @@
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub struct Empty {}
+
+pub struct RecordWithKeywords {
+    pub kind: string,
+    pub count: u32,
+    pub scores: [i32; 3],
+    pub note: Option<string>,
+    pub meta: (bool, i64),
+    pub tags: Vec<string>,
+}
+
+pub struct Hero {
+    pub name: string,
+    pub pos: Point,
+    pub inventory: Vec<Point>,
+    pub status: Result<i32, string>,
+    pub extra: Empty,
+}
+
+pub struct Pair<A, B> {
+    pub first: A,
+    pub second: B,
+}
+
+pub mod geom {
+    pub struct Vec2 {
+        pub x: f64,
+        pub y: f64,
+    }
+}
+
+pub fn make_point(x: i32, y: i32) -> Point {
+    Point { x: x, y: y }
+}
+
+pub fn shift_point(p: Point, dx: i32, dy: i32) -> Point {
+    Point {
+        x: p.x + dx,
+        y: p.y + dy,
+    }
+}
+
+pub fn roundtrip_empty(e: Empty) -> Empty {
+    e
+}
+
+pub fn roundtrip_keywords(r: RecordWithKeywords) -> RecordWithKeywords {
+    let mut tags = r.tags;
+    tags.push("vm".to_string());
+    RecordWithKeywords {
+        kind: r.kind,
+        count: r.count + 1u32,
+        scores: [r.scores[0] * 2, r.scores[1] * 2, r.scores[2] * 2],
+        note: r.note,
+        meta: (!r.meta.0, r.meta.1 + 10i64),
+        tags: tags,
+    }
+}
+
+pub fn roundtrip_hero(h: Hero) -> Hero {
+    let mut inv = h.inventory;
+    inv.push(Point { x: h.pos.x, y: h.pos.y });
+    Hero {
+        name: h.name + "!",
+        pos: Point {
+            x: h.pos.x + 1,
+            y: h.pos.y + 2,
+        },
+        inventory: inv,
+        status: h.status,
+        extra: h.extra,
+    }
+}
+
+pub fn swap_pair(p: Pair<i32, string>) -> Pair<string, i32> {
+    Pair {
+        first: p.second,
+        second: p.first * 10,
+    }
+}
+
+pub fn scale_vec2(v: geom::Vec2, factor: f64) -> geom::Vec2 {
+    geom::Vec2 {
+        x: v.x * factor,
+        y: v.y * factor,
+    }
+}
+
+pub fn sum_points(pts: Vec<Point>) -> Point {
+    let mut sx = 0;
+    let mut sy = 0;
+    for p in pts {
+        sx = sx + p.x;
+        sy = sy + p.y;
+    }
+    Point { x: sx, y: sy }
+}
+
+pub fn roundtrip_array(arr: [Point; 2]) -> [Point; 2] {
+    [
+        Point {
+            x: arr[1].x,
+            y: arr[1].y,
+        },
+        Point {
+            x: arr[0].x,
+            y: arr[0].y,
+        },
+    ]
+}

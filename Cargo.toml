@@ -17,8 +17,12 @@ include = [
     "/src/**",
 ]
 
+[features]
+derive = ["dep:rils_host_macros"]
+
 [dependencies]
 rils_bytecode.workspace = true
+rils_host_macros = { workspace = true, optional = true }
 rils_runtime.workspace = true
 
 [dev-dependencies]
@@ -35,6 +39,7 @@ members = [
     "crates/rils_native",
     "crates/rils_compiler",
     "crates/rils_host",
+    "crates/rils_host_macros",
     "crates/rils_frontend",
     "crates/rils_syntax",
     "crates/rils_syntax_macros",
@@ -64,6 +69,7 @@ rils_value = { version = "0.5.0", path = "crates/rils_value" }
 rils_native = { version = "0.5.0", path = "crates/rils_native" }
 rils_compiler = { version = "0.5.0", path = "crates/rils_compiler" }
 rils_host = { version = "0.5.0", path = "crates/rils_host" }
+rils_host_macros = { version = "0.5.0", path = "crates/rils_host_macros" }
 rils_frontend = { version = "0.5.0", path = "crates/rils_frontend" }
 rils_syntax = { version = "0.5.0", path = "crates/rils_syntax" }
 rils_syntax_macros = { version = "0.5.0", path = "crates/rils_syntax_macros" }

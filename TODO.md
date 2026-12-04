@@ -12,8 +12,6 @@
 
 ### 宿主绑定、宏与基准门禁
 
-- **用户结构体强类型派生宏**：为自定义 Rust 结构体提供可选派生（规划置于 `rils_host_macros`），
-  自动生成 `RilsType` / `IntoRilsSlot` / `FromRilsSlot` 编解码实现，保持主 crate 无额外过程宏耦合。
 - **0.5 基准矩阵与 CI 门禁**：`tools/rils-bench`（含 `0.5-core` 套件中的强类型宿主调用与标量/容器/迭代/编译场景）
   和 `tools/benchmark-analyzer.py --include-large` 已就位。后续待 C ABI 独立仓库（`rils-lang/rils-capi`）
   适配 0.5 `RawHostFn` / `VmInstance` 后补齐 C ABI 吞吐基准，并在性能目标冻结后评估宽松 CI 回归阈值。
@@ -116,7 +114,7 @@
 
 ### 运行时与编译器
 
-- Rust 执行入口已返回 `RilsValue`，原生组合值和集合元素引用可沿布局借用读取，内建集合查询与方法桥接已统一使用受控存储视图；继续检查脚本内部 `ReferenceValue::read`、其他方法分发及宿主边界，消除不必要的拥有型 `Value` 转换。用户结构体映射的 derive 暂缓，后续放入已确定的 `rils_host_macros`，生成临时 Rust 对象的移出、异常恢复和写回代码。`Vec<T>` 的布局提升、索引引用及迭代器创建已移除 `can_read_element` 门槛；迁移内部调用后删除仅供兼容的原始 `Value` 返回入口。
+- Rust 执行入口已返回 `RilsValue`，原生组合值和集合元素引用可沿布局借用读取，内建集合查询与方法桥接已统一使用受控存储视图；继续检查脚本内部 `ReferenceValue::read`、其他方法分发及宿主边界，消除不必要的拥有型 `Value` 转换。面向 0.5 线性栈帧的用户结构体强类型派生宏已落地于 `crates/rils_host_macros`（`RilsType` / `IntoRilsSlot` / `FromRilsSlot` / `FromRilsRef`）。`Vec<T>` 的布局提升、索引引用及迭代器创建已移除 `can_read_element` 门槛；迁移内部调用后删除仅供兼容的原始 `Value` 返回入口。
 - `Value` 迁移以删除旧表示为阶段终点，交叉影响的构造、存储、调用、引用、返回和宿主接口一起修改；不为维持旧测试增设过渡兼容层。允许中间态测试未迁完，发布前必须恢复完整验证。所有标量、Option/Result、tuple/数组及全部内建集合的旧表示、两种旧 Map/Set 借用迭代器已删除；累计删除 49 项，旧枚举由本轮迁移开始的 52 项降至 3 项。IndexedStorage、FieldSlot、HashKey/KeyIdentity、旧集合 receiver、引用投影及比较路径也已删除。
 - OwnedIterator、BorrowedIndexedIterator、BytecodeIterator 已接入 Native 注册，删除对应旧 Value 分支及拥有型迭代器的 Value 缓存；空迭代器和耗尽后的 None 保留元素布局与声明，自定义 Native 描述符、非 Copy 析构和引用来源已有测试。Reference 已接入原生引用叶子布局并删除旧枚举分支；独立引用、容器内引用、解释器/VM 投影、借用模式、Copy 和宿主读取共用原生句柄。十种函数、绑定方法和构造器分支已从 Value 删除，容器编码中的 Callable 枚举也已删除；统一使用 Dynamic callable 句柄，由具体 CallTarget 提供签名、显示及捕获值遍历，后端按具体目标执行。声明绑定已与值槽位分离：TypeDeclarations 拥有声明，名称解析返回 Binding，模块导出保留声明身份；StructType/EnumType/TraitType/TypeAlias/HostType/BuiltinType/Module 已移出 Value，声明无法进入 StorageSlot。Value 当前仅保留 Native/Dynamic/HostObject 三类物理存储。构造器使用 callable 目标，实例只保留布局与声明身份；保留 Value 作为三类存储的统一载体，清理其中残留的旧表示和兼容转换。
 - 继续检查局部槽位、VM 寄存器、原生调用和 `RilsValue` 的剩余转换入口；当前统一载体已只有 Native、Dynamic、HostObject 三类，不再依赖旧类型大枚举。
@@ -202,8 +200,8 @@
 ## 建议迭代拆分
 
 近期顺序：0.5 已完成底层无 `Value` 字节码 VM（线性帧栈、原生容器、静态标准库 ABI）、`VmInstance` 复用、
-强类型 Rust 宿主 API 与扩展基准矩阵。后续按主线拆分为独立短分支推进：下游 `rils-capi` / `RilsForUnity`
-适配 0.5 raw ABI、用户结构体强类型派生宏、增量模块级失效、`.rilslib` 声明表和链接以及解释器清理各自独立迭代。
+强类型 Rust 宿主 API、用户结构体派生宏（`rils_host_macros`）与扩展基准矩阵。后续按主线拆分为独立短分支推进：下游 `rils-capi` / `RilsForUnity`
+适配 0.5 raw ABI、字节码自动裁剪（Tree Shaking）、Analyzer 语义重构、`.rilslib` 声明表和链接以及解释器清理各自独立迭代。
 源码路径依赖、模块图基础结构及语言包依赖边已存在，后续项目模型工作应聚焦跨项目身份、二进制依赖、workspace/lockfile 和缓存边界。
 
 以下工作存在依赖关系，但不应继续堆叠在同一个长期 feature 分支中。每组应从最新版本分支拉出

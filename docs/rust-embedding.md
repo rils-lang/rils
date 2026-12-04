@@ -80,11 +80,31 @@ let next: i32 = step.call(&mut vm, (1,))?;
 | 接口 | 用途 |
 | --- | --- |
 | `LinkedBytecode::typed_fn::<Args, Ret>(name)` / `VmInstance::typed_fn` | 查找期一次校验签名与布局并返回 `TypedFn<Args, Ret>`；`Args` 使用元组（`()`、`(A,)`、`(A, B)` 等最多 8 参） |
-| `TypedFn::call(&mut vm, args)` | 零 `Value` 装箱直接写入线性帧并读取返回值，支持标量、`String`（Rils `string`）、`&str`/`RefStr`（Rils `&str`）、`Option`/`Result`、元组、`Vec<T>` 与 `RilsValue` 混用 |
+| `TypedFn::call(&mut vm, args)` | 零 `Value` 装箱直接写入线性帧并读取返回值，支持标量、`String`（Rils `string`）、`&str`/`RefStr`（Rils `&str`）、`Option`/`Result`、元组、`[T; N]` 定长数组、`Vec<T>`、派生用户结构体与 `RilsValue` 混用 |
 | `VmInstance::call_dynamic(name, &[RilsValue])` | 动态反射边界调用入口，用于未知签名或需按字段检查的脚本记录/枚举 |
 | `BytecodeHost::register_typed` / `register_typed_fallible` | 编译期自动推导 `FunctionSignature` 的零装箱宿主函数注册，支持同函数名不同签名重载、`RefArg<T>`（`&T` 参数）与 `RefStr`（Rils `&str` 参数/返回值） |
 | `BytecodeHost::register_raw_host_function` | 底层 `RawVmContext` + `RawSlot` 注册入口，供自定义宿主及下游 C ABI 直接对接线性槽位并支持同栈可重入调用 |
 | `BytecodeHost::register_function` | 保留的动态反射注册入口，接收 `&[Value]` 并返回 `Result<Value, String>` |
+
+#### 用户结构体强类型派生宏（`rils_host_macros`）
+
+对于跨边界传递的自定义脚本 `struct`，可使用独立过程宏包 `rils_host_macros`（或在 `rils` 依赖上启用可选特性 `features = ["derive"]`，默认构建不引入额外过程宏依赖）自动派生 `RilsType`、`IntoRilsSlot`、`FromRilsSlot` 与 `FromRilsRef`：
+
+```rust
+use rils::{BytecodeHost, FromRilsRef, FromRilsSlot, IntoRilsSlot, RilsType};
+
+#[derive(Debug, PartialEq, RilsType, IntoRilsSlot, FromRilsSlot, FromRilsRef)]
+#[rils(name = "geom::Point")] // 可选，默认取 Rust 结构体名
+struct Point {
+    #[rils(rename = "x")]     // 可选，默认取字段名（自动去除 r# 前缀）
+    x: i32,
+    y: i32,
+}
+```
+
+- 按字段名匹配目标平台 `Record` 布局（不要求 Rust 与脚本字段顺序一致），并校验字段总数与完整性；部分读写失败时自动逆序或逐个释放已写入/未读出的槽位，避免泄漏或重复释放。
+- 支持具名字段结构体、单元/空结构体、泛型结构体、嵌套派生结构体以及 `[T; N]`、`Option<T>`、`Result<T, E>`、元组、`Vec<T>`、`RefStr` 与 `RilsValue` 字段；直接依赖 `rils_bytecode` 时可通过 `#[rils(crate = ::rils_bytecode)]` 指定路径。
+- 详细属性与示例见 [`crates/rils_host_macros/README.md`](../crates/rils_host_macros/README.md)。
 
 标准库扩展从声明生成语言签名、成员和调用桥接，不在执行层另写逐 API 的实现。
 `NativeInput` 消费拥有型参数，`NativeOutput` 准备组合输出计划，共享输入保留受检借用。
