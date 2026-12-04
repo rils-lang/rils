@@ -140,7 +140,6 @@
 - 评估以源码 revision 缓存 entry `DefId` 与每模块 HIR，并为项目分析建立细粒度失效边界。
 - **字节码自动裁剪（Tree Shaking / 可达性剔除）**：按根集合区分两类裁剪策略——库与宿主多入口模式保留 `entry` 与所有对外可达 `pub fn`（及关联 trait impl / `static`），仅裁剪不可达私有模块、私有函数与私有类型；闭环可执行模式（如显式 `--prune` 与 `--keep-export` 白名单）仅从入口及指定导出根做完整可达性分析，剔除未引用模块、函数、类型与数据槽并重排索引，复用现有 verifier 校验。
 - **面向大型项目（如 Unity）的增量字节码编译**：主仓库已完成三层增量编译（Tier 1 内存与磁盘内容指纹 `.rilbc`/`.rilslib` 产物缓存、持久化前端 `ModuleCache` + `impl` 方法体豁免、Tier 2 进程内逐函数 MIR 缓存、单遍字节码前端分析，以及 CLI `--cache-dir` + write-if-changed）。后续继续演进跨冷启动 CLI 进程的 Tier 2 持久化可重定位单元缓存、按模块签名/类型接口依赖图的细粒度级联失效，以及按预编译 `.rilslib` 分包快速重链。
-- 修复多文件 `rils.toml` 项目跨文件固有 `impl` 方法调用的类型推导补齐：`rils_frontend::type_inference::Inferencer::field_type` 当前仅从当前语法单元的 `self.types` 查询固有方法表，尚未回退至跨项目 `declaration_types` 中的 `inherent_methods`（同文件调用与跨文件 trait 方法不受影响）。
 - 继续收缩 AST 解释器内剩余的类型兼容检查和名称查找逻辑。已迁入共享 frontend 的部分包括 trait
   impl associated type 声明契约、条件 impl 约束查询、孤儿规则与项目内重复 impl 检查。
   后续仍应每次只迁移一类检查，以解释器/VM 对照测试证明行为不变，不把这项开放式清理作为其他

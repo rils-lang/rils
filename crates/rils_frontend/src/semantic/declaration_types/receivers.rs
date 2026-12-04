@@ -6,6 +6,8 @@ pub(crate) struct SourceMethodInstance {
     pub definition: crate::Span,
     pub bindings: HashMap<String, Type>,
     pub missing_bounds: Vec<(Type, Type)>,
+    pub signature: Option<Type>,
+    pub receiver: Option<Type>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +82,137 @@ impl InherentImplementation {
             });
         eligible.then_some((method, bindings))
     }
+
+    pub(super) fn resolved_method_types(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        method: &super::method_signature::InherentMethod,
+    ) -> (Type, Option<Type>) {
+        let target = declarations.resolve(&self.target, &self.module);
+        let bounds = self
+            .parameters
+            .iter()
+            .chain(&method.generic_parameters)
+            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+            .collect::<HashMap<_, _>>();
+        let bound_types = bounds
+            .iter()
+            .filter(|(_, bounds)| !bounds.is_empty())
+            .map(|(name, bounds)| {
+                (
+                    name.clone(),
+                    Type::BoundVariable {
+                        name: name.clone(),
+                        bounds: bounds.clone(),
+                    },
+                )
+            })
+            .collect();
+        let signature_type = |ty: &Type| {
+            let ty = declarations.qualify_projections(
+                &ty.substitute(&bound_types),
+                &bounds,
+                &self.module,
+            );
+            let ty = declarations.resolve(&ty, &self.module);
+            resolve_impl_self(&ty, &target)
+        };
+        let receiver = method.receiver.map(|_| {
+            method
+                .receiver_type
+                .as_ref()
+                .map_or_else(|| target.clone(), signature_type)
+        });
+        let signature = match &method.signature {
+            Type::Function {
+                parameters: Some(parameters),
+                return_type,
+            } => Type::function(
+                parameters
+                    .iter()
+                    .map(|ty| {
+                        if *ty == Type::Unknown {
+                            Type::Unknown
+                        } else {
+                            signature_type(ty)
+                        }
+                    })
+                    .collect(),
+                if **return_type == Type::Unknown {
+                    Type::Unknown
+                } else {
+                    signature_type(return_type)
+                },
+            ),
+            other => signature_type(other),
+        };
+        (signature, receiver)
+    }
+}
+
+pub(crate) fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
+    match ty {
+        Type::Named { name, arguments } if name == "Self" && arguments.is_empty() => target.clone(),
+        Type::Option(inner) => Type::Option(Box::new(resolve_impl_self(inner, target))),
+        Type::Result(ok, error) => Type::Result(
+            Box::new(resolve_impl_self(ok, target)),
+            Box::new(resolve_impl_self(error, target)),
+        ),
+        Type::Tuple(elements) => Type::Tuple(
+            elements
+                .iter()
+                .map(|element| resolve_impl_self(element, target))
+                .collect(),
+        ),
+        Type::Array { element, length } => Type::Array {
+            element: Box::new(resolve_impl_self(element, target)),
+            length: *length,
+        },
+        Type::Slice(element) => Type::Slice(Box::new(resolve_impl_self(element, target))),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable: *mutable,
+            inner: Box::new(resolve_impl_self(inner, target)),
+        },
+        Type::Function {
+            parameters,
+            return_type,
+        } => Type::Function {
+            parameters: parameters.as_ref().map(|parameters| {
+                parameters
+                    .iter()
+                    .map(|parameter| resolve_impl_self(parameter, target))
+                    .collect()
+            }),
+            return_type: Box::new(resolve_impl_self(return_type, target)),
+        },
+        Type::Named { name, arguments } => Type::Named {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+        },
+        Type::Associated {
+            base,
+            trait_name,
+            trait_arguments,
+            name,
+            arguments,
+        } => Type::Associated {
+            base: Box::new(resolve_impl_self(base, target)),
+            trait_name: trait_name.clone(),
+            trait_arguments: trait_arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+        },
+        other => other.clone(),
+    }
 }
 
 impl DeclarationTypeResolver {
@@ -104,9 +237,9 @@ impl DeclarationTypeResolver {
                 }
                 decl.method_bindings(self, &target.substitute(&inferred), member)
             })?;
-            Some((method.definition, decl, bindings))
+            Some((method, decl, bindings))
         });
-        let (span, decl, bindings) = candidates.next()?;
+        let (method, decl, bindings) = candidates.next()?;
         if candidates.next().is_some() {
             return None;
         }
@@ -117,10 +250,13 @@ impl DeclarationTypeResolver {
             })
             .map(|(actual, bound)| (actual.clone(), bound))
             .collect();
+        let (signature, receiver) = decl.resolved_method_types(self, method);
         Some(SourceMethodInstance {
-            definition: span,
+            definition: method.definition,
             bindings,
             missing_bounds: missing,
+            signature: Some(signature),
+            receiver,
         })
     }
 }

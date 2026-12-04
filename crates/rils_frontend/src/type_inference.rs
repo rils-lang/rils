@@ -670,18 +670,14 @@ impl<'a> Inferencer<'a> {
                 .native_trait_member_type(object_type, field)
                 .unwrap_or(Type::Unknown);
         };
-        self.types
-            .get(name)
-            .and_then(|definition| {
-                let instance = self
-                    .declaration_types
-                    .source_method_instance(object_type, field)?;
-                Some(
-                    definition
-                        .methods
-                        .get(&instance.definition)?
-                        .substitute(&instance.bindings),
-                )
+        self.declaration_types
+            .source_method_instance(object_type, field)
+            .and_then(|instance| {
+                self.types
+                    .get(name)
+                    .and_then(|definition| definition.methods.get(&instance.definition))
+                    .or(instance.signature.as_ref())
+                    .map(|signature| signature.substitute(&instance.bindings))
             })
             .or_else(|| {
                 let candidates = crate::standard_library::builtin_trait_default_candidates(

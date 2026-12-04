@@ -22,14 +22,21 @@ impl Inferencer<'_> {
         let mut owner = self.with_parameter_bounds(&self.associated_owner(segments, arguments)?);
         if let Type::Named { name, arguments } = &mut owner
             && arguments.is_empty()
-            && let Some(definition) = self.types.get(name)
         {
-            arguments.extend(
-                definition
-                    .generic_parameters
-                    .iter()
-                    .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
-            );
+            if let Some(parameters) = self.declaration_types.type_parameter_names(name) {
+                arguments.extend(
+                    parameters
+                        .into_iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
+            } else if let Some(definition) = self.types.get(name) {
+                arguments.extend(
+                    definition
+                        .generic_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
+            }
         }
         let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
         if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
@@ -56,13 +63,15 @@ impl Inferencer<'_> {
         if !self.declaration_types.is_declared_type(&name) {
             return None;
         }
-        let definition = self.types.get(&name)?;
+        let definition = self.types.get(&name);
         let method = definition
-            .methods
-            .get(&instance.definition)?
+            .and_then(|definition| definition.methods.get(&instance.definition))
+            .or(instance.signature.as_ref())?
             .substitute(&instance.bindings);
-        let signature = if let Some(receiver) =
-            definition.method_receivers.get(&instance.definition)
+        let receiver = definition
+            .and_then(|definition| definition.method_receivers.get(&instance.definition))
+            .or(instance.receiver.as_ref());
+        let signature = if let Some(receiver) = receiver
             && let Type::Function {
                 parameters: Some(parameters),
                 return_type,

@@ -8,6 +8,16 @@ pub(super) struct TypeParameters {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn type_parameter_names(&self, name: &str) -> Option<Vec<&str>> {
+        self.type_parameters.get(name).map(|declaration| {
+            declaration
+                .parameters
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect()
+        })
+    }
+
     /// A resolved variant owner must not be rebound through a caller's imports.
     pub(crate) fn canonical_constructor_type(&self, name: &str, arguments: Vec<Type>) -> Type {
         let arguments = if arguments.is_empty() && !self.aliases.contains_key(name) {
