@@ -1,6 +1,6 @@
 # Bytecode and C# embedding
 
-Use this reference for `.rilbc`, `rils_capi`, `Rils.CSharp`, or Unity asset packaging. Treat repository-local API
+Use this reference for `.rilsbc`, `rils_capi`, `Rils.CSharp`, or Unity asset packaging. Treat repository-local API
 and format documentation as authoritative when newer.
 
 ## Choose the input boundary
@@ -8,23 +8,23 @@ and format documentation as authoritative when newer.
 - Use `rils::compile(source)` only for source already held in memory. It performs no implicit file access.
 - Use `rils::compile_file(path)` for an entry file with `mod name;`; it recursively resolves `name.rils` or
   `name/mod.rils` and links the complete source graph into one module.
-- Compile `.rils` offline for a release build, then package only the resulting `.rilbc` when source distribution is
+- Compile `.rils` offline for a release build, then package only the resulting `.rilsbc` when source distribution is
   unnecessary.
 - Load bundled data from bytes. Do not unpack an AssetBundle or Addressables asset merely to recreate a source tree.
 
 CLI workflow:
 
 ```console
-rils compile scripts/main.rils -o scripts/main.rilbc
-rils verify scripts/main.rilbc
-rils run scripts/main.rilbc
+rils compile scripts/main.rils -o scripts/main.rilsbc
+rils verify scripts/main.rilsbc
+rils run scripts/main.rilsbc
 ```
 
 Rust hosts use `BytecodeModule::to_bytes` / `from_bytes` or `write_file` / `read_file`.
 
 ## Respect the experimental format boundary
 
-`.rilbc` v8 uses an explicit little-endian section container, not Rust enum or memory serialization. It records the
+`.rilsbc` v8 uses an explicit little-endian section container, not Rust enum or memory serialization. It records the
 format version, language version, host ABI, target pointer width, required sections, and a CRC32 payload checksum.
 Loading performs structural limits and the normal bytecode verifier before execution.
 

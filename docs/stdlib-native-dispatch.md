@@ -251,7 +251,7 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 预先编译每个数组长度。映射本身不注册新布局，也不提供拥有型切片构造。
 切片映射仅允许共享借用 receiver，通过原有 indexed 存储读取元素与长度；固定数组另外
 声明拥有型 IntoIterator。普通名义集合的 EntrySchema 严格匹配其声明 owner，不能接收数组。
-数组/切片使用独立的 native 成员符号；迁移前引用 Vec 成员符号的 `.rilbc` 应从源码重新编译。
+数组/切片使用独立的 native 成员符号；迁移前引用 Vec 成员符号的 `.rilsbc` 应从源码重新编译。
 当前 v8 尚未冻结，本次不改变编码版本号。
 
 Cell/RefCell 通过 `SlotNew`、`SlotReplace`、`SlotCopy` 和 `SlotBorrow` 执行原方法体；生成器按签名选择适配，不按 Cell 方法名实现行为。`Cell::get` 通过 `#[rils_where(T: Copy)]` 声明语言约束，共享前端提前检查，执行层仍按实际布局验证 Copy。RefCell 投影保留原存储和来源，支持 Rils 允许的同一 place 多个可变引用；活跃投影会阻止销毁或替换其来源值。更复杂的类型谓词及其他声明形式的约束导出仍待扩展。

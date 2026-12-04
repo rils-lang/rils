@@ -1,4 +1,4 @@
-//! Explicit, bounds-checked binary codec for persistent Tier 2 `FunctionUnitCache` files (`.rilmir`).
+//! Explicit, bounds-checked binary codec for persistent Tier 2 `FunctionUnitCache` files (`.rilsmir`).
 
 use std::collections::HashMap;
 
@@ -22,7 +22,7 @@ use super::{
     CachedMirUnit, FunctionSideEffects, FunctionUnitCache, INCREMENTAL_COMPILER_SCHEMA_VERSION,
 };
 
-const MAGIC: &[u8; 8] = b"RILMIR\0\0";
+const MAGIC: &[u8; 8] = b"RILSMIR\0";
 const CODEC_VERSION: u32 = 1;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_UNITS: usize = 65_536;

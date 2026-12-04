@@ -54,7 +54,7 @@ use crate::api::{Client, model::{User, Role}};
 
 ## Host Manifest
 
-项目可以在 `.rils/manifest/` 下按模块保存多个 `.rilhm` fragment，工具会按稳定顺序加载并
+项目可以在 `.rils/manifest/` 下按模块保存多个 `.rilshm` fragment，工具会按稳定顺序加载并
 合并它们。需要单文件部署时可显式执行 Manifest link；JSON 只作为显式交换格式，不是运行时
 默认产物。Manifest 的二进制布局见 [Host Manifest](capi/host-manifest.md)。
 

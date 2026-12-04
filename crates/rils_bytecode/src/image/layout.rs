@@ -2,7 +2,7 @@
 //!
 //! All sizes, alignments, field offsets, drop-flag bitmaps, and borrow-header
 //! indices are computed exclusively at link time from the portable logical types
-//! stored in `.rilbc` v9 (`SECTION_CANONICAL_TYPES`).
+//! stored in `.rilsbc` v9 (`SECTION_CANONICAL_TYPES`).
 
 mod frame_plan;
 mod table;

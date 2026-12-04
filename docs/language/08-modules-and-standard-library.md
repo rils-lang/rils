@@ -217,7 +217,7 @@ src = "Assets/Res/rils-script"
 
 [host]
 manifest_dirs = [".rils/manifest"] # 可选；未配置时也是默认目录
-manifests = ["generated/extra.rilhm"] # 可选的额外 fragment
+manifests = ["generated/extra.rilshm"] # 可选的额外 fragment
 ```
 
 `player.rils` 映射为 `player`，`gameplay/player.rils` 映射为 `gameplay::player`，
@@ -240,7 +240,7 @@ Analyzer 的签名、字段信息、定义跳转和引用查找会沿公开重�
 
 `project.name` 是稳定的 crate 标识，为后续外部项目依赖预留；当前项目内部应使用 `crate::`。
 
-`.rils/manifest/**/*.rilhm` 会按规范化路径排序并合并成一个逻辑 Host Contract。相同声明可以在
+`.rils/manifest/**/*.rilshm` 会按规范化路径排序并合并成一个逻辑 Host Contract。相同声明可以在
 多个 fragment 中幂等出现；ABI/contract/module 版本、函数名称、签名或全局 function ID 冲突都会
 使整个项目加载失败。旧的 `[host].manifest` 单文件配置继续兼容。
 
@@ -336,7 +336,7 @@ Manifest 声明的 inline host value 与 handle 可以由嵌入宿主安装 form
 
 可失败的标准库 IO 使用 `std::io::Error`：
 
-解释器与字节码均支持读取错误字段和匹配 `std::io::ErrorKind`，从 `.rilbc` 加载后行为相同。
+解释器与字节码均支持读取错误字段和匹配 `std::io::ErrorKind`，从 `.rilsbc` 加载后行为相同。
 字节码执行仍需启用对应的 `std::io` / `std::fs` 宿主能力。
 
 ```rust

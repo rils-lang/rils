@@ -41,7 +41,7 @@ use super::{
     BytecodeTraitImplementation, Constant, Instruction, RuntimeType, SpannedInstruction,
 };
 
-const MAGIC: &[u8; 8] = b"RILBC\0\0\0";
+const MAGIC: &[u8; 8] = b"RILSBC\0\0";
 pub const BYTECODE_FORMAT_VERSION: u16 = 9;
 pub const BYTECODE_LANGUAGE_VERSION: (u16, u16, u16) = (0, 5, 0);
 

@@ -11,8 +11,8 @@ fn source_full_and_stripped_bytecode_agree_on_stdout_and_return_values() {
         "device payload: .~y0.W==\n",
     );
     let directory = temporary_directory();
-    let full = directory.join("full.rilbc");
-    let stripped = directory.join("stripped.rilbc");
+    let full = directory.join("full.rilsbc");
+    let stripped = directory.join("stripped.rilsbc");
     for (source, printed, result) in [
         (
             "../../examples/base64/src/main.rils",
@@ -60,7 +60,7 @@ fn source_full_and_stripped_bytecode_agree_on_stdout_and_return_values() {
 fn bytecode_terminal_io_does_not_grant_filesystem_access() {
     let directory = temporary_directory();
     let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/standard_fs.rils");
-    let image = directory.join("fs.rilbc");
+    let image = directory.join("fs.rilsbc");
     rils::compile_file(entry)
         .unwrap()
         .write_file(&image)

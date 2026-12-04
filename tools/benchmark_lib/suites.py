@@ -115,7 +115,7 @@ def run_cold_subprocess_entry(
 ) -> dict[str, Any]:
     """Run fresh processes against one precompiled image to measure true cold start."""
     with tempfile.TemporaryDirectory(prefix="rils-cold-start-") as tmp_dir:
-        image_path = Path(tmp_dir) / "cold_start.rilbc"
+        image_path = Path(tmp_dir) / "cold_start.rilsbc"
         prep = runner(
             [str(executable), "--write-cold-start-image", str(image_path)],
             cwd=root,

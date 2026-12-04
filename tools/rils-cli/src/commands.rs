@@ -143,7 +143,7 @@ fn link_host_manifests(input: &str, output: &str) -> ExitCode {
         }
     };
     if paths.is_empty() {
-        eprintln!("no .rilhm fragments found for `{}`", input.display());
+        eprintln!("no .rilshm fragments found for `{}`", input.display());
         return ExitCode::FAILURE;
     }
     let mut linked: Option<HostContract> = None;
@@ -219,7 +219,7 @@ fn compile_host_manifest(input: &str, output: Option<&str>) -> ExitCode {
         }
     };
     let output = output.map_or_else(
-        || PathBuf::from(input).with_extension("rilhm"),
+        || PathBuf::from(input).with_extension("rilshm"),
         PathBuf::from,
     );
     match fs::write(&output, manifest) {
@@ -297,7 +297,7 @@ fn compile_file(
         }
     };
     let output = output.map_or_else(
-        || PathBuf::from(input).with_extension("rilbc"),
+        || PathBuf::from(input).with_extension("rilsbc"),
         PathBuf::from,
     );
     if cache_dir.is_some() {

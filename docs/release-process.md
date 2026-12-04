@@ -92,5 +92,5 @@ ABI、磁盘格式或迁移方式，则必须同步 `CHANGELOG.md` 和对应正�
   `rils-up`。`rils-up self update` 从 `rils-lang/rils-up` Release 选择带 `SHA256SUMS` 的最高稳定资产。
 - `CHANGELOG.md` 的 `Unreleased` 只记录尚未发布的内容；正式发布时仅归档该版本实际完成的用户可见
   变更。
-- Host Manifest、C ABI 与 `.rilbc` 的版本独立维护。它们发生不兼容变化时，release notes 必须说明
+- Host Manifest、C ABI 与 `.rilsbc` 的版本独立维护。它们发生不兼容变化时，release notes 必须说明
   是否需要重导出 Manifest、重新编译字节码/Unity `.bytes`，以及宿主侧库的成套升级要求。

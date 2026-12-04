@@ -17,10 +17,14 @@
 - **独占可变借用语义（Rust 风格 Aliasing XOR Mutability）。**
   - `&mut T` 改为独占可变引用且不再实现 `Copy` / `Clone`（`&T` 继续为 `Copy + Clone`）；同一 place 在同一存活区间内只能存在任意多个 `&T` 或至多一个 `&mut T`，借用存活期间禁止通过冲突路径读、写、移动或再次借用。
   - 引入基于逆向活跃性分析的 NLL 最后使用点释放（并同步在 MIR/VM 与解释器生成提前 `DropLocal`/槽位清理以归还运行时租约）、函数参数/带标注 `let`/赋值/`return`/`match` 的隐式 reborrow、结构体与元组不相交字段拆分借用（数组与 `Vec` 索引按保守冲突处理），以及非消费式 `BytecodeProjection::Deref`（tag 4）解引用投影。
-- **`.rilbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
+- **统一 Rils 生态文件后缀为 `rils*` 前缀，并同步更新二进制 Magic 头。**
+  - 预编译字节码模块后缀由 `.rilbc` 统一为 `.rilsbc`（Magic 由 `RILBC\0\0\0` 更新为 `RILSBC\0\0`）。
+  - Host Manifest 二进制契约后缀由 `.rilhm` 统一为 `.rilshm`（`HOST_MANIFEST_MAGIC` 由 `RILHOST\0` 更新为 `RILSHM\0\0`；项目默认扫描目录改为 `.rils/manifest/**/*.rilshm`，默认候选文件改为 `.rils/host.rilshm`、`host.rilshm`、`rils-host.rilshm`，VS Code 插件监听 `**/*.rilshm`）。
+  - 增量编译 MIR 缓存后缀统一为 `.rilsmir`（Magic 为 `RILSMIR\0`），与源码 `.rils` 及库产物 `.rilslib`（Magic `RILSLIB\0`）保持一致。
+- **`.rilsbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
   - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
   - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59）、`CoerceSlice`（60）、带源类型的 `Cast { from, target }`（42）、`Type::Str`（类型表 tag 23 / 规范类型 tag 15）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
-  - 所有既有 v8 `.rilbc`、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码重新编译。
+  - 所有既有 v8 `.rilbc`、旧 `.rilhm` Host Manifest、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码/JSON 重新生成。
 
 ### Migration
 
@@ -32,7 +36,7 @@
 - **独占可变引用与 NLL：**
   - 将同一 place 上重叠的多个 `&mut` 改为顺序借用（借助 NLL，前一个 `&mut` 最后一次使用结束后即可再次 `&mut`）、显式/隐式 reborrow（如 `let r2: &mut T = r1;` / `let r2 = &mut *r1;`），或拆分为结构体/元组的不相交字段借用（`&mut p.x` 与 `&mut p.y`）。
   - 不要把 `&mut T` 传给要求 `T: Copy` 或 `T: Clone` 的泛型函数；从 `&mut &mut T` 或 `&mut (&mut T, ...)` 借出内部可变引用时，显式标注目标类型（`let r: &mut T = *outer;`）或使用 `&mut **outer` 执行 reborrow。
-- **预编译产物：** 使用 `0.5.0` 工具链重新编译所有 `.rilbc`、`.bytes` 及含字节码的 `.rilslib`。
+- **预编译产物与 Host Manifest：** 使用 `0.5.0` 工具链重新编译所有字节码（输出后缀改为 `.rilsbc`）、`.bytes`、含字节码的 `.rilslib` 以及二进制 Host Manifest（后缀改为 `.rilshm`，并更新 `rils.toml`、`rils.hostManifest.path` 和脚本中引用的 `.rilhm`/`.rilbc` 路径）。
 
 ### Added
 
@@ -43,20 +47,20 @@
 - 新增可复用字节码执行入口 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance` 与 `FunctionHandle`：支持一次校验与宿主链接后反复实例化/调用，并在实例内复用线性栈 slab 与缓存，不再逐次重跑 `verify` 与 `link`；原生/trait 回调在同一 `VmInstance` 栈上可重入执行并共享统一 `ExecutionLimits`。
 - `rils_native` 新增面向线性栈帧的零装箱原生 ABI 原语（`RawSlot`、`RawLayoutView`、`RawNativeError`、`RawCursorVTable`、`RawVmContext`、`RawNativeFn`），解释器继续沿用既有 `NativeCallContext`。
 - 新增零 `Value` 装箱强类型 Rust 宿主嵌入 API：`RilsType`、`IntoRilsSlot`、`FromRilsSlot`、`FromRilsRef`、`RefArg<T>`、`RilsArgs`、`RilsHostArgs`、`TypedFn<Args, Ret>`（通过 `LinkedBytecode::typed_fn` / `VmInstance::typed_fn` 查找期一次校验签名并缓存布局）、`VmInstance::call_dynamic`，以及 `BytecodeHost::register_typed`、`register_typed_fallible` 与面向底层宿主/下游 C ABI 的 `register_raw_host_function`（支持标量、`String`/`&str`、`Option`/`Result`、元组、`Vec<T>`、`RilsValue` 混用及同栈可重入脚本调用）。
-- 新增主仓库三层增量字节码编译能力：Rust API 新增 `IncrementalCompiler`、`compile_file_cached`、`compile_library_cached`、`IncrementalBuildOutput`、`IncrementalLibraryOutput`、`IncrementalBuildStats`、`IncrementalCacheStatus` 与可持久化 `FunctionUnitCache::{to_bytes, from_bytes}`（支持内存与磁盘 `.rilbc`/`.rilslib` Tier 1 产物缓存、按模块依赖图细粒度失效的前端 `ModuleCache`、以及支持跨函数新增/签名与结构体变更重定位和 `.rilmir` 磁盘持久化的 Tier 2 逐函数 MIR 缓存，不改变 `.rilbc` v9 磁盘格式）；CLI `rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`，产物字节未变时跳过重写以保留文件 mtime。
+- 新增主仓库三层增量字节码编译能力：Rust API 新增 `IncrementalCompiler`、`compile_file_cached`、`compile_library_cached`、`IncrementalBuildOutput`、`IncrementalLibraryOutput`、`IncrementalBuildStats`、`IncrementalCacheStatus` 与可持久化 `FunctionUnitCache::{to_bytes, from_bytes}`（支持内存与磁盘 `.rilsbc`/`.rilslib` Tier 1 产物缓存、按模块依赖图细粒度失效的前端 `ModuleCache`、以及支持跨函数新增/签名与结构体变更重定位和 `.rilsmir` 磁盘持久化的 Tier 2 逐函数 MIR 缓存，不改变 `.rilsbc` v9 磁盘格式）；CLI `rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`，产物字节未变时跳过重写以保留文件 mtime。
 
 ### Changed
 
 - **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎并接入三层静态原生标准库 ABI：**
   - 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄、8 B 线性布局集合、内联 `<= 64 B` 游标与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader`、`VmRefKind::Container` 借用租约与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM。
   - 链接期将 12 种整数、`f32`/`f64`、`String`、`Option<T>` / `Result<T, E>`（含零-`Value` 可重入高阶回调 `map`/`map_err`/`and_then`/`or_else`/`filter`）、内置 `assert!`、字符串与集合迭代器游标（`VmCursor`）以及全部 7 类标准库集合（`Vec`、`VecDeque`、`BinaryHeap`、`HashMap`、`HashSet`、`BTreeMap`、`BTreeSet`，统一采用 8 B `VmCollection` 裸字节布局与链接期 `Hash`/`Eq`/`Ord`/`Clone` 分派）特化为 `VmOp::CallNativeRaw`，大幅消除标准库调用与集合操作中的 `Value` 装箱和堆分配，同时通过 `bridge` 与解释器保持完整语义一致。
-  - **字节码 VM 16 字节紧凑指令集、链接期超指令融合与基本块计步（不改变 `.rilbc` v9 磁盘格式）**：将 `VmOp` 从 40 B 压缩至精确 16 B（冷/多槽位操作移入 `ColdOp` 与调用/返回侧表），MIR 省略无副作用标量死 `DropLocal`/`DropRegister`，`FramePlan` 跳过未引用零析构寄存器；链接期执行基本块内 `Copy`/立即数前向传播、`AddI32Imm`/`SubI32Imm`/`MulI32Imm`/`RemI32Imm`/`AddUsizeImm` 融合、`BranchLt*`/`BranchLe*`/`BranchIfFalse` 比较分支融合、`Copy` 与单存活位结构体静态字段偏移折叠、单次使用结果下沉写入、死写消除与 `Nop` 压缩重映射；热循环直接内联 `f64`/`f32`/`usize` 算术与比较并改用链接期校验 + `straight_line_steps` 基本块批量计步，在完整保留溢出、除零、NaN 与 `max_steps` 语义一致性的同时大幅提升数值循环、浮点运算与结构体字段访问吞吐。
+  - **字节码 VM 16 字节紧凑指令集、链接期超指令融合与基本块计步（不改变 `.rilsbc` v9 磁盘格式）**：将 `VmOp` 从 40 B 压缩至精确 16 B（冷/多槽位操作移入 `ColdOp` 与调用/返回侧表），MIR 省略无副作用标量死 `DropLocal`/`DropRegister`，`FramePlan` 跳过未引用零析构寄存器；链接期执行基本块内 `Copy`/立即数前向传播、`AddI32Imm`/`SubI32Imm`/`MulI32Imm`/`RemI32Imm`/`AddUsizeImm` 融合、`BranchLt*`/`BranchLe*`/`BranchIfFalse` 比较分支融合、`Copy` 与单存活位结构体静态字段偏移折叠、单次使用结果下沉写入、死写消除与 `Nop` 压缩重映射；热循环直接内联 `f64`/`f32`/`usize` 算术与比较并改用链接期校验 + `straight_line_steps` 基本块批量计步，在完整保留溢出、除零、NaN 与 `max_steps` 语义一致性的同时大幅提升数值循环、浮点运算与结构体字段访问吞吐。
   - **轻量快路径调用、内联 `CaptureCell` 零 `Rc` 捕获、`O(1)` 稠密跳转表与内联整数区间 `for` 循环**：`FramePlan` 预计算 `is_trivial_copy_frame` / `is_fast_closure_frame`，纯 Copy 函数的直接调用与返回经 `CallDirectFast` + `ReturnUnit`/`ReturnCopy4`/`ReturnCopy8` 在 VM 热循环内原地切帧；`CaptureCell` 内联 `<= 16 B` 小负载与单借用头/析构字，新增 `LoadCapture4`/`8` 与 `StoreCapture4`/`8` 并消除 `resolve_local` 逐次 `Rc::clone`，同时为 `CallValue` 闭包调用新增快路径；`SwitchTag` 升级为 `SwitchTable::Dense` O(1) 索引跳转表；MIR 将 `for x in start..end` 整数区间循环直接内联为无堆分配计数循环。
-  - **128 位折叠乘法哈希与 24 字节 SSO `VmString`（不改变 `.rilbc` v9 磁盘格式）**：VM 集合内建哈希升级为 64→128 位折叠乘法混合与短字符串分段读取，消除对齐整数与短键在二次幂桶掩码下的低位冲突（保留 `RawHashTable` 插入顺序与 `core::hash::DefaultHasher` 行为不变）；VM 拥有型 `string` 槽位升级为 24 字节无自指针 SSO `VmString`（`<= 23 B` 短字符串直接内联于栈帧和容器槽位，零堆分配、零 `free` 析构、按位克隆，超长时自动晋升堆缓冲，跨宿主边界零拷贝接管与还原 `String`）。
-  - **热循环原地闭包/引用参数调用与直接引用字段指令（不改变 `.rilbc` v9 磁盘格式）**：`CallValue` 融合局部可重复闭包调用并在 VM 热循环内原地切帧，`ReturnFastDropUnit/4/8` 支持快路径闭包与引用参数函数原地返回并内联释放槽位，`StoreCapture4/8 -> LoadCapture4/8` 在基本块内前向传播消除重复读捕获；新增 16 B `BorrowLocalFast`、`DerefFieldCopy4/8`（含 `TakeLocal(&Copy) + Deref` 融合）与 `StoreDerefFieldCopy4/8`，大幅提升闭包高阶回调、结构体借用读写与容器方法借用接收者吞吐。
-  - **链接期模式匹配、零借用抖动引用投影与枚举构造超指令（不改变 `.rilbc` v9 磁盘格式）**：链接期预解析 `Option`/`Result`/用户枚举标签并编译为 16 B `ReadTagSum`/`ReadTagRefSum`/`ReadTagRefU32`，新增 `DropVmRef`/`MoveVmRef`/`CloneVmRef`/`ProjectRefField`/`ConstructEnum1` 与 `BranchEqI32`/`BranchNeI32`（及立即数版本）；窥孔优化消除合成 `match` scrutinee 冗余借用并将字面量探测与 `Copy` 绑定坍缩为零借用 `ReadRefField4`/`8`，大幅提升枚举 `match` 分派、解构绑定与递归树遍历性能。
-  - **叶节点 `CallNativeRaw` 零借用融合、单态化集合探测与紧凑集合/字符串热指令（不改变 `.rilbc` v9 磁盘格式）**：纯叶非重入 `CallNativeRaw` 跳过 `frame.pc` 写回与多余计步边界，并将一次性 `BorrowLocalFast` 直接融合进集合/映射接收者与键参数，配合参数前向传播、目标槽位下沉融合及 16 B `StrSliceLen`/`OptionUnwrapOr4/8`/`VecGet4/8`/`RemUsizeImm` 热指令；`HashMap`/`BTreeMap`/`Vec`/`VecDeque`/`BinaryHeap` 链接期跳过无引用元素的逃逸扫描，内建路径免除 `Rc::clone` 并针对 `i32`/`i64`/`usize`/`string`/`&str` 单态化探测、单块直查二分与堆调整，同时消除只读 `Vec` place 索引的 `ContainerBorrowLease` 堆分配。
-  - **栈内联零分配游标与 `&str` 切片热指令融合（不改变 `.rilbc` v9 磁盘格式）**：`VmCursor` 由堆装箱改为 `<= 64 B` 栈内联存储（仅脚本 `Dynamic` 游标装箱），`str::split`/`lines` 采用单字节快扫与 SSO `VmString` 模式彻底消除游标与模式堆分配；`Cursor::next` 接入叶节点与 `direct_arg0` 直连融合，`CallNativeRaw + IntoIterator` 直接下沉游标目标并链接期预判 `IterNextData::is_cursor`；新增 `DropStrRef`/`CopyStrRef`（覆盖 `&str` 移动、克隆与共享 reborrow）并融合 `CopyStrRef(Clone) + StrSliceLen` 零克隆取长度，大幅提升字符串切片长度、字符串分割迭代与字符串键集合查询性能。
+  - **128 位折叠乘法哈希与 24 字节 SSO `VmString`（不改变 `.rilsbc` v9 磁盘格式）**：VM 集合内建哈希升级为 64→128 位折叠乘法混合与短字符串分段读取，消除对齐整数与短键在二次幂桶掩码下的低位冲突（保留 `RawHashTable` 插入顺序与 `core::hash::DefaultHasher` 行为不变）；VM 拥有型 `string` 槽位升级为 24 字节无自指针 SSO `VmString`（`<= 23 B` 短字符串直接内联于栈帧和容器槽位，零堆分配、零 `free` 析构、按位克隆，超长时自动晋升堆缓冲，跨宿主边界零拷贝接管与还原 `String`）。
+  - **热循环原地闭包/引用参数调用与直接引用字段指令（不改变 `.rilsbc` v9 磁盘格式）**：`CallValue` 融合局部可重复闭包调用并在 VM 热循环内原地切帧，`ReturnFastDropUnit/4/8` 支持快路径闭包与引用参数函数原地返回并内联释放槽位，`StoreCapture4/8 -> LoadCapture4/8` 在基本块内前向传播消除重复读捕获；新增 16 B `BorrowLocalFast`、`DerefFieldCopy4/8`（含 `TakeLocal(&Copy) + Deref` 融合）与 `StoreDerefFieldCopy4/8`，大幅提升闭包高阶回调、结构体借用读写与容器方法借用接收者吞吐。
+  - **链接期模式匹配、零借用抖动引用投影与枚举构造超指令（不改变 `.rilsbc` v9 磁盘格式）**：链接期预解析 `Option`/`Result`/用户枚举标签并编译为 16 B `ReadTagSum`/`ReadTagRefSum`/`ReadTagRefU32`，新增 `DropVmRef`/`MoveVmRef`/`CloneVmRef`/`ProjectRefField`/`ConstructEnum1` 与 `BranchEqI32`/`BranchNeI32`（及立即数版本）；窥孔优化消除合成 `match` scrutinee 冗余借用并将字面量探测与 `Copy` 绑定坍缩为零借用 `ReadRefField4`/`8`，大幅提升枚举 `match` 分派、解构绑定与递归树遍历性能。
+  - **叶节点 `CallNativeRaw` 零借用融合、单态化集合探测与紧凑集合/字符串热指令（不改变 `.rilsbc` v9 磁盘格式）**：纯叶非重入 `CallNativeRaw` 跳过 `frame.pc` 写回与多余计步边界，并将一次性 `BorrowLocalFast` 直接融合进集合/映射接收者与键参数，配合参数前向传播、目标槽位下沉融合及 16 B `StrSliceLen`/`OptionUnwrapOr4/8`/`VecGet4/8`/`RemUsizeImm` 热指令；`HashMap`/`BTreeMap`/`Vec`/`VecDeque`/`BinaryHeap` 链接期跳过无引用元素的逃逸扫描，内建路径免除 `Rc::clone` 并针对 `i32`/`i64`/`usize`/`string`/`&str` 单态化探测、单块直查二分与堆调整，同时消除只读 `Vec` place 索引的 `ContainerBorrowLease` 堆分配。
+  - **栈内联零分配游标与 `&str` 切片热指令融合（不改变 `.rilsbc` v9 磁盘格式）**：`VmCursor` 由堆装箱改为 `<= 64 B` 栈内联存储（仅脚本 `Dynamic` 游标装箱），`str::split`/`lines` 采用单字节快扫与 SSO `VmString` 模式彻底消除游标与模式堆分配；`Cursor::next` 接入叶节点与 `direct_arg0` 直连融合，`CallNativeRaw + IntoIterator` 直接下沉游标目标并链接期预判 `IterNextData::is_cursor`；新增 `DropStrRef`/`CopyStrRef`（覆盖 `&str` 移动、克隆与共享 reborrow）并融合 `CopyStrRef(Clone) + StrSliceLen` 零克隆取长度，大幅提升字符串切片长度、字符串分割迭代与字符串键集合查询性能。
 - 将独立版本工具链管理器 `rils-up` 拆出至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up)；主仓库环境包仅发布纯 Rils toolchain 归档（`rils`、`rils-analyzer`、文档与示例）及 `SHA256SUMS`。
 - 移除残留的磁盘标准库声明目录 `crates/rils_builtins/stdlib` 与过程宏 crate `rils_builtins_macros`，将模块树、prelude 重导出与变参宏入口迁入 `rils_builtins` 静态 Rust 表；`rils-analyzer`、工具链压缩包与 VS Code VSIX 不再需要携带独立 `packages/rils_stdlib` 或配置 `RILS_SYSROOT`。
 - 字节码编译接入单遍前端分析（预先幂等挂载标准库字节码 `impl`，无 trait 默认方法调用时免除第二遍全项目前端分析），并将 `rils_frontend` `ModuleCache` 升级为支持 `impl` 方法体/内联 `mod` 豁免及按模块依赖图/导出表的细粒度失效。

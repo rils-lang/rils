@@ -18,7 +18,7 @@ fn step_budget_applies_to_source_bytecode_and_project_entry_points() {
     let directory = temporary_directory();
     let source = directory.join("loop.rils");
     fs::copy(fixture("loop.rils"), &source).unwrap();
-    let bytecode = directory.join("loop.rilbc");
+    let bytecode = directory.join("loop.rilsbc");
     rils::compile_file(&source)
         .unwrap()
         .write_file(&bytecode)
@@ -116,7 +116,7 @@ fn cli_can_run_beyond_the_embedded_api_default_step_budget() {
         .execute()
         .expect_err("fixture must exceed the SDK default budget");
     assert!(error.message.contains("1000000 step limit"), "{error}");
-    let bytecode = directory.join("long_loop.rilbc");
+    let bytecode = directory.join("long_loop.rilsbc");
     module.write_file(&bytecode).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rils"))
         .arg("--print-result")

@@ -20,7 +20,7 @@ fn cli_compile_cache_dir_skips_unchanged_rewrite_and_recompiles_on_edit() {
     .unwrap();
 
     let entry = src_dir.join("main.rils");
-    let out = dir.join("out.rilbc");
+    let out = dir.join("out.rilsbc");
     let cache = dir.join(".cache");
     let cli = env!("CARGO_BIN_EXE_rils");
 

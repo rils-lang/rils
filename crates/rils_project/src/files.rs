@@ -91,7 +91,7 @@ pub(crate) fn collect_manifest_files(root: &Path) -> Result<Vec<PathBuf>, Projec
         )));
     }
     let mut output = Vec::new();
-    collect_files_with_extension(root, "rilhm", &mut output).map_err(|error| {
+    collect_files_with_extension(root, "rilshm", &mut output).map_err(|error| {
         project_error(format!(
             "failed to scan host manifest directory `{}`: {error}",
             root.display()

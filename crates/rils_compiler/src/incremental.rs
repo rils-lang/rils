@@ -13,7 +13,7 @@ use crate::{
     types::{FunctionSignature, Type},
 };
 
-/// Schema version baked into every cached function key and `.rilmir` file header.
+/// Schema version baked into every cached function key and `.rilsmir` file header.
 pub const INCREMENTAL_COMPILER_SCHEMA_VERSION: u32 = 2;
 
 /// Upper bound on cached MIR units retained in a single cache instance.
@@ -148,12 +148,12 @@ impl FunctionUnitCache {
         self.units.clear();
     }
 
-    /// Serializes this cache into a versioned, CRC32-verified binary `.rilmir` payload.
+    /// Serializes this cache into a versioned, CRC32-verified binary `.rilsmir` payload.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         codec::encode_cache(self)
     }
 
-    /// Loads and validates a `.rilmir` binary payload produced by [`Self::to_bytes`].
+    /// Loads and validates a `.rilsmir` binary payload produced by [`Self::to_bytes`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         codec::decode_cache(bytes)
     }

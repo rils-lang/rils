@@ -227,7 +227,7 @@ fn incremental_invalidation_handles_consts_generics_signatures_topology_and_corr
     let artifacts_dir = cache_dir.join("artifacts");
     for file in fs::read_dir(&artifacts_dir).unwrap() {
         let path = file.unwrap().path();
-        if path.extension().is_some_and(|e| e == "rilbc") {
+        if path.extension().is_some_and(|e| e == "rilsbc") {
             fs::write(&path, b"CORRUPTED_BYTECODE_DATA").unwrap();
         }
     }
@@ -400,7 +400,7 @@ fn cold_process_disk_mir_cache_hits_and_recovers_from_corruption() {
     let entry = ws.root.join("src/main.rils");
     let cache_dir = ws.root.join(".rils-cache");
 
-    // Process 1: cold compile populates both `artifacts/*.rilbc` and `mir_units/*.rilmir`.
+    // Process 1: cold compile populates both `artifacts/*.rilsbc` and `mir_units/*.rilsmir`.
     let first = compile_file_cached(&entry, &cache_dir).unwrap();
     assert_eq!(
         first.stats.status,
@@ -412,11 +412,11 @@ fn cold_process_disk_mir_cache_hits_and_recovers_from_corruption() {
     let mir_files: Vec<_> = fs::read_dir(&mir_dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "rilmir"))
+        .filter(|p| p.extension().is_some_and(|e| e == "rilsmir"))
         .collect();
     assert!(
         !mir_files.is_empty(),
-        "expected persisted .rilmir cache file"
+        "expected persisted .rilsmir cache file"
     );
 
     // Edit 1 file so Tier 1 misses, then run a brand-new cold `compile_file_cached`.
@@ -439,9 +439,9 @@ fn cold_process_disk_mir_cache_hits_and_recovers_from_corruption() {
     let cold_ref = compile_file(&entry).unwrap();
     assert_eq!(eval_i32(&second_cold_process.module), eval_i32(&cold_ref));
 
-    // Corrupt `.rilmir` files, edit math.rils again so Tier 1 misses, and verify graceful recovery.
+    // Corrupt `.rilsmir` files, edit math.rils again so Tier 1 misses, and verify graceful recovery.
     for path in &mir_files {
-        fs::write(path, b"CORRUPTED_RILMIR_CACHE").unwrap();
+        fs::write(path, b"CORRUPTED_RILSMIR_CACHE").unwrap();
     }
     fs::write(
         &math_path,
@@ -456,7 +456,7 @@ fn cold_process_disk_mir_cache_hits_and_recovers_from_corruption() {
     let cold_ref2 = compile_file(&entry).unwrap();
     assert_eq!(eval_i32(&recovered.module), eval_i32(&cold_ref2));
 
-    // Repaired `.rilmir` cache hits again on the next cold-process edit.
+    // Repaired `.rilsmir` cache hits again on the next cold-process edit.
     fs::write(
         &math_path,
         "use crate::models::FACTOR;\n\npub fn scale(x: i32) -> i32 {\n    x * FACTOR + 70\n}\n\npub fn combine(a: i32, b: i32) -> i32 {\n    scale(a) + b\n}\n",
@@ -727,7 +727,7 @@ fn measure_multi_module_incremental_speedup() {
         Some(IncrementalCacheStatus::IncrementalHit)
     );
 
-    // Tier 2 (COLD PROCESS via disk .rilmir): Edit mod_00.rils and run fresh `compile_file_cached`
+    // Tier 2 (COLD PROCESS via disk .rilsmir): Edit mod_00.rils and run fresh `compile_file_cached`
     let edited_cold = added.replacen("x + 42", "x + 99", 1);
     fs::write(&target_mod, &edited_cold).unwrap();
     let t2_cold_t0 = Instant::now();
@@ -739,7 +739,7 @@ fn measure_multi_module_incremental_speedup() {
     );
 
     eprintln!(
-        "\n[incremental-bench 40 modules / {} fns]\n  cold compile_file:           {cold_ms:.2} ms\n  inc first full build:        {inc_cold_ms:.2} ms\n  Tier 2 cold-process .rilmir: {t2_cold_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm new-fn/sig edit: {t2_add_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm 1-file body:     {t2_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 1 disk hit:             {t1_disk_ms:.2} ms ({:.2}x vs cold)\n  Tier 1 memory hit:           {t1_mem_ms:.2} ms ({:.2}x vs cold)\n",
+        "\n[incremental-bench 40 modules / {} fns]\n  cold compile_file:           {cold_ms:.2} ms\n  inc first full build:        {inc_cold_ms:.2} ms\n  Tier 2 cold-process .rilsmir: {t2_cold_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm new-fn/sig edit: {t2_add_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 2 warm 1-file body:     {t2_ms:.2} ms (reused {}/{} fns, {:.2}x vs cold)\n  Tier 1 disk hit:             {t1_disk_ms:.2} ms ({:.2}x vs cold)\n  Tier 1 memory hit:           {t1_mem_ms:.2} ms ({:.2}x vs cold)\n",
         t2.stats.total_functions,
         t2_cold.stats.reused_functions,
         t2_cold.stats.total_functions,
