@@ -39,11 +39,9 @@ impl FunctionLowerer<'_> {
         {
             let ty = self.callback_argument_type(arguments, *index, span)?;
             self.remember_concrete_type(&ty);
-            self.generated.callbacks.borrow_mut().insert((
-                (*trait_name).into(),
-                (*method).into(),
-                vec![ty],
-            ));
+            let req = ((*trait_name).into(), (*method).into(), vec![ty]);
+            self.generated.observe_callback(&req);
+            self.generated.callbacks.borrow_mut().insert(req);
         }
         self.remember_fixed_callbacks(symbol, span)
     }
@@ -86,11 +84,9 @@ impl FunctionLowerer<'_> {
                 ));
             }
             self.remember_concrete_type(&ty);
-            self.generated.callbacks.borrow_mut().insert((
-                (*trait_name).into(),
-                (*method).into(),
-                vec![ty],
-            ));
+            let req = ((*trait_name).into(), (*method).into(), vec![ty]);
+            self.generated.observe_callback(&req);
+            self.generated.callbacks.borrow_mut().insert(req);
         }
         Ok(())
     }
@@ -102,6 +98,7 @@ impl FunctionLowerer<'_> {
         match ty {
             Type::Named { name, arguments } => {
                 if ty.is_concrete_type() {
+                    self.generated.observe_concrete_type(ty);
                     if !self
                         .generated
                         .concrete_types

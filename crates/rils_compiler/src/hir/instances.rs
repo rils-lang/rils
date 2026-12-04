@@ -197,6 +197,51 @@ impl<'a> FunctionLowerer<'a> {
             )
             .map_err(|message| CompileError::new(message, span))?;
         }
+        self.finish_instantiation(function, declaration, child, bindings, span)
+    }
+
+    pub(super) fn instantiate_with_types(
+        &self,
+        function: FunctionId,
+        types: &[Type],
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
+        let Some(declaration) = self.generated.templates.get(&function) else {
+            return Ok(function);
+        };
+        let mut child = self.instance_lowerer();
+        child.namespace = declaration
+            .qualified_name
+            .rsplit_once("::")
+            .map_or_else(String::new, |(namespace, _)| namespace.to_owned());
+        child.self_type = declaration.self_type.clone();
+        child.type_bounds = declaration
+            .generic_parameters
+            .iter()
+            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+            .collect();
+        if let Some(required) = &declaration.trait_type {
+            child
+                .type_bounds
+                .insert("Self".into(), vec![required.clone()]);
+        }
+        let bindings = declaration
+            .generic_parameters
+            .iter()
+            .zip(types.iter())
+            .map(|(parameter, ty)| (parameter.name.clone(), ty.clone()))
+            .collect();
+        self.finish_instantiation(function, declaration, child, bindings, span)
+    }
+
+    fn finish_instantiation(
+        &self,
+        function: FunctionId,
+        declaration: &FunctionDeclaration<'a>,
+        mut child: FunctionLowerer<'a>,
+        mut bindings: HashMap<String, Type>,
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
         rils_frontend::semantic::infer_callable_generics(
             &declaration.generic_parameters,
             &mut bindings,

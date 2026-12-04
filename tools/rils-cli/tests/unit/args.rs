@@ -84,3 +84,47 @@ fn parses_nested_host_manifest_link_command() {
         }) if input == "project" && output == "host.rilhm"
     ));
 }
+
+#[test]
+fn parses_compile_and_library_cache_dir_flags() {
+    let compile_cli = Cli::try_parse_from([
+        "rils",
+        "compile",
+        "src/main.rils",
+        "--strip",
+        "--cache-dir",
+        ".rils/cache",
+        "-o",
+        "out.rilbc",
+    ])
+    .expect("parse compile --cache-dir");
+    assert!(matches!(
+        compile_cli.command,
+        Some(CliCommand::Compile {
+            strip: true,
+            cache_dir: Some(dir),
+            output,
+        }) if dir == std::path::Path::new(".rils/cache")
+            && output.input == "src/main.rils"
+            && output.output.as_deref() == Some("out.rilbc")
+    ));
+
+    let lib_cli = Cli::try_parse_from([
+        "rils",
+        "library",
+        "compile",
+        ".",
+        "--cache-dir",
+        "Library/RilsCache",
+    ])
+    .expect("parse library compile --cache-dir");
+    assert!(matches!(
+        lib_cli.command,
+        Some(CliCommand::Library {
+            command: super::LibraryCommand::Compile {
+                cache_dir: Some(dir),
+                ..
+            }
+        }) if dir == std::path::Path::new("Library/RilsCache")
+    ));
+}

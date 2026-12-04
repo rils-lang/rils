@@ -4,6 +4,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "cli_smoke/incremental.rs"]
+mod incremental;
 #[path = "cli_smoke/limits.rs"]
 mod limits;
 #[path = "cli_smoke/output.rs"]

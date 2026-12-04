@@ -9,10 +9,9 @@ impl FunctionLowerer<'_> {
             .unwrap_or_else(|| required.clone());
         if target.is_concrete_type() && required.is_concrete_type() {
             self.remember_concrete_type(target);
-            self.generated
-                .trait_instances
-                .borrow_mut()
-                .insert((target.clone(), required));
+            let pair = (target.clone(), required);
+            self.generated.observe_trait_instance(&pair);
+            self.generated.trait_instances.borrow_mut().insert(pair);
         }
     }
 

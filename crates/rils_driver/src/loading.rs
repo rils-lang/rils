@@ -196,7 +196,7 @@ pub fn load_file_modules(
     Ok(())
 }
 
-fn validate_prelude(program: &Program, path: &Path) -> Result<(), DriverError> {
+pub(crate) fn validate_prelude(program: &Program, path: &Path) -> Result<(), DriverError> {
     if source_file::kind(program) == FileKind::Script {
         return Err(DriverError::message(
             format!("cannot import script `{}` as a prelude", path.display()),
@@ -206,7 +206,7 @@ fn validate_prelude(program: &Program, path: &Path) -> Result<(), DriverError> {
     reject_external_module_declarations(&program.statements)
 }
 
-fn reject_external_module_declarations(statements: &[Stmt]) -> Result<(), DriverError> {
+pub(crate) fn reject_external_module_declarations(statements: &[Stmt]) -> Result<(), DriverError> {
     for statement in statements {
         if let Stmt::Module {
             name,

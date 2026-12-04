@@ -69,6 +69,7 @@ pub struct HirIteratorMethods {
     pub next: Option<FunctionId>,
 }
 
+#[derive(Debug)]
 pub enum HirTypeDefinition {
     Struct {
         name: String,

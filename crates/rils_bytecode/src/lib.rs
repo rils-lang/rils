@@ -57,6 +57,7 @@ mod value {
 
 mod compile;
 mod image;
+mod incremental;
 mod library;
 
 /// Compatibility namespace for the pre-refactor bytecode module path.
@@ -75,6 +76,10 @@ pub use image::{
     RawCursorVTable, RawHostFn, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
     RefArg, RefStr, RilsArgs, RilsHostArgs, RilsType, SlotPlan, TypedFallibleHostHandler, TypedFn,
     TypedHostHandler, VariantCaseLayout, VmInstance, VmLayout, VmLayoutKind,
+};
+pub use incremental::{
+    IncrementalBuildOutput, IncrementalBuildStats, IncrementalCacheStatus, IncrementalCompiler,
+    IncrementalLibraryOutput, compile_file_cached, compile_library_cached,
 };
 pub use library::{LibraryFormatError, RilsLibrary};
 pub use rils_host::{

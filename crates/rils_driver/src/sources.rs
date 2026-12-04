@@ -8,7 +8,7 @@ use rils_frontend::{
     ast::Program,
     lexer,
     macros::{self, NativeMacroDefinition},
-    parser,
+    parser::{self, ParseCapabilities},
 };
 use rils_host::HostContract;
 use rils_project::Project;
@@ -18,6 +18,7 @@ pub struct ProjectSources {
     by_path: HashMap<PathBuf, SourceId>,
     session: CompilationSession,
     project: Option<ProjectId>,
+    bytecode_builtin_impls_installed: bool,
 }
 
 impl ProjectSources {
@@ -58,7 +59,15 @@ impl ProjectSources {
     }
 
     pub fn register_source(&mut self, path: &Path, source: &str) -> SourceId {
+        let (id, _) = self.sync_source(path, source);
+        id
+    }
+
+    /// Updates a source file in the underlying `CompilationSession`, returning `(SourceId, changed)`.
+    /// Unchanged file text preserves the existing `SourceId`, cached parse tree, and project analyses.
+    pub fn sync_source(&mut self, path: &Path, source: &str) -> (SourceId, bool) {
         let id = self.register_path(path);
+        let prev_gen = self.session.sources().generation(id);
         let name = self
             .session
             .sources()
@@ -67,9 +76,70 @@ impl ProjectSources {
             .name
             .clone();
         self.session
-            .sources_mut()
-            .set_source_with_id(id, name, source);
-        id
+            .update_source(id, name, source, ParseCapabilities::USER);
+        let changed = prev_gen != self.session.sources().generation(id);
+        (id, changed)
+    }
+
+    /// Synchronizes a configured or legacy project topology with the session, reusing
+    /// existing `ModuleId`s and cached analyses when the module graph has not changed.
+    /// Returns `true` if the topology changed.
+    pub fn sync_project_topology(&mut self, project: &Project) -> bool {
+        let project_id = self.session.register_project(project.name());
+        self.project = Some(project_id);
+
+        let mut desired_modules: Vec<(&str, SourceId, Option<&str>)> = Vec::new();
+        for file in project.modules() {
+            let source = self.register_path(&file.path);
+            desired_modules.push((&file.module_path, source, file.dependency.as_deref()));
+        }
+        let mut desired_dep_preludes: Vec<(SourceId, &str)> = Vec::new();
+        for dependency in project.dependencies() {
+            if let Some(prelude) = &dependency.prelude {
+                let source = self.register_path(prelude);
+                desired_dep_preludes.push((source, &dependency.name));
+            }
+        }
+
+        let topology_matches = self.session.project(project_id).is_some_and(|existing| {
+            let mut existing_modules: Vec<(&str, Option<SourceId>)> = existing
+                .modules()
+                .map(|m| (m.path.as_str(), m.source))
+                .collect();
+            existing_modules.sort_unstable();
+            let mut expected_modules: Vec<(&str, Option<SourceId>)> = desired_modules
+                .iter()
+                .map(|(path, src, _)| (*path, Some(*src)))
+                .collect();
+            expected_modules.sort_unstable();
+            existing_modules == expected_modules
+        });
+
+        if topology_matches
+            && self
+                .session
+                .project(project_id)
+                .is_some_and(|p| p.modules().len() > 0 || desired_modules.is_empty())
+        {
+            return false;
+        }
+
+        let mut index = rils_frontend::ProjectSemanticIndex::default();
+        for (path, source, dep) in desired_modules {
+            index.register(path, source);
+            if let Some(package) = dep {
+                index.register_dependency_source(source, package);
+            }
+        }
+        for (source, package) in desired_dep_preludes {
+            index.register_dependency_source(source, package);
+        }
+        let mapping = self.session.replace_project(project_id, index);
+        if let Some(syntax) = self.session.project_syntax_mut(project_id) {
+            let valid_ids: std::collections::HashSet<_> = mapping.values().copied().collect();
+            syntax.retain_modules(|id| valid_ids.contains(&id));
+        }
+        true
     }
 
     pub fn source_id(&self, path: &Path) -> Option<SourceId> {
@@ -80,6 +150,71 @@ impl ProjectSources {
         &self.session
     }
 
+    pub fn session_mut(&mut self) -> &mut CompilationSession {
+        &mut self.session
+    }
+
+    pub fn clear_roots(&mut self) {
+        let project = self.project_id();
+        self.bytecode_builtin_impls_installed = false;
+        self.session
+            .project_syntax_mut(project)
+            .expect("registered project has syntax state")
+            .clear_roots();
+    }
+
+    pub fn clear_scripts(&mut self) {
+        let project = self.project_id();
+        self.session
+            .project_syntax_mut(project)
+            .expect("registered project has syntax state")
+            .clear_scripts();
+    }
+
+    pub fn has_module_program(&self, source: SourceId) -> bool {
+        let project = self.project_id();
+        let Some(module) = self
+            .session
+            .project(project)
+            .and_then(|semantics| semantics.module(source))
+        else {
+            return false;
+        };
+        self.session
+            .project_syntax(project)
+            .is_some_and(|syntax| syntax.has_module(module.id))
+    }
+
+    /// Idempotently installs standard-library bytecode builtin impls into the session's root
+    /// program before frontend analysis so `rils_compiler` can skip a redundant second pass.
+    pub fn ensure_bytecode_builtin_impls(&mut self) {
+        if self.bytecode_builtin_impls_installed {
+            return;
+        }
+        let project = self.project_id();
+        let syntax = self
+            .session
+            .project_syntax_mut(project)
+            .expect("registered project has syntax state");
+        if syntax.roots().len() == 0 {
+            syntax.push_root(Program {
+                statements: Vec::new(),
+                language_declaration_spans: Vec::new(),
+                type_references: Vec::new(),
+                macros: Vec::new(),
+                generated_sources: Vec::new(),
+            });
+        }
+        if let Some(root) = syntax.roots_mut().next() {
+            rils_frontend::append_bytecode_builtin_impls(root, SourceId::UNKNOWN);
+        }
+        self.bytecode_builtin_impls_installed = true;
+    }
+
+    pub fn has_bytecode_builtin_impls(&self) -> bool {
+        self.bytecode_builtin_impls_installed
+    }
+
     pub fn project_id(&self) -> ProjectId {
         self.project
             .expect("project sources must register a project before use")
@@ -87,10 +222,25 @@ impl ProjectSources {
 
     pub fn set_entry_source(&mut self, source: SourceId) {
         let project = self.project_id();
+        if self
+            .session
+            .project(project)
+            .and_then(|semantics| semantics.entry_source())
+            == Some(source)
+        {
+            return;
+        }
         self.session
             .project_mut(project)
             .expect("registered project has semantic state")
             .set_entry_source(source);
+    }
+
+    pub fn has_roots(&self) -> bool {
+        let project = self.project_id();
+        self.session
+            .project_syntax(project)
+            .is_some_and(|syntax| syntax.roots().len() > 0)
     }
 
     pub fn push_root_program(&mut self, program: Program) {
@@ -125,19 +275,9 @@ impl ProjectSources {
 
     pub fn analyze_project(&mut self, host: &HostContract) {
         let project = self.project_id();
-        self.session.prepare_project(project);
-        let analysis = {
-            let semantics = self
-                .session
-                .project(project)
-                .expect("registered project has semantic state");
-            let syntax = self
-                .session
-                .project_syntax(project)
-                .expect("registered project has syntax state");
-            rils_frontend::analyze_project_with_host(syntax, semantics.module_graph(), host)
-        };
-        self.session.set_project_analysis(project, host, analysis);
+        self.session
+            .analyze_project_cached(project, host)
+            .expect("registered project analysis");
     }
 
     pub fn prepared_root_program(&mut self) -> Program {

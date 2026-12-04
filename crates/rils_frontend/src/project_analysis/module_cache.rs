@@ -59,9 +59,90 @@ impl ModuleCache {
 
 fn same_declarations(old: &Program, new: &Program) -> bool {
     old.language_declaration_spans == new.language_declaration_spans
-        && old.statements.len() == new.statements.len()
-        && old.statements.iter().zip(&new.statements).all(|(a, b)| {
-            a == b || function_header(a).is_some_and(|header| Some(header) == function_header(b))
+        && same_statements(&old.statements, &new.statements)
+}
+
+fn same_statements(old: &[Stmt], new: &[Stmt]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(a, b)| {
+            a == b
+                || function_header(a).is_some_and(|header| Some(header) == function_header(b))
+                || same_impl_declarations(a, b)
+                || same_inline_module_declarations(a, b)
+        })
+}
+
+fn same_inline_module_declarations(a: &Stmt, b: &Stmt) -> bool {
+    let (
+        Stmt::Module {
+            visibility: vis_a,
+            name: name_a,
+            name_span: nspan_a,
+            statements: Some(stmts_a),
+            span: span_a,
+        },
+        Stmt::Module {
+            visibility: vis_b,
+            name: name_b,
+            name_span: nspan_b,
+            statements: Some(stmts_b),
+            span: span_b,
+        },
+    ) = (a, b)
+    else {
+        return false;
+    };
+    vis_a == vis_b
+        && name_a == name_b
+        && nspan_a == nspan_b
+        && span_a.source == span_b.source
+        && span_a.start == span_b.start
+        && same_statements(stmts_a, stmts_b)
+}
+
+fn same_impl_declarations(a: &Stmt, b: &Stmt) -> bool {
+    let (
+        Stmt::Impl {
+            generic_parameters: gp_a,
+            trait_name: tn_a,
+            trait_arguments: ta_a,
+            target: target_a,
+            associated_types: assoc_a,
+            methods: methods_a,
+            span: span_a,
+        },
+        Stmt::Impl {
+            generic_parameters: gp_b,
+            trait_name: tn_b,
+            trait_arguments: ta_b,
+            target: target_b,
+            associated_types: assoc_b,
+            methods: methods_b,
+            span: span_b,
+        },
+    ) = (a, b)
+    else {
+        return false;
+    };
+    gp_a == gp_b
+        && tn_a == tn_b
+        && ta_a == ta_b
+        && target_a == target_b
+        && assoc_a == assoc_b
+        && span_a.source == span_b.source
+        && span_a.start == span_b.start
+        && methods_a.len() == methods_b.len()
+        && methods_a.iter().zip(methods_b).all(|(ma, mb)| {
+            ma.definition_module == mb.definition_module
+                && ma.attributes == mb.attributes
+                && ma.name == mb.name
+                && ma.name_span == mb.name_span
+                && ma.generic_parameters == mb.generic_parameters
+                && ma.parameters == mb.parameters
+                && ma.return_type == mb.return_type
+                && ma.span.source == mb.span.source
+                && ma.span.start == mb.span.start
+                && ma.body.span.start == mb.body.span.start
         })
 }
 

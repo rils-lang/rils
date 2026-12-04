@@ -37,6 +37,7 @@ mod hash_collection_callbacks;
 mod hash_contracts;
 mod hasher_trait;
 mod host_native_storage;
+mod incremental_compilation;
 mod inherited_members;
 mod iterator_dispatch;
 mod linear_stack_vm;

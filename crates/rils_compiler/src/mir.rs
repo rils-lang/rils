@@ -53,6 +53,26 @@ pub(crate) fn lower(program: HirProgram) -> Result<MirProgram, CompileError> {
     })
 }
 
+pub(crate) fn lower_mixed(
+    functions: Vec<crate::incremental::LoweredFunction>,
+    module_slots: &std::collections::HashMap<rils_frontend::DefId, usize>,
+    types: &[HirTypeDefinition],
+) -> Result<Vec<MirFunction>, CompileError> {
+    let function_signatures: Vec<(Vec<Type>, Type)> = functions
+        .iter()
+        .map(crate::incremental::LoweredFunction::signature)
+        .collect();
+    functions
+        .into_iter()
+        .map(|function| match function {
+            crate::incremental::LoweredFunction::Hir(hir_fn) => {
+                Builder::new(module_slots, types, &function_signatures).function(hir_fn)
+            }
+            crate::incremental::LoweredFunction::CachedMir(mir_fn) => Ok(mir_fn),
+        })
+        .collect()
+}
+
 struct LoopContext {
     continue_block: BlockId,
     break_block: BlockId,

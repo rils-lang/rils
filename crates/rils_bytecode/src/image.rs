@@ -41,7 +41,7 @@ mod vm_string;
 
 pub(in crate::image) use vm_string::VmString;
 
-pub(crate) use compiler::compile_program_with_host_and_session;
+pub(crate) use compiler::compile_program_with_host_and_session_incremental;
 #[cfg(test)]
 pub(crate) use compiler::compile_program_with_host_and_sources;
 pub use compiler::{compile, compile_with_host};

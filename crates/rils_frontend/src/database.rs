@@ -31,6 +31,7 @@ pub struct CompilationSession {
     project_syntax: BTreeMap<ProjectId, ProjectSyntax>,
     project_analyses: BTreeMap<ProjectId, ProjectAnalysisState>,
     module_analyses: BTreeMap<ProjectId, crate::project_analysis::ModuleCache>,
+    bytecode_module_analyses: BTreeMap<ProjectId, crate::project_analysis::ModuleCache>,
     module_histories: HashMap<ProjectId, modules::ModuleHistory>,
     next_analysis_generation: u64,
 }
@@ -221,6 +222,7 @@ impl CompilationSession {
         self.project_syntax.clear();
         self.project_analyses.clear();
         self.module_analyses.clear();
+        self.bytecode_module_analyses.clear();
     }
 
     pub fn projects(&self) -> impl Iterator<Item = &ProjectSemanticIndex> {
@@ -278,6 +280,27 @@ impl ProjectSyntax {
 
     pub fn mark_script(&mut self, module: &str, file: String) {
         self.scripts.insert(module.to_owned(), file);
+    }
+
+    pub fn clear_roots(&mut self) {
+        self.defaults_prepared = false;
+        self.roots.clear();
+    }
+
+    pub fn clear_scripts(&mut self) {
+        self.scripts.clear();
+    }
+
+    pub fn retain_modules(&mut self, mut keep: impl FnMut(ModuleId) -> bool) {
+        let before = self.modules.len();
+        self.modules.retain(|id, _| keep(*id));
+        if self.modules.len() != before {
+            self.defaults_prepared = false;
+        }
+    }
+
+    pub fn has_module(&self, module: ModuleId) -> bool {
+        self.modules.contains_key(&module)
     }
 
     pub fn push_root(&mut self, program: Program) {

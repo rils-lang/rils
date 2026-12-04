@@ -133,7 +133,7 @@ impl SourceDatabase {
     }
 
     /// Changes for every parsed input, including initial text and parser capabilities.
-    pub(super) fn generation(&self, id: SourceId) -> Option<u64> {
+    pub fn generation(&self, id: SourceId) -> Option<u64> {
         self.sources.get(&id).map(|entry| entry.generation)
     }
 

@@ -67,10 +67,65 @@ pub(crate) fn lower_project_with_host(
     )
 }
 
-struct ProgramUnit<'a> {
-    module_path: Vec<String>,
-    program: &'a Program,
-    source: SourceId,
+pub(crate) fn lower_project_to_mir_with_cache(
+    syntax: &rils_frontend::ProjectSyntax,
+    modules: &rils_frontend::ModuleGraph,
+    host: &HostContract,
+    analysis: &rils_frontend::analysis::DocumentAnalysis,
+    sources: Vec<SourceFile>,
+    entry: Option<rils_frontend::DefId>,
+    cache: Option<&mut crate::incremental::FunctionUnitCache>,
+) -> Result<
+    (
+        crate::mir::MirProgram,
+        crate::incremental::IncrementalLoweringStats,
+    ),
+    CompileError,
+> {
+    let root = syntax.root_program();
+    let mut units = Vec::with_capacity(syntax.modules().len() + 1);
+    if !root.statements.is_empty() {
+        units.push(ProgramUnit {
+            module_path: Vec::new(),
+            program: &root,
+            source: SourceId::UNKNOWN,
+        });
+    }
+    units.extend(syntax.modules().filter_map(|(id, program)| {
+        let module = modules.module(id)?;
+        Some(ProgramUnit {
+            module_path: module_path_segments(&module.path),
+            program,
+            source: module.source.unwrap_or(SourceId::UNKNOWN),
+        })
+    }));
+    let mut initializers = vec![("", &root)];
+    for (id, program) in syntax.modules_in_initialization_order(modules) {
+        let module = modules.module(id).ok_or_else(|| {
+            CompileError::new(
+                "project module is missing from the module graph",
+                program
+                    .statements
+                    .first()
+                    .map(Stmt::span)
+                    .unwrap_or_default(),
+            )
+        })?;
+        initializers.push((&module.path, program));
+    }
+    ProgramLowerer::new(&units, host, analysis, Some(modules))?.lower_to_mir_with_cache(
+        &units,
+        initializers,
+        sources,
+        entry,
+        cache,
+    )
+}
+
+pub(super) struct ProgramUnit<'a> {
+    pub(super) module_path: Vec<String>,
+    pub(super) program: &'a Program,
+    pub(super) source: SourceId,
 }
 
 fn module_path_segments(path: &str) -> Vec<String> {
@@ -80,21 +135,21 @@ fn module_path_segments(path: &str) -> Vec<String> {
         .collect()
 }
 
-struct ProgramLowerer {
-    functions: HashMap<String, FunctionId>,
-    methods: HashMap<String, MethodInfo>,
-    types: TypeSymbols,
-    type_definitions: Vec<HirTypeDefinition>,
-    host_functions: HashMap<String, Vec<HostFunctionDeclaration>>,
-    host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
-    host_contract: HostContract,
-    expression_ids: rils_frontend::semantic::ExpressionIdentityMap,
-    typeck_results: rils_frontend::semantic::TypeckResults,
-    def_map: rils_frontend::semantic::DefMap,
-    declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
-    resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
-    trait_callables: TraitCallables,
-    shared_projections:
+pub(super) struct ProgramLowerer {
+    pub(super) functions: HashMap<String, FunctionId>,
+    pub(super) methods: HashMap<String, MethodInfo>,
+    pub(super) types: TypeSymbols,
+    pub(super) type_definitions: Vec<HirTypeDefinition>,
+    pub(super) host_functions: HashMap<String, Vec<HostFunctionDeclaration>>,
+    pub(super) host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
+    pub(super) host_contract: HostContract,
+    pub(super) expression_ids: rils_frontend::semantic::ExpressionIdentityMap,
+    pub(super) typeck_results: rils_frontend::semantic::TypeckResults,
+    pub(super) def_map: rils_frontend::semantic::DefMap,
+    pub(super) declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
+    pub(super) resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
+    pub(super) trait_callables: TraitCallables,
+    pub(super) shared_projections:
         HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>,
 }
 
@@ -418,6 +473,8 @@ impl ProgramLowerer {
             instances: Rc::new(RefCell::new(HashMap::new())),
             native_instances: Rc::new(RefCell::new(HashMap::new())),
             import_instances: Rc::new(RefCell::new(HashMap::new())),
+            import_records: Rc::new(RefCell::new(HashMap::new())),
+            observer: Rc::new(RefCell::new(None)),
             instance_depth: Rc::new(Cell::new(0)),
             next_id: Rc::new(Cell::new(
                 self.methods
@@ -562,7 +619,7 @@ impl ProgramLowerer {
     }
 }
 
-fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileError> {
+pub(super) fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileError> {
     for statement in statements {
         match statement {
             Stmt::Function { body, .. } => {

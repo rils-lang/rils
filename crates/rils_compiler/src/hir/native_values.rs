@@ -58,10 +58,20 @@ impl FunctionLowerer<'_> {
                     span,
                 )
             })?;
+        let function = self.ensure_native_function_value(symbol, &signature, span)?;
+        Ok(HirExpression::Function { function, span })
+    }
+
+    pub(super) fn ensure_native_function_value(
+        &self,
+        symbol: &'static str,
+        signature: &Type,
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
         let Type::Function {
             parameters: Some(parameters),
             return_type,
-        } = &signature
+        } = signature
         else {
             return Err(CompileError::new(
                 "native function value requires a fixed signature",
@@ -75,7 +85,7 @@ impl FunctionLowerer<'_> {
         )?;
         let key = (symbol, signature.clone());
         if let Some(function) = self.generated.native_instances.borrow().get(&key).copied() {
-            return Ok(HirExpression::Function { function, span });
+            return Ok(function);
         }
         let count = parameters.len();
         let mut parameter_capabilities = vec![None; count];
@@ -95,7 +105,7 @@ impl FunctionLowerer<'_> {
         };
         let function = self.emit_function_value(
             format!("<native {symbol}: {signature}>"),
-            &signature,
+            signature,
             parameter_capabilities,
             body,
             span,
@@ -104,6 +114,6 @@ impl FunctionLowerer<'_> {
             .native_instances
             .borrow_mut()
             .insert(key, function);
-        Ok(HirExpression::Function { function, span })
+        Ok(function)
     }
 }

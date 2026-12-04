@@ -93,7 +93,7 @@ pub fn compile_library(path: impl AsRef<Path>) -> Result<RilsLibrary, CompileErr
         .map_err(|error| CompileError::new(error.to_string(), Span::default()))
 }
 
-fn load_project_host(project: &Project) -> Result<HostContract, CompileError> {
+pub(crate) fn load_project_host(project: &Project) -> Result<HostContract, CompileError> {
     let mut host: Option<HostContract> = None;
     for manifest in project.host_manifests() {
         let bytes = fs::read(manifest).map_err(|error| {
@@ -187,11 +187,14 @@ fn compile_project_file_with_host(
                 Span::in_source(source_id, 0, 0),
             ));
         }
+        sources.ensure_bytecode_builtin_impls();
         sources.analyze_project(host);
-        let mut image = image::compile_program_with_host_and_session(
+        let project_id = sources.project_id();
+        let (mut image, _) = image::compile_program_with_host_and_session_incremental(
             host,
-            sources.session(),
-            sources.project_id(),
+            sources.session_mut(),
+            project_id,
+            None,
         )?;
         image.executable = executable;
         Ok(image)
