@@ -186,9 +186,10 @@ fn incremental_invalidation_handles_consts_generics_signatures_topology_and_corr
 
     // 2. Changing a generic template body updates instantiated code (even while callers replay).
     let models_cur = fs::read_to_string(&models_path).unwrap();
+    let models_norm = models_cur.replace("\r\n", "\n");
     fs::write(
         &models_path,
-        models_cur.replace(
+        models_norm.replace(
             "pub fn wrap_pair<T: Copy>(x: T, fallback: T) -> (T, T) {\n    (x, fallback)\n}",
             "pub fn wrap_pair<T: Copy>(x: T, fallback: T) -> (T, T) {\n    (fallback, x)\n}",
         ),
@@ -538,7 +539,9 @@ fn relocatable_mir_cache_survives_function_additions_signature_changes_and_struc
 
     // 3. Edit `struct Counter` fields in `src/models.rils`: functions using `Counter` recompile,
     //    while unrelated functions in `helpers.rils` and `math.rils` remain reused!
-    let models_src = fs::read_to_string(&models_path).unwrap();
+    let models_src = fs::read_to_string(&models_path)
+        .unwrap()
+        .replace("\r\n", "\n");
     let models_v2 = models_src
         .replace(
             "pub struct Counter {\n    pub value: i32,\n}",

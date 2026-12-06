@@ -63,9 +63,9 @@ fn iterator_can_override_a_default_method() {
 
 #[test]
 fn function_values_satisfy_precise_fn_bounds() {
-    let source = include_str!("fixtures/function_trait_bound.rils");
+    let source = include_str!("fixtures/function_trait_bound.rils").replace("\r\n", "\n");
     assert_eq!(
-        eval_value(source).unwrap(),
+        eval_value(&source).unwrap(),
         Value::from(rils_execution::value::native_i32(14))
     );
 
