@@ -88,7 +88,7 @@ ABI、磁盘格式或迁移方式，则必须同步 `CHANGELOG.md` 和对应正�
 
 - 主 crate、主项目依赖的本地 crate、Analyzer 和 VS Code 插件以主项目版本为基线保持一致。
 - `rils-up` 在独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up) 中使用独立版本线维护并全局只安装一份；
-  Rils 主仓库发版只产出纯 toolchain 环境包（`rils`、`rils-analyzer` 与标准库声明/示例），不重复携带
+  Rils 主仓库发版只产出纯 toolchain 环境包（`rils`、`rils-analyzer`、文档与示例），不重复携带
   `rils-up`。`rils-up self update` 从 `rils-lang/rils-up` Release 选择带 `SHA256SUMS` 的最高稳定资产。
 - `CHANGELOG.md` 的 `Unreleased` 只记录尚未发布的内容；正式发布时仅归档该版本实际完成的用户可见
   变更。

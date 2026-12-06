@@ -32,7 +32,7 @@ struct、enum、trait、impl、类型别名、模块和 use 是模块级声明�
 绑定时移入 receiver；若 receiver 不是 Copy，该函数值也不是 Copy，不能通过 Clone 共享其所有权。
 它可以先存入 tuple，再移动取出调用。捕获局部引用的借用方法值仍受引用捕获限制。
 
-enum 的 tuple 变体可以作为构造函数值使用，例如 `let make = Message::Text; make("hello")`。
+enum 的 tuple 变体可以作为构造函数值使用，例如 `let make = Message::Text; make("hello".to_string())`（当字段类型为 `string` 时；若字段为泛型参数也可直接传入 `&str`）。
 调用会移入负载，unit 变体仍直接表示一个 enum 值。
 
 ### 标准库与宿主函数值
@@ -52,8 +52,8 @@ let result = read("data.txt");
 
 ```rust
 use std::io::println as line;
-let plain: fn(string) -> () = line;
-let formatted: fn(string, i32) -> () = line;
+let plain: fn(&str) -> () = line;
+let formatted: fn(&str, i32) -> () = line;
 plain("ready");
 formatted("value:{}", 42);
 ```

@@ -45,7 +45,8 @@ traitBounds = type ("+" type)* ;
 parameters  = parameter ("," parameter)* ","? ;
 parameter   = receiver | "mut"? IDENT (":" type)? ;
 receiver    = "self" | "mut" "self" | "&" "self" | "&" "mut" "self" ;
-type        = "&" "mut"? (type | "[" type "]")
+type        = "&" "str"
+            | "&" "mut"? (type | "[" type "]")
             | "()" | "bool" | "char" | integerType | floatType | "string"
             | "function"
             | "(" type "," (type ",")* ")"

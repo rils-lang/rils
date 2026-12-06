@@ -43,12 +43,10 @@ twice(n)
 
 这个文件作为入口执行返回 42。`n` 属于入口的局部作用域，通过参数传给普通函数。可复用的声明放入 lib 文件后即可跨文件导入。只有声明的文件可以用零参数、无泛型的 `fn main()` 作为入口。项目的默认文件和显式执行方式见[项目模型](../project.md)。
 
-标准库的 `core`、`std` 和 prelude 声明由可信语言包提供。其占位函数体不代表可执行的空实现，
-实际行为由共享内建目录关联到编译器或运行时后端。普通源码不能使用 `#[compiler_internal]` 绕过
-检查，也不能在类型签名中使用 `_`。声明包中的 `integer` 和单个大写字母模板类型名用于内建签名
-生成，不会向用户代码增加新类型；用户泛型仍须显式声明，例如 `fn identity<T>(value: T) -> T`。
+标准库的 `core`、`std` 和 prelude 声明由静态内建目录（`rils_stdlib` / `rils_builtins`）统一提供并内嵌到工具链中，不再依赖外部磁盘声明包。
+普通源码不能使用 `#[compiler_internal]` 绕过检查，也不能在类型签名中使用 `_`；用户泛型须显式声明，例如 `fn identity<T>(value: T) -> T`。
 
-包发现、分发目录和诊断规则见 [Analyzer 标准库声明包](../analyzer.md#标准库声明包)。
+内建虚拟文档与 Analyzer 集成细节见 [Analyzer 标准库与虚拟文档](../analyzer.md#标准库与虚拟文档)。
 
 内联模块 `mod name { ... }` 和可导入的 lib 文件都只接受声明。用 `const` 定义常量，用 `static` 定义实例共享的数据，需要修改时写成 `static mut`。三种声明都要写明类型，可以使用 `pub`、限定路径和 `use` 别名。
 
@@ -273,7 +271,7 @@ fn inspect(object: GameObject) {
 
 具体宿主类型也可作为 Option/Result、集合和泛型记录的字段进入原生组合存储；None 或未激活的 Result 分支同样保留完整类型声明。布局使用注册的 Copy 策略，借用读取保留同一宿主对象身份。Rust 的 `Engine::register_host_contract_types()` 与 `BytecodeHost::register_host_contract()` 从同一契约安装类型；C API 在冻结契约时自动接入。自定义 `register_native_type()` 类型默认非 Copy，其身份为完整模块路径（例如 `host::Item`）。
 
-宿主 enum 是普通 Rils enum，可以构造枚举项、参与 `match`，也可以通过固有 `impl` 增加脚本侧方法。
+宿主 enum 是普通 Rils enum，可以构造枚举项、参与 `match`，也可以通过本地 trait `impl` 增加脚本侧方法（遵守孤儿规则，不能为宿主类型编写固有 `impl`）。
 带 flags 标记的宿主 enum 仍保持 enum 身份，并自动实现内建 marker trait `BitFlags`；未知的组合位在
 跨宿主调用时会保留。`match` 须用通配或变量绑定分支覆盖这些组合。底层整数仅用于 ABI 传输。
 
@@ -295,14 +293,12 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 当前内置模块骨架为：
 
 ```text
-core::{boxed, clone, iter, option, rc, result}
+core::{boxed, cell, clone, cmp, collections, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, weak}
 std::{collections, io, fs}
 prelude
 ```
 
-`core::option` 与 `core::result` 分别导出对应类型、构造器和状态判断函数；
-同一组常用构造器也由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或
-`value.unwrap_or(default)`；旧全局函数及这两个模块中的同名函数导出已移除。
+`core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供内置宏入口（`assert!`、`format!`、`print!`、`println!`）。
 
 `core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出。`core::rc::Rc<T>`
 使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；
@@ -342,7 +338,7 @@ Manifest 声明的 inline host value 与 handle 可以由嵌入宿主安装 form
 ```rust
 use std::io::Error;
 
-fn load(path: string) -> Result<string, Error> {
+fn load(path: &str) -> Result<string, Error> {
     std::fs::read_to_string(path)
 }
 ```
@@ -358,18 +354,18 @@ fn load(path: string) -> Result<string, Error> {
 `ErrorKind` 当前提供 `NotFound`、`PermissionDenied`、`AlreadyExists`、`InvalidInput`、
 `InvalidData`、`TimedOut`、`Interrupted`、`UnexpectedEof`、`WriteZero` 和 `Other`。
 
-`std::fs` 初始接口：
+`std::fs` 接口（路径与写入内容参数均为 `&str`，也自动接受 `&string`）：
 
 | 函数 | 返回类型 |
 | --- | --- |
-| `read_to_string(path)` | `Result<string, Error>` |
-| `write(path, text)` | `Result<(), Error>` |
-| `append(path, text)` | `Result<(), Error>` |
-| `try_exists(path)` | `Result<bool, Error>` |
-| `read_dir(path)` | `Result<Vec<string>, Error>`，路径按字符串排序 |
-| `create_dir_all(path)` | `Result<(), Error>` |
-| `remove_file(path)` | `Result<(), Error>` |
-| `remove_dir(path)` | `Result<(), Error>`，只删除空目录 |
+| `read_to_string(path: &str)` | `Result<string, Error>` |
+| `write(path: &str, text: &str)` | `Result<(), Error>` |
+| `append(path: &str, text: &str)` | `Result<(), Error>` |
+| `try_exists(path: &str)` | `Result<bool, Error>` |
+| `read_dir(path: &str)` | `Result<Vec<string>, Error>`，路径按字符串排序 |
+| `create_dir_all(path: &str)` | `Result<(), Error>` |
+| `remove_file(path: &str)` | `Result<(), Error>` |
+| `remove_dir(path: &str)` | `Result<(), Error>`，只删除空目录 |
 
 `std::io` 另外提供 `read_line()`、`write(value)`、`write_line(value)` 和 `flush()`，这些接口也
 返回 `Result`。`read_line()` 与 Rust 一样保留读取到的换行符。相对文件路径以宿主进程当前目录

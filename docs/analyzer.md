@@ -145,7 +145,7 @@ ProjectId 在同一会话的工作区重建中保持不变；模块查询用 `Pr
 
 每个项目拥有独立的 Host Contract；项目分析、导出索引、诊断、补全、Hover、签名帮助及临时
 语法错误恢复均使用源码所属项目的契约。不同项目可以声明同名但签名、类型或 ID 不同的宿主项。
-共享标准库声明包使用空宿主契约，不继承消费项目的声明。新打开且尚未被扫描的文件按最近的
+共享内建标准库声明与虚拟文档使用空宿主契约，不继承消费项目的声明。新打开且尚未被扫描的文件按最近的
 已加载项目根目录归属；项目之外的文件和 `untitled` 文档使用独立文件契约。
 
 默认按各项目的 `rils.toml` 和约定目录发现 Manifest。VS Code 的 `rils.hostManifest.path`
@@ -198,7 +198,7 @@ cargo test -p rils_analyzer --test service_resilience repository_workspace -- --
 
 ## 当前边界
 
-当前按模块复用两轮语义分析。修改 `impl` 方法、trait 默认方法或移动声明时，会重新检查所属项目的模块。进一步缩小失效范围的计划见 [TODO](../TODO.md)。
+当前按模块复用两轮语义分析，并已接入基于依赖图与导出签名的 `ModuleCache` 细粒度失效（支持 `impl` 方法体与内联 `mod` 编辑豁免）；进一步缩小项目级重分析范围的计划见 [TODO](../TODO.md)。
 
 ## 查询性能复测
 
@@ -211,7 +211,7 @@ python tools/benchmark-analyzer.py --executable <release-analyzer> --label basel
 
 `<release-analyzer>` 为本次构建的可执行文件，Windows 通常是
 `target/release/rils-analyzer.exe`。脚本默认使用五轮独立进程，每轮执行二十次补全和五次编辑，
-采用仓库的四模块重导出 fixture，并加载构建对应的标准库声明包。冷启动包含进程启动、工作区加载
+采用仓库的四模块重导出 fixture，使用内嵌标准库声明。冷启动包含进程启动、工作区加载
 及第一次定义查询；编辑耗时包含完整通知处理和随后查询。脚本不修改 fixture 文件。
 
 每轮还会在 Base64 项目中新开一个进程，按默认 15 毫秒间隔连续输入 12 次，再在 `attachment.` 处请求补全。接着输入 `l` 和 `e`，每个字符后请求一次补全，核对返回的候选包含 `len`。最后恢复合法代码、修改绑定名并悬停，核对结果中的新名称。基准按服务端声明选择增量或全文同步，可用 `--typing-edits` 调整连续输入次数。

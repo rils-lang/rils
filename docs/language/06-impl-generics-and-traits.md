@@ -152,7 +152,7 @@ enum Choice<T = i32, E = bool> { Value(T), Error(E) }
 type Slots<T = i32> = Vec<Slot<T>>;
 
 let number: Slot = Slot { value: 7 }; // Slot<i32>
-let text = Slot { value: "text" };   // 从字段推断 Slot<string>
+let text = Slot { value: "text" };   // 从字段推断 Slot<&str>
 let selected = Choice::<i32>::Value(8); // Choice<i32, bool>
 ```
 
@@ -183,7 +183,7 @@ assert!(!flag && marker == '\0' && factory() == 0);
 
 关联函数支持 `Box::<i32>::new(value)`，也可在 `Box::new(value)` 中由实参推导。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
 
-捕获局部环境的泛型函数尚未统一接入这套编译期实例化；`Owner::<T>::method::<U>` 的两组显式参数暂不支持。默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
+局部泛型函数在字节码后端同样支持完整单态化与自由变量捕获分析；`Owner::<T>::method::<U>` 的两组显式参数、函数/impl/方法上的默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
 
 具有原生入口的标准库关联方法可以作为函数值保存、传参和返回，解释器与字节码均支持：
 
@@ -193,16 +193,14 @@ let make = Scores::<string>::new;
 let insert = Scores::<string>::insert;
 let query = Scores::<string>::get_cloned;
 let mut scores = make();
-insert(&mut scores, "score", 42);
-let key = "score";
-assert!(query(&scores, &key).unwrap() == 42);
+insert(&mut scores, "score".to_string(), 42);
+assert!(query(&scores, "score").unwrap() == 42);
 ```
 
 receiver 是函数的显式首参数，保留 `self`、`&self`、`&mut self` 的所有权语义；方法的 trait 约束在取得函数值时检查。
 可用函数类型标注补全泛型，例如 `let make: fn() -> Vec<i32> = Vec::new`，
 以及 `let transform: fn(Option<i32>, fn(i32) -> i32) -> Option<i32> = Option::<i32>::map`。
-没有足够类型信息的 `let make = Vec::new` 不能编译为字节码。返回引用仍受词法作用域约束；
-当前前端保守地拒绝在同一作用域的函数值绑定之后引入引用，暂可在子作用域中接收返回的引用。
+没有足够类型信息的 `let make = Vec::new` 不能编译为字节码；返回引用仍受词法作用域约束。
 
 ### Recursive structures and heap indirection
 
@@ -244,9 +242,8 @@ let value: IntBox = Box { value: 42 };
 ```rust
 type Scores<K> = HashMap<K, i32>;
 let mut scores: Scores<string> = Scores::new();
-Scores::insert(&mut scores, "answer", 42);
-let key = "answer";
-let answer = Scores::get_cloned(&scores, &key).unwrap();
+Scores::insert(&mut scores, "answer".to_string(), 42);
+let answer = Scores::get_cloned(&scores, "answer").unwrap();
 ```
 
 也可写 `Scores::<string>::get_cloned(...)`。调用仍须满足目标方法的 trait 约束；例如
@@ -274,7 +271,7 @@ Trait 声明一组必须实现的方法签名：
 
 ```rust
 trait Describe {
-    fn describe(self) -> string;
+    fn describe(self) -> &str;
 }
 
 trait Duplicate {
@@ -413,7 +410,6 @@ struct 和 enum 可使用 `#[derive(PartialEq, Eq, Hash)]` 作为 `HashMap` 的�
 `core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`。
 派生 Hash 会按字段调用对应实现，枚举还会写入变体标识。组合类型中的用户 `Hash::hash` 也会按具体
 `Hasher` 类型调用对应实现；解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
-组合原生值当前请使用 `<Type as Hash>::hash(&value, &mut state)`；`value.hash(&mut state)` 尚未接通。
 `BitFlags` 只由宿主 manifest 中标记为 flags 的 enum 自动实现；脚本 enum 当前没有位值语义，不能派生或手写实现该 trait。
 整数类型实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`；浮点类型实现 `Clone`、`Copy`、`Default`，
 但不实现 `Eq`、`Hash`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`，不实现 `Copy`。
@@ -427,7 +423,7 @@ struct Point {
 }
 
 impl Describe for Point {
-    fn describe(self) -> string {
+    fn describe(self) -> &str {
         "point"
     }
 }
@@ -575,7 +571,7 @@ Left::value(&both);
 泛型参数支持一个或多个 trait bound：
 
 ```rust
-fn describe<T: Describe>(value: T) -> string {
+fn describe<T: Describe>(value: T) -> &str {
     value.describe()
 }
 
@@ -588,7 +584,7 @@ Struct、enum、函数、固有 impl 和方法的泛型参数都可以带 bound�
 
 ```rust
 impl<T> Describe for Wrapper<T> {
-    fn describe(self) -> string {
+    fn describe(self) -> &str {
         "wrapper"
     }
 }
@@ -713,7 +709,6 @@ impl core::fmt::Display for Point {
 当前暂不支持：
 
 - 同一类型对同一泛型 trait 的不同类型实参分别实现
-- 泛型 trait 的限定关联类型与带类型实参的 trait UFCS 路径
 - trait 对象和 `dyn Trait`
 - 关联常量
 - `where` 子句

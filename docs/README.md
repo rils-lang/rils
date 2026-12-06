@@ -12,7 +12,7 @@
 | [可运行示例](../examples/README.md) | 按主题组织的脚本示例 |
 | [项目模型](project.md) | `rils.toml`、入口与模块加载 |
 | [依赖与打包](project-dependencies-and-packaging.md) | 包依赖、prelude 与编译产物 |
-| [Analyzer 与编辑器](analyzer.md) | 工作区分析、标准库声明包与编辑器能力 |
+| [Analyzer 与编辑器](analyzer.md) | 工作区分析、内建虚拟文档与编辑器能力 |
 
 ## 嵌入宿主
 
@@ -36,7 +36,9 @@
 | [文档维护](documentation.md) | README、专题、变更记录与待办的分工 |
 | [发布与分支流程](release-process.md) | 小任务收尾、分支合入与发布验证 |
 
-标准库扩展细节继续放在其所属 crate 的文档中：
+标准库与宿主派生宏扩展细节继续放在其所属 crate 的文档中：
 [标准库声明](../crates/rils_stdlib/README.md)、
 [声明宏](../crates/rils_stdlib_macros/README.md)、
-[原生值与布局](../crates/rils_value/README.md)。
+[内建目录](../crates/rils_builtins/README.md)、
+[原生值与布局](../crates/rils_value/README.md)、
+[宿主派生宏](../crates/rils_host_macros/README.md)。

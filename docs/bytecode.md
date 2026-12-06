@@ -202,9 +202,7 @@ impl 契约与重复实现检查也复用声明解析器，导入别名、重导
 普通及泛型函数体的共享所有权诊断在解释执行前都会检查，包含默认方法调用链和绑定方法值的引用来源。
 源码字符串与无 manifest 文件入口均在执行语句前拒绝这类错误；项目入口继续使用完整项目诊断。
 
-VM 局部槽位已经改为带可变性、移动状态和活动引用计数的共享存储。字节码支持局部变量与数组
-元素的 `&T`/`&mut T`、引用参数、Copy 值解引用读取和 `*reference = value`，并在词法块退出时
-发出显式局部清理指令，避免不可见引用继续占用所有者。
+VM 局部槽位运行在 16 字节对齐的线性 slab 栈帧上，通过 `DropFlagWords` 位图与 8 字节 `BorrowHeader` 追踪初始化状态、部分 move 与词法借用租约（仅被闭包捕获的局部变量升级为内联 `CaptureCell`）。字节码支持局部变量、字段与数组元素的 `&T`/`&mut T`、引用参数、Copy 值解引用读取和 `*reference = value`，并在 NLL 最后使用点与词法块退出时发出显式局部清理指令，及时归还借用租约。
 
 模块内的 struct/enum 定义会进入独立类型表。当前支持 struct record、enum unit/tuple/record variant
 构造，局部 struct 字段的 move/Copy 读取、写入和借用，以及 struct/enum 的 record、tuple 和
@@ -357,9 +355,7 @@ Option/Result 的回调方法及带原生适配器的标准库自由函数也使
 标准库原生成员、数值 intrinsic 和 `Clone` 调用会以规范路径写入 `native imports`，并编码为 `CallNative`；带目标类型的整数关联函数将目标宽度写入符号路径。
 loader 仍拒绝未知或不支持对应调用方式的符号。带 capability 的标准库函数和宿主 Manifest 导入使用独立的 `imports` 表。
 
-格式 v6 在 v5 的 trait implementation 表之外增加带显式 `IntegerType` 的 `IntegerBinary` 指令。
-静态分析无法证明类型的运算、浮点运算和字符串拼接仍使用通用 `Binary` 指令。旧 loader 不会误读
-这些内容；升级后的 loader 也会明确拒绝旧文件，项目需要从源码重新生成 `.rilsbc`/`.bytes`。
+在 v9 格式中，定宽整数二元运算使用带 `IntegerType` 的 `IntegerBinary`，浮点二元运算使用 `FloatBinary`（55），字符串拼接与标准库方法统一经 `CallNative`（链接期特化为 `VmOp::CallNativeRaw`）分派；旧版 v8 及之前生成的 `.rilbc`/`.rilsbc`/`.bytes` 须从源码重新编译。
 
 CLI 入口为：
 
