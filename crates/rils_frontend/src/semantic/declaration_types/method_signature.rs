@@ -64,6 +64,61 @@ impl DeclarationTypeResolver {
             .filter_map(|(name, detail)| Some((name.clone(), detail?.clone())))
             .collect()
     }
+
+    pub(super) fn source_inherent_path_completions(
+        &self,
+        owner: &Type,
+    ) -> Vec<(String, crate::analysis::SymbolKind, String)> {
+        let Type::Named {
+            name: canonical_owner,
+            arguments,
+        } = owner
+        else {
+            return Vec::new();
+        };
+        let mut probe = owner.clone();
+        if arguments.is_empty()
+            && let Some(declaration) = self.type_parameters.get(canonical_owner.as_str())
+            && let Type::Named {
+                arguments: probe_arguments,
+                ..
+            } = &mut probe
+        {
+            probe_arguments.extend(
+                declaration
+                    .parameters
+                    .iter()
+                    .map(|p| Type::Variable(format!("#owner:{canonical_owner}:{}", p.name))),
+            );
+        }
+        let mut methods = std::collections::BTreeMap::new();
+        for decl in &self.inherent_methods {
+            let matches_owner = if arguments.is_empty() {
+                matches!(
+                    self.resolve(&decl.target, &decl.module),
+                    Type::Named { ref name, .. } if name == canonical_owner
+                )
+            } else {
+                false
+            };
+            for (name, method) in &decl.methods {
+                if decl.matching_method(self, &probe, name).is_some() || matches_owner {
+                    let kind = if method.receiver.is_some() {
+                        crate::analysis::SymbolKind::Method
+                    } else {
+                        crate::analysis::SymbolKind::Function
+                    };
+                    methods
+                        .entry(name.clone())
+                        .or_insert_with(|| (kind, method.detail.clone()));
+                }
+            }
+        }
+        methods
+            .into_iter()
+            .map(|(name, (kind, detail))| (name, kind, detail))
+            .collect()
+    }
     /// Resolve a stored source signature by its declaration, including the impl target.
     pub(crate) fn source_method_span(&self, target: &Type, name: &str) -> Option<Span> {
         self.source_method_instance(target, name)

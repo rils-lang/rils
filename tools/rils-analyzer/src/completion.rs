@@ -146,7 +146,11 @@ impl Server {
                             }),
                     );
                 }
-                if let Type::Named { name, arguments } = receiver_type
+                let peeled_receiver = match receiver_type {
+                    Type::Reference { inner, .. } => inner.as_ref(),
+                    ty => ty,
+                };
+                if let Type::Named { name, arguments } = peeled_receiver
                     && arguments.is_empty()
                     && (name == "HostHandle" || host.host_type(name).is_some())
                 {
@@ -166,7 +170,7 @@ impl Server {
                                     "detail": detail,
                                     "documentation": {
                                         "kind": "markdown",
-                                        "value": format!("Host method receiver: `{}`\\n\\nCapability: `{}`", function.receiver.unwrap().as_str(), function.capability)
+                                        "value": format!("Host method receiver: `{}`\n\nCapability: `{}`", function.receiver.unwrap().as_str(), function.capability)
                                     }
                                 })
                             })
@@ -178,27 +182,31 @@ impl Server {
                     inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
                     return Ok(json!(inherent_items));
                 }
-                if receiver_type.is_integer() {
+                if peeled_receiver.is_integer() {
                     let items = rils_builtins::INTEGER_INTRINSICS
                         .iter()
                         .filter(|item| {
                             item.kind == rils_builtins::IntrinsicKind::Method
                                 && item.name.starts_with(&member_prefix)
                         })
-                        .map(|item| intrinsic_completion(item, receiver_type))
+                        .map(|item| intrinsic_completion(item, peeled_receiver))
                         .collect::<Vec<_>>();
                     inherent_items.extend(items);
+                    inherent_items.sort_by(|left, right| {
+                        left["label"].as_str().cmp(&right["label"].as_str())
+                    });
+                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
                     return Ok(json!(inherent_items));
                 }
-                if receiver_type.is_float() {
+                if peeled_receiver.is_float() {
                     let items = rils_builtins::FLOAT_INTRINSICS
                         .iter()
                         .filter(|item| item.name.starts_with(&member_prefix))
-                        .map(|item| intrinsic_completion(item, receiver_type))
+                        .map(|item| intrinsic_completion(item, peeled_receiver))
                         .collect::<Vec<_>>();
                     inherent_items.extend(items);
                     if let Some(owner) =
-                        rils_frontend::standard_library::builtin_owner_name(receiver_type)
+                        rils_frontend::standard_library::builtin_owner_name(peeled_receiver)
                         && let Some(declaration) = rils_builtins::builtin(owner)
                     {
                         inherent_items.extend(
@@ -215,7 +223,7 @@ impl Server {
                                         .is_some()
                                 })
                                 .filter_map(|member| {
-                                    builtin_member_completion(receiver_type, member)
+                                    builtin_member_completion(peeled_receiver, member)
                                 }),
                         );
                     }
@@ -501,9 +509,9 @@ fn unqualified_completions(
     let mut names = HashSet::new();
 
     for keyword in [
-        "as", "break", "const", "continue", "crate", "else", "enum", "fn", "for", "if", "impl",
-        "in", "let", "loop", "match", "mod", "mut", "pub", "return", "self", "struct", "super",
-        "trait", "type", "use", "while",
+        "as", "break", "const", "continue", "crate", "else", "enum", "false", "fn", "for", "if",
+        "impl", "in", "let", "loop", "macro", "match", "mod", "mut", "pub", "return", "self",
+        "static", "struct", "super", "trait", "true", "type", "use", "while",
     ] {
         if keyword.starts_with(&prefix) && names.insert(keyword.to_owned()) {
             items.push(json!({
@@ -523,14 +531,23 @@ fn unqualified_completions(
             .starts_with(prefix.trim_end_matches('!'))
             && names.insert(macro_name.to_owned())
         {
-            items.push(json!({
+            let mut item = json!({
                 "label": macro_name,
                 "filterText": macro_name,
                 "insertText": macro_name,
                 "kind": 3,
                 "detail": "built-in macro",
                 "sortText": format!("1_{macro_name}"),
-            }));
+            });
+            if let Some(declaration) = rils_builtins::macro_function(definition.target)
+                && !declaration.documentation.is_empty()
+            {
+                item["documentation"] = json!({
+                    "kind": "markdown",
+                    "value": declaration.documentation,
+                });
+            }
+            items.push(item);
         }
     }
     if let Some(analysis) = document_analysis {

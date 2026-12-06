@@ -205,7 +205,7 @@
           }
         },
         {
-          "match": "\\b(impl)\\s+(?:<[^>{}]+>\\s*)?([_\\p{L}][_\\p{L}\\p{N}]*)(?:<[^>{}]+>)?\\s+(for)\\s+([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "match": "\\b(impl)\\s+(?:<[^>{}]+>\\s*)?([_\\p{L}][_\\p{L}\\p{N}]*)(?:<[^>{}]+>)?\\s+(for)\\s+(?:&(?:mut\\s+)?)?\\[?([_\\p{L}][_\\p{L}\\p{N}]*)",
           "captures": {
             "1": {"name": "keyword.declaration.rils"},
             "2": {"name": "entity.name.type.trait.rils"},
@@ -328,7 +328,7 @@
         },
         {
           "name": "entity.name.type.rils",
-          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|core|std|prelude|io|fs|collections)\\b"
+          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|TryFromIntError|TryFromFloatError|core|std|prelude|io|fs|collections|num)\\b"
         },
         {
           "name": "entity.name.type.rils",

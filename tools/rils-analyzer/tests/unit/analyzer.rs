@@ -2799,3 +2799,323 @@ fn completes_str_and_string_members_and_format_macro() {
         );
     }
 }
+
+#[test]
+fn completes_and_provides_signature_help_for_borrowed_numeric_and_host_receivers() {
+    let mut host = HostContract::new();
+    host.register_type("Entity", None::<&str>, HostTypeTransport::HostHandle)
+        .unwrap();
+    host.register_function_with_options_and_receiver(
+        1,
+        "Entity::heal",
+        FunctionSignature::fixed(
+            vec![
+                Type::named("Entity"),
+                Type::Integer(rils_frontend::IntegerType::I32),
+            ],
+            Type::Unit,
+        ),
+        "world",
+        HostCallKind::Direct,
+        HostThreadAffinity::MainThread,
+        Some(HostReceiver::RefMut),
+    )
+    .unwrap();
+
+    let text = concat!(
+        "fn probe(ri: &i32, rf: &mut f64, rh: &mut Entity) {\n",
+        "    let _ = ri.abs();\n",
+        "    let _ = rf.abs();\n",
+        "    rh.heal(1);\n",
+        "    let _ = ri.checked_add(1);\n",
+        "    let _ = rf.clamp(0.0, 1.0);\n",
+        "}\n",
+    );
+    let uri = "file:///borrowed-receivers.rils".to_owned();
+    let server = test_server(&uri, text, host);
+
+    let int_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 15 }
+        }))
+        .unwrap();
+    for expected in ["checked_add", "wrapping_add", "to_f64", "abs"] {
+        assert!(
+            int_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on &i32: {int_items}"
+        );
+    }
+
+    let float_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 2, "character": 15 }
+        }))
+        .unwrap();
+    for expected in ["abs", "sqrt", "to_f32", "to_f64", "to_bits", "clamp"] {
+        assert!(
+            float_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on &mut f64: {float_items}"
+        );
+    }
+
+    let host_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 3, "character": 7 }
+        }))
+        .unwrap();
+    let heal = host_items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| completion_named(item, "heal"))
+        .unwrap_or_else(|| panic!("missing `heal` on &mut Entity: {host_items}"));
+    let doc = heal["documentation"]["value"].as_str().unwrap_or_default();
+    assert!(
+        doc.contains("\n\n") && !doc.contains("\\n\\n"),
+        "expected real paragraph break in host method doc, got: {doc:?}"
+    );
+
+    let int_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 4, "character": 27 }
+        }))
+        .unwrap();
+    assert!(
+        int_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("checked_add") && label.contains("i32")),
+        "unexpected &i32 signature help: {int_sig}"
+    );
+
+    let float_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 5, "character": 21 }
+        }))
+        .unwrap();
+    assert!(
+        float_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("clamp") && label.contains("f64")),
+        "unexpected &mut f64 signature help: {float_sig}"
+    );
+}
+
+#[test]
+fn provides_macro_signature_help_documentation_and_complete_keywords() {
+    let text = concat!(
+        "macro add_one {\n",
+        "    ($x:expr) => { $x + 1 }\n",
+        "}\n",
+        "fn demo(v: i32) -> string {\n",
+        "    println!(\"{}\", v);\n",
+        "    assert!(v > 0, \"positive\");\n",
+        "    let _ = add_one!(v);\n",
+        "    format!(\"v = {}\", v)\n",
+        "}\n",
+    );
+    let uri = "file:///macros-and-keywords.rils".to_owned();
+    let server = test_server(&uri, text, HostContract::new());
+
+    // Built-in `format!` signature help on 2nd argument (`v`)
+    let format_pos = position(
+        text,
+        text.find("format!(\"v = {}\", ").unwrap() + "format!(\"v = {}\", ".len(),
+    );
+    let format_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": format_pos[0], "character": format_pos[1] }
+        }))
+        .unwrap();
+    assert_eq!(format_sig["activeParameter"], 1, "{format_sig}");
+    assert!(
+        format_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("format!") && label.contains("-> string")),
+        "{format_sig}"
+    );
+    assert!(
+        format_sig["signatures"][0]["documentation"]["value"]
+            .as_str()
+            .is_some_and(|doc| !doc.is_empty()),
+        "{format_sig}"
+    );
+
+    // Built-in `assert!` signature help on 2nd argument
+    let assert_pos = position(
+        text,
+        text.find("assert!(v > 0, ").unwrap() + "assert!(v > 0, ".len(),
+    );
+    let assert_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": assert_pos[0], "character": assert_pos[1] }
+        }))
+        .unwrap();
+    assert_eq!(assert_sig["activeParameter"], 1, "{assert_sig}");
+    assert!(
+        assert_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("assert!") && label.contains("condition: bool")),
+        "{assert_sig}"
+    );
+
+    // User-defined macro `add_one!` signature help
+    let user_pos = position(text, text.find("add_one!(").unwrap() + "add_one!(".len());
+    let user_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": user_pos[0], "character": user_pos[1] }
+        }))
+        .unwrap();
+    assert!(
+        user_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("add_one!($x:expr)")),
+        "{user_sig}"
+    );
+
+    // Unqualified completion includes missing keywords + documented `format!`
+    let items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 0, "character": 0 }
+        }))
+        .unwrap();
+    let arr = items.as_array().unwrap();
+    for keyword in ["static", "macro", "true", "false"] {
+        assert!(
+            arr.iter().any(|item| completion_named(item, keyword)),
+            "missing keyword `{keyword}` in unqualified completion: {items}"
+        );
+    }
+    let format_item = arr
+        .iter()
+        .find(|item| completion_named(item, "format!"))
+        .expect("format! macro completion");
+    assert!(
+        format_item["documentation"]["value"]
+            .as_str()
+            .is_some_and(|doc| !doc.is_empty()),
+        "expected documentation on format! completion: {format_item}"
+    );
+}
+
+#[test]
+fn completes_user_type_inherent_associated_items_after_double_colon() {
+    let text = concat!(
+        "mod models {\n",
+        "    pub struct Counter { pub value: i32 }\n",
+        "    impl Counter {\n",
+        "        fn new(value: i32) -> Counter { Counter { value: value } }\n",
+        "        fn score(&self) -> i32 { self.value }\n",
+        "    }\n",
+        "    pub struct Boxed<T> { pub inner: T }\n",
+        "    impl<T> Boxed<T> {\n",
+        "        fn wrap(inner: T) -> Boxed<T> { Boxed { inner: inner } }\n",
+        "    }\n",
+        "    pub enum Color { Red, Blue }\n",
+        "    impl Color {\n",
+        "        fn default_color() -> Color { Color::Red }\n",
+        "        fn code(&self) -> i32 { 1 }\n",
+        "    }\n",
+        "}\n",
+        "use models::Counter;\n",
+        "fn probe() {\n",
+        "    let _ = Counter::new(1);\n",
+        "    let _ = models::Boxed::wrap(1);\n",
+        "    let _ = models::Color::Red;\n",
+        "}\n",
+    );
+    let uri = "file:///inherent-path-completion.rils".to_owned();
+    let server = test_server(&uri, text, HostContract::new());
+
+    let counter_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 18, "character": 21 }
+        }))
+        .unwrap();
+    for expected in ["new", "score"] {
+        assert!(
+            counter_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `Counter::{expected}`: {counter_items}"
+        );
+    }
+
+    let boxed_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 19, "character": 27 }
+        }))
+        .unwrap();
+    assert!(
+        boxed_items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| completion_named(item, "wrap")),
+        "missing `models::Boxed::wrap`: {boxed_items}"
+    );
+
+    let color_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 20, "character": 27 }
+        }))
+        .unwrap();
+    for expected in ["Red", "Blue", "default_color", "code"] {
+        assert!(
+            color_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `models::Color::{expected}`: {color_items}"
+        );
+    }
+
+    // Incomplete `Counter::` right at the cursor also recovers inherent items.
+    let incomplete = concat!(
+        "struct Counter { value: i32 }\n",
+        "impl Counter { fn new(v: i32) -> Counter { Counter { value: v } } }\n",
+        "fn probe() { let _ = Counter:: }\n",
+    );
+    let incomplete_uri = "file:///incomplete-inherent-path.rils".to_owned();
+    let incomplete_server = test_server(&incomplete_uri, incomplete, HostContract::new());
+    let pos = position(
+        incomplete,
+        incomplete.find("Counter::").unwrap() + "Counter::".len(),
+    );
+    let recovered_items = incomplete_server
+        .completion(&json!({
+            "textDocument": { "uri": incomplete_uri },
+            "position": { "line": pos[0], "character": pos[1] }
+        }))
+        .unwrap();
+    assert!(
+        recovered_items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| completion_named(item, "new")),
+        "missing recovered `Counter::new`: {recovered_items}"
+    );
+}
