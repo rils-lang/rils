@@ -106,6 +106,12 @@
           ],
           "namespace": [
             "entity.name.namespace.rils"
+          ],
+          "keyword": [
+            "keyword.other.self.rils"
+          ],
+          "macro": [
+            "entity.name.function.preprocessor.rils"
           ]
         }
       }
