@@ -148,8 +148,9 @@ mod native {
             Iter::from_generator(std::iter::empty())
         }
 
-        /// Iterates over Unicode scalar values.
+        /// Iterates over borrowed Unicode scalar values.
         #[export_rils]
+        #[rils_receiver_only_borrow]
         #[rils_context(rils_stdlib::stdlib::str_slice::context::chars)]
         pub fn chars(&self) -> Iter<char> {
             let source = self.0.clone();
@@ -161,8 +162,9 @@ mod native {
             }))
         }
 
-        /// Iterates over UTF-8 bytes.
+        /// Iterates over borrowed UTF-8 bytes.
         #[export_rils]
+        #[rils_receiver_only_borrow]
         #[rils_context(rils_stdlib::stdlib::str_slice::context::bytes)]
         pub fn bytes(&self) -> Iter<u8> {
             let source = self.0.clone();

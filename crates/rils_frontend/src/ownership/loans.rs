@@ -274,6 +274,26 @@ pub(super) fn is_early_droppable_ref_type(ty: &Type) -> bool {
     }
 }
 
+/// Returns `true` if `ty` may hold a borrow lease even when `ty.contains_reference()` is false
+/// (e.g. `Iter<char>` / `Iter<u8>` returned from `str::chars()` / `str::bytes()`).
+pub(super) fn may_carry_borrow(ty: &Type) -> bool {
+    match ty {
+        Type::Reference { .. } => true,
+        Type::Function { .. } => false,
+        Type::Tuple(items) => items.iter().any(may_carry_borrow),
+        Type::Array { element, .. }
+        | Type::ArrayParameter { element, .. }
+        | Type::Slice(element)
+        | Type::Option(element) => may_carry_borrow(element),
+        Type::Result(ok, err) => may_carry_borrow(ok) || may_carry_borrow(err),
+        Type::Named { name, arguments } => {
+            matches!(name.as_str(), "Iter" | "core::iter::Iter")
+                || arguments.iter().any(may_carry_borrow)
+        }
+        _ => false,
+    }
+}
+
 /// Deduplicates `LoanId`s while preserving insertion order.
 pub(super) fn extend_unique_loans(dst: &mut Vec<LoanId>, src: impl IntoIterator<Item = LoanId>) {
     let mut seen: HashSet<LoanId> = dst.iter().copied().collect();

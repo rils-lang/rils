@@ -68,7 +68,9 @@ impl Checker<'_> {
                     if binding.loans.is_empty() || binding.early_dropped || binding.moved {
                         continue;
                     }
-                    let binding_active = !is_early_droppable_ref_type(&binding.ty)
+                    let binding_active = !(is_early_droppable_ref_type(&binding.ty)
+                        || !binding.loans.is_empty()
+                        || binding.reference_region.is_some())
                         || live_set.is_none_or(|live| live.contains(&binding.span));
                     if !binding_active {
                         continue;
@@ -109,7 +111,6 @@ impl Checker<'_> {
             !binding.early_dropped
                 && !binding.moved
                 && !binding.module_data
-                && is_early_droppable_ref_type(&binding.ty)
                 && (binding.reference_region.is_some() || !binding.loans.is_empty())
         };
         for scope in &self.scopes {

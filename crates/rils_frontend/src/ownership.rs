@@ -16,7 +16,7 @@ mod scopes;
 use liveness::LivenessMap;
 use loans::{
     AccessKind, Loan, LoanId, PlaceElem, PlacePath, build_place_path, conflict_message,
-    extend_unique_loans, is_early_droppable_ref_type, loan_conflicts_with,
+    extend_unique_loans, is_early_droppable_ref_type, loan_conflicts_with, may_carry_borrow,
 };
 use regions::{RegionId, Regions};
 use rils_builtins::ReceiverMode;
@@ -509,12 +509,18 @@ impl<'a> Checker<'a> {
                         .get(span)
                         .cloned()
                         .unwrap_or(Type::Unknown);
-                    let loans = if ty.contains_reference() {
+                    let carries_borrow = ty.contains_reference() || may_carry_borrow(&ty);
+                    let loans = if carries_borrow {
                         inherited_loans.to_vec()
                     } else {
                         Vec::new()
                     };
-                    self.define_with_region(name, *span, false, reference_region, loans);
+                    let region = if carries_borrow {
+                        reference_region
+                    } else {
+                        None
+                    };
+                    self.define_with_region(name, *span, false, region, loans);
                 }
             }
             Pattern::TupleVariant { fields, .. } => {
@@ -570,7 +576,10 @@ impl<'a> Checker<'a> {
                 binding_mut.moved = true;
             }
         }
-        let loans = if binding.ty.contains_reference() {
+        let has_borrow = binding.ty.contains_reference()
+            || binding.reference_region.is_some()
+            || !binding.loans.is_empty();
+        let loans = if has_borrow {
             let carried = binding.loans.clone();
             self.push_in_flight(&carried);
             carried
@@ -578,7 +587,7 @@ impl<'a> Checker<'a> {
             Vec::new()
         };
         ExpressionValue {
-            reference_region: if binding.ty.contains_reference() {
+            reference_region: if has_borrow {
                 binding.reference_region
             } else {
                 None
@@ -844,16 +853,11 @@ impl<'a> Checker<'a> {
                     binding.moved = false;
                     binding.moved_places.clear();
                     binding.early_dropped = false;
-                    binding.reference_region = if binding.ty.contains_reference() {
-                        reference_region
-                    } else {
-                        None
-                    };
-                    binding.loans = if binding.ty.contains_reference() {
-                        new_loans
-                    } else {
-                        Vec::new()
-                    };
+                    let has_borrow = binding.ty.contains_reference()
+                        || reference_region.is_some()
+                        || !new_loans.is_empty();
+                    binding.reference_region = if has_borrow { reference_region } else { None };
+                    binding.loans = if has_borrow { new_loans } else { Vec::new() };
                 }
             }
             Expr::Unary {
@@ -910,7 +914,9 @@ impl<'a> Checker<'a> {
                     binding
                         .moved_places
                         .retain(|moved| !places_overlap(moved, &place));
-                    if !new_loans.is_empty() && binding.ty.contains_reference() {
+                    if !new_loans.is_empty()
+                        && (binding.ty.contains_reference() || may_carry_borrow(&binding.ty))
+                    {
                         extend_unique_loans(&mut binding.loans, new_loans);
                     }
                 }
@@ -1007,7 +1013,8 @@ impl<'a> Checker<'a> {
             .get(&span)
             .cloned()
             .unwrap_or(Type::Unknown);
-        let has_reference = ty.contains_reference();
+        let has_reference =
+            ty.contains_reference() || reference_region.is_some() || !loans.is_empty();
         self.scopes
             .last_mut()
             .expect("scope exists")
