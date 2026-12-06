@@ -12,7 +12,10 @@ use rils_value::{DynamicLayout, DynamicValueRef};
 pub(super) fn matches(layout: &DynamicLayout) -> bool {
     match layout.rils_type() {
         Type::Unit => true,
-        Type::Named { .. } => layout.is_variant() || layout.record_fields().is_some(),
+        Type::Named { .. } => {
+            !crate::stdlib::num::handles_format(layout.rils_type())
+                && (layout.is_variant() || layout.record_fields().is_some())
+        }
         Type::Tuple(_) | Type::Array { .. } => layout.field_count().is_some(),
         _ => false,
     }

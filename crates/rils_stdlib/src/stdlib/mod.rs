@@ -12,6 +12,7 @@ pub mod hash;
 pub mod integer;
 pub mod io;
 pub mod iterator;
+pub mod num;
 pub mod ops;
 pub mod option;
 pub mod prelude;

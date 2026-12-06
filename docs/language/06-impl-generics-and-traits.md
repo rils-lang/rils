@@ -259,7 +259,7 @@ type Number = i8;
 type Count = Number;
 let maximum: Number = Count::MAX;
 let bits: u32 = Count::BITS;
-let convert: fn(i32) -> Result<Number, string> = Count::try_from;
+let convert: fn(i32) -> Result<Number, core::num::TryFromIntError> = Count::try_from;
 let sum = Count::add(2i8, 3i8);
 assert!(maximum == 127i8 && bits == 8u32 && convert(4).unwrap() == 4i8 && sum == 5i8);
 ```

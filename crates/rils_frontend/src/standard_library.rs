@@ -702,6 +702,7 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
         TypePattern::F32 => Type::Float(crate::types::FloatType::F32),
         TypePattern::F64 => Type::Float(crate::types::FloatType::F64),
         TypePattern::U32 => Type::Integer(crate::types::IntegerType::U32),
+        TypePattern::U64 => Type::Integer(crate::types::IntegerType::U64),
         TypePattern::U8 => Type::Integer(crate::types::IntegerType::U8),
         TypePattern::Usize => Type::USIZE,
         TypePattern::Named { path, arguments }

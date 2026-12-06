@@ -3,7 +3,7 @@ type Alias = Number;
 let minimum: Number = Alias::MIN;
 let maximum: Number = Alias::MAX;
 let bits: u32 = Alias::BITS;
-let convert: fn(i32) -> Result<Number, string> = Alias::try_from;
+let convert: fn(i32) -> Result<Number, core::num::TryFromIntError> = Alias::try_from;
 let default = Alias::default;
 let add = Alias::add;
 minimum == __TYPE__::MIN && maximum == __TYPE__::MAX && bits == __TYPE__::BITS

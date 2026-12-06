@@ -54,20 +54,29 @@ values[index as usize]
 `usize as i32`、`i64 as i32` 等可能丢失信息的转换在静态检查阶段拒绝，即使某次运行中的具体值
 碰巧可以放入目标类型。当前不支持整数与浮点数之间的 `as` 转换。
 
-潜在缩窄转换使用返回 `Result<T, string>` 的关联函数，浮点近似转换使用明确命名的方法：
+潜在缩窄或可能失败的数值转换使用返回结构化 `Copy` 错误枚举的关联函数，浮点近似转换与位转换使用明确命名的方法：
 
 ```rust
-let narrowed = i16::try_from(100usize);
+use core::num::{TryFromFloatError, TryFromIntError};
+
+let narrowed: Result<i16, TryFromIntError> = i16::try_from(100usize);
+let from_float: Result<i32, TryFromFloatError> = i32::try_from_f64(-3.9f64);
 let approximate = 16_777_217i32.to_f32();
+let widened = approximate.to_f64();
+let bits: u32 = approximate.to_bits();
+let restored: f32 = f32::from_bits(bits);
 ```
+
+- `T::try_from(value)` 返回 `Result<T, core::num::TryFromIntError>`（`Underflow` / `Overflow`），在源整数超出目标范围时返回对应错误。
+- `T::try_from_f32(value)` 与 `T::try_from_f64(value)` 返回 `Result<T, core::num::TryFromFloatError>`（`Nan` / `Infinite` / `OutOfRange`），向零截断小数部分并拒绝 `NaN`、无穷大以及超出目标整数范围的值。
+- `TryFromIntError` 与 `TryFromFloatError` 均为零堆分配 `Copy + Clone + PartialEq + Eq + Display + Debug` 枚举，因此 `Result<T, TryFromIntError>` 与 `Result<T, TryFromFloatError>` 同样满足 `Copy`。
 
 整数还提供 `checked_add/sub/mul/div/rem`、`wrapping_add/sub/mul`、`saturating_add/sub/mul` 和
 `overflowing_add/sub/mul`。普通运算符始终检查溢出；这些方法用于显式选择其他 Rust 风格行为。
 
-整数方法的 `(T, bool)`、`Option<T>` 和 `Result<T, string>` 返回值直接使用原生布局，
-完整保留整数类型和 sum 的两侧类型。overflow tuple 可以 Copy，副本字段独立；
-`Result<T, string>` 因 string 不满足 Copy 而按 move 传递，即使当前分支为 Ok。
-Rust 宿主应通过原生布局视图或消费式 Result 接口读取这些结果，不能仅匹配旧 `Value` 变体。
+整数方法的 `(T, bool)`、`Option<T>` 与 `Result<T, TryFromIntError>` / `Result<T, TryFromFloatError>` 返回值直接使用原生布局，
+完整保留整数类型和 sum 的两侧类型，且均满足 `Copy`（副本字段独立）。
+Rust 宿主可通过强类型 `TypedFn` / `FromRilsSlot` 或 `RilsValue` 接口读取这些结果。
 
 整数也支持 `count_ones/count_zeros/leading_zeros/trailing_zeros`、`rotate_left/rotate_right`、
 `pow`、`div_euclid/rem_euclid` 和有符号整数的 `abs`。`neg/abs/pow` 分别提供适用的
@@ -79,8 +88,8 @@ Rust 宿主应通过原生布局视图或消费式 Result 接口读取这些结�
 `overflowing_shl/shr`；移位量统一使用 `u32`，checked 形式在移位量不小于位宽时返回 `None`。
 
 `f32` 和 `f64` 提供 `is_nan/is_infinite/is_finite/is_normal` 与符号判断，支持
-`floor/ceil/round/trunc/fract`、`abs/signum/copysign`、`sqrt/recip`、`min/max/clamp` 和
-`mul_add`。`clamp` 的边界包含 NaN 或 `min > max` 时报告运行时错误。浮点类型还提供
+`floor/ceil/round/trunc/fract`、`abs/signum/copysign`、`sqrt/recip`、`min/max/clamp`、
+`mul_add`、`to_f32/to_f64` 以及 IEEE-754 位表示互转（`f32::to_bits -> u32` / `f32::from_bits(u32)`、`f64::to_bits -> u64` / `f64::from_bits(u64)`）。`clamp` 的边界包含 NaN 或 `min > max` 时报告运行时错误。浮点类型还提供
 `MIN/MAX/EPSILON/MIN_POSITIVE/NAN/INFINITY/NEG_INFINITY` 关联常量。
 
 `nil` 是保留的迁移错误，不能作为值使用：

@@ -165,21 +165,23 @@ fn native_conversion_results_keep_inactive_types_and_copy_policy() {
                 Type::of_value(&value),
                 Some(Type::Result(
                     Box::new(Type::Integer(target)),
-                    Box::new(Type::String)
+                    Box::new(Type::named("TryFromIntError"))
                 ))
             );
-            // The inactive string error branch prevents Copy even for Ok(1).
-            assert!(!value.is_copy());
+            // Both T and TryFromIntError are Copy, so Result<T, TryFromIntError> is Copy.
+            assert!(value.is_copy());
             let result = dynamic_result::take_owned(value).unwrap();
             assert_eq!(result.is_ok(), success);
             match result {
                 Ok(number) => assert_eq!(Type::of_value(&number), Some(Type::Integer(target))),
-                Err(error) => assert!(
-                    error
-                        .get_cloned::<String>()
-                        .unwrap()
-                        .contains("outside the")
-                ),
+                Err(error) => {
+                    let expected = if target == IntegerType::U128 {
+                        "integer value is below target range"
+                    } else {
+                        "integer value is above target range"
+                    };
+                    assert_eq!(error.to_string(), expected);
+                }
             }
         }
     }

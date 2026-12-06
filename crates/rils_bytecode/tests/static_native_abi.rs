@@ -41,6 +41,10 @@ fn static_native_abi_happy_paths_match_across_all_backends() {
             include_str!("fixtures/static_native_abi/tier1_numeric_float.rils"),
         ),
         (
+            "tier1 numeric conversion errors and float bits",
+            include_str!("fixtures/static_native_abi/tier1_numeric_conversions.rils"),
+        ),
+        (
             "tier1 string methods and cursors",
             include_str!("fixtures/static_native_abi/tier1_string_cursors.rils"),
         ),

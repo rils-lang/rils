@@ -147,9 +147,17 @@ pub(in crate::image) fn prepare_linked_types<'a>(
 fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
     let targets = super::super::copy_targets::targets(module)?;
     for ty in &module.types {
-        let (name, policy) = match ty {
-            RuntimeType::Struct(definition) => (&definition.name, &definition.copy_policy),
-            RuntimeType::Enum(definition) => (&definition.name, &definition.copy_policy),
+        let (name, policy, implemented_traits) = match ty {
+            RuntimeType::Struct(definition) => (
+                &definition.name,
+                &definition.copy_policy,
+                &definition.implemented_traits,
+            ),
+            RuntimeType::Enum(definition) => (
+                &definition.name,
+                &definition.copy_policy,
+                &definition.implemented_traits,
+            ),
         };
         let applicable = targets
             .iter()
@@ -158,7 +166,17 @@ fn register_type_traits(module: &BytecodeModule) -> Result<(), BytecodeError> {
             )
             .cloned()
             .collect::<HashSet<_>>();
-        *policy.borrow_mut() = if applicable.iter().any(|ty| !ty.is_concrete_type()) {
+        let builtin_copy = rils_builtins::native_implements(name, "Copy");
+        if let Some(builtin) = rils_builtins::builtin(name) {
+            let mut traits = implemented_traits.borrow_mut();
+            for implementation in builtin.trait_impls {
+                if implementation.requirements.is_empty() {
+                    traits.insert(implementation.trait_name.to_owned());
+                }
+            }
+        }
+        *policy.borrow_mut() = if builtin_copy || applicable.iter().any(|ty| !ty.is_concrete_type())
+        {
             rils_execution::value::copy_policy::CopyPolicy::Nominal
         } else {
             rils_execution::value::copy_policy::CopyPolicy::Instances(applicable)

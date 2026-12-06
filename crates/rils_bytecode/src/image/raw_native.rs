@@ -162,6 +162,11 @@ pub(in crate::image) fn link_call_site(
     if let Some((owner, member)) = rils_builtins::native_member_owner(symbol) {
         let owner_name = owner.path.rsplit("::").next().unwrap_or(owner.path);
         if let Some(plan) =
+            float::link_float_member(owner_name, member.name, dst, args, layouts, fallback_import)
+        {
+            return Some(RawNativePlan::Float(plan));
+        }
+        if let Some(plan) =
             string::link_string(owner_name, member.name, dst, args, layouts, fallback_import)
         {
             return Some(RawNativePlan::String(plan));

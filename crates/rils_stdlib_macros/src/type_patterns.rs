@@ -176,6 +176,7 @@ fn path_tokens(
             ("f32", []) => return Ok(quote!(TypePattern::F32)),
             ("f64", []) => return Ok(quote!(TypePattern::F64)),
             ("u32", []) => return Ok(quote!(TypePattern::U32)),
+            ("u64", []) => return Ok(quote!(TypePattern::U64)),
             ("u8", []) => return Ok(quote!(TypePattern::U8)),
             ("usize", []) => return Ok(quote!(TypePattern::Usize)),
             ("Option", [inner]) => return Ok(quote!(TypePattern::Option(&#inner))),

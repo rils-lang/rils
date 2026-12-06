@@ -2,8 +2,12 @@
 
 use std::ptr;
 
+use rils_stdlib::stdlib::num::{
+    FloatToInt, TryFromFloatError, TryFromIntError, try_from_signed, try_from_unsigned,
+};
+
 use crate::{
-    image::{BytecodeError, Span, VirtualMachine, VmString, vm_op::SlotRef},
+    image::{BytecodeError, Span, VirtualMachine, vm_op::SlotRef},
     types::IntegerType,
 };
 
@@ -177,32 +181,66 @@ impl VirtualMachine<'_> {
                 };
                 macro_rules! do_try_from {
                     ($t:ty, $dst_ptr:expr, $off:expr) => {{
-                        let conv: Option<$t> = if is_signed {
-                            <$t>::try_from(signed_val).ok()
+                        let conv: Result<$t, TryFromIntError> = if is_signed {
+                            try_from_signed(signed_val)
                         } else {
-                            <$t>::try_from(unsigned_val).ok()
+                            try_from_unsigned(unsigned_val)
                         };
                         match conv {
-                            Some(v) => unsafe {
+                            Ok(v) => unsafe {
                                 ptr::write($dst_ptr.cast::<u32>(), 0u32);
                                 ptr::write($dst_ptr.add($off as usize).cast::<$t>(), v);
                             },
-                            None => {
-                                let msg = format!(
-                                    "value of type `{src_kind}` is outside the `{dst_kind}` range"
-                                );
+                            Err(err) => {
+                                let err_tag = match err {
+                                    TryFromIntError::Underflow => 0u32,
+                                    TryFromIntError::Overflow => 1u32,
+                                };
                                 unsafe {
                                     ptr::write($dst_ptr.cast::<u32>(), 1u32);
-                                    ptr::write(
-                                        $dst_ptr.add($off as usize).cast::<VmString>(),
-                                        VmString::from_owned(msg),
-                                    );
+                                    ptr::write($dst_ptr.add($off as usize).cast::<u32>(), err_tag);
                                 }
                             }
                         }
                     }};
                 }
                 dispatch_int!(dst_kind, do_try_from, dst_ptr, payload_offset);
+                unsafe { self.mark_slot_init(base, dst) };
+                return Ok(());
+            }
+            NumericPlan::IntTryFromFloat {
+                src_f64,
+                dst_kind,
+                payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let value = if src_f64 {
+                    unsafe { ptr::read(src_ptr.cast::<f64>()) }
+                } else {
+                    unsafe { ptr::read(src_ptr.cast::<f32>()) as f64 }
+                };
+                macro_rules! do_try_from_float {
+                    ($t:ty, $dst_ptr:expr, $off:expr) => {{
+                        match <$t as FloatToInt>::try_from_f64(value) {
+                            Ok(v) => unsafe {
+                                ptr::write($dst_ptr.cast::<u32>(), 0u32);
+                                ptr::write($dst_ptr.add($off as usize).cast::<$t>(), v);
+                            },
+                            Err(err) => {
+                                let err_tag = match err {
+                                    TryFromFloatError::Nan => 0u32,
+                                    TryFromFloatError::Infinite => 1u32,
+                                    TryFromFloatError::OutOfRange => 2u32,
+                                };
+                                unsafe {
+                                    ptr::write($dst_ptr.cast::<u32>(), 1u32);
+                                    ptr::write($dst_ptr.add($off as usize).cast::<u32>(), err_tag);
+                                }
+                            }
+                        }
+                    }};
+                }
+                dispatch_int!(dst_kind, do_try_from_float, dst_ptr, payload_offset);
                 unsafe { self.mark_slot_init(base, dst) };
                 return Ok(());
             }
@@ -556,7 +594,8 @@ impl VirtualMachine<'_> {
             }
             NumericPlan::PrimitiveDefault { .. }
             | NumericPlan::PrimitiveClone { .. }
-            | NumericPlan::IntTryFrom { .. } => unreachable!(),
+            | NumericPlan::IntTryFrom { .. }
+            | NumericPlan::IntTryFromFloat { .. } => unreachable!(),
         }
         Ok(())
     }

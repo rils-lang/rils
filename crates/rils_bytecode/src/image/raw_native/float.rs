@@ -4,7 +4,7 @@ use std::ptr;
 
 use crate::{
     image::{BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, vm_op::SlotRef},
-    types::FloatType,
+    types::{FloatType, IntegerType},
 };
 
 #[derive(Clone, Copy)]
@@ -32,6 +32,20 @@ pub(in crate::image) enum FloatPlan {
         op: FloatTernaryOp,
         self_is_ref: bool,
         fallback_import: u32,
+    },
+    Convert {
+        src_kind: FloatType,
+        dst_kind: FloatType,
+        self_is_ref: bool,
+        fallback_import: u32,
+    },
+    ToBits {
+        kind: FloatType,
+        self_is_ref: bool,
+        fallback_import: u32,
+    },
+    FromBits {
+        kind: FloatType,
     },
 }
 
@@ -128,6 +142,19 @@ pub(in crate::image) fn link_float(
                 fallback_import,
             });
         }
+        if let Some(dst_kind) = match name {
+            "to_f32" => Some(FloatType::F32),
+            "to_f64" => Some(FloatType::F64),
+            _ => None,
+        } && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == dst_kind)
+        {
+            return Some(FloatPlan::Convert {
+                src_kind: kind,
+                dst_kind,
+                self_is_ref,
+                fallback_import,
+            });
+        }
     } else if args.len() == 2
         && matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Float(k) if k == kind)
         && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == kind)
@@ -161,6 +188,48 @@ pub(in crate::image) fn link_float(
             self_is_ref,
             fallback_import,
         });
+    }
+    None
+}
+
+pub(in crate::image) fn link_float_member(
+    owner_name: &str,
+    member_name: &str,
+    dst: SlotRef,
+    args: &[SlotRef],
+    layouts: &LayoutTable,
+    fallback_import: u32,
+) -> Option<FloatPlan> {
+    let kind = match owner_name {
+        "f32" => FloatType::F32,
+        "f64" => FloatType::F64,
+        _ => return None,
+    };
+    let bits_int = match kind {
+        FloatType::F32 => IntegerType::U32,
+        FloatType::F64 => IntegerType::U64,
+    };
+    match member_name {
+        "to_bits" if args.len() == 1 => {
+            let (arg_kind, self_is_ref) = unwrap_float_arg(args[0], layouts)?;
+            if arg_kind == kind
+                && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Integer(k) if k == bits_int)
+            {
+                return Some(FloatPlan::ToBits {
+                    kind,
+                    self_is_ref,
+                    fallback_import,
+                });
+            }
+        }
+        "from_bits"
+            if args.len() == 1
+                && matches!(layouts.get(args[0].layout_id).kind, VmLayoutKind::Integer(k) if k == bits_int)
+                && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == kind) =>
+        {
+            return Some(FloatPlan::FromBits { kind });
+        }
+        _ => {}
     }
     None
 }
@@ -329,6 +398,72 @@ impl VirtualMachine<'_> {
                 }
                 if self_is_ref {
                     self.exec_drop_register(base, args[0]);
+                }
+            }
+            FloatPlan::Convert {
+                src_kind,
+                dst_kind,
+                self_is_ref,
+                fallback_import,
+            } => {
+                let Some(a_ptr) = resolve_self_ptr(self, base, args[0], self_is_ref) else {
+                    return self.exec_call_native(base, dst, fallback_import, args, span);
+                };
+                match (src_kind, dst_kind) {
+                    (FloatType::F32, FloatType::F32) => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f32>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f32>(), v) };
+                    }
+                    (FloatType::F32, FloatType::F64) => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f32>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f64>(), f64::from(v)) };
+                    }
+                    (FloatType::F64, FloatType::F32) => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f64>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f32>(), v as f32) };
+                    }
+                    (FloatType::F64, FloatType::F64) => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f64>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f64>(), v) };
+                    }
+                }
+                if self_is_ref {
+                    self.exec_drop_register(base, args[0]);
+                }
+            }
+            FloatPlan::ToBits {
+                kind,
+                self_is_ref,
+                fallback_import,
+            } => {
+                let Some(a_ptr) = resolve_self_ptr(self, base, args[0], self_is_ref) else {
+                    return self.exec_call_native(base, dst, fallback_import, args, span);
+                };
+                match kind {
+                    FloatType::F32 => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f32>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<u32>(), v.to_bits()) };
+                    }
+                    FloatType::F64 => {
+                        let v = unsafe { ptr::read(a_ptr.cast::<f64>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<u64>(), v.to_bits()) };
+                    }
+                }
+                if self_is_ref {
+                    self.exec_drop_register(base, args[0]);
+                }
+            }
+            FloatPlan::FromBits { kind } => {
+                let a_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                match kind {
+                    FloatType::F32 => {
+                        let bits = unsafe { ptr::read(a_ptr.cast::<u32>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f32>(), f32::from_bits(bits)) };
+                    }
+                    FloatType::F64 => {
+                        let bits = unsafe { ptr::read(a_ptr.cast::<u64>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f64>(), f64::from_bits(bits)) };
+                    }
                 }
             }
         }

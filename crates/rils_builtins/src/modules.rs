@@ -173,6 +173,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "format",
             "hash",
             "iter",
+            "num",
             "ops",
             "option",
             "rc",
@@ -251,6 +252,14 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             ("Iter", "Iter"),
             ("Iterator", "Iterator"),
             ("Range", "Range"),
+        ],
+    },
+    BuiltinModule {
+        path: "core::num",
+        members: &["TryFromFloatError", "TryFromIntError"],
+        imports: &[
+            ("TryFromFloatError", "TryFromFloatError"),
+            ("TryFromIntError", "TryFromIntError"),
         ],
     },
     BuiltinModule {
