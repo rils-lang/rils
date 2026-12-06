@@ -6,21 +6,21 @@ and format documentation as authoritative when newer.
 ## Choose the input boundary
 
 - Use `rils::compile(source)` only for source already held in memory. It performs no implicit file access.
-- Use `rils::compile_file(path)` for an entry file with `mod name;`; it recursively resolves `name.rils` or
-  `name/mod.rils` and links the complete source graph into one module.
-- Compile `.rils` offline for a release build, then package only the resulting `.rilsbc` when source distribution is
-  unnecessary.
+- Use `rils::compile_file(path)` for standalone scripts (`mod name;`) or `rils.toml` projects (`src/` module graph + `[dependencies]`); use `IncrementalCompiler` / `compile_file_cached` / `compile_library_cached` when persistent `.rilsbc`/`.rilslib`/`.rilsmir` caching is needed.
+- Compile `.rils` offline for a release build (optionally with `--strip`), then package only the resulting `.rilsbc` when source distribution is unnecessary.
 - Load bundled data from bytes. Do not unpack an AssetBundle or Addressables asset merely to recreate a source tree.
 
 CLI workflow:
 
 ```console
 rils compile scripts/main.rils -o scripts/main.rilsbc
+rils compile --cache-dir .rils-cache --strip scripts/main.rils -o scripts/main.rilsbc
+rils library compile --cache-dir .rils-cache path/to/lib -o lib.rilslib
 rils verify scripts/main.rilsbc
 rils run scripts/main.rilsbc
 ```
 
-Rust hosts use `BytecodeModule::to_bytes` / `from_bytes` or `write_file` / `read_file`.
+Rust hosts use `BytecodeModule::to_bytes` / `to_stripped_bytes` / `from_bytes` or `write_file` / `read_file`, then link once with `BytecodeModule::link(&host) -> LinkedBytecode` and run reusable `VmInstance` / zero-boxing `TypedFn<Args, Ret>` calls (with optional `#[derive(RilsType, IntoRilsSlot, FromRilsSlot, FromRilsRef)]` via `rils`'s `derive` feature / `rils_host_macros`).
 
 ## Respect the experimental format boundary
 
@@ -69,23 +69,8 @@ owned UTF-8 strings, named opaque handles, host enums, and Manifest-declared fix
 and `Option`/`Result` transport remain unavailable; callbacks and persistent instance state are exposed only through
 the explicit host APIs that document their lifetime and thread rules.
 
-## Build and validate in the Rils repository
+## Repository layout for C API, C#, and Unity tooling
 
-Use the Python tooling from the repository root:
+`rils_capi` and `Rils.CSharp` are maintained in the separate repository `rils-lang/rils-capi`, and the Unity package is maintained in `rils-lang/RilsForUnity`. The main `rils` repository stays host-agnostic and only maintains the core compiler/runtime, Host Contract/Manifest model (`.rilshm` v5), and `tools/generate-unity-bindings.py --project <path-to-RilsForUnity> [--check]`.
 
-```console
-python tools/generate-csharp-bindings.py --check
-python tools/build-capi.py
-python tools/export-unity-package.py
-```
-
-The Windows package contains `rils_capi.dll` and `Rils.CSharp.dll`; the C header is generator/documentation input
-and is not staged as a runtime artifact. Do not change crate, analyzer, or plugin versions merely to rebuild these
-files.
-
-The Unity exporter updates the embedded package at
-`integrations/RilsForUnity/Packages/com.rils-lang.rils-for-unity/Runtime/Rils.CSharp` by default. It contains
-flattened C# source files, an unsafe-enabled asmdef, and native libraries under `Internal/<architecture>/`; the
-current exporter provides `Internal/x86_64/rils_capi.dll`. Use `--output <UnityProject>/Assets/Rils.CSharp` when
-exporting to another project. The exporter replaces the generated runtime directory while preserving Unity
-`.meta` files, so keep application scripts and custom bindings elsewhere.
+When modifying C API or C# facade code inside `rils-lang/rils-capi`, use its binding generator (`--check`), native/C# build, and managed/native smoke test scripts. Never bump crate, analyzer, or plugin versions merely to rebuild local artifacts.

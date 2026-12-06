@@ -50,14 +50,12 @@ Model persistent data as owned, versionable state. If the project defines reload
 
 Keep transient caches reconstructible. Treat registered callbacks and event subscriptions as resources that must be detached when the owning script instance or module is unloaded.
 
-For release assets, compile the entry `.rils` and all `mod` dependencies into one `.rilsbc` before building the
+For release assets, compile the `rils.toml` project (or standalone entry `.rils` and its dependencies) into one `.rilsbc` before building the
 Player. Store the bytes in the project's chosen AssetBundle or Addressables representation and pass them to
 `RilsRuntime.LoadBytecode(byte[])`. Do not require the original module directory inside the Player. Keep source in
 Editor-only assets only when development-time compilation or source diagnostics require it.
 
-The current `RilsInstance` is a lifecycle boundary for module execution and public function calls, not yet durable
-per-instance script state. Do not design reload migration around persistent VM globals until the runtime exposes
-that contract.
+Treat `RilsInstance` (per-instance `static` state) and persistent `RilsScriptValue` / `RilsBehaviour` trait instances according to the project's declared lifecycle and reload contract. Keep reload-persistent state serializable through the host's explicit schema rather than relying on opaque VM handles or active references.
 
 ## Keep lifecycle calls explicit
 
