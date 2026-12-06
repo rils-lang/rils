@@ -23,8 +23,8 @@
 `Ok` / `Err` 同样需要完整的 `Result<T, E>`，包括当前未激活的分支类型。类型可来自绑定、函数返回声明、if/match 的其他分支、泛型实参或 `?` 所在函数的返回类型；函数未写返回标注时也可从成功和错误分支共同推断。构造直接消费负载进入原生存储，不要求负载实现 Clone。无其他上下文的 `Ok(42)` 无法确定 `E`，`Err("missing")` 无法确定 `T`，都会报错。
 
 ```rust
-let success: Result<i32, string> = Ok(42);
-let failure: Result<i32, string> = Err("missing");
+let success: Result<i32, &str> = Ok(42);
+let failure: Result<i32, &str> = Err("missing");
 fn choose(flag: bool) {
     if flag { Ok(42) } else { Err("missing") }
 }
@@ -132,7 +132,7 @@ child.value
 Tuple 使用 Rust 风格的语法和数字字段；单元素 tuple 必须保留尾逗号：
 
 ```rust
-let mut pair: (i32, string) = (42, "answer");
+let mut pair: (i32, string) = (42, "answer".to_string());
 pair.0 = 43;
 let text = pair.1;
 ```
@@ -198,19 +198,18 @@ let copied = Vec::from([1, 2, 3]);
 借用迭代器和它产出的引用不能超过源集合的词法作用域。借用迭代期间不能结构修改 Vec；
 HashMap、HashSet、BTreeMap 和 BTreeSet 也提供共享借用迭代；`iter_mut()` 尚未提供。
 
-## String 与内建迭代器
+## `&str`、`string` 与内建迭代器
 
-`string` 是拥有型 UTF-8 字符串；`len()` 和 `find/rfind()` 返回 UTF-8 字节位置。Unicode 字符数量
-应通过 `chars().count()` 获取，不能把字节长度当成字符数量：
+字符串字面量默认类型为静态 `&str`（`Copy + Clone`，零堆分配）；`string` 是拥有型可变 UTF-8 字符串，通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或 `format!(...)` 构造，并提供 `as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)` 与 `clear(&mut self)`。`&string` 在参数、带标注 `let`、赋值与返回位点自动强制为 `&str`。
+
+只读查询与切片方法定义在 `core::str::str` 上，对 `&str` 与拥有型 `string` 均可用；`len()` 和 `find/rfind()` 返回 UTF-8 字节位置，Unicode 字符数量应通过 `chars().count()` 获取，不能把字节长度当成字符数量：
 
 ```rust
 let bytes = "R世".len();          // 4
 let characters = "R世".chars().count(); // 2
 ```
 
-字符串支持 `trim/trim_start/trim_end`、`to_lowercase/to_uppercase`、`repeat`、`replace`、
-`strip_prefix/strip_suffix` 等拥有型结果。`chars()` 产生 `char`，`bytes()` 产生 `u8`，`lines()` 和
-`split(pattern)` 产生新的 `string`；它们返回的内建迭代器均可直接用于 `for`。
+其中 `trim`/`trim_start`/`trim_end` 返回零拷贝 `&str`，`strip_prefix`/`strip_suffix`/`get(start..end)` 返回 `Option<&str>`，`split_once` 返回 `Option<(&str, &str)>`；`to_lowercase`/`to_uppercase`/`repeat`/`replace`/`to_string` 返回新的拥有型 `string`。`chars()` 产生 `Iter<char>`，`bytes()` 产生 `Iter<u8>`，`lines()` 和 `split(pattern)` 产生零拷贝 `Iter<&str>`；四者均按 Rust 借用语义绑定 receiver 来源（迭代器存活期间禁止移动或修改局部 `string`，并在最后使用点经 NLL 释放），且可直接用于 `for`。
 
 `Iterator` 支持 `next/nth/count/last`，可通过 `take/skip/rev/enumerate` 继续组成迭代器，通过
 `map/filter/filter_map` 转换或筛选，通过 `fold/for_each/any/all/find/position` 聚合和查询，或通过
@@ -246,9 +245,9 @@ let highest = priorities.pop(); // Some(5)
 
 ```rust
 let mut scores: BTreeMap<string, i32> = BTreeMap::new();
-scores.insert("b", 2);
-scores.insert("a", 1);
-let first = scores.first_key_cloned(); // Some("a")
+scores.insert("b".to_string(), 2);
+scores.insert("a".to_string(), 1);
+let first = scores.first_key_cloned(); // Some("a".to_string())
 for entry in scores {
     println!("{}: {}", entry.0, entry.1);
 }
@@ -333,45 +332,37 @@ Rust 宿主通过原生视图或词法投影观察集合。查询身份包含完
 按声明执行显式 Clone，借用查询与显示不复制原负载。
 集合的方法调用和借用迭代器创建直接读取原 receiver；方法执行期间保留局部槽位、
 索引元素或外层 Map 条目的来源 guard，集合运算同时保留两个输入的来源 guard。
-这不增加 Rils 的独占可变借用规则；多个词法 `&mut` 仍可依次操作同一集合。
+集合借用遵循 Rils 的独占可变借用与 NLL 最后使用点释放规则，顺序可变操作在前一个 `&mut` 结束后即可继续。
 宿主直接调用修改方法须传入可变引用；条目或类型元数据的访问冲突返回错误，
 Map 删除在取出条目前检查返回类型元数据和原生布局，布局检查失败保留原条目。
 HashMap/BTreeMap 的 `insert/get_cloned/remove`、BTreeMap 的 `first_key_cloned/last_key_cloned`
 及 BTreeSet 的 `first_cloned/last_cloned` 直接返回原生 Option，完整元素类型及描述符在集合变空后仍保留。
 替换/删除移动原负载；带 `cloned` 的接口仍要求 Clone。`None<T>` 的 Copy 能力同样取决于 T 的显式能力。
-Rust 宿主用布局视图读取或 `dynamic_option::take_owned()` 消费返回值。
 借用迭代器的 `next()` 返回原生 `Option`，Map 的借用条目是原生引用 tuple；
 两者都保留引用的完整类型及词法来源，不复制键或值。复制这些返回值只复制引用句柄，
 最后一个引用释放前仍禁止结构修改源集合。可以直接对条目的借用值调用方法，例如
 `entry.1.read()`；方法仍访问原值。未知元素类型在推进游标或返回 `None` 前报错。
-Rust 宿主应通过原生布局视图读取这些返回值，不能继续按旧
-`Value::Option` / `Value::Tuple` 变体匹配。引用的类型读取及类型匹配直接访问借用视图，
-不要求被引用负载实现 Clone。独立原生 tuple/array 保留稳定字段所有者，Copy 后替换字段不会修改原值；引用字段仍指向同一个来源。原生 tuple 从 Option/Result 解包、序列取出或字段移出后也保持原生布局与声明身份，支持嵌套字段的 move、恢复和引用写回。Rust 宿主应使用布局视图或 `NativeInstancePlace` 访问这些 tuple，不能仅匹配 `Value::Tuple`。原生数组的解包和字段移出也保持原生存储；支持索引与赋值、词法引用、`len/is_empty/contains`、`iter/into_iter` 及 `Vec::from`。索引不能移出非 Copy 元素，消费式迭代和数组转 Vec 可以转移它们的所有权。空数组保留元素声明，原生 `[T; 0]` 只有 T 为 Copy 才可复制。Rust 宿主通过布局视图读取数组，构造布局使用 `DynamicLayout::array(item_layout, length)`。tuple/数组字面量及内建默认值也直接按完整类型构造原生布局，包括泛型实例、空数组和嵌套引用；未能推断元素类型的 `[]` 必须补充类型上下文。宿主函数的返回值参与组合构造时，也需要注册明确签名；解释器从已注册声明向前端提供类型信息。Rust 宿主可使用 `TypedStorageContext::construct_tuple()` / `construct_array()` 消费拥有型元素。
-
-
-
-
-
+独立原生 tuple/array 保留稳定字段所有者，Copy 后替换字段不会修改原值；引用字段仍指向同一个来源。原生 tuple 从 Option/Result 解包、序列取出或字段移出后也保持原生布局与声明身份，支持嵌套字段的 move、恢复和引用写回。原生数组的解包和字段移出也保持原生存储；支持索引与赋值、词法引用、`len/is_empty/contains`、`iter/into_iter` 及 `Vec::from`。索引不能移出非 Copy 元素，消费式迭代和数组转 Vec 可以转移它们的所有权。空数组保留元素声明，原生 `[T; 0]` 只有 T 为 Copy 才可复制。tuple/数组字面量及内建默认值也直接按完整类型构造原生布局，包括泛型实例、空数组和嵌套引用；未能推断元素类型的 `[]` 必须补充类型上下文。宿主函数的返回值参与组合构造时，也需要注册明确签名；Rust 宿主读写复合值的公开入口见 [Rust 宿主嵌入 API](../rust-embedding.md)。
 
 ```rust
 let mut scores: HashMap<string, i32> = HashMap::new();
-let player = "alice";
+let player = string::from("alice");
 scores.insert(player.clone(), 42);
-let score = scores.get_cloned(&player); // Option<i32>
+let score = scores.get_cloned("alice"); // 零分配 &str 查找，也接受 &player
 let previous = scores.remove(&player);  // Option<i32>
 
 let mut tags: HashSet<string> = HashSet::new();
-tags.insert("player");
-tags.insert("online");
+tags.insert("player".to_string());
+tags.insert("online".to_string());
 ```
 
 Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove`。Map value 可以在局部作用域中携带引用；
 `get_cloned` 返回对应值的副本（引用值会复制引用本身）。`keys_cloned`、`values_cloned`
-和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器。
+和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器；`string` 键的查询与删除均接受 `&str`（以及 `&string`）实现零分配查找。
 
 Set 还提供 `is_subset/is_superset/is_disjoint` 与
 `union/intersection/difference/symmetric_difference`。集合代数返回新的拥有型 Set。Map 和 Set
-都可直接用于 `for`，并会在进入循环时被消费。借用查询回调、借用迭代器以及 Map 索引 place
+都可直接用于 `for`（消费集合）或通过 `iter()` 借用遍历。借用查询回调与 Map 索引 place
 留待后续实现。
 
 ## Cell
@@ -389,11 +380,9 @@ fn read<T: Copy>(cell: &Cell<T>) -> T { cell.get() }
 `Cell<string>` 可以构造、`set` 和 `replace`，调用 `get` 则会静态报错。
 直接原生调用仍保留存储层的 Copy 防御检查。
 
-`RefCell<T>` 提供 `new`、`borrow`、`borrow_mut` 和 `replace`。借用返回词法局部引用，
-同一值允许多个可变引用，它们观察同一份存储；非 Copy 内容不能通过解引用隐式取出。
-存在借用时 `replace` 会失败。通过可变引用赋新值允许同一位置的别名继续观察新值，
-但若它的字段、集合元素或嵌套 RefCell 内容仍被引用，就不能替换父值。
-借用迭代器同样阻止整个集合被替换；这些限制在相关引用离开作用域后解除。
+`RefCell<T>` 提供 `new`、`borrow`、`borrow_mut` 和 `replace`，通过共享接收者 `&self` 提供内部可变性；其动态借用投影观察同一份内部存储，非 Copy 内容不能通过解引用隐式取出。
+存在借用时 `replace` 会失败。若内部值的字段、集合元素或嵌套 `RefCell` 内容仍被引用，也不能替换父值；
+借用迭代器同样阻止整个集合被替换，这些限制在相关引用离开作用域后解除。
 
 ## Enum
 
@@ -408,7 +397,7 @@ enum Message {
 
 let quit = Message::Quit;
 let movement = Message::Move(10, 20);
-let text = Message::Write { text: "hello" };
+let text = Message::Write { text: "hello".to_string() };
 ```
 
 空 variant 应写成 unit variant；空 record variant 暂不支持。Tuple 和 record variant 的内容会按照声明类型检查。
@@ -418,9 +407,7 @@ let text = Message::Write { text: "hello" };
 `IntReading::Value(42)` 合法，`IntReading::Value("")` 会在字符串实参处报告类型错误。
 
 普通用户 struct/enum 的独立实例使用原生组合布局。Enum 保留活动变体标签，各变体字段按声明布局存放；
-泛型实例保留具体类型，例如 `Choice<i32>`。构造和字段访问直接使用原生布局，旧 `Value::Struct` /
-`Value::Enum` 及实例包装类型已删除。Rust 宿主使用 `TypedStorageContext` 的声明驱动构造器创建实例，
-通过 `RilsValue::with_native_view()` 读取活动变体及字段，通过 `RilsValue::field()` 借用 struct 字段。
+泛型实例保留具体类型，例如 `Choice<i32>`。Rust 宿主读写与构造脚本结构体的公开方式（`TypedFn`、`IntoRilsSlot`/`FromRilsSlot`、`#[derive(RilsType, ...)]` 以及 `RilsValue::with_native_view()` / `RilsValue::field()`）见 [Rust 宿主嵌入 API](../rust-embedding.md)。
 
 字段为 Copy 不会自动使 enum 成为 Copy，包括 unit 变体。只有显式实现 `Copy`，并且所有变体的
 全部字段都满足 Copy，整个 enum 才可复制；非 Copy 值仍默认 move，复制必须显式 Clone。

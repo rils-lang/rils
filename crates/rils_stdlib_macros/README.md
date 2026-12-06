@@ -89,7 +89,7 @@ in the generated fallible method body.
 Recursive Rust Bound derivation still needs an indirect mapping protocol; recursive
 binding currently reports that an indirect carrier is required. Ordinary `OutputPlans`
 support for recursive Vec/Iter outputs is unchanged.
-Language storage layouts, C ABI and v8 bytecode encoding are unchanged.
+Language storage layouts, C ABI, and v9 bytecode encoding remain cleanly decoupled.
 
 ## Structural outputs
 
@@ -377,9 +377,9 @@ from signatures: `T -> Self`, `&self` with owned `T -> ()/T`, `&self -> T`, and
 `&self -> &T/&mut T`. It does not select behavior by wrapper or method name.
 
 Native Copy output checks the stored layout when called. Reference outputs carry a
-`DynamicProjection` token into the common execution reference boundary. Projection leases
-keep the source alive, block replacing a borrowed value, and preserve the language rule
-that multiple mutable references may name the same place. The bridge retains declaration
+`DynamicProjection` token into the common execution reference boundary. Projection leases keep the source alive and block replacing a borrowed value while active
+(`DynamicSlot` itself allows interior-mutability projections for `RefCell`, whereas language-level
+`&mut T` enforces exclusive mutable borrowing). The bridge retains declaration
 metadata when an owned input replaces the stored value. These rules do not introduce
 additional frontend checks for Rust backend bounds.
 
@@ -513,4 +513,4 @@ The standard `Contiguous` backend stores payload bytes using one element layout 
 stride, with sparse ownership state and lease entries outside those bytes. Empty headers
 keep the deferred element dependency; they do not resolve recursive children prematurely.
 Backend identity participates in cross-domain compatibility even if two headers have equal
-size. Backend pointers and Rust `TypeId` are process-local and are not serialized in v8.
+size. Backend pointers and Rust `TypeId` are process-local and are not serialized in `.rilsbc` (v9).

@@ -257,14 +257,13 @@ numbers should not allocate per iteration. Run both `--work 1000` and `--work 10
 distinguish fixed call allocations from loop-dependent allocations. Keep a separate subprocess
 benchmark when evaluating CLI startup; its total elapsed time is not pure VM execution time.
 
-Numeric operations bind their native result constructors from the stdlib family declaration.
-Exact Rust payloads use a checked direct read; composed or projected operands retain the
-general input mapping. This avoids the per-result output-plan lookup and DynamicValue
-round trip. Verified integers use slots of their own width, booleans use one byte and unit
-requires no payload. Slots used by references, projected objects and native calls can coexist
-with compact arithmetic. Both paths call the same stdlib arithmetic implementation.
+In 0.5.0, the bytecode VM executes on a unified zero-`Value` linear slab stack frame with
+16-byte compact `VmOp` instructions, superinstruction fusion, 24-byte SSO `VmString`, and
+3-tier `CallNativeRaw` static native stubs (no `DynamicValue` round-trip in hot paths).
 Use `vm-modular-loop` for the original i32 workload, `vm-record-read` for field reads in the
 loop, and `vm-native-len` for repeated native calls.
+
+Historical pre-0.5 (v8 compact-frame) reference observations:
 
 On 2026-11-27 the Windows release CLI ran the same million-iteration v8 image in
 747.9 ms on `5004246b` and 56.9 ms with compact frames. These are medians of seven

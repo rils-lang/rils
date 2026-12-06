@@ -80,7 +80,7 @@ opaque 类型支持单继承。基类必须在同一合并契约中声明，不�
 | 1 | reserved，必须为 0 |
 
 v5 primitive type reference 覆盖 `()`、`bool`、全部定宽整数、`isize/usize`、`f32/f64`、`char`、
-`string` 和 `HostHandle`。命名 enum 仍通过命名类型引用表达，transport 则是其底层整数。
+`string`、`&str`（二进制 tag `19`，JSON 写作 `"&str"`）和 `HostHandle`。命名 enum 仍通过命名类型引用表达，transport 则是其底层整数。
 
 旧版基础编号的开头仍为：
 
@@ -90,7 +90,7 @@ v5 primitive type reference 覆盖 `()`、`bool`、全部定宽整数、`isize/u
 ```
 
 `()` 只能作为返回类型。命名类型引用为 `0x80000000 | type_index`，其中索引指向按名称排序的
-类型表。引用、数组、Option/Result 和普通 Rils struct/enum 仍不能作为宿主函数契约签名。
+类型表。除 `&str` 外的引用、数组、Option/Result 和普通 Rils struct/enum 仍不能作为宿主函数契约签名。
 C dispatcher 继续拒绝未声明稳定 transport 的值。
 
 v4 以“完整名称 + 参数类型列表”标识一个 overload。相同名称可以重复，但映射后的参数类型列表

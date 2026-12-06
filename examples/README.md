@@ -14,7 +14,7 @@
 | `fallible_pipeline.rils` | `Option`、`Result`、`?` 和错误分支匹配 | `42` |
 | `iterators.rils` | 自定义 `Iterator`/`IntoIterator` 与 Range | `20` |
 | `macros.rils` | expr/ident fragment 和宏重复展开 | `42` |
-| `references.rils` | 字段 place、多个可变引用和显式 Clone | `7` |
+| `references.rils` | 字段 place、可变借用隐式 reborrow 和显式 Clone | `7` |
 | `standard_fs.rils` | `std::fs` 能力授权和结构化 IO 错误 | 文件往返 |
 
 运行单文件示例：
@@ -44,7 +44,7 @@ device payload: .~y0.W==
 
 `standard()` 使用标准字母表，尾组按需补 `=`。`url_safe()` 选用 `-` 和 `_`，这个下载路径约定省略填充。接入其他协议时，可以用 `with_alphabet(table, Padding::Required)` 或 `Padding::Omitted` 独立选择填充规则。表中依次列出数值 0 至 63 对应的符号，必须是互不重复、排除空格和 `=` 的可打印 ASCII 字符。[编解码实现](base64/src/codec.rils)
 
-`encode` 接受字节切片，固定数组和 `Vec<u8>` 都可以直接借用。处理文本时，可用 `text.bytes().collect_vec()` 取得 UTF-8 字节。`decode` 返回 `Result<Vec<u8>, string>`，可用 `?` 向上传递非法字符、填充错误或非零末尾填充位等错误。示例覆盖空输入及各种尾组长度。[验证用例](base64/src/vectors.rils) · [RFC 4648 测试向量](https://www.rfc-editor.org/rfc/rfc4648.html#section-10)
+`encode` 接受字节切片，固定数组和 `Vec<u8>` 都可以直接借用。处理文本时，可用 `text.bytes().collect_vec()` 取得 UTF-8 字节。`decode` 返回 `Result<Vec<u8>, &str>`，可用 `?` 向上传递非法字符、填充错误或非零末尾填充位等错误。示例覆盖空输入及各种尾组长度。[验证用例](base64/src/vectors.rils) · [RFC 4648 测试向量](https://www.rfc-editor.org/rfc/rfc4648.html#section-10)
 
 ### task_board
 
