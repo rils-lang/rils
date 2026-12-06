@@ -278,7 +278,10 @@ impl VmCursor {
                     .iter()
                     .position(|&b| b == b'\n')
                     .unwrap_or(rest_bytes.len());
-                let line_len = if rel_end > 0 && rest_bytes[rel_end - 1] == b'\r' {
+                let line_len = if rel_end < rest_bytes.len()
+                    && rel_end > 0
+                    && rest_bytes[rel_end - 1] == b'\r'
+                {
                     rel_end - 1
                 } else {
                     rel_end

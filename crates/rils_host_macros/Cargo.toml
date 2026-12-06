@@ -20,8 +20,8 @@ syn = { version = "2.0", features = ["full"] }
 
 [dev-dependencies]
 rils = { path = "../..", features = ["derive"] }
-rils_bytecode.workspace = true
-rils_native.workspace = true
+rils_bytecode = { path = "../rils_bytecode" }
+rils_native = { path = "../rils_native" }
 
 [[test]]
 name = "integration"

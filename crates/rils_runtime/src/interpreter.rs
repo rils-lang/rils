@@ -70,6 +70,7 @@ enum Flow {
 }
 
 const TRY_RETURN_SIGNAL: &str = "#rils_try_return";
+const CONTROL_FLOW_SIGNAL: &str = "#rils_control_flow";
 
 pub struct Interpreter {
     globals: EnvironmentRef,

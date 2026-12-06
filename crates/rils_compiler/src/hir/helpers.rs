@@ -63,6 +63,7 @@ impl<'a> FunctionLowerer<'a> {
             }
             statements.push(HirStatement::DropLocal {
                 local,
+                scope_exit: true,
                 span: block.span,
             });
         }
@@ -426,17 +427,12 @@ impl<'a> FunctionLowerer<'a> {
                         mutable,
                         span: *span,
                     })
-                } else if self.lookup_binding(name).is_some() {
+                } else {
                     Ok(HirExpression::BorrowTemporary {
                         value: Box::new(self.expression(expression)?),
                         mutable,
                         span: *span,
                     })
-                } else {
-                    Err(CompileError::unsupported(
-                        format!("unknown local `{name}`"),
-                        *span,
-                    ))
                 }
             }
             Expr::Member { .. }

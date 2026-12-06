@@ -27,7 +27,7 @@ impl Checker<'_> {
         if self
             .expression_types
             .get(expression)
-            .is_some_and(Type::contains_reference)
+            .is_some_and(|ty| ty.contains_reference() || may_carry_borrow(ty))
         {
             // Also propagate loans from the root binding if the projected place came from
             // a local container/tuple/struct holding references.
@@ -304,7 +304,7 @@ impl Checker<'_> {
                 } else if let Expr::Member { object, name, .. } = callee.as_ref() {
                     if let Some((root, _)) = place_root(object)
                         && let Some(binding) = self.lookup(&root)
-                        && binding.ty.contains_reference()
+                        && (binding.ty.contains_reference() || may_carry_borrow(&binding.ty))
                         && self.receiver_mode(
                             self.expression_types.get(object),
                             name,
@@ -398,6 +398,18 @@ impl Checker<'_> {
                         .get(object)
                         .and_then(|ty| crate::standard_library::builtin_member_for_type(ty, name))
                         .is_some_and(|member| member.borrows_from_receiver_only),
+                    Expr::Path { segments, .. } if segments.len() >= 2 => {
+                        let member_name = segments.last().map(String::as_str).unwrap_or("");
+                        let owner = segments[..segments.len() - 1].join("::");
+                        arguments
+                            .first()
+                            .and_then(|arg| self.expression_types.get(arg))
+                            .and_then(|ty| {
+                                crate::standard_library::builtin_member_for_type(ty, member_name)
+                            })
+                            .or_else(|| rils_builtins::builtin_member(&owner, member_name))
+                            .is_some_and(|member| member.borrows_from_receiver_only)
+                    }
                     _ => false,
                 };
                 let receiver_is_str_ref = match callee.as_ref() {
@@ -407,7 +419,15 @@ impl Checker<'_> {
                     _ => false,
                 };
                 let result_type = self.expression_types.get(expression);
-                let result_has_ref = result_type.is_some_and(is_early_droppable_ref_type);
+                let result_has_ref = borrows_from_receiver_only
+                    || result_type.is_some_and(is_early_droppable_ref_type)
+                    || (result_type.is_some_and(may_carry_borrow)
+                        && (receiver
+                            .as_ref()
+                            .is_some_and(|r| r.contains_reference() || !r.loans.is_empty())
+                            || values
+                                .iter()
+                                .any(|v| v.contains_reference() || !v.loans.is_empty())));
                 let mut result_loans = Vec::new();
                 let mut discarded_loans = Vec::new();
                 let mut result_region: Option<RegionId> = None;
@@ -421,9 +441,18 @@ impl Checker<'_> {
                         }
                     };
                 if result_has_ref {
-                    if borrows_from_receiver_only {
+                    if borrows_from_receiver_only && receiver.is_some() {
                         for value in values {
                             self.discard(value);
+                        }
+                    } else if borrows_from_receiver_only {
+                        let mut iter = values.into_iter();
+                        if let Some(first) = iter.next() {
+                            result_loans.extend_from_slice(&first.loans);
+                            merge_region(self, first.reference_region, &mut result_region);
+                            for value in iter {
+                                self.discard(value);
+                            }
                         }
                     } else {
                         for (index, value) in values.iter().enumerate() {
@@ -499,16 +528,16 @@ impl Checker<'_> {
                             || (borrows_from_receiver_only && receiver_is_str_ref))
                             && !recv.loans.is_empty()
                             && !self.loans[recv.loans[0].0 as usize].mutable
+                            && let Expr::Member { object, .. } = callee.as_ref()
+                            && let Some((root, _)) = place_root(object)
                         {
                             // Shared extraction (`x.clone()`, `v.get_cloned(i)`) or slicing an
-                            // existing `&str` (`s.trim()`) borrows the local binding only for the
-                            // call; the result inherits the binding's upstream region/loans.
+                            // existing `&str` (`s.trim()`, `s.chars()`) borrows the local binding
+                            // only for the call; the result inherits the binding's upstream
+                            // region/loans.
                             discarded_loans.push(recv.loans[0]);
                             result_loans.extend_from_slice(&recv.loans[1..]);
-                            if let Expr::Member { object, .. } = callee.as_ref()
-                                && let Some((root, _)) = place_root(object)
-                                && let Some(binding) = self.lookup(&root)
-                            {
+                            if let Some(binding) = self.lookup(&root) {
                                 merge_region(self, binding.reference_region, &mut result_region);
                             }
                         } else {

@@ -60,10 +60,32 @@ impl VmStrRef {
         }
     }
 
-    /// Creates a `&str` reference backed by an existing `VmRef` lease (consuming one borrow count
-    /// from `guard_tagged`; caller must have already cloned or moved the lease).
+    /// Creates a `&str` reference by transferring ownership of a `VmRef`'s lease.
+    ///
+    /// For stack-backed `VmString` borrows, the lease is upgraded from `self_count` to
+    /// `child_count` so any subsequent in-place mutation (`push`/`push_str`/`clear` or
+    /// overwrite) is blocked by `BorrowHeader::can_overwrite` while this `&str` is live.
+    ///
+    /// # Safety
+    /// The backing lease in `vm_ref` must be live and owned by the caller (who must clear
+    /// its drop bit on success).
     #[inline]
-    pub(in crate::image) fn from_str_and_guard(text: &str, guard_tagged: usize) -> Self {
+    pub(in crate::image) unsafe fn from_vm_ref(
+        text: &str,
+        vm_ref: VmRef,
+    ) -> Result<Self, &'static str> {
+        if let VmRefKind::Stack(header) = vm_ref.kind() {
+            unsafe {
+                BorrowHeader::inc_child(header)?;
+                BorrowHeader::dec_borrow(header);
+            }
+        }
+        Ok(Self::from_str_and_guard(text, vm_ref.guard_tagged))
+    }
+
+    /// Creates a `&str` reference backed by an existing guard tag (consuming one lease count).
+    #[inline]
+    fn from_str_and_guard(text: &str, guard_tagged: usize) -> Self {
         let ptr = if text.is_empty() {
             NonNull::dangling()
         } else {
@@ -116,14 +138,14 @@ impl VmStrRef {
         if self.guard_tagged == 0 {
             return Ok(*self);
         }
-        unsafe { clone_guard(self.guard_tagged)? };
+        unsafe { clone_str_guard(self.guard_tagged)? };
         Ok(*self)
     }
 
     #[inline]
     pub(in crate::image) unsafe fn drop_ref(&self) {
         if self.guard_tagged != 0 {
-            unsafe { drop_guard(self.guard_tagged) };
+            unsafe { drop_str_guard(self.guard_tagged) };
         }
     }
 
@@ -317,6 +339,22 @@ unsafe fn guard_frame_depth(guard_tagged: usize) -> u16 {
 }
 
 #[inline(never)]
+unsafe fn clone_str_guard(guard_tagged: usize) -> Result<(), &'static str> {
+    match decode_guard_kind(guard_tagged) {
+        VmRefKind::Stack(header) => unsafe { BorrowHeader::inc_child(header) },
+        _ => unsafe { clone_guard(guard_tagged) },
+    }
+}
+
+#[inline(never)]
+unsafe fn drop_str_guard(guard_tagged: usize) {
+    match decode_guard_kind(guard_tagged) {
+        VmRefKind::Stack(header) => unsafe { BorrowHeader::dec_child(header) },
+        _ => unsafe { drop_guard(guard_tagged) },
+    }
+}
+
+#[inline(never)]
 unsafe fn clone_guard(guard_tagged: usize) -> Result<(), &'static str> {
     match decode_guard_kind(guard_tagged) {
         VmRefKind::Stack(header) => unsafe { BorrowHeader::inc_borrow(header) },
@@ -342,5 +380,38 @@ unsafe fn drop_guard(guard_tagged: usize) {
         VmRefKind::Dynamic(guard) => unsafe { drop(Rc::from_raw(guard)) },
         VmRefKind::HeapTemp(guard) => unsafe { drop(Rc::from_raw(guard)) },
         VmRefKind::Container(lease) => unsafe { drop(Rc::from_raw(lease)) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_str_ref_tracks_child_count_and_blocks_overwrite_until_dropped() {
+        let header = BorrowHeader::new(1, 0);
+        let text = String::from("hello");
+        let header_ptr = &header as *const BorrowHeader;
+        let target_ptr = NonNull::from(&text).cast::<u8>();
+
+        unsafe {
+            let vm_ref = VmRef::new_stack(target_ptr, header_ptr, false).unwrap();
+            assert!(BorrowHeader::can_overwrite(header_ptr));
+
+            let str_ref = VmStrRef::from_vm_ref(text.as_str(), vm_ref).unwrap();
+            assert!(!BorrowHeader::can_overwrite(header_ptr));
+            assert!(!BorrowHeader::can_move(header_ptr));
+            assert_eq!(str_ref.as_str(), "hello");
+
+            let cloned = str_ref.clone_ref().unwrap();
+            assert!(!BorrowHeader::can_overwrite(header_ptr));
+
+            str_ref.drop_ref();
+            assert!(!BorrowHeader::can_overwrite(header_ptr));
+
+            cloned.drop_ref();
+            assert!(BorrowHeader::can_overwrite(header_ptr));
+            assert!(BorrowHeader::can_move(header_ptr));
+        }
     }
 }

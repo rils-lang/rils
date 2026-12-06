@@ -145,6 +145,9 @@ pub enum HirStatement {
     },
     DropLocal {
         local: LocalId,
+        /// `true` for lexical scope-exit drops owned by the enclosing block;
+        /// `false` for positional NLL early drops of outer or still-in-scope bindings.
+        scope_exit: bool,
         span: Span,
     },
     Expression {

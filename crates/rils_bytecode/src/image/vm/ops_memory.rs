@@ -771,7 +771,9 @@ impl VirtualMachine<'_> {
             }
             VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
                 let s = unsafe { &*vm_ref.target.as_ptr().cast::<VmString>() };
-                // Transfer ownership of `vm_ref`'s lease directly into `VmStrRef` (zero refcount churn).
+                let out = unsafe { VmStrRef::from_vm_ref(s.as_str(), vm_ref) }
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                // Ownership of `vm_ref`'s lease has been transferred into `VmStrRef`.
                 if src.drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(
@@ -781,7 +783,7 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                VmStrRef::from_str_and_guard(s.as_str(), vm_ref.guard_tagged)
+                out
             }
         };
         unsafe {

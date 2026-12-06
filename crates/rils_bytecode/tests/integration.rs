@@ -95,3 +95,4 @@ mod typed_mir_v9;
 mod unary_contracts;
 mod vec_native_receiver;
 mod vm_instance;
+mod vm_interpreter_parity;

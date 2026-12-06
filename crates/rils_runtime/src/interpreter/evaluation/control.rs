@@ -118,7 +118,7 @@ impl Interpreter {
         let condition_value = self.evaluate(condition, environment.clone())?;
         if self.condition_value(&condition_value, condition.span())? {
             let flow = self.execute_block(then_branch, environment)?;
-            Ok(self.flow_value(flow))
+            self.flow_value(flow, then_branch.span)
         } else if let Some(else_branch) = else_branch {
             self.evaluate(else_branch, environment)
         } else {
@@ -199,7 +199,7 @@ impl Interpreter {
             }
             Expr::Block(block) => {
                 let flow = self.execute_block(block, environment)?;
-                Ok(self.flow_value(flow))
+                self.flow_value(flow, block.span)
             }
             _ => unreachable!("control evaluator received a non-control expression"),
         }

@@ -427,8 +427,14 @@ impl<'a> Builder<'a> {
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::AssignPlace { place, value, span } => {
-                let (place, place_ty) = self.place(place.local, &place.projections)?;
                 let source = self.expression(value)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
+                let (place, place_ty) = self.place(place.local, &place.projections)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
                 let source = self.coerce_register(source, &place_ty, *span);
                 self.emit(MirInstruction::StorePlace { place, source }, *span);
                 self.write_constant(target, &HirLiteral::Unit, *span);
@@ -438,8 +444,14 @@ impl<'a> Builder<'a> {
                 value,
                 span,
             } => {
-                let reference = self.expression(reference)?;
                 let value = self.expression(value)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
+                let reference = self.expression(reference)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
                 let value = if let Type::Reference { inner, .. } = &self.register_types[reference] {
                     let expected = (**inner).clone();
                     self.coerce_register(value, &expected, *span)

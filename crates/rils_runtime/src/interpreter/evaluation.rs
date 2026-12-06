@@ -38,17 +38,7 @@ impl Interpreter {
             .and_then(|ids| ids.get(expression))
             .and_then(|id| self.typeck_results.as_ref()?.implicit_reborrow(id))
         {
-            if matches!(
-                expression,
-                Expr::Variable { .. }
-                    | Expr::Path { .. }
-                    | Expr::Member { .. }
-                    | Expr::Index { .. }
-                    | Expr::Unary {
-                        operator: UnaryOp::Dereference,
-                        ..
-                    }
-            ) {
+            if self.is_storage_place_root(expression, &environment) {
                 return self
                     .resolve_deref_operand(expression, &environment, expression.span(), false)?
                     .borrow(mutable, expression.span());
@@ -63,6 +53,28 @@ impl Interpreter {
             return Ok(value);
         }
         self.evaluate_raw(expression, environment)
+    }
+
+    fn is_storage_place_root(&self, expression: &Expr, environment: &EnvironmentRef) -> bool {
+        let mut current = expression;
+        loop {
+            match current {
+                Expr::Member { object, .. } | Expr::Index { object, .. } => current = object,
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    operand,
+                    ..
+                } => current = operand,
+                Expr::Variable { name, .. } => return environment.borrow().slot(name).is_some(),
+                Expr::Path { segments, .. } => {
+                    return environment
+                        .borrow()
+                        .data_owner(&segments.join("::"))
+                        .is_some();
+                }
+                _ => return false,
+            }
+        }
     }
 
     fn evaluate_raw(
@@ -405,20 +417,16 @@ impl Interpreter {
         }
     }
 
-    pub(super) fn flow_value(&mut self, flow: Flow) -> Value {
+    pub(super) fn flow_value(&mut self, flow: Flow, span: Span) -> Result<Value, RuntimeError> {
         match flow {
-            Flow::Value(value) => value,
+            Flow::Value(value) => Ok(value),
             Flow::Return(value) => {
-                self.pending_return = Some(value.clone());
-                value
+                self.pending_return = Some(value);
+                Err(RuntimeError::new(CONTROL_FLOW_SIGNAL, span))
             }
-            Flow::Break(value) => {
-                self.pending_loop_flow = Some(Flow::Break(value.clone()));
-                value
-            }
-            Flow::Continue => {
-                self.pending_loop_flow = Some(Flow::Continue);
-                Value::from(rils_execution::value::native_unit())
+            flow @ (Flow::Break(_) | Flow::Continue) => {
+                self.pending_loop_flow = Some(flow);
+                Err(RuntimeError::new(CONTROL_FLOW_SIGNAL, span))
             }
         }
     }

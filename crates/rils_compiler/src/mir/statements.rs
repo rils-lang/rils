@@ -11,7 +11,11 @@ impl Builder<'_> {
             statements
                 .iter()
                 .filter_map(|statement| match statement {
-                    HirStatement::DropLocal { local, .. } => Some(ScopeCleanup::Local(*local)),
+                    HirStatement::DropLocal {
+                        local,
+                        scope_exit: true,
+                        ..
+                    } => Some(ScopeCleanup::Local(*local)),
                     _ => None,
                 })
                 .collect(),
@@ -155,7 +159,7 @@ impl Builder<'_> {
                 self.clean_exiting_scopes(cleanup_depth, *span);
                 self.terminate(MirTerminator::Goto(continue_block), *span);
             }
-            HirStatement::DropLocal { local, span } => {
+            HirStatement::DropLocal { local, span, .. } => {
                 self.clean_scope_value(ScopeCleanup::Local(*local), *span);
             }
             HirStatement::Expression {

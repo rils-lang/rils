@@ -188,7 +188,9 @@ impl VirtualMachine<'_> {
                     return self.exec_call_native(base, dst, fallback_import, args, span);
                 };
                 let s = unsafe { &*s_ptr.cast::<VmString>() };
-                // Transfer `vm_ref`'s lease directly into `VmStrRef`.
+                let out = unsafe { VmStrRef::from_vm_ref(s.as_str(), vm_ref) }
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                // Lease transferred into `VmStrRef`.
                 if args[0].drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(
@@ -198,7 +200,6 @@ impl VirtualMachine<'_> {
                         );
                     }
                 }
-                let out = VmStrRef::from_str_and_guard(s.as_str(), vm_ref.guard_tagged);
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmStrRef>(), out);
                     self.mark_slot_init(base, dst);
