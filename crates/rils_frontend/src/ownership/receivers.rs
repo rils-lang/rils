@@ -19,7 +19,7 @@ impl Checker<'_> {
                 .map(|argument| {
                     self.expression_types
                         .get(argument)
-                        .map(&resolve)
+                        .map(resolve)
                         .unwrap_or(Type::Unknown)
                 })
                 .collect::<Vec<_>>()

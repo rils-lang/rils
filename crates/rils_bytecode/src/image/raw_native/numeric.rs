@@ -87,6 +87,11 @@ pub(in crate::image) enum NumericPlan {
         dst_kind: IntegerType,
         payload_offset: u32,
     },
+    IntTryFromFloat {
+        src_f64: bool,
+        dst_kind: IntegerType,
+        payload_offset: u32,
+    },
     PrimitiveDefault {
         size: u8,
     },
@@ -278,7 +283,9 @@ pub(in crate::image) fn link_numeric(
     let (intrinsic, target_int) = rils_builtins::intrinsic_by_symbol(symbol)?;
     let name = intrinsic.name;
 
-    // Integer associated function: `T::try_from(value)` -> `Result<T, String>`.
+    // Integer associated functions:
+    // - `T::try_from(value)` -> `Result<T, TryFromIntError>`
+    // - `T::try_from_f32(value)` / `T::try_from_f64(value)` -> `Result<T, TryFromFloatError>`
     if name == "try_from" {
         let dst_kind = target_int?;
         if args.len() != 1 {
@@ -295,13 +302,59 @@ pub(in crate::image) fn link_numeric(
         else {
             return None;
         };
-        if !matches!(layouts.get(ok).kind, VmLayoutKind::Integer(k) if k == dst_kind)
-            || !matches!(layouts.get(err).kind, VmLayoutKind::String)
-        {
+        let err_layout = layouts.get(err);
+        let err_ok = matches!(
+            &err_layout.kind,
+            VmLayoutKind::Variant { name, variants, .. }
+                if (name == "TryFromIntError" || name == "core::num::TryFromIntError")
+                    && variants.len() == 2
+        ) && err_layout.size == 4
+            && err_layout.is_bitwise_copy();
+        if !matches!(layouts.get(ok).kind, VmLayoutKind::Integer(k) if k == dst_kind) || !err_ok {
             return None;
         }
         return Some(NumericPlan::IntTryFrom {
             src_kind,
+            dst_kind,
+            payload_offset,
+        });
+    }
+    if matches!(name, "try_from_f32" | "try_from_f64") {
+        let dst_kind = target_int?;
+        if args.len() != 1 {
+            return None;
+        }
+        let src_f64 = name == "try_from_f64";
+        let expected_src = if src_f64 {
+            FloatType::F64
+        } else {
+            FloatType::F32
+        };
+        if !matches!(layouts.get(args[0].layout_id).kind, VmLayoutKind::Float(k) if k == expected_src)
+        {
+            return None;
+        }
+        let VmLayoutKind::Result {
+            ok,
+            err,
+            payload_offset,
+        } = layouts.get(dst.layout_id).kind
+        else {
+            return None;
+        };
+        let err_layout = layouts.get(err);
+        let err_ok = matches!(
+            &err_layout.kind,
+            VmLayoutKind::Variant { name, variants, .. }
+                if (name == "TryFromFloatError" || name == "core::num::TryFromFloatError")
+                    && variants.len() == 3
+        ) && err_layout.size == 4
+            && err_layout.is_bitwise_copy();
+        if !matches!(layouts.get(ok).kind, VmLayoutKind::Integer(k) if k == dst_kind) || !err_ok {
+            return None;
+        }
+        return Some(NumericPlan::IntTryFromFloat {
+            src_f64,
             dst_kind,
             payload_offset,
         });

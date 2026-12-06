@@ -1,6 +1,6 @@
 use rils_frontend::format::{FormatKind, FormatSpec};
 
-pub use rils_stdlib::stdlib::fmt::{finish_rendered, format_arguments_with};
+use rils_stdlib::stdlib::fmt::{finish_rendered, format_arguments_with};
 
 use crate::Value;
 

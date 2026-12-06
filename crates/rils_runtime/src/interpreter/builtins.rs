@@ -171,6 +171,17 @@ fn install_builtin_structs(environment: &EnvironmentRef) {
 
 fn install_builtin_enums(environment: &EnvironmentRef) {
     for declaration in rils_frontend::standard_library::builtin_runtime_enum_declarations() {
+        let implemented_traits: std::collections::HashSet<String> =
+            rils_builtins::builtin(declaration.name)
+                .map(|builtin| {
+                    builtin
+                        .trait_impls
+                        .iter()
+                        .filter(|implementation| implementation.requirements.is_empty())
+                        .map(|implementation| implementation.trait_name.to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
         environment.borrow_mut().define(
             declaration.name,
             crate::value::Declaration::EnumType(Rc::new(EnumType {
@@ -182,7 +193,7 @@ fn install_builtin_enums(environment: &EnvironmentRef) {
                 trait_methods: Default::default(),
                 copy_policy: Default::default(),
                 trait_instances: Default::default(),
-                implemented_traits: Default::default(),
+                implemented_traits: RefCell::new(implemented_traits),
                 associated_types: Default::default(),
             })),
             false,

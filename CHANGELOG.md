@@ -21,6 +21,13 @@
   - 预编译字节码模块后缀由 `.rilbc` 统一为 `.rilsbc`（Magic 由 `RILBC\0\0\0` 更新为 `RILSBC\0\0`）。
   - Host Manifest 二进制契约后缀由 `.rilhm` 统一为 `.rilshm`（`HOST_MANIFEST_MAGIC` 由 `RILHOST\0` 更新为 `RILSHM\0\0`；项目默认扫描目录改为 `.rils/manifest/**/*.rilshm`，默认候选文件改为 `.rils/host.rilshm`、`host.rilshm`、`rils-host.rilshm`，VS Code 插件监听 `**/*.rilshm`）。
   - 增量编译 MIR 缓存后缀统一为 `.rilsmir`（Magic 为 `RILSMIR\0`），与源码 `.rils` 及库产物 `.rilslib`（Magic `RILSLIB\0`）保持一致。
+- **结构化数值转换错误类型与整数 `try_from` 签名变更。**
+  - 新增 `core::num` 模块及零堆分配 `Copy + Clone + PartialEq + Eq + Display + Debug` 枚举 `core::num::TryFromIntError`（`Underflow` / `Overflow`）与 `core::num::TryFromFloatError`（`Nan` / `Infinite` / `OutOfRange`）。
+  - 12 种整数类型的 `T::try_from(value)` 返回类型由 `Result<T, string>` 改为 `Result<T, core::num::TryFromIntError>`（`Result` 本身现满足 `Copy`，字节码 VM Tier 1 快路径零堆分配）。
+- **收窄 `rils_runtime`（及根 `rils` crate）与 `rils_execution` 公共导出边界。**
+  - `rils_runtime::value`（及 `rils::value`）不再整模块重导出 `rils_execution::value` 内部子模块与 AST/解释器/VM 内部类型，改为仅公开 18 个标量与字符串构造器（`native_bool`、`native_unit`、`native_char`、`native_string`、`native_i8..isize`、`native_u8..usize`、`native_f32`、`native_f64`）。
+  - `rils_runtime::analysis` 移除未对外承诺的前端内部语义类型 `DefMap`、`DefinitionData`、`ResolvedCall` 与 `TypeckResults`，保留 `DocumentAnalysis`、`AnalysisDiagnostic`、`DiagnosticSeverity`、`InlayTypeHint`、`SymbolKind`、`SymbolOccurrence`、`analyze` 与 `analyze_with_host`。
+  - `rils_execution` 移除重复公开的 `declaration` 模块（统一由 `value::{Declaration, Binding}` 提供）与内部专用导出（`BorrowedIndexedIteratorValue`、`IndexedIteratorStorage`、`formatting::{finish_rendered, format_arguments_with}`、`numeric::float_binary_typed`、`runtime_builtins::test_partial_order`），并将供 `rils_runtime`/`rils_bytecode` 共享的底层执行子模块标记为 `#[doc(hidden)]`。
 - **`.rilsbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
   - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
   - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59）、`CoerceSlice`（60）、带源类型的 `Cast { from, target }`（42）、`Type::Str`（类型表 tag 23 / 规范类型 tag 15）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
@@ -36,10 +43,13 @@
 - **独占可变引用与 NLL：**
   - 将同一 place 上重叠的多个 `&mut` 改为顺序借用（借助 NLL，前一个 `&mut` 最后一次使用结束后即可再次 `&mut`）、显式/隐式 reborrow（如 `let r2: &mut T = r1;` / `let r2 = &mut *r1;`），或拆分为结构体/元组的不相交字段借用（`&mut p.x` 与 `&mut p.y`）。
   - 不要把 `&mut T` 传给要求 `T: Copy` 或 `T: Clone` 的泛型函数；从 `&mut &mut T` 或 `&mut (&mut T, ...)` 借出内部可变引用时，显式标注目标类型（`let r: &mut T = *outer;`）或使用 `&mut **outer` 执行 reborrow。
+- **数值转换错误类型：** 将匹配或处理 `T::try_from(...)` 失败分支的脚本从 `string` 改为 `core::num::TryFromIntError`（可按 `TryFromIntError::Underflow` / `TryFromIntError::Overflow` 匹配、`==` 比较或通过 `Display`/`Debug` 格式化）；从 `f32`/`f64` 安全转整数改用 `T::try_from_f32` / `T::try_from_f64` 并处理 `core::num::TryFromFloatError`。
+- **Rust 嵌入公共导出：** 宿主构造原始值继续使用 `rils::value::native_*` 或强类型 `TypedFn`/`IntoRilsSlot`/`FromRilsSlot`；如有直接依赖内部 `rils::value::*` 子模块或 `rils::analysis::{DefMap, TypeckResults, ...}` 的工具代码，请改为直接依赖对应内部 crate（如 `rils_frontend`）或迁移至公开的 `RilsValue` / `DocumentAnalysis` API。
 - **预编译产物与 Host Manifest：** 使用 `0.5.0` 工具链重新编译所有字节码（输出后缀改为 `.rilsbc`）、`.bytes`、含字节码的 `.rilslib` 以及二进制 Host Manifest（后缀改为 `.rilshm`，并更新 `rils.toml`、`rils.hostManifest.path` 和脚本中引用的 `.rilhm`/`.rilbc` 路径）。
 
 ### Added
 
+- 新增 `core::num::{TryFromIntError, TryFromFloatError}` 结构化数值转换错误类型、全部 12 种整数类型的 `T::try_from_f32(f32)` / `T::try_from_f64(f64)` 截断转换入口，以及 `f32`/`f64` 的 `to_f32`/`to_f64` 与 IEEE-754 位转换（`f32::{to_bits, from_bits}` 使用 `u32`，`f64::{to_bits, from_bits}` 使用 `u64`），并在字节码 VM Tier 1 接入零分配直连快路径与 Analyzer 补全/签名支持。
 - 新增内置 `format!(...)` 格式化宏（与 `print!`/`println!` 共用编译期格式串检查与参数临时借用，返回拥有型 `string`）。
 - 字节码 VM 引入 24 字节零分配胖引用 `VmStrRef`（`&str`）与 `VmSliceRef`（`&[T]`/`&mut [T]`），新增 `VmOp::LoadStrLit` / `CoerceStr` / `CoerceSlice`、`CompiledPlaceStep::SliceIndex`、零拷贝 `str`/`slice` 游标与 Tier 1/2 原生桩，以及 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `&str` 零分配查询。
 - 支持块尾 `loop` / `while` / `for` 的 `break expr` 结果类型推导（含预期类型回传与 `let n = { loop { break 1; } };`）以及局部泛型函数在字节码后端的完备单态化与精确自由变量捕获分析。

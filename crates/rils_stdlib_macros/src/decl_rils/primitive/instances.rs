@@ -7,7 +7,7 @@ use syn::{Error, Ident, ItemImpl, Path, Token, punctuated::Punctuated};
 #[path = "../../../tests/unit/primitive_instances.rs"]
 mod tests;
 
-fn selection(item: &ItemImpl) -> syn::Result<Option<Vec<Ident>>> {
+pub(super) fn selection(item: &ItemImpl) -> syn::Result<Option<Vec<Ident>>> {
     let markers = item
         .attrs
         .iter()
@@ -19,15 +19,24 @@ fn selection(item: &ItemImpl) -> syn::Result<Option<Vec<Ident>>> {
     if markers.len() != 1 {
         return Err(Error::new_spanned(marker, "duplicate instance selection"));
     }
-    if item.trait_.is_none()
-        || !item
+    if item.trait_.is_some() {
+        if !item
             .attrs
             .iter()
             .any(|attr| attr.path().is_ident("rils_impl"))
-    {
+        {
+            return Err(Error::new_spanned(
+                marker,
+                "#[rils_instances(...)] requires an exported family trait impl",
+            ));
+        }
+    } else if !item.items.iter().any(|member| {
+        matches!(member, syn::ImplItem::Fn(method)
+            if method.attrs.iter().any(|attr| attr.path().is_ident("export_rils")))
+    }) {
         return Err(Error::new_spanned(
             marker,
-            "#[rils_instances(...)] requires an exported family trait impl",
+            "#[rils_instances(...)] requires an exported family trait impl or #[export_rils] method",
         ));
     }
     let names = marker.parse_args_with(Punctuated::<Ident, Token![,]>::parse_terminated)?;

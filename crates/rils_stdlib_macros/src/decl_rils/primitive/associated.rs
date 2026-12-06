@@ -6,11 +6,18 @@ use syn::{FnArg, ImplItemFn, ReturnType, Type};
 
 use super::{Definition, Mapping};
 
-fn methods(definition: &Definition) -> impl Iterator<Item = &ImplItemFn> {
+fn methods<'a>(
+    definition: &'a Definition,
+    mapping: &'a Mapping,
+) -> impl Iterator<Item = &'a ImplItemFn> {
     definition
         .methods
         .iter()
-        .filter(|method| method.sig.receiver().is_none())
+        .filter(|entry| {
+            entry.applies(mapping)
+                && (entry.method.sig.receiver().is_none() || entry.is_instance_specific())
+        })
+        .map(|entry| &entry.method)
 }
 
 fn symbol(definition: &Definition, mapping: &Mapping, method: &ImplItemFn) -> String {
@@ -39,7 +46,7 @@ fn concrete_pattern(ty: &Type, mapping: &Mapping) -> syn::Result<Tokens> {
 }
 
 pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result<Vec<Tokens>> {
-    methods(definition).map(|method| {
+    methods(definition, mapping).map(|method| {
         let name = method.sig.ident.to_string();
         let symbol = symbol(definition, mapping, method);
         let documentation = super::super::documentation(&method.attrs);
@@ -47,25 +54,28 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
             return Err(syn::Error::new_spanned(method, "associated member requires a return type"));
         };
         let result = concrete_pattern(result, mapping)?;
+        let has_receiver = method.sig.receiver().is_some();
         let names = super::super::parameter_names(&method.sig);
-        let parameters = method.sig.inputs.iter().map(|input| {
+        let parameters = method.sig.inputs.iter().skip(usize::from(has_receiver)).map(|input| {
             let FnArg::Typed(parameter) = input else { unreachable!() };
             concrete_pattern(&parameter.ty, mapping)
         }).collect::<syn::Result<Vec<_>>>()?;
         let constant = method.attrs.iter().any(|attr| attr.path().is_ident("constant"));
-        if constant && !parameters.is_empty() {
+        if constant && (!parameters.is_empty() || has_receiver) {
             return Err(syn::Error::new_spanned(method, "constant cannot have parameters"));
         }
-        let (kind, value_type) = if constant {
-            (quote!(crate::BuiltinMemberKind::Constant), quote!(Some(#result)))
+        let (kind, value_type, receiver) = if constant {
+            (quote!(crate::BuiltinMemberKind::Constant), quote!(Some(#result)), quote!(None))
+        } else if has_receiver {
+            (quote!(crate::BuiltinMemberKind::Method), quote!(None), quote!(Some(crate::ReceiverMode::Owned)))
         } else {
-            (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None))
+            (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None), quote!(None))
         };
         Ok(quote! {
             crate::BuiltinMember {
                 name: #name, trait_name: None, kind: #kind,
                 signature: Some(crate::BuiltinSignature { parameter_names: &[#(#names),*], parameter_capabilities: &[], parameters: &[#(#parameters),*], result: #result, variadic: false }),
-                value_type: #value_type, receiver: None, native_symbol: Some(#symbol), native_bridge: true,
+                value_type: #value_type, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,
                 required: true, borrows_from_receiver_only: false, type_parameters: &[], documentation: #documentation,
             }
         })
@@ -84,11 +94,12 @@ pub(super) fn registry(
     let primitive = &mapping.primitive;
     let owner = quote!(rils_stdlib::stdlib::#family::Number<#primitive>);
     let mut calls = Vec::new();
-    for method in methods(definition) {
+    for method in methods(definition, mapping) {
         let name = &method.sig.ident;
         let symbol = symbol(definition, mapping, method);
+        let has_receiver = method.sig.receiver().is_some();
         let arity = method.sig.inputs.len();
-        let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
+        let inputs = method.sig.inputs.iter().enumerate().skip(usize::from(has_receiver)).map(|(index, input)| {
             let FnArg::Typed(parameter) = input else { unreachable!() };
             if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")) {
                 quote!(crate::runtime_builtins::input::copy::<#owner>(&arguments[#index])?)
@@ -99,11 +110,19 @@ pub(super) fn registry(
                 quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
             }
         });
+        let call = if has_receiver {
+            quote! {
+                let native_self: #owner = crate::runtime_builtins::input::copy(&arguments[0])?;
+                native_self.#name(#(#inputs),*)
+            }
+        } else {
+            quote!(<#owner>::#name(#(#inputs),*))
+        };
         calls.push((symbol.clone(), quote!({
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                 }
-                crate::runtime_builtins::output::value(<#owner>::#name(#(#inputs),*))
+                crate::runtime_builtins::output::value({ #call })
             })));
     }
     calls

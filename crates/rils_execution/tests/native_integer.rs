@@ -145,17 +145,16 @@ fn native_i32_methods_cover_boundary_shapes() {
     assert!(matches!(result, Value::Dynamic(_)));
     assert_eq!(
         Type::of_value(&result),
-        Some(Type::Result(Box::new(Type::I32), Box::new(Type::String)))
+        Some(Type::Result(
+            Box::new(Type::I32),
+            Box::new(Type::named("TryFromIntError"))
+        ))
     );
+    assert!(result.is_copy());
     let error = rils_execution::value::dynamic_result::take_owned(result)
         .unwrap()
         .unwrap_err();
-    assert!(
-        error
-            .get_cloned::<String>()
-            .ok()
-            .is_some_and(|message| message.contains("outside the `i32` range"))
-    );
+    assert_eq!(error.to_string(), "integer value is above target range");
 }
 
 #[test]
@@ -232,7 +231,7 @@ fn generated_integer_family_runs_for_every_width() {
             Type::of_value(&result),
             Some(Type::Result(
                 Box::new(Type::Integer(target)),
-                Box::new(Type::String)
+                Box::new(Type::named("TryFromIntError"))
             ))
         );
         let value = rils_execution::value::dynamic_result::take_owned(result)

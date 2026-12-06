@@ -17,7 +17,6 @@ pub use context_call::{
     call_with_declarations as call_native_context_symbol_with_declarations,
     call_with_services as call_native_context_symbol_with_services, compare_script, publish_native,
     read_native, receiver_reference, same_trait, test_comparison, test_partial_equal,
-    test_partial_order,
 };
 mod opaque;
 pub use context::NativeOwnedContext;

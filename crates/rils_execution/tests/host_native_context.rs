@@ -82,19 +82,19 @@ fn host_declarations_preserve_module_identity_aliases_and_registry_ownership() {
     let weak = Rc::downgrade(&first);
     left.borrow_mut().define(
         "Item",
-        rils_execution::declaration::Declaration::HostType(first.clone()),
+        rils_execution::value::Declaration::HostType(first.clone()),
         false,
         None,
     );
     left.borrow_mut().define(
         "Alias",
-        rils_execution::declaration::Declaration::HostType(first),
+        rils_execution::value::Declaration::HostType(first),
         false,
         None,
     );
     right.borrow_mut().define(
         "Item",
-        rils_execution::declaration::Declaration::HostType(declaration("right::Item", true)),
+        rils_execution::value::Declaration::HostType(declaration("right::Item", true)),
         false,
         None,
     );
@@ -139,7 +139,7 @@ fn non_copy_host_borrowed_reads_keep_identity_and_drop_once() {
     let definition = declaration("Item", false);
     root.borrow_mut().define(
         "Item",
-        rils_execution::declaration::Declaration::HostType(definition.clone()),
+        rils_execution::value::Declaration::HostType(definition.clone()),
         false,
         None,
     );

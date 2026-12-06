@@ -747,6 +747,78 @@ fn rils_numeric_files_supply_intrinsics_constants_and_docs() {
         try_from.documentation,
         "Converts an integer when its value is representable by the target type."
     );
+    assert_eq!(
+        try_from.signature.result,
+        TypePattern::Result {
+            ok: &TypePattern::SelfType,
+            error: &TypePattern::Named {
+                path: "TryFromIntError",
+                arguments: &[],
+            },
+        }
+    );
+
+    let try_from_f32 = INTEGER_INTRINSICS
+        .iter()
+        .find(|declaration| declaration.name == "try_from_f32")
+        .expect("integer try_from_f32 declaration");
+    assert_eq!(try_from_f32.kind, IntrinsicKind::AssociatedFunction);
+    assert_eq!(try_from_f32.signature.parameters, &[TypePattern::F32]);
+    assert_eq!(
+        try_from_f32.signature.result,
+        TypePattern::Result {
+            ok: &TypePattern::SelfType,
+            error: &TypePattern::Named {
+                path: "TryFromFloatError",
+                arguments: &[],
+            },
+        }
+    );
+
+    let try_from_f64 = INTEGER_INTRINSICS
+        .iter()
+        .find(|declaration| declaration.name == "try_from_f64")
+        .expect("integer try_from_f64 declaration");
+    assert_eq!(try_from_f64.kind, IntrinsicKind::AssociatedFunction);
+    assert_eq!(try_from_f64.signature.parameters, &[TypePattern::F64]);
+
+    assert_eq!(
+        builtin_module_members("core::num"),
+        &["TryFromFloatError", "TryFromIntError"]
+    );
+    assert!(rils_builtins::native_implements("TryFromIntError", "Copy"));
+    assert!(rils_builtins::native_implements(
+        "TryFromIntError",
+        "PartialEq"
+    ));
+    assert!(rils_builtins::native_implements(
+        "TryFromFloatError",
+        "Copy"
+    ));
+    assert!(rils_builtins::native_implements(
+        "TryFromFloatError",
+        "PartialEq"
+    ));
+
+    let f32_to_bits = builtin_member("f32", "to_bits").expect("f32::to_bits");
+    assert_eq!(f32_to_bits.kind, BuiltinMemberKind::Method);
+    assert_eq!(f32_to_bits.signature.unwrap().result, TypePattern::U32);
+    let f32_from_bits = builtin_member("f32", "from_bits").expect("f32::from_bits");
+    assert_eq!(f32_from_bits.kind, BuiltinMemberKind::AssociatedFunction);
+    assert_eq!(
+        f32_from_bits.signature.unwrap().parameters,
+        &[TypePattern::U32]
+    );
+
+    let f64_to_bits = builtin_member("f64", "to_bits").expect("f64::to_bits");
+    assert_eq!(f64_to_bits.kind, BuiltinMemberKind::Method);
+    assert_eq!(f64_to_bits.signature.unwrap().result, TypePattern::U64);
+    let f64_from_bits = builtin_member("f64", "from_bits").expect("f64::from_bits");
+    assert_eq!(f64_from_bits.kind, BuiltinMemberKind::AssociatedFunction);
+    assert_eq!(
+        f64_from_bits.signature.unwrap().parameters,
+        &[TypePattern::U64]
+    );
 
     let overflowing_add = INTEGER_INTRINSICS
         .iter()

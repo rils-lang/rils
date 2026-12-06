@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use rils_execution::{
     Type,
-    declaration::{Binding, Declaration},
     environment::{AccessError, AssignError, Environment},
+    value::{Binding, Declaration},
     value::{TypeAliasType, Value},
 };
 

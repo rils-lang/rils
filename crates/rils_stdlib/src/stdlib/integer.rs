@@ -2,7 +2,10 @@
 
 use rils_stdlib_macros::decl_rils;
 
-use super::prelude::{Option, Result};
+use super::{
+    num::{FloatToInt, TryFromFloatError, TryFromIntError, try_from_signed, try_from_unsigned},
+    prelude::{Option, Result},
+};
 
 mod format;
 pub use format::{NativeFormat, requirements as format_requirements};
@@ -14,13 +17,13 @@ pub enum Integer {
     Unsigned(u128, &'static str),
 }
 
-fn try_convert<T>(value: &Integer) -> std::option::Option<T>
+fn try_convert<T>(value: &Integer) -> std::result::Result<T, TryFromIntError>
 where
     T: TryFrom<i128> + TryFrom<u128>,
 {
     match value {
-        Integer::Signed(value, _) => T::try_from(*value).ok(),
-        Integer::Unsigned(value, _) => T::try_from(*value).ok(),
+        Integer::Signed(value, _) => try_from_signed(*value),
+        Integer::Unsigned(value, _) => try_from_unsigned(*value),
     }
 }
 
@@ -58,7 +61,9 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 
 #[decl_rils(core::integer)]
 mod native {
-    use super::{Integer, IntegerMagnitude, Option, Result};
+    use super::{
+        FloatToInt, Integer, IntegerMagnitude, Option, Result, TryFromFloatError, TryFromIntError,
+    };
 
     #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     primitive_integer_family!(
@@ -203,17 +208,28 @@ mod native {
 
         /// Converts an integer when its value is representable by the target type.
         #[export_rils]
-        pub fn try_from(value: Integer) -> Result<Self, String> {
-            let source_name = match &value {
-                Integer::Signed(_, name) | Integer::Unsigned(_, name) => name,
-            };
-            let converted = super::try_convert::<TNum>(&value);
-            match converted {
-                Some(value) => Result::Ok(Self(value)),
-                None => Result::Err(format!(
-                    "value of type `{source_name}` is outside the `{}` range",
-                    stringify!(TNum)
-                )),
+        pub fn try_from(value: Integer) -> Result<Self, TryFromIntError> {
+            match super::try_convert::<TNum>(&value) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
+            }
+        }
+
+        /// Converts an f32 by truncating toward zero, rejecting NaN, infinities, and out-of-range values.
+        #[export_rils]
+        pub fn try_from_f32(value: f32) -> Result<Self, TryFromFloatError> {
+            match <TNum as FloatToInt>::try_from_f64(value as f64) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
+            }
+        }
+
+        /// Converts an f64 by truncating toward zero, rejecting NaN, infinities, and out-of-range values.
+        #[export_rils]
+        pub fn try_from_f64(value: f64) -> Result<Self, TryFromFloatError> {
+            match <TNum as FloatToInt>::try_from_f64(value) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
             }
         }
 

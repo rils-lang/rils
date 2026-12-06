@@ -26,6 +26,7 @@ pub enum TypePattern {
     F32,
     F64,
     U32,
+    U64,
     U8,
     Usize,
     Named {

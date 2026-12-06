@@ -280,31 +280,34 @@ impl CodecDeclarations {
         }
         retain(&mut self.structs, &source.structs, name, |left, right| {
             Rc::ptr_eq(left, right)
-                || (declared_host_type(&left.name, &right.name)
+                || (declared_builtin_type(&left.name, &right.name)
                     && validate_layout_declarations([left.as_ref()], []).is_ok()
                     && validate_layout_declarations([right.as_ref()], []).is_ok())
         })?;
         retain(&mut self.enums, &source.enums, name, |left, right| {
             Rc::ptr_eq(left, right)
                 || matches!((&left.host_definition, &right.host_definition), (Some(left), Some(right)) if left == right)
-                || (declared_host_type(&left.name, &right.name)
+                || (declared_builtin_type(&left.name, &right.name)
                     && validate_layout_declarations([], [left.as_ref()]).is_ok()
                     && validate_layout_declarations([], [right.as_ref()]).is_ok())
         })
     }
 }
 
-/// Host-capability records have a declaration-owned identity across bytecode
-/// loads. Both schemas must match that declaration; user types still require
-/// their original identity, even when their names and fields happen to agree.
-fn declared_host_type(left: &str, right: &str) -> bool {
+/// Standard-library and host-capability records/enums have a declaration-owned
+/// identity across bytecode loads. Both schemas must match that declaration;
+/// user types still require their original identity, even when their names and
+/// fields happen to agree.
+fn declared_builtin_type(left: &str, right: &str) -> bool {
     left == right
         && rils_builtins::builtin(left).is_some_and(|declaration| {
-            matches!(declaration.backend, rils_builtins::BuiltinBackend::Host(_))
-                && matches!(
-                    declaration.kind,
-                    rils_builtins::BuiltinKind::Struct | rils_builtins::BuiltinKind::Enum
-                )
+            matches!(
+                declaration.backend,
+                rils_builtins::BuiltinBackend::Host(_) | rils_builtins::BuiltinBackend::Runtime
+            ) && matches!(
+                declaration.kind,
+                rils_builtins::BuiltinKind::Struct | rils_builtins::BuiltinKind::Enum
+            )
         })
 }
 

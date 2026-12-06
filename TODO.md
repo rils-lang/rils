@@ -16,8 +16,8 @@
 - **资源预算**：在已有统一指令步数与调用深度预算的基础上，继续增加堆、字符串、容器和宿主调用次数预算。
 - **解释器与旧值边界收窄**：
   - 继续收缩 AST 解释器内剩余的类型兼容检查和名称查找逻辑（每次迁移一类，以解释器/VM 对照测试证明行为不变）。
-  - 继续清理解释器/共享执行层中 `ReferenceValue::read` 等遗留拥有型 `Value` 转换与兼容返回入口，持续收窄 `rils_execution` 公共边界且避免跨 crate 双向依赖。
-  - 在运行时值 crate 边界明确后，继续拆分职责过重的 `rils_runtime::value` 子模块（primitive、aggregate、callable、host value）。
+  - 继续清理解释器/共享执行层中 `ReferenceValue::read` 等遗留拥有型 `Value` 转换与兼容返回入口，并在需要时继续收窄 `rils_execution` 内部测试专用公开项且避免跨 crate 双向依赖。
+  - 在 `rils_runtime::value` 公共边界已收窄的基础上，继续将内部 `rils_execution::value` 按职责拆分为更清晰的子模块（primitive、aggregate、callable、host value）。
 - **底层原生存储（`rils_value`）优化**：
   - 继续优化组合类型的跨域比较、Rust 边界转换与布局域元数据占用（减少数组元素与组合字段访问的临时布局句柄）。
   - 评估 `rils_value` 中有序集合/双端队列后端结构以及交替泛型实例、深层字段投影与 `vm-variant-bind` 的借用/租约开销，补充多层递归树规模基准。
@@ -47,7 +47,6 @@
 - 为 `Box<T>` 补齐 `Deref` / `DerefMut` 支持，使脚本可通过 `*b` 借用与修改内部值。
 - 将 `VecDeque` 和 `BinaryHeap` 接入借用迭代器并补齐 `iter_mut()`；让 `take`/`skip`/`enumerate`/`map`/`filter` 等迭代器适配器按需惰性计算元素，不再预先收集。
 - 评估 `HashMap` / `HashSet` 的借用查询与索引 place（遵守词法引用不逃逸规则）。
-- 增加结构化数值转换错误类型与更完整的浮点转换入口。
 - 补充常用字符串解析、格式化和 Unicode 操作（不引入隐式深拷贝）。
 - 补齐 `Hasher` 的其他 Rust 风格方法。
 - **标准库声明与原生桥接扩展**：

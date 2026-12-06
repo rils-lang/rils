@@ -1401,6 +1401,128 @@ fn completes_float_intrinsic_methods() {
 }
 
 #[test]
+fn completes_numeric_conversions_float_bits_and_core_num_errors() {
+    let text = "let f: f32 = 1.0f32;\nf.to;\nf32::f;\nlet d: f64 = 1.0f64;\nd.to;\nf64::f;\ni32::try;\ncore::num::T;";
+    let uri = "file:///num-conversions.rils".to_owned();
+    let (connection, _client) = Connection::memory();
+    let mut documents = HashMap::new();
+    let document_analysis =
+        rils_frontend::analysis::analyze_with_source_id(text, SourceId::new(1), &HashMap::new());
+    assert!(document_analysis.is_ok(), "{document_analysis:?}");
+    documents.insert(
+        uri.clone(),
+        Document {
+            version: None,
+            editor: Default::default(),
+            source_id: SourceId::new(1),
+            text: text.into(),
+            analysis: document_analysis.map(std::sync::Arc::new),
+        },
+    );
+    let server = Server {
+        connection,
+        documents,
+        workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 2,
+    };
+
+    let f32_methods = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 1, "character": 4 }
+        }))
+        .unwrap();
+    assert!(
+        f32_methods.as_array().is_some_and(|items| {
+            items.iter().any(|item| completion_named(item, "to_f64"))
+                && items.iter().any(|item| completion_named(item, "to_bits"))
+        }),
+        "{f32_methods}"
+    );
+
+    let f32_assoc = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 2, "character": 6 }
+        }))
+        .unwrap();
+    assert!(
+        f32_assoc
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| completion_named(item, "from_bits"))),
+        "{f32_assoc}"
+    );
+
+    let f64_methods = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 4, "character": 4 }
+        }))
+        .unwrap();
+    assert!(
+        f64_methods.as_array().is_some_and(|items| {
+            items.iter().any(|item| completion_named(item, "to_f32"))
+                && items.iter().any(|item| completion_named(item, "to_bits"))
+        }),
+        "{f64_methods}"
+    );
+
+    let f64_assoc = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 5, "character": 6 }
+        }))
+        .unwrap();
+    assert!(
+        f64_assoc
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| completion_named(item, "from_bits"))),
+        "{f64_assoc}"
+    );
+
+    let int_assoc = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 6, "character": 8 }
+        }))
+        .unwrap();
+    assert!(
+        int_assoc.as_array().is_some_and(|items| {
+            items.iter().any(|item| completion_named(item, "try_from"))
+                && items
+                    .iter()
+                    .any(|item| completion_named(item, "try_from_f32"))
+                && items
+                    .iter()
+                    .any(|item| completion_named(item, "try_from_f64"))
+        }),
+        "{int_assoc}"
+    );
+
+    let num_types = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 7, "character": 12 }
+        }))
+        .unwrap();
+    assert!(
+        num_types.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| completion_named(item, "TryFromIntError"))
+                && items
+                    .iter()
+                    .any(|item| completion_named(item, "TryFromFloatError"))
+        }),
+        "{num_types}"
+    );
+}
+
+#[test]
 fn completes_builtin_members_for_values_and_expressions() {
     let text = r#"let text = "alpha";
 text."#;

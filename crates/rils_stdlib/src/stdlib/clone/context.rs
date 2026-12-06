@@ -92,6 +92,15 @@ pub fn clone_value<C: NativeCallContext>(
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(ClonePlan::Record(layout, fields))
                 }
+                Type::Named { .. } if layout.is_variant() && layout.is_copy() => {
+                    let index = view.variant_index()?;
+                    let item = layout
+                        .variant_alternatives()
+                        .and_then(|items| items.get(index).cloned())
+                        .ok_or("variant has no active alternative layout")?
+                        .clone();
+                    Ok(ClonePlan::Variant(layout, index, item))
+                }
                 Type::Named { .. } if layout.record_fields().is_some() || layout.is_variant() => {
                     Err(format!(
                         "{} has no declared Clone implementation",

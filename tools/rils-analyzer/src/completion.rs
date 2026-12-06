@@ -197,6 +197,32 @@ impl Server {
                         .map(|item| intrinsic_completion(item, receiver_type))
                         .collect::<Vec<_>>();
                     inherent_items.extend(items);
+                    if let Some(owner) =
+                        rils_frontend::standard_library::builtin_owner_name(receiver_type)
+                        && let Some(declaration) = rils_builtins::builtin(owner)
+                    {
+                        inherent_items.extend(
+                            declaration
+                                .members
+                                .iter()
+                                .filter(|member| {
+                                    member.kind == rils_builtins::BuiltinMemberKind::Method
+                                        && member.name.starts_with(&member_prefix)
+                                        && rils_frontend::standard_library::builtin_member_for_type(
+                                            receiver_type,
+                                            member.name,
+                                        )
+                                        .is_some()
+                                })
+                                .filter_map(|member| {
+                                    builtin_member_completion(receiver_type, member)
+                                }),
+                        );
+                    }
+                    inherent_items.sort_by(|left, right| {
+                        left["label"].as_str().cmp(&right["label"].as_str())
+                    });
+                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
                     return Ok(json!(inherent_items));
                 }
                 let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type);

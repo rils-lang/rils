@@ -247,7 +247,7 @@ fn manual_user_option_without_declaration_context_preserves_its_owned_value() {
     ))
     .unwrap();
     let expected = rils::Type::Option(Box::new(rils::Type::named("Item")));
-    let value = rils::value::storage::TypedStorageContext::new(&[], &[])
+    let value = rils_execution::value::storage::TypedStorageContext::new(&[], &[])
         .construct_option(&expected, Some(item))
         .unwrap();
     assert!(matches!(value, Value::Dynamic(_)));
