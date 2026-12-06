@@ -291,18 +291,14 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(condition);
                 self.expect_bool(condition, "while condition");
-                self.loop_breaks.push(None);
-                self.block(body);
-                self.loop_breaks.pop();
+                self.check_loop(body);
             }
             Stmt::Loop { body, .. } => {
                 self.check_loop(body);
             }
             Stmt::For { iterable, body, .. } => {
                 self.expression(iterable);
-                self.loop_breaks.push(None);
-                self.block(body);
-                self.loop_breaks.pop();
+                self.check_loop(body);
             }
             Stmt::Return { value, span } => {
                 if let Some(value) = value {

@@ -25,9 +25,21 @@ impl Interpreter {
         let mut result = Value::from(rils_execution::value::native_unit());
         for statement in statements {
             self.tick(statement_span(statement))?;
-            let flow = match prepared.as_deref_mut() {
-                Some(module) => self.execute_module_item(statement, &environment, module)?,
-                None => self.execute_statement(statement, environment.clone())?,
+            let flow = match match prepared.as_deref_mut() {
+                Some(module) => self.execute_module_item(statement, &environment, module),
+                None => self.execute_statement(statement, environment.clone()),
+            } {
+                Ok(flow) => flow,
+                Err(error) if error.message == CONTROL_FLOW_SIGNAL => {
+                    if let Some(value) = self.pending_return.take() {
+                        return Ok(Flow::Return(value));
+                    }
+                    if let Some(flow) = self.pending_loop_flow.take() {
+                        return Ok(flow);
+                    }
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
             };
             match flow {
                 Flow::Value(value) => result = value,

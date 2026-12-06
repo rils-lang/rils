@@ -108,7 +108,9 @@ impl<'a> FunctionLowerer<'a> {
                 .expression_type(expression)
                 .filter(Type::is_concrete_type)
                 .unwrap_or(Type::Unit),
-            Some(Stmt::Loop { body, .. }) => self.loop_result_type(body),
+            Some(Stmt::Loop { body, .. } | Stmt::While { body, .. } | Stmt::For { body, .. }) => {
+                self.loop_result_type(body)
+            }
             _ => Type::Unit,
         }
     }
@@ -123,6 +125,9 @@ impl<'a> FunctionLowerer<'a> {
         for statement in &block.statements {
             match statement {
                 Stmt::Break { value, .. } => {
+                    if let Some(expr) = value {
+                        self.collect_expr_loop_break_types(expr, found);
+                    }
                     let ty = value
                         .as_ref()
                         .and_then(|expr| self.expression_type(expr))
@@ -139,7 +144,19 @@ impl<'a> FunctionLowerer<'a> {
                 | Stmt::Let {
                     initializer: expression,
                     ..
+                }
+                | Stmt::Return {
+                    value: Some(expression),
+                    ..
                 } => self.collect_expr_loop_break_types(expression, found),
+                // Nested loop bodies capture their own `break`, but their condition/iterable
+                // expressions still evaluate in the enclosing loop.
+                Stmt::While { condition, .. } => {
+                    self.collect_expr_loop_break_types(condition, found);
+                }
+                Stmt::For { iterable, .. } => {
+                    self.collect_expr_loop_break_types(iterable, found);
+                }
                 _ => {}
             }
         }
@@ -147,23 +164,89 @@ impl<'a> FunctionLowerer<'a> {
 
     fn collect_expr_loop_break_types(&self, expression: &Expr, found: &mut Option<Type>) {
         match expression {
+            Expr::Literal { .. }
+            | Expr::Variable { .. }
+            | Expr::Path { .. }
+            | Expr::GenericPath { .. }
+            | Expr::QualifiedPath { .. } => {}
             Expr::Block(block) => self.collect_loop_break_types(block, found),
             Expr::If {
+                condition,
                 then_branch,
                 else_branch,
                 ..
             } => {
+                self.collect_expr_loop_break_types(condition, found);
                 self.collect_loop_break_types(then_branch, found);
                 if let Some(branch) = else_branch {
                     self.collect_expr_loop_break_types(branch, found);
                 }
             }
-            Expr::Match { arms, .. } => {
+            Expr::Match { value, arms, .. } => {
+                self.collect_expr_loop_break_types(value, found);
                 for arm in arms {
                     self.collect_expr_loop_break_types(&arm.expression, found);
                 }
             }
-            _ => {}
+            Expr::Member { object, .. }
+            | Expr::Try {
+                operand: object, ..
+            }
+            | Expr::Borrow { target: object, .. }
+            | Expr::Unary {
+                operand: object, ..
+            }
+            | Expr::Cast {
+                operand: object, ..
+            } => self.collect_expr_loop_break_types(object, found),
+            Expr::Index {
+                object: left,
+                index: right,
+                ..
+            }
+            | Expr::Assign {
+                target: left,
+                value: right,
+                ..
+            }
+            | Expr::Binary { left, right, .. }
+            | Expr::Logical { left, right, .. }
+            | Expr::Range {
+                start: left,
+                end: right,
+                ..
+            } => {
+                self.collect_expr_loop_break_types(left, found);
+                self.collect_expr_loop_break_types(right, found);
+            }
+            Expr::Tuple { elements, .. } => {
+                for element in elements {
+                    self.collect_expr_loop_break_types(element, found);
+                }
+            }
+            Expr::Array {
+                elements, repeat, ..
+            } => {
+                for element in elements {
+                    self.collect_expr_loop_break_types(element, found);
+                }
+                if let Some(count) = repeat {
+                    self.collect_expr_loop_break_types(count, found);
+                }
+            }
+            Expr::RecordLiteral { fields, .. } => {
+                for field in fields {
+                    self.collect_expr_loop_break_types(&field.value, found);
+                }
+            }
+            Expr::Call {
+                callee, arguments, ..
+            } => {
+                self.collect_expr_loop_break_types(callee, found);
+                for argument in arguments {
+                    self.collect_expr_loop_break_types(argument, found);
+                }
+            }
         }
     }
 
@@ -365,6 +448,7 @@ impl<'a> FunctionLowerer<'a> {
             {
                 output.push(HirStatement::DropLocal {
                     local,
+                    scope_exit: false,
                     span: stmt_span,
                 });
             }

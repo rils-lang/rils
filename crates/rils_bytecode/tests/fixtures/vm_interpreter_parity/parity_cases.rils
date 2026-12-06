@@ -1,0 +1,273 @@
+// Regression suite for interpreter vs bytecode VM parity fixes.
+
+enum Color {
+    Red,
+    Blue,
+}
+
+impl Color {
+    fn code(&self) -> i32 {
+        match self {
+            Color::Red => 10,
+            Color::Blue => 20,
+        }
+    }
+}
+
+use Color::Red;
+
+struct Holder<T> {
+    r: T,
+}
+
+fn make_holder<T>(r: T) -> Holder<T> {
+    Holder { r: r }
+}
+
+fn take_shared(r: &i32) -> i32 {
+    *r
+}
+
+fn take_mut(r: &mut i32) {
+    *r = *r + 5;
+}
+
+fn static_chars() -> Iter<char> {
+    "hi".chars()
+}
+
+fn static_bytes() -> Iter<u8> {
+    "AB".bytes()
+}
+
+fn param_chars(s: &str) -> Iter<char> {
+    s.chars()
+}
+
+fn param_bytes(s: &str) -> Iter<u8> {
+    s.bytes()
+}
+
+fn test_str_chars_bytes_and_lines() -> bool {
+    // 1. Static and parameter `&str` iterators can be returned.
+    let mut sc = static_chars();
+    assert!(sc.next() == Some('h') && sc.next() == Some('i') && sc.next().is_none());
+
+    let mut sb = static_bytes();
+    assert!(sb.next() == Some(65u8) && sb.next() == Some(66u8) && sb.next().is_none());
+
+    let mut owned = "xy".to_string();
+    let mut pc = param_chars(&owned);
+    assert!(pc.next() == Some('x') && pc.next() == Some('y') && pc.next().is_none());
+
+    let mut pb = param_bytes(owned.as_str());
+    assert!(pb.next() == Some(120u8) && pb.next() == Some(121u8) && pb.next().is_none());
+
+    // 2. NLL releases local `string` borrow at the iterator's last use.
+    let mut it_c = owned.chars();
+    assert!(it_c.next() == Some('x'));
+    owned.push('z');
+    assert!(owned == "xyz");
+
+    let mut it_b = owned.bytes();
+    assert!(it_b.next() == Some(120u8));
+    owned.push_str("!");
+    assert!(owned == "xyz!");
+
+    let mut ufcs_c = str::chars(owned.as_str());
+    assert!(ufcs_c.next() == Some('x'));
+    owned.push('?');
+    assert!(owned == "xyz!?");
+
+    let mut count = 0usize;
+    for ch in owned.chars() {
+        let _ = ch;
+        count = count + 1usize;
+    }
+    owned.push_str("ok");
+    let moved = owned;
+    assert!(count == 5usize && moved == "xyz!?ok");
+
+    // 3. `str::lines()` preserves trailing lone `\r` and strips only `\r\n`.
+    let mut lone_cr: Vec<&str> = Vec::new();
+    for line in "abc\r".lines() {
+        lone_cr.push(line);
+    }
+    assert!(lone_cr.len() == 1usize && lone_cr[0usize] == "abc\r");
+
+    let mut only_cr: Vec<&str> = Vec::new();
+    for line in "\r".lines() {
+        only_cr.push(line);
+    }
+    assert!(only_cr.len() == 1usize && only_cr[0usize] == "\r");
+
+    let mut mixed: Vec<&str> = Vec::new();
+    for line in "a\r\nb\nc\r".lines() {
+        mixed.push(line);
+    }
+    assert!(
+        mixed.len() == 3usize
+            && mixed[0usize] == "a"
+            && mixed[1usize] == "b"
+            && mixed[2usize] == "c\r"
+    );
+
+    let mut empty_lines: Vec<&str> = Vec::new();
+    for line in "".lines() {
+        empty_lines.push(line);
+    }
+    assert!(empty_lines.is_empty());
+
+    let mut single_crlf: Vec<&str> = Vec::new();
+    for line in "\r\n".lines() {
+        single_crlf.push(line);
+    }
+    assert!(single_crlf.len() == 1usize && single_crlf[0usize] == "");
+
+    true
+}
+
+fn test_nll_continue_preserves_outer_ref() -> bool {
+    let mut x = 1;
+    let r = &mut x;
+    let mut i = 0;
+    while i < 3 {
+        i = i + 1;
+        if i == 1 {
+            continue;
+        };
+        *r = *r + 10;
+        if i == 3 {
+            break;
+        }
+    }
+    assert!(x == 21);
+    true
+}
+
+fn id_i32(v: i32) -> i32 {
+    v
+}
+
+fn tail_loop_break() -> i32 {
+    let mut i = 0;
+    loop {
+        i = i + 1;
+        if i == 3 {
+            break i * 10;
+        }
+    }
+}
+
+fn tail_while_block_break(limit: i32) -> i32 {
+    let found = {
+        let mut i = 0;
+        while i < limit {
+            i = i + 1;
+            if i == 3 {
+                break i * 10;
+            }
+        }
+    };
+    found
+}
+
+fn tail_for_block_break() -> i32 {
+    let found = {
+        for v in [2, 4, 6] {
+            if v == 4 {
+                break v + 1;
+            }
+        }
+    };
+    found
+}
+
+fn test_nested_and_tail_break_expr() -> bool {
+    let a = {
+        loop {
+            let _ = 1 + { if true { break 42; }; 0 };
+        }
+    };
+    let b = {
+        loop {
+            let _ = id_i32({ if true { break 7; }; 0 });
+        }
+    };
+    let c = {
+        loop {
+            if { if true { break 9; }; true } {
+                break 0;
+            }
+        }
+    };
+    let d = {
+        loop {
+            match { if true { break 11; }; 0 } {
+                _ => {
+                    break 0;
+                }
+            }
+        }
+    };
+    assert!(a == 42 && b == 7 && c == 9 && d == 11);
+    assert!(tail_loop_break() == 30);
+    assert!(tail_while_block_break(5) == 30);
+    assert!(tail_for_block_break() == 5);
+    true
+}
+
+fn record_index(log: &mut Vec<i32>, idx: usize) -> usize {
+    log.push(2);
+    idx
+}
+
+fn record_value(log: &mut Vec<i32>, value: i32) -> i32 {
+    log.push(1);
+    value
+}
+
+fn select_target(a: &mut i32, log: &mut Vec<i32>) -> &mut i32 {
+    log.push(20);
+    a
+}
+
+fn test_assignment_evaluation_order() -> bool {
+    let mut log: Vec<i32> = Vec::new();
+    let mut arr = [0, 0];
+    arr[record_index(&mut log, 1usize)] = record_value(&mut log, 99);
+    assert!(arr[1usize] == 99);
+    assert!(log.len() == 2usize && log[0usize] == 1 && log[1usize] == 2);
+
+    let mut log2: Vec<i32> = Vec::new();
+    let mut slot = 0;
+    *select_target(&mut slot, &mut log2) = record_value(&mut log2, 77);
+    assert!(slot == 77);
+    assert!(log2.len() == 2usize && log2[0usize] == 1 && log2[1usize] == 20);
+    true
+}
+
+fn test_imported_unit_enum_method_receiver() -> bool {
+    assert!(Red.code() == 10);
+    true
+}
+
+fn test_temp_rooted_projection_reborrow() -> bool {
+    let mut x = 10;
+    assert!(take_shared(make_holder(&mut x).r) == 10);
+    take_mut(make_holder(&mut x).r);
+    assert!(x == 15);
+    let mut y = 4;
+    let a = take_shared((&mut y, 1).0);
+    assert!(a == 4);
+    take_mut((&mut y, 1).0);
+    assert!(y == 9);
+    true
+}
+
+test_str_chars_bytes_and_lines()
+    && test_nll_continue_preserves_outer_ref()
+    && test_nested_and_tail_break_expr()
+    && test_assignment_evaluation_order()
+    && test_imported_unit_enum_method_receiver()
+    && test_temp_rooted_projection_reborrow()

@@ -69,12 +69,16 @@ impl Builder<'_> {
 
     // A value-producing loop joins normal exhaustion (unit) and any break value.
     fn loop_exit(&mut self, normal_exit: BlockId, target: ResultTarget, span: Span) -> BlockId {
-        if let ResultTarget::Register(_) = target {
-            self.current = normal_exit;
-            self.write_constant(target, &HirLiteral::Unit, span);
-            let exit = self.block();
-            self.terminate(MirTerminator::Goto(exit), span);
-            exit
+        if let ResultTarget::Register(reg) = target {
+            if self.register_types[reg] == Type::Unit {
+                self.current = normal_exit;
+                self.write_constant(target, &HirLiteral::Unit, span);
+                let exit = self.block();
+                self.terminate(MirTerminator::Goto(exit), span);
+                exit
+            } else {
+                normal_exit
+            }
         } else {
             normal_exit
         }

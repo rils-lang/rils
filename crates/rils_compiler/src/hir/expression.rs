@@ -543,6 +543,7 @@ impl<'a> FunctionLowerer<'a> {
                         if self.should_drop_local_on_scope_exit(local) {
                             statements.push(HirStatement::DropLocal {
                                 local,
+                                scope_exit: true,
                                 span: arm.pattern.span(),
                             });
                         }

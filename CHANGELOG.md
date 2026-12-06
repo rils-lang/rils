@@ -10,7 +10,7 @@
 - **引入 Rust 风格 `&str` 字符串切片，字符串字面量默认类型改为静态 `&str`。**
   - 新增 unsized 内建类型 `str` 与共享切片引用 `&str`；所有字符串字面量 `"..."` 默认类型为静态 `&str`（`Copy + Clone`，零堆分配，可用于 `const`/`static`、顶层绑定、`match` 模式、函数返回与闭包捕获）。
   - 拥有型 `string` 不再由裸字面量隐式产生，需通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或新内置宏 `format!(...)` 构造；`string` 拼接改为 `string + &str`（也接受 `string + &other_string`），并支持 `string == &str` / `&str == string` 与 `PartialOrd` 跨类型比较。
-  - 原 `string` 上的只读查询与切片方法迁至 `core::str::str`（`len`/`is_empty`/`contains`/`starts_with`/`ends_with`/`find`/`rfind`/`trim*`/`strip_*`/`split_once`/`get`/`split`/`lines`/`chars`/`bytes`/`replace`/`repeat`/`to_lowercase`/`to_uppercase`/`to_string`），对 `&str` 与拥有型 `string` 均可用；其中 `trim*`/`strip_*`/`split_once`/`get` 返回零拷贝 `&str`（`Option<&str>` / `Option<(&str, &str)>`），`split`/`lines` 返回零拷贝 `Iter<&str>`，且仅绑定 receiver 的借用来源。
+  - 原 `string` 上的只读查询与切片方法迁至 `core::str::str`（`len`/`is_empty`/`contains`/`starts_with`/`ends_with`/`find`/`rfind`/`trim*`/`strip_*`/`split_once`/`get`/`split`/`lines`/`chars`/`bytes`/`replace`/`repeat`/`to_lowercase`/`to_uppercase`/`to_string`），对 `&str` 与拥有型 `string` 均可用；其中 `trim*`/`strip_*`/`split_once`/`get` 返回零拷贝 `&str`（`Option<&str>` / `Option<(&str, &str)>`），`split`/`lines`/`chars`/`bytes` 返回仅绑定 receiver 借用来源的零拷贝迭代器（`Iter<&str>` / `Iter<char>` / `Iter<u8>`，按 Rust 借用语义禁止在迭代器存活期间移动、修改或逃逸局部 `string`，并在最后使用点经 NLL 自动释放）。
   - 拥有型 `string` 新增 `new()`、`from(&str)`、`as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)`、`clear(&mut self)`；`&string` 在参数、带标注 `let`、赋值与返回位点自动强制为 `&str`。
   - `std::fs` 路径与写入参数改为 `&str`；`HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `string` 键查询/删除接口改为按 `KeyRef` 接受 `&str`（同时接受 `&string`）实现零分配查找；禁止裸 `str`、`&mut str`、解引用 `*s` 及在非泛型 struct/enum 中直接声明 `&str` 字段。
   - Host Manifest（JSON 与二进制 v5 tag `19`）与强类型 Rust 宿主 API 新增 `&str` 支持：`TypedFn` 的 `&str` 现映射为 Rils `&str`（传入 Rils `string` 请使用 `String`），新增 `RefStr` 用于 `register_typed` 与 `TypedFn` 返回值。
@@ -83,6 +83,7 @@
 - 修复有符号整数最小值负字面量（如 `-128i8`、`-32768i16`、`-2147483648i32`、`-9223372036854775808i64`、`-170141183460469231731687303715884105728i128`、`-isize` 最小值及按上下文推导的无后缀 `-128` 等）在表达式、`const` 声明与 `match` 模式中被误报正操作数越界的问题，同时保留用户自定义 `Neg`、一元运算符优先级（`-128.abs()`）、双重取负（`--128i8` 溢出）及正值越界诊断语义。
 - 修复多文件 `rils.toml` 项目中跨文件固有 `impl` 实例方法（如 `c.score()`）、关联函数与构造器（如 `Counter::new(...)`、`crate::models::Counter::new(...)`、省略泛型实参的 `Boxed::new(...)`）的类型推导、泛型约束检查与 Analyzer 定义/悬停解析。
 - 修复共享前端符号分析将已解析推导类型（如导入别名指向的标准库类型）按外层模块同名用户声明错误重绑定的问题，以及 HIR 在未标注返回类型的派生方法上因共享合成源码范围误取同位置其他方法返回类型的问题。
+- 修复一批解释器与字节码 VM 行为不一致与借用安全问题：`str::chars()`/`str::bytes()` 统一按 Rust 语义绑定 receiver 借用并在字节码 VM 中通过 `VmStrRef` 的 `BorrowHeader::child_count` 租约阻止存活期间原位修改 `VmString`；修复 `str::lines()` 在字节码 VM 误删末尾孤立 `\r`、MIR NLL 提前释放混入 `scope_cleanups` 导致 `continue` 误清外层引用、嵌套子表达式与 `while`/`for` 中 `break expr` 的类型检查/控制流传播差异、字节码赋值顺序（统一为先右值后左值）、导入的单位枚举变体作方法接收者（`use Color::Red; Red.code()`）以及解释器对临时值投影隐式 reborrow（如 `take_shared(make_holder(&mut x).r)`）的错误拒绝。
 
 ## 0.4.0 - 2026-12-01
 
