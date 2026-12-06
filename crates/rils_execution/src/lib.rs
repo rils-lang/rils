@@ -1,19 +1,35 @@
 //! Shared dynamic values, storage, builtins, and execution services for Rils backends.
+//!
+//! Top-level re-exports form the public execution value/host boundary. The
+//! `#[doc(hidden)]` submodules are internal workspace plumbing shared by
+//! `rils_runtime` and `rils_bytecode`.
 
+#[doc(hidden)]
 pub mod constant_data;
-pub mod declaration;
+mod declaration;
+#[doc(hidden)]
 pub mod environment;
+#[doc(hidden)]
 pub mod formatting;
 mod host_value;
+#[doc(hidden)]
 pub mod iteration;
 mod limits;
+#[doc(hidden)]
 pub mod native_arguments;
+#[doc(hidden)]
 pub mod numeric;
+#[doc(hidden)]
 pub mod output;
+#[doc(hidden)]
 pub mod patterns;
+#[doc(hidden)]
 pub mod runtime_builtins;
+#[doc(hidden)]
 pub mod runtime_type;
+#[doc(hidden)]
 pub mod standard_library;
+#[doc(hidden)]
 pub mod value;
 
 mod ast {

@@ -729,7 +729,7 @@ fn decoded_tuple_preserves_nominal_identity_and_explicit_copy_policy() {
     let Value::Dynamic(child) = child else {
         panic!("native record")
     };
-    let Some(rils_execution::declaration::Declaration::StructType(restored)) =
+    let Some(rils_execution::value::Declaration::StructType(restored)) =
         rils_execution::value::native_instance::definition(&child)
     else {
         panic!("retained declaration")

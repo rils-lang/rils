@@ -439,8 +439,7 @@ fn storage_take_rejects_partial_moves_and_reassignment_keeps_the_descriptor() {
     let Value::Dynamic(object) = &value else {
         panic!("reassignment lost native declaration")
     };
-    let Some(rils_execution::declaration::Declaration::StructType(actual)) = definition(object)
-    else {
+    let Some(rils_execution::value::Declaration::StructType(actual)) = definition(object) else {
         panic!("struct identity")
     };
     assert!(Rc::ptr_eq(&actual, &declarations.structs[1]));
@@ -772,7 +771,7 @@ fn root_references_keep_declarations_and_local_origins() {
     environment.borrow_mut().define("record", value, true, None);
     let storage = environment.borrow().slot("record").unwrap();
     let reference = Rc::new(ReferenceValue::new_storage(storage.clone(), true));
-    let Some(rils_execution::declaration::Declaration::StructType(definition)) =
+    let Some(rils_execution::value::Declaration::StructType(definition)) =
         reference.native_type_definition().unwrap()
     else {
         panic!("native definition")
@@ -1030,8 +1029,7 @@ fn native_codec_moves_retain_exact_declarations_and_explicit_copy_policy() {
             let Value::Dynamic(object) = &value else {
                 panic!("native instance");
             };
-            let Some(rils_execution::declaration::Declaration::EnumType(definition)) =
-                definition(object)
+            let Some(rils_execution::value::Declaration::EnumType(definition)) = definition(object)
             else {
                 panic!("retained enum declaration");
             };

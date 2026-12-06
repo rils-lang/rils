@@ -66,10 +66,6 @@ impl BorrowedIndexedIteratorValue {
         })
     }
 
-    pub fn item_type(&self) -> Type {
-        self.projection.layout.rils_type().clone()
-    }
-
     pub(crate) fn output_plan(&self) -> Rc<PreparedOption> {
         self.next_output.clone()
     }

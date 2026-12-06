@@ -145,7 +145,7 @@ fn assert_item(option: Value) {
         .unwrap()
         .expect("output must retain Item without the original execution context");
     assert!(
-        matches!(definition, rils_execution::declaration::Declaration::StructType(definition) if definition.name == "Item")
+        matches!(definition, rils_execution::value::Declaration::StructType(definition) if definition.name == "Item")
     );
 }
 
@@ -220,7 +220,7 @@ fn collection_outputs_retain_declarations_after_leaving_the_execution_context() 
                     .unwrap();
                 assert!(matches!(
                     rils_execution::value::native_instance::value_definition(&item).unwrap(),
-                    Some(rils_execution::declaration::Declaration::StructType(definition)) if definition.name == "Item"
+                    Some(rils_execution::value::Declaration::StructType(definition)) if definition.name == "Item"
                 ));
             }
             drop(borrowed);
