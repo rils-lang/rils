@@ -48,6 +48,7 @@ fn finds_nested_active_call_and_argument() {
             open: 14,
             argument: 1,
             callee: Some((9, 14)),
+            is_macro: false,
         })
     );
 }
@@ -61,6 +62,7 @@ fn ignores_commas_inside_nested_calls() {
             open: 5,
             argument: 1,
             callee: Some((0, 5)),
+            is_macro: false,
         })
     );
 }
@@ -74,6 +76,21 @@ fn ignores_commas_inside_collection_arguments() {
             open: 5,
             argument: 2,
             callee: Some((0, 5)),
+            is_macro: false,
+        })
+    );
+}
+
+#[test]
+fn detects_macro_call_context_and_argument_index() {
+    let text = "format!(\"x = {}\", 1";
+    assert_eq!(
+        call_context(text, text.len()),
+        Some(CallContext {
+            open: 7,
+            argument: 1,
+            callee: Some((0, 6)),
+            is_macro: true,
         })
     );
 }

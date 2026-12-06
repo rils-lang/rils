@@ -121,7 +121,7 @@ impl DeclarationTypeResolver {
             // Query the defining enum's namespace. Re-export aliases only change
             // the unqualified spelling of a variant, not its name on the enum.
             let namespace = name.strip_prefix("crate::").unwrap_or(name);
-            return self
+            let mut items: Vec<(String, SymbolKind, String)> = self
                 .exports
                 .get(namespace)
                 .into_iter()
@@ -137,6 +137,8 @@ impl DeclarationTypeResolver {
                     )
                 })
                 .collect();
+            items.extend(self.source_inherent_path_completions(&owner));
+            return items;
         }
         let builtin = crate::standard_library::builtin_type_arguments(&owner)
             .map(|(decl, _)| decl)

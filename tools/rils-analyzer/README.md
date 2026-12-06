@@ -16,7 +16,7 @@ The executable is written to `target/debug/rils-analyzer` (or
 ## Current features
 
 - syntax and semantic diagnostics
-- go to definition and find references within the current document
+- go to definition and find references across the current document and indexed workspace modules
 - hover information
 - document symbols
 - semantic tokens
@@ -27,11 +27,11 @@ The executable is written to `target/debug/rils-analyzer` (or
 - `rils.toml` project discovery and `src` workspace indexing with cross-file locations
 - built-in standard-library metadata (`core`, `std`, and `prelude`) and synthesized `rils-stdlib:/` virtual documents embedded directly from `rils_builtins`; malformed workspace loads are reported without terminating the LSP process
 - module declarations, imports, visibility symbols, and namespace semantic tokens
-- verified `.rilshm` Host Manifest loading through the LSP `initializationOptions.hostManifestPaths`
+- verified `.rilshm` Host Manifest loading through the LSP `initializationOptions.hostManifestProjects` (and single-project `hostManifestPaths`)
 - recursive `.rils/manifest` discovery and deterministic multi-fragment contract merging
 - host module/member completion after `::`, including `use ... as ...` module aliases, signatures, and capabilities
 - host enum and variant hover, including underlying integer types, raw values, and `BitFlags` metadata
-- host enum variant and script-defined inherent method completion
+- host enum variant, user `Type::` inherent associated item, and local trait method completion
 - project module and public-item completion after `crate::`, `self::`, `super::`, or a `use` alias
 
 Host manifests are binary runtime contracts. Each configured file is verified before its symbols are added to

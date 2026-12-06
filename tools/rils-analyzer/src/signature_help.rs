@@ -19,6 +19,17 @@ impl Server {
             return Ok(Value::Null);
         };
         let current_analysis = analysis(document).or_else(|| recovered.map(|view| &view.analysis));
+        if context.is_macro {
+            if let Some(response) = macro_signature_help(
+                current_analysis,
+                document.source_id,
+                &document.text,
+                &context,
+            ) {
+                return Ok(response);
+            }
+            return Ok(Value::Null);
+        }
         let selected = context.callee.and_then(|(start, end)| {
             let span = Span::in_source(document.source_id, start, end);
             let method = current_analysis?.selected_method(span)?;
@@ -262,6 +273,10 @@ fn semantic_signature_at_call(
         }
         rils_frontend::ResolvedCall::NumericIntrinsic { symbol, .. } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
+            let receiver_type = match receiver_type {
+                Type::Reference { inner, .. } => inner.as_ref(),
+                ty => ty,
+            };
             let intrinsic = rils_builtins::intrinsic(symbol)?;
             let member_type = match receiver_type {
                 Type::Integer(integer) => {
@@ -347,7 +362,11 @@ fn builtin_signature_at_call(
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
     let (name, receiver_type) = member_call_receiver(analysis, source, text, open)?;
-    if let Type::Integer(integer) = receiver_type
+    let peeled_receiver = match receiver_type {
+        Type::Reference { inner, .. } => inner.as_ref(),
+        ty => ty,
+    };
+    if let Type::Integer(integer) = peeled_receiver
         && let Some(intrinsic) = rils_builtins::integer_method(&name)
     {
         return function_signature(
@@ -355,7 +374,7 @@ fn builtin_signature_at_call(
             rils_frontend::standard_library::integer_intrinsic_type(intrinsic, *integer),
         );
     }
-    if let Type::Float(float) = receiver_type
+    if let Type::Float(float) = peeled_receiver
         && let Some(intrinsic) = rils_builtins::float_method(&name)
     {
         return function_signature(
@@ -389,6 +408,7 @@ struct CallContext {
     open: usize,
     argument: usize,
     callee: Option<(usize, usize)>,
+    is_macro: bool,
 }
 
 fn call_context(text: &str, offset: usize) -> Option<CallContext> {
@@ -399,15 +419,26 @@ fn call_context(text: &str, offset: usize) -> Option<CallContext> {
 fn active_call<'a>(tokens: impl Iterator<Item = &'a Token>) -> Option<CallContext> {
     let mut stack = Vec::<Delimiter>::new();
     let mut identifier = None;
+    let mut macro_callee = None;
     for token in tokens {
         let previous = identifier.take();
+        let previous_macro = macro_callee.take();
         match token.kind {
             TokenKind::Identifier(_) => identifier = Some((token.span.start, token.span.end)),
-            TokenKind::LeftParen => stack.push(Delimiter::Call(CallContext {
-                open: token.span.start,
-                argument: 0,
-                callee: previous,
-            })),
+            TokenKind::Bang => macro_callee = previous,
+            TokenKind::LeftParen => {
+                let (callee, is_macro) = if previous_macro.is_some() {
+                    (previous_macro, true)
+                } else {
+                    (previous, false)
+                };
+                stack.push(Delimiter::Call(CallContext {
+                    open: token.span.start,
+                    argument: 0,
+                    callee,
+                    is_macro,
+                }));
+            }
             TokenKind::LeftBracket => stack.push(Delimiter::Bracket),
             TokenKind::LeftBrace => stack.push(Delimiter::Brace),
             TokenKind::Comma => {
@@ -428,6 +459,113 @@ fn active_call<'a>(tokens: impl Iterator<Item = &'a Token>) -> Option<CallContex
             Delimiter::Call(context) => Some(context),
             Delimiter::Bracket | Delimiter::Brace => None,
         })
+}
+
+fn macro_signature_help(
+    current_analysis: Option<&DocumentAnalysis>,
+    source: rils_frontend::SourceId,
+    text: &str,
+    context: &CallContext,
+) -> Option<Value> {
+    let (start, end) = context.callee?;
+    let name = text.get(start..end)?;
+    if let Some(definition) = rils_builtins::STANDARD_NATIVE_MACROS
+        .iter()
+        .find(|definition| definition.name == name)
+    {
+        let declaration = rils_builtins::macro_function(definition.target);
+        let return_type = declaration
+            .and_then(|decl| {
+                rils_frontend::standard_library::erased_standard_function_signature(decl.path)
+            })
+            .map(|sig| sig.return_type)
+            .unwrap_or(Type::Unit);
+        let parameters: Vec<&'static str> = if definition.format.is_some() {
+            if definition.min_arity == 0 {
+                vec!["template?: &str", "args: ..."]
+            } else {
+                vec!["template: &str", "args: ..."]
+            }
+        } else if definition.name == "assert" {
+            vec!["condition: bool", "message?: Display"]
+        } else {
+            vec!["args: ..."]
+        };
+        let label = format!("macro {name}!({}) -> {return_type}", parameters.join(", "));
+        let active_parameter = if parameters.is_empty() {
+            0
+        } else {
+            context.argument.min(parameters.len() - 1)
+        };
+        let mut signature = json!({
+            "label": label,
+            "parameters": parameters.iter().map(|param| json!({ "label": param })).collect::<Vec<_>>(),
+        });
+        if let Some(doc) = declaration
+            .map(|decl| decl.documentation)
+            .filter(|doc| !doc.is_empty())
+        {
+            signature["documentation"] = json!({
+                "kind": "markdown",
+                "value": doc,
+            });
+        }
+        return Some(json!({
+            "signatures": [signature],
+            "activeSignature": 0,
+            "activeParameter": active_parameter,
+        }));
+    }
+    // User-defined script macro in the current document: extract `macro name!(...)` header.
+    let def_span = current_analysis?.symbols.iter().find_map(|symbol| {
+        (symbol.kind == SymbolKind::Macro
+            && symbol.is_definition
+            && symbol.span.source == source
+            && symbol.name == name)
+            .then_some(symbol.span)
+    })?;
+    let rest = text.get(def_span.end..)?;
+    let open_rel = rest.find('(')?;
+    let mut depth = 0usize;
+    let mut close_rel = None;
+    for (index, ch) in rest[open_rel..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close_rel = Some(open_rel + index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close_rel = close_rel?;
+    let params_raw = rest[open_rel + 1..close_rel].trim();
+    let parameters: Vec<String> = if params_raw.is_empty() {
+        Vec::new()
+    } else {
+        params_raw
+            .split(',')
+            .map(|part| part.trim().to_owned())
+            .filter(|part| !part.is_empty())
+            .collect()
+    };
+    let label = format!("macro {name}!({})", parameters.join(", "));
+    let active_parameter = if parameters.is_empty() {
+        0
+    } else {
+        context.argument.min(parameters.len() - 1)
+    };
+    Some(json!({
+        "signatures": [{
+            "label": label,
+            "parameters": parameters.iter().map(|param| json!({ "label": param })).collect::<Vec<_>>(),
+        }],
+        "activeSignature": 0,
+        "activeParameter": active_parameter,
+    }))
 }
 
 enum Delimiter {
