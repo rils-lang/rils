@@ -296,6 +296,7 @@ impl Analyzer {
             }
             Stmt::Impl {
                 generic_parameters,
+                trait_name,
                 target,
                 associated_types,
                 methods,
@@ -329,6 +330,14 @@ impl Analyzer {
                             &method.name,
                             method.name_span,
                             SymbolKind::Method,
+                        );
+                        analyzer.owner_ids.record_method(
+                            crate::semantic::SourceMethodId::new(
+                                *span,
+                                trait_name.as_deref().unwrap_or_default(),
+                                &method.name,
+                            ),
+                            definition,
                         );
                         analyzer.owner_ids.record_body(definition, method.body.span);
                         analyzer.set_last_detail(impl_method_detail(method));

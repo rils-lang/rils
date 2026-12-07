@@ -88,6 +88,7 @@ impl Analyzer {
                         candidate.is_definition
                             && candidate.kind == SymbolKind::Method
                             && candidate.span == method.span
+                            && candidate.name == symbol.name
                     })
                     .and_then(|candidate| candidate.symbol_id);
                 updates.push((

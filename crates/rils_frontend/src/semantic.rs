@@ -76,6 +76,7 @@ pub struct DefinitionData {
 pub struct DefMap {
     definitions: HashMap<DefId, DefinitionData>,
     resolutions: HashMap<Span, DefId>,
+    methods: HashMap<SourceMethodId, DefId>,
     external_functions: HashMap<Span, crate::analysis::ExternalFunction>,
     bodies: HashMap<Span, BodyId>,
     definition_bodies: HashMap<DefId, BodyId>,
@@ -121,6 +122,9 @@ impl DefMap {
                 .resolutions
                 .insert(symbol.span, symbol.definition_id.unwrap_or(id));
         }
+        for (method, definition) in owners.methods {
+            result.methods.insert(method, definition);
+        }
         for (definition, body_span) in owners.bodies {
             let body = BodyId(definition);
             result.bodies.insert(body_span, body);
@@ -138,6 +142,10 @@ impl DefMap {
 
     pub fn resolution(&self, span: Span) -> Option<DefId> {
         self.resolutions.get(&span).copied()
+    }
+
+    pub fn method_resolution(&self, method: &SourceMethodId) -> Option<DefId> {
+        self.methods.get(method).copied()
     }
 
     pub fn external_function(&self, span: Span) -> Option<&crate::analysis::ExternalFunction> {
@@ -171,6 +179,7 @@ impl DefMap {
     pub(crate) fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
         self.resolutions.extend(other.resolutions);
+        self.methods.extend(other.methods);
         self.external_functions.extend(other.external_functions);
         self.bodies.extend(other.bodies);
         self.definition_bodies.extend(other.definition_bodies);
@@ -180,12 +189,17 @@ impl DefMap {
 
 #[derive(Default)]
 pub(crate) struct SemanticOwnerIds {
+    methods: Vec<(SourceMethodId, DefId)>,
     bodies: Vec<(DefId, Span)>,
     impls: Vec<(Span, ImplId)>,
     next_impl_by_source: HashMap<SourceId, u32>,
 }
 
 impl SemanticOwnerIds {
+    pub(crate) fn record_method(&mut self, method: SourceMethodId, definition: DefId) {
+        self.methods.push((method, definition));
+    }
+
     pub(crate) fn record_body(&mut self, definition: DefId, span: Span) {
         self.bodies.push((definition, span));
     }

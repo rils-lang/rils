@@ -1,0 +1,12 @@
+mod fake {
+    pub trait Debug {}
+    pub struct Hidden {
+        pub value: i32,
+    }
+    impl Debug for Hidden {}
+
+    #[derive(Debug)]
+    pub struct Outer {
+        pub hidden: Hidden,
+    }
+}

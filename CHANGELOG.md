@@ -106,6 +106,7 @@
 - 修复共享前端符号分析将已解析推导类型（如导入别名指向的标准库类型）按外层模块同名用户声明错误重绑定的问题，以及 HIR 在未标注返回类型的派生方法上因共享合成源码范围误取同位置其他方法返回类型的问题。
 - 修复一批解释器与字节码 VM 行为不一致与借用安全问题：`str::chars()`/`str::bytes()` 统一按 Rust 语义绑定 receiver 借用并在字节码 VM 中通过 `VmStrRef` 的 `BorrowHeader::child_count` 租约阻止存活期间原位修改 `VmString`；修复 `str::lines()` 在字节码 VM 误删末尾孤立 `\r`、MIR NLL 提前释放混入 `scope_cleanups` 导致 `continue` 误清外层引用、嵌套子表达式与 `while`/`for` 中 `break expr` 的类型检查/控制流传播差异、字节码赋值顺序（统一为先右值后左值）、导入的单位枚举变体作方法接收者（`use Color::Red; Red.code()`）以及解释器对临时值投影隐式 reborrow（如 `take_shared(make_holder(&mut x).r)`）的错误拒绝。
 - 修复 `rils-analyzer` 与 VS Code 插件若干 0.5 特性缺口：补齐 `&T`/`&mut T` 借用数值与宿主类型接收者的点号补全和签名提示、内置与用户宏（`format!`/`print!`/`println!`/`assert!` 等）的 `signatureHelp` 与补全文档、用户类型 `Type::` 固有 `impl` 关联函数/方法补全、缺失关键字（`static`/`macro`/`true`/`false`）补全与宿主方法文档换行转义，并在 VS Code 插件补齐 `keyword`/`macro` 语义 token scope 及 `impl Trait for &T`/`&[T]` 语法高亮。
+- 完善 `#[derive(Debug)]` 的跨模块与规范 trait 身份静态校验（改由 `NATIVE_DERIVES` 的 `fields(core::fmt::Debug)` 在解析后统一检查字段与泛型实例约束，生成规范 `core::fmt::Debug` / `core::fmt::Formatter` / `core::fmt::FormatError` 实现并修复模块内遮蔽 `trait Debug`、`Formatter` 或 `FormatError` 时的误匹配与误报）；同时修复同一结构体/枚举同时派生 `Clone` 与 `Default` 等多个 derive 时因共享合成 `Span` 导致类型推导、`DefMap`、`CallableDefinitions` 与 HIR 误混方法签名或目标实现（如 `T::default()` 误报期望 1 个参数）的问题。
 
 ## 0.4.0 - 2026-12-01
 

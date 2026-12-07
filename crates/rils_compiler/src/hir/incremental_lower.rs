@@ -564,7 +564,11 @@ impl ProgramLowerer {
         h.write_str(&format!("{:?}", decl.return_type));
         h.write_str(&format!("{:?}", decl.self_type));
         h.write_str(&format!("{:?}", decl.trait_type));
-        if let Some(def_id) = self.def_map.resolution(decl.name_span)
+        if let Some(def_id) = decl
+            .source_method
+            .as_ref()
+            .and_then(|method| self.def_map.method_resolution(method))
+            .or_else(|| self.def_map.resolution(decl.name_span))
             && let Some(def) = self.def_map.definition(def_id)
         {
             h.write_str(&format!("{:?}", def.inferred_type));

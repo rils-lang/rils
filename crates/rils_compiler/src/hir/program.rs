@@ -314,7 +314,11 @@ impl ProgramLowerer {
         let resolved_definitions = declarations
             .iter()
             .filter_map(|(function, declaration)| {
-                let definition = analysis.def_map.resolution(declaration.name_span)?;
+                let definition = declaration
+                    .source_method
+                    .as_ref()
+                    .and_then(|method| analysis.def_map.method_resolution(method))
+                    .or_else(|| analysis.def_map.resolution(declaration.name_span))?;
                 let callable = method_by_function
                     .get(function)
                     .copied()

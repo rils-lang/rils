@@ -1,0 +1,9 @@
+mod model;
+use model::Model;
+
+#[derive(Debug)]
+struct Envelope {
+    item: Model,
+}
+
+format!("{:?}", Envelope { item: Model { value: 42 } }) == "Envelope { item: model::Model { value: 42 } }"

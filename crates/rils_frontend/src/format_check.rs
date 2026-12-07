@@ -321,7 +321,7 @@ impl Checker<'_> {
             })
             .collect();
         self.declarations
-            .resolve(&ty.substitute(&bindings), &self.module)
+            .resolve_canonical(&ty.substitute(&bindings))
     }
 
     fn implements_strict(&self, ty: &Type, required: &str) -> bool {

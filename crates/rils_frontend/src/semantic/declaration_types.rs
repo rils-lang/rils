@@ -476,10 +476,12 @@ impl DeclarationTypeResolver {
                     trait_name: None,
                     generic_parameters,
                     methods,
+                    span,
                     ..
                 } => {
                     self.inherent_methods
                         .push(receivers::InherentImplementation {
+                            span: *span,
                             parameters: generic_parameters.clone(),
                             target: target.clone(),
                             methods: methods

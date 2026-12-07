@@ -1,0 +1,12 @@
+mod inner {
+    pub struct Secret {
+        pub value: i32,
+    }
+}
+
+use inner::Secret;
+
+#[derive(Debug)]
+struct Outer {
+    secret: Secret,
+}
