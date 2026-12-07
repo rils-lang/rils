@@ -217,23 +217,19 @@ impl DeclarationTypeResolver {
         candidates
     }
 
-    pub fn has_field(&self, mut target: &Type, field: &str) -> bool {
-        while let Type::Reference { inner, .. } = target {
-            target = inner;
-        }
-        matches!(target, Type::Named { name, .. } if self.fields.get(name).is_some_and(|fields| fields.members.contains_key(field)))
+    pub fn has_field(&self, target: &Type, field: &str) -> bool {
+        let target = self.peel_deref_for_field(target, field);
+        matches!(target, Type::Named { ref name, .. } if self.fields.get(name).is_some_and(|fields| fields.members.contains_key(field)))
     }
 
     pub(crate) fn resolved_record_field(
         &self,
-        mut target: &Type,
+        target: &Type,
         field: &str,
     ) -> Option<crate::semantic::ResolvedField> {
         use crate::semantic::{NominalOwner, ResolvedField};
-        while let Type::Reference { inner, .. } = target {
-            target = inner;
-        }
-        let Type::Named { name, .. } = target else {
+        let target = self.peel_deref_for_field(target, field);
+        let Type::Named { name, .. } = &target else {
             return None;
         };
         if let Some(record) = self.fields.get(name) {
@@ -249,7 +245,7 @@ impl DeclarationTypeResolver {
         if self.is_declared_type(name) {
             return None;
         }
-        let member = crate::standard_library::builtin_member_for_type(target, field)?;
+        let member = crate::standard_library::builtin_member_for_type(&target, field)?;
         if member.kind != rils_builtins::BuiltinMemberKind::Field {
             return None;
         }

@@ -266,6 +266,8 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         path: "core::ops",
         members: &[
             "Add",
+            "Deref",
+            "DerefMut",
             "Fn",
             "FnMut",
             "FnOnce",
@@ -275,6 +277,8 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         ],
         imports: &[
             ("Add", "Add"),
+            ("Deref", "Deref"),
+            ("DerefMut", "DerefMut"),
             ("Fn", "Fn"),
             ("FnMut", "FnMut"),
             ("FnOnce", "FnOnce"),

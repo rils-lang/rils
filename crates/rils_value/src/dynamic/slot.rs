@@ -44,6 +44,15 @@ impl DynamicSlot {
     pub fn project(&self, mutable: bool) -> Result<DynamicProjection, String> {
         DynamicProjection::new(self.owner.clone(), Vec::new(), mutable)
     }
+
+    /// Consume the slot and return its owned value when no lexical projection is active.
+    pub fn into_inner(self) -> Result<DynamicValue, String> {
+        let value = self.owner.into_value().map_err(|failure| failure.1)?;
+        if value.has_active_references()? {
+            return Err("cannot move a referenced native value out of a slot".into());
+        }
+        Ok(value)
+    }
 }
 
 /// An owned projection keeps both the stable owner and its lexical lease alive.

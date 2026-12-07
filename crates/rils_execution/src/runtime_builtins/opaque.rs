@@ -89,10 +89,31 @@ impl Call {
         site: &super::MemberSite,
         value: &Value,
     ) -> Result<Self, String> {
+        Self::borrowed_with_mode::<R>(site, value, rils_builtins::ReceiverMode::Shared)
+    }
+
+    pub(super) fn borrowed_mut<R: OpaqueNative>(
+        site: &super::MemberSite,
+        value: &Value,
+    ) -> Result<Self, String> {
+        if !value
+            .as_reference()
+            .is_some_and(|reference| reference.mutable)
+        {
+            return Err("mutable opaque call requires a mutable reference receiver".into());
+        }
+        Self::borrowed_with_mode::<R>(site, value, rils_builtins::ReceiverMode::Mutable)
+    }
+
+    fn borrowed_with_mode<R: OpaqueNative>(
+        site: &super::MemberSite,
+        value: &Value,
+        expected_mode: rils_builtins::ReceiverMode,
+    ) -> Result<Self, String> {
         let (owner, member) = signature::member::<R>(site)?;
         signature::validate_arity(member, 1, true)?;
-        if member.receiver != Some(rils_builtins::ReceiverMode::Shared) {
-            return Err("opaque borrowed call requires a shared receiver declaration".into());
+        if member.receiver != Some(expected_mode) {
+            return Err("opaque borrowed call receiver mode differs from its declaration".into());
         }
         let mut codec = NativeRecordCodec::new().with_owned_conversion();
         let receiver = Self::borrow_receiver::<R>(value, &mut codec)?;

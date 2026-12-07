@@ -38,6 +38,12 @@ pub trait SlotCopy<T> {
     fn copy(&self) -> Self::CopyOutput;
 }
 
+/// Consume the slot and return its contained value.
+pub trait SlotIntoInner<T>: Sized {
+    type IntoInnerOutput;
+    fn into_inner(self) -> Self::IntoInnerOutput;
+}
+
 /// Project a stored value without choosing a borrow representation for the backend.
 pub trait SlotBorrow<T> {
     type BorrowOutput<'a>
@@ -104,6 +110,20 @@ impl<T> SlotBorrow<T> for std::cell::RefCell<T> {
     }
 }
 
+impl<T> SlotNew<T> for std::boxed::Box<T> {
+    type NewOutput<R> = R;
+    fn new<R>(value: T, wrap: impl FnOnce(Self) -> R) -> R {
+        wrap(Self::new(value))
+    }
+}
+
+impl<T> SlotIntoInner<T> for std::boxed::Box<T> {
+    type IntoInnerOutput = T;
+    fn into_inner(self) -> T {
+        *self
+    }
+}
+
 impl SlotNew<DynamicValue> for DynamicSlot {
     type NewOutput<R> = Result<R, String>;
     fn new<R>(value: DynamicValue, wrap: impl FnOnce(Self) -> R) -> Result<R, String> {
@@ -126,6 +146,13 @@ impl SlotCopy<DynamicValue> for DynamicSlot {
     type CopyOutput = Result<DynamicValue, String>;
     fn copy(&self) -> Self::CopyOutput {
         DynamicSlot::copy(self)
+    }
+}
+
+impl SlotIntoInner<DynamicValue> for DynamicSlot {
+    type IntoInnerOutput = Result<DynamicValue, String>;
+    fn into_inner(self) -> Self::IntoInnerOutput {
+        DynamicSlot::into_inner(self)
     }
 }
 

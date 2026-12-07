@@ -1,0 +1,5 @@
+fn bad() -> &i32 {
+    let b = Box::new(1);
+    &*b
+}
+bad()

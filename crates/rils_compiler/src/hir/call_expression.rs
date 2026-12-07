@@ -372,8 +372,9 @@ impl<'a> FunctionLowerer<'a> {
                 let receiver = receiver.ok_or_else(|| {
                     CompileError::unsupported("native method requires a receiver", *span)
                 })?;
-                let receiver = self.method_receiver_for_depth(
+                let receiver = self.method_receiver_for_member(
                     object,
+                    name,
                     match receiver {
                         rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
                         rils_builtins::ReceiverMode::Shared => {
@@ -424,7 +425,12 @@ impl<'a> FunctionLowerer<'a> {
             }) = resolved_call
             {
                 let mut lowered = Vec::with_capacity(arguments.len() + 1);
-                lowered.push(self.method_receiver_for_depth(object, ReceiverMode::Owned, 0)?);
+                lowered.push(self.method_receiver_for_member(
+                    object,
+                    name,
+                    ReceiverMode::Owned,
+                    0,
+                )?);
                 lowered.extend(
                     arguments
                         .iter()

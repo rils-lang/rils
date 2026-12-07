@@ -1,0 +1,7 @@
+fn check() -> i32 {
+    let mut b = Box::new(1);
+    let r = &*b;
+    *b = 2;
+    *r
+}
+check()

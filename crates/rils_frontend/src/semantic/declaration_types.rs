@@ -14,6 +14,7 @@ mod bound_projections;
 mod builtin_impls;
 mod completion;
 mod defaults;
+mod deref;
 mod derived_fields;
 mod functions;
 mod impl_matching;

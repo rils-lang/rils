@@ -539,6 +539,9 @@ impl<'a> Checker<'a> {
 
     fn place_path(&self, expression: &Expr) -> Option<PlacePath> {
         let expr_types = self.expression_types;
+        let declarations = self.declaration_types;
+        let assumptions = &self.generic_assumptions;
+        let module_path = &self.module_path;
         build_place_path(
             expression,
             |name| {
@@ -548,6 +551,14 @@ impl<'a> Checker<'a> {
             },
             |expr| self.data_place(expr).map(|(path, _)| path.to_owned()),
             &|expr| expr_types.get(expr),
+            &|ty| {
+                let resolved = declarations.resolve(&ty.substitute(assumptions), module_path);
+                declarations.deref_target(&resolved)
+            },
+            &|ty, field| {
+                let resolved = declarations.resolve(&ty.substitute(assumptions), module_path);
+                declarations.has_direct_field(&resolved, field)
+            },
         )
     }
 
@@ -877,10 +888,19 @@ impl<'a> Checker<'a> {
                     self.lookup(&root)
                         .is_some_and(|binding| !self.place_allows_mutation(target, binding.mutable))
                 } else {
-                    matches!(
-                        self.expression_types.get(operand),
-                        Some(Type::Reference { mutable: false, .. })
-                    )
+                    self.expression_types.get(operand).is_some_and(|ty| {
+                        let resolved = self
+                            .declaration_types
+                            .resolve(&ty.substitute(&self.generic_assumptions), &self.module_path);
+                        match resolved {
+                            Type::Reference { mutable: false, .. } => true,
+                            Type::Reference { mutable: true, .. } => false,
+                            other => {
+                                self.declaration_types.deref_target(&other).is_some()
+                                    && !self.declaration_types.implements_deref_mut(&other)
+                            }
+                        }
+                    })
                 };
                 if immutable {
                     self.diagnostic(

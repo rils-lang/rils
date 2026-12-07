@@ -8,8 +8,16 @@ pub(super) enum Output {
     Reference(bool),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Receiver {
+    None,
+    Owned,
+    Shared,
+    Mutable,
+}
+
 pub(super) struct Signature {
-    pub shared: bool,
+    pub receiver: Receiver,
     pub has_input: bool,
     pub output: Output,
     pub fallible: bool,
@@ -20,24 +28,24 @@ impl Signature {
         let unsupported = || {
             Error::new_spanned(
                 &method.sig,
-                "slot method requires T -> Self, &self with T -> ()/T, or &self -> T/&T/&mut T",
+                "slot method requires T -> Self, self -> T, &self with T -> ()/T, &self -> T/&T/&mut T, or &mut self -> &mut T",
             )
         };
         if !method.sig.generics.params.is_empty() || method.sig.generics.where_clause.is_some() {
             return Err(unsupported());
         }
-        let receiver = method.sig.receiver();
-        let shared = receiver.is_some();
-        if receiver
-            .is_some_and(|receiver| receiver.reference.is_none() || receiver.mutability.is_some())
-        {
-            return Err(unsupported());
-        }
+        let receiver = match method.sig.receiver() {
+            None => Receiver::None,
+            Some(receiver) if receiver.reference.is_none() => Receiver::Owned,
+            Some(receiver) if receiver.mutability.is_some() => Receiver::Mutable,
+            Some(_) => Receiver::Shared,
+        };
+        let has_receiver = receiver != Receiver::None;
         let inputs = method
             .sig
             .inputs
             .iter()
-            .skip(usize::from(shared))
+            .skip(usize::from(has_receiver))
             .collect::<Vec<_>>();
         let has_input = match inputs.as_slice() {
             [] => false,
@@ -66,16 +74,22 @@ impl Signature {
             _ => return Err(unsupported()),
         };
         let valid = matches!(
-            (&output, shared, has_input),
-            (Output::SelfType, false, true)
-                | (Output::Unit | Output::Element, true, true)
-                | (Output::Element | Output::Reference(_), true, false)
+            (&output, receiver, has_input),
+            (Output::SelfType, Receiver::None, true)
+                | (Output::Element, Receiver::Owned, false)
+                | (Output::Unit | Output::Element, Receiver::Shared, true)
+                | (
+                    Output::Element | Output::Reference(_),
+                    Receiver::Shared,
+                    false
+                )
+                | (Output::Reference(true), Receiver::Mutable, false)
         );
         if !valid {
             return Err(unsupported());
         }
         Ok(Self {
-            shared,
+            receiver,
             has_input,
             output,
             fallible: override_type.is_some(),

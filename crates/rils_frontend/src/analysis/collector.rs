@@ -67,10 +67,10 @@ impl Analyzer {
                 continue;
             };
             let fields = self.result.declared_fields(receiver_type);
-            let receiver_type = match receiver_type {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                receiver_type => receiver_type,
-            };
+            let (resolved_receiver, _) = self
+                .declaration_types
+                .resolve_member_target(receiver_type, &symbol.name);
+            let receiver_type = &resolved_receiver;
             if let Some(span) = self
                 .declaration_types
                 .source_method_span(receiver_type, &symbol.name)

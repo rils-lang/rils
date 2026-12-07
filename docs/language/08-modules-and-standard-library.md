@@ -300,7 +300,7 @@ prelude
 
 `core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供内置宏入口（`assert!`、`format!`、`print!`、`println!`）。
 
-`core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出。`core::rc::Rc<T>`
+`core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出，并实现 `core::ops::Deref<Target = T>` 与 `core::ops::DerefMut`：支持通过 `*b` 读取 Copy 内容、`*b = value` 原位替换内部值、`&*b`/`&mut *b` 显式借用内部存储，以及自动解引用访问字段、元组/集合索引与内部方法（同时遵守可变性、独占可变借用、NLL 释放与词法逃逸规则；非 Copy 值不能通过 `*b` 移出，消费取出请使用 `into_inner()`）。用户自定义类型同样可实现 `core::ops::Deref` / `core::ops::DerefMut` 以支持解引用与自动成员查找。`core::rc::Rc<T>`
 使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；
 Weak 也支持显式 `clone`，`upgrade` 在仍有拥有者时返回 `Some(Rc<T>)`，否则返回 `None`。
 克隆 Rc/Weak 只复制句柄，不要求内部的 T 实现 Clone。

@@ -368,10 +368,8 @@ impl Inferencer<'_> {
                 let object = self.expression(object, returns);
                 let index_type = self.expression(index, returns);
                 self.unify(&index_type, &Type::USIZE);
-                let object = match object {
-                    Type::Reference { inner, .. } => *inner,
-                    object => object,
-                };
+                let resolved_object = self.resolve_type(&object);
+                let object = self.declaration_types.peel_deref_chain(&resolved_object);
                 match object {
                     Type::Array { element, .. }
                     | Type::ArrayParameter { element, .. }
@@ -474,10 +472,17 @@ impl Inferencer<'_> {
                     let operand = self.expression(operand, returns);
                     self.unary_output(*operator, operand)
                 }
-                UnaryOp::Dereference => match self.expression(operand, returns) {
-                    Type::Reference { inner, .. } => *inner,
-                    _ => Type::Unknown,
-                },
+                UnaryOp::Dereference => {
+                    let operand_ty = self.expression(operand, returns);
+                    let resolved = self.resolve_type(&operand_ty);
+                    match resolved {
+                        Type::Reference { inner, .. } => *inner,
+                        other => self
+                            .declaration_types
+                            .deref_target(&other)
+                            .unwrap_or(Type::Unknown),
+                    }
+                }
             },
             Expr::Binary {
                 left,

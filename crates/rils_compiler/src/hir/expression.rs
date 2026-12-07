@@ -220,6 +220,16 @@ impl<'a> FunctionLowerer<'a> {
                 if let Some(value) = self.builtin_impl_value(expression)? {
                     return Ok(value);
                 }
+                if self.contains_deref_trait(expression) {
+                    let (target_ref, target_ty) = self.lower_place_to_ref(expression, false)?;
+                    return Ok(HirExpression::Unary {
+                        operator: UnaryOp::Dereference,
+                        operand: Box::new(target_ref),
+                        numeric: None,
+                        result_type: target_ty,
+                        span: expression.span(),
+                    });
+                }
                 self.projected_operand(expression, None)
             }
             Expr::Assign {
@@ -241,17 +251,35 @@ impl<'a> FunctionLowerer<'a> {
                         span: *span,
                     })
                 }
-                Expr::Index { .. } | Expr::Member { .. } => Ok(HirExpression::AssignPlace {
-                    place: self.place(target)?,
-                    value: Box::new(self.expression(value)?),
-                    span: *span,
-                }),
+                Expr::Index { .. } | Expr::Member { .. } => {
+                    if self.contains_deref_trait(target) {
+                        let (target_ref, _) = self.lower_place_to_ref(target, true)?;
+                        Ok(HirExpression::AssignDereference {
+                            reference: Box::new(target_ref),
+                            value: Box::new(self.expression(value)?),
+                            span: *span,
+                        })
+                    } else {
+                        Ok(HirExpression::AssignPlace {
+                            place: self.place(target)?,
+                            value: Box::new(self.expression(value)?),
+                            span: *span,
+                        })
+                    }
+                }
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
                 } => {
-                    if self.is_local_place_root(target) {
+                    if self.contains_deref_trait(target) {
+                        let (target_ref, _) = self.lower_place_to_ref(target, true)?;
+                        Ok(HirExpression::AssignDereference {
+                            reference: Box::new(target_ref),
+                            value: Box::new(self.expression(value)?),
+                            span: *span,
+                        })
+                    } else if self.is_local_place_root(target) {
                         Ok(HirExpression::AssignPlace {
                             place: self.place(target)?,
                             value: Box::new(self.expression(value)?),
@@ -275,6 +303,16 @@ impl<'a> FunctionLowerer<'a> {
                 operand,
                 span,
             } => {
+                if *operator == UnaryOp::Dereference && self.contains_deref_trait(expression) {
+                    let (target_ref, target_ty) = self.lower_place_to_ref(expression, false)?;
+                    return Ok(HirExpression::Unary {
+                        operator: UnaryOp::Dereference,
+                        operand: Box::new(target_ref),
+                        numeric: None,
+                        result_type: target_ty,
+                        span: *span,
+                    });
+                }
                 if *operator == UnaryOp::Dereference && self.is_local_place_root(expression) {
                     return Ok(HirExpression::Place {
                         place: self.place(expression)?,
@@ -341,44 +379,50 @@ impl<'a> FunctionLowerer<'a> {
                 mutable,
                 target,
                 span,
-            } => match target.as_ref() {
-                Expr::Variable { .. } | Expr::Path { .. } => {
-                    let local = self.place(target)?.local;
-                    Ok(HirExpression::BorrowLocal {
-                        local,
-                        mutable: *mutable,
-                        span: *span,
-                    })
+            } => {
+                if self.contains_deref_trait(target) {
+                    let (target_ref, _) = self.lower_place_to_ref(target, *mutable)?;
+                    return Ok(target_ref);
                 }
-                Expr::Index { .. } | Expr::Member { .. } => Ok(HirExpression::BorrowPlace {
-                    place: self.place(target)?,
-                    mutable: *mutable,
-                    span: *span,
-                }),
-                Expr::Unary {
-                    operator: UnaryOp::Dereference,
-                    operand,
-                    ..
-                } => {
-                    if self.is_local_place_root(target) {
-                        Ok(HirExpression::BorrowPlace {
-                            place: self.place(target)?,
-                            mutable: *mutable,
-                            span: *span,
-                        })
-                    } else {
-                        Ok(HirExpression::Reborrow {
-                            reference: Box::new(self.expression(operand)?),
+                match target.as_ref() {
+                    Expr::Variable { .. } | Expr::Path { .. } => {
+                        let local = self.place(target)?.local;
+                        Ok(HirExpression::BorrowLocal {
+                            local,
                             mutable: *mutable,
                             span: *span,
                         })
                     }
+                    Expr::Index { .. } | Expr::Member { .. } => Ok(HirExpression::BorrowPlace {
+                        place: self.place(target)?,
+                        mutable: *mutable,
+                        span: *span,
+                    }),
+                    Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        operand,
+                        ..
+                    } => {
+                        if self.is_local_place_root(target) {
+                            Ok(HirExpression::BorrowPlace {
+                                place: self.place(target)?,
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        } else {
+                            Ok(HirExpression::Reborrow {
+                                reference: Box::new(self.expression(operand)?),
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        }
+                    }
+                    _ => Err(CompileError::unsupported(
+                        "borrow place is not supported by the bytecode backend yet",
+                        *span,
+                    )),
                 }
-                _ => Err(CompileError::unsupported(
-                    "borrow place is not supported by the bytecode backend yet",
-                    *span,
-                )),
-            },
+            }
             Expr::Binary {
                 left,
                 operator,

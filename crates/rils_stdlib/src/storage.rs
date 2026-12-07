@@ -10,7 +10,7 @@ mod sum;
 pub use sum::SumBranch;
 
 mod slot;
-pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};
+pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotIntoInner, SlotNew, SlotReplace};
 
 mod access;
 mod structural;

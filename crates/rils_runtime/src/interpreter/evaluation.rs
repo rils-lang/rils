@@ -40,7 +40,13 @@ impl Interpreter {
         {
             if self.is_storage_place_root(expression, &environment) {
                 return self
-                    .resolve_deref_operand(expression, &environment, expression.span(), false)?
+                    .resolve_deref_operand(
+                        expression,
+                        &environment,
+                        expression.span(),
+                        false,
+                        mutable,
+                    )?
                     .borrow(mutable, expression.span());
             }
             let value = self.evaluate_raw(expression, environment)?;
@@ -236,6 +242,17 @@ impl Interpreter {
                 let field = self.field_access(expression, name);
                 if field.declared.is_some() {
                     let owner = self.value_place(object, &environment, *span)?;
+                    let owner = self.peel_place_deref_traits(
+                        owner,
+                        false,
+                        |ty| {
+                            let env = environment.borrow();
+                            let decls = env.declaration_types();
+                            !decls.has_direct_field(ty, name) && decls.deref_step(ty).is_some()
+                        },
+                        &environment,
+                        *span,
+                    )?;
                     self.read_field(owner, &field, &environment, *span)
                 } else {
                     self.evaluate_member(object, &field, *span, environment)
@@ -262,7 +279,7 @@ impl Interpreter {
                 span,
             } => {
                 let value = self.evaluate(value, environment.clone())?;
-                let place = self.resolve_place(target, &environment, *span)?;
+                let place = self.resolve_place_for_write(target, &environment, *span)?;
                 place.assign(value, *span)?;
                 Ok(Value::from(rils_execution::value::native_unit()))
             }
@@ -271,7 +288,7 @@ impl Interpreter {
                 target,
                 span,
             } => self
-                .resolve_place(target, &environment, *span)?
+                .resolve_place_with_mutability(target, &environment, *span, false, *mutable)?
                 .borrow(*mutable, *span),
             Expr::Unary {
                 operator,
@@ -280,7 +297,13 @@ impl Interpreter {
             } => {
                 if *operator == UnaryOp::Dereference {
                     return self
-                        .resolve_place(expression, &environment, *span)?
+                        .resolve_place_with_mutability(
+                            expression,
+                            &environment,
+                            *span,
+                            true,
+                            false,
+                        )?
                         .read(*span);
                 }
                 let value = self.evaluate(operand, environment.clone())?;

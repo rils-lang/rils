@@ -1,0 +1,7 @@
+fn check() -> i32 {
+    let b = Box::new(1);
+    let r = &*b;
+    let v = b.into_inner();
+    *r + v
+}
+check()

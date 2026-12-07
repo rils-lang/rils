@@ -23,7 +23,11 @@ impl<'a> FunctionLowerer<'a> {
         };
         let owner = member.map_or_else(
             || owner.clone(),
-            |member| self.declaration_types.member_target(&owner, member).clone(),
+            |member| {
+                self.declaration_types
+                    .resolve_member_target(&owner, member)
+                    .0
+            },
         );
         let mut actual = Vec::new();
         if let Some(receiver) = method.receiver {

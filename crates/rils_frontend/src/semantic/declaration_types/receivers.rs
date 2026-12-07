@@ -309,35 +309,36 @@ impl DeclarationTypeResolver {
 
     /// Select by the concrete receiver and full trait instance. A missing or
     /// ambiguous method has no ownership effect inferred from its spelling.
-    pub(crate) fn member_receiver_mode(
+    pub fn member_receiver_mode(
         &self,
         receiver: &Type,
         member: &str,
         arguments: Option<&[Type]>,
     ) -> Option<ReceiverMode> {
-        let target = self.member_target(receiver, member);
-        if self.has_field(target, member) {
+        let (target, crossed_deref) = self.resolve_member_target(receiver, member);
+        if self.has_field(&target, member) {
             return None;
         }
         let mut methods = self.inherent_methods.iter().filter_map(|implementation| {
             implementation
-                .matching_method(self, target, member)
+                .matching_method(self, &target, member)
                 .map(|(method, _)| method.receiver)
         });
         if let Some(mode) = methods.next() {
             return methods.next().is_none().then_some(mode).flatten();
         }
-        if let Some((_, mode)) = self.builtin_impl_method(receiver, None, member) {
+        let impl_receiver = if crossed_deref { &target } else { receiver };
+        if let Some((_, mode)) = self.builtin_impl_method(impl_receiver, None, member) {
             return Some(mode);
         }
-        if let Type::BoundVariable { bounds, .. } = target {
-            let candidates = self.bound_member_candidates(bounds, target, member);
+        if let Type::BoundVariable { bounds, .. } = &target {
+            let candidates = self.bound_member_candidates(bounds, &target, member);
             let [(required, _)] = candidates.as_slice() else {
                 return None;
             };
             return self.trait_receiver_mode(required, member);
         }
-        if let Some(candidates) = self.member_candidates(target, member) {
+        if let Some(candidates) = self.member_candidates(&target, member) {
             let mut eligible = candidates
                 .iter()
                 .filter(|(_, result)| *result == TraitObligation::Satisfied);
@@ -349,7 +350,7 @@ impl DeclarationTypeResolver {
                 };
             }
             if let Some(arguments) = arguments {
-                let candidates = self.member_call_candidates(target, member, arguments);
+                let candidates = self.member_call_candidates(&target, member, arguments);
                 let [(required, _)] = candidates.as_slice() else {
                     return None;
                 };
@@ -357,8 +358,8 @@ impl DeclarationTypeResolver {
             }
             return None;
         }
-        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
-            return crate::standard_library::builtin_receiver_mode(receiver, member);
+        if !matches!(&target, Type::Named { name, .. } if self.is_declared_type(name)) {
+            return crate::standard_library::builtin_receiver_mode(impl_receiver, member);
         }
         None
     }

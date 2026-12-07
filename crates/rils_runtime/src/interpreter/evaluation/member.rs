@@ -12,6 +12,23 @@ impl Interpreter {
         if let Some(value) = self.evaluate_bound_member(object, name, span, &environment)? {
             return Ok(value);
         }
+        if let Some((place, mode)) = self.deref_member_receiver(object, name, &environment, span)? {
+            let receiver = match mode {
+                Some(rils_builtins::ReceiverMode::Owned) => place.read(span)?,
+                Some(rils_builtins::ReceiverMode::Mutable) => place.borrow(true, span)?,
+                Some(rils_builtins::ReceiverMode::Shared) => place.borrow(false, span)?,
+                None => {
+                    if name.parse::<usize>().is_ok() {
+                        return self.read_field(place, field, &environment, span);
+                    }
+                    place.borrow(false, span)?
+                }
+            };
+            if let Some(member) = native_trait_member(&receiver, name, &environment) {
+                return bind_native_trait_member(receiver, member, span);
+            }
+            return self.resolve_member(receiver, field, span);
+        }
         if let Expr::Variable {
             name: variable_name,
             ..

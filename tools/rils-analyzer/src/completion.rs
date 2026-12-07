@@ -146,117 +146,116 @@ impl Server {
                             }),
                     );
                 }
-                let peeled_receiver = match receiver_type {
-                    Type::Reference { inner, .. } => inner.as_ref(),
-                    ty => ty,
-                };
-                if let Type::Named { name, arguments } = peeled_receiver
-                    && arguments.is_empty()
-                    && (name == "HostHandle" || host.host_type(name).is_some())
-                {
-                    inherent_items.extend(
-                        host
-                        .receiver_methods(name)
-                        .into_iter()
-                        .filter_map(|function| {
-                            let (_, name) = function.name.rsplit_once("::")?;
-                            name.starts_with(&member_prefix).then(|| {
-                                let detail = host_function_detail(name, function);
-                                json!({
-                                    "label": detail,
-                                    "filterText": name,
-                                    "insertText": name,
-                                    "kind": 2,
-                                    "detail": detail,
-                                    "documentation": {
-                                        "kind": "markdown",
-                                        "value": format!("Host method receiver: `{}`\n\nCapability: `{}`", function.receiver.unwrap().as_str(), function.capability)
-                                    }
-                                })
-                            })
-                        }),
-                    );
-                    inherent_items.sort_by(|left, right| {
-                        left["label"].as_str().cmp(&right["label"].as_str())
-                    });
-                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
-                    return Ok(json!(inherent_items));
-                }
-                if peeled_receiver.is_integer() {
-                    let items = rils_builtins::INTEGER_INTRINSICS
-                        .iter()
-                        .filter(|item| {
-                            item.kind == rils_builtins::IntrinsicKind::Method
-                                && item.name.starts_with(&member_prefix)
-                        })
-                        .map(|item| intrinsic_completion(item, peeled_receiver))
-                        .collect::<Vec<_>>();
-                    inherent_items.extend(items);
-                    inherent_items.sort_by(|left, right| {
-                        left["label"].as_str().cmp(&right["label"].as_str())
-                    });
-                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
-                    return Ok(json!(inherent_items));
-                }
-                if peeled_receiver.is_float() {
-                    let items = rils_builtins::FLOAT_INTRINSICS
-                        .iter()
-                        .filter(|item| item.name.starts_with(&member_prefix))
-                        .map(|item| intrinsic_completion(item, peeled_receiver))
-                        .collect::<Vec<_>>();
-                    inherent_items.extend(items);
-                    if let Some(owner) =
-                        rils_frontend::standard_library::builtin_owner_name(peeled_receiver)
-                        && let Some(declaration) = rils_builtins::builtin(owner)
+                let mut candidate_types = Vec::new();
+                let mut current = receiver_type.clone();
+                let mut is_outer = true;
+                for _ in 0..32 {
+                    candidate_types.push((current.clone(), is_outer));
+                    is_outer = false;
+                    let unwrapped = match &current {
+                        Type::Reference { inner, .. } => inner.as_ref(),
+                        other => other,
+                    };
+                    if let Type::Named { name, arguments } = unwrapped
+                        && matches!(name.as_str(), "Box" | "core::boxed::Box")
+                        && arguments.len() == 1
                     {
+                        current = arguments[0].clone();
+                    } else {
+                        break;
+                    }
+                }
+                for (candidate, outer) in &candidate_types {
+                    let peeled_candidate = match candidate {
+                        Type::Reference { inner, .. } => inner.as_ref(),
+                        ty => ty,
+                    };
+                    if let Type::Named { name, arguments } = peeled_candidate
+                        && arguments.is_empty()
+                        && (name == "HostHandle" || host.host_type(name).is_some())
+                    {
+                        inherent_items.extend(host.receiver_methods(name).into_iter().filter_map(
+                            |function| {
+                                let (_, name) = function.name.rsplit_once("::")?;
+                                name.starts_with(&member_prefix).then(|| {
+                                    let detail = host_function_detail(name, function);
+                                    json!({
+                                        "label": detail,
+                                        "filterText": name,
+                                        "insertText": name,
+                                        "kind": 2,
+                                        "detail": detail,
+                                        "documentation": {
+                                            "kind": "markdown",
+                                            "value": format!("Host method receiver: `{}`\n\nCapability: `{}`", function.receiver.unwrap().as_str(), function.capability)
+                                        }
+                                    })
+                                })
+                            },
+                        ));
+                    } else if peeled_candidate.is_integer() {
                         inherent_items.extend(
-                            declaration
-                                .members
+                            rils_builtins::INTEGER_INTRINSICS
                                 .iter()
+                                .filter(|item| {
+                                    item.kind == rils_builtins::IntrinsicKind::Method
+                                        && item.name.starts_with(&member_prefix)
+                                })
+                                .map(|item| intrinsic_completion(item, peeled_candidate)),
+                        );
+                    } else if peeled_candidate.is_float() {
+                        inherent_items.extend(
+                            rils_builtins::FLOAT_INTRINSICS
+                                .iter()
+                                .filter(|item| item.name.starts_with(&member_prefix))
+                                .map(|item| intrinsic_completion(item, peeled_candidate)),
+                        );
+                        if let Some(owner) =
+                            rils_frontend::standard_library::builtin_owner_name(peeled_candidate)
+                            && let Some(declaration) = rils_builtins::builtin(owner)
+                        {
+                            inherent_items.extend(
+                                declaration
+                                    .members
+                                    .iter()
+                                    .filter(|member| {
+                                        member.kind == rils_builtins::BuiltinMemberKind::Method
+                                            && member.name.starts_with(&member_prefix)
+                                            && rils_frontend::standard_library::builtin_member_for_type(
+                                                candidate,
+                                                member.name,
+                                            )
+                                            .is_some()
+                                    })
+                                    .filter_map(|member| {
+                                        builtin_member_completion(peeled_candidate, member)
+                                    }),
+                            );
+                        }
+                    } else if let Some(owner) =
+                        rils_frontend::standard_library::builtin_owner_name(candidate)
+                    {
+                        let extra_owner = (owner == "string").then_some("str");
+                        inherent_items.extend(
+                            rils_builtins::builtin(owner)
+                                .into_iter()
+                                .chain(extra_owner.and_then(rils_builtins::builtin))
+                                .flat_map(|declaration| declaration.members)
                                 .filter(|member| {
                                     member.kind == rils_builtins::BuiltinMemberKind::Method
                                         && member.name.starts_with(&member_prefix)
+                                        && (*outer
+                                            || member.receiver
+                                                != Some(rils_builtins::ReceiverMode::Owned))
                                         && rils_frontend::standard_library::builtin_member_for_type(
-                                            receiver_type,
+                                            candidate,
                                             member.name,
                                         )
                                         .is_some()
                                 })
-                                .filter_map(|member| {
-                                    builtin_member_completion(peeled_receiver, member)
-                                }),
+                                .filter_map(|member| builtin_member_completion(candidate, member)),
                         );
                     }
-                    inherent_items.sort_by(|left, right| {
-                        left["label"].as_str().cmp(&right["label"].as_str())
-                    });
-                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
-                    return Ok(json!(inherent_items));
-                }
-                let owner = rils_frontend::standard_library::builtin_owner_name(receiver_type);
-                if let Some(owner) = owner {
-                    let extra_owner = (owner == "string").then_some("str");
-                    inherent_items.extend(
-                        rils_builtins::builtin(owner)
-                            .into_iter()
-                            .chain(extra_owner.and_then(rils_builtins::builtin))
-                            .flat_map(|declaration| declaration.members)
-                            .filter(|member| {
-                                member.kind == rils_builtins::BuiltinMemberKind::Method
-                                    && member.name.starts_with(&member_prefix)
-                                    && rils_frontend::standard_library::builtin_member_for_type(
-                                        receiver_type,
-                                        member.name,
-                                    )
-                                    .is_some()
-                            })
-                            .filter_map(|member| builtin_member_completion(receiver_type, member)),
-                    );
-                    inherent_items.sort_by(|left, right| {
-                        left["label"].as_str().cmp(&right["label"].as_str())
-                    });
-                    inherent_items.dedup_by(|left, right| left["label"] == right["label"]);
-                    return Ok(json!(inherent_items));
                 }
                 inherent_items
                     .sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));

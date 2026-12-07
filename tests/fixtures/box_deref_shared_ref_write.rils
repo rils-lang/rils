@@ -1,0 +1,6 @@
+fn check() {
+    let mut b = Box::new(1);
+    let r = &b;
+    **r = 2;
+}
+check()

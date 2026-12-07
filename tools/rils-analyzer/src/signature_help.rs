@@ -131,10 +131,7 @@ impl Server {
         if let Some(analysis) = analysis
             && let Some((name, receiver_type)) = member_call_receiver(analysis, source, text, open)
         {
-            let receiver_type = match receiver_type {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                receiver_type => receiver_type,
-            };
+            let receiver_type = peel_receiver_box_and_refs(receiver_type);
             if let Type::Named {
                 name: receiver_type,
                 arguments,
@@ -273,10 +270,7 @@ fn semantic_signature_at_call(
         }
         rils_frontend::ResolvedCall::NumericIntrinsic { symbol, .. } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
-            let receiver_type = match receiver_type {
-                Type::Reference { inner, .. } => inner.as_ref(),
-                ty => ty,
-            };
+            let receiver_type = peel_receiver_box_and_refs(receiver_type);
             let intrinsic = rils_builtins::intrinsic(symbol)?;
             let member_type = match receiver_type {
                 Type::Integer(integer) => {
@@ -355,6 +349,21 @@ fn member_call_receiver<'a>(
     Some((name, receiver_type))
 }
 
+fn peel_receiver_box_and_refs(mut ty: &Type) -> &Type {
+    for _ in 0..32 {
+        match ty {
+            Type::Reference { inner, .. } => ty = inner.as_ref(),
+            Type::Named { name, arguments }
+                if matches!(name.as_str(), "Box" | "core::boxed::Box") && arguments.len() == 1 =>
+            {
+                ty = &arguments[0];
+            }
+            _ => break,
+        }
+    }
+    ty
+}
+
 fn builtin_signature_at_call(
     analysis: &DocumentAnalysis,
     source: rils_frontend::SourceId,
@@ -362,10 +371,12 @@ fn builtin_signature_at_call(
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
     let (name, receiver_type) = member_call_receiver(analysis, source, text, open)?;
-    let peeled_receiver = match receiver_type {
-        Type::Reference { inner, .. } => inner.as_ref(),
-        ty => ty,
-    };
+    if let Some(member_type) =
+        rils_frontend::standard_library::builtin_member_type(receiver_type, &name)
+    {
+        return function_signature(name, member_type);
+    }
+    let peeled_receiver = peel_receiver_box_and_refs(receiver_type);
     if let Type::Integer(integer) = peeled_receiver
         && let Some(intrinsic) = rils_builtins::integer_method(&name)
     {
@@ -382,7 +393,7 @@ fn builtin_signature_at_call(
             rils_frontend::standard_library::float_intrinsic_type(intrinsic, *float),
         );
     }
-    let member_type = rils_frontend::standard_library::builtin_member_type(receiver_type, &name)?;
+    let member_type = rils_frontend::standard_library::builtin_member_type(peeled_receiver, &name)?;
     function_signature(name, member_type)
 }
 
