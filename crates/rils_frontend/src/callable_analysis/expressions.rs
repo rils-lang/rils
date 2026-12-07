@@ -190,6 +190,9 @@ impl Checker<'_> {
                         &value,
                         &mut branch,
                     );
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard, Access::Owned, &mut branch);
+                    }
                     let result = self.expression(&arm.expression, access, &mut branch);
                     if !branch.unreachable {
                         facts.push(result);
@@ -256,16 +259,33 @@ impl Checker<'_> {
                     self.bind(id, facts.clone(), state);
                 }
             }
+            Pattern::At {
+                name_span, pattern, ..
+            } => {
+                if let Some(id) = self.definitions.resolution(*name_span) {
+                    self.bind(id, facts.clone(), state);
+                }
+                self.pattern(pattern, facts, state);
+            }
+            Pattern::Or { patterns, .. } => {
+                for alt in patterns {
+                    self.pattern(alt, facts, state);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                let empty = Facts::default();
+                let mut rest_seen = false;
                 for (i, pattern) in elements.iter().enumerate() {
-                    self.pattern(
-                        pattern,
-                        facts
-                            .fields
-                            .get(&i.to_string())
-                            .unwrap_or(&Facts::default()),
-                        state,
-                    );
+                    if matches!(pattern, Pattern::Rest { .. }) {
+                        rest_seen = true;
+                        continue;
+                    }
+                    let child_facts = if rest_seen {
+                        &empty
+                    } else {
+                        facts.fields.get(&i.to_string()).unwrap_or(&empty)
+                    };
+                    self.pattern(pattern, child_facts, state);
                 }
             }
             Pattern::TupleVariant { fields, .. } => {

@@ -25,6 +25,15 @@ impl<'a> FunctionLowerer<'a> {
                 Some(ScopedBinding::Local(local)) => {
                     return Ok(HirExpression::Local { local, span });
                 }
+                Some(ScopedBinding::GuardRef(local)) => {
+                    return Ok(HirExpression::Place {
+                        place: HirPlace {
+                            local,
+                            projections: vec![HirProjection::Deref],
+                        },
+                        span,
+                    });
+                }
                 Some(ScopedBinding::DirectFunction(function)) => {
                     return Ok(HirExpression::Function { function, span });
                 }

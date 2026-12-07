@@ -4,6 +4,16 @@ use crate::{ast::BindingKind, constant_data::ConstantData};
 
 impl Analyzer {
     pub(super) fn pattern(&mut self, pattern: &Pattern) -> Option<Pattern> {
+        let mut bound = HashMap::new();
+        self.pattern_in_branch(pattern, &mut bound, None)
+    }
+
+    fn pattern_in_branch(
+        &mut self,
+        pattern: &Pattern,
+        bound: &mut HashMap<String, (Span, SymbolId)>,
+        canonical_or: Option<&HashMap<String, (Span, SymbolId)>>,
+    ) -> Option<Pattern> {
         let semantic_path = self
             .pattern_ids
             .get(pattern)
@@ -34,11 +44,82 @@ impl Analyzer {
             };
         }
         match pattern {
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+            Pattern::Wildcard { .. } | Pattern::Rest { .. } | Pattern::Literal { .. } => {}
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                span,
+            } => {
+                self.bind_pattern_variable(name, *name_span, bound, canonical_or);
+                return self
+                    .pattern_in_branch(pattern, bound, canonical_or)
+                    .map(|inner| Pattern::At {
+                        name: name.clone(),
+                        name_span: *name_span,
+                        pattern: Box::new(inner),
+                        span: *span,
+                    });
+            }
+            Pattern::Or { patterns, span } => {
+                let outer_bound = bound.clone();
+                let mut resolved: Option<Vec<Pattern>> = None;
+                let mut branch_maps: Vec<HashMap<String, (Span, SymbolId)>> =
+                    Vec::with_capacity(patterns.len());
+                let mut canonical: HashMap<String, (Span, SymbolId)> =
+                    canonical_or.cloned().unwrap_or_default();
+                for (index, alt) in patterns.iter().enumerate() {
+                    let mut branch_bound = outer_bound.clone();
+                    let active_canonical = if index == 0 && canonical_or.is_none() {
+                        None
+                    } else {
+                        Some(&canonical)
+                    };
+                    if let Some(alt_resolved) =
+                        self.pattern_in_branch(alt, &mut branch_bound, active_canonical)
+                    {
+                        resolved.get_or_insert_with(|| patterns.clone())[index] = alt_resolved;
+                    }
+                    // Extract only bindings introduced by this alternative.
+                    let local_only: HashMap<String, (Span, SymbolId)> = branch_bound
+                        .into_iter()
+                        .filter(|(k, _)| !outer_bound.contains_key(k))
+                        .collect();
+                    for (k, v) in &local_only {
+                        canonical.entry(k.clone()).or_insert(*v);
+                    }
+                    branch_maps.push(local_only);
+                }
+                let mut all_names: Vec<String> = canonical
+                    .keys()
+                    .filter(|k| !outer_bound.contains_key(*k))
+                    .cloned()
+                    .collect();
+                all_names.sort();
+                for (alt, map) in patterns.iter().zip(&branch_maps) {
+                    for name in &all_names {
+                        if !map.contains_key(name) {
+                            let error = AnalysisDiagnostic::error(
+                                format!("variable `{name}` is not bound in all patterns"),
+                                alt.span(),
+                            );
+                            self.result.data_diagnostics.push(error.clone());
+                            self.result.diagnostics.push(error);
+                        }
+                    }
+                }
+                for (k, v) in canonical {
+                    bound.entry(k).or_insert(v);
+                }
+                return resolved.map(|patterns| Pattern::Or {
+                    patterns,
+                    span: *span,
+                });
+            }
             Pattern::Tuple { elements, span } => {
                 let mut resolved = None;
                 for (index, element) in elements.iter().enumerate() {
-                    if let Some(element) = self.pattern(element) {
+                    if let Some(element) = self.pattern_in_branch(element, bound, canonical_or) {
                         resolved.get_or_insert_with(|| elements.clone())[index] = element;
                     }
                 }
@@ -50,7 +131,7 @@ impl Analyzer {
             Pattern::Array { elements, span } => {
                 let mut resolved = None;
                 for (index, element) in elements.iter().enumerate() {
-                    if let Some(element) = self.pattern(element) {
+                    if let Some(element) = self.pattern_in_branch(element, bound, canonical_or) {
                         resolved.get_or_insert_with(|| elements.clone())[index] = element;
                     }
                 }
@@ -70,7 +151,7 @@ impl Analyzer {
                 {
                     self.variant_symbol_for_path(std::slice::from_ref(name), *span, true);
                 } else {
-                    self.define(name, *span, SymbolKind::Variable);
+                    self.bind_pattern_variable(name, *span, bound, canonical_or);
                 }
             }
             Pattern::TupleVariant { path, fields, span } => {
@@ -81,7 +162,7 @@ impl Analyzer {
                 );
                 let mut resolved = None;
                 for (index, field) in fields.iter().enumerate() {
-                    if let Some(field) = self.pattern(field) {
+                    if let Some(field) = self.pattern_in_branch(field, bound, canonical_or) {
                         resolved.get_or_insert_with(|| fields.clone())[index] = field;
                     }
                 }
@@ -96,6 +177,7 @@ impl Analyzer {
                 fields,
                 span,
                 field_spans,
+                has_rest,
             } => {
                 let effective_path = semantic_path.as_deref().unwrap_or(path);
                 let is_variant = self
@@ -176,7 +258,7 @@ impl Analyzer {
                     if field.span() != *name_span {
                         self.record_field_symbol(&owner, name, *name_span);
                     }
-                    if let Some(field) = self.pattern(field) {
+                    if let Some(field) = self.pattern_in_branch(field, bound, canonical_or) {
                         resolved.get_or_insert_with(|| fields.clone())[index].1 = field;
                     }
                 }
@@ -184,11 +266,50 @@ impl Analyzer {
                     field_spans: field_spans.clone(),
                     path: path.clone(),
                     fields,
+                    has_rest: *has_rest,
                     span: *span,
                 });
             }
         }
         None
+    }
+
+    fn bind_pattern_variable(
+        &mut self,
+        name: &str,
+        span: Span,
+        bound: &mut HashMap<String, (Span, SymbolId)>,
+        canonical_or: Option<&HashMap<String, (Span, SymbolId)>>,
+    ) {
+        if bound.contains_key(name) {
+            let error = AnalysisDiagnostic::error(
+                format!("identifier `{name}` is bound more than once in the same pattern"),
+                span,
+            );
+            self.result.data_diagnostics.push(error.clone());
+            self.result.diagnostics.push(error);
+            return;
+        }
+        if let Some(&(first_span, first_id)) = canonical_or.and_then(|map| map.get(name)) {
+            self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
+                external_function: None,
+                name: name.to_owned(),
+                span,
+                definition_span: Some(first_span),
+                symbol_id: None,
+                definition_id: Some(first_id),
+                kind: SymbolKind::Variable,
+                is_definition: false,
+                inferred_type: None,
+                detail: None,
+                container: None,
+            });
+            bound.insert(name.to_owned(), (first_span, first_id));
+        } else {
+            let id = self.define(name, span, SymbolKind::Variable);
+            bound.insert(name.to_owned(), (span, id));
+        }
     }
 
     fn data_pattern(

@@ -129,6 +129,13 @@ impl<'a> FunctionLowerer<'a> {
                         ScopedBinding::Local(local) => {
                             Ok(HirExpression::Local { local, span: *span })
                         }
+                        ScopedBinding::GuardRef(local) => Ok(HirExpression::Place {
+                            place: HirPlace {
+                                local,
+                                projections: vec![HirProjection::Deref],
+                            },
+                            span: *span,
+                        }),
                         ScopedBinding::DirectFunction(function) => Ok(HirExpression::Function {
                             function,
                             span: *span,
@@ -386,12 +393,20 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 match target.as_ref() {
                     Expr::Variable { .. } | Expr::Path { .. } => {
-                        let local = self.place(target)?.local;
-                        Ok(HirExpression::BorrowLocal {
-                            local,
-                            mutable: *mutable,
-                            span: *span,
-                        })
+                        let place = self.place(target)?;
+                        if place.projections.is_empty() {
+                            Ok(HirExpression::BorrowLocal {
+                                local: place.local,
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        } else {
+                            Ok(HirExpression::BorrowPlace {
+                                place,
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        }
                     }
                     Expr::Index { .. } | Expr::Member { .. } => Ok(HirExpression::BorrowPlace {
                         place: self.place(target)?,
@@ -559,8 +574,6 @@ impl<'a> FunctionLowerer<'a> {
                 let value = Box::new(self.expression(value)?);
                 let mut lowered_arms = Vec::with_capacity(arms.len());
                 for arm in arms {
-                    let first_local = self.mutable.len();
-                    self.scopes.push(HashMap::new());
                     let plan = self
                         .typeck_results
                         .executable_pattern(self.expression_id(&arm.expression)?)
@@ -570,7 +583,43 @@ impl<'a> FunctionLowerer<'a> {
                                 arm.pattern.span(),
                             )
                         })?;
-                    let pattern = self.pattern(plan, &scrutinee_type, None, arm.pattern.span())?;
+                    let guard = if let Some(guard_expr) = &arm.guard {
+                        let guard_first_local = self.mutable.len();
+                        self.scopes.push(HashMap::new());
+                        let guard_refs = !matches!(scrutinee_type, Type::Reference { .. });
+                        let mut guard_arm_locals = HashMap::new();
+                        let guard_pattern = self.pattern(
+                            plan,
+                            &scrutinee_type,
+                            guard_refs.then_some(false),
+                            guard_refs,
+                            &mut guard_arm_locals,
+                            arm.pattern.span(),
+                        )?;
+                        let condition = self.expression(guard_expr)?;
+                        self.scopes.pop();
+                        let guard_locals = (guard_first_local..self.mutable.len()).collect();
+                        Some(HirMatchGuard {
+                            pattern: guard_pattern,
+                            guard_refs,
+                            condition,
+                            guard_locals,
+                            span: guard_expr.span(),
+                        })
+                    } else {
+                        None
+                    };
+                    let first_local = self.mutable.len();
+                    self.scopes.push(HashMap::new());
+                    let mut arm_locals = HashMap::new();
+                    let pattern = self.pattern(
+                        plan,
+                        &scrutinee_type,
+                        None,
+                        false,
+                        &mut arm_locals,
+                        arm.pattern.span(),
+                    )?;
                     self.record_pattern_def_spans(&arm.pattern);
                     let arm_type = self
                         .expression_type(&arm.expression)
@@ -594,6 +643,7 @@ impl<'a> FunctionLowerer<'a> {
                     }
                     lowered_arms.push(HirMatchArm {
                         pattern,
+                        guard,
                         expression: HirExpression::Block {
                             statements,
                             result_type: arm_type,

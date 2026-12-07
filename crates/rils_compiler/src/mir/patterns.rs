@@ -22,14 +22,23 @@ use crate::{
 
 use super::*;
 
-fn needs_probe(pattern: &HirPattern) -> bool {
-    !matches!(pattern, HirPattern::Wildcard | HirPattern::Binding(_))
+mod guards_and_ors;
+use guards_and_ors::contains_binding_or;
+
+pub(super) fn needs_probe(pattern: &HirPattern) -> bool {
+    match pattern {
+        HirPattern::Wildcard | HirPattern::Binding(_) => false,
+        HirPattern::At { pattern, .. } => needs_probe(pattern),
+        _ => true,
+    }
 }
 
 fn has_child_probes(pattern: &HirPattern) -> bool {
     match pattern {
-        HirPattern::Tuple(elements) | HirPattern::Array(elements) => {
-            elements.iter().any(needs_probe)
+        HirPattern::At { pattern, .. } => needs_probe(pattern),
+        HirPattern::Or(alternatives) => alternatives.iter().any(needs_probe),
+        HirPattern::Tuple { prefix, suffix, .. } | HirPattern::Array { prefix, suffix, .. } => {
+            prefix.iter().chain(suffix).any(needs_probe)
         }
         HirPattern::Record { fields, .. } => fields.iter().any(|(_, child)| needs_probe(child)),
         HirPattern::Variant {
@@ -38,6 +47,13 @@ fn has_child_probes(pattern: &HirPattern) -> bool {
         } => children.iter().any(needs_probe),
         _ => false,
     }
+}
+
+fn variant_head_arm(arm: &HirMatchArm) -> Option<(TypeId, usize)> {
+    if arm.guard.is_some() || contains_binding_or(&arm.pattern) {
+        return None;
+    }
+    variant_head(&arm.pattern)
 }
 
 fn variant_head(pattern: &HirPattern) -> Option<(TypeId, usize)> {
@@ -78,7 +94,10 @@ impl Builder<'_> {
         target: ResultTarget,
     ) -> Result<(), CompileError> {
         let value_reg = self.expression(value)?;
-        let scrutinee_local = self.alloc_local(false, scrutinee_type.clone());
+        let scrutinee_local = self.alloc_local(
+            matches!(scrutinee_type, Type::Reference { mutable: true, .. }),
+            scrutinee_type.clone(),
+        );
         self.emit(
             MirInstruction::InitLocal {
                 module_slot: None,
@@ -96,10 +115,10 @@ impl Builder<'_> {
             if !self.is_open() {
                 break;
             }
-            if let Some((owner, _)) = variant_head(&arms[index].pattern) {
+            if let Some((owner, _)) = variant_head_arm(&arms[index]) {
                 let mut run_end = index + 1;
                 while run_end < arms.len()
-                    && variant_head(&arms[run_end].pattern).is_some_and(|(next, _)| next == owner)
+                    && variant_head_arm(&arms[run_end]).is_some_and(|(next, _)| next == owner)
                 {
                     run_end += 1;
                 }
@@ -119,6 +138,11 @@ impl Builder<'_> {
             }
 
             let arm = &arms[index];
+            if arm.guard.is_some() || contains_binding_or(&arm.pattern) {
+                self.emit_general_arm(scrutinee_local, scrutinee_type, arm, target, join_block)?;
+                index += 1;
+                continue;
+            }
             match &arm.pattern {
                 HirPattern::Wildcard => {
                     self.expression_into(&arm.expression, target)?;
@@ -702,6 +726,42 @@ impl Builder<'_> {
 
         match pattern {
             HirPattern::Wildcard | HirPattern::Binding(_) => {}
+            HirPattern::At { pattern, .. } => {
+                self.emit_probe(
+                    cur_reg,
+                    cur_inner_ty,
+                    pattern,
+                    fail_block,
+                    probe_temps,
+                    reusable,
+                    span,
+                );
+            }
+            HirPattern::Or(alternatives) => {
+                let or_ok_block = self.block();
+                for (alt_idx, alt) in alternatives.iter().enumerate() {
+                    let alt_fail = self.block();
+                    let mut alt_temps = Vec::new();
+                    let mut alt_reusable = HashMap::new();
+                    self.emit_probe(
+                        cur_reg,
+                        cur_inner_ty,
+                        alt,
+                        alt_fail,
+                        &mut alt_temps,
+                        &mut alt_reusable,
+                        span,
+                    );
+                    self.drop_registers(&alt_temps, span);
+                    self.terminate(MirTerminator::Goto(or_ok_block), span);
+                    self.current = alt_fail;
+                    self.drop_registers(&alt_temps, span);
+                    if alt_idx + 1 == alternatives.len() {
+                        self.terminate(MirTerminator::Goto(fail_block), span);
+                    }
+                }
+                self.current = or_ok_block;
+            }
             HirPattern::Literal(literal) => {
                 let const_ty = literal.ty();
                 let const_reg = self.register_typed(const_ty.clone());
@@ -813,7 +873,7 @@ impl Builder<'_> {
                 );
                 self.current = ok_block;
             }
-            HirPattern::Tuple(_) | HirPattern::Array(_) => {
+            HirPattern::Tuple { .. } | HirPattern::Array { .. } => {
                 self.emit_probe_children(
                     cur_reg,
                     cur_inner_ty,
@@ -904,11 +964,15 @@ impl Builder<'_> {
         span: Span,
     ) {
         match pattern {
-            HirPattern::Tuple(elements) => {
+            HirPattern::Tuple {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
                 let Type::Tuple(types) = cur_inner_ty else {
                     return;
                 };
-                for (index, (child, elem_ty)) in elements.iter().zip(types).enumerate() {
+                for (index, (child, elem_ty)) in prefix.iter().zip(types).enumerate() {
                     if !needs_probe(child) {
                         continue;
                     }
@@ -937,12 +1001,50 @@ impl Builder<'_> {
                         span,
                     );
                 }
+                if *has_rest {
+                    let suffix_start = types.len().saturating_sub(suffix.len());
+                    for (offset, (child, elem_ty)) in
+                        suffix.iter().zip(&types[suffix_start..]).enumerate()
+                    {
+                        if !needs_probe(child) {
+                            continue;
+                        }
+                        let child_ref = self.register_typed(Type::Reference {
+                            mutable: false,
+                            inner: Box::new(elem_ty.clone()),
+                        });
+                        self.emit(
+                            MirInstruction::ProjectElement {
+                                destination: child_ref,
+                                source: cur_reg,
+                                index: suffix_start + offset,
+                                access: FieldAccess::BorrowShared,
+                            },
+                            span,
+                        );
+                        probe_temps.push(child_ref);
+                        reusable.insert(child as *const HirPattern, child_ref);
+                        self.emit_probe(
+                            child_ref,
+                            elem_ty,
+                            child,
+                            fail_block,
+                            probe_temps,
+                            reusable,
+                            span,
+                        );
+                    }
+                }
             }
-            HirPattern::Array(elements) => {
-                let Type::Array { element, .. } = cur_inner_ty else {
+            HirPattern::Array {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
+                let Type::Array { element, length } = cur_inner_ty else {
                     return;
                 };
-                for (index, child) in elements.iter().enumerate() {
+                for (index, child) in prefix.iter().enumerate() {
                     if !needs_probe(child) {
                         continue;
                     }
@@ -970,6 +1072,38 @@ impl Builder<'_> {
                         reusable,
                         span,
                     );
+                }
+                if *has_rest {
+                    let suffix_start = length.saturating_sub(suffix.len());
+                    for (offset, child) in suffix.iter().enumerate() {
+                        if !needs_probe(child) {
+                            continue;
+                        }
+                        let child_ref = self.register_typed(Type::Reference {
+                            mutable: false,
+                            inner: Box::new((**element).clone()),
+                        });
+                        self.emit(
+                            MirInstruction::ProjectElement {
+                                destination: child_ref,
+                                source: cur_reg,
+                                index: suffix_start + offset,
+                                access: FieldAccess::BorrowShared,
+                            },
+                            span,
+                        );
+                        probe_temps.push(child_ref);
+                        reusable.insert(child as *const HirPattern, child_ref);
+                        self.emit_probe(
+                            child_ref,
+                            element,
+                            child,
+                            fail_block,
+                            probe_temps,
+                            reusable,
+                            span,
+                        );
+                    }
                 }
             }
             HirPattern::Record {
@@ -1086,8 +1220,8 @@ impl Builder<'_> {
         while let Type::Reference { mutable, inner } = cur_ty
             && matches!(
                 pattern,
-                HirPattern::Tuple(_)
-                    | HirPattern::Array(_)
+                HirPattern::Tuple { .. }
+                    | HirPattern::Array { .. }
                     | HirPattern::Record { .. }
                     | HirPattern::Variant { .. }
             )
@@ -1133,11 +1267,119 @@ impl Builder<'_> {
         };
 
         match pattern {
-            HirPattern::Tuple(elements) => {
+            HirPattern::Binding(local) => {
+                let source = if let Some(mutable) = borrowed {
+                    let reborrowed = self.register_typed(Type::Reference {
+                        mutable,
+                        inner: Box::new(cur_ty.clone()),
+                    });
+                    self.emit(
+                        MirInstruction::Reborrow {
+                            destination: reborrowed,
+                            source: cur_reg,
+                            mutable,
+                        },
+                        span,
+                    );
+                    reborrowed
+                } else if let Type::Reference { mutable, .. } = cur_ty {
+                    let reborrowed = self.register_typed(cur_ty.clone());
+                    self.emit(
+                        MirInstruction::Reborrow {
+                            destination: reborrowed,
+                            source: cur_reg,
+                            mutable: *mutable,
+                        },
+                        span,
+                    );
+                    reborrowed
+                } else {
+                    cur_reg
+                };
+                self.emit(
+                    MirInstruction::InitLocal {
+                        module_slot: None,
+                        local: *local,
+                        source,
+                    },
+                    span,
+                );
+            }
+            HirPattern::At { binding, pattern } => {
+                if pattern.has_binding() {
+                    self.emit_bind(
+                        cur_reg,
+                        cur_ty,
+                        borrowed,
+                        reg_has_outer_ref,
+                        pattern,
+                        reusable_shared,
+                        bind_temps,
+                        span,
+                    );
+                }
+                let source = if let Some(mutable) = borrowed {
+                    let reborrowed = self.register_typed(Type::Reference {
+                        mutable,
+                        inner: Box::new(cur_ty.clone()),
+                    });
+                    self.emit(
+                        MirInstruction::Reborrow {
+                            destination: reborrowed,
+                            source: cur_reg,
+                            mutable,
+                        },
+                        span,
+                    );
+                    reborrowed
+                } else if let Type::Reference { mutable, .. } = cur_ty {
+                    let reborrowed = self.register_typed(cur_ty.clone());
+                    self.emit(
+                        MirInstruction::Reborrow {
+                            destination: reborrowed,
+                            source: cur_reg,
+                            mutable: *mutable,
+                        },
+                        span,
+                    );
+                    reborrowed
+                } else {
+                    cur_reg
+                };
+                self.emit(
+                    MirInstruction::InitLocal {
+                        module_slot: None,
+                        local: *binding,
+                        source,
+                    },
+                    span,
+                );
+            }
+            HirPattern::Tuple {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
                 let Type::Tuple(types) = cur_ty else {
                     return;
                 };
-                for (index, (child, elem_ty)) in elements.iter().zip(types).enumerate() {
+                let suffix_start = types.len().saturating_sub(suffix.len());
+                let indexed = prefix
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (i, c, &types[i]))
+                    .chain(
+                        (*has_rest)
+                            .then(|| {
+                                suffix
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(o, c)| (suffix_start + o, c, &types[suffix_start + o]))
+                            })
+                            .into_iter()
+                            .flatten(),
+                    );
+                for (index, child, elem_ty) in indexed {
                     if !child.has_binding() {
                         continue;
                     }
@@ -1191,30 +1433,35 @@ impl Builder<'_> {
                     }
                 }
             }
-            HirPattern::Array(elements) => {
-                let Type::Array { element, .. } = cur_ty else {
+            HirPattern::Array {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
+                let Type::Array { element, length } = cur_ty else {
                     return;
                 };
+                let suffix_start = length.saturating_sub(suffix.len());
                 // Owned arrays with > 64 elements track a single whole-array drop bit in the VM,
                 // so move every element into temps/locals before the parent drop bit is cleared.
-                let drain_unmoved = borrowed.is_none() && elements.len() > 64;
-                for (index, child) in elements.iter().enumerate() {
+                let drain_unmoved = borrowed.is_none() && *length > 64;
+                let mut bound_indices = std::collections::HashSet::new();
+                let indexed = prefix.iter().enumerate().chain(
+                    (*has_rest)
+                        .then(|| {
+                            suffix
+                                .iter()
+                                .enumerate()
+                                .map(|(o, c)| (suffix_start + o, c))
+                        })
+                        .into_iter()
+                        .flatten(),
+                );
+                for (index, child) in indexed {
                     if !child.has_binding() {
-                        if drain_unmoved {
-                            let temp = self.register_typed((**element).clone());
-                            self.emit(
-                                MirInstruction::ProjectElement {
-                                    destination: temp,
-                                    source: cur_reg,
-                                    index,
-                                    access,
-                                },
-                                span,
-                            );
-                            bind_temps.push(temp);
-                        }
                         continue;
                     }
+                    bound_indices.insert(index);
                     let child_reg = if borrowed == Some(false)
                         && let Some(&reused) = reusable_shared.get(&(child as *const HirPattern))
                     {
@@ -1262,6 +1509,24 @@ impl Builder<'_> {
                             bind_temps,
                             span,
                         );
+                    }
+                }
+                if drain_unmoved {
+                    for index in 0..*length {
+                        if bound_indices.contains(&index) {
+                            continue;
+                        }
+                        let temp = self.register_typed((**element).clone());
+                        self.emit(
+                            MirInstruction::ProjectElement {
+                                destination: temp,
+                                source: cur_reg,
+                                index,
+                                access,
+                            },
+                            span,
+                        );
+                        bind_temps.push(temp);
                     }
                 }
             }

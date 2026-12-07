@@ -135,6 +135,9 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
         Expr::Match { value, arms, .. } => {
             expression(value, bindings);
             for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    expression(guard, bindings);
+                }
                 expression(&mut arm.expression, bindings);
             }
         }

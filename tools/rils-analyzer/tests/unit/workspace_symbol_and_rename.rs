@@ -730,3 +730,76 @@ fn sum(pair: (Item, [Item; 1])) -> i32 {
         updated[&uri]
     );
 }
+
+#[test]
+fn rename_handles_or_patterns_guards_at_bindings_and_record_rest() {
+    let uri = "file:///or-guard-at-rest-rename.rils".to_owned();
+    let text = r#"
+struct Item {
+    hp: i32,
+    mp: i32,
+}
+
+fn check(res: Result<Item, Item>) -> i32 {
+    match res {
+        Ok(item @ Item { hp, .. }) | Err(item @ Item { hp, .. }) if hp > 0 => item.hp + hp,
+        _ => 0,
+    }
+}
+"#;
+    let (connection, _peer) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: Default::default(),
+        workspace_documents: Default::default(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    server
+        .open_document(uri.clone(), text.to_owned(), Some(1))
+        .unwrap();
+
+    // Rename `item` across both `Or` branches and the arm body.
+    let item_pos = position_of(text, "item", 0);
+    let item_edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": item_pos[0], "character": item_pos[1] },
+            "newName": "entry"
+        }))
+        .unwrap();
+    let item_updated = apply_workspace_edit(&server, &item_edit);
+    assert!(
+        item_updated[&uri].contains(
+            "Ok(entry @ Item { hp, .. }) | Err(entry @ Item { hp, .. }) if hp > 0 => entry.hp + hp,"
+        ),
+        "{}",
+        item_updated[&uri]
+    );
+
+    // Rename field `hp` -> expands shorthand inside `Or` + `..` record patterns!
+    let hp_pos = position_of(text, "hp", 0);
+    let hp_edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": hp_pos[0], "character": hp_pos[1] },
+            "newName": "health"
+        }))
+        .unwrap();
+    let hp_updated = apply_workspace_edit(&server, &hp_edit);
+    assert!(
+        hp_updated[&uri].contains("health: i32,"),
+        "{}",
+        hp_updated[&uri]
+    );
+    assert!(
+        hp_updated[&uri].contains(
+            "Ok(item @ Item { health: hp, .. }) | Err(item @ Item { health: hp, .. }) if hp > 0 => item.health + hp,"
+        ),
+        "{}",
+        hp_updated[&uri]
+    );
+}

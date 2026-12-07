@@ -75,14 +75,16 @@ impl<'a> FunctionLowerer<'a> {
         pattern: &rils_frontend::semantic::ResolvedPattern,
         expected: &Type,
         borrowed: Option<bool>,
+        guard_ref_mode: bool,
+        arm_locals: &mut HashMap<String, LocalId>,
         span: Span,
     ) -> Result<HirPattern, CompileError> {
         use rils_frontend::semantic::ResolvedPattern;
         if let Type::Reference { mutable, inner } = expected
             && matches!(
                 pattern,
-                ResolvedPattern::Tuple(_)
-                    | ResolvedPattern::Array(_)
+                ResolvedPattern::Tuple { .. }
+                    | ResolvedPattern::Array { .. }
                     | ResolvedPattern::Variant { .. }
                     | ResolvedPattern::Record { .. }
                     | ResolvedPattern::Literal(_)
@@ -92,79 +94,166 @@ impl<'a> FunctionLowerer<'a> {
                 pattern,
                 inner,
                 Some(*mutable && borrowed.unwrap_or(true)),
+                guard_ref_mode,
+                arm_locals,
                 span,
             );
         }
+        let bind_local = |this: &mut Self,
+                          arm_locals: &mut HashMap<String, LocalId>,
+                          name: &str,
+                          expected: &Type,
+                          borrowed: Option<bool>|
+         -> LocalId {
+            if let Some(&existing) = arm_locals.get(name) {
+                return existing;
+            }
+            let local = this.mutable.len();
+            this.mutable.push(false);
+            let binding_type = match borrowed {
+                Some(mutable) => Type::Reference {
+                    mutable,
+                    inner: Box::new(expected.clone()),
+                },
+                None => expected.clone(),
+            };
+            this.local_types.push(binding_type);
+            let scoped = if guard_ref_mode {
+                ScopedBinding::GuardRef(local)
+            } else {
+                ScopedBinding::Local(local)
+            };
+            this.scopes
+                .last_mut()
+                .unwrap()
+                .insert(name.to_owned(), scoped);
+            arm_locals.insert(name.to_owned(), local);
+            local
+        };
         Ok(match pattern {
             ResolvedPattern::Wildcard => HirPattern::Wildcard,
             ResolvedPattern::Binding(name) => {
-                let local = self.mutable.len();
-                self.mutable.push(false);
-                let binding_type = match borrowed {
-                    Some(mutable) => Type::Reference {
-                        mutable,
-                        inner: Box::new(expected.clone()),
-                    },
-                    None => expected.clone(),
-                };
-                self.local_types.push(binding_type);
-                self.scopes
-                    .last_mut()
-                    .unwrap()
-                    .insert(name.clone(), ScopedBinding::Local(local));
-                HirPattern::Binding(local)
+                HirPattern::Binding(bind_local(self, arm_locals, name, expected, borrowed))
+            }
+            ResolvedPattern::At { binding, pattern } => {
+                let local = bind_local(self, arm_locals, binding, expected, borrowed);
+                let inner = self.pattern(
+                    pattern,
+                    expected,
+                    borrowed,
+                    guard_ref_mode,
+                    arm_locals,
+                    span,
+                )?;
+                HirPattern::At {
+                    binding: local,
+                    pattern: Box::new(inner),
+                }
+            }
+            ResolvedPattern::Or(alternatives) => {
+                let lowered = alternatives
+                    .iter()
+                    .map(|alt| {
+                        self.pattern(alt, expected, borrowed, guard_ref_mode, arm_locals, span)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                HirPattern::Or(lowered)
             }
             ResolvedPattern::Literal(value) => {
                 HirPattern::Literal(HirLiteral::from_literal(value).ok_or_else(|| {
                     CompileError::new("numeric pattern has no resolved type", span)
                 })?)
             }
-            ResolvedPattern::Tuple(elements) => {
+            ResolvedPattern::Tuple {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
                 let Type::Tuple(types) = expected else {
                     return Err(CompileError::new(
                         format!("tuple pattern cannot match value of type `{expected}`"),
                         span,
                     ));
                 };
-                if elements.len() != types.len() {
+                let ok = if *has_rest {
+                    prefix.len() + suffix.len() <= types.len()
+                } else {
+                    prefix.len() == types.len()
+                };
+                if !ok {
                     return Err(CompileError::new(
                         format!(
                             "tuple pattern has {} elements, expected {}",
-                            elements.len(),
+                            prefix.len() + suffix.len(),
                             types.len()
                         ),
                         span,
                     ));
                 }
-                let lowered = elements
+                let lowered_prefix = prefix
                     .iter()
                     .zip(types)
-                    .map(|(child, ty)| self.pattern(child, ty, borrowed, span))
+                    .map(|(child, ty)| {
+                        self.pattern(child, ty, borrowed, guard_ref_mode, arm_locals, span)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
-                HirPattern::Tuple(lowered)
+                let suffix_start = types.len() - suffix.len();
+                let lowered_suffix = suffix
+                    .iter()
+                    .zip(&types[suffix_start..])
+                    .map(|(child, ty)| {
+                        self.pattern(child, ty, borrowed, guard_ref_mode, arm_locals, span)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                HirPattern::Tuple {
+                    prefix: lowered_prefix,
+                    suffix: lowered_suffix,
+                    has_rest: *has_rest,
+                }
             }
-            ResolvedPattern::Array(elements) => {
+            ResolvedPattern::Array {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
                 let Type::Array { element, length } = expected else {
                     return Err(CompileError::new(
                         format!("array pattern cannot match value of type `{expected}`"),
                         span,
                     ));
                 };
-                if elements.len() != *length {
+                let ok = if *has_rest {
+                    prefix.len() + suffix.len() <= *length
+                } else {
+                    prefix.len() == *length
+                };
+                if !ok {
                     return Err(CompileError::new(
                         format!(
                             "array pattern has {} elements, expected {}",
-                            elements.len(),
+                            prefix.len() + suffix.len(),
                             length
                         ),
                         span,
                     ));
                 }
-                let lowered = elements
+                let lowered_prefix = prefix
                     .iter()
-                    .map(|child| self.pattern(child, element, borrowed, span))
+                    .map(|child| {
+                        self.pattern(child, element, borrowed, guard_ref_mode, arm_locals, span)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
-                HirPattern::Array(lowered)
+                let lowered_suffix = suffix
+                    .iter()
+                    .map(|child| {
+                        self.pattern(child, element, borrowed, guard_ref_mode, arm_locals, span)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                HirPattern::Array {
+                    prefix: lowered_prefix,
+                    suffix: lowered_suffix,
+                    has_rest: *has_rest,
+                }
             }
             ResolvedPattern::Variant { id, fields } => {
                 let owner = self.nominal_type_id(&id.owner, span)?;
@@ -181,7 +270,14 @@ impl<'a> FunctionLowerer<'a> {
                                     field_index,
                                     expected,
                                 );
-                                self.pattern(p, &field_ty, borrowed, span)
+                                self.pattern(
+                                    p,
+                                    &field_ty,
+                                    borrowed,
+                                    guard_ref_mode,
+                                    arm_locals,
+                                    span,
+                                )
                             })
                             .collect::<Result<_, _>>()
                     })
@@ -206,7 +302,10 @@ impl<'a> FunctionLowerer<'a> {
                     .map(|(index, p)| {
                         let field_ty =
                             self.pattern_field_type(owner_id, *variant, None, *index, expected);
-                        Ok((*index, self.pattern(p, &field_ty, borrowed, span)?))
+                        Ok((
+                            *index,
+                            self.pattern(p, &field_ty, borrowed, guard_ref_mode, arm_locals, span)?,
+                        ))
                     })
                     .collect::<Result<_, CompileError>>()?;
                 HirPattern::Record {
@@ -227,6 +326,24 @@ impl<'a> FunctionLowerer<'a> {
                     self.local_by_def_span.insert(*span, *local);
                 }
             }
+            crate::ast::Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                if let Some(ScopedBinding::Local(local)) =
+                    self.scopes.last().and_then(|scope| scope.get(name))
+                {
+                    self.local_by_def_span.insert(*name_span, *local);
+                }
+                self.record_pattern_def_spans(pattern);
+            }
+            crate::ast::Pattern::Or { patterns, .. } => {
+                for alt in patterns {
+                    self.record_pattern_def_spans(alt);
+                }
+            }
             crate::ast::Pattern::Tuple { elements, .. }
             | crate::ast::Pattern::Array { elements, .. } => {
                 for element in elements {
@@ -244,6 +361,7 @@ impl<'a> FunctionLowerer<'a> {
                 }
             }
             crate::ast::Pattern::Wildcard { .. }
+            | crate::ast::Pattern::Rest { .. }
             | crate::ast::Pattern::Literal { .. }
             | crate::ast::Pattern::Path { .. } => {}
         }
@@ -529,7 +647,7 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn lookup(&self, name: &str) -> Option<LocalId> {
         match self.lookup_binding(name)? {
-            ScopedBinding::Local(local) => Some(local),
+            ScopedBinding::Local(local) | ScopedBinding::GuardRef(local) => Some(local),
             ScopedBinding::DirectFunction(_) | ScopedBinding::GenericTemplate(_) => None,
         }
     }

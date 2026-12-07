@@ -620,12 +620,12 @@ impl Checker<'_> {
                 let pattern_region = scrutinee.reference_region;
                 let scrutinee_loans = scrutinee.loans.clone();
                 // Keep scrutinee loans in flight across all arms (runtime drops scrutinee after match).
-                let base = self.snapshot();
+                let mut fallthrough = self.snapshot();
                 let mut reference_region = None;
                 let mut out_loans = Vec::new();
                 let mut states = Vec::new();
                 for arm in arms {
-                    self.restore(base.clone());
+                    self.restore(fallthrough.clone());
                     self.push_scope();
                     self.pattern(
                         self.expression_types.arm_pattern(arm),
@@ -638,6 +638,26 @@ impl Checker<'_> {
                         .is_some_and(|scope| scope.bindings.is_empty())
                     {
                         self.remove_in_flight(&scrutinee_loans);
+                    }
+                    if let Some(guard) = &arm.guard {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            for binding in scope.bindings.values_mut() {
+                                binding.guard_read_only = true;
+                            }
+                        }
+                        let guard_val = self.expression(guard);
+                        self.discard(guard_val);
+                        if let Some(scope) = self.scopes.last_mut() {
+                            for binding in scope.bindings.values_mut() {
+                                binding.guard_read_only = false;
+                            }
+                        }
+                        // If a guard evaluates to false, outer moves/loans from the guard
+                        // carry into subsequent arms.
+                        let arm_state = self.snapshot();
+                        self.pop_scope();
+                        fallthrough = self.snapshot();
+                        self.restore(arm_state);
                     }
                     let arm_val = self.expression(&arm.expression);
                     reference_region = match (reference_region, arm_val.reference_region) {
@@ -653,7 +673,7 @@ impl Checker<'_> {
                     self.pop_scope();
                     states.push(self.snapshot());
                 }
-                self.restore(base);
+                self.restore(fallthrough);
                 self.merge_moved(&states);
                 self.merge_binding_loans(&states);
                 self.merge_captured_scopes(&states);

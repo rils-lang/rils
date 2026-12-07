@@ -111,6 +111,9 @@ fn walk_loop_expression(expression: &Expr, visitor: &mut impl FnMut(&Expr)) {
         Expr::Match { value, arms, .. } => {
             walk_loop_expression(value, visitor);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_loop_expression(guard, visitor);
+                }
                 walk_loop_expression(&arm.expression, visitor);
             }
         }
@@ -235,6 +238,9 @@ fn walk_expression(
         Expr::Match { value, arms, .. } => {
             walk_expression(value, visitor, propagated);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expression(guard, visitor, propagated);
+                }
                 walk_expression(&arm.expression, visitor, propagated);
             }
         }

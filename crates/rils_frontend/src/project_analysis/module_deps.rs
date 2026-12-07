@@ -381,7 +381,16 @@ impl UnitDependencies {
 
     fn visit_pattern(&mut self, scope: &[String], pattern: &Pattern) {
         match pattern {
-            Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Literal { .. } => {}
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Binding { .. }
+            | Pattern::Literal { .. } => {}
+            Pattern::At { pattern, .. } => self.visit_pattern(scope, pattern),
+            Pattern::Or { patterns, .. } => {
+                for item in patterns {
+                    self.visit_pattern(scope, item);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     self.visit_pattern(scope, element);
@@ -527,6 +536,9 @@ impl UnitDependencies {
                 self.visit_expr(scope, value);
                 for arm in arms {
                     self.visit_pattern(scope, &arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.visit_expr(scope, guard);
+                    }
                     self.visit_expr(scope, &arm.expression);
                 }
             }

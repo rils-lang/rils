@@ -735,6 +735,10 @@ impl Inferencer<'_> {
                 for arm in arms {
                     let ty = self.with_scope_value(|inferencer| {
                         inferencer.infer_arm_pattern(arm, &value_type);
+                        if let Some(guard) = &arm.guard {
+                            let guard_ty = inferencer.expression(guard, returns);
+                            inferencer.unify(&guard_ty, &Type::Bool);
+                        }
                         inferencer.expression(&arm.expression, returns)
                     });
                     if !crate::control_flow::expression_diverges(&arm.expression) {

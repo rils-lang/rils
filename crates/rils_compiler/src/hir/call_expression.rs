@@ -180,7 +180,7 @@ impl<'a> FunctionLowerer<'a> {
         if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = callee.as_ref() {
             if let [name] = segments.as_slice() {
                 match self.lookup_binding(name) {
-                    Some(ScopedBinding::Local(_)) => {
+                    Some(ScopedBinding::Local(_) | ScopedBinding::GuardRef(_)) => {
                         return Ok(HirExpression::CallValue {
                             callee: Box::new(self.expression(callee)?),
                             arguments: arguments
@@ -500,7 +500,7 @@ impl<'a> FunctionLowerer<'a> {
         }
         if let Expr::Variable { name, .. } = callee.as_ref() {
             match self.lookup_binding(name) {
-                Some(ScopedBinding::Local(_)) => {
+                Some(ScopedBinding::Local(_) | ScopedBinding::GuardRef(_)) => {
                     return Ok(HirExpression::CallValue {
                         callee: Box::new(self.expression(callee)?),
                         arguments: arguments

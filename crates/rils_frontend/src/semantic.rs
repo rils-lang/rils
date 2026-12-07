@@ -15,7 +15,7 @@ pub use capabilities::{
 mod calls;
 mod patterns;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
-pub use patterns::{MatchPattern, ResolvedPattern, VariantId};
+pub use patterns::{MatchPattern, ResolvedPattern, VariantId, split_rest};
 mod declaration_types;
 use callable_lookup::*;
 pub(crate) use declaration_types::associated_signature_bindings;

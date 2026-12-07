@@ -847,6 +847,9 @@ impl Analyzer {
                                 .resolved_patterns
                                 .insert(id, pattern.into());
                         }
+                        if let Some(guard) = &arm.guard {
+                            analyzer.expression(guard);
+                        }
                         analyzer.expression(&arm.expression);
                     });
                 }

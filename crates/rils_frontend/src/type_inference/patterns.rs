@@ -1,6 +1,7 @@
 //! Pattern bindings use concrete fields and preserve lexical references.
 
 use super::*;
+use crate::semantic::split_rest;
 
 impl Inferencer<'_> {
     pub(super) fn pattern(
@@ -41,45 +42,143 @@ impl Inferencer<'_> {
                 {
                     return;
                 }
-                self.define_binding(
-                    name,
-                    *span,
-                    Binding {
-                        constructor: None,
-                        ty: if let Some(mutable) = borrowed {
-                            Type::Reference {
-                                mutable,
-                                inner: Box::new(expected.clone()),
+                self.define_pattern_binding(name, *span, expected, borrowed);
+            }
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                self.define_pattern_binding(name, *name_span, expected, borrowed);
+                self.pattern(pattern, expected, borrowed, scalar_types);
+            }
+            Pattern::Or { patterns, .. } => {
+                let outer_scope = self.scopes.last().cloned().unwrap_or_default();
+                let mut unified: HashMap<String, (Span, Type)> = HashMap::new();
+                let mut all_spans: Vec<(String, Span)> = Vec::new();
+                for alt in patterns {
+                    if let Some(scope) = self.scopes.last_mut() {
+                        *scope = outer_scope.clone();
+                    }
+                    let before_bindings = self.result.binding_types.len();
+                    let _ = before_bindings;
+                    let mut branch_spans = HashMap::new();
+                    collect_pattern_binding_spans(
+                        alt,
+                        &self.declaration_types,
+                        &self.module_path,
+                        &mut branch_spans,
+                    );
+                    self.pattern(alt, expected, borrowed, scalar_types);
+                    let branch_scope = self.scopes.last().cloned().unwrap_or_default();
+                    for (name, span) in branch_spans {
+                        all_spans.push((name.clone(), span));
+                        let Some(binding) = branch_scope.get(&name) else {
+                            continue;
+                        };
+                        let branch_ty = self.resolve_numeric_type(&binding.ty, false);
+                        if let Some((_, prev_ty)) = unified.get(&name) {
+                            let prev_resolved = self.resolve_numeric_type(prev_ty, false);
+                            self.unify(&prev_resolved, &branch_ty);
+                            let left = self.resolve_numeric_type(&prev_resolved, false);
+                            let right = self.resolve_numeric_type(&branch_ty, false);
+                            if left != Type::Unknown
+                                && right != Type::Unknown
+                                && !matches!(left, Type::Variable(_) | Type::BoundVariable { .. })
+                                && !matches!(right, Type::Variable(_) | Type::BoundVariable { .. })
+                                && left != right
+                            {
+                                self.result.pattern_diagnostics.push(
+                                    crate::analysis::AnalysisDiagnostic::error(
+                                        format!(
+                                            "variable `{name}` has inconsistent types across pattern alternatives: `{left}` vs `{right}`"
+                                        ),
+                                        span,
+                                    ),
+                                );
                             }
                         } else {
-                            expected.clone()
+                            unified.insert(name, (span, branch_ty));
+                        }
+                    }
+                }
+                if let Some(scope) = self.scopes.last_mut() {
+                    *scope = outer_scope;
+                }
+                for (name, (first_span, ty)) in &unified {
+                    let resolved_ty = self.resolve_numeric_type(ty, false);
+                    self.define_binding(
+                        name,
+                        *first_span,
+                        Binding {
+                            constructor: None,
+                            ty: resolved_ty,
                         },
-                    },
-                );
-                self.track_inferred_binding(name, *span, *span, None);
-                self.hint_sites.push(HintSite::Binding(*span));
+                    );
+                }
+                for (name, span) in all_spans {
+                    if let Some((_, ty)) = unified.get(&name) {
+                        let resolved_ty = self.resolve_numeric_type(ty, false);
+                        self.result.binding_types.insert(span, resolved_ty);
+                        self.track_inferred_binding(&name, span, span, None);
+                    }
+                }
             }
             Pattern::Tuple { elements, span } => match expected {
                 Type::Tuple(types) => {
-                    if elements.len() != types.len() {
-                        self.result.pattern_diagnostics.push(
-                            crate::analysis::AnalysisDiagnostic::error(
-                                format!(
-                                    "tuple pattern has {} elements, expected {}",
-                                    elements.len(),
-                                    types.len()
+                    let (prefix, suffix, has_rest) = split_rest(elements);
+                    if has_rest {
+                        if prefix.len() + suffix.len() > types.len() {
+                            self.result.pattern_diagnostics.push(
+                                crate::analysis::AnalysisDiagnostic::error(
+                                    format!(
+                                        "tuple pattern has at least {} elements, expected {}",
+                                        prefix.len() + suffix.len(),
+                                        types.len()
+                                    ),
+                                    *span,
                                 ),
-                                *span,
-                            ),
-                        );
-                    }
-                    for (index, element) in elements.iter().enumerate() {
-                        self.pattern(
-                            element,
-                            types.get(index).unwrap_or(&Type::Unknown),
-                            borrowed,
-                            scalar_types,
-                        );
+                            );
+                        }
+                        for (index, element) in prefix.iter().enumerate() {
+                            self.pattern(
+                                element,
+                                types.get(index).unwrap_or(&Type::Unknown),
+                                borrowed,
+                                scalar_types,
+                            );
+                        }
+                        let suffix_start = types.len().saturating_sub(suffix.len());
+                        for (offset, element) in suffix.iter().enumerate() {
+                            self.pattern(
+                                element,
+                                types.get(suffix_start + offset).unwrap_or(&Type::Unknown),
+                                borrowed,
+                                scalar_types,
+                            );
+                        }
+                    } else {
+                        if elements.len() != types.len() {
+                            self.result.pattern_diagnostics.push(
+                                crate::analysis::AnalysisDiagnostic::error(
+                                    format!(
+                                        "tuple pattern has {} elements, expected {}",
+                                        elements.len(),
+                                        types.len()
+                                    ),
+                                    *span,
+                                ),
+                            );
+                        }
+                        for (index, element) in elements.iter().enumerate() {
+                            self.pattern(
+                                element,
+                                types.get(index).unwrap_or(&Type::Unknown),
+                                borrowed,
+                                scalar_types,
+                            );
+                        }
                     }
                 }
                 Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {
@@ -101,20 +200,39 @@ impl Inferencer<'_> {
             },
             Pattern::Array { elements, span } => match expected {
                 Type::Array { element, length } => {
-                    if elements.len() != *length {
-                        self.result.pattern_diagnostics.push(
-                            crate::analysis::AnalysisDiagnostic::error(
-                                format!(
-                                    "array pattern has {} elements, expected {}",
-                                    elements.len(),
-                                    length
+                    let (prefix, suffix, has_rest) = split_rest(elements);
+                    if has_rest {
+                        if prefix.len() + suffix.len() > *length {
+                            self.result.pattern_diagnostics.push(
+                                crate::analysis::AnalysisDiagnostic::error(
+                                    format!(
+                                        "array pattern has at least {} elements, expected {}",
+                                        prefix.len() + suffix.len(),
+                                        length
+                                    ),
+                                    *span,
                                 ),
-                                *span,
-                            ),
-                        );
-                    }
-                    for child in elements {
-                        self.pattern(child, element, borrowed, scalar_types);
+                            );
+                        }
+                        for child in prefix.iter().chain(suffix) {
+                            self.pattern(child, element, borrowed, scalar_types);
+                        }
+                    } else {
+                        if elements.len() != *length {
+                            self.result.pattern_diagnostics.push(
+                                crate::analysis::AnalysisDiagnostic::error(
+                                    format!(
+                                        "array pattern has {} elements, expected {}",
+                                        elements.len(),
+                                        length
+                                    ),
+                                    *span,
+                                ),
+                            );
+                        }
+                        for child in elements {
+                            self.pattern(child, element, borrowed, scalar_types);
+                        }
                     }
                 }
                 Type::Slice(_) => {
@@ -151,13 +269,28 @@ impl Inferencer<'_> {
                 let payload = self
                     .pattern_variant_fields(path, expected)
                     .unwrap_or_default();
-                for (index, field) in fields.iter().enumerate() {
+                let (prefix, suffix, has_rest) = split_rest(fields);
+                for (index, field) in prefix.iter().enumerate() {
                     self.pattern(
                         field,
                         payload.get(&index.to_string()).unwrap_or(&Type::Unknown),
                         borrowed,
                         scalar_types,
                     );
+                }
+                if has_rest {
+                    let arity = payload.len();
+                    let suffix_start = arity.saturating_sub(suffix.len());
+                    for (offset, field) in suffix.iter().enumerate() {
+                        self.pattern(
+                            field,
+                            payload
+                                .get(&(suffix_start + offset).to_string())
+                                .unwrap_or(&Type::Unknown),
+                            borrowed,
+                            scalar_types,
+                        );
+                    }
                 }
             }
             Pattern::Record { path, fields, .. } => {
@@ -189,8 +322,34 @@ impl Inferencer<'_> {
                 }
                 scalar_types.push(expected.clone());
             }
-            Pattern::Wildcard { .. } | Pattern::Path { .. } => {}
+            Pattern::Wildcard { .. } | Pattern::Rest { .. } | Pattern::Path { .. } => {}
         }
+    }
+
+    fn define_pattern_binding(
+        &mut self,
+        name: &str,
+        span: Span,
+        expected: &Type,
+        borrowed: Option<bool>,
+    ) {
+        self.define_binding(
+            name,
+            span,
+            Binding {
+                constructor: None,
+                ty: if let Some(mutable) = borrowed {
+                    Type::Reference {
+                        mutable,
+                        inner: Box::new(expected.clone()),
+                    }
+                } else {
+                    expected.clone()
+                },
+            },
+        );
+        self.track_inferred_binding(name, span, span, None);
+        self.hint_sites.push(HintSite::Binding(span));
     }
 
     fn pattern_variant_fields(
@@ -231,5 +390,53 @@ impl Inferencer<'_> {
                 .map(|(name, ty)| (name.clone(), ty.substitute(&substitutions)))
                 .collect(),
         })
+    }
+}
+
+fn collect_pattern_binding_spans(
+    pattern: &Pattern,
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    module_path: &[String],
+    out: &mut HashMap<String, Span>,
+) {
+    match pattern {
+        Pattern::Binding { name, span } => {
+            if declarations.variant(name, module_path).is_none() {
+                out.entry(name.clone()).or_insert(*span);
+            }
+        }
+        Pattern::At {
+            name,
+            name_span,
+            pattern,
+            ..
+        } => {
+            out.entry(name.clone()).or_insert(*name_span);
+            collect_pattern_binding_spans(pattern, declarations, module_path, out);
+        }
+        Pattern::Or { patterns, .. } => {
+            if let Some(first) = patterns.first() {
+                collect_pattern_binding_spans(first, declarations, module_path, out);
+            }
+        }
+        Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+            for element in elements {
+                collect_pattern_binding_spans(element, declarations, module_path, out);
+            }
+        }
+        Pattern::TupleVariant { fields, .. } => {
+            for field in fields {
+                collect_pattern_binding_spans(field, declarations, module_path, out);
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for (_, field) in fields {
+                collect_pattern_binding_spans(field, declarations, module_path, out);
+            }
+        }
+        Pattern::Wildcard { .. }
+        | Pattern::Rest { .. }
+        | Pattern::Literal { .. }
+        | Pattern::Path { .. } => {}
     }
 }

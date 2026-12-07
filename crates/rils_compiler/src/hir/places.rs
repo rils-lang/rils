@@ -2,9 +2,14 @@
 use super::*;
 
 impl<'a> FunctionLowerer<'a> {
-    fn root_local(&mut self, root: &Expr) -> Option<LocalId> {
+    fn root_local_with_deref(&mut self, root: &Expr) -> Option<(LocalId, bool)> {
         match root {
-            Expr::Variable { name, span } => self.value_local(name, *span),
+            Expr::Variable { name, span } => match self.lookup_binding(name) {
+                Some(ScopedBinding::Local(local)) => Some((local, false)),
+                Some(ScopedBinding::GuardRef(local)) => Some((local, true)),
+                Some(ScopedBinding::DirectFunction(_) | ScopedBinding::GenericTemplate(_)) => None,
+                None => self.module_local(*span).map(|local| (local, false)),
+            },
             Expr::Path { segments, span } => {
                 let name = segments.last()?;
                 self.module_local(Span::in_source(
@@ -12,6 +17,7 @@ impl<'a> FunctionLowerer<'a> {
                     span.end - name.len(),
                     span.end,
                 ))
+                .map(|local| (local, false))
             }
             _ => None,
         }
@@ -27,7 +33,7 @@ impl<'a> FunctionLowerer<'a> {
                     operand,
                     ..
                 } => current = operand,
-                _ => return self.root_local(current).is_some(),
+                _ => return self.root_local_with_deref(current).is_some(),
             }
         }
     }
@@ -70,13 +76,16 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn place(&mut self, expression: &'a Expr) -> Result<HirPlace, CompileError> {
         let mut projections = Vec::new();
         let root = self.projection_root(expression, &mut projections)?;
-        let local = self.root_local(root).ok_or_else(|| match root {
+        let (local, needs_deref) = self.root_local_with_deref(root).ok_or_else(|| match root {
             Expr::Path { .. } => CompileError::new("expected a static place", root.span()),
             Expr::Variable { name, .. } => {
                 CompileError::unsupported(format!("unknown local `{name}`"), root.span())
             }
             _ => CompileError::unsupported("place must be rooted in a local value", root.span()),
         })?;
+        if needs_deref {
+            projections.insert(0, HirProjection::Deref);
+        }
         Ok(HirPlace { local, projections })
     }
 
@@ -90,7 +99,10 @@ impl<'a> FunctionLowerer<'a> {
         let span = expression.span();
         let mut projections = Vec::new();
         let root = self.projection_root(expression, &mut projections)?;
-        if let Some(local) = self.root_local(root) {
+        if let Some((local, needs_deref)) = self.root_local_with_deref(root) {
+            if needs_deref {
+                projections.insert(0, HirProjection::Deref);
+            }
             let place = HirPlace { local, projections };
             return Ok(match borrow {
                 Some(mutable) => HirExpression::BorrowPlace {

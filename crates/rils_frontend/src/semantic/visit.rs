@@ -159,6 +159,9 @@ fn visit_expression(
         Expr::Match { value, arms, .. } => {
             visit_expression(value, namespace, self_type, visitor);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    visit_expression(guard, namespace, self_type, visitor);
+                }
                 visit_expression(&arm.expression, namespace, self_type, visitor);
             }
         }

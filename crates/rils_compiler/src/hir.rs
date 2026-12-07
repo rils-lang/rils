@@ -207,6 +207,7 @@ struct TypeSymbols {
 #[derive(Clone)]
 enum ScopedBinding<'a> {
     Local(LocalId),
+    GuardRef(LocalId),
     DirectFunction(FunctionId),
     GenericTemplate(Rc<local_functions::LocalGenericTemplate<'a>>),
 }

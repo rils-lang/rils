@@ -245,7 +245,7 @@
           "match": "(?<![_\\p{L}\\p{N}:])[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::)|(?<=::)[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::|$)"
         },
         {
-          "match": "\\b(\\p{Lu}[_\\p{L}\\p{N}]*)(::)(\\p{Lu}[_\\p{L}\\p{N}]*)(?=\\s*(?:\\(|\\{|,|\\}|$))",
+          "match": "\\b(\\p{Lu}[_\\p{L}\\p{N}]*)(::)(\\p{Lu}[_\\p{L}\\p{N}]*)(?=\\s*(?:\\(|\\{|,|\\}|\\||=>|\\bif\\b|$))",
           "captures": {
             "1": {"name": "entity.name.type.rils"},
             "2": {"name": "punctuation.accessor.double-colon.rils"},
@@ -392,7 +392,7 @@
         },
         {
           "name": "keyword.operator.rils",
-          "match": "&&|\\|\\||[+\\-*/%=!&|?]"
+          "match": "&&|\\|\\||[+\\-*/%=!&|?@]"
         }
       ]
     },

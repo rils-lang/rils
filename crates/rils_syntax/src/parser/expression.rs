@@ -528,6 +528,11 @@ impl Parser<'_> {
 
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let pattern = self.pattern()?;
+            let guard = if self.take(&TokenKind::If).is_some() {
+                Some(self.expression()?)
+            } else {
+                None
+            };
             self.expect(&TokenKind::FatArrow, "expected `=>` after match pattern")?;
             // Match arms whose body begins with a block-like expression (`{ ... }`, `if`,
             // `match`) terminate at the closing `}` (just like Rust's `ExpressionWithBlock`),
@@ -556,6 +561,7 @@ impl Parser<'_> {
             }
             arms.push(MatchArm {
                 pattern,
+                guard,
                 expression,
             });
         }

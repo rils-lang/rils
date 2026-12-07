@@ -695,6 +695,7 @@ fn collect_shorthand_field_pattern_edits(
             fields,
             field_spans,
             span,
+            ..
         } = pattern
             && let Some((type_name, prefix)) = path.split_last()
         {
@@ -808,6 +809,14 @@ fn visit_patterns_in_pattern(
 ) {
     visitor(pattern);
     match pattern {
+        rils_frontend::ast::Pattern::At { pattern, .. } => {
+            visit_patterns_in_pattern(pattern, visitor);
+        }
+        rils_frontend::ast::Pattern::Or { patterns, .. } => {
+            for alt in patterns {
+                visit_patterns_in_pattern(alt, visitor);
+            }
+        }
         rils_frontend::ast::Pattern::Tuple { elements, .. }
         | rils_frontend::ast::Pattern::Array { elements, .. } => {
             for element in elements {
@@ -851,6 +860,9 @@ fn visit_patterns_in_expr(
             visit_patterns_in_expr(value, visitor);
             for arm in arms {
                 visit_patterns_in_pattern(&arm.pattern, visitor);
+                if let Some(guard) = &arm.guard {
+                    visit_patterns_in_expr(guard, visitor);
+                }
                 visit_patterns_in_expr(&arm.expression, visitor);
             }
         }
