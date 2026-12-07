@@ -81,7 +81,9 @@ impl<'a> FunctionLowerer<'a> {
         if let Type::Reference { mutable, inner } = expected
             && matches!(
                 pattern,
-                ResolvedPattern::Variant { .. }
+                ResolvedPattern::Tuple(_)
+                    | ResolvedPattern::Array(_)
+                    | ResolvedPattern::Variant { .. }
                     | ResolvedPattern::Record { .. }
                     | ResolvedPattern::Literal(_)
             )
@@ -116,6 +118,53 @@ impl<'a> FunctionLowerer<'a> {
                 HirPattern::Literal(HirLiteral::from_literal(value).ok_or_else(|| {
                     CompileError::new("numeric pattern has no resolved type", span)
                 })?)
+            }
+            ResolvedPattern::Tuple(elements) => {
+                let Type::Tuple(types) = expected else {
+                    return Err(CompileError::new(
+                        format!("tuple pattern cannot match value of type `{expected}`"),
+                        span,
+                    ));
+                };
+                if elements.len() != types.len() {
+                    return Err(CompileError::new(
+                        format!(
+                            "tuple pattern has {} elements, expected {}",
+                            elements.len(),
+                            types.len()
+                        ),
+                        span,
+                    ));
+                }
+                let lowered = elements
+                    .iter()
+                    .zip(types)
+                    .map(|(child, ty)| self.pattern(child, ty, borrowed, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                HirPattern::Tuple(lowered)
+            }
+            ResolvedPattern::Array(elements) => {
+                let Type::Array { element, length } = expected else {
+                    return Err(CompileError::new(
+                        format!("array pattern cannot match value of type `{expected}`"),
+                        span,
+                    ));
+                };
+                if elements.len() != *length {
+                    return Err(CompileError::new(
+                        format!(
+                            "array pattern has {} elements, expected {}",
+                            elements.len(),
+                            length
+                        ),
+                        span,
+                    ));
+                }
+                let lowered = elements
+                    .iter()
+                    .map(|child| self.pattern(child, element, borrowed, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                HirPattern::Array(lowered)
             }
             ResolvedPattern::Variant { id, fields } => {
                 let owner = self.nominal_type_id(&id.owner, span)?;
@@ -176,6 +225,12 @@ impl<'a> FunctionLowerer<'a> {
                     self.scopes.last().and_then(|scope| scope.get(name))
                 {
                     self.local_by_def_span.insert(*span, *local);
+                }
+            }
+            crate::ast::Pattern::Tuple { elements, .. }
+            | crate::ast::Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.record_pattern_def_spans(element);
                 }
             }
             crate::ast::Pattern::TupleVariant { fields, .. } => {

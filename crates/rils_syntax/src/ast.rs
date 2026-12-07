@@ -526,6 +526,14 @@ pub enum Pattern {
         value: Literal,
         span: Span,
     },
+    Tuple {
+        elements: Vec<Pattern>,
+        span: Span,
+    },
+    Array {
+        elements: Vec<Pattern>,
+        span: Span,
+    },
     TupleVariant {
         path: Vec<String>,
         fields: Vec<Pattern>,
@@ -549,6 +557,8 @@ impl Pattern {
             Self::Wildcard { span }
             | Self::Binding { span, .. }
             | Self::Literal { span, .. }
+            | Self::Tuple { span, .. }
+            | Self::Array { span, .. }
             | Self::TupleVariant { span, .. }
             | Self::Record { span, .. }
             | Self::Path { span, .. } => *span,

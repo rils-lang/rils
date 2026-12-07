@@ -10,6 +10,30 @@ fn referent(mut ty: &Type) -> &Type {
     ty
 }
 
+const MAX_EXHAUSTIVE_ARRAY_LEN: usize = 256;
+
+fn tuple_constructor(elements: &[Type]) -> Constructor {
+    Constructor {
+        name: format!("tuple#{}", elements.len()),
+        form: Form::TupleLiteral,
+        fields: elements
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| (index.to_string(), ty.clone()))
+            .collect(),
+    }
+}
+
+fn array_constructor(element: &Type, length: usize) -> Constructor {
+    Constructor {
+        name: format!("array#{length}"),
+        form: Form::Array,
+        fields: (0..length)
+            .map(|index| (index.to_string(), element.clone()))
+            .collect(),
+    }
+}
+
 impl Checker<'_> {
     fn variant_constructor(
         &self,
@@ -40,6 +64,13 @@ impl Checker<'_> {
                     .map(|name| Constructor::unit(name.into()))
                     .into(),
             );
+        }
+        if let Type::Tuple(elements) = ty {
+            return Some(vec![tuple_constructor(elements)]);
+        }
+        if let Type::Array { element, length } = ty {
+            return (*length <= MAX_EXHAUSTIVE_ARRAY_LEN)
+                .then(|| vec![array_constructor(element, *length)]);
         }
         if let Type::Named { name, .. } = ty
             && let Some(fields) = self.declarations.record_fields(ty)
@@ -76,6 +107,35 @@ impl Checker<'_> {
                     _ => literal_key(value)?,
                 };
                 return Some(Cover::Case(Constructor::unit(name), vec![]));
+            }
+            Pattern::Tuple { elements, .. } => {
+                let Type::Tuple(types) = ty else {
+                    return None;
+                };
+                if elements.len() != types.len() {
+                    return None;
+                }
+                let ctor = tuple_constructor(types);
+                let fields = elements
+                    .iter()
+                    .zip(types)
+                    .map(|(child, ty)| self.coverage_pattern(child, ty))
+                    .collect::<Option<_>>()?;
+                return Some(Cover::Case(ctor, fields));
+            }
+            Pattern::Array { elements, .. } => {
+                let Type::Array { element, length } = ty else {
+                    return None;
+                };
+                if elements.len() != *length {
+                    return None;
+                }
+                let ctor = array_constructor(element, *length);
+                let fields = elements
+                    .iter()
+                    .map(|child| self.coverage_pattern(child, element))
+                    .collect::<Option<_>>()?;
+                return Some(Cover::Case(ctor, fields));
             }
             Pattern::Binding { name, .. } => name.clone(),
             Pattern::Path { path, .. }

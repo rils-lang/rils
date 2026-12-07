@@ -307,6 +307,12 @@ pub enum MirInstruction {
         field: usize,
         access: FieldAccess,
     },
+    ProjectElement {
+        destination: Register,
+        source: Register,
+        index: usize,
+        access: FieldAccess,
+    },
 }
 
 #[derive(Clone)]

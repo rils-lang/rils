@@ -115,12 +115,12 @@ fn scalar_constant_patterns_reject_invalid_data_even_in_unselected_arms() {
         (
             "const ITEM: (i32, i32) = (1, 2);",
             "ITEM",
-            "requires a scalar",
+            "tuple pattern cannot match value of type `i32`",
         ),
         (
             "const ITEM: [i32; 2] = [1, 2];",
             "ITEM",
-            "requires a scalar",
+            "array pattern cannot match value of type `i32`",
         ),
         ("static ITEM: i32 = 1;", "ITEM", "static `ITEM`"),
         ("static mut ITEM: i32 = 1;", "ITEM", "static `ITEM`"),

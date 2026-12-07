@@ -631,6 +631,33 @@ impl VirtualMachine<'_> {
                 })?;
                 Ok((f.offset, f.borrow_node_offset))
             }
+            VmLayoutKind::Array {
+                item,
+                length,
+                stride,
+                per_elem_borrow,
+            } => {
+                if field_idx >= *length {
+                    return Err(BytecodeError::new(
+                        "projected array element index out of bounds",
+                        span,
+                    ));
+                }
+                let byte_offset = u32::try_from(field_idx)
+                    .ok()
+                    .and_then(|idx| idx.checked_mul(*stride))
+                    .ok_or_else(|| {
+                        BytecodeError::new("projected array element offset overflow", span)
+                    })?;
+                let header_delta = if *per_elem_borrow {
+                    let item_nodes = layouts.get(*item).borrow_nodes;
+                    1u16.checked_add((field_idx as u16).saturating_mul(item_nodes))
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                Ok((byte_offset, header_delta))
+            }
             VmLayoutKind::Option { item_offset, .. } => {
                 if field_idx != 0 {
                     return Err(BytecodeError::new(
@@ -711,6 +738,15 @@ impl VirtualMachine<'_> {
                             );
                         }
                     }
+                }
+            }
+            VmLayoutKind::Array { length, .. } => {
+                if *length <= 64 {
+                    if field_idx < *length {
+                        unsafe { raw_ops::bit_clear(flags, src.drop_bit_start + field_idx as u16) };
+                    }
+                } else {
+                    unsafe { raw_ops::bit_clear(flags, src.drop_bit_start) };
                 }
             }
             VmLayoutKind::Option { .. } | VmLayoutKind::Result { .. } => {
@@ -869,21 +905,34 @@ impl VirtualMachine<'_> {
         cold_op: &super::super::vm_op::ColdOp,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let super::super::vm_op::ColdOp::ProjectField {
-            dst: ref_slot,
-            src,
-            type_id,
-            variant,
-            field,
-            access,
-        } = *cold_op
-        else {
-            return Err(BytecodeError::new(
-                "invalid ReadRefField dynamic fallback",
-                span,
-            ));
+        let ref_slot = match *cold_op {
+            super::super::vm_op::ColdOp::ProjectField {
+                dst,
+                src,
+                type_id,
+                variant,
+                field,
+                access,
+            } => {
+                self.exec_project_field(base, dst, src, type_id, variant, field, access, span)?;
+                dst
+            }
+            super::super::vm_op::ColdOp::ProjectElement {
+                dst,
+                src,
+                index,
+                access,
+            } => {
+                self.exec_project_field(base, dst, src, u32::MAX, u32::MAX, index, access, span)?;
+                dst
+            }
+            _ => {
+                return Err(BytecodeError::new(
+                    "invalid ReadRefField dynamic fallback",
+                    span,
+                ));
+            }
         };
-        self.exec_project_field(base, ref_slot, src, type_id, variant, field, access, span)?;
         let VmLayoutKind::VmRef { inner, .. } = self.layouts().get(ref_slot.layout_id).kind else {
             return Err(BytecodeError::new(
                 "expected reference layout in ReadRefField fallback",

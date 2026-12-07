@@ -529,11 +529,25 @@ impl Parser<'_> {
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let pattern = self.pattern()?;
             self.expect(&TokenKind::FatArrow, "expected `=>` after match pattern")?;
-            let expression = self.expression()?;
-            let is_block_like = matches!(
-                expression,
-                Expr::If { .. } | Expr::Match { .. } | Expr::Block(_)
-            );
+            // Match arms whose body begins with a block-like expression (`{ ... }`, `if`,
+            // `match`) terminate at the closing `}` (just like Rust's `ExpressionWithBlock`),
+            // so a following tuple `(..)` or array `[..]` pattern is never parsed as a call
+            // or index on the preceding arm body.
+            let (expression, is_block_like) = match self.peek().kind {
+                TokenKind::LeftBrace => (
+                    Expr::Block(self.block("expected `{` to start match arm block")?),
+                    true,
+                ),
+                TokenKind::If => {
+                    let if_token = self.advance().clone();
+                    (self.if_expression(if_token.span)?, true)
+                }
+                TokenKind::Match => {
+                    let match_token = self.advance().clone();
+                    (self.match_expression(match_token.span)?, true)
+                }
+                _ => (self.expression()?, false),
+            };
             if self.take(&TokenKind::Comma).is_none()
                 && !self.check(&TokenKind::RightBrace)
                 && !is_block_like

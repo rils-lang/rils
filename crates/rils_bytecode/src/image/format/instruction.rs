@@ -576,6 +576,18 @@ pub(super) fn write_instruction(
             writer.index(*field, "projected field")?;
             writer.u8(write_field_access(*access));
         }
+        Instruction::ProjectElement {
+            destination,
+            source,
+            index,
+            access,
+        } => {
+            writer.u8(61);
+            writer.index(*destination, "destination")?;
+            writer.index(*source, "source")?;
+            writer.index(*index, "projected element")?;
+            writer.u8(write_field_access(*access));
+        }
         Instruction::Jump { target } => {
             writer.u8(37);
             writer.index(*target, "jump target")?;
@@ -819,6 +831,12 @@ pub(super) fn read_instruction(
             type_id: reader.index()?,
             variant: reader.option_index()?,
             field: reader.index()?,
+            access: read_field_access(reader.u8()?)?,
+        },
+        61 => Instruction::ProjectElement {
+            destination: reader.index()?,
+            source: reader.index()?,
+            index: reader.index()?,
             access: read_field_access(reader.u8()?)?,
         },
         37 => Instruction::Jump {

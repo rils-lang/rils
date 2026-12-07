@@ -917,6 +917,65 @@ impl BytecodeModule {
                         ));
                     }
                 }
+                Instruction::ProjectElement {
+                    destination,
+                    source,
+                    index,
+                    access,
+                } => {
+                    fn element_type(aggregate: &Type, index: usize) -> Option<&Type> {
+                        match aggregate {
+                            Type::Tuple(elements) => elements.get(index),
+                            Type::Array { element, length } if index < *length => {
+                                Some(element.as_ref())
+                            }
+                            _ => None,
+                        }
+                    }
+                    let valid = !invalid_register(*destination) && !invalid_register(*source) && {
+                        let dst_ty = &function.register_types[*destination];
+                        match (&function.register_types[*source], *access) {
+                            (Type::Reference { inner, .. }, MirFieldAccess::BorrowShared) => {
+                                element_type(inner, *index).is_some_and(|elem| {
+                                    matches!(
+                                        dst_ty,
+                                        Type::Reference {
+                                            mutable: false,
+                                            inner: dst_inner
+                                        } if dst_inner.as_ref() == elem
+                                    )
+                                })
+                            }
+                            (
+                                Type::Reference {
+                                    mutable: true,
+                                    inner,
+                                },
+                                MirFieldAccess::BorrowMut,
+                            ) => element_type(inner, *index).is_some_and(|elem| {
+                                matches!(
+                                    dst_ty,
+                                    Type::Reference {
+                                        mutable: true,
+                                        inner: dst_inner
+                                    } if dst_inner.as_ref() == elem
+                                )
+                            }),
+                            (src_ty, MirFieldAccess::Move)
+                                if !matches!(src_ty, Type::Reference { .. }) =>
+                            {
+                                element_type(src_ty, *index).is_some_and(|elem| dst_ty == elem)
+                            }
+                            _ => false,
+                        }
+                    };
+                    if !valid {
+                        return Err(BytecodeError::new(
+                            "invalid element projection operands",
+                            instruction.span,
+                        ));
+                    }
+                }
                 Instruction::Jump { target } => {
                     if *target >= function.instructions.len() {
                         return Err(BytecodeError::new(

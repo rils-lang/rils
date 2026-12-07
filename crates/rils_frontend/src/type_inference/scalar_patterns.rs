@@ -75,6 +75,11 @@ impl Inferencer<'_> {
 fn visit_literals(pattern: &mut Pattern, visit: &mut impl FnMut(&mut Literal, Span)) {
     match pattern {
         Pattern::Literal { value, span } => visit(value, *span),
+        Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+            for element in elements {
+                visit_literals(element, visit);
+            }
+        }
         Pattern::TupleVariant { fields, .. } => {
             for field in fields {
                 visit_literals(field, visit);

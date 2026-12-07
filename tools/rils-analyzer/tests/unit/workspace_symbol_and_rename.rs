@@ -684,3 +684,49 @@ fn run() -> i32 {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn rename_struct_field_expands_shorthand_inside_tuple_and_array_patterns() {
+    let uri = "file:///tuple-array-pattern-rename.rils".to_owned();
+    let text = r#"
+struct Item {
+    hp: i32,
+}
+
+fn sum(pair: (Item, [Item; 1])) -> i32 {
+    match pair {
+        (Item { hp }, [Item { hp: other }]) => hp + other,
+    }
+}
+"#;
+    let (connection, _peer) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: Default::default(),
+        workspace_documents: Default::default(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    server
+        .open_document(uri.clone(), text.to_owned(), Some(1))
+        .unwrap();
+
+    let pos = position_of(text, "hp", 0);
+    let edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": pos[0], "character": pos[1] },
+            "newName": "health"
+        }))
+        .unwrap();
+    let updated = apply_workspace_edit(&server, &edit);
+    assert!(updated[&uri].contains("health: i32,"), "{}", updated[&uri]);
+    assert!(
+        updated[&uri].contains("(Item { health: hp }, [Item { health: other }]) => hp + other,"),
+        "{}",
+        updated[&uri]
+    );
+}

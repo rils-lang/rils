@@ -41,10 +41,41 @@ impl Parser<'_> {
                         span: token.span.merge(right.span),
                     })
                 } else {
-                    let pattern = self.pattern()?;
-                    self.expect(&TokenKind::RightParen, "expected `)` after pattern")?;
-                    Ok(pattern)
+                    let first = self.pattern()?;
+                    if self.take(&TokenKind::Comma).is_some() {
+                        let mut elements = vec![first];
+                        while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+                            elements.push(self.pattern()?);
+                            if self.take(&TokenKind::Comma).is_none() {
+                                break;
+                            }
+                        }
+                        let right = self
+                            .expect(&TokenKind::RightParen, "expected `)` after tuple pattern")?;
+                        Ok(Pattern::Tuple {
+                            elements,
+                            span: token.span.merge(right.span),
+                        })
+                    } else {
+                        self.expect(&TokenKind::RightParen, "expected `)` after pattern")?;
+                        Ok(first)
+                    }
                 }
+            }
+            TokenKind::LeftBracket => {
+                let mut elements = Vec::new();
+                while !self.check(&TokenKind::RightBracket) && !self.is_at_end() {
+                    elements.push(self.pattern()?);
+                    if self.take(&TokenKind::Comma).is_none() {
+                        break;
+                    }
+                }
+                let right =
+                    self.expect(&TokenKind::RightBracket, "expected `]` after array pattern")?;
+                Ok(Pattern::Array {
+                    elements,
+                    span: token.span.merge(right.span),
+                })
             }
             TokenKind::Minus => {
                 let number = self.advance().clone();
@@ -82,12 +113,10 @@ impl Parser<'_> {
 
         if self.take(&TokenKind::LeftParen).is_some() {
             let mut fields = Vec::new();
-            if !self.check(&TokenKind::RightParen) {
-                loop {
-                    fields.push(self.pattern()?);
-                    if self.take(&TokenKind::Comma).is_none() {
-                        break;
-                    }
+            while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+                fields.push(self.pattern()?);
+                if self.take(&TokenKind::Comma).is_none() {
+                    break;
                 }
             }
             let right = self.expect(&TokenKind::RightParen, "expected `)` after tuple pattern")?;

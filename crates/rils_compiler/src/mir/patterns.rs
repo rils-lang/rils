@@ -28,6 +28,9 @@ fn needs_probe(pattern: &HirPattern) -> bool {
 
 fn has_child_probes(pattern: &HirPattern) -> bool {
     match pattern {
+        HirPattern::Tuple(elements) | HirPattern::Array(elements) => {
+            elements.iter().any(needs_probe)
+        }
         HirPattern::Record { fields, .. } => fields.iter().any(|(_, child)| needs_probe(child)),
         HirPattern::Variant {
             fields: Some(children),
@@ -810,6 +813,17 @@ impl Builder<'_> {
                 );
                 self.current = ok_block;
             }
+            HirPattern::Tuple(_) | HirPattern::Array(_) => {
+                self.emit_probe_children(
+                    cur_reg,
+                    cur_inner_ty,
+                    pattern,
+                    fail_block,
+                    probe_temps,
+                    reusable,
+                    span,
+                );
+            }
             HirPattern::Record { owner, variant, .. } => {
                 if let Some(variant_index) = *variant {
                     let tag = self.register_typed(Type::Integer(IntegerType::U32));
@@ -890,6 +904,74 @@ impl Builder<'_> {
         span: Span,
     ) {
         match pattern {
+            HirPattern::Tuple(elements) => {
+                let Type::Tuple(types) = cur_inner_ty else {
+                    return;
+                };
+                for (index, (child, elem_ty)) in elements.iter().zip(types).enumerate() {
+                    if !needs_probe(child) {
+                        continue;
+                    }
+                    let child_ref = self.register_typed(Type::Reference {
+                        mutable: false,
+                        inner: Box::new(elem_ty.clone()),
+                    });
+                    self.emit(
+                        MirInstruction::ProjectElement {
+                            destination: child_ref,
+                            source: cur_reg,
+                            index,
+                            access: FieldAccess::BorrowShared,
+                        },
+                        span,
+                    );
+                    probe_temps.push(child_ref);
+                    reusable.insert(child as *const HirPattern, child_ref);
+                    self.emit_probe(
+                        child_ref,
+                        elem_ty,
+                        child,
+                        fail_block,
+                        probe_temps,
+                        reusable,
+                        span,
+                    );
+                }
+            }
+            HirPattern::Array(elements) => {
+                let Type::Array { element, .. } = cur_inner_ty else {
+                    return;
+                };
+                for (index, child) in elements.iter().enumerate() {
+                    if !needs_probe(child) {
+                        continue;
+                    }
+                    let child_ref = self.register_typed(Type::Reference {
+                        mutable: false,
+                        inner: Box::new((**element).clone()),
+                    });
+                    self.emit(
+                        MirInstruction::ProjectElement {
+                            destination: child_ref,
+                            source: cur_reg,
+                            index,
+                            access: FieldAccess::BorrowShared,
+                        },
+                        span,
+                    );
+                    probe_temps.push(child_ref);
+                    reusable.insert(child as *const HirPattern, child_ref);
+                    self.emit_probe(
+                        child_ref,
+                        element,
+                        child,
+                        fail_block,
+                        probe_temps,
+                        reusable,
+                        span,
+                    );
+                }
+            }
             HirPattern::Record {
                 owner,
                 variant,
@@ -1004,7 +1086,10 @@ impl Builder<'_> {
         while let Type::Reference { mutable, inner } = cur_ty
             && matches!(
                 pattern,
-                HirPattern::Record { .. } | HirPattern::Variant { .. }
+                HirPattern::Tuple(_)
+                    | HirPattern::Array(_)
+                    | HirPattern::Record { .. }
+                    | HirPattern::Variant { .. }
             )
         {
             let next_mut = *mutable && borrowed.unwrap_or(true);
@@ -1048,6 +1133,138 @@ impl Builder<'_> {
         };
 
         match pattern {
+            HirPattern::Tuple(elements) => {
+                let Type::Tuple(types) = cur_ty else {
+                    return;
+                };
+                for (index, (child, elem_ty)) in elements.iter().zip(types).enumerate() {
+                    if !child.has_binding() {
+                        continue;
+                    }
+                    let child_reg = if borrowed == Some(false)
+                        && let Some(&reused) = reusable_shared.get(&(child as *const HirPattern))
+                    {
+                        reused
+                    } else {
+                        let child_reg_ty = match borrowed {
+                            Some(mutable) => Type::Reference {
+                                mutable,
+                                inner: Box::new(elem_ty.clone()),
+                            },
+                            None => elem_ty.clone(),
+                        };
+                        let child_reg = self.register_typed(child_reg_ty);
+                        self.emit(
+                            MirInstruction::ProjectElement {
+                                destination: child_reg,
+                                source: cur_reg,
+                                index,
+                                access,
+                            },
+                            span,
+                        );
+                        if !matches!(child, HirPattern::Binding(_)) {
+                            bind_temps.push(child_reg);
+                        }
+                        child_reg
+                    };
+                    if let HirPattern::Binding(local) = child {
+                        self.emit(
+                            MirInstruction::InitLocal {
+                                module_slot: None,
+                                local: *local,
+                                source: child_reg,
+                            },
+                            span,
+                        );
+                    } else {
+                        self.emit_bind(
+                            child_reg,
+                            elem_ty,
+                            borrowed,
+                            borrowed.is_some(),
+                            child,
+                            reusable_shared,
+                            bind_temps,
+                            span,
+                        );
+                    }
+                }
+            }
+            HirPattern::Array(elements) => {
+                let Type::Array { element, .. } = cur_ty else {
+                    return;
+                };
+                // Owned arrays with > 64 elements track a single whole-array drop bit in the VM,
+                // so move every element into temps/locals before the parent drop bit is cleared.
+                let drain_unmoved = borrowed.is_none() && elements.len() > 64;
+                for (index, child) in elements.iter().enumerate() {
+                    if !child.has_binding() {
+                        if drain_unmoved {
+                            let temp = self.register_typed((**element).clone());
+                            self.emit(
+                                MirInstruction::ProjectElement {
+                                    destination: temp,
+                                    source: cur_reg,
+                                    index,
+                                    access,
+                                },
+                                span,
+                            );
+                            bind_temps.push(temp);
+                        }
+                        continue;
+                    }
+                    let child_reg = if borrowed == Some(false)
+                        && let Some(&reused) = reusable_shared.get(&(child as *const HirPattern))
+                    {
+                        reused
+                    } else {
+                        let child_reg_ty = match borrowed {
+                            Some(mutable) => Type::Reference {
+                                mutable,
+                                inner: Box::new((**element).clone()),
+                            },
+                            None => (**element).clone(),
+                        };
+                        let child_reg = self.register_typed(child_reg_ty);
+                        self.emit(
+                            MirInstruction::ProjectElement {
+                                destination: child_reg,
+                                source: cur_reg,
+                                index,
+                                access,
+                            },
+                            span,
+                        );
+                        if !matches!(child, HirPattern::Binding(_)) {
+                            bind_temps.push(child_reg);
+                        }
+                        child_reg
+                    };
+                    if let HirPattern::Binding(local) = child {
+                        self.emit(
+                            MirInstruction::InitLocal {
+                                module_slot: None,
+                                local: *local,
+                                source: child_reg,
+                            },
+                            span,
+                        );
+                    } else {
+                        self.emit_bind(
+                            child_reg,
+                            element,
+                            borrowed,
+                            borrowed.is_some(),
+                            child,
+                            reusable_shared,
+                            bind_temps,
+                            span,
+                        );
+                    }
+                }
+            }
             HirPattern::Record {
                 owner,
                 variant,

@@ -47,6 +47,13 @@ fn collect<O, B: Clone, L>(
 ) -> Result<(), String> {
     match pattern {
         MatchPattern::Binding(binding) => bindings.push((binding.clone(), value.clone())),
+        MatchPattern::Tuple(elements) | MatchPattern::Array(elements) => {
+            for (index, child) in elements.iter().enumerate() {
+                if child.has_binding() {
+                    collect(child, &bind_field(value, None, index)?, bindings)?;
+                }
+            }
+        }
         MatchPattern::Record {
             variant, fields, ..
         } => {

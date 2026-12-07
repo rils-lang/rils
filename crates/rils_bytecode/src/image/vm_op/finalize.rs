@@ -351,6 +351,7 @@ pub(super) fn count_reads(
                 | ColdOp::TryResult { src, .. }
                 | ColdOp::ReadTag { src, .. }
                 | ColdOp::ProjectField { src, .. }
+                | ColdOp::ProjectElement { src, .. }
                 | ColdOp::IntoIterator { src, .. } => add(src.byte_offset),
                 ColdOp::DropRegister { reg } => add(reg.byte_offset),
                 ColdOp::StoreDeref { ref_slot, src } => {

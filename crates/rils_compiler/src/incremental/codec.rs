@@ -960,6 +960,22 @@ impl Writer<'_> {
                     FieldAccess::Move => 2,
                 });
             }
+            MirInstruction::ProjectElement {
+                destination,
+                source,
+                index,
+                access,
+            } => {
+                self.write_u8(46);
+                self.write_usize(*destination)?;
+                self.write_usize(*source)?;
+                self.write_usize(*index)?;
+                self.write_u8(match access {
+                    FieldAccess::BorrowShared => 0,
+                    FieldAccess::BorrowMut => 1,
+                    FieldAccess::Move => 2,
+                });
+            }
         }
         Ok(())
     }
@@ -1737,6 +1753,17 @@ impl Reader<'_> {
                     None
                 },
                 field: self.read_usize()?,
+                access: match self.read_u8()? {
+                    0 => FieldAccess::BorrowShared,
+                    1 => FieldAccess::BorrowMut,
+                    2 => FieldAccess::Move,
+                    _ => return Err("invalid FieldAccess tag".into()),
+                },
+            },
+            46 => MirInstruction::ProjectElement {
+                destination: self.read_usize()?,
+                source: self.read_usize()?,
+                index: self.read_usize()?,
                 access: match self.read_u8()? {
                     0 => FieldAccess::BorrowShared,
                     1 => FieldAccess::BorrowMut,

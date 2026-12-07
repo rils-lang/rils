@@ -175,6 +175,11 @@ impl<'a> BindingResolver<'a> {
     fn resolve_pattern(&mut self, pattern: &Pattern) {
         match pattern {
             Pattern::Binding { name, span } => self.define(name, *span),
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.resolve_pattern(element);
+                }
+            }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
                     self.resolve_pattern(field);
@@ -492,6 +497,11 @@ impl<'a> BackwardAnalyzer<'a> {
         match pattern {
             Pattern::Binding { span, .. } => {
                 live.remove(span);
+            }
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    Self::remove_pattern_bindings(element, live);
+                }
             }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
