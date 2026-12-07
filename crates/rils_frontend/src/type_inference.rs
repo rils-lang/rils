@@ -64,8 +64,8 @@ struct TypeDefinition {
     generic_parameters: Vec<String>,
     fields: HashMap<String, Type>,
     variants: HashMap<String, VariantDefinition>,
-    methods: HashMap<Span, Type>,
-    method_receivers: HashMap<Span, Type>,
+    methods: HashMap<crate::semantic::SourceMethodId, Type>,
+    method_receivers: HashMap<crate::semantic::SourceMethodId, Type>,
     implemented_traits: HashSet<String>,
     associated_types: HashMap<(String, String), Type>,
 }
@@ -464,6 +464,7 @@ impl<'a> Inferencer<'a> {
                     generic_parameters,
                     associated_types,
                     methods,
+                    span,
                     ..
                 } => {
                     let target = self.syntax_type(target);
@@ -552,11 +553,14 @@ impl<'a> Inferencer<'a> {
                                 .as_ref()
                                 .map_or(Type::Unknown, signature_type),
                         );
-                        definition.methods.insert(method.name_span, function);
+                        let method_id = crate::semantic::SourceMethodId::new(
+                            *span,
+                            trait_name.as_deref().unwrap_or_default(),
+                            &method.name,
+                        );
+                        definition.methods.insert(method_id.clone(), function);
                         if let Some(receiver) = receiver {
-                            definition
-                                .method_receivers
-                                .insert(method.name_span, receiver);
+                            definition.method_receivers.insert(method_id, receiver);
                         }
                     }
                 }
@@ -679,7 +683,7 @@ impl<'a> Inferencer<'a> {
             .and_then(|instance| {
                 self.types
                     .get(name)
-                    .and_then(|definition| definition.methods.get(&instance.definition))
+                    .and_then(|definition| definition.methods.get(&instance.source_method))
                     .or(instance.signature.as_ref())
                     .map(|signature| signature.substitute(&instance.bindings))
             })

@@ -789,6 +789,20 @@ impl Analyzer {
             &self.module_path,
             &declaration_types,
         ));
+        let derive_diagnostics =
+            derive_fields::analyze(program, &self.module_path, &declaration_types);
+        let failed_derive_origins: HashSet<Span> = self
+            .derived_origins
+            .iter()
+            .copied()
+            .filter(|origin| {
+                derive_diagnostics.iter().any(|error| {
+                    error.span.source == origin.source
+                        && error.span.start >= origin.start
+                        && error.span.end <= origin.end
+                })
+            })
+            .collect();
         let static_types = crate::static_type_check::analyze(
             program,
             expression_types,
@@ -797,25 +811,31 @@ impl Analyzer {
             (&declaration_types, &self.module_path),
             &self.result.symbols,
         );
-        self.result.diagnostics.extend(static_types.diagnostics);
+        let keep_static =
+            |error: &&AnalysisDiagnostic| !failed_derive_origins.contains(&error.span);
+        self.result
+            .generic_type_diagnostics
+            .extend(derive_diagnostics.iter().cloned());
+        self.result.diagnostics.extend(derive_diagnostics);
+        self.result
+            .diagnostics
+            .extend(static_types.diagnostics.iter().filter(keep_static).cloned());
         self.result
             .visibility_diagnostics
             .extend(static_types.visibility_diagnostics);
-        self.result
-            .generic_type_diagnostics
-            .extend(static_types.generic_type_diagnostics);
+        self.result.generic_type_diagnostics.extend(
+            static_types
+                .generic_type_diagnostics
+                .iter()
+                .filter(keep_static)
+                .cloned(),
+        );
         let trait_check = crate::trait_check::analyze_with_declarations(
             program,
             &self.host_types,
             &declaration_types,
             &self.module_path,
         );
-        let derive_diagnostics =
-            derive_fields::analyze(program, &self.module_path, &declaration_types);
-        self.result
-            .generic_type_diagnostics
-            .extend(derive_diagnostics.iter().cloned());
-        self.result.diagnostics.extend(derive_diagnostics);
         self.result
             .impl_coherence_diagnostics
             .extend(trait_check.coherence_diagnostics);
@@ -823,13 +843,17 @@ impl Analyzer {
         self.result
             .verified_trait_impl_spans
             .extend(trait_check.verified_impls);
-        self.result.diagnostics.extend(crate::format_check::analyze(
-            program,
-            expression_types,
-            &self.host_types,
-            &declaration_types,
-            &self.module_path,
-        ));
+        self.result.diagnostics.extend(
+            crate::format_check::analyze(
+                program,
+                expression_types,
+                &self.host_types,
+                &declaration_types,
+                &self.module_path,
+            )
+            .into_iter()
+            .filter(|error| !failed_derive_origins.contains(&error.span)),
+        );
         self.result.typeck_results.early_drops.extend(early_drops);
         for (initializer, diagnostic) in inference.inference_diagnostics {
             let cause = self.result.diagnostics.iter().find(|error| {

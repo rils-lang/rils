@@ -25,6 +25,12 @@ pub(super) fn validate_trait_implementation(
         .zip(trait_arguments)
         .map(|(parameter, argument)| (parameter.name.clone(), argument.clone()))
         .collect::<HashMap<_, _>>();
+    let is_builtin_trait = rils_frontend::standard_library::builtin_trait_name(&definition.name)
+        .is_some()
+        && !environment
+            .borrow()
+            .declaration_types()
+            .is_declared_type(&definition.name);
     for required in &definition.methods {
         let implementation = methods.iter().find(|method| method.name == required.name);
         let Some(implementation) = implementation else {
@@ -52,6 +58,7 @@ pub(super) fn validate_trait_implementation(
             associated_types,
             &trait_substitutions,
             environment,
+            is_builtin_trait,
         )?;
     }
     if let Some(extra) = methods.iter().find(|method| {
@@ -78,6 +85,7 @@ pub(super) fn validate_trait_method_signature(
     associated_types: &HashMap<String, TypeAliasType>,
     trait_substitutions: &HashMap<String, Type>,
     environment: &EnvironmentRef,
+    is_builtin_trait: bool,
 ) -> Result<(), RuntimeError> {
     let mut substitutions = trait_substitutions.clone();
     let mut actual_substitutions = HashMap::new();
@@ -161,7 +169,13 @@ pub(super) fn validate_trait_method_signature(
         let expected =
             expected.or_else(|| (required_parameter.name == "self").then(|| target.clone()));
         let expected = expected
-            .map(|ty| expand_type_aliases(&ty, environment, implementation.span))
+            .map(|ty| {
+                if is_builtin_trait {
+                    Ok(ty)
+                } else {
+                    expand_type_aliases(&ty, environment, implementation.span)
+                }
+            })
             .transpose()?;
         let actual = actual
             .map(|ty| expand_type_aliases(&ty, environment, implementation.span))
@@ -194,7 +208,11 @@ pub(super) fn validate_trait_method_signature(
             )
         })
         .unwrap_or(Type::Unit);
-    let expected_return = expand_type_aliases(&expected_return, environment, implementation.span)?;
+    let expected_return = if is_builtin_trait {
+        expected_return
+    } else {
+        expand_type_aliases(&expected_return, environment, implementation.span)?
+    };
     let actual_return = expand_type_aliases(&actual_return, environment, implementation.span)?;
     if !trait_types_compatible(&expected_return, &actual_return) {
         return Err(RuntimeError::new(
@@ -266,7 +284,14 @@ fn trait_types_compatible(expected: &Type, actual: &Type) -> bool {
                 arguments: actual_arguments,
             },
         ) => {
-            expected_name == actual_name
+            let names_match = expected_name == actual_name
+                || rils_frontend::standard_library::builtin_type_name(expected_name).is_some_and(
+                    |builtin| {
+                        rils_frontend::standard_library::builtin_type_name(actual_name)
+                            == Some(builtin)
+                    },
+                );
+            names_match
                 && expected_arguments.len() == actual_arguments.len()
                 && expected_arguments
                     .iter()

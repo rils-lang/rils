@@ -333,3 +333,58 @@ fn derived_structural_key_handles_composite_fields_and_replacement() {
         Value::from(rils::value::native_i32(42))
     );
 }
+
+#[test]
+fn derived_clone_and_default_coexist_on_concrete_and_generic_structs() {
+    let source = r#"
+        #[derive(Clone, Default, Debug, PartialEq, Eq, Hash)]
+        struct Pair { a: i32, b: string }
+
+        #[derive(Default, Clone, Debug)]
+        struct Wrap<T> { value: T }
+
+        let p = Pair::default();
+        let q = p.clone();
+        let r = Pair::clone(&q);
+        let s = <Pair as Default>::default();
+        let mut map: HashMap<Pair, i32> = HashMap::new();
+        map.insert(r.clone(), 40);
+        let w = Wrap::<i32>::default();
+        let w2 = <Wrap<i32> as Default>::default();
+        let w3 = w.clone();
+        let debug_ok = format!("{:?}", p) == "Pair { a: 0, b: \"\" }"
+            && format!("{:?}", w3) == "Wrap { value: 0 }";
+        if p == q && q == s && debug_ok && w2.value == 0 {
+            map.get_cloned(&s).unwrap() + 2
+        } else {
+            0
+        }
+    "#;
+    assert_eq!(
+        eval_value(source).unwrap(),
+        Value::from(rils::value::native_i32(42))
+    );
+    let module = compile(source).unwrap();
+    assert_eq!(
+        module.execute_value().unwrap(),
+        Value::from(rils::value::native_i32(42))
+    );
+    let restored = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        restored.execute_value().unwrap(),
+        Value::from(rils::value::native_i32(42))
+    );
+}
+
+#[test]
+fn derived_debug_enforces_cross_module_and_trait_identity_in_both_backends() {
+    for source in [
+        "mod inner { pub struct Hidden { pub value: i32 } } #[derive(Debug)] struct Outer { h: inner::Hidden }",
+        "trait Debug {} struct Hidden { value: i32 } impl Debug for Hidden {} #[derive(Debug)] struct Outer { h: Hidden }",
+        "#[derive(Debug)] enum Bad { Callback(fn() -> i32) }",
+        "struct Hidden { value: i32 } #[derive(Debug)] struct Wrap<T> { value: T } #[derive(Debug)] struct Bad { wrapped: Wrap<Hidden> }",
+    ] {
+        assert!(eval_value(source).is_err(), "{source}");
+        assert!(compile(source).is_err(), "{source}");
+    }
+}

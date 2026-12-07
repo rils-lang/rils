@@ -4,6 +4,7 @@ use rils_builtins::ReceiverMode;
 
 pub(crate) struct SourceMethodInstance {
     pub definition: crate::Span,
+    pub source_method: SourceMethodId,
     pub bindings: HashMap<String, Type>,
     pub missing_bounds: Vec<(Type, Type)>,
     pub signature: Option<Type>,
@@ -12,6 +13,7 @@ pub(crate) struct SourceMethodInstance {
 
 #[derive(Clone, Debug)]
 pub(super) struct InherentImplementation {
+    pub span: crate::Span,
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub target: Type,
     pub methods: HashMap<String, super::method_signature::InherentMethod>,
@@ -253,6 +255,7 @@ impl DeclarationTypeResolver {
         let (signature, receiver) = decl.resolved_method_types(self, method);
         Some(SourceMethodInstance {
             definition: method.definition,
+            source_method: SourceMethodId::new(decl.span, "", member),
             bindings,
             missing_bounds: missing,
             signature: Some(signature),

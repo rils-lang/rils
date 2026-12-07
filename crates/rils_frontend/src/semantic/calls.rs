@@ -553,19 +553,23 @@ fn collect_callable_definitions(
                     }
                 });
                 output.methods.extend(methods.iter().filter_map(|method| {
+                    let source = SourceMethodId::new(
+                        *span,
+                        trait_name.as_deref().unwrap_or_default(),
+                        &method.name,
+                    );
+                    let definition = definitions
+                        .method_resolution(&source)
+                        .or_else(|| definitions.resolution(method.name_span))?;
                     Some(MethodDefinition {
-                        source: SourceMethodId::new(
-                            *span,
-                            trait_name.as_deref().unwrap_or_default(),
-                            &method.name,
-                        ),
+                        source,
                         owner: owner.clone(),
                         trait_name: required.as_ref().and_then(|ty| match ty {
                             Type::Named { name, .. } => Some(name.clone()),
                             _ => None,
                         }),
                         name: method.name.clone(),
-                        definition: definitions.resolution(method.name_span)?,
+                        definition,
                     })
                 }));
             }

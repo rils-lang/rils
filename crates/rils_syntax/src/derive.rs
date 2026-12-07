@@ -20,13 +20,39 @@ pub(crate) fn expand_with(
     program: &mut Program,
     native_derives: &[NativeDeriveDefinition],
 ) -> Result<(), ParseError> {
-    expand_scope(&mut program.statements, native_derives)
+    expand_scope(&mut program.statements, native_derives, &HashSet::new())
 }
 
 fn expand_scope(
     statements: &mut Vec<Stmt>,
     native_derives: &[NativeDeriveDefinition],
+    inherited_shadowed_traits: &HashSet<String>,
 ) -> Result<(), ParseError> {
+    let mut shadowed_traits = inherited_shadowed_traits.clone();
+    let mut has_non_std_glob = false;
+    for statement in statements.iter() {
+        match statement {
+            Stmt::Trait { name, .. } => {
+                shadowed_traits.insert(name.clone());
+            }
+            Stmt::Use { imports, .. } => {
+                for import in imports {
+                    let is_std_path = matches!(
+                        import.path.first().map(String::as_str),
+                        Some("core" | "std")
+                    );
+                    if import.kind == crate::ast::UseImportKind::Glob {
+                        if !is_std_path {
+                            has_non_std_glob = true;
+                        }
+                    } else if !is_std_path && let Some(binding) = import.binding_name() {
+                        shadowed_traits.insert(binding.to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     for statement in statements.iter() {
         let (name, attributes, span) = match statement {
             Stmt::Struct {
@@ -52,7 +78,13 @@ fn expand_scope(
                         trait_name: Some(trait_name),
                         target: Type::Named { name: target, .. },
                         ..
-                    } if target == name && trait_leaf(trait_name) == definition.name)
+                    } if target == name
+                        && conflicts_with_derived_trait(
+                            trait_name,
+                            definition.name,
+                            &shadowed_traits,
+                            has_non_std_glob,
+                        ))
                 })
             {
                 return Err(ParseError {
@@ -77,13 +109,29 @@ fn expand_scope(
             ..
         } = &mut statement
         {
-            expand_scope(module_statements, native_derives)?;
+            expand_scope(module_statements, native_derives, &shadowed_traits)?;
         }
         expanded.push(statement);
         expanded.extend(derived);
     }
     *statements = expanded;
     Ok(())
+}
+
+fn conflicts_with_derived_trait(
+    trait_name: &str,
+    derive_name: &str,
+    shadowed_traits: &HashSet<String>,
+    has_non_std_glob: bool,
+) -> bool {
+    if trait_leaf(trait_name) != derive_name {
+        return false;
+    }
+    if trait_name.contains("::") {
+        trait_name.starts_with("core::") || trait_name.starts_with("std::")
+    } else {
+        !has_non_std_glob && !shadowed_traits.contains(derive_name)
+    }
 }
 
 fn derive_statements(

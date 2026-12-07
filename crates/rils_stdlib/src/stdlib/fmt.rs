@@ -80,13 +80,12 @@ pub(crate) mod native {
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError>;
     }
 
-    #[rils_derive(Debug)]
+    #[rils_derive(Debug, fields(core::fmt::Debug))]
     fn derive_debug(
         statement: &rils_syntax::ast::Stmt,
-        scope: &[rils_syntax::ast::Stmt],
     ) -> ::std::result::Result<Option<rils_syntax::quote::QuotedStatement>, rils_syntax::ParseError>
     {
-        super::derive::expand(statement, scope)
+        super::derive::expand(statement)
     }
 
     /// User-facing textual formatting.

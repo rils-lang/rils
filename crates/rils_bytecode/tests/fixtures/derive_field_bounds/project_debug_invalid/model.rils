@@ -1,0 +1,7 @@
+pub trait Debug {}
+
+pub struct Secret {
+    pub value: i32,
+}
+
+impl Debug for Secret {}

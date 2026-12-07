@@ -65,11 +65,11 @@ impl Inferencer<'_> {
         }
         let definition = self.types.get(&name);
         let method = definition
-            .and_then(|definition| definition.methods.get(&instance.definition))
+            .and_then(|definition| definition.methods.get(&instance.source_method))
             .or(instance.signature.as_ref())?
             .substitute(&instance.bindings);
         let receiver = definition
-            .and_then(|definition| definition.method_receivers.get(&instance.definition))
+            .and_then(|definition| definition.method_receivers.get(&instance.source_method))
             .or(instance.receiver.as_ref());
         let signature = if let Some(receiver) = receiver
             && let Type::Function {

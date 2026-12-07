@@ -1,0 +1,36 @@
+mod inner {
+    #[derive(Debug)]
+    pub struct Leaf {
+        pub value: i32,
+    }
+}
+
+mod domain {
+    pub trait Debug {}
+    pub struct Formatter;
+    pub struct FormatError;
+
+    #[derive(Debug)]
+    pub struct Item {
+        pub leaf: super::inner::Leaf,
+    }
+
+    impl Debug for Item {}
+
+    #[derive(Debug)]
+    pub struct Wrap<T> {
+        pub items: Vec<Option<T>>,
+    }
+
+    pub fn check() -> bool {
+        let mut items = Vec::new();
+        items.push(Some(Item {
+            leaf: super::inner::Leaf { value: 42 },
+        }));
+        let wrapped = Wrap { items: items };
+        format!("{:?}", wrapped)
+            == "domain::Wrap { items: [Some(domain::Item { leaf: inner::Leaf { value: 42 } })] }"
+    }
+}
+
+domain::check()

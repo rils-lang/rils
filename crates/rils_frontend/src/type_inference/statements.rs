@@ -324,8 +324,13 @@ impl Inferencer<'_> {
                 target,
                 methods,
                 generic_parameters,
+                span,
                 ..
             } => {
+                let derived = self
+                    .declaration_types
+                    .derived_source_origins()
+                    .contains(span);
                 let target = self.syntax_type(target);
                 for method in methods {
                     let saved_module = self.module_path.clone();
@@ -373,8 +378,11 @@ impl Inferencer<'_> {
                                 ty: target.clone(),
                             },
                         );
+                        let mut initial_parameter_types =
+                            Vec::with_capacity(method.parameters.len());
                         for parameter in &method.parameters {
                             let ty = inferencer.impl_parameter_type(parameter, &target);
+                            initial_parameter_types.push(ty.clone());
                             inferencer.define_binding(
                                 &parameter.name,
                                 parameter.span,
@@ -407,14 +415,21 @@ impl Inferencer<'_> {
                         let parameter_types = method
                             .parameters
                             .iter()
-                            .map(|parameter| {
-                                inferencer.result.binding_types[&parameter.span].clone()
+                            .zip(initial_parameter_types)
+                            .map(|(parameter, ty)| {
+                                if parameter.name != "self" && parameter.type_annotation.is_none() {
+                                    inferencer.result.binding_types[&parameter.span].clone()
+                                } else {
+                                    ty
+                                }
                             })
                             .collect();
-                        inferencer.result.binding_types.insert(
-                            method.name_span,
-                            Type::function(parameter_types, resolved.clone()),
-                        );
+                        if !derived {
+                            inferencer.result.binding_types.insert(
+                                method.name_span,
+                                Type::function(parameter_types, resolved.clone()),
+                            );
+                        }
                         if method.return_type.is_none() {
                             inferencer.hint_sites.push(HintSite::Return {
                                 position: method.body.span.start,

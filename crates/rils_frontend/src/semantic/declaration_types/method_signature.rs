@@ -200,6 +200,7 @@ impl DeclarationTypeResolver {
             let (signature, receiver) = decl.resolved_method_types(self, method);
             return Some(receivers::SourceMethodInstance {
                 definition: method.definition,
+                source_method: SourceMethodId::new(decl.span, "", name),
                 bindings,
                 missing_bounds: Vec::new(),
                 signature: Some(signature),
@@ -215,8 +216,10 @@ impl DeclarationTypeResolver {
             return None;
         }
         let declaration = self.source_trait_implementation(target, required)?;
+        let (source_method, definition) = declaration.method_locations.get(name)?;
         Some(receivers::SourceMethodInstance {
-            definition: declaration.method_locations.get(name)?.1,
+            definition: *definition,
+            source_method: source_method.clone(),
             bindings: self.implementation_bindings(declaration, target, Some(required))?,
             missing_bounds: Vec::new(),
             signature: None,

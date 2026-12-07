@@ -29,7 +29,8 @@ pub(crate) fn refresh(
         .diagnostics
         .retain(|d| !analysis.callable_diagnostics.contains(d));
     analysis.callable_diagnostics.clear();
-    let registry = Registry::new(units, &analysis.def_map);
+    let derived_origins = declarations.derived_source_origins();
+    let registry = Registry::new(units, &analysis.def_map, &derived_origins);
     analysis.typeck_results.function_signatures = registry
         .functions
         .iter()
