@@ -12,10 +12,16 @@ impl Inferencer<'_> {
     ) {
         // Structural and literal patterns inspect the referent. A binding keeps
         // its lexical reference, including references carried by a generic field.
+        let resolved = self.resolve_numeric_type(expected, false);
+        let expected = &resolved;
         if let Type::Reference { mutable, inner } = expected
             && matches!(
                 pattern,
-                Pattern::TupleVariant { .. } | Pattern::Record { .. } | Pattern::Literal { .. }
+                Pattern::Tuple { .. }
+                    | Pattern::Array { .. }
+                    | Pattern::TupleVariant { .. }
+                    | Pattern::Record { .. }
+                    | Pattern::Literal { .. }
             )
         {
             self.pattern(
@@ -53,6 +59,94 @@ impl Inferencer<'_> {
                 self.track_inferred_binding(name, *span, *span, None);
                 self.hint_sites.push(HintSite::Binding(*span));
             }
+            Pattern::Tuple { elements, span } => match expected {
+                Type::Tuple(types) => {
+                    if elements.len() != types.len() {
+                        self.result.pattern_diagnostics.push(
+                            crate::analysis::AnalysisDiagnostic::error(
+                                format!(
+                                    "tuple pattern has {} elements, expected {}",
+                                    elements.len(),
+                                    types.len()
+                                ),
+                                *span,
+                            ),
+                        );
+                    }
+                    for (index, element) in elements.iter().enumerate() {
+                        self.pattern(
+                            element,
+                            types.get(index).unwrap_or(&Type::Unknown),
+                            borrowed,
+                            scalar_types,
+                        );
+                    }
+                }
+                Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {
+                    for element in elements {
+                        self.pattern(element, &Type::Unknown, borrowed, scalar_types);
+                    }
+                }
+                other => {
+                    self.result.pattern_diagnostics.push(
+                        crate::analysis::AnalysisDiagnostic::error(
+                            format!("tuple pattern cannot match value of type `{other}`"),
+                            *span,
+                        ),
+                    );
+                    for element in elements {
+                        self.pattern(element, &Type::Unknown, borrowed, scalar_types);
+                    }
+                }
+            },
+            Pattern::Array { elements, span } => match expected {
+                Type::Array { element, length } => {
+                    if elements.len() != *length {
+                        self.result.pattern_diagnostics.push(
+                            crate::analysis::AnalysisDiagnostic::error(
+                                format!(
+                                    "array pattern has {} elements, expected {}",
+                                    elements.len(),
+                                    length
+                                ),
+                                *span,
+                            ),
+                        );
+                    }
+                    for child in elements {
+                        self.pattern(child, element, borrowed, scalar_types);
+                    }
+                }
+                Type::Slice(_) => {
+                    self.result.pattern_diagnostics.push(
+                        crate::analysis::AnalysisDiagnostic::error(
+                            format!(
+                                "array pattern requires a fixed-size array, found `{expected}`"
+                            ),
+                            *span,
+                        ),
+                    );
+                    for child in elements {
+                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                    }
+                }
+                Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {
+                    for child in elements {
+                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                    }
+                }
+                other => {
+                    self.result.pattern_diagnostics.push(
+                        crate::analysis::AnalysisDiagnostic::error(
+                            format!("array pattern cannot match value of type `{other}`"),
+                            *span,
+                        ),
+                    );
+                    for child in elements {
+                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                    }
+                }
+            },
             Pattern::TupleVariant { path, fields, .. } => {
                 let payload = self
                     .pattern_variant_fields(path, expected)

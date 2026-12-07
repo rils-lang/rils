@@ -969,6 +969,7 @@ fn count_slot_mentions(
                 | ColdOp::BuildResultOk { dst, src, .. }
                 | ColdOp::BuildResultErr { dst, src, .. }
                 | ColdOp::ProjectField { dst, src, .. }
+                | ColdOp::ProjectElement { dst, src, .. }
                 | ColdOp::IntoIterator { dst, src }
                 | ColdOp::TryResult { dst, src } => {
                     bump(dst.byte_offset);

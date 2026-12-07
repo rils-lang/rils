@@ -220,6 +220,12 @@ pub(super) enum Instruction {
         field: usize,
         access: MirFieldAccess,
     },
+    ProjectElement {
+        destination: usize,
+        source: usize,
+        index: usize,
+        access: MirFieldAccess,
+    },
     Jump {
         target: usize,
     },
@@ -331,6 +337,11 @@ impl Instruction {
                 ..
             }
             | Self::ProjectField {
+                destination,
+                source,
+                ..
+            }
+            | Self::ProjectElement {
                 destination,
                 source,
                 ..

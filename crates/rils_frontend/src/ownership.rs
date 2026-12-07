@@ -523,6 +523,11 @@ impl<'a> Checker<'a> {
                     self.define_with_region(name, *span, false, region, loans);
                 }
             }
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.pattern(element, reference_region, inherited_loans);
+                }
+            }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
                     self.pattern(field, reference_region, inherited_loans);

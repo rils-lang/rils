@@ -655,9 +655,18 @@ impl<'a> Resolver<'a> {
                     self.results.pattern_paths.insert(id, path);
                 }
             }
-            Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Literal { .. } => {}
+            Pattern::Wildcard { .. }
+            | Pattern::Binding { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Tuple { .. }
+            | Pattern::Array { .. } => {}
         }
         match pattern {
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.resolve_pattern(element);
+                }
+            }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
                     self.resolve_pattern(field);

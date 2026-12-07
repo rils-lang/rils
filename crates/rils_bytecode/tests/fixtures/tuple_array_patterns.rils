@@ -1,0 +1,202 @@
+const PAIR: (u8, bool) = (7, true);
+const SINGLE: (i32,) = (42,);
+const EMPTY_ARR: [i32; 0] = [];
+const GRID: [[u8; 2]; 2] = [[1, 2], [3, 4]];
+const MIXED: ([u8; 2], (bool, &str)) = ([9, 8], (false, "ok"));
+
+mod nested_consts {
+    pub const TAG: (bool, &str) = (true, "go");
+    pub const COORDS: [i32; 3] = [10, 20, 30];
+}
+
+use nested_consts::TAG as GO_TAG;
+
+struct Entry {
+    label: string,
+    score: usize,
+}
+
+enum Packet {
+    Pair((u8, bool)),
+    Row([usize; 2]),
+    Empty,
+}
+
+fn match_tuple_literals_and_consts(p: (u8, bool)) -> i32 {
+    match p {
+        PAIR => 100,
+        (0, false) => 1,
+        (x, true) => x as i32 + 10,
+        (x, false) => x as i32,
+    }
+}
+
+fn match_single_tuple(v: (i32,)) -> i32 {
+    match v {
+        SINGLE => 100,
+        (x,) => x,
+    }
+}
+
+fn match_empty_array(v: [i32; 0]) -> i32 {
+    match v {
+        EMPTY_ARR => 7,
+    }
+}
+
+fn match_grid(g: [[u8; 2]; 2]) -> i32 {
+    match g {
+        GRID => 999,
+        [[a, 0], [c, d]] => (a as i32) + (c as i32) + (d as i32),
+        [[a, b], [c, d]] => (a as i32) * 10 + (b as i32) + (c as i32) + (d as i32),
+    }
+}
+
+fn match_mixed_const(v: ([u8; 2], (bool, &str))) -> usize {
+    match v {
+        MIXED => 1usize,
+        ([a, b], GO_TAG) => (a as usize) + (b as usize),
+        ([a, _], (false, s)) => (a as usize) + s.len(),
+        ([_, b], (true, _)) => (b as usize) * 2usize,
+    }
+}
+
+fn match_qualified_array_const(v: [i32; 3]) -> i32 {
+    match v {
+        nested_consts::COORDS => 60,
+        [a, b, c] => a + b + c,
+    }
+}
+
+fn match_nested_enum_and_struct(p: Packet, e: (Entry, [string; 2])) -> usize {
+    let p_score = match p {
+        Packet::Pair(PAIR) => 50usize,
+        Packet::Pair((n, _)) => n as usize,
+        Packet::Row([1, y]) => y + 10usize,
+        Packet::Row([x, y]) => x + y,
+        Packet::Empty => 0usize,
+    };
+    let e_score = match e {
+        (Entry { label, score }, [first, second]) => {
+            label.len() + score + first.len() + second.len()
+        }
+    };
+    p_score + e_score
+}
+
+fn match_owned_probe_before_move(flag: bool) -> usize {
+    let pair = (flag, "hello".to_string());
+    let from_tuple = match pair {
+        (false, _) => 0usize,
+        (true, text) => text.len(),
+    };
+
+    let arr = [
+        (false, "ab".to_string()),
+        (true, "cde".to_string()),
+        (false, "fghi".to_string()),
+    ];
+    let from_array = match arr {
+        [(true, _), _, _] => 0usize,
+        [_, (true, mid), _] => mid.len(),
+        [_, (false, _), _] => 99usize,
+    };
+    from_tuple + from_array
+}
+
+fn match_borrowed_tuple_and_array() -> bool {
+    let mut pair = (10i32, "hi".to_string());
+    let shared_ok = match &pair {
+        (10, s) => s.len() == 2,
+        (_, _) => false,
+    };
+    match &mut pair {
+        (n, s) => {
+            *n = *n + 5;
+            s.push_str("!");
+        }
+    }
+    let after_mut_tuple = pair.0 == 15 && pair.1 == "hi!";
+
+    let mut arr = [1i32, 2, 3];
+    let arr_ref: &mut [i32; 3] = &mut arr;
+    let first_match = match arr_ref {
+        [1, mid, last] => {
+            *mid = *mid * 10;
+            *last = *last + 7;
+            true
+        }
+        [_, _, _] => false,
+    };
+    // `arr_ref` was implicitly reborrowed so it remains usable.
+    let reborrow_ok = arr_ref[1] == 20 && arr_ref[2] == 10;
+
+    let mut nested = (1i32, 2i32);
+    let inner_ref = &mut nested;
+    let outer_ref = &inner_ref;
+    let downgraded_ok = match outer_ref {
+        (a, b) => *a == 1 && *b == 2,
+    };
+
+    shared_ok && after_mut_tuple && first_match && reborrow_ok && downgraded_ok
+}
+
+fn match_exhaustive_bool_tuple_and_array(t: (bool, bool), a: [bool; 2]) -> i32 {
+    let tv = match t {
+        (true, true) => 1,
+        (true, false) => 2,
+        (false, _) => 3,
+    };
+    let av = match a {
+        [true, _] => 10,
+        [false, true] => 20,
+        [false, false] => 30,
+    };
+    tv + av
+}
+
+fn run() -> bool {
+    let t1 = match_tuple_literals_and_consts((7, true)) == 100
+        && match_tuple_literals_and_consts((0, false)) == 1
+        && match_tuple_literals_and_consts((5, true)) == 15
+        && match_tuple_literals_and_consts((5, false)) == 5;
+    let t2 = match_single_tuple((42,)) == 100 && match_single_tuple((9,)) == 9;
+    let t3 = match_empty_array([]) == 7;
+    let t4 = match_grid([[1, 2], [3, 4]]) == 999
+        && match_grid([[2, 0], [3, 4]]) == 9
+        && match_grid([[2, 1], [3, 4]]) == 28;
+    let t5 = match_mixed_const(([9, 8], (false, "ok"))) == 1
+        && match_mixed_const(([3, 4], (true, "go"))) == 7
+        && match_mixed_const(([5, 6], (false, "abcd"))) == 9
+        && match_mixed_const(([5, 6], (true, "no"))) == 12;
+    let t6 = match_qualified_array_const([10, 20, 30]) == 60
+        && match_qualified_array_const([1, 2, 3]) == 6;
+    let t7 = match_nested_enum_and_struct(
+        Packet::Pair((7, true)),
+        (
+            Entry {
+                label: "abc".to_string(),
+                score: 4,
+            },
+            ["x".to_string(), "yz".to_string()],
+        )
+    ) == 60
+        && match_nested_enum_and_struct(
+            Packet::Row([1, 5]),
+            (
+                Entry {
+                    label: "a".to_string(),
+                    score: 1,
+                },
+                ["b".to_string(), "c".to_string()],
+            )
+        ) == 19;
+    let t8 = match_owned_probe_before_move(true) == 8
+        && match_owned_probe_before_move(false) == 3;
+    let t9 = match_borrowed_tuple_and_array();
+    let t10 = match_exhaustive_bool_tuple_and_array((true, false), [false, true]) == 22;
+
+    t1 && t2 && t3 && t4 && t5 && t6 && t7 && t8 && t9 && t10
+}
+
+run()

@@ -113,6 +113,36 @@ fn probe<C: PatternContext, B>(
             source
         };
         match pattern {
+            MatchPattern::Tuple(elements) => {
+                let layout = view.layout()?;
+                let crate::Type::Tuple(types) = layout.rils_type() else {
+                    return Ok(false);
+                };
+                if types.len() != elements.len() {
+                    return Ok(false);
+                }
+                for (index, child) in elements.iter().enumerate() {
+                    if !field_matches(context, child, &view, None, index, source)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            MatchPattern::Array(elements) => {
+                let layout = view.layout()?;
+                let crate::Type::Array { length, .. } = layout.rils_type() else {
+                    return Ok(false);
+                };
+                if *length != elements.len() {
+                    return Ok(false);
+                }
+                for (index, child) in elements.iter().enumerate() {
+                    if !field_matches(context, child, &view, None, index, source)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             MatchPattern::Record {
                 owner,
                 variant,

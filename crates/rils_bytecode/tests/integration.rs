@@ -91,6 +91,7 @@ mod sum_symbol_identity;
 mod temp_receiver_and_min_neg;
 mod trait_contract_identity;
 mod trait_impl_targets;
+mod tuple_array_patterns;
 mod typed_host_api;
 mod typed_mir_v9;
 mod unary_contracts;

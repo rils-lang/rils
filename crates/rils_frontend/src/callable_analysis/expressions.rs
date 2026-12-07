@@ -256,6 +256,18 @@ impl Checker<'_> {
                     self.bind(id, facts.clone(), state);
                 }
             }
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for (i, pattern) in elements.iter().enumerate() {
+                    self.pattern(
+                        pattern,
+                        facts
+                            .fields
+                            .get(&i.to_string())
+                            .unwrap_or(&Facts::default()),
+                        state,
+                    );
+                }
+            }
             Pattern::TupleVariant { fields, .. } => {
                 for (i, pattern) in fields.iter().enumerate() {
                     self.pattern(

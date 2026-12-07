@@ -209,6 +209,12 @@ impl Interpreter {
 fn record_pattern_def_spans(pattern: &crate::ast::Pattern, env: &mut Environment) {
     match pattern {
         crate::ast::Pattern::Binding { name, span } => env.record_def_span(*span, name),
+        crate::ast::Pattern::Tuple { elements, .. }
+        | crate::ast::Pattern::Array { elements, .. } => {
+            for element in elements {
+                record_pattern_def_spans(element, env);
+            }
+        }
         crate::ast::Pattern::TupleVariant { fields, .. } => {
             for field in fields {
                 record_pattern_def_spans(field, env);

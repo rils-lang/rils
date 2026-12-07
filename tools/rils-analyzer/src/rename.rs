@@ -808,6 +808,12 @@ fn visit_patterns_in_pattern(
 ) {
     visitor(pattern);
     match pattern {
+        rils_frontend::ast::Pattern::Tuple { elements, .. }
+        | rils_frontend::ast::Pattern::Array { elements, .. } => {
+            for element in elements {
+                visit_patterns_in_pattern(element, visitor);
+            }
+        }
         rils_frontend::ast::Pattern::TupleVariant { fields, .. } => {
             for field in fields {
                 visit_patterns_in_pattern(field, visitor);

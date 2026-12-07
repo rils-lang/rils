@@ -815,6 +815,12 @@ pub(in crate::image) enum ColdOp {
         field: u32,
         access: MirFieldAccess,
     },
+    ProjectElement {
+        dst: SlotRef,
+        src: SlotRef,
+        index: u32,
+        access: MirFieldAccess,
+    },
     LoadFunction {
         dst: SlotRef,
         function: u32,

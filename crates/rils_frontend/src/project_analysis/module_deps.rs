@@ -382,6 +382,11 @@ impl UnitDependencies {
     fn visit_pattern(&mut self, scope: &[String], pattern: &Pattern) {
         match pattern {
             Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Literal { .. } => {}
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.visit_pattern(scope, element);
+                }
+            }
             Pattern::TupleVariant { path, fields, .. } => {
                 if path.len() >= 2 {
                     self.record_path(scope, &path[..path.len() - 1]);

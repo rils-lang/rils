@@ -1370,6 +1370,49 @@ impl CompiledFunction {
                         VmOp::Cold { idx: cold_idx }
                     }
                 }
+                Instruction::ProjectElement {
+                    destination,
+                    source,
+                    index,
+                    access,
+                } => {
+                    let dst = reg(*destination);
+                    let src = reg(*source);
+                    let VmOp::Cold { idx: cold_idx } = push_cold(ColdOp::ProjectElement {
+                        dst,
+                        src,
+                        index: *index as u32,
+                        access: *access,
+                    }) else {
+                        unreachable!()
+                    };
+                    if let VmLayoutKind::VmRef { inner, .. } = layouts.get(src.layout_id).kind
+                        && dst.drop_bit_len == 1
+                        && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::VmRef { .. })
+                        && let Some((byte_off, hdr_delta)) =
+                            resolve_projection_offset_static(layouts, inner, None, *index)
+                        && hdr_delta < 0x8000
+                        && let (Ok(d16), Ok(s16), Ok(b16), Ok(c16)) = (
+                            u16::try_from(dst.byte_offset),
+                            u16::try_from(src.byte_offset),
+                            u16::try_from(byte_off),
+                            u16::try_from(cold_idx),
+                        )
+                    {
+                        let mutable = matches!(access, MirFieldAccess::BorrowMut);
+                        let hdr_delta_mut = hdr_delta | if mutable { 0x8000 } else { 0 };
+                        VmOp::ProjectRefField {
+                            dst_off: d16,
+                            src_off: s16,
+                            byte_off: b16,
+                            hdr_delta_mut,
+                            dst_bit: dst.drop_bit_start,
+                            cold_idx: c16,
+                        }
+                    } else {
+                        VmOp::Cold { idx: cold_idx }
+                    }
+                }
                 Instruction::Jump { target } => VmOp::Jump {
                     target: *target as u32,
                 },
@@ -1577,6 +1620,24 @@ fn resolve_projection_offset_static(
         VmLayoutKind::Record { fields, .. } | VmLayoutKind::Tuple { fields, .. } => {
             let f = fields.get(field_idx)?;
             Some((f.offset, f.borrow_node_offset))
+        }
+        VmLayoutKind::Array {
+            item,
+            length,
+            stride,
+            per_elem_borrow,
+        } => {
+            if field_idx >= *length {
+                return None;
+            }
+            let byte_offset = u32::try_from(field_idx).ok()?.checked_mul(*stride)?;
+            let header_delta = if *per_elem_borrow {
+                let item_nodes = layouts.get(*item).borrow_nodes;
+                1u16.checked_add(u16::try_from(field_idx).ok()?.checked_mul(item_nodes)?)?
+            } else {
+                0
+            };
+            Some((byte_offset, header_delta))
         }
         VmLayoutKind::Option { item_offset, .. } if field_idx == 0 => Some((*item_offset, 1)),
         VmLayoutKind::Result { payload_offset, .. } if field_idx == 0 => Some((*payload_offset, 1)),

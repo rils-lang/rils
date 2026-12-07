@@ -597,6 +597,17 @@ fn encode_function(
                         field,
                         access,
                     },
+                    MirInstruction::ProjectElement {
+                        destination,
+                        source,
+                        index,
+                        access,
+                    } => Instruction::ProjectElement {
+                        destination,
+                        source,
+                        index,
+                        access,
+                    },
                 },
                 span: instruction.span,
             });

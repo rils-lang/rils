@@ -19,6 +19,8 @@ pub enum MatchPattern<O, B, L> {
     Wildcard,
     Binding(B),
     Literal(L),
+    Tuple(Vec<Self>),
+    Array(Vec<Self>),
     Variant {
         id: VariantId<O>,
         /// Absent for a unit variant, present even for a zero-field tuple variant.
@@ -37,6 +39,7 @@ impl<O, B, L> MatchPattern<O, B, L> {
     pub fn has_binding(&self) -> bool {
         match self {
             Self::Binding(_) => true,
+            Self::Tuple(elements) | Self::Array(elements) => elements.iter().any(Self::has_binding),
             Self::Record { fields, .. } => fields.iter().any(|(_, pat)| pat.has_binding()),
             Self::Variant {
                 fields: Some(fields),
@@ -89,6 +92,12 @@ pub(super) fn resolve(
         }
         Pattern::Binding { name, .. } => MatchPattern::Binding(name.clone()),
         Pattern::Literal { value, .. } => MatchPattern::Literal(value.clone()),
+        Pattern::Tuple { elements, .. } => {
+            MatchPattern::Tuple(elements.iter().map(child).collect::<Result<_, _>>()?)
+        }
+        Pattern::Array { elements, .. } => {
+            MatchPattern::Array(elements.iter().map(child).collect::<Result<_, _>>()?)
+        }
         Pattern::Path { path, .. } => positional(&canonical(path), None)?,
         Pattern::TupleVariant { path, fields, .. } => positional(&canonical(path), Some(fields))?,
         Pattern::Record {

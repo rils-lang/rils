@@ -191,6 +191,14 @@ impl VirtualMachine<'_> {
             } => {
                 self.exec_project_field(base, dst, src, type_id, variant, field, access, span)?;
             }
+            ColdOp::ProjectElement {
+                dst,
+                src,
+                index,
+                access,
+            } => {
+                self.exec_project_field(base, dst, src, u32::MAX, u32::MAX, index, access, span)?;
+            }
             ColdOp::LoadFunction { dst, function } => {
                 self.exec_load_function(base, dst, function);
             }

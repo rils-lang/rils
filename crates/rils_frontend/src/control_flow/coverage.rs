@@ -7,6 +7,8 @@ use std::collections::HashMap;
 pub(super) enum Form {
     Unit,
     Tuple,
+    TupleLiteral,
+    Array,
     Record,
 }
 
@@ -29,6 +31,14 @@ impl Constructor {
         match self.form {
             Form::Unit => self.name.clone(),
             Form::Tuple => format!("{}({})", self.name, arguments.join(", ")),
+            Form::TupleLiteral => {
+                if arguments.len() == 1 {
+                    format!("({},)", arguments[0])
+                } else {
+                    format!("({})", arguments.join(", "))
+                }
+            }
+            Form::Array => format!("[{}]", arguments.join(", ")),
             Form::Record => {
                 let fields = self
                     .fields

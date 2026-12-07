@@ -1,9 +1,6 @@
 //! Resolve pattern names while their lexical and module scopes are both available.
 use super::*;
-use crate::{
-    ast::{BindingKind, Literal},
-    constant_data::ConstantData,
-};
+use crate::{ast::BindingKind, constant_data::ConstantData};
 
 impl Analyzer {
     pub(super) fn pattern(&mut self, pattern: &Pattern) -> Option<Pattern> {
@@ -28,10 +25,7 @@ impl Analyzer {
         };
         if let Some(result) = data {
             return match result {
-                Ok(literal) => Some(Pattern::Literal {
-                    value: literal,
-                    span: pattern.span(),
-                }),
+                Ok(expanded) => Some(expanded),
                 Err(error) => {
                     self.result.data_diagnostics.push(error.clone());
                     self.result.diagnostics.push(error);
@@ -41,6 +35,30 @@ impl Analyzer {
         }
         match pattern {
             Pattern::Wildcard { .. } | Pattern::Literal { .. } => {}
+            Pattern::Tuple { elements, span } => {
+                let mut resolved = None;
+                for (index, element) in elements.iter().enumerate() {
+                    if let Some(element) = self.pattern(element) {
+                        resolved.get_or_insert_with(|| elements.clone())[index] = element;
+                    }
+                }
+                return resolved.map(|elements| Pattern::Tuple {
+                    elements,
+                    span: *span,
+                });
+            }
+            Pattern::Array { elements, span } => {
+                let mut resolved = None;
+                for (index, element) in elements.iter().enumerate() {
+                    if let Some(element) = self.pattern(element) {
+                        resolved.get_or_insert_with(|| elements.clone())[index] = element;
+                    }
+                }
+                return resolved.map(|elements| Pattern::Array {
+                    elements,
+                    span: *span,
+                });
+            }
             Pattern::Path { path, span } => {
                 self.pattern_variant_symbols(semantic_path.as_deref().unwrap_or(path), *span, true)
             }
@@ -177,7 +195,7 @@ impl Analyzer {
         &mut self,
         segments: &[String],
         span: Span,
-    ) -> Option<Result<Literal, AnalysisDiagnostic>> {
+    ) -> Option<Result<Pattern, AnalysisDiagnostic>> {
         let name = segments.last()?;
         let path = segments.join("::");
         let binding = if segments.len() == 1 {
@@ -227,15 +245,40 @@ impl Analyzer {
                 format!("static `{canonical}` cannot be used in a pattern"),
                 span,
             )),
-            (_, Ok(ConstantData::Scalar(value))) => Ok(value.to_literal()),
-            (_, Ok(_)) => Err(AnalysisDiagnostic::error(
-                format!(
-                    "constant pattern `{canonical}` requires a scalar, found `{}`",
-                    item.ty
-                ),
-                span,
-            )),
+            (_, Ok(data)) => Ok(constant_data_to_pattern(data, span)),
             (_, Err(error)) => Err(error.clone()),
         })
+    }
+}
+
+fn constant_data_to_pattern(data: &ConstantData, span: Span) -> Pattern {
+    match data {
+        ConstantData::Scalar(value) => Pattern::Literal {
+            value: value.to_literal(),
+            span,
+        },
+        ConstantData::Tuple(elements) => {
+            if elements.is_empty() {
+                Pattern::Literal {
+                    value: crate::ast::Literal::Unit,
+                    span,
+                }
+            } else {
+                Pattern::Tuple {
+                    elements: elements
+                        .iter()
+                        .map(|element| constant_data_to_pattern(element, span))
+                        .collect(),
+                    span,
+                }
+            }
+        }
+        ConstantData::Array(elements) => Pattern::Array {
+            elements: elements
+                .iter()
+                .map(|element| constant_data_to_pattern(element, span))
+                .collect(),
+            span,
+        },
     }
 }

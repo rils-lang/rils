@@ -300,6 +300,12 @@ fn collect_resolved_pattern_bindings<'a>(
         (Pattern::Binding { name, .. }, ResolvedPattern::Binding(_)) => {
             bindings.insert(name.as_str());
         }
+        (Pattern::Tuple { elements, .. }, ResolvedPattern::Tuple(resolved_elements))
+        | (Pattern::Array { elements, .. }, ResolvedPattern::Array(resolved_elements)) => {
+            for (element, resolved_element) in elements.iter().zip(resolved_elements) {
+                collect_resolved_pattern_bindings(element, resolved_element, bindings);
+            }
+        }
         (
             Pattern::TupleVariant { fields, .. },
             ResolvedPattern::Variant {
@@ -329,6 +335,11 @@ fn collect_ast_pattern_bindings<'a>(pattern: &'a Pattern, bindings: &mut HashSet
     match pattern {
         Pattern::Binding { name, .. } => {
             bindings.insert(name.as_str());
+        }
+        Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+            for element in elements {
+                collect_ast_pattern_bindings(element, bindings);
+            }
         }
         Pattern::TupleVariant { fields, .. } => {
             for field in fields {

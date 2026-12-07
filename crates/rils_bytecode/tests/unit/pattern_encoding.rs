@@ -122,6 +122,55 @@ fn external_images_validate_lowered_tag_and_projection_operands_without_symbol_s
     }
 }
 
+#[test]
+fn external_images_validate_project_element_operands() {
+    let module = crate::image::compile(
+        "fn sum(pair: &(i32, bool), arr: [i32; 2]) -> i32 {
+            let a = match pair { (x, true) => *x, (_, false) => 0 };
+            let b = match arr { [1, y] => y, [x, _] => x };
+            a + b
+        }
+        let p = (5, true);
+        sum(&p, [1, 7])",
+    )
+    .unwrap();
+    for image in [
+        module.to_bytes().unwrap(),
+        module.to_stripped_bytes().unwrap(),
+    ] {
+        let loaded = BytecodeModule::from_bytes(&image).unwrap();
+        for case in 0..2 {
+            let mut bad = loaded.clone();
+            let (index, access) = bad
+                .functions
+                .iter_mut()
+                .flat_map(|f| &mut f.instructions)
+                .find_map(|op| match &mut op.instruction {
+                    Instruction::ProjectElement { index, access, .. }
+                        if matches!(*access, MirFieldAccess::BorrowShared) =>
+                    {
+                        Some((index, access))
+                    }
+                    _ => None,
+                })
+                .expect("tuple/array match emits ProjectElement");
+            match case {
+                0 => *index = 99,
+                _ => *access = MirFieldAccess::BorrowMut,
+            }
+            let error = BytecodeModule::from_bytes(&callable_verifier_image(&image, &bad))
+                .err()
+                .expect("invalid ProjectElement must not load");
+            assert!(
+                error
+                    .message
+                    .contains("invalid element projection operands"),
+                "{error}"
+            );
+        }
+    }
+}
+
 fn callable_verifier_image(original: &[u8], module: &BytecodeModule) -> Vec<u8> {
     let (sections, stripped) = decode_container(original).unwrap();
     let mut canonical = CanonicalTypeTable::default();

@@ -30,7 +30,7 @@
   - `rils_execution` 移除重复公开的 `declaration` 模块（统一由 `value::{Declaration, Binding}` 提供）与内部专用导出（`BorrowedIndexedIteratorValue`、`IndexedIteratorStorage`、`formatting::{finish_rendered, format_arguments_with}`、`numeric::float_binary_typed`、`runtime_builtins::test_partial_order`），并将供 `rils_runtime`/`rils_bytecode` 共享的底层执行子模块标记为 `#[doc(hidden)]`。
 - **`.rilsbc` 磁盘格式升级至 v9（`BYTECODE_LANGUAGE_VERSION = 0.5.0`）。**
   - 新增必选去重无环规范类型表段 `SECTION_CANONICAL_TYPES = 9`，函数元数据（`register_types`、`local_types`、`parameter_types`、`return_type`、`captured_locals`）、原生导入签名及构造指令统一引用具体规范 `TypeId`。
-  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59）、`CoerceSlice`（60）、带源类型的 `Cast { from, target }`（42）、`Type::Str`（类型表 tag 23 / 规范类型 tag 15）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
+  - 新增类型化指令 `DropRegister`（53）、`NumericUnary`（54）、`FloatBinary`（55）、`ReadTag`（56）、`ProjectField`（57）、`SwitchTag`（58）、`CoerceStr`（59）、`CoerceSlice`（60）、`ProjectElement`（61）、带源类型的 `Cast { from, target }`（42）、`Type::Str`（类型表 tag 23 / 规范类型 tag 15）、`TupleField` 投影（3）及 `Deref` 投影（4）；移除 `ApplyStorage`（47）、`Move`（17）、`MatchPattern`（35/52）、`BindPattern`（36）及 `HirPattern` 磁盘编码。
   - 所有既有 v8 `.rilbc`、旧 `.rilhm` Host Manifest、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须从源码/JSON 重新生成。
 
 ### Migration
@@ -49,6 +49,9 @@
 
 ### Added
 
+- `match` 模式匹配新增元组 `(a,)` / `(a, b)`、固定数组 `[]` / `[a, b]` 结构化模式与对应 `const` 常量展开支持：
+  - 支持嵌套元组/固定数组/结构体/枚举模式、标量字面量类型推导与越界检查、命名元组/数组常量模式（含跨模块与别名），以及对 `&T`/`&mut T` 借用 scrutinee 的自动解引用与独占可变投影。
+  - 前端静态分析补齐元组与定长数组的 Maranget 穷尽性与不可达分支检查（生成 `(false, true)` / `[false, true]` 等缺失样例诊断）；字节码 MIR 与 VM 新增经 verifier 校验的 `ProjectElement`（61）指令并接入 `VmOp::ProjectRefField` 零分配快路径，解释器与 VM 保持完全一致的两阶段探测/移动语义；`rils-analyzer` 同步支持嵌套在元组/数组模式内的结构体字段简写重命名。
 - 新增 `core::ops::Deref` 与 `core::ops::DerefMut` 标准库 trait，并为 `Box<T>`（以及实现该 trait 的用户类型）补齐解引用与自动成员解析支持（不改变 `.rilsbc` v9 磁盘格式）：
   - `Box<T>` 底层切换至 `DynamicSlot` 槽位存储并实现 `Deref<Target = T>` 与 `DerefMut`，支持 `*b` 读取 Copy 值、`*b = value` 原位写回、`&*b`/`&mut *b` 词法借用、自动解引用字段/元组/数组/`Vec` 索引与方法调用（如 `b.field`、`b.push(...)`、`b.len()`），同时在解释器、字节码 VM 与静态借用检查中统一强制可变性、独占可变借用、共享引用权限、NLL 释放与防逃逸规则；`rils-analyzer` 同步支持 `Box<T>` 的自动解引用补全、定义跳转与签名提示。
 - `Iterator` 适配器升级为按需惰性拉取（不改变公共返回类型 `Iter<...>` 与 `.rilsbc` v9 磁盘格式）：
