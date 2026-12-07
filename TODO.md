@@ -64,7 +64,7 @@
 
 ## Analyzer 与编辑器
 
-- 增加 `workspace/symbol`、`textDocument/rename`、`codeAction` 等常用 LSP 能力。
+- 增加 `codeAction`（快速修复与重构动作）等常用 LSP 能力。
 - 优化大型项目中 `ModuleCache` 的常驻内存、结果复制与项目级调用检查开销，评估按需持久化前端分析快照。
 - 按增量需求扩展局部声明、生成声明及重复 `impl` 头的跨修订精细身份匹配（同时校验修订与依赖）。
 - 回归 VS Code 界面中 `HashSet<i32>` 行内提示悬停刷新行为（保持浮窗打开并将鼠标从 `HashSet` 移至 `i32`）。
@@ -87,10 +87,9 @@
 
 每项能力应从最新版本分支拉出独立短分支，满足验收条件后及时合回，避免在同一长期分支中堆叠无关改动：
 
-1. **Analyzer 语义重构**：基于共享导出查询和声明身份，分别实现 `workspace/symbol` 与 `rename`。
-2. **标准库集合迭代器补齐**：`VecDeque` / `BinaryHeap` 借用迭代器、`iter_mut()` 与惰性适配器。
-3. **解释器与执行层边界收缩**：逐类迁移剩余类型/名称检查并收窄 `rils_execution` 公共边界。
-4. **`.rilslib` 动态链接与依赖模型**：单独设计并实现 `.rilslib` 公开声明表、外部符号链接与 workspace/lockfile。
+1. **标准库集合迭代器补齐**：`VecDeque` / `BinaryHeap` 借用迭代器、`iter_mut()` 与惰性适配器。
+2. **解释器与执行层边界收缩**：逐类迁移剩余类型/名称检查并收窄 `rils_execution` 公共边界。
+3. **`.rilslib` 动态链接与依赖模型**：单独设计并实现 `.rilslib` 公开声明表、外部符号链接与 workspace/lockfile。
 
 ## 记录规则
 

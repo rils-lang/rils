@@ -54,11 +54,13 @@ mod builtin_documents;
 mod completion;
 mod inlay_hints;
 mod navigation;
+mod rename;
 mod signature_help;
 mod support;
 mod symbols;
 mod text_changes;
 mod workspace;
+mod workspace_symbols;
 
 use support::*;
 
@@ -84,3 +86,7 @@ mod edit_revision_tests;
 #[cfg(test)]
 #[path = "../tests/unit/inherited_members.rs"]
 mod inherited_member_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/workspace_symbol_and_rename.rs"]
+mod workspace_symbol_and_rename_tests;

@@ -16,6 +16,10 @@ pub(super) fn start() -> Result<(), AnyError> {
         },
         "inlayHintProvider": true,
         "documentSymbolProvider": true,
+        "workspaceSymbolProvider": true,
+        "renameProvider": {
+            "prepareProvider": true
+        },
         "semanticTokensProvider": {
             "legend": {
                 "tokenTypes": [
@@ -188,6 +192,9 @@ impl Server {
             "textDocument/completion" => self.completion(&request.params),
             "textDocument/inlayHint" => self.inlay_hints(&request.params, builtin_documents),
             "textDocument/documentSymbol" => self.document_symbols(&request.params),
+            "workspace/symbol" => self.workspace_symbols(&request.params),
+            "textDocument/prepareRename" => self.prepare_rename(&request.params),
+            "textDocument/rename" => self.rename(&request.params),
             "textDocument/semanticTokens/full" => self.semantic_tokens(&request.params),
             _ => {
                 self.connection

@@ -1,0 +1,28 @@
+use crate::models::{BASE_BONUS, Player, Scorable, Status, boost as apply_boost};
+
+struct Boss {
+    level: i32,
+}
+
+impl Scorable for Boss {
+    fn compute_score(&self) -> i32 {
+        self.level * 100
+    }
+}
+
+fn describe_player(p: Player) -> i32 {
+    match p {
+        Player { hp, bonus } => hp + bonus + p.hp,
+    }
+}
+
+pub fn run_demo() -> i32 {
+    let p = Player::create(5);
+    let b = Boss { level: 2 };
+    let status = Status::Active(BASE_BONUS);
+    let s = match status {
+        Status::Active(n) => n,
+        Status::Idle => 0,
+    };
+    describe_player(p) + p.total_hp() + p.compute_score() + b.compute_score() + apply_boost(s)
+}
