@@ -540,6 +540,9 @@ impl Interpreter {
                 Ok(Place::Storage { slot, name })
             }
             Expr::Variable { name, .. } => {
+                if let Some(reference) = environment.borrow().guard_ref(name) {
+                    return Ok(Place::Reference { reference });
+                }
                 let slot = environment.borrow().slot(name).ok_or_else(|| {
                     RuntimeError::new(format!("undefined variable `{name}`"), span)
                 })?;

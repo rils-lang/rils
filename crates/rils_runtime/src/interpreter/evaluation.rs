@@ -71,7 +71,10 @@ impl Interpreter {
                     operand,
                     ..
                 } => current = operand,
-                Expr::Variable { name, .. } => return environment.borrow().slot(name).is_some(),
+                Expr::Variable { name, .. } => {
+                    let env = environment.borrow();
+                    return env.slot(name).is_some() || env.guard_ref(name).is_some();
+                }
                 Expr::Path { segments, .. } => {
                     return environment
                         .borrow()
@@ -496,6 +499,11 @@ pub(super) fn take_variable(
     name: &str,
     span: Span,
 ) -> Result<Value, RuntimeError> {
+    if let Some(reference) = environment.borrow().guard_ref(name) {
+        return reference
+            .read()
+            .map_err(|message| RuntimeError::new(message, span));
+    }
     environment.borrow().take(name).map_err(|error| {
         let message = match error {
             AccessError::Undefined => format!("undefined variable `{name}`"),

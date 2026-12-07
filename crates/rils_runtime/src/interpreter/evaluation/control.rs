@@ -157,10 +157,10 @@ impl Interpreter {
             Expr::Match {
                 value, arms, span, ..
             } => {
-                let value = self.evaluate(value, environment.clone())?;
+                let mut scrutinee = Some(self.evaluate(value, environment.clone())?);
+                let mut scrutinee_slot: Option<crate::environment::StorageRef> = None;
                 for arm in arms {
                     self.tick(arm.pattern.span())?;
-                    let mut bindings = Vec::new();
                     let pattern = self
                         .semantic_expression_ids
                         .as_ref()
@@ -172,14 +172,107 @@ impl Interpreter {
                                 arm.pattern.span(),
                             )
                         })?;
-                    if rils_execution::patterns::match_and_bind(
-                        &PatternDeclarations(&environment),
-                        pattern,
-                        &value,
-                        &mut bindings,
-                    )
-                    .map_err(|error| RuntimeError::new(error, arm.pattern.span()))?
-                    {
+                    let alternatives = rils_execution::patterns::expand_binding_ors(pattern);
+                    let declarations = PatternDeclarations(&environment);
+                    for alt in &alternatives {
+                        let matched = if let Some(slot) = &scrutinee_slot {
+                            let guard_ref = Value::from_reference(Rc::new(
+                                ReferenceValue::new_storage(slot.clone(), false),
+                            ));
+                            rils_execution::patterns::matches(&declarations, alt, &guard_ref)
+                        } else {
+                            rils_execution::patterns::matches(
+                                &declarations,
+                                alt,
+                                scrutinee.as_ref().expect("scrutinee present"),
+                            )
+                        }
+                        .map_err(|error| RuntimeError::new(error, arm.pattern.span()))?;
+                        if !matched {
+                            continue;
+                        }
+                        if let Some(guard) = &arm.guard {
+                            let passed = {
+                                let guard_environment = Environment::child(environment.clone());
+                                let mut guard_bindings = Vec::new();
+                                let owned_scrutinee = scrutinee_slot.is_some()
+                                    || scrutinee
+                                        .as_ref()
+                                        .is_some_and(|v| v.as_reference().is_none());
+                                if owned_scrutinee {
+                                    let slot = scrutinee_slot.get_or_insert_with(|| {
+                                        let mut slot =
+                                            crate::environment::StorageSlot::uninitialized(false);
+                                        slot.initialize(scrutinee.take().expect("owned scrutinee"));
+                                        Rc::new(RefCell::new(slot))
+                                    });
+                                    let scrutinee_ref = Value::from_reference(Rc::new(
+                                        ReferenceValue::new_storage(slot.clone(), false),
+                                    ));
+                                    rils_execution::patterns::collect_bindings(
+                                        &declarations,
+                                        alt,
+                                        &scrutinee_ref,
+                                        &mut guard_bindings,
+                                    )
+                                    .map_err(|error| {
+                                        RuntimeError::new(error, arm.pattern.span())
+                                    })?;
+                                    let mut env = guard_environment.borrow_mut();
+                                    for (name, val) in guard_bindings {
+                                        let reference = val.as_reference().ok_or_else(|| {
+                                            RuntimeError::new(
+                                                "expected borrowed guard binding",
+                                                arm.pattern.span(),
+                                            )
+                                        })?;
+                                        env.define_guard_ref(name, reference);
+                                    }
+                                } else {
+                                    rils_execution::patterns::collect_bindings(
+                                        &declarations,
+                                        alt,
+                                        scrutinee.as_ref().expect("borrowed scrutinee"),
+                                        &mut guard_bindings,
+                                    )
+                                    .map_err(|error| {
+                                        RuntimeError::new(error, arm.pattern.span())
+                                    })?;
+                                    let mut env = guard_environment.borrow_mut();
+                                    for (name, val) in guard_bindings {
+                                        env.define(name, val, false, None);
+                                    }
+                                }
+                                let guard_value = self.evaluate(guard, guard_environment)?;
+                                guard_value.get_cloned::<bool>().map_err(|_| {
+                                    RuntimeError::new(
+                                        "match guard must evaluate to `bool`",
+                                        guard.span(),
+                                    )
+                                })?
+                            };
+                            if !passed {
+                                continue;
+                            }
+                        }
+                        let final_scrutinee = if let Some(slot) = scrutinee_slot.take() {
+                            slot.borrow_mut().take().map_err(|_| {
+                                RuntimeError::new(
+                                    "match scrutinee was moved before arm body",
+                                    arm.pattern.span(),
+                                )
+                            })?
+                        } else {
+                            scrutinee.take().expect("scrutinee present")
+                        };
+                        let mut bindings = Vec::new();
+                        rils_execution::patterns::collect_bindings(
+                            &declarations,
+                            alt,
+                            &final_scrutinee,
+                            &mut bindings,
+                        )
+                        .map_err(|error| RuntimeError::new(error, arm.pattern.span()))?;
                         let branch_environment = Environment::child(environment.clone());
                         {
                             let mut env = branch_environment.borrow_mut();
@@ -192,8 +285,15 @@ impl Interpreter {
                         return Ok(result);
                     }
                 }
+                let unmatched = if let Some(slot) = scrutinee_slot {
+                    slot.borrow()
+                        .read()
+                        .unwrap_or_else(|_| Value::Native(crate::value::native_unit()))
+                } else {
+                    scrutinee.unwrap_or_else(|| Value::Native(crate::value::native_unit()))
+                };
                 Err(RuntimeError::new(
-                    format!("non-exhaustive match for value `{value}`"),
+                    format!("non-exhaustive match for value `{unmatched}`"),
                     *span,
                 ))
             }
@@ -209,6 +309,20 @@ impl Interpreter {
 fn record_pattern_def_spans(pattern: &crate::ast::Pattern, env: &mut Environment) {
     match pattern {
         crate::ast::Pattern::Binding { name, span } => env.record_def_span(*span, name),
+        crate::ast::Pattern::At {
+            name,
+            name_span,
+            pattern,
+            ..
+        } => {
+            env.record_def_span(*name_span, name);
+            record_pattern_def_spans(pattern, env);
+        }
+        crate::ast::Pattern::Or { patterns, .. } => {
+            for alt in patterns {
+                record_pattern_def_spans(alt, env);
+            }
+        }
         crate::ast::Pattern::Tuple { elements, .. }
         | crate::ast::Pattern::Array { elements, .. } => {
             for element in elements {
@@ -226,6 +340,7 @@ fn record_pattern_def_spans(pattern: &crate::ast::Pattern, env: &mut Environment
             }
         }
         crate::ast::Pattern::Wildcard { .. }
+        | crate::ast::Pattern::Rest { .. }
         | crate::ast::Pattern::Literal { .. }
         | crate::ast::Pattern::Path { .. } => {}
     }

@@ -220,6 +220,9 @@ impl Checker<'_> {
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
                 for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
                     self.expression(&arm.expression);
                 }
             }

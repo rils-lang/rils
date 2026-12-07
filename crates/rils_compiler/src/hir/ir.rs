@@ -360,8 +360,17 @@ pub enum HirExpression {
     },
 }
 
+pub struct HirMatchGuard {
+    pub pattern: HirPattern,
+    pub guard_refs: bool,
+    pub condition: HirExpression,
+    pub guard_locals: Vec<LocalId>,
+    pub span: Span,
+}
+
 pub struct HirMatchArm {
     pub pattern: HirPattern,
+    pub guard: Option<HirMatchGuard>,
     pub expression: HirExpression,
     pub span: Span,
 }

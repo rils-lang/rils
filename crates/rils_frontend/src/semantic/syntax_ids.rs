@@ -332,6 +332,9 @@ impl SyntaxIdentityMaps {
                 self.visit_expression(value, fallback_source);
                 for arm in arms {
                     self.visit_pattern(&arm.pattern, fallback_source);
+                    if let Some(guard) = &arm.guard {
+                        self.visit_expression(guard, fallback_source);
+                    }
                     self.visit_expression(&arm.expression, fallback_source);
                 }
             }
@@ -414,6 +417,12 @@ impl SyntaxIdentityMaps {
         self.patterns.spans.insert(id, span);
 
         match pattern {
+            Pattern::At { pattern, .. } => self.visit_pattern(pattern, fallback_source),
+            Pattern::Or { patterns, .. } => {
+                for item in patterns {
+                    self.visit_pattern(item, fallback_source);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     self.visit_pattern(element, fallback_source);
@@ -430,6 +439,7 @@ impl SyntaxIdentityMaps {
                 }
             }
             Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
             | Pattern::Binding { .. }
             | Pattern::Literal { .. }
             | Pattern::Path { .. } => {}

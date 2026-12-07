@@ -185,6 +185,9 @@ impl<'a> FunctionLowerer<'a> {
             Expr::Match { value, arms, .. } => {
                 self.collect_expr_loop_break_types(value, found);
                 for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.collect_expr_loop_break_types(guard, found);
+                    }
                     self.collect_expr_loop_break_types(&arm.expression, found);
                 }
             }

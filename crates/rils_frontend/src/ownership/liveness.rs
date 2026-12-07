@@ -175,6 +175,20 @@ impl<'a> BindingResolver<'a> {
     fn resolve_pattern(&mut self, pattern: &Pattern) {
         match pattern {
             Pattern::Binding { name, span } => self.define(name, *span),
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                self.define(name, *name_span);
+                self.resolve_pattern(pattern);
+            }
+            Pattern::Or { patterns, .. } => {
+                if let Some(first) = patterns.first() {
+                    self.resolve_pattern(first);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     self.resolve_pattern(element);
@@ -190,7 +204,10 @@ impl<'a> BindingResolver<'a> {
                     self.resolve_pattern(field);
                 }
             }
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Path { .. } => {}
         }
     }
 
@@ -289,6 +306,9 @@ impl<'a> BindingResolver<'a> {
                     self.scopes.push(HashMap::new());
                     let pattern = self.expression_types.arm_pattern(arm);
                     self.resolve_pattern(pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.resolve_expr(guard);
+                    }
                     self.resolve_expr(&arm.expression);
                     self.scopes.pop();
                 }
@@ -498,6 +518,17 @@ impl<'a> BackwardAnalyzer<'a> {
             Pattern::Binding { span, .. } => {
                 live.remove(span);
             }
+            Pattern::At {
+                name_span, pattern, ..
+            } => {
+                live.remove(name_span);
+                Self::remove_pattern_bindings(pattern, live);
+            }
+            Pattern::Or { patterns, .. } => {
+                for alt in patterns {
+                    Self::remove_pattern_bindings(alt, live);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     Self::remove_pattern_bindings(element, live);
@@ -513,7 +544,10 @@ impl<'a> BackwardAnalyzer<'a> {
                     Self::remove_pattern_bindings(field, live);
                 }
             }
-            Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Path { .. } => {}
         }
     }
 
@@ -629,15 +663,19 @@ impl<'a> BackwardAnalyzer<'a> {
                 self.walk_expr(condition, live, loop_ctx);
             }
             Expr::Match { value, arms, .. } => {
-                let mut joined = HashSet::new();
-                for arm in arms {
+                let mut later_live = HashSet::new();
+                for arm in arms.iter().rev() {
                     let mut arm_live = live.clone();
                     self.walk_expr(&arm.expression, &mut arm_live, loop_ctx);
                     let pattern = self.expression_types.arm_pattern(arm);
+                    if let Some(guard) = &arm.guard {
+                        arm_live.extend(later_live.iter().copied());
+                        self.walk_expr(guard, &mut arm_live, loop_ctx);
+                    }
                     Self::remove_pattern_bindings(pattern, &mut arm_live);
-                    joined.extend(arm_live);
+                    later_live.extend(arm_live);
                 }
-                *live = joined;
+                *live = later_live;
                 self.walk_expr(value, live, loop_ctx);
             }
             Expr::Block(block) => self.walk_block(block, live, loop_ctx),

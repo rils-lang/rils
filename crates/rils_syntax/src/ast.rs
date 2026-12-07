@@ -518,8 +518,21 @@ pub enum Pattern {
     Wildcard {
         span: Span,
     },
+    Rest {
+        span: Span,
+    },
     Binding {
         name: String,
+        span: Span,
+    },
+    At {
+        name: String,
+        name_span: Span,
+        pattern: Box<Pattern>,
+        span: Span,
+    },
+    Or {
+        patterns: Vec<Pattern>,
         span: Span,
     },
     Literal {
@@ -543,6 +556,7 @@ pub enum Pattern {
         path: Vec<String>,
         fields: Vec<(String, Pattern)>,
         field_spans: Vec<Span>,
+        has_rest: bool,
         span: Span,
     },
     Path {
@@ -555,7 +569,10 @@ impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Self::Wildcard { span }
+            | Self::Rest { span }
             | Self::Binding { span, .. }
+            | Self::At { span, .. }
+            | Self::Or { span, .. }
             | Self::Literal { span, .. }
             | Self::Tuple { span, .. }
             | Self::Array { span, .. }
@@ -569,6 +586,7 @@ impl Pattern {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub expression: Expr,
 }
 

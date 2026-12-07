@@ -131,7 +131,15 @@ impl<'a> Lexer<'a> {
                 };
                 self.add(kind);
             }
-            '|' if self.take('|') => self.add(TokenKind::OrOr),
+            '|' => {
+                let kind = if self.take('|') {
+                    TokenKind::OrOr
+                } else {
+                    TokenKind::Pipe
+                };
+                self.add(kind);
+            }
+            '@' => self.add(TokenKind::At),
             '/' if self.take('/') => {
                 while self.peek().is_some_and(|next| next != '\n') {
                     self.advance();

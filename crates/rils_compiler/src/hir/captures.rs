@@ -92,7 +92,7 @@ impl<'a> Collector<'a, '_> {
             return;
         };
         match binding {
-            ScopedBinding::Local(local) => {
+            ScopedBinding::Local(local) | ScopedBinding::GuardRef(local) => {
                 self.locals.entry(*local).or_insert_with(|| name.to_owned());
             }
             ScopedBinding::DirectFunction(function) => {
@@ -280,6 +280,9 @@ impl<'a> Collector<'a, '_> {
                         collect_ast_pattern_bindings(&arm.pattern, &mut scope);
                     }
                     self.bound.push(scope);
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
                     self.expression(&arm.expression);
                     self.bound.pop();
                 }
@@ -300,10 +303,45 @@ fn collect_resolved_pattern_bindings<'a>(
         (Pattern::Binding { name, .. }, ResolvedPattern::Binding(_)) => {
             bindings.insert(name.as_str());
         }
-        (Pattern::Tuple { elements, .. }, ResolvedPattern::Tuple(resolved_elements))
-        | (Pattern::Array { elements, .. }, ResolvedPattern::Array(resolved_elements)) => {
-            for (element, resolved_element) in elements.iter().zip(resolved_elements) {
+        (
+            Pattern::At { name, pattern, .. },
+            ResolvedPattern::At {
+                pattern: resolved_inner,
+                ..
+            },
+        ) => {
+            bindings.insert(name.as_str());
+            collect_resolved_pattern_bindings(pattern, resolved_inner, bindings);
+        }
+        (Pattern::Or { patterns, .. }, ResolvedPattern::Or(resolved_alts)) => {
+            for (alt, resolved_alt) in patterns.iter().zip(resolved_alts) {
+                collect_resolved_pattern_bindings(alt, resolved_alt, bindings);
+            }
+        }
+        (
+            Pattern::Tuple { elements, .. },
+            ResolvedPattern::Tuple {
+                prefix,
+                suffix,
+                has_rest,
+            },
+        )
+        | (
+            Pattern::Array { elements, .. },
+            ResolvedPattern::Array {
+                prefix,
+                suffix,
+                has_rest,
+            },
+        ) => {
+            let (ast_prefix, ast_suffix, _) = rils_frontend::semantic::split_rest(elements);
+            for (element, resolved_element) in ast_prefix.iter().zip(prefix) {
                 collect_resolved_pattern_bindings(element, resolved_element, bindings);
+            }
+            if *has_rest {
+                for (element, resolved_element) in ast_suffix.iter().zip(suffix) {
+                    collect_resolved_pattern_bindings(element, resolved_element, bindings);
+                }
             }
         }
         (
@@ -313,8 +351,15 @@ fn collect_resolved_pattern_bindings<'a>(
                 ..
             },
         ) => {
-            for (field, resolved_field) in fields.iter().zip(resolved_fields) {
+            let (ast_prefix, ast_suffix, has_rest) = rils_frontend::semantic::split_rest(fields);
+            for (field, resolved_field) in ast_prefix.iter().zip(resolved_fields) {
                 collect_resolved_pattern_bindings(field, resolved_field, bindings);
+            }
+            if has_rest {
+                let start = resolved_fields.len().saturating_sub(ast_suffix.len());
+                for (field, resolved_field) in ast_suffix.iter().zip(&resolved_fields[start..]) {
+                    collect_resolved_pattern_bindings(field, resolved_field, bindings);
+                }
             }
         }
         (
@@ -336,6 +381,15 @@ fn collect_ast_pattern_bindings<'a>(pattern: &'a Pattern, bindings: &mut HashSet
         Pattern::Binding { name, .. } => {
             bindings.insert(name.as_str());
         }
+        Pattern::At { name, pattern, .. } => {
+            bindings.insert(name.as_str());
+            collect_ast_pattern_bindings(pattern, bindings);
+        }
+        Pattern::Or { patterns, .. } => {
+            for alt in patterns {
+                collect_ast_pattern_bindings(alt, bindings);
+            }
+        }
         Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
             for element in elements {
                 collect_ast_pattern_bindings(element, bindings);
@@ -351,6 +405,9 @@ fn collect_ast_pattern_bindings<'a>(pattern: &'a Pattern, bindings: &mut HashSet
                 collect_ast_pattern_bindings(field, bindings);
             }
         }
-        Pattern::Wildcard { .. } | Pattern::Literal { .. } | Pattern::Path { .. } => {}
+        Pattern::Wildcard { .. }
+        | Pattern::Rest { .. }
+        | Pattern::Literal { .. }
+        | Pattern::Path { .. } => {}
     }
 }

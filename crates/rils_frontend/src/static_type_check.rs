@@ -800,6 +800,10 @@ impl<'a> Checker<'a> {
                 let mut first = None;
                 for arm in arms {
                     self.check_pattern_fields(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                        self.expect(&Type::Bool, self.ty(guard), guard.span(), "match guard");
+                    }
                     self.expression(&arm.expression);
                     if crate::control_flow::expression_diverges(&arm.expression) {
                         continue;

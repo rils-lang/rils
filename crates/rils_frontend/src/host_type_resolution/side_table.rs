@@ -625,6 +625,9 @@ impl<'a> Resolver<'a> {
                 self.resolve_expression(value);
                 for arm in arms {
                     self.resolve_pattern(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.resolve_expression(guard);
+                    }
                     self.resolve_expression(&arm.expression);
                 }
             }
@@ -656,12 +659,21 @@ impl<'a> Resolver<'a> {
                 }
             }
             Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
             | Pattern::Binding { .. }
+            | Pattern::At { .. }
+            | Pattern::Or { .. }
             | Pattern::Literal { .. }
             | Pattern::Tuple { .. }
             | Pattern::Array { .. } => {}
         }
         match pattern {
+            Pattern::At { pattern, .. } => self.resolve_pattern(pattern),
+            Pattern::Or { patterns, .. } => {
+                for item in patterns {
+                    self.resolve_pattern(item);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     self.resolve_pattern(element);

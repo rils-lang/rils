@@ -38,6 +38,12 @@ impl Checker<'_> {
                     self.check_pattern_fields(child);
                 }
             }
+            Pattern::At { pattern, .. } => self.check_pattern_fields(pattern),
+            Pattern::Or { patterns, .. } => {
+                for child in patterns {
+                    self.check_pattern_fields(child);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for child in elements {
                     self.check_pattern_fields(child);

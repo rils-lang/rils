@@ -147,6 +147,9 @@ impl<'a> Registry<'a> {
             Expr::Match { value, arms, .. } => {
                 self.expression(value, module, definitions);
                 for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard, module, definitions);
+                    }
                     self.expression(&arm.expression, module, definitions);
                 }
             }

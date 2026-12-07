@@ -305,6 +305,9 @@ impl<'a> Checker<'a> {
                 let exhaustive = self.check_match(value, arms);
                 let mut any_arm_falls_through = false;
                 for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expression(guard);
+                    }
                     // Analyze every arm even after one falls through so diagnostics remain complete.
                     any_arm_falls_through =
                         self.expression(&arm.expression) || any_arm_falls_through;
@@ -329,10 +332,23 @@ impl<'a> Checker<'a> {
         let mut coverage = coverage::MatchCoverage::default();
         for arm in arms {
             let pattern = self.expression_types.arm_pattern(arm);
-            let Some(pattern) = self.coverage_pattern(pattern, &ty) else {
+            let Some(patterns) = self.coverage_patterns(pattern, &ty) else {
                 continue;
             };
-            if !coverage.insert(self, pattern, &ty) {
+            let reachable = if arm.guard.is_some() {
+                patterns
+                    .iter()
+                    .any(|cover| coverage.is_reachable(self, cover, &ty))
+            } else {
+                let mut any_new = false;
+                for cover in patterns {
+                    if coverage.insert(self, cover, &ty) {
+                        any_new = true;
+                    }
+                }
+                any_new
+            };
+            if !reachable {
                 self.diagnostics.push(AnalysisDiagnostic::warning(
                     "unreachable match arm",
                     arm.pattern.span(),
@@ -488,9 +504,10 @@ fn expression_can_break_unit(expression: &Expr) -> bool {
                     .as_deref()
                     .is_some_and(expression_can_break_unit)
         }
-        Expr::Match { arms, .. } => arms
-            .iter()
-            .any(|arm| expression_can_break_unit(&arm.expression)),
+        Expr::Match { arms, .. } => arms.iter().any(|arm| {
+            arm.guard.as_ref().is_some_and(expression_can_break_unit)
+                || expression_can_break_unit(&arm.expression)
+        }),
         Expr::Block(block) => loop_can_break_unit(block),
         _ => false,
     }
@@ -522,9 +539,10 @@ fn expression_contains_break(expression: &Expr) -> bool {
                     .as_deref()
                     .is_some_and(expression_contains_break)
         }
-        Expr::Match { arms, .. } => arms
-            .iter()
-            .any(|arm| expression_contains_break(&arm.expression)),
+        Expr::Match { arms, .. } => arms.iter().any(|arm| {
+            arm.guard.as_ref().is_some_and(expression_contains_break)
+                || expression_contains_break(&arm.expression)
+        }),
         Expr::Block(block) => block_contains_break(block),
         _ => false,
     }

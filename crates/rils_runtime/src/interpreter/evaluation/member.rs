@@ -33,6 +33,18 @@ impl Interpreter {
             name: variable_name,
             ..
         } = object
+            && let Some(reference) = environment.borrow().guard_ref(variable_name)
+        {
+            let value = Value::from_reference(reference);
+            if let Some(member) = native_trait_member(&value, name, &environment) {
+                return bind_native_trait_member(value, member, span);
+            }
+            return self.resolve_member(value, field, span);
+        }
+        if let Expr::Variable {
+            name: variable_name,
+            ..
+        } = object
             && let Some(value) = environment.borrow().get(variable_name)
         {
             if value.as_reference().is_some() {

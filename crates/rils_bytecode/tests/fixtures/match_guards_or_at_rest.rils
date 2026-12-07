@@ -1,0 +1,230 @@
+struct Entry {
+    tag: i32,
+    label: string,
+    weight: i32,
+}
+
+enum Msg {
+    Left(i32),
+    Right(i32),
+    Triple(i32, i32, i32),
+    Named { id: i32, text: string, extra: i32 },
+    None,
+}
+
+fn test_guards_copy_and_owned() -> bool {
+    fn classify(n: i32) -> i32 {
+        match n {
+            x if x < 0 => -x,
+            x if x == 0 => 100,
+            x if x > 10 => x * 2,
+            x => x,
+        }
+    }
+    let copy_ok = classify(-4) == 4 && classify(0) == 100 && classify(12) == 24 && classify(5) == 5;
+
+    // Owned non-Copy binding in guard: when arm 1's guard is false, `s` must remain
+    // intact for arm 2 to move out!
+    fn pick_owned(opt: Option<string>) -> string {
+        match opt {
+            Some(s) if s.len() > 3 => s,
+            Some(s) if s == "hi" => s + "!",
+            Some(s) => s + "?",
+            None => "empty".to_string(),
+        }
+    }
+    let owned_ok = pick_owned(Some("hello".to_string())) == "hello"
+        && pick_owned(Some("hi".to_string())) == "hi!"
+        && pick_owned(Some("x".to_string())) == "x?"
+        && pick_owned(None) == "empty";
+
+    // Borrowed &T and &mut T scrutinees with guards
+    let mut opt = Some(4i32);
+    let shared_hit = match &opt {
+        Some(r) if *r > 10 => 1,
+        Some(r) if *r == 4 => 2,
+        _ => 3,
+    };
+    match &mut opt {
+        Some(r) if *r > 10 => {
+            *r = 99;
+        }
+        Some(r) if *r == 4 => {
+            *r = *r + 6;
+        }
+        _ => {}
+    }
+    let borrowed_ok = shared_hit == 2 && opt == Some(10i32);
+
+    // Guard fallthrough across `Or` alternatives:
+    // Alt 1 binds x = 1 (guard false), Alt 2 binds x = 2 (guard true)!
+    let or_guard = match (1i32, 2i32) {
+        (x, _) | (_, x) if x == 2 => x,
+        _ => 0,
+    };
+
+    copy_ok && owned_ok && borrowed_ok && or_guard == 2
+}
+
+fn test_or_patterns() -> bool {
+    fn classify(n: i32) -> i32 {
+        match n {
+            | 1 | 2 | 3 => 10,
+            4 | 5 => 20,
+            _ => 30,
+        }
+    }
+    fn nested_non_binding(opt: Option<i32>) -> bool {
+        match opt {
+            Some(1 | 2 | 3) => true,
+            Some(_) | None => false,
+        }
+    }
+    fn binding_or(m: Msg) -> i32 {
+        match m {
+            Msg::Left(x) | Msg::Right(x) => x,
+            Msg::Triple(a, .., c) => a + c,
+            Msg::Named { id, .. } => id,
+            Msg::None => 0,
+        }
+    }
+    fn owned_res_or(r: Result<string, string>) -> string {
+        match r {
+            Ok(s) | Err(s) => s,
+        }
+    }
+    let mut res: Result<string, string> = Err("bad".to_string());
+    match &mut res {
+        Ok(s) | Err(s) => s.push_str("!"),
+    }
+    fn nested_binding_or(pair: (Option<i32>, Option<i32>)) -> i32 {
+        match pair {
+            (Some(x), None) | (None, Some(x)) => x,
+            (Some(a), Some(b)) => a + b,
+            (None, None) => 0,
+        }
+    }
+    fn nested_enum_or(opt: Option<Msg>) -> i32 {
+        match opt {
+            Some(Msg::Left(v) | Msg::Right(v)) => v,
+            _ => -1,
+        }
+    }
+
+    classify(2) == 10
+        && classify(5) == 20
+        && classify(9) == 30
+        && nested_non_binding(Some(3))
+        && !nested_non_binding(Some(4))
+        && !nested_non_binding(None)
+        && binding_or(Msg::Left(7)) == 7
+        && binding_or(Msg::Right(8)) == 8
+        && binding_or(Msg::Triple(10, 99, 20)) == 30
+        && binding_or(Msg::Named { id: 5, text: "abc".to_string(), extra: 1 }) == 5
+        && owned_res_or(Ok("yes".to_string())) == "yes"
+        && owned_res_or(Err("no".to_string())) == "no"
+        && res == Err("bad!".to_string())
+        && nested_binding_or((Some(3), None)) == 3
+        && nested_binding_or((None, Some(4))) == 4
+        && nested_binding_or((Some(3), Some(4))) == 7
+        && nested_enum_or(Some(Msg::Right(42))) == 42
+}
+
+fn test_at_bindings() -> bool {
+    // Copy scalar + Or
+    let scalar_at = match 2i32 {
+        n @ (1 | 2 | 3) => n * 10,
+        other => other,
+    };
+
+    // Copy tuple with sub-bindings
+    let tuple_at = match (3i32, 4i32) {
+        whole @ (a, b) => whole.0 + whole.1 + a + b,
+    };
+
+    // Owned non-Copy struct with Copy sub-binding and rest
+    let entry = Entry {
+        tag: 5,
+        label: "abcd".to_string(),
+        weight: 9,
+    };
+    let owned_struct_at = match entry {
+        whole @ Entry { tag, .. } if tag == 5 => whole.label.len() + (tag as usize),
+        _ => 0usize,
+    };
+
+    // Shared reference with inner binding
+    let opt = Some(7i32);
+    let shared_at = match &opt {
+        whole @ Some(inner) => *inner + if whole.is_some() { 10 } else { 0 },
+        None => 0,
+    };
+
+    // Mutable reference with no inner bindings
+    let mut mut_opt = Some(1i32);
+    match &mut mut_opt {
+        whole @ Some(1) => {
+            *whole = Some(99);
+        }
+        _ => {}
+    }
+
+    scalar_at == 20
+        && tuple_at == 14
+        && owned_struct_at == 9usize
+        && shared_at == 17
+        && mut_opt == Some(99i32)
+}
+
+fn test_rest_patterns() -> bool {
+    // Tuple rest variants: prefix, suffix, both, all
+    let t = (1i32, 2i32, 3i32, 4i32);
+    let t_first = match t {
+        (a, ..) => a,
+    };
+    let t_last = match t {
+        (.., d) => d,
+    };
+    let t_ends = match t {
+        (a, .., d) => a + d,
+    };
+    let t_all = match t {
+        (..) => 1,
+    };
+
+    // Fixed-size array rest patterns with owned non-Copy elements
+    let arr = ["a".to_string(), "bb".to_string(), "ccc".to_string(), "dddd".to_string()];
+    let arr_ends = match arr {
+        [first, .., last] => first.len() + last.len(),
+    };
+    let arr_only_rest = match [1i32, 2, 3] {
+        [..] => 7,
+    };
+
+    // Struct rest with all fields omitted
+    let entry = Entry {
+        tag: 1,
+        label: "hi".to_string(),
+        weight: 2,
+    };
+    let struct_all_rest = match entry {
+        Entry { .. } => 3,
+    };
+
+    // Tuple variant rest
+    let v_rest = match Msg::Triple(1, 2, 3) {
+        Msg::Triple(.., last) => last,
+        _ => 0,
+    };
+
+    t_first == 1
+        && t_last == 4
+        && t_ends == 5
+        && t_all == 1
+        && arr_ends == 5usize
+        && arr_only_rest == 7
+        && struct_all_rest == 3
+        && v_rest == 3
+}
+
+test_guards_copy_and_owned() && test_or_patterns() && test_at_bindings() && test_rest_patterns()

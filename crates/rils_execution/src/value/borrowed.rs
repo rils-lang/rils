@@ -24,6 +24,7 @@ pub(crate) fn native_codec(
     }
 }
 
+#[derive(Clone)]
 pub enum Read<'a> {
     View(DynamicValueRef<'a>),
     Leaf(NativeLeafRef<'a>),

@@ -43,6 +43,7 @@ mod inherited_members;
 mod iterator_dispatch;
 mod linear_stack_vm;
 mod map_clone_iterators;
+mod match_guards_or_at_rest;
 mod method_requirements;
 mod module_initializers;
 mod module_visibility;

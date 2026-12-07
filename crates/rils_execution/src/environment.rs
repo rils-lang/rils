@@ -210,6 +210,7 @@ impl StorageSlot {
 
 pub struct Environment {
     values: HashMap<String, StorageRef>,
+    guard_refs: HashMap<String, Rc<crate::value::ReferenceValue>>,
     def_spans: HashMap<crate::source::Span, StorageRef>,
     names: HashMap<String, Declaration>,
     type_bindings: HashMap<String, Type>,
@@ -295,6 +296,7 @@ impl Environment {
     pub fn global() -> EnvironmentRef {
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            guard_refs: HashMap::new(),
             def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
@@ -314,6 +316,7 @@ impl Environment {
         let declarations = parent.borrow().declarations.clone();
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            guard_refs: HashMap::new(),
             def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
@@ -659,11 +662,30 @@ impl Environment {
         slot.borrow_mut().take()
     }
 
+    pub fn define_guard_ref(&mut self, name: String, reference: Rc<crate::value::ReferenceValue>) {
+        self.guard_refs.insert(name, reference);
+    }
+
+    pub fn guard_ref(&self, name: &str) -> Option<Rc<crate::value::ReferenceValue>> {
+        if let Some(reference) = self.guard_refs.get(name) {
+            return Some(Rc::clone(reference));
+        }
+        if self.values.contains_key(name) || self.names.contains_key(name) {
+            return None;
+        }
+        self.parent
+            .as_ref()
+            .and_then(|parent| parent.borrow().guard_ref(name))
+    }
+
     pub fn slot(&self, name: &str) -> Option<StorageRef> {
         self.resolve_slot(name).ok()
     }
 
     fn resolve_slot(&self, name: &str) -> Result<StorageRef, AccessError> {
+        if self.guard_refs.contains_key(name) {
+            return Err(AccessError::Undefined);
+        }
         if let Some(slot) = self.values.get(name) {
             return Ok(slot.clone());
         }

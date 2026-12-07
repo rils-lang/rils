@@ -52,6 +52,7 @@ struct Binding {
     module_data: bool,
     constructor: bool,
     mutable: bool,
+    guard_read_only: bool,
     ty: Type,
     moved: bool,
     moved_places: HashSet<String>,
@@ -523,6 +524,68 @@ impl<'a> Checker<'a> {
                     self.define_with_region(name, *span, false, region, loans);
                 }
             }
+            Pattern::At {
+                name,
+                name_span,
+                pattern: sub,
+                ..
+            } => {
+                let ty = self
+                    .binding_types
+                    .get(name_span)
+                    .cloned()
+                    .unwrap_or(Type::Unknown);
+                if matches!(ty, Type::Reference { mutable: true, .. })
+                    && self.pattern_has_binding(sub)
+                {
+                    self.diagnostic(
+                        format!(
+                            "cannot bind `{name}` as mutable reference alongside inner pattern bindings"
+                        ),
+                        *name_span,
+                    );
+                } else if !matches!(ty, Type::Reference { .. })
+                    && ty != Type::Unknown
+                    && !self.is_copy(&ty)
+                    && self.pattern_has_non_copy_binding(sub)
+                {
+                    self.diagnostic(
+                        format!(
+                            "cannot bind `{name}` by move while also binding non-Copy subpatterns"
+                        ),
+                        *name_span,
+                    );
+                }
+                let carries_borrow = ty.contains_reference() || may_carry_borrow(&ty);
+                let loans = if carries_borrow {
+                    inherited_loans.to_vec()
+                } else {
+                    Vec::new()
+                };
+                let region = if carries_borrow {
+                    reference_region
+                } else {
+                    None
+                };
+                self.define_with_region(name, *name_span, false, region, loans);
+                self.pattern(sub, reference_region, inherited_loans);
+            }
+            Pattern::Or { patterns, .. } => {
+                if let Some((first, rest)) = patterns.split_first() {
+                    let base_bindings = self
+                        .scopes
+                        .last()
+                        .map(|s| s.bindings.clone())
+                        .unwrap_or_default();
+                    for alt in rest {
+                        self.pattern(alt, reference_region, inherited_loans);
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.bindings = base_bindings.clone();
+                        }
+                    }
+                    self.pattern(first, reference_region, inherited_loans);
+                }
+            }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
                 for element in elements {
                     self.pattern(element, reference_region, inherited_loans);
@@ -586,6 +649,11 @@ impl<'a> Checker<'a> {
             self.diagnostic(format!("use of partially moved value `{name}`"), span);
         } else if is_copy {
             self.check_access(&path, AccessKind::Read, Some(expression), span);
+        } else if binding.guard_read_only {
+            self.diagnostic(
+                format!("cannot move pattern binding `{name}` in a match guard"),
+                span,
+            );
         } else {
             let conflicted = self.check_access(&path, AccessKind::Move, Some(expression), span);
             if !conflicted && let Some(binding_mut) = self.lookup_mut(name) {
@@ -657,7 +725,14 @@ impl<'a> Checker<'a> {
                     span,
                 );
             }
-            if mutable && !self.place_allows_mutation(target, binding.mutable) {
+            if mutable && binding.guard_read_only {
+                self.diagnostic(
+                    format!(
+                        "cannot mutably borrow or modify pattern binding `{root}` in a match guard"
+                    ),
+                    span,
+                );
+            } else if mutable && !self.place_allows_mutation(target, binding.mutable) {
                 self.diagnostic(
                     format!("cannot mutably reference immutable variable `{root}`"),
                     span,
@@ -713,6 +788,14 @@ impl<'a> Checker<'a> {
         let span = expression.span();
         if let Some((root, _)) = place_root(expression) {
             if let Some(binding) = self.lookup(&root).cloned() {
+                if mutable && binding.guard_read_only {
+                    self.diagnostic(
+                        format!(
+                            "cannot mutably borrow or modify pattern binding `{root}` in a match guard"
+                        ),
+                        span,
+                    );
+                }
                 if binding.moved {
                     self.diagnostic(format!("use of moved value `{root}`"), span);
                 }
@@ -818,6 +901,15 @@ impl<'a> Checker<'a> {
         if place.is_empty() {
             return;
         }
+        if let Some(binding) = self.lookup(&root)
+            && binding.guard_read_only
+        {
+            self.diagnostic(
+                format!("cannot move pattern binding `{root}` in a match guard"),
+                expression.span(),
+            );
+            return;
+        }
         if let Some(path) = self.place_path(expression) {
             if self.check_access(&path, AccessKind::Move, Some(expression), expression.span()) {
                 return;
@@ -907,7 +999,18 @@ impl<'a> Checker<'a> {
                         }
                     })
                 };
-                if immutable {
+                if let Some((root, _)) = place_root(target)
+                    && self
+                        .lookup(&root)
+                        .is_some_and(|binding| binding.guard_read_only)
+                {
+                    self.diagnostic(
+                        format!(
+                            "cannot mutably borrow or modify pattern binding `{root}` in a match guard"
+                        ),
+                        span,
+                    );
+                } else if immutable {
                     self.diagnostic(
                         "cannot assign through immutable reference (shared reference blocks mutable reference)",
                         span,
@@ -1059,6 +1162,7 @@ impl<'a> Checker<'a> {
                     module_data: false,
                     constructor: false,
                     mutable,
+                    guard_read_only: false,
                     ty,
                     moved: false,
                     moved_places: HashSet::new(),
@@ -1098,6 +1202,71 @@ impl<'a> Checker<'a> {
             .declaration_types
             .resolve(&ty.substitute(&self.generic_assumptions), &self.module_path);
         self.declaration_types.implements_trait(&ty, "Copy")
+    }
+
+    fn pattern_has_binding(&self, pattern: &Pattern) -> bool {
+        match pattern {
+            Pattern::Binding { name, .. } => self
+                .declaration_types
+                .variant(name, &self.module_path)
+                .is_none(),
+            Pattern::At { .. } => true,
+            Pattern::Or { patterns, .. } => patterns.iter().any(|p| self.pattern_has_binding(p)),
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                elements.iter().any(|p| self.pattern_has_binding(p))
+            }
+            Pattern::TupleVariant { fields, .. } => {
+                fields.iter().any(|p| self.pattern_has_binding(p))
+            }
+            Pattern::Record { fields, .. } => {
+                fields.iter().any(|(_, p)| self.pattern_has_binding(p))
+            }
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Path { .. } => false,
+        }
+    }
+
+    fn pattern_has_non_copy_binding(&self, pattern: &Pattern) -> bool {
+        match pattern {
+            Pattern::Binding { name, span } => {
+                if self
+                    .declaration_types
+                    .variant(name, &self.module_path)
+                    .is_some()
+                {
+                    return false;
+                }
+                self.binding_types
+                    .get(span)
+                    .is_some_and(|ty| !self.is_copy(ty))
+            }
+            Pattern::At {
+                name_span, pattern, ..
+            } => {
+                self.binding_types
+                    .get(name_span)
+                    .is_some_and(|ty| !self.is_copy(ty))
+                    || self.pattern_has_non_copy_binding(pattern)
+            }
+            Pattern::Or { patterns, .. } => patterns
+                .iter()
+                .any(|p| self.pattern_has_non_copy_binding(p)),
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => elements
+                .iter()
+                .any(|p| self.pattern_has_non_copy_binding(p)),
+            Pattern::TupleVariant { fields, .. } => {
+                fields.iter().any(|p| self.pattern_has_non_copy_binding(p))
+            }
+            Pattern::Record { fields, .. } => fields
+                .iter()
+                .any(|(_, p)| self.pattern_has_non_copy_binding(p)),
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Path { .. } => false,
+        }
     }
 }
 
