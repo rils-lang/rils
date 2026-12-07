@@ -18,7 +18,8 @@ The executable is written to `target/debug/rils-analyzer` (or
 - syntax and semantic diagnostics
 - go to definition and find references across the current document and indexed workspace modules
 - hover information
-- document symbols
+- document symbols and ranked workspace symbol search (`workspace/symbol`)
+- semantic cross-file rename (`textDocument/prepareRename` and `textDocument/rename`), including user trait method families and shorthand record-pattern expansion
 - semantic tokens
 - custom-type references inside annotations
 - generic type aliases, trait associated types and fully qualified projections
@@ -41,4 +42,4 @@ and contract version and cannot contain conflicting declarations.
 - inferred return, local binding, and pattern binding type hints
 - complete higher-order function signatures such as `fn() -> fn() -> i32`
 
-Richer module-aware type inference and rename support remain future work.
+Code actions and richer module-aware refactorings remain future work.

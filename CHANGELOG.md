@@ -49,6 +49,9 @@
 
 ### Added
 
+- `rils-analyzer` 新增工作区符号检索（`workspace/symbol`）与跨文件语义重命名（`textDocument/prepareRename`、`textDocument/rename`）：
+  - `workspace/symbol` 在全部已索引项目模块中检索声明符号，支持精确、前缀、子串、`Container::name` 限定路径与子序列模糊排序，附带 `containerName` 并过滤局部变量、参数、`use` 绑定与派生合成锚点。
+  - `textDocument/prepareRename` 与 `textDocument/rename` 基于共享 `SymbolId`/定义跨度/已选方法身份执行跨文件重命名，覆盖遮蔽安全的局部变量、参数、函数、`const`/`static`、结构体（同步补齐 `Pattern::Record` 结构体模式类型引用解析）、枚举与变体、固有方法、用户 trait 方法族（联动更新 `trait` 声明、所有 `impl Trait for *` 及调用点）与结构体字段（自动将简写解构模式 `Player { hp }` 展开为 `Player { new_hp: hp }` 或 `Player { hp: new_local }`），保留 `use ... as alias` 别名，并拒绝关键字/非法标识符、内建/宿主/派生符号、内建 trait 方法与文件映射 `mod foo;` 声明。
 - 新增字节码自动裁剪（Tree Shaking）：Rust API 新增 `PruneMode`（`Library` / `Executable`）、`PruneOptions`（支持 `keep_exports` / `keep_traits` 根白名单）、`PruneStats`、`BytecodeModule::{prune, prune_with_stats}` 与 `RilsLibrary::{prune, prune_with_stats}`；CLI `rils compile` 新增 `--prune`、`--prune-library`、`--keep-export <NAME>` 与 `--keep-trait <TRAIT>`，`rils library compile` 新增 `--prune` 与 `--keep-trait <TRAIT>`。按根集合执行完整可达性分析并压缩重排函数、类型、静态/动态模块数据槽、宿主/原生导入、trait 实现、迭代器与源文件表，裁剪后强制通过完整 bytecode verifier 且不改变 `.rilsbc` v9 磁盘格式，可与 `--strip` 与 `--cache-dir` 组合使用。
 - 新增 `core::num::{TryFromIntError, TryFromFloatError}` 结构化数值转换错误类型、全部 12 种整数类型的 `T::try_from_f32(f32)` / `T::try_from_f64(f64)` 截断转换入口，以及 `f32`/`f64` 的 `to_f32`/`to_f64` 与 IEEE-754 位转换（`f32::{to_bits, from_bits}` 使用 `u32`，`f64::{to_bits, from_bits}` 使用 `u64`），并在字节码 VM Tier 1 接入零分配直连快路径与 Analyzer 补全/签名支持。
 - 新增内置 `format!(...)` 格式化宏（与 `print!`/`println!` 共用编译期格式串检查与参数临时借用，返回拥有型 `string`）。
