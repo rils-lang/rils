@@ -79,13 +79,78 @@ impl Analyzer {
                 span,
                 field_spans,
             } => {
-                self.pattern_variant_symbols(
-                    semantic_path.as_deref().unwrap_or(path),
-                    *span,
-                    false,
-                );
+                let effective_path = semantic_path.as_deref().unwrap_or(path);
+                let is_variant = self
+                    .declaration_types
+                    .variant(&effective_path.join("::"), &self.module_path)
+                    .is_some()
+                    || effective_path
+                        .split_last()
+                        .is_some_and(|(variant_name, owner)| {
+                            self.enum_variants
+                                .contains_key(&(owner.join("::"), variant_name.clone()))
+                        });
+                if is_variant {
+                    self.pattern_variant_symbols(effective_path, *span, false);
+                } else if let Some((type_name, prefix)) = path.split_last() {
+                    let start = span.start
+                        + prefix
+                            .iter()
+                            .map(|segment| segment.len() + 2)
+                            .sum::<usize>();
+                    let type_span = Span::in_source(span.source, start, start + type_name.len());
+                    if path.len() == 1 {
+                        self.reference(type_name, type_span);
+                    } else if let Some(export) =
+                        imports::path_export(&self.module_exports, &self.module_path, path)
+                    {
+                        self.result.symbols.push(SymbolOccurrence {
+                            is_derive_generated: self.inside_derive,
+                            external_function: None,
+                            name: type_name.clone(),
+                            span: type_span,
+                            definition_span: export.span,
+                            symbol_id: None,
+                            definition_id: export.definition_id,
+                            kind: export.kind,
+                            is_definition: false,
+                            inferred_type: export.inferred_type,
+                            detail: export.detail,
+                            container: Some(SymbolContainer::Module(export.module_path)),
+                        });
+                    } else if let Some((def_span, kind)) = self
+                        .declaration_types
+                        .type_path_symbol(&path.join("::"), &self.module_path)
+                    {
+                        let definition_id = self
+                            .declaration_types
+                            .identities
+                            .definition(def_span)
+                            .or_else(|| {
+                                self.result
+                                    .symbols
+                                    .iter()
+                                    .find(|symbol| symbol.is_definition && symbol.span == def_span)
+                                    .and_then(|symbol| symbol.symbol_id)
+                            });
+                        self.result.symbols.push(SymbolOccurrence {
+                            is_derive_generated: self.inside_derive,
+                            external_function: None,
+                            name: type_name.clone(),
+                            span: type_span,
+                            definition_span: Some(def_span),
+                            symbol_id: None,
+                            definition_id,
+                            kind,
+                            is_definition: false,
+                            inferred_type: None,
+                            detail: None,
+                            container: None,
+                        });
+                    }
+                }
                 let mut resolved = None;
-                let owner = semantic_path.as_deref().unwrap_or(path).join("::");
+                let owner = effective_path.join("::");
                 for (index, ((name, field), name_span)) in
                     fields.iter().zip(field_spans).enumerate()
                 {
