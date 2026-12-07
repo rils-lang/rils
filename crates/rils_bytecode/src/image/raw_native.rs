@@ -94,7 +94,13 @@ impl RawNativePlan {
                     | option_result::OptionResultPlan::ResultErr { .. }
                     | option_result::OptionResultPlan::ResultUnwrapOr { .. }
             ),
-            Self::Cursor(_) => true,
+            Self::Cursor(plan) => !matches!(
+                plan,
+                cursor::CursorPlan::Next {
+                    may_be_lazy: true,
+                    ..
+                }
+            ),
             Self::SeqCollection(plan) => plan.is_non_reentrant(),
             Self::MapSet(plan) => plan.is_non_reentrant(),
             Self::DirectFn { .. } => false,
@@ -106,9 +112,9 @@ impl RawNativePlan {
     #[inline]
     pub(in crate::image) fn supports_direct_arg0(&self) -> bool {
         match self {
+            Self::Cursor(cursor::CursorPlan::Next { .. }) => true,
             Self::SeqCollection(plan) => plan.supports_direct_arg0(),
             Self::MapSet(plan) => plan.supports_direct_arg0(),
-            Self::Cursor(cursor::CursorPlan::Next { .. }) => true,
             _ => false,
         }
     }
@@ -188,9 +194,15 @@ pub(in crate::image) fn link_call_site(
         ) {
             return Some(RawNativePlan::Slice(plan));
         }
-        if let Some(plan) =
-            cursor::link_cursor(owner_name, member.name, dst, args, layouts, fallback_import)
-        {
+        if let Some(plan) = cursor::link_cursor(
+            owner_name,
+            member.name,
+            dst,
+            args,
+            layouts,
+            module,
+            fallback_import,
+        ) {
             return Some(RawNativePlan::Cursor(plan));
         }
         if let Some(plan) = option_result::link_option_result(

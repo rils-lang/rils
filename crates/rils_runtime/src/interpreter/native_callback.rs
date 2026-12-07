@@ -1,5 +1,33 @@
 use super::*;
 
+struct InterpreterCallbacks<'a> {
+    interpreter: &'a mut Interpreter,
+    environment: EnvironmentRef,
+    span: Span,
+}
+
+impl crate::runtime_builtins::NativeCallbacks<RuntimeError> for InterpreterCallbacks<'_> {
+    fn invoke(&mut self, callable: &Value, arguments: Vec<Value>) -> Result<Value, RuntimeError> {
+        self.interpreter.call_owned(
+            callable.clone(),
+            arguments,
+            self.span,
+            self.environment.clone(),
+        )
+    }
+
+    fn invoke_trait(
+        &mut self,
+        receiver: &Value,
+        trait_type: &Type,
+        method: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, RuntimeError> {
+        self.interpreter
+            .invoke_context_trait(receiver, trait_type, method, arguments, self.span)
+    }
+}
+
 impl Interpreter {
     pub(super) fn invoke_owned_trait(
         &mut self,
@@ -67,6 +95,25 @@ impl Interpreter {
     ) -> Result<Value, RuntimeError> {
         let declarations =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&self.globals.borrow());
+        if crate::runtime_builtins::lazy_adapters::is_lazy_cursor_next_call(symbol, arguments) {
+            let environment = self.globals.clone();
+            let mut callbacks = InterpreterCallbacks {
+                interpreter: self,
+                environment,
+                span,
+            };
+            return crate::runtime_builtins::lazy_adapters::advance_cursor_next(
+                arguments,
+                &declarations,
+                &mut callbacks,
+            )
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    RuntimeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            });
+        }
         let services = crate::runtime_builtins::NativeServices {
             output: Some(self.output_handler.clone()),
             formatter: self.host_value_formatter.clone(),
@@ -104,6 +151,27 @@ impl Interpreter {
     ) -> Result<Value, RuntimeError> {
         let context =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&environment.borrow());
+        if crate::runtime_builtins::lazy_adapters::is_lazy_adapter_symbol(symbol) {
+            let script_next_fn = arguments
+                .first()
+                .and_then(Type::of_value)
+                .and_then(|target| {
+                    environment.borrow().source_trait_method(
+                        &target,
+                        &Type::named("core::iter::Iterator"),
+                        "next",
+                    )
+                })
+                .map(Value::from_callable);
+            return crate::runtime_builtins::lazy_adapters::construct_lazy_adapter(
+                symbol,
+                arguments,
+                &context,
+                expected,
+                script_next_fn,
+            )
+            .map_err(|message| RuntimeError::new(message, span));
+        }
         if crate::runtime_builtins::is_native_context_owned_symbol(symbol) {
             return crate::runtime_builtins::call_native_context_owned_symbol(
                 symbol,

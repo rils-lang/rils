@@ -5,6 +5,7 @@ use rils_value::{DynamicLayout, DynamicValue, OwnedElements};
 
 use crate::{
     Type, Value,
+    runtime_builtins::{NativeCallError, NativeCallbacks, NativeOwnedContext},
     value::{
         BorrowedIndexedIteratorValue, NativeChildren,
         record_codec::{NativeRecordCodec, native::NativeChildState},
@@ -12,11 +13,14 @@ use crate::{
     },
 };
 
+use super::LazyAdapter;
+
 enum Source {
     Owned(OwnedElements),
     Borrowed(BorrowedIndexedIteratorValue),
     // Only execution-owned, reference-free native generators use this path.
     Generated(rils_stdlib::native::bridge::NativeGenerator),
+    Lazy(Box<LazyAdapter>),
 }
 
 /// A fallible storage cursor, independent of the declaration that exposes it.
@@ -72,12 +76,99 @@ impl NativeCursor {
         }
     }
 
+    pub(crate) fn from_lazy(adapter: LazyAdapter, output: PreparedOption) -> Self {
+        Self {
+            source: Source::Lazy(Box::new(adapter)),
+            output: Rc::new(output),
+        }
+    }
+
+    /// Constructs a lazy `NativeCursor` using declaration metadata from `context`.
+    pub fn from_lazy_with_context(
+        adapter: LazyAdapter,
+        item_ty: &Type,
+        context: &NativeOwnedContext,
+    ) -> Result<Self, String> {
+        let option_ty = Type::Option(Box::new(item_ty.clone()));
+        let output = PreparedOption::new(&context.storage(), &option_ty, None)?;
+        Ok(Self::from_lazy(adapter, output))
+    }
+
+    pub fn is_lazy(&self) -> bool {
+        matches!(self.source, Source::Lazy(_))
+    }
+
     pub fn item_type(&self) -> &Type {
         self.output.item_type()
     }
 
     pub(crate) fn output_plan(&self) -> Rc<PreparedOption> {
         self.output.clone()
+    }
+
+    /// Advances the cursor and returns the next item as a `Value`, supporting re-entrant lazy adapters.
+    pub fn next_value_with_callbacks<E>(
+        &mut self,
+        declarations: &NativeOwnedContext,
+        callbacks: &mut impl NativeCallbacks<E>,
+    ) -> Result<Option<Value>, NativeCallError<E>> {
+        match &mut self.source {
+            Source::Owned(items) => match items.next() {
+                Some(Ok(dv)) => self
+                    .output
+                    .codec()
+                    .from_native(dv)
+                    .map(Some)
+                    .map_err(NativeCallError::Bridge),
+                Some(Err(err)) => Err(NativeCallError::Bridge(err)),
+                None => Ok(None),
+            },
+            Source::Borrowed(items) => {
+                match items.next_native().map_err(NativeCallError::Bridge)? {
+                    Some(dv) => self
+                        .output
+                        .codec()
+                        .from_native(dv)
+                        .map(Some)
+                        .map_err(NativeCallError::Bridge),
+                    None => Ok(None),
+                }
+            }
+            Source::Generated(items) => match items.next() {
+                Some(Ok(dv)) => self
+                    .output
+                    .codec()
+                    .from_native(dv)
+                    .map(Some)
+                    .map_err(NativeCallError::Bridge),
+                Some(Err(err)) => Err(NativeCallError::Bridge(err)),
+                None => Ok(None),
+            },
+            Source::Lazy(adapter) => {
+                let item_type = self.output.item_type().clone();
+                adapter.next_value(&item_type, declarations, callbacks)
+            }
+        }
+    }
+
+    /// Advances the cursor and packs the result into a native `Option<Item>` `Value`.
+    pub fn next_option_with_callbacks<E>(
+        &mut self,
+        declarations: &NativeOwnedContext,
+        callbacks: &mut impl NativeCallbacks<E>,
+    ) -> Result<Value, NativeCallError<E>> {
+        if self.is_lazy() {
+            let item = self.next_value_with_callbacks(declarations, callbacks)?;
+            self.output
+                .for_new_owner()
+                .construct(item)
+                .map_err(NativeCallError::Bridge)
+        } else {
+            let item = self.next().transpose().map_err(NativeCallError::Bridge)?;
+            self.output
+                .construct_native(item)
+                .map_err(NativeCallError::Bridge)
+        }
     }
 }
 
@@ -89,6 +180,9 @@ impl Iterator for NativeCursor {
             Source::Owned(items) => items.next(),
             Source::Borrowed(items) => items.next_native().transpose(),
             Source::Generated(items) => items.next(),
+            Source::Lazy(_) => Some(Err(
+                "lazy iterator requires execution callback context".into()
+            )),
         }
     }
 }
@@ -117,38 +211,43 @@ impl NativeChildren<Value> for NativeCursor {
             }
             Source::Borrowed(items) => visit(&Value::from_reference(items.source.clone())),
             Source::Generated(_) => {}
+            Source::Lazy(adapter) => adapter.visit_values(visit),
         }
     }
 
     fn has_active_references(&self) -> bool {
-        let Source::Owned(items) = &self.source else {
-            return false;
-        };
-        items.has_active_references()
-            || items
-                .any_remaining(|view| {
-                    self.output.codec().any_native_child(
-                        view,
-                        &mut Value::has_active_references,
-                        NativeChildState::References,
-                    )
-                })
-                .unwrap_or(true)
+        match &self.source {
+            Source::Owned(items) => {
+                items.has_active_references()
+                    || items
+                        .any_remaining(|view| {
+                            self.output.codec().any_native_child(
+                                view,
+                                &mut Value::has_active_references,
+                                NativeChildState::References,
+                            )
+                        })
+                        .unwrap_or(true)
+            }
+            Source::Lazy(adapter) => adapter.has_active_references(),
+            Source::Borrowed(_) | Source::Generated(_) => false,
+        }
     }
 
     fn is_partially_moved(&self) -> bool {
-        let Source::Owned(items) = &self.source else {
-            return false;
-        };
-        items
-            .any_remaining(|view| {
-                Ok(view.is_partially_moved()?
-                    || self.output.codec().any_native_child(
-                        view,
-                        &mut Value::is_partially_moved,
-                        NativeChildState::Partial,
-                    )?)
-            })
-            .unwrap_or(true)
+        match &self.source {
+            Source::Owned(items) => items
+                .any_remaining(|view| {
+                    Ok(view.is_partially_moved()?
+                        || self.output.codec().any_native_child(
+                            view,
+                            &mut Value::is_partially_moved,
+                            NativeChildState::Partial,
+                        )?)
+                })
+                .unwrap_or(true),
+            Source::Lazy(adapter) => adapter.is_partially_moved(),
+            Source::Borrowed(_) | Source::Generated(_) => false,
+        }
     }
 }

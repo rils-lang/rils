@@ -82,10 +82,8 @@ impl DocumentAnalysis {
             self.declared_trait_members
                 .insert(receiver.clone(), declared);
             let mut members = Vec::new();
-            if matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name)) {
-                self.native_trait_members.insert(receiver.clone(), members);
-                continue;
-            }
+            let is_declared =
+                matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name));
             if !ty.is_concrete_type() {
                 self.native_trait_members.insert(receiver.clone(), members);
                 continue;
@@ -94,11 +92,14 @@ impl DocumentAnalysis {
                 .iter()
                 .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
             {
-                for member in declaration
-                    .members
-                    .iter()
-                    .filter(|member| member.receiver.is_some() && member.native_symbol.is_some())
-                {
+                for member in declaration.members.iter().filter(|member| {
+                    member.receiver.is_some()
+                        && member.native_symbol.is_some()
+                        && (!is_declared || (!member.required && member.native_bridge))
+                }) {
+                    if is_declared && declaration_types.has_inherent_method(ty, member.name) {
+                        continue;
+                    }
                     if !crate::standard_library::builtin_member_receiver_available(receiver, member)
                     {
                         continue;

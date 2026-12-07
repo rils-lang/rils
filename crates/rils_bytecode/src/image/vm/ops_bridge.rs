@@ -1122,6 +1122,23 @@ impl VirtualMachine<'_> {
         let iter_ptr = unsafe { base.add(iter.byte_offset as usize) };
         if data.is_cursor {
             let cursor = unsafe { &mut *iter_ptr.cast::<crate::image::containers::VmCursor>() };
+            if matches!(cursor.0, crate::image::containers::VmCursorState::Lazy(_)) {
+                let has_item = unsafe {
+                    self.advance_cursor_into_slot(
+                        cursor,
+                        base.add(dst.byte_offset as usize),
+                        dst.layout_id,
+                        span,
+                    )?
+                };
+                if has_item {
+                    unsafe { self.mark_slot_init(base, dst) };
+                    self.frame_mut().pc = some_target;
+                } else {
+                    self.frame_mut().pc = none_target;
+                }
+                return Ok(());
+            }
             if !matches!(
                 cursor.0,
                 crate::image::containers::VmCursorState::Dynamic(_)
@@ -1170,13 +1187,13 @@ impl VirtualMachine<'_> {
                 );
             }
             let has_item = unsafe {
-                cursor.next_into_slot(
+                self.advance_cursor_into_slot(
+                    cursor,
                     base.add(dst.byte_offset as usize),
                     dst.layout_id,
-                    self.linked,
-                )
-            }
-            .map_err(|msg| BytecodeError::new(msg, span))?;
+                    span,
+                )?
+            };
             if has_item {
                 unsafe { self.mark_slot_init(base, dst) };
                 self.frame_mut().pc = some_target;

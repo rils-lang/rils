@@ -126,10 +126,11 @@ impl Interpreter {
                     &selector.trait_name,
                 )
                 || (trait_member.native_bridge
-                    && (rils_frontend::standard_library::builtin_owner_name(actual_target)
-                        .is_some()
-                        || !matches!(actual_target, Type::Named { .. }))
-                    && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))
+                    && (!trait_member.required
+                        || ((rils_frontend::standard_library::builtin_owner_name(actual_target)
+                            .is_some()
+                            || !matches!(actual_target, Type::Named { .. }))
+                            && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))))
                     && type_implements_trait(
                         actual_target,
                         &selector_trait_name,

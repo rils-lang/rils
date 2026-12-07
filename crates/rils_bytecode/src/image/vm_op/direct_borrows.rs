@@ -109,23 +109,23 @@ pub(super) fn pass_fuse_direct_native_borrows(
                 let call = &mut raw_native_calls[call_idx as usize];
                 let raw_plan = &raw_natives[call.plan_idx as usize];
                 let args = &arg_lists[call.args_idx as usize];
+                if raw_plan.supports_direct_arg0()
+                    && !args.is_empty()
+                    && call.direct_arg0.is_none()
+                    && let Some(pos) = pending
+                        .iter()
+                        .position(|p| u32::from(p.dst_off) == args[0].byte_offset)
+                {
+                    let p = pending.remove(pos);
+                    call.direct_arg0 = Some(DirectLocalBorrow {
+                        src_off: p.src_off,
+                        hdr_idx: p.hdr_idx,
+                        local_bit: p.local_bit,
+                        mutable: p.mutable,
+                    });
+                    ops[p.borrow_pc] = VmOp::Nop;
+                }
                 if call.is_leaf {
-                    if raw_plan.supports_direct_arg0()
-                        && !args.is_empty()
-                        && call.direct_arg0.is_none()
-                        && let Some(pos) = pending
-                            .iter()
-                            .position(|p| u32::from(p.dst_off) == args[0].byte_offset)
-                    {
-                        let p = pending.remove(pos);
-                        call.direct_arg0 = Some(DirectLocalBorrow {
-                            src_off: p.src_off,
-                            hdr_idx: p.hdr_idx,
-                            local_bit: p.local_bit,
-                            mutable: p.mutable,
-                        });
-                        ops[p.borrow_pc] = VmOp::Nop;
-                    }
                     if raw_plan.supports_direct_arg1()
                         && args.len() >= 2
                         && call.direct_arg1.is_none()

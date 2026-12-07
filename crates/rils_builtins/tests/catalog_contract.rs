@@ -610,6 +610,22 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
     let map = iterator.member("map").expect("Iterator::map");
     assert_eq!(map.type_parameters, &["U", "F"]);
     assert!(!map.required);
+    assert!(map.native_bridge);
+    assert_eq!(map.native_symbol, Some("Iterator::map"));
+    for adapter in ["take", "skip", "enumerate", "map", "filter", "filter_map"] {
+        let member = iterator
+            .member(adapter)
+            .unwrap_or_else(|| panic!("Iterator::{adapter} should be declared"));
+        assert!(!member.required, "Iterator::{adapter} should be optional");
+        assert!(
+            member.native_bridge,
+            "Iterator::{adapter} should use native bridge"
+        );
+        assert_eq!(
+            member.native_symbol,
+            Some(format!("Iterator::{adapter}").as_str())
+        );
+    }
     let source = iterator.source.expect("Iterator exports its source");
     let program =
         rils_syntax::parser::parse_builtin_declarations(rils_syntax::lex(source).unwrap())
@@ -626,6 +642,14 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
         methods
             .iter()
             .find(|method| method.name == "map")
+            .unwrap()
+            .body
+            .is_none()
+    );
+    assert!(
+        methods
+            .iter()
+            .find(|method| method.name == "fold")
             .unwrap()
             .body
             .is_some()

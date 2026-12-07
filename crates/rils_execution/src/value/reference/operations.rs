@@ -166,6 +166,47 @@ impl ReferenceValue {
             .is_some_and(|descriptor| descriptor.has_method(symbol)))
     }
 
+    pub(crate) fn native_object(&self) -> Result<Option<crate::value::NativeObject>, String> {
+        if let ReferenceTarget::Storage(target) = &self.target {
+            return target
+                .try_borrow()
+                .map_err(|_| "reference target is already mutably accessed".to_owned())?
+                .with_value(|value| {
+                    if let Some(reference) = value.as_reference() {
+                        return self
+                            .with_reference_permission(&reference, ReferenceValue::native_object);
+                    }
+                    Ok(match value {
+                        Value::Native(object) => Some(object.clone()),
+                        _ => None,
+                    })
+                });
+        }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            if let Some(reference) = value.as_reference() {
+                return self.with_reference_permission(&reference, ReferenceValue::native_object);
+            }
+            return Ok(match value {
+                Value::Native(object) => Some(object),
+                _ => None,
+            });
+        }
+        if let Some(result) = self.with_nested_reference(ReferenceValue::native_object)? {
+            return Ok(result);
+        }
+        if matches!(
+            &self.target,
+            ReferenceTarget::DynamicField(_) | ReferenceTarget::DynamicIndexedElement { .. }
+        ) {
+            return self.with_native_view(|view| {
+                view.with_rust::<crate::value::NativeObject, _>(Clone::clone)
+                    .ok()
+            });
+        }
+        Ok(None)
+    }
+
     pub(crate) fn call_native(&self, symbol: &str, arguments: &[Value]) -> Result<Value, String> {
         if let ReferenceTarget::Storage(target) = &self.target {
             let result = target

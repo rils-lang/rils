@@ -96,8 +96,16 @@ mod native {
         }
         /// Consumes the iterator and returns its final item.
         fn last(self) -> Option<<Self as Iterator>::Item> {
-            let mut values = self.collect_vec();
-            values.pop()
+            let mut iterator = self;
+            let mut last: Option<<Self as Iterator>::Item> = None;
+            loop {
+                let item = core::iter::Iterator::next(&mut iterator);
+                if item.is_none() {
+                    break;
+                }
+                last = item;
+            }
+            last
         }
         /// Advances to and returns the nth remaining item.
         fn nth(&mut self, index: usize) -> Option<<Self as Iterator>::Item> {
@@ -123,38 +131,12 @@ mod native {
             }
             values
         }
-        /// Returns an iterator over at most the first n remaining items.
-        fn take(self, count: usize) -> Iter<<Self as Iterator>::Item> {
-            let mut iterator = self;
-            let mut values = Vec::new();
-            let mut remaining = count;
-            while remaining > 0usize {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                values.push(item.unwrap());
-                remaining = remaining - 1usize;
-            }
-            values.into_iter()
-        }
-        /// Returns an iterator after discarding the first n remaining items.
-        fn skip(self, count: usize) -> Iter<<Self as Iterator>::Item> {
-            let mut iterator = self;
-            let mut skipped = 0usize;
-            let mut values = Vec::new();
-            loop {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                if skipped >= count {
-                    values.push(item.unwrap());
-                }
-                skipped = skipped + 1usize;
-            }
-            values.into_iter()
-        }
+        /// Lazily yields at most the first n remaining items.
+        #[rils_native_default]
+        fn take(self, count: usize) -> Iter<<Self as Iterator>::Item>;
+        /// Lazily discards the first n remaining items and yields the rest.
+        #[rils_native_default]
+        fn skip(self, count: usize) -> Iter<<Self as Iterator>::Item>;
         /// Reverses the remaining items of this double-ended built-in iterator.
         fn rev(self) -> Iter<<Self as Iterator>::Item> {
             let mut values = self.collect_vec();
@@ -168,57 +150,21 @@ mod native {
             }
             reversed.into_iter()
         }
-        /// Transforms every remaining item with the supplied function.
-        fn map<U, F: FnMut<(<Self as Iterator>::Item,), U>>(self, transform: F) -> Iter<U> {
-            let mut iterator = self;
-            let mut values = Vec::new();
-            loop {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                values.push(transform(item.unwrap()));
-            }
-            values.into_iter()
-        }
-        /// Keeps items for which the predicate returns true.
+        /// Lazily transforms each remaining item with the supplied function.
+        #[rils_native_default]
+        fn map<U, F: FnMut<(<Self as Iterator>::Item,), U>>(self, transform: F) -> Iter<U>;
+        /// Lazily keeps items for which the predicate returns true.
+        #[rils_native_default]
         fn filter<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
             self,
             predicate: F,
-        ) -> Iter<<Self as Iterator>::Item> {
-            let mut iterator = self;
-            let mut values = Vec::new();
-            loop {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                let value = item.unwrap();
-                if predicate(&value) {
-                    values.push(value);
-                }
-            }
-            values.into_iter()
-        }
-        /// Transforms and keeps items for which the function returns Some.
+        ) -> Iter<<Self as Iterator>::Item>;
+        /// Lazily transforms and keeps items for which the function returns Some.
+        #[rils_native_default]
         fn filter_map<U, F: FnMut<(<Self as Iterator>::Item,), Option<U>>>(
             self,
             transform: F,
-        ) -> Iter<U> {
-            let mut iterator = self;
-            let mut values = Vec::new();
-            loop {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                let mapped = transform(item.unwrap());
-                if mapped.is_some() {
-                    values.push(mapped.unwrap());
-                }
-            }
-            values.into_iter()
-        }
+        ) -> Iter<U>;
         /// Accumulates all remaining items from an initial value.
         fn fold<U, F: FnMut<(U, <Self as Iterator>::Item), U>>(
             self,
@@ -308,21 +254,9 @@ mod native {
                 index = index + 1usize;
             }
         }
-        /// Yields each remaining item together with its zero-based index.
-        fn enumerate(self) -> Iter<(usize, <Self as Iterator>::Item)> {
-            let mut iterator = self;
-            let mut values = Vec::new();
-            let mut index = 0usize;
-            loop {
-                let item = core::iter::Iterator::next(&mut iterator);
-                if item.is_none() {
-                    break;
-                }
-                values.push((index, item.unwrap()));
-                index = index + 1usize;
-            }
-            values.into_iter()
-        }
+        /// Lazily yields each remaining item together with its zero-based index.
+        #[rils_native_default]
+        fn enumerate(self) -> Iter<(usize, <Self as Iterator>::Item)>;
     }
 
     /// Conversion into an iterator.

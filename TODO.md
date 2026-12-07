@@ -44,7 +44,6 @@
 ### 基础类型与标准库
 
 - 为 `Box<T>` 补齐 `Deref` / `DerefMut` 支持，使脚本可通过 `*b` 借用与修改内部值。
-- 让 `take`/`skip`/`enumerate`/`map`/`filter`/`filter_map` 等迭代器适配器按需惰性计算元素，不再预先收集。
 - 评估 `HashMap` / `HashSet` 的借用查询与索引 place（遵守词法引用不逃逸规则）。
 - 补充常用字符串解析、格式化和 Unicode 操作（不引入隐式深拷贝）。
 - 补齐 `Hasher` 的其他 Rust 风格方法。
@@ -87,9 +86,8 @@
 
 每项能力应从最新版本分支拉出独立短分支，满足验收条件后及时合回，避免在同一长期分支中堆叠无关改动：
 
-1. **惰性迭代器适配器**：将 `take` / `skip` / `enumerate` / `map` / `filter` / `filter_map` 改造为按需惰性拉取，不再预先收集到 `Vec`。
-2. **解释器与执行层边界收缩**：逐类迁移剩余类型/名称检查并收窄 `rils_execution` 公共边界。
-3. **`.rilslib` 动态链接与依赖模型**：单独设计并实现 `.rilslib` 公开声明表、外部符号链接与 workspace/lockfile。
+1. **解释器与执行层边界收缩**：逐类迁移剩余类型/名称检查并收窄 `rils_execution` 公共边界。
+2. **`.rilslib` 动态链接与依赖模型**：单独设计并实现 `.rilslib` 公开声明表、外部符号链接与 workspace/lockfile。
 
 ## 记录规则
 

@@ -197,7 +197,10 @@ fn check_methods(
     for required in &requirement.methods {
         let Some(implementation) = methods.iter().find(|method| method.name == required.name)
         else {
-            if required.body.is_some() {
+            let has_native_default = crate::standard_library::builtin_trait_name(&requirement.name)
+                .and_then(|trait_name| rils_builtins::builtin_member(trait_name, &required.name))
+                .is_some_and(|member| !member.required && member.native_bridge);
+            if required.body.is_some() || has_native_default {
                 continue;
             }
             diagnostics.push(AnalysisDiagnostic::error(

@@ -416,6 +416,13 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                 return Err(format!("cannot snapshot active iterator `{}`", layout.ty));
             }
             let mut cursor = unsafe { ptr::read(ptr.cast::<VmCursor>()) };
+            if let VmCursorState::Lazy(adapter) = &mut cursor.0 {
+                let taken = std::mem::replace(
+                    adapter,
+                    Box::new(crate::image::containers::VmLazyAdapter::empty_dummy()),
+                );
+                return crate::image::containers::lazy_adapter_to_value(*taken, &layout.ty, linked);
+            }
             if let VmCursorState::Dynamic(val) = &cursor.0 {
                 return Ok(val.as_ref().clone());
             }

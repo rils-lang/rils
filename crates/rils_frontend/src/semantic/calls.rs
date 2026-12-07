@@ -338,14 +338,15 @@ fn resolve_callee(
                 }
                 return None;
             }
-            let candidates = crate::standard_library::native_trait_method_candidates(
-                name,
-                |owner| {
+            let is_declared = matches!(receiver, Type::Named { name, .. } if callables.declarations.is_declared_type(name));
+            let candidates: Vec<_> =
+                crate::standard_library::native_trait_method_candidates(name, |owner| {
                     receiver.is_concrete_type()
-                        && !matches!(receiver, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
                         && callables.declarations.implements_trait(receiver, owner)
-                },
-            );
+                })
+                .into_iter()
+                .filter(|(_, member)| !is_declared || (!member.required && member.native_bridge))
+                .collect();
             let defaults =
                 crate::standard_library::builtin_trait_default_candidates(name, |owner| {
                     callables.declarations.implements_trait(receiver, owner)

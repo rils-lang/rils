@@ -355,8 +355,16 @@ impl Input {
                 Some(_) => quote!(Some(crate::ReceiverMode::Shared)),
                 None => quote!(None),
             };
-            let required = method.default.is_none();
-            let native_bridge = method.attrs.iter().any(|attribute| attribute.path().is_ident("rils_context"));
+            let native_default = method
+                .attrs
+                .iter()
+                .any(|attribute| attribute.path().is_ident("rils_native_default"));
+            let required = method.default.is_none() && !native_default;
+            let native_bridge = native_default
+                || method
+                    .attrs
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("rils_context"));
             let native_symbol = if (required || native_bridge) && has_receiver {
                 let symbol = format!("{trait_name}::{name}");
                 quote!(Some(#symbol))

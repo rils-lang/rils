@@ -22,6 +22,7 @@ mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
+pub mod lazy_adapters;
 mod linked;
 mod member_site;
 pub use linked::{LinkedNative, NativeCallbacks};
@@ -137,6 +138,11 @@ pub fn call_native_owned_symbol(
     if is_native_constructor_symbol(symbol) {
         return call_native_constructor_symbol(symbol, arguments, context, None);
     }
+    if lazy_adapters::is_lazy_adapter_symbol(symbol) {
+        return Some(lazy_adapters::construct_lazy_adapter(
+            symbol, arguments, context, None, None,
+        ));
+    }
     if native::is_context_owned_symbol(symbol) {
         return call_native_context_owned_symbol(symbol, arguments, context, &mut |_, _, _, _| {
             Ok::<Option<Value>, String>(None)
@@ -152,6 +158,7 @@ pub fn call_native_owned_symbol(
 
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
+        || lazy_adapters::is_lazy_adapter_symbol(symbol)
         || native::is_context_owned_symbol(symbol)
         || native::is_owned_symbol(symbol)
         || requires_native_callback(symbol)
@@ -209,6 +216,11 @@ pub fn call_native_symbol_with_callback<E>(
     if is_native_constructor_symbol(symbol) {
         call_native_constructor_symbol(symbol, arguments, context, expected)
             .map(|result| result.map_err(Into::into))
+    } else if lazy_adapters::is_lazy_adapter_symbol(symbol) {
+        Some(
+            lazy_adapters::construct_lazy_adapter(symbol, arguments, context, expected, None)
+                .map_err(Into::into),
+        )
     } else if requires_native_callback(symbol) {
         let contract = rils_builtins::native_signature(symbol)?;
         if let Err(message) = callback::check_arguments(symbol, contract, &arguments) {

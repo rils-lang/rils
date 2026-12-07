@@ -25,7 +25,9 @@ pub struct LinkedNative<E>(Target<E>);
 
 enum Target<E> {
     Borrowed(Borrowed),
+    CursorNextBorrowed(Borrowed),
     Owned(Owned),
+    LazyAdapter(&'static str),
     Constructor(Constructor),
     Callback {
         call: Callback<E>,
@@ -80,6 +82,10 @@ impl<E> LinkedNative<E> {
         }
         let target = if let Some(call) = native::link_constructor_symbol(symbol) {
             Target::Constructor(call)
+        } else if super::lazy_adapters::is_lazy_adapter_symbol(symbol) {
+            let static_sym =
+                rils_builtins::native_member(symbol).and_then(|member| member.native_symbol)?;
+            Target::LazyAdapter(static_sym)
         } else if let Some(call) = native::link_context_owned_symbol(symbol) {
             Target::Context(ContextTarget::Owned(
                 call,
@@ -116,7 +122,11 @@ impl<E> LinkedNative<E> {
                 native::link_symbol(symbol),
             )))
         } else if let Some(call) = native::link_symbol(symbol) {
-            Target::Borrowed(call)
+            if super::lazy_adapters::is_cursor_next_symbol(symbol) {
+                Target::CursorNextBorrowed(call)
+            } else {
+                Target::Borrowed(call)
+            }
         } else {
             let (decl, target) = rils_builtins::intrinsic_by_symbol(symbol)?;
             let call = crate::numeric::link_intrinsic(decl.symbol, target)?;
@@ -132,7 +142,10 @@ impl<E> LinkedNative<E> {
     }
 
     pub fn needs_result_type(&self) -> bool {
-        matches!(self.0, Target::Constructor(_) | Target::Callback { .. })
+        matches!(
+            self.0,
+            Target::Constructor(_) | Target::Callback { .. } | Target::LazyAdapter(_)
+        )
     }
 
     pub fn call(
@@ -145,7 +158,27 @@ impl<E> LinkedNative<E> {
     ) -> Result<Value, NativeCallError<E>> {
         let result = match &self.0 {
             Target::Borrowed(call) => call(&arguments),
+            Target::CursorNextBorrowed(call) => {
+                if super::lazy_adapters::is_lazy_cursor_next_call(
+                    "core::iter::Iter::next",
+                    &arguments,
+                ) {
+                    return super::lazy_adapters::advance_cursor_next(
+                        &arguments,
+                        declarations,
+                        callbacks,
+                    );
+                }
+                call(&arguments)
+            }
             Target::Owned(call) => call(arguments, declarations),
+            Target::LazyAdapter(symbol) => super::lazy_adapters::construct_lazy_adapter(
+                symbol,
+                arguments,
+                declarations,
+                expected,
+                None,
+            ),
             Target::Constructor(call) => call(arguments, declarations, expected),
             Target::Callback {
                 call,
@@ -161,7 +194,16 @@ impl<E> LinkedNative<E> {
             Target::Context(target) => {
                 return target.call(arguments, declarations, services, callbacks);
             }
-            Target::Trait(method) => method.call(&arguments),
+            Target::Trait(method) => {
+                if super::lazy_adapters::is_lazy_cursor_next_call("Iterator::next", &arguments) {
+                    return super::lazy_adapters::advance_cursor_next(
+                        &arguments,
+                        declarations,
+                        callbacks,
+                    );
+                }
+                method.call(&arguments)
+            }
             Target::NumericMethod { symbol, call } => {
                 if let [Value::Native(object), tail @ ..] = arguments.as_slice()
                     && let Some(result) = object.call(symbol, tail)

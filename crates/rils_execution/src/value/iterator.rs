@@ -9,9 +9,12 @@ use super::{ReferenceValue, storage::PreparedOption};
 
 #[path = "iterator/cursor.rs"]
 mod cursor;
+#[path = "iterator/lazy.rs"]
+mod lazy;
 #[path = "iterator/native.rs"]
 mod native;
 pub use cursor::NativeCursor;
+pub use lazy::{LazyAdapter, LazyKind, LazySource};
 
 #[path = "iterator/projection.rs"]
 mod projection;
