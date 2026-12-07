@@ -1,0 +1,18 @@
+struct BoxedFn<F> {
+    func: F,
+}
+
+impl<F: Fn<(i32,), i32>> BoxedFn<F> {
+    fn run_twice(&self, x: i32) -> i32 {
+        (self.func)(x) + (self.func)(x)
+    }
+}
+
+fn double(x: i32) -> i32 {
+    x * 2
+}
+
+let boxed = BoxedFn { func: double };
+let value = boxed.run_twice(3);
+let plain = BoxedFn { func: 42i32 };
+let _ = plain.func;

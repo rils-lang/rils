@@ -41,11 +41,18 @@ impl InherentImplementation {
         }
         let method = self.methods.get(member)?;
         let mut matcher = super::impl_matching::ImplMatcher::new(&self.parameters);
-        if !matcher.matches(&declarations.resolve(&self.target, &self.module), target)
-            || self
-                .parameters
-                .iter()
-                .any(|p| !p.bounds.is_empty() && !matcher.bindings.contains_key(&p.name))
+        if !matcher.matches(&declarations.resolve(&self.target, &self.module), target) {
+            return None;
+        }
+        let _ = crate::semantic::infer_callable_generics(
+            &self.parameters,
+            &mut matcher.bindings,
+            |bound, known| declarations.resolve(&bound.substitute(known), &self.module),
+        );
+        if self
+            .parameters
+            .iter()
+            .any(|p| !p.bounds.is_empty() && !matcher.bindings.contains_key(&p.name))
         {
             return None;
         }

@@ -18,6 +18,28 @@ impl DeclarationTypeResolver {
         })
     }
 
+    pub(crate) fn declared_type_parameters(
+        &self,
+        name: &str,
+    ) -> Option<(&[crate::ast::GenericParameter], &[String])> {
+        self.type_parameters.get(name).map(|declaration| {
+            (
+                declaration.parameters.as_slice(),
+                declaration.module.as_slice(),
+            )
+        })
+    }
+
+    pub(crate) fn resolve_type_path(&self, name: &str, module: &[String]) -> Option<String> {
+        self.normalized_path(name, Some(module))
+    }
+
+    pub(crate) fn declared_alias(&self, canonical: &str) -> Option<(&Type, &[String])> {
+        self.aliases
+            .get(canonical)
+            .map(|alias| (&alias.target, alias.module.as_slice()))
+    }
+
     /// A resolved variant owner must not be rebound through a caller's imports.
     pub(crate) fn canonical_constructor_type(&self, name: &str, arguments: Vec<Type>) -> Type {
         let arguments = if arguments.is_empty() && !self.aliases.contains_key(name) {

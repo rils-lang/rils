@@ -312,7 +312,15 @@ impl Checker<'_> {
                 let receiver = if self.repeatable_callee(callee) {
                     self.read_place(callee);
                     None
-                } else if let Expr::Member { object, name, .. } = callee.as_ref() {
+                } else if let Expr::Member { object, name, .. } = callee.as_ref()
+                    && name.parse::<usize>().is_err()
+                    && !self.expression_types.get(object).is_some_and(|ty| {
+                        let resolved = self
+                            .declaration_types
+                            .resolve(&ty.substitute(&self.generic_assumptions), &self.module_path);
+                        self.declaration_types.has_field(&resolved, name)
+                    })
+                {
                     if let Some((root, _)) = place_root(object)
                         && let Some(binding) = self.lookup(&root)
                         && (binding.ty.contains_reference() || may_carry_borrow(&binding.ty))

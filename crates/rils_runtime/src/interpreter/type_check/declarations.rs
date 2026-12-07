@@ -326,10 +326,14 @@ fn expand_type(
                         continue;
                     }
                     for bound in &parameter.bounds {
+                        let resolved_bound = environment
+                            .borrow()
+                            .resolve_declaration_type(&bound.substitute(&substitutions));
                         if !type_implements_trait_bound(
                             argument,
-                            &bound.substitute(&substitutions),
-                            None,
+                            &resolved_bound,
+                            &parameter.name,
+                            &[],
                             environment,
                         ) {
                             return Err(RuntimeError::new(

@@ -432,6 +432,27 @@ impl ReferenceValue {
 
     /// Copy the referent without moving it or implicitly invoking Clone.
     /// Non-Copy values must be observed through a borrowed view or cloned explicitly.
+    pub fn callable_capability(
+        &self,
+    ) -> Result<Option<rils_stdlib::stdlib::ops::CallableTraitKind>, String> {
+        if let ReferenceTarget::Storage(target) = &self.target {
+            return target
+                .try_borrow()
+                .map_err(|_| "reference target is already mutably accessed".to_owned())?
+                .with_value(|value| Ok(value.callable().map(|c| c.capability())));
+        }
+        if matches!(
+            self.target,
+            ReferenceTarget::External(_) | ReferenceTarget::StrSlice { .. }
+        ) {
+            return Ok(None);
+        }
+        self.with_native_view(|view| {
+            view.with_rust::<crate::value::callable::Callable, _>(|callable| callable.capability())
+                .ok()
+        })
+    }
+
     pub fn read(&self) -> Result<Value, String> {
         if let ReferenceTarget::Storage(target) = &self.target {
             return target

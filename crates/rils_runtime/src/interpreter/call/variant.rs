@@ -49,10 +49,22 @@ impl Interpreter {
             infer_type_from_value(field_type, value, &mut substitutions)
                 .map_err(|message| RuntimeError::new(message, span))?;
         }
-        validate_generic_bounds(
+        rils_frontend::semantic::infer_callable_generics(
+            &constructor.type_definition.generic_parameters,
+            &mut substitutions,
+            |bound, known| {
+                constructor
+                    .environment
+                    .borrow()
+                    .resolve_declaration_type(&bound.substitute(known))
+            },
+        )
+        .map_err(|message| RuntimeError::new(message, span))?;
+        let field_templates = fields.iter().zip(&arguments).collect::<Vec<_>>();
+        validate_generic_bounds_with_templates(
             &constructor.type_definition.generic_parameters,
             &substitutions,
-            None,
+            &field_templates,
             &constructor.environment,
             span,
         )?;

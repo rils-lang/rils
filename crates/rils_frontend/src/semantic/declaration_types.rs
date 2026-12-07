@@ -19,6 +19,7 @@ mod derived_fields;
 mod functions;
 mod impl_matching;
 pub(crate) use impl_matching::associated_signature_bindings;
+pub(crate) use receivers::resolve_impl_self;
 mod incremental;
 mod inheritance;
 mod layout_contract;

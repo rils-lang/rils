@@ -36,31 +36,22 @@ impl Checker<'_> {
         state.consumed.clear();
         for (index, parameter) in function.parameters.iter().enumerate() {
             if let Some(id) = self.definitions.resolution(parameter.span) {
-                let kind =
-                    self.parameter_kind(parameter.type_annotation.as_ref(), &function.generics);
-                let linear = kind.is_some()
-                    && !self.parameter_copy(parameter.type_annotation.as_ref(), &function.generics);
-                self.bind(
-                    id,
-                    Facts {
-                        kind,
-                        linear,
-                        parameter: parameter
-                            .type_annotation
-                            .as_ref()
-                            .filter(|ty| {
-                                matches!(
-                                    ty,
-                                    Type::Function { .. }
-                                        | Type::Variable(_)
-                                        | Type::BoundVariable { .. }
-                                )
-                            })
-                            .map(|_| (function.body.span, index)),
-                        ..Facts::default()
-                    },
-                    &mut state,
-                );
+                let param_ty = self.parameter_template_type(parameter, function);
+                let mut facts = param_ty
+                    .as_ref()
+                    .map(|ty| self.facts_from_type(ty, &function.generics, &function.module, 0))
+                    .unwrap_or_default();
+                facts.parameter = parameter
+                    .type_annotation
+                    .as_ref()
+                    .filter(|ty| {
+                        matches!(
+                            ty,
+                            Type::Function { .. } | Type::Variable(_) | Type::BoundVariable { .. }
+                        )
+                    })
+                    .map(|_| (function.body.span, index));
+                self.bind(id, facts, &mut state);
             }
         }
         let tail = self.statements(&function.body.statements, &mut state);
@@ -87,6 +78,135 @@ impl Checker<'_> {
             self.loops,
             self.module,
         ) = saved;
+    }
+    pub(super) fn parameter_template_type(
+        &self,
+        parameter: &Parameter,
+        function: &Function<'_>,
+    ) -> Option<Type> {
+        let raw = parameter
+            .type_annotation
+            .clone()
+            .or_else(|| (parameter.name == "self").then(|| Type::named("Self")))?;
+        let substituted = match &function.owner_type {
+            Some(owner) => crate::semantic::resolve_impl_self(&raw, owner),
+            None => raw,
+        };
+        Some(self.declarations.resolve(&substituted, &function.module))
+    }
+    pub(super) fn facts_from_type(
+        &self,
+        ty: &Type,
+        generics: &[GenericParameter],
+        module: &[String],
+        depth: usize,
+    ) -> Facts {
+        if depth >= 8 {
+            return Facts::default();
+        }
+        match ty {
+            Type::Reference { inner, .. } => {
+                self.facts_from_type(inner, generics, module, depth + 1)
+            }
+            Type::Variable(_) | Type::BoundVariable { .. } => {
+                let kind = self.parameter_kind(Some(ty), generics);
+                let linear = kind.is_some() && !self.parameter_copy(Some(ty), generics);
+                Facts {
+                    kind,
+                    linear,
+                    ..Facts::default()
+                }
+            }
+            Type::Tuple(elements) => Facts::aggregate(
+                elements
+                    .iter()
+                    .enumerate()
+                    .map(|(i, elem)| {
+                        (
+                            i.to_string(),
+                            self.facts_from_type(elem, generics, module, depth + 1),
+                        )
+                    })
+                    .collect(),
+            ),
+            Type::Named { name, arguments } => {
+                let canonical = self
+                    .declarations
+                    .resolve_type_path(name, module)
+                    .unwrap_or_else(|| name.clone());
+                let Some(decl) = self.registry.types.get(&canonical) else {
+                    return Facts::default();
+                };
+                if decl.fields.is_empty() {
+                    return Facts::default();
+                }
+                let mut subst = decl
+                    .generics
+                    .iter()
+                    .zip(arguments)
+                    .map(|(p, arg)| (p.name.clone(), arg.clone()))
+                    .collect::<HashMap<_, _>>();
+                let _ = crate::semantic::infer_callable_generics(
+                    &decl.generics,
+                    &mut subst,
+                    |bound, known| {
+                        self.declarations
+                            .resolve(&bound.substitute(known), &decl.module)
+                    },
+                );
+                let mut fields = HashMap::new();
+                for (field_name, field_template) in &decl.fields {
+                    let instantiated = self
+                        .declarations
+                        .resolve(field_template, &decl.module)
+                        .substitute(&subst);
+                    let mut field_facts =
+                        self.facts_from_type(&instantiated, generics, module, depth + 1);
+                    if let Some(declared_kind) = self.declared_param_callable_kind(
+                        field_template,
+                        &decl.generics,
+                        &decl.module,
+                    ) {
+                        field_facts.kind = Some(
+                            field_facts
+                                .kind
+                                .map_or(declared_kind, |existing| existing.max(declared_kind)),
+                        );
+                        if field_facts.kind == Some(CallableKind::Once) {
+                            field_facts.linear = true;
+                        }
+                    }
+                    fields.insert(field_name.clone(), field_facts);
+                }
+                Facts::aggregate(fields)
+            }
+            _ => Facts::default(),
+        }
+    }
+    pub(super) fn declared_param_callable_kind(
+        &self,
+        ty: &Type,
+        generics: &[GenericParameter],
+        module: &[String],
+    ) -> Option<CallableKind> {
+        let (Type::Variable(name) | Type::BoundVariable { name, .. }) = ty else {
+            return None;
+        };
+        generics
+            .iter()
+            .find(|parameter| parameter.name == *name)?
+            .bounds
+            .iter()
+            .filter_map(|bound| {
+                let resolved = self.declarations.resolve(bound, module);
+                let Type::Named { name, .. } = resolved else {
+                    return None;
+                };
+                (!self.declarations.is_declared_type(&name))
+                    .then(|| rils_builtins::callable_trait_kind(&name))
+                    .flatten()
+            })
+            .max()
     }
     fn parameter_kind(
         &self,
@@ -158,10 +278,20 @@ impl Checker<'_> {
                 }
                 Stmt::Let {
                     name_span,
+                    type_annotation,
                     initializer,
+                    span,
                     ..
                 } => {
                     let facts = self.expression(initializer, Access::Owned, state);
+                    if let Some(annotation) = type_annotation {
+                        self.check_type_annotation_contracts(
+                            annotation,
+                            &self.ty(initializer),
+                            &facts,
+                            *span,
+                        );
+                    }
                     if let Some(id) = self.definitions.resolution(*name_span) {
                         self.bind(id, facts, state);
                     }

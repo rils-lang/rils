@@ -147,6 +147,25 @@ pub(super) fn validate_generic_bounds(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<(), RuntimeError> {
+    let templates = values
+        .map(|(params, args)| {
+            params
+                .iter()
+                .zip(args)
+                .filter_map(|(param, arg)| param.type_annotation.as_ref().map(|ty| (ty, arg)))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    validate_generic_bounds_with_templates(parameters, substitutions, &templates, environment, span)
+}
+
+pub(super) fn validate_generic_bounds_with_templates(
+    parameters: &[GenericParameter],
+    substitutions: &HashMap<String, Type>,
+    templates: &[(&Type, &Value)],
+    environment: &EnvironmentRef,
+    span: Span,
+) -> Result<(), RuntimeError> {
     for parameter in parameters {
         let actual = substitutions
             .get(&parameter.name)
@@ -180,13 +199,13 @@ pub(super) fn validate_generic_bounds(
             if actual == Type::Unknown {
                 continue;
             }
-            let value = values.and_then(|(parameters, arguments)| {
-                parameters.iter().zip(arguments).find_map(|(argument_parameter, argument)| {
-                    matches!(&argument_parameter.type_annotation, Some(Type::Variable(name) | Type::BoundVariable { name, .. }) if name == &parameter.name)
-                        .then_some(argument)
-                })
-            });
-            if !type_implements_trait_bound(&actual, &bound, value, environment) {
+            if !type_implements_trait_bound(
+                &actual,
+                &bound,
+                &parameter.name,
+                templates,
+                environment,
+            ) {
                 return Err(RuntimeError::new(
                     format!(
                         "type `{actual}` does not implement required trait `{bound}` for `{}`",
@@ -200,10 +219,101 @@ pub(super) fn validate_generic_bounds(
     Ok(())
 }
 
+fn collect_runtime_callable_capabilities(
+    template: &Type,
+    value: &Value,
+    target_name: &str,
+    environment: &EnvironmentRef,
+    out: &mut Vec<rils_stdlib::stdlib::ops::CallableTraitKind>,
+    depth: usize,
+) -> bool {
+    if depth >= 8 {
+        return false;
+    }
+    match template {
+        Type::Reference { inner, .. } => collect_runtime_callable_capabilities(
+            inner,
+            value,
+            target_name,
+            environment,
+            out,
+            depth + 1,
+        ),
+        Type::Variable(name) | Type::BoundVariable { name, .. } => {
+            if name == target_name {
+                if let Some(callable) = value.callable() {
+                    out.push(callable.capability());
+                } else if let Some(reference) = value.as_reference()
+                    && let Ok(Some(capability)) = reference.callable_capability()
+                {
+                    out.push(capability);
+                }
+                true
+            } else {
+                false
+            }
+        }
+        Type::Tuple(elements) => {
+            let mut found = false;
+            for (index, element) in elements.iter().enumerate() {
+                if let Ok(borrowed) =
+                    crate::value::native_instance::borrow_field(value, &index.to_string())
+                    && collect_runtime_callable_capabilities(
+                        element,
+                        &borrowed,
+                        target_name,
+                        environment,
+                        out,
+                        depth + 1,
+                    )
+                {
+                    found = true;
+                }
+            }
+            found
+        }
+        Type::Named { name, arguments } => {
+            let declaration = environment
+                .borrow()
+                .canonical_declaration(name)
+                .or_else(|| environment.borrow().get_declaration(name));
+            let Some(crate::value::Declaration::StructType(definition)) = declaration else {
+                return false;
+            };
+            let subst = definition
+                .generic_parameters
+                .iter()
+                .zip(arguments)
+                .map(|(p, arg)| (p.name.clone(), arg.clone()))
+                .collect::<HashMap<_, _>>();
+            let mut found = false;
+            for field in &definition.fields {
+                let instantiated = field.type_annotation.substitute(&subst);
+                if let Ok(borrowed) =
+                    crate::value::native_instance::borrow_field(value, &field.name)
+                    && collect_runtime_callable_capabilities(
+                        &instantiated,
+                        &borrowed,
+                        target_name,
+                        environment,
+                        out,
+                        depth + 1,
+                    )
+                {
+                    found = true;
+                }
+            }
+            found
+        }
+        _ => false,
+    }
+}
+
 fn type_implements_trait_bound(
     actual: &Type,
     bound: &Type,
-    value: Option<&Value>,
+    parameter_name: &str,
+    templates: &[(&Type, &Value)],
     environment: &EnvironmentRef,
 ) -> bool {
     let Type::Named { name, arguments } = bound else {
@@ -225,13 +335,30 @@ fn type_implements_trait_bound(
             Type::Tuple(expected) => parameters == expected,
             _ => false,
         };
-        return matches_parameters
-            && return_type.as_ref() == expected_return
-            && value.is_some_and(|value| {
-                value
-                    .callable()
-                    .is_some_and(|callable| callable.capability().satisfies(required))
-            });
+        if !matches_parameters || return_type.as_ref() != expected_return {
+            return false;
+        }
+        let mut capabilities = Vec::new();
+        let mut found_position = false;
+        for (template, value) in templates {
+            if collect_runtime_callable_capabilities(
+                template,
+                value,
+                parameter_name,
+                environment,
+                &mut capabilities,
+                0,
+            ) {
+                found_position = true;
+            }
+        }
+        if !found_position {
+            return true;
+        }
+        return !capabilities.is_empty()
+            && capabilities
+                .iter()
+                .all(|capability| capability.satisfies(required));
     }
     if arguments.is_empty() {
         type_implements_trait(actual, name, environment)

@@ -95,11 +95,12 @@ impl Interpreter {
                 if let Some(signature) =
                     rils_frontend::semantic::callable_contract_signature(&bound)
                 {
-                    let deferred = function.typeck_results.as_ref()
-                        .and_then(|types| types.callable_capabilities.parameters(function.body.span))
-                        .is_some_and(|requirements| function.parameters.iter().zip(requirements).any(|(parameter, requirement)| {
-                            requirement.is_some() && matches!(&parameter.type_annotation, Some(Type::Variable(name) | Type::BoundVariable { name, .. }) if name == &generic.name)
-                        }));
+                    let deferred = (specialize_owner && function.owner_type.is_some())
+                        || function.typeck_results.as_ref()
+                            .and_then(|types| types.callable_capabilities.parameters(function.body.span))
+                            .is_some_and(|requirements| function.parameters.iter().zip(requirements).any(|(parameter, requirement)| {
+                                requirement.is_some() && matches!(&parameter.type_annotation, Some(Type::Variable(name) | Type::BoundVariable { name, .. }) if name == &generic.name)
+                            }));
                     if bindings.get(&generic.name) != Some(&signature) || !deferred {
                         return Err(RuntimeError::new(
                             format!(
@@ -394,10 +395,15 @@ impl Interpreter {
                     infer_type_from_value(&return_type, &value, &mut substitutions)
                         .map_err(|message| RuntimeError::new(message, span))?;
                 }
-                validate_generic_bounds(
+                let return_templates = function
+                    .return_type
+                    .as_ref()
+                    .map(|ty| vec![(ty, &value)])
+                    .unwrap_or_default();
+                validate_generic_bounds_with_templates(
                     &pending_return_bounds,
                     &substitutions,
-                    None,
+                    &return_templates,
                     &function.closure,
                     span,
                 )?;

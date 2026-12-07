@@ -5,14 +5,31 @@ pub(super) struct Function<'a> {
     pub name_span: Span,
     pub parameters: &'a [Parameter],
     pub generics: Vec<GenericParameter>,
+    pub owner_type: Option<Type>,
     pub body: &'a Block,
     pub module: Vec<String>,
     pub return_type: Option<&'a Type>,
 }
 
+#[derive(Clone)]
+pub(super) struct TypeDecl {
+    pub generics: Vec<GenericParameter>,
+    pub fields: Vec<(String, Type)>,
+    pub variants: HashMap<String, VariantDecl>,
+    pub module: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(super) enum VariantDecl {
+    Unit,
+    Tuple(Vec<Type>),
+    Record(Vec<(String, Type)>),
+}
+
 #[derive(Default)]
 pub(super) struct Registry<'a> {
     pub functions: HashMap<Span, Function<'a>>,
+    pub types: HashMap<String, TypeDecl>,
     pub generated_bodies: Vec<Span>,
     pub names: HashMap<DefId, Span>,
     pub expressions: ExpressionIdentityMap,
@@ -81,6 +98,7 @@ impl<'a> Registry<'a> {
                             name_span: *name_span,
                             parameters,
                             generics: generic_parameters.clone(),
+                            owner_type: None,
                             body,
                             module: module.to_vec(),
                             return_type: return_type.as_ref(),
@@ -90,7 +108,75 @@ impl<'a> Registry<'a> {
                         derived_origins,
                     );
                 }
+                Stmt::Struct {
+                    name,
+                    generic_parameters,
+                    fields,
+                    ..
+                } => {
+                    let canonical = if module.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{}::{name}", module.join("::"))
+                    };
+                    self.types.insert(
+                        canonical,
+                        TypeDecl {
+                            generics: generic_parameters.clone(),
+                            fields: fields
+                                .iter()
+                                .map(|field| (field.name.clone(), field.type_annotation.clone()))
+                                .collect(),
+                            variants: HashMap::new(),
+                            module: module.to_vec(),
+                        },
+                    );
+                }
+                Stmt::Enum {
+                    name,
+                    generic_parameters,
+                    variants,
+                    ..
+                } => {
+                    let canonical = if module.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{}::{name}", module.join("::"))
+                    };
+                    let variants = variants
+                        .iter()
+                        .map(|variant| match variant {
+                            crate::ast::EnumVariant::Unit { name, .. } => {
+                                (name.clone(), VariantDecl::Unit)
+                            }
+                            crate::ast::EnumVariant::Tuple { name, fields, .. } => {
+                                (name.clone(), VariantDecl::Tuple(fields.clone()))
+                            }
+                            crate::ast::EnumVariant::Record { name, fields, .. } => (
+                                name.clone(),
+                                VariantDecl::Record(
+                                    fields
+                                        .iter()
+                                        .map(|field| {
+                                            (field.name.clone(), field.type_annotation.clone())
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        })
+                        .collect();
+                    self.types.insert(
+                        canonical,
+                        TypeDecl {
+                            generics: generic_parameters.clone(),
+                            fields: Vec::new(),
+                            variants,
+                            module: module.to_vec(),
+                        },
+                    );
+                }
                 Stmt::Impl {
+                    target,
                     trait_name,
                     methods,
                     generic_parameters,
@@ -119,6 +205,7 @@ impl<'a> Registry<'a> {
                                     .chain(&method.generic_parameters)
                                     .cloned()
                                     .collect(),
+                                owner_type: Some(target.clone()),
                                 body: &method.body,
                                 module: method
                                     .definition_module

@@ -1,0 +1,191 @@
+trait Runnable {
+    fn invoke(&self, x: i32) -> i32;
+}
+
+struct Runner<F: Fn<(i32,), i32>> {
+    func: F,
+}
+
+impl<F: Fn<(i32,), i32>> Runner<F> {
+    fn new(func: F) -> Self {
+        Self { func: func }
+    }
+
+    fn run_twice(&self, x: i32) -> i32 {
+        (self.func)(x) + (self.func)(x)
+    }
+
+    fn via_helper(&self, x: i32) -> i32 {
+        call_shared(self.func, x)
+    }
+}
+
+fn call_shared<F: Fn<(i32,), i32>>(f: F, x: i32) -> i32 {
+    f(x) + f(x)
+}
+
+struct Mapper<T, U, F: FnMut<(T,), U>> {
+    transform: F,
+}
+
+impl<T: Copy, U, F: FnMut<(T,), U>> Mapper<T, U, F> {
+    fn map_pair(&mut self, value: T) -> (U, U) {
+        ((self.transform)(value), (self.transform)(value))
+    }
+}
+
+struct BoxedFn<F> {
+    func: F,
+}
+
+impl<F: Fn<(i32,), i32>> BoxedFn<F> {
+    fn twice(&self, x: i32) -> i32 {
+        (self.func)(x) + (self.func)(x)
+    }
+}
+
+impl<F: FnMut<(), i32>> BoxedFn<F> {
+    fn step_twice(&mut self) -> i32 {
+        (self.func)() + (self.func)()
+    }
+}
+
+impl<F: FnOnce<(), string>> BoxedFn<F> {
+    fn finish(self) -> string {
+        (self.func)()
+    }
+}
+
+impl<T, U, F: Fn<(T,), U>> BoxedFn<F> {
+    fn apply_generic(&self, x: T) -> U {
+        (self.func)(x)
+    }
+}
+
+impl<F: Fn<(i32,), i32>> Runnable for BoxedFn<F> {
+    fn invoke(&self, x: i32) -> i32 {
+        (self.func)(x)
+    }
+}
+
+type SharedBox<F: Fn<(i32,), i32>> = BoxedFn<F>;
+type ConcreteSharedBox = SharedBox<fn(i32) -> i32>;
+
+enum Action<F: FnOnce<(), string>> {
+    Pending(F),
+    Done(string),
+}
+
+enum NamedAction<F: Fn<(i32,), i32>> {
+    Apply { func: F, input: i32 },
+    Idle,
+}
+
+fn double(x: i32) -> i32 {
+    x * 2
+}
+
+fn is_positive(x: i32) -> bool {
+    x > 0
+}
+
+struct CounterState {
+    count: i32,
+}
+
+struct AdderState {
+    acc: i32,
+}
+
+fn make_counter() -> fn() -> i32 {
+    let mut state = CounterState { count: 0 };
+    fn next() -> i32 {
+        state.count = state.count + 1;
+        state.count
+    }
+    next
+}
+
+fn make_adder() -> fn(i32) -> i32 {
+    let mut state = AdderState { acc: 0 };
+    fn step(x: i32) -> i32 {
+        state.acc = state.acc + x;
+        state.acc
+    }
+    step
+}
+
+fn make_consumer(label: string) -> fn() -> string {
+    fn take() -> string {
+        label
+    }
+    take
+}
+
+fn use_concrete_runner(r: Runner<fn(i32) -> i32>) -> i32 {
+    (r.func)(3) + (r.func)(4)
+}
+
+fn run_named_action(a: NamedAction<fn(i32) -> i32>) -> i32 {
+    match a {
+        NamedAction::Apply { func, input } => func(input) + func(input),
+        NamedAction::Idle => 0,
+    }
+}
+
+fn forward_runner<G: Fn<(i32,), i32>>(r: Runner<G>, x: i32) -> i32 {
+    r.run_twice(x)
+}
+
+let r1 = Runner::new(double);
+let a = r1.run_twice(5);
+let b = r1.via_helper(3);
+let c = use_concrete_runner(Runner { func: double });
+let d = forward_runner(Runner { func: double }, 4);
+
+let mut mapper = Mapper { transform: make_adder() };
+let e = mapper.map_pair(3);
+
+let boxed_shared: SharedBox<fn(i32) -> i32> = BoxedFn { func: double };
+let boxed_concrete_alias: ConcreteSharedBox = BoxedFn { func: double };
+let f = boxed_shared.twice(6);
+let g = ConcreteSharedBox::invoke(&boxed_concrete_alias, 7);
+let h = BoxedFn::<fn(i32) -> i32>::twice(&boxed_shared, 5);
+let boxed_pred = BoxedFn { func: is_positive };
+let i = boxed_pred.apply_generic(9);
+
+let mut boxed_mut = BoxedFn { func: make_counter() };
+let j = boxed_mut.step_twice();
+
+let boxed_once = BoxedFn { func: make_consumer("ok".to_string()) };
+let k = boxed_once.finish();
+
+let pending = Action::Pending(make_consumer("done".to_string()));
+let done: Action<fn() -> string> = Action::Done("ready".to_string());
+let l = match pending {
+    Action::Pending(f) => f(),
+    Action::Done(s) => s,
+};
+let m = match done {
+    Action::Pending(f) => f(),
+    Action::Done(s) => s,
+};
+
+let n = run_named_action(NamedAction::Apply { func: double, input: 4 });
+let o = run_named_action(NamedAction::<fn(i32) -> i32>::Idle);
+
+a == 20
+    && b == 12
+    && c == 14
+    && d == 16
+    && e == (3, 6)
+    && f == 24
+    && g == 14
+    && h == 20
+    && i
+    && j == 3
+    && k == "ok"
+    && l == "done"
+    && m == "ready"
+    && n == 16
+    && o == 0

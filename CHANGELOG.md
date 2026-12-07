@@ -49,6 +49,9 @@
 
 ### Added
 
+- 支持类型声明（`struct`、`enum`、`type` 别名）与 `impl`（固有 `impl` 与 trait `impl`）级别的 `Fn` / `FnMut` / `FnOnce` callable bound（不改变 `.rilsbc` v9 磁盘格式）：
+  - 共享声明求解器与类型推导支持从 `Fn*` 约束反向推导关联泛型参数（如 `struct Mapper<T, U, F: FnMut<(T,), U>>`、`impl<T, U, F: Fn<(T,), U>> BoxedFn<F>`），并校验类型标注、别名与方法解析中的精确签名匹配。
+  - 前端捕获能力分析、所有权检查、字节码 HIR 单态化、解释器运行时校验与 `rils-analyzer` 补全/悬停/诊断保持一致，覆盖结构体/枚举构造、类型别名链、枚举模式解构、`impl` 方法调用与通过借用调用 `FnOnce` 字段的静态拒绝。
 - 支持关联函数与方法的双组显式泛型参数（`Owner::<T>::method::<U>`）及仅指定方法类型参数（`Owner::method::<U>`）：
   - 语法解析器将路径中的 owner 类型实参与末尾方法类型实参分别建模并保留精确成员 `Span`，同时拒绝模块/中间路径段或枚举变体末尾的类型实参。
   - 前端类型推导、静态泛型/trait 约束检查、字节码 HIR 单态化、解释器求值特化与 `rils-analyzer` 跳转/悬停保持一致，覆盖固有方法、trait 方法、跨模块路径、泛型类型别名、`Self::method::<U>` 及关联函数值。
