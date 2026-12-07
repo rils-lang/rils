@@ -57,6 +57,21 @@ pub(crate) enum CliCommand {
         /// Enable persistent incremental compilation cache in this directory.
         #[arg(long, value_name = "DIR")]
         cache_dir: Option<PathBuf>,
+        /// Prune unreachable functions, types, data slots, and imports starting from entry
+        /// plus any `--keep-export` / `--keep-trait` roots (closed-world executable mode).
+        #[arg(long, conflicts_with = "prune_library")]
+        prune: bool,
+        /// Prune unreachable private items while retaining entry and all exported `pub fn`s
+        /// (library / host multi-entry mode).
+        #[arg(long, conflicts_with = "prune")]
+        prune_library: bool,
+        /// Retain an exported function as an additional root when `--prune` is enabled.
+        #[arg(long = "keep-export", value_name = "NAME", requires = "prune")]
+        keep_exports: Vec<String>,
+        /// Retain trait implementations matching this trait name as host-discoverable roots
+        /// when `--prune` or `--prune-library` is enabled.
+        #[arg(long = "keep-trait", value_name = "TRAIT")]
+        keep_traits: Vec<String>,
     },
     Verify {
         path: String,
@@ -100,6 +115,14 @@ pub(crate) enum LibraryCommand {
         /// Enable persistent incremental compilation cache in this directory.
         #[arg(long, value_name = "DIR")]
         cache_dir: Option<PathBuf>,
+        /// Prune unreachable private functions, types, data slots, and imports while retaining
+        /// all exported `pub fn`s.
+        #[arg(long)]
+        prune: bool,
+        /// Retain trait implementations matching this trait name as host-discoverable roots
+        /// when `--prune` is enabled.
+        #[arg(long = "keep-trait", value_name = "TRAIT", requires = "prune")]
+        keep_traits: Vec<String>,
     },
     Verify {
         path: String,

@@ -28,19 +28,50 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
             output,
             strip,
             cache_dir,
-        } => compile_file(
-            &output.input,
-            output.output.as_deref(),
-            strip,
-            cache_dir.as_deref(),
-        ),
-        CliCommand::Verify { path } => verify_bytecode(&path),
-        CliCommand::Library { command } => match command {
-            LibraryCommand::Compile { output, cache_dir } => compile_library(
+            prune,
+            prune_library,
+            keep_exports,
+            keep_traits,
+        } => {
+            let prune_options = if prune {
+                Some(
+                    rils::PruneOptions::executable()
+                        .with_keep_exports(keep_exports)
+                        .with_keep_traits(keep_traits),
+                )
+            } else if prune_library {
+                Some(rils::PruneOptions::library().with_keep_traits(keep_traits))
+            } else if !keep_traits.is_empty() {
+                eprintln!("`--keep-trait` requires `--prune` or `--prune-library`");
+                return ExitCode::FAILURE;
+            } else {
+                None
+            };
+            compile_file(
                 &output.input,
                 output.output.as_deref(),
+                strip,
                 cache_dir.as_deref(),
-            ),
+                prune_options.as_ref(),
+            )
+        }
+        CliCommand::Verify { path } => verify_bytecode(&path),
+        CliCommand::Library { command } => match command {
+            LibraryCommand::Compile {
+                output,
+                cache_dir,
+                prune,
+                keep_traits,
+            } => {
+                let prune_options =
+                    prune.then(|| rils::PruneOptions::library().with_keep_traits(keep_traits));
+                compile_library(
+                    &output.input,
+                    output.output.as_deref(),
+                    cache_dir.as_deref(),
+                    prune_options.as_ref(),
+                )
+            }
             LibraryCommand::Verify { path } => verify_library(&path),
         },
         CliCommand::HostManifest { command } => match command {
@@ -55,7 +86,12 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     }
 }
 
-fn compile_library(input: &str, output: Option<&str>, cache_dir: Option<&Path>) -> ExitCode {
+fn compile_library(
+    input: &str,
+    output: Option<&str>,
+    cache_dir: Option<&Path>,
+    prune: Option<&rils::PruneOptions>,
+) -> ExitCode {
     let library = match cache_dir {
         Some(dir) => rils::compile_library_cached(input, dir).map(|out| out.library),
         None => rils::compile_library(input),
@@ -66,6 +102,16 @@ fn compile_library(input: &str, output: Option<&str>, cache_dir: Option<&Path>) 
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
+    };
+    let library = match prune {
+        Some(options) => match library.prune(options) {
+            Ok(pruned) => pruned,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => library,
     };
     let output = output.map(PathBuf::from).unwrap_or_else(|| {
         let input = Path::new(input);
@@ -277,6 +323,7 @@ fn compile_file(
     output: Option<&str>,
     strip: bool,
     cache_dir: Option<&Path>,
+    prune: Option<&rils::PruneOptions>,
 ) -> ExitCode {
     let source = match fs::read_to_string(input) {
         Ok(source) => source,
@@ -295,6 +342,16 @@ fn compile_file(
             eprintln!("{}", error.render(input, &source));
             return ExitCode::FAILURE;
         }
+    };
+    let module = match prune {
+        Some(options) => match module.prune(options) {
+            Ok(pruned) => pruned,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => module,
     };
     let output = output.map_or_else(
         || PathBuf::from(input).with_extension("rilsbc"),

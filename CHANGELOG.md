@@ -49,6 +49,7 @@
 
 ### Added
 
+- 新增字节码自动裁剪（Tree Shaking）：Rust API 新增 `PruneMode`（`Library` / `Executable`）、`PruneOptions`（支持 `keep_exports` / `keep_traits` 根白名单）、`PruneStats`、`BytecodeModule::{prune, prune_with_stats}` 与 `RilsLibrary::{prune, prune_with_stats}`；CLI `rils compile` 新增 `--prune`、`--prune-library`、`--keep-export <NAME>` 与 `--keep-trait <TRAIT>`，`rils library compile` 新增 `--prune` 与 `--keep-trait <TRAIT>`。按根集合执行完整可达性分析并压缩重排函数、类型、静态/动态模块数据槽、宿主/原生导入、trait 实现、迭代器与源文件表，裁剪后强制通过完整 bytecode verifier 且不改变 `.rilsbc` v9 磁盘格式，可与 `--strip` 与 `--cache-dir` 组合使用。
 - 新增 `core::num::{TryFromIntError, TryFromFloatError}` 结构化数值转换错误类型、全部 12 种整数类型的 `T::try_from_f32(f32)` / `T::try_from_f64(f64)` 截断转换入口，以及 `f32`/`f64` 的 `to_f32`/`to_f64` 与 IEEE-754 位转换（`f32::{to_bits, from_bits}` 使用 `u32`，`f64::{to_bits, from_bits}` 使用 `u64`），并在字节码 VM Tier 1 接入零分配直连快路径与 Analyzer 补全/签名支持。
 - 新增内置 `format!(...)` 格式化宏（与 `print!`/`println!` 共用编译期格式串检查与参数临时借用，返回拥有型 `string`）。
 - 字节码 VM 引入 24 字节零分配胖引用 `VmStrRef`（`&str`）与 `VmSliceRef`（`&[T]`/`&mut [T]`），新增 `VmOp::LoadStrLit` / `CoerceStr` / `CoerceSlice`、`CompiledPlaceStep::SliceIndex`、零拷贝 `str`/`slice` 游标与 Tier 1/2 原生桩，以及 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `&str` 零分配查询。
