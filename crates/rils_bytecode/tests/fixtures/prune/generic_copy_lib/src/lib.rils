@@ -1,0 +1,21 @@
+#[derive(Clone, Copy)]
+pub struct Holder<T> {
+    pub value: T,
+}
+
+#[derive(Clone, Copy)]
+struct DeadCopy {
+    x: i32,
+}
+
+fn unused_dead_copy() -> i32 {
+    let h = Holder { value: DeadCopy { x: 7 } };
+    let copy_h = h;
+    h.value.x + copy_h.value.x
+}
+
+pub fn double_holder(n: i32) -> i32 {
+    let h = Holder { value: n };
+    let copy_h = h;
+    h.value + copy_h.value
+}

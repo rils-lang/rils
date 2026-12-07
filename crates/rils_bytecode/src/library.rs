@@ -76,6 +76,24 @@ impl RilsLibrary {
         self.module
     }
 
+    /// Returns a pruned copy of this library using `options`, re-validating the embedded module.
+    pub fn prune(&self, options: &crate::PruneOptions) -> Result<Self, LibraryFormatError> {
+        self.prune_with_stats(options).map(|(lib, _)| lib)
+    }
+
+    /// Same as [`RilsLibrary::prune`], also returning before/after table counts.
+    pub fn prune_with_stats(
+        &self,
+        options: &crate::PruneOptions,
+    ) -> Result<(Self, crate::PruneStats), LibraryFormatError> {
+        let (module, stats) = self
+            .module
+            .prune_with_stats(options)
+            .map_err(|error| LibraryFormatError::new(error.message))?;
+        let library = Self::new(&self.name, module)?;
+        Ok((library, stats))
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, LibraryFormatError> {
         validate_name(&self.name)?;
         let module = self.module.to_bytes()?;

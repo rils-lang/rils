@@ -1,0 +1,47 @@
+#[derive(Clone, Copy, Debug)]
+pub struct DeadRecord {
+    pub tag: i32,
+    pub weight: i64,
+}
+
+impl Default for DeadRecord {
+    fn default() -> DeadRecord {
+        DeadRecord { tag: 0, weight: 0 }
+    }
+}
+
+pub struct DeadIter {
+    n: i32,
+}
+
+impl DeadIter {
+    fn new(n: i32) -> DeadIter {
+        DeadIter { n: n }
+    }
+}
+
+impl Iterator for DeadIter {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.n > 0 {
+            self.n = self.n - 1;
+            Some(self.n)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn probe_fs() -> bool {
+    let rec = DeadRecord::default();
+    let mut count = rec.tag;
+    for v in DeadIter::new(2) {
+        count = count + v;
+    }
+    let exists = match std::fs::try_exists("definitely-not-a-real-file.rils") {
+        Ok(flag) => flag,
+        Err(_) => false,
+    };
+    count >= 0 && !exists
+}
