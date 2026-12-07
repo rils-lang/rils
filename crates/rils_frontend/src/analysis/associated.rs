@@ -11,11 +11,17 @@ impl Analyzer {
         let Some(member) = segments.last().filter(|_| segments.len() > 1) else {
             return;
         };
-        let Some(owner_end) = span
-            .end
-            .checked_sub(member.len() + 2)
-            .filter(|end| *end >= span.start)
-        else {
+        let owner_end = match callee {
+            Expr::GenericPath { member_span, .. } => member_span
+                .start
+                .checked_sub(2)
+                .filter(|end| *end >= span.start),
+            _ => span
+                .end
+                .checked_sub(member.len() + 2)
+                .filter(|end| *end >= span.start),
+        };
+        let Some(owner_end) = owner_end else {
             return;
         };
         if let Some(owner) = self
@@ -40,7 +46,9 @@ impl Analyzer {
             return;
         };
         let arguments = match expression {
-            Expr::GenericPath { arguments, .. } => arguments.clone(),
+            Expr::GenericPath {
+                owner_arguments, ..
+            } => owner_arguments.clone(),
             _ => Vec::new(),
         };
         let owner = self.declaration_types.associated_owner(
@@ -52,12 +60,27 @@ impl Analyzer {
         );
         let span = expression.span();
         // Generated declarations can carry synthetic spans without source text.
-        let Some(owner_end) = span
-            .end
-            .checked_sub(member.len() + 2)
-            .filter(|end| *end >= span.start)
-        else {
-            return;
+        let (owner_end, member_span) = match expression {
+            Expr::GenericPath { member_span, .. } => {
+                let Some(owner_end) = member_span
+                    .start
+                    .checked_sub(2)
+                    .filter(|end| *end >= span.start)
+                else {
+                    return;
+                };
+                (owner_end, *member_span)
+            }
+            _ => {
+                let Some(owner_end) = span
+                    .end
+                    .checked_sub(member.len() + 2)
+                    .filter(|end| *end >= span.start)
+                else {
+                    return;
+                };
+                (owner_end, member_name_span(span, member))
+            }
         };
         let owner_span = Span::in_source(span.source, span.start, owner_end);
         if matches!(&owner, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
@@ -80,7 +103,7 @@ impl Analyzer {
             is_derive_generated: self.inside_derive,
             external_function: None,
             name: member.clone(),
-            span: member_name_span(span, member),
+            span: member_span,
             definition_span: None,
             symbol_id: None,
             definition_id: None,

@@ -611,10 +611,13 @@ pub enum Expr {
         segments: Vec<String>,
         span: Span,
     },
-    /// A path with explicit type arguments, such as `Rc::<Node>::new`.
+    /// A path with explicit type arguments, such as `Rc::<Node>::new`,
+    /// `make::<bool>`, `Owner::method::<U>`, or `Owner::<T>::method::<U>`.
     GenericPath {
         segments: Vec<String>,
+        owner_arguments: Vec<Type>,
         arguments: Vec<Type>,
+        member_span: Span,
         span: Span,
     },
     QualifiedPath {

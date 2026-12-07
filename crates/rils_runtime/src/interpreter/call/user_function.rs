@@ -4,51 +4,84 @@ impl Interpreter {
     pub(in crate::interpreter) fn specialize_user_function(
         &self,
         function: Rc<UserFunction>,
-        explicit: &[Type],
+        owner_target: Option<&Type>,
+        method_explicit: &[Type],
         caller: &EnvironmentRef,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let (arity, fixed_count) = match &function.owner_type {
-            Some(Type::Named { arguments, .. }) => {
-                (arguments.len(), function.owner_parameter_count)
-            }
-            _ => (
-                function.generic_parameters.len(),
-                function.generic_parameters.len(),
-            ),
-        };
-        check_arity(
-            &format!("{} type arguments", function.name),
-            arity,
-            arity,
-            explicit.len(),
-            span,
-        )?;
         let mut bindings = function.closure.borrow().type_bindings();
-        let explicit = explicit
-            .iter()
-            .map(|ty| expand_source_type(ty, caller, span))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(owner @ Type::Named { name, .. }) = &function.owner_type {
-            infer_type_from_type(
-                owner,
-                &Type::Named {
-                    name: name.clone(),
-                    arguments: explicit,
-                },
-                &mut bindings,
-            )
-            .map_err(|message| RuntimeError::new(message, span))?;
-        } else {
+        let specialize_owner = owner_target.is_some();
+        let specialize_method = !method_explicit.is_empty();
+        if let Some(target) = owner_target {
+            let Some(owner) = &function.owner_type else {
+                return Err(RuntimeError::new(
+                    format!("`{}` does not accept owner type arguments", function.name),
+                    span,
+                ));
+            };
+            let target = expand_resolved_type(target, caller, span)?;
+            match (owner, &target) {
+                (
+                    Type::Named {
+                        name,
+                        arguments: expected_args,
+                    },
+                    Type::Named {
+                        arguments: actual_args,
+                        ..
+                    },
+                ) => {
+                    check_arity(
+                        &format!("{} type arguments", function.name),
+                        expected_args.len(),
+                        expected_args.len(),
+                        actual_args.len(),
+                        span,
+                    )?;
+                    infer_type_from_type(
+                        owner,
+                        &Type::Named {
+                            name: name.clone(),
+                            arguments: actual_args.clone(),
+                        },
+                        &mut bindings,
+                    )
+                    .map_err(|message| RuntimeError::new(message, span))?;
+                }
+                _ => {
+                    infer_type_from_type(owner, &target, &mut bindings)
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                }
+            }
+        }
+        let owner_count = function.owner_parameter_count;
+        let method_parameters = &function.generic_parameters[owner_count..];
+        if specialize_method {
+            check_arity(
+                &format!("{} type arguments", function.name),
+                method_parameters.len(),
+                method_parameters.len(),
+                method_explicit.len(),
+                span,
+            )?;
+            let explicit = method_explicit
+                .iter()
+                .map(|ty| expand_source_type(ty, caller, span))
+                .collect::<Result<Vec<_>, _>>()?;
             bindings.extend(
-                function
-                    .generic_parameters
+                method_parameters
                     .iter()
                     .map(|parameter| parameter.name.clone())
                     .zip(explicit),
             );
         }
-        let mut checked = function.generic_parameters[..fixed_count].to_vec();
+        let mut checked = Vec::new();
+        if specialize_owner {
+            checked.extend_from_slice(&function.generic_parameters[..owner_count]);
+        }
+        if specialize_method {
+            checked.extend_from_slice(method_parameters);
+        }
         for generic in &mut checked {
             let mut remaining = Vec::new();
             for bound in &generic.bounds {
@@ -56,6 +89,9 @@ impl Interpreter {
                     .closure
                     .borrow()
                     .resolve_declaration_type(&bound.substitute(&bindings));
+                if !specialize_owner && owner_count > 0 && !bound.is_concrete_type() {
+                    continue;
+                }
                 if let Some(signature) =
                     rils_frontend::semantic::callable_contract_signature(&bound)
                 {
@@ -95,9 +131,25 @@ impl Interpreter {
             .closure
             .borrow_mut()
             .set_type_bindings(bindings.clone());
-        specialized.generic_parameters.drain(..fixed_count);
-        specialized.owner_type = None;
-        specialized.owner_parameter_count = 0;
+        match (specialize_owner, specialize_method) {
+            (true, true) => {
+                specialized.generic_parameters.clear();
+                specialized.owner_type = None;
+                specialized.owner_parameter_count = 0;
+            }
+            (true, false) => {
+                specialized.generic_parameters.drain(..owner_count);
+                specialized.owner_type = None;
+                specialized.owner_parameter_count = 0;
+            }
+            (false, true) => {
+                specialized.generic_parameters.truncate(owner_count);
+                if owner_count == 0 {
+                    specialized.owner_type = None;
+                }
+            }
+            (false, false) => {}
+        }
         for parameter in &mut specialized.parameters {
             parameter.type_annotation = parameter
                 .type_annotation

@@ -3,6 +3,7 @@ use super::{
     diagnostics, file_uri_to_path, function_declaration, offset, path_to_file_uri, position,
     project_session_name, workspace_projects,
 };
+mod associated_double_turbofish;
 #[path = "builtin_impls.rs"]
 mod builtin_impls;
 mod capability_function_values;

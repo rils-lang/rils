@@ -19,7 +19,9 @@ impl Checker<'_> {
                     return;
                 };
                 let arguments = match expression {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 (

@@ -194,14 +194,24 @@ impl Interpreter {
             Expr::Try { .. } => self.evaluate_control(expression, environment),
             Expr::Variable { name, span } => take_variable(&environment, name, *span),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
-                let concrete_owner = if let Expr::GenericPath { arguments, .. } = expression
+                let concrete_owner = if let Expr::GenericPath {
+                    owner_arguments, ..
+                } = expression
+                    && !owner_arguments.is_empty()
                     && let Some((member, owner)) = segments.split_last()
                     && !owner.is_empty()
                 {
-                    let target = environment.borrow().resolve_declaration_type(&Type::Named {
+                    let raw_owner = Type::Named {
                         name: owner.join("::"),
-                        arguments: arguments.clone(),
-                    });
+                        arguments: owner_arguments.clone(),
+                    };
+                    if let Some(path) = environment.borrow().inaccessible_type(&raw_owner) {
+                        return Err(RuntimeError::new(
+                            format!("type path `{path}` is private"),
+                            *span,
+                        ));
+                    }
+                    let target = environment.borrow().resolve_declaration_type(&raw_owner);
                     let declared_owner = matches!(&target, Type::Named { name, .. }
                         if environment.borrow().is_declared_type(name))
                         || rils_frontend::standard_library::builtin_type_arguments(&target)
@@ -210,20 +220,40 @@ impl Interpreter {
                 } else {
                     None
                 };
-                let value = if let Some((target, member)) = concrete_owner {
-                    super::call::path::resolve_bound_type_path(
-                        &target,
-                        member,
-                        &environment,
-                        *span,
-                    )?
+                let value = if let Some((target, member)) = concrete_owner.as_ref() {
+                    super::call::path::resolve_bound_type_path(target, member, &environment, *span)?
                 } else {
                     self.resolve_path(segments, &environment, *span)?
                 };
-                if let Expr::GenericPath { arguments, .. } = expression
+                if let Expr::GenericPath {
+                    owner_arguments,
+                    arguments,
+                    ..
+                } = expression
                     && let Some(function) = value.as_callable::<UserFunction>()
                 {
-                    return self.specialize_user_function(function, arguments, &environment, *span);
+                    let owner_target = match concrete_owner {
+                        Some((target, _)) => Some(target),
+                        None if !owner_arguments.is_empty() => {
+                            let (_, owner) = segments.split_last().expect("generic path owner");
+                            Some(expand_source_type(
+                                &Type::Named {
+                                    name: owner.join("::"),
+                                    arguments: owner_arguments.clone(),
+                                },
+                                &environment,
+                                *span,
+                            )?)
+                        }
+                        None => None,
+                    };
+                    return self.specialize_user_function(
+                        function,
+                        owner_target.as_ref(),
+                        arguments,
+                        &environment,
+                        *span,
+                    );
                 }
                 Ok(value)
             }

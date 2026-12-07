@@ -38,9 +38,17 @@ impl Inferencer<'_> {
             Expr::Path { segments, .. } => self.variant_owner(segments, &[]),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => self.variant_owner(segments, arguments),
+            } => self.variant_owner(
+                segments,
+                if segments.len() == 1 {
+                    arguments
+                } else {
+                    owner_arguments
+                },
+            ),
             _ => None,
         }
     }

@@ -221,9 +221,11 @@ impl<'a> FunctionLowerer<'a> {
             if let Some(callable) = self.resolved_definition(expression_id) {
                 return self.direct_function_call(callable.function, expression, callee, arguments);
             }
-            if matches!(callee.as_ref(), Expr::Path { .. })
-                && let Some(call) =
-                    self.concrete_trait_associated_call(expression, &segments, arguments)?
+            if matches!(
+                callee.as_ref(),
+                Expr::Path { .. } | Expr::GenericPath { .. }
+            ) && let Some(call) =
+                self.concrete_trait_associated_call(expression, callee, &segments, arguments)?
             {
                 return Ok(call);
             }

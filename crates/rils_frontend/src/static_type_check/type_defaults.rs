@@ -5,27 +5,46 @@ impl Checker<'_> {
     pub(super) fn check_constructor_application(&mut self, expression: &Expr) {
         if let Expr::GenericPath {
             segments,
+            owner_arguments,
             arguments,
             span,
+            ..
         } = expression
             && let path = segments.join("::")
             && let Some(variant) = self.declaration_types.variant(&path, &self.module_path)
-            && let owner = path
-                .rsplit_once("::")
-                .map_or(variant.module_path.as_str(), |(owner, _)| owner)
-            && let Some((minimum, maximum)) = self
-                .declaration_types
-                .type_parameter_range(owner, &self.module_path)
-            && !(minimum..=maximum).contains(&arguments.len())
         {
-            let message = format!(
-                "`{}` expects {minimum}..={maximum} type arguments, found {}",
-                owner,
-                arguments.len()
-            );
-            self.generic_type_diagnostics
-                .push(AnalysisDiagnostic::error(message.clone(), *span));
-            self.diagnostic(message, *span);
+            let variant_module_path = variant.module_path.clone();
+            let variant_arguments = if segments.len() == 1 {
+                arguments
+            } else {
+                if !arguments.is_empty() {
+                    let message = format!(
+                        "enum variant `{path}` does not accept its own type arguments; place them on the enum type"
+                    );
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(message.clone(), *span));
+                    self.diagnostic(message, *span);
+                }
+                owner_arguments
+            };
+            let owner = path
+                .rsplit_once("::")
+                .map_or(variant_module_path.as_str(), |(owner, _)| owner);
+            if !variant_arguments.is_empty()
+                && let Some((minimum, maximum)) = self
+                    .declaration_types
+                    .type_parameter_range(owner, &self.module_path)
+                && !(minimum..=maximum).contains(&variant_arguments.len())
+            {
+                let message = format!(
+                    "`{}` expects {minimum}..={maximum} type arguments, found {}",
+                    owner,
+                    variant_arguments.len()
+                );
+                self.generic_type_diagnostics
+                    .push(AnalysisDiagnostic::error(message.clone(), *span));
+                self.diagnostic(message, *span);
+            }
         }
         if matches!(
             expression,

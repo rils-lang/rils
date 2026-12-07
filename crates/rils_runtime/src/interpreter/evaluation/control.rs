@@ -53,7 +53,8 @@ impl Interpreter {
             .collect::<Result<Vec<_>, _>>()?;
         if let Expr::GenericPath {
             segments,
-            arguments: type_arguments,
+            owner_arguments,
+            arguments: method_arguments,
             ..
         } = callee
             && let Some((member, owner)) = segments.split_last()
@@ -65,22 +66,39 @@ impl Interpreter {
                     owner, member,
                 )
         {
-            if declaration.type_parameters.len() != type_arguments.len() {
-                return Err(RuntimeError::new(
-                    format!(
-                        "`{owner}` expects {} type arguments, found {}",
-                        declaration.type_parameters.len(),
-                        type_arguments.len()
-                    ),
-                    span,
-                ));
+            let mut substitutions = HashMap::new();
+            if !owner_arguments.is_empty() {
+                if declaration.type_parameters.len() != owner_arguments.len() {
+                    return Err(RuntimeError::new(
+                        format!(
+                            "`{owner}` expects {} type arguments, found {}",
+                            declaration.type_parameters.len(),
+                            owner_arguments.len()
+                        ),
+                        span,
+                    ));
+                }
+                for (name, ty) in declaration.type_parameters.iter().zip(owner_arguments) {
+                    substitutions.insert((*name).to_owned(), ty.clone());
+                }
             }
-            let substitutions = declaration
-                .type_parameters
-                .iter()
-                .zip(type_arguments)
-                .map(|(name, ty)| ((*name).to_owned(), ty.clone()))
-                .collect();
+            if !method_arguments.is_empty() {
+                let member_params = rils_builtins::builtin_member(owner, member)
+                    .map_or(&[][..], |entry| entry.type_parameters);
+                if member_params.len() != method_arguments.len() {
+                    return Err(RuntimeError::new(
+                        format!(
+                            "`{owner}::{member}` expects {} type arguments, found {}",
+                            member_params.len(),
+                            method_arguments.len()
+                        ),
+                        span,
+                    ));
+                }
+                for (name, ty) in member_params.iter().zip(method_arguments) {
+                    substitutions.insert((*name).to_owned(), ty.clone());
+                }
+            }
             if let Some(parameters) = signature.parameters {
                 for (expected, actual) in parameters.iter().zip(&arguments) {
                     let expected = expected.substitute(&substitutions);

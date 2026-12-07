@@ -19,6 +19,7 @@ pub(super) struct ImplementationDeclaration {
     pub associated_types: Vec<crate::ast::AssociatedType>,
     pub methods: Vec<String>,
     pub method_locations: HashMap<String, (SourceMethodId, crate::Span)>,
+    pub method_parameters: HashMap<String, Vec<crate::ast::GenericParameter>>,
     pub field_traits: Vec<Type>,
     pub derive_origin: Option<crate::Span>,
     pub module: Vec<String>,

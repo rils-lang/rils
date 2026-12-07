@@ -46,7 +46,9 @@ impl<'a> FunctionLowerer<'a> {
                 let owner = self.signature_type(&Type::Named {
                     name: owner.join("::"),
                     arguments: match expression {
-                        Expr::GenericPath { arguments, .. } => arguments.clone(),
+                        Expr::GenericPath {
+                            owner_arguments, ..
+                        } => owner_arguments.clone(),
                         _ => Vec::new(),
                     },
                 });

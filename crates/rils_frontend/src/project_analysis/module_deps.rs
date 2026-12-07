@@ -430,11 +430,15 @@ impl UnitDependencies {
             }
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
             } => {
                 if segments.len() >= 2 {
                     self.record_path(scope, &segments[..segments.len() - 1]);
+                }
+                for arg in owner_arguments {
+                    self.visit_type(scope, arg);
                 }
                 for arg in arguments {
                     self.visit_type(scope, arg);

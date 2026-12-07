@@ -16,10 +16,12 @@ impl Inferencer<'_> {
         id: ExprId,
         span: Span,
         segments: &[String],
-        arguments: &[Type],
+        owner_arguments: &[Type],
+        method_arguments: &[Type],
     ) -> Option<Type> {
         let member = segments.last()?;
-        let mut owner = self.with_parameter_bounds(&self.associated_owner(segments, arguments)?);
+        let mut owner =
+            self.with_parameter_bounds(&self.associated_owner(segments, owner_arguments)?);
         if let Type::Named { name, arguments } = &mut owner
             && arguments.is_empty()
         {
@@ -39,10 +41,14 @@ impl Inferencer<'_> {
             }
         }
         let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
-        if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
+        if !trait_owner
+            && method_arguments.is_empty()
+            && let Some(signature) = self.selected_member_type(&owner, member, false)
+        {
             return Some(signature);
         }
         if !trait_owner
+            && method_arguments.is_empty()
             && let Some(signature) = self.builtin_impl_function_type(&owner, None, member, false)
         {
             return Some(signature);
@@ -52,9 +58,10 @@ impl Inferencer<'_> {
             .source_method_instance(&owner, member)
         {
             Some(instance) => instance,
-            None if arguments.is_empty() && segments[..segments.len() - 1] != ["Self"] => self
-                .declaration_types
-                .inherent_method_template(&owner, member)?,
+            None if owner_arguments.is_empty() && segments[..segments.len() - 1] != ["Self"] => {
+                self.declaration_types
+                    .inherent_method_template(&owner, member)?
+            }
             None => return None,
         };
         let Type::Named { name, .. } = owner else {
@@ -64,10 +71,18 @@ impl Inferencer<'_> {
             return None;
         }
         let definition = self.types.get(&name);
+        let mut method_bindings = instance.bindings.clone();
+        for (parameter, actual) in instance
+            .method_parameters
+            .iter()
+            .zip(method_arguments.iter())
+        {
+            method_bindings.insert(parameter.name.clone(), self.syntax_type(actual));
+        }
         let method = definition
             .and_then(|definition| definition.methods.get(&instance.source_method))
             .or(instance.signature.as_ref())?
-            .substitute(&instance.bindings);
+            .substitute(&method_bindings);
         let receiver = definition
             .and_then(|definition| definition.method_receivers.get(&instance.source_method))
             .or(instance.receiver.as_ref());
@@ -78,7 +93,7 @@ impl Inferencer<'_> {
             } = method
         {
             let mut parameters = parameters;
-            parameters.insert(0, receiver.substitute(&instance.bindings));
+            parameters.insert(0, receiver.substitute(&method_bindings));
             Type::function(parameters, *return_type)
         } else {
             method

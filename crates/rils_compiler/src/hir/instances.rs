@@ -398,7 +398,6 @@ impl<'a> FunctionLowerer<'a> {
         let expected = self.expression_type(call);
         let owner = self.call_owner(function, callee);
         let explicit = match callee {
-            Expr::GenericPath { .. } if owner.is_some() => &[][..],
             Expr::GenericPath { arguments, .. } => arguments.as_slice(),
             _ => &[],
         };
@@ -438,7 +437,6 @@ impl<'a> FunctionLowerer<'a> {
         };
         let owner = self.call_owner(function, expression);
         let explicit = match expression {
-            Expr::GenericPath { .. } if owner.is_some() => &[][..],
             Expr::GenericPath { arguments, .. } => arguments.as_slice(),
             _ => &[],
         };
@@ -467,7 +465,9 @@ impl<'a> FunctionLowerer<'a> {
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
                 let (_, owner) = segments.split_last()?;
                 let arguments = match expression {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 let raw = Type::Named {

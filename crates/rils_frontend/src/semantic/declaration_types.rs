@@ -441,6 +441,12 @@ impl DeclarationTypeResolver {
                                     )
                                 })
                                 .collect(),
+                            method_parameters: methods
+                                .iter()
+                                .map(|method| {
+                                    (method.name.clone(), method.generic_parameters.clone())
+                                })
+                                .collect(),
                             field_traits: derived_fields::for_implementation(
                                 statements, target, trait_name, *span,
                             ),

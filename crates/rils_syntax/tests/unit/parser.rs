@@ -64,8 +64,12 @@ fn parses_explicit_generic_associated_paths() {
     };
     assert!(matches!(
         callee.as_ref(),
-        Expr::GenericPath { segments, arguments, .. }
-            if segments == &["Rc", "new"] && arguments.len() == 1
+        Expr::GenericPath {
+            segments,
+            owner_arguments,
+            arguments,
+            ..
+        } if segments == &["Rc", "new"] && owner_arguments.len() == 1 && arguments.is_empty()
     ));
 }
 

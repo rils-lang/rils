@@ -202,6 +202,8 @@ impl DeclarationTypeResolver {
                 definition: method.definition,
                 source_method: SourceMethodId::new(decl.span, "", name),
                 bindings,
+                method_parameters: method.generic_parameters.clone(),
+                method_module: decl.module.clone(),
                 missing_bounds: Vec::new(),
                 signature: Some(signature),
                 receiver,
@@ -221,6 +223,12 @@ impl DeclarationTypeResolver {
             definition: *definition,
             source_method: source_method.clone(),
             bindings: self.implementation_bindings(declaration, target, Some(required))?,
+            method_parameters: declaration
+                .method_parameters
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            method_module: declaration.module.clone(),
             missing_bounds: Vec::new(),
             signature: None,
             receiver: None,

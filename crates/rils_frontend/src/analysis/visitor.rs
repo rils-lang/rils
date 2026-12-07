@@ -570,18 +570,15 @@ impl Analyzer {
                         imports::path_export(&self.module_exports, &self.module_path, segments)
                 {
                     let member = segments.last().expect("non-empty path");
-                    let path_end = if matches!(expression, Expr::GenericPath { .. }) {
-                        span.start
-                            + segments.iter().map(String::len).sum::<usize>()
-                            + (segments.len() - 1) * 2
-                    } else {
-                        span.end
+                    let symbol_span = match expression {
+                        Expr::GenericPath { member_span, .. } => *member_span,
+                        _ => member_name_span(*span, member),
                     };
                     self.result.symbols.push(SymbolOccurrence {
                         is_derive_generated: self.inside_derive,
                         external_function: export.external_function,
                         name: member.clone(),
-                        span: Span::in_source(span.source, path_end - member.len(), path_end),
+                        span: symbol_span,
                         definition_span: export.span,
                         symbol_id: None,
                         definition_id: export.definition_id,
@@ -629,12 +626,16 @@ impl Analyzer {
                     segments.split_last().filter(|(_, owner)| !owner.is_empty())
                 {
                     let trait_name = owner.join("::");
-                    let arguments = match expression {
-                        Expr::GenericPath { arguments, .. } => arguments.clone(),
-                        _ => Vec::new(),
+                    let (arguments, symbol_span) = match expression {
+                        Expr::GenericPath {
+                            owner_arguments,
+                            member_span,
+                            ..
+                        } => (owner_arguments.clone(), *member_span),
+                        _ => (Vec::new(), member_name_span(*span, member)),
                     };
                     if let Some((kind, definition_span)) = self.record_trait_path(
-                        *span,
+                        symbol_span,
                         Type::Named {
                             name: trait_name.clone(),
                             arguments,
@@ -646,7 +647,7 @@ impl Analyzer {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
-                            span: member_name_span(*span, member),
+                            span: symbol_span,
                             definition_span,
                             symbol_id: None,
                             definition_id: None,
@@ -667,9 +668,13 @@ impl Analyzer {
                     } else {
                         Some(owner_segments.join("::"))
                     };
-                    let owner_arguments = match expression {
-                        Expr::GenericPath { arguments, .. } => arguments.as_slice(),
-                        _ => &[],
+                    let (owner_arguments, symbol_span) = match expression {
+                        Expr::GenericPath {
+                            owner_arguments,
+                            member_span,
+                            ..
+                        } => (owner_arguments.as_slice(), *member_span),
+                        _ => (&[][..], member_name_span(*span, member)),
                     };
                     let resolved_method = owner.and_then(|owner| {
                         self.inherent_methods
@@ -692,7 +697,7 @@ impl Analyzer {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
-                            span: member_name_span(*span, member),
+                            span: symbol_span,
                             definition_span: Some(definition_span),
                             symbol_id: None,
                             definition_id: None,

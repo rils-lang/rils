@@ -102,7 +102,9 @@ impl CallableDefinitions {
                 }
                 let (owner, name) = path.rsplit_once("::")?;
                 let arguments = match callee {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 let target = self.declarations.resolve(
