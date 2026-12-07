@@ -43,7 +43,18 @@ impl Checker<'_> {
             values.insert(0, Facts::default());
         }
         let mut bindings = HashMap::new();
-        if let Expr::GenericPath { arguments, .. } = callee {
+        if let Expr::GenericPath {
+            owner_arguments,
+            arguments,
+            ..
+        } = callee
+        {
+            for (parameter, actual) in function.generics.iter().zip(owner_arguments.iter()) {
+                bindings.insert(
+                    parameter.name.clone(),
+                    self.declarations.resolve(actual, &self.module),
+                );
+            }
             for (parameter, actual) in function.generics.iter().rev().zip(arguments.iter().rev()) {
                 bindings.insert(
                     parameter.name.clone(),

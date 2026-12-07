@@ -53,7 +53,14 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
                 *ty = ty.substitute(bindings);
             }
         }
-        Expr::GenericPath { arguments, .. } => {
+        Expr::GenericPath {
+            owner_arguments,
+            arguments,
+            ..
+        } => {
+            for ty in owner_arguments {
+                *ty = ty.substitute(bindings);
+            }
             for ty in arguments {
                 *ty = ty.substitute(bindings);
             }

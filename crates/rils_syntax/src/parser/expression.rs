@@ -381,12 +381,17 @@ impl Parser<'_> {
                 };
                 let mut segments = vec![name];
                 let mut span = token.span;
-                let mut generic_arguments = None;
+                let mut member_span = token.span;
+                let mut argument_groups: Vec<(usize, Vec<Type>)> = Vec::new();
                 while self.take(&TokenKind::ColonColon).is_some() {
                     if self.take(&TokenKind::Less).is_some() {
-                        if generic_arguments.is_some() {
+                        let segment_index = segments.len() - 1;
+                        if argument_groups
+                            .last()
+                            .is_some_and(|(index, _)| *index == segment_index)
+                        {
                             return Err(self.error_here(
-                                "multiple explicit type argument groups are not supported",
+                                "duplicate explicit type argument group on the same path segment",
                             ));
                         }
                         let mut arguments = Vec::new();
@@ -401,7 +406,7 @@ impl Parser<'_> {
                             "expected `>` after explicit type arguments",
                         )?;
                         span = span.merge(greater.span);
-                        generic_arguments = Some(arguments);
+                        argument_groups.push((segment_index, arguments));
                         if self.take(&TokenKind::ColonColon).is_none() {
                             break;
                         }
@@ -409,12 +414,30 @@ impl Parser<'_> {
                     let (segment, segment_span) =
                         self.expect_path_segment("expected name after `::`")?;
                     segments.push(segment);
+                    member_span = segment_span;
                     span = span.merge(segment_span);
                 }
-                if let Some(arguments) = generic_arguments {
+                if !argument_groups.is_empty() {
+                    let last_index = segments.len() - 1;
+                    let owner_index = segments.len().checked_sub(2);
+                    let mut owner_arguments = Vec::new();
+                    let mut arguments = Vec::new();
+                    for (index, group) in argument_groups {
+                        if index == last_index {
+                            arguments = group;
+                        } else if Some(index) == owner_index {
+                            owner_arguments = group;
+                        } else {
+                            return Err(self.error_here(
+                                "explicit type arguments are only allowed on the owner type and final path segment",
+                            ));
+                        }
+                    }
                     Expr::GenericPath {
                         segments,
+                        owner_arguments,
                         arguments,
+                        member_span,
                         span,
                     }
                 } else if segments.len() == 1 && !anchored {

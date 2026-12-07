@@ -20,6 +20,7 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn concrete_trait_associated_call(
         &mut self,
         call: &'a Expr,
+        callee: &'a Expr,
         segments: &[String],
         arguments: &'a [Expr],
     ) -> Result<Option<HirExpression>, CompileError> {
@@ -32,7 +33,18 @@ impl<'a> FunctionLowerer<'a> {
         else {
             return Ok(None);
         };
-        let required = self.signature_type(&Type::named(owner.join("::")));
+        let (owner_arguments, explicit) = match callee {
+            Expr::GenericPath {
+                owner_arguments,
+                arguments,
+                ..
+            } => (owner_arguments.clone(), arguments.as_slice()),
+            _ => (Vec::new(), &[][..]),
+        };
+        let required = self.signature_type(&Type::Named {
+            name: owner.join("::"),
+            arguments: owner_arguments,
+        });
         if let Some((implementation, mode)) =
             self.declaration_types
                 .builtin_impl_method(&receiver, Some(&required), member)
@@ -72,7 +84,7 @@ impl<'a> FunctionLowerer<'a> {
             callable.function,
             &actual,
             expected.as_ref(),
-            &[],
+            explicit,
             Some(&target),
             call.span(),
         )?;

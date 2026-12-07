@@ -17,7 +17,9 @@ impl Checker<'_> {
                     return;
                 }
                 let arguments = match expression {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 (
@@ -117,14 +119,20 @@ impl Checker<'_> {
         if self.value_bindings.contains(&callee.span()) {
             return;
         }
-        let (name, explicit) = match callee {
-            Expr::Variable { name, .. } => (name.clone(), None),
-            Expr::Path { segments, .. } => (segments.join("::"), None),
+        let (name, segments, owner_explicit, explicit) = match callee {
+            Expr::Variable { name, .. } => (name.clone(), None, &[][..], None),
+            Expr::Path { segments, .. } => (segments.join("::"), Some(segments), &[][..], None),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => (segments.join("::"), Some(arguments)),
+            } => (
+                segments.join("::"),
+                Some(segments),
+                owner_arguments.as_slice(),
+                (!arguments.is_empty()).then_some(arguments),
+            ),
             _ => return,
         };
         // GenericPath's expression span includes type arguments; the resolved
@@ -135,7 +143,9 @@ impl Checker<'_> {
             None => self.declaration_types.function(&name, &self.module_path),
         };
         let Some(declaration) = declaration else {
-            if let Some(explicit) = explicit {
+            if let Some(explicit) = explicit
+                && owner_explicit.is_empty()
+            {
                 let path = self
                     .host_types
                     .resolved_expression_path(callee)
@@ -156,10 +166,32 @@ impl Checker<'_> {
                         ),
                         callee.span(),
                     );
+                    return;
                 }
+            }
+            if let Some(segments) = segments
+                && let Some((member, owner_segments)) =
+                    segments.split_last().filter(|(_, owner)| !owner.is_empty())
+            {
+                self.check_associated_generic_call(
+                    callee,
+                    owner_segments,
+                    member,
+                    owner_explicit,
+                    explicit.map(Vec::as_slice).unwrap_or(&[]),
+                    arguments,
+                    result,
+                );
             }
             return;
         };
+        if !owner_explicit.is_empty() {
+            self.diagnostic(
+                format!("type arguments are not allowed before function `{name}`"),
+                callee.span(),
+            );
+            return;
+        }
         if let Some(explicit) = explicit
             && explicit.len() != declaration.parameters.len()
         {
@@ -235,6 +267,165 @@ impl Checker<'_> {
                         format!("type `{actual}` does not implement required trait `{required}`"),
                         callee.span(),
                     );
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_associated_generic_call(
+        &mut self,
+        callee: &Expr,
+        owner_segments: &[String],
+        member: &str,
+        owner_explicit: &[Type],
+        method_explicit: &[Type],
+        arguments: &[Expr],
+        result: &Type,
+    ) {
+        if owner_explicit.is_empty() && method_explicit.is_empty() {
+            return;
+        }
+        let owner_name = owner_segments.join("::");
+        if !owner_explicit.is_empty()
+            && let Some((minimum, maximum)) = self
+                .declaration_types
+                .type_parameter_range(&owner_name, &self.module_path)
+            && !(minimum..=maximum).contains(&owner_explicit.len())
+        {
+            let message = if minimum == maximum {
+                format!(
+                    "`{owner_name}` expects {minimum} type arguments, found {}",
+                    owner_explicit.len()
+                )
+            } else {
+                format!(
+                    "`{owner_name}` expects {minimum}..={maximum} type arguments, found {}",
+                    owner_explicit.len()
+                )
+            };
+            self.generic_type_diagnostics
+                .push(AnalysisDiagnostic::error(message.clone(), callee.span()));
+            self.diagnostic(message, callee.span());
+            return;
+        }
+        let mut owner = self.declaration_types.associated_owner(
+            &Type::Named {
+                name: owner_name,
+                arguments: owner_explicit
+                    .iter()
+                    .map(|ty| self.syntax_type(ty))
+                    .collect(),
+            },
+            &self.module_path,
+        );
+        if let Type::Named { name, arguments } = &mut owner
+            && arguments.is_empty()
+            && let Some(parameters) = self.declaration_types.type_parameter_names(name)
+        {
+            arguments.extend(
+                parameters
+                    .into_iter()
+                    .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+            );
+        }
+        let instance = match self
+            .declaration_types
+            .source_method_instance(&owner, member)
+        {
+            Some(instance) => instance,
+            None if owner_explicit.is_empty() && owner_segments != ["Self"] => {
+                let Some(instance) = self
+                    .declaration_types
+                    .inherent_method_template(&owner, member)
+                else {
+                    return;
+                };
+                instance
+            }
+            None => return,
+        };
+        if !method_explicit.is_empty() && method_explicit.len() != instance.method_parameters.len()
+        {
+            let message = format!(
+                "`{member}` expects {} type arguments, found {}",
+                instance.method_parameters.len(),
+                method_explicit.len()
+            );
+            self.generic_type_diagnostics
+                .push(AnalysisDiagnostic::error(message.clone(), callee.span()));
+            self.diagnostic(message, callee.span());
+            return;
+        }
+        if instance.method_parameters.is_empty() {
+            return;
+        }
+        let mut bindings = instance.bindings.clone();
+        for (parameter, ty) in instance.method_parameters.iter().zip(method_explicit) {
+            bindings.insert(parameter.name.clone(), self.syntax_type(ty));
+        }
+        if let Some(signature) = &instance.signature
+            && let Type::Function {
+                parameters: Some(parameters),
+                return_type,
+            } = signature
+        {
+            let mut full_parameters = parameters.clone();
+            if let Some(receiver) = &instance.receiver {
+                full_parameters.insert(0, receiver.clone());
+            }
+            for (expected, argument) in full_parameters.iter().zip(arguments) {
+                let _ = crate::types::infer_generic_arguments(
+                    &self
+                        .declaration_types
+                        .resolve_canonical(&expected.substitute(&bindings)),
+                    &self.ty(argument),
+                    &mut bindings,
+                );
+            }
+            if result.is_concrete_type() {
+                let _ = crate::types::infer_generic_arguments(
+                    &self
+                        .declaration_types
+                        .resolve_canonical(&return_type.substitute(&bindings)),
+                    result,
+                    &mut bindings,
+                );
+            }
+        }
+        for parameter in &instance.method_parameters {
+            let Some(actual) = bindings
+                .get(&parameter.name)
+                .filter(|ty| ty.is_concrete_type())
+            else {
+                continue;
+            };
+            for bound in &parameter.bounds {
+                let resolved_bound = self
+                    .declaration_types
+                    .resolve(bound, &instance.method_module)
+                    .substitute(&bindings);
+                let Type::Named {
+                    name: required,
+                    arguments,
+                } = &resolved_bound
+                else {
+                    continue;
+                };
+                if !arguments.is_empty() && rils_builtins::callable_trait_kind(required).is_some() {
+                    continue;
+                }
+                if self
+                    .declaration_types
+                    .trait_obligation(actual, &resolved_bound)
+                    != crate::semantic::TraitObligation::Satisfied
+                {
+                    let message = format!(
+                        "type `{actual}` does not implement required trait `{resolved_bound}`"
+                    );
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(message.clone(), callee.span()));
+                    self.diagnostic(message, callee.span());
                 }
             }
         }

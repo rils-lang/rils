@@ -2,6 +2,7 @@
 
 mod alias_associated_calls;
 mod arithmetic_contracts;
+mod associated_double_turbofish;
 mod borrowed_sums;
 mod bound_projections;
 mod builtin_entries;

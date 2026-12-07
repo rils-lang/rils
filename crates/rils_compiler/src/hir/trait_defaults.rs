@@ -58,7 +58,7 @@ impl<'a> FunctionLowerer<'a> {
         };
         let (object, arguments, implicit_receiver) = match callee.as_ref() {
             Expr::Member { object, .. } => (object.as_ref(), arguments.as_slice(), true),
-            Expr::Path { .. } | Expr::QualifiedPath { .. } => {
+            Expr::Path { .. } | Expr::GenericPath { .. } | Expr::QualifiedPath { .. } => {
                 let (object, arguments) = arguments.split_first().ok_or_else(|| {
                     CompileError::new("trait default call requires a receiver", *span)
                 })?;

@@ -385,7 +385,9 @@ fn resolve_callee(
                 segments.split_last().filter(|(_, owner)| !owner.is_empty())
             {
                 let arguments = match callee {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 let owner = callables.declarations.associated_owner(

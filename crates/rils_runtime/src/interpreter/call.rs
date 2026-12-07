@@ -524,13 +524,21 @@ impl Interpreter {
         )?;
         if let Some(function) = value.as_callable::<UserFunction>()
             && function.owner_type.is_some()
-            && let Type::Named { arguments, .. } = expand_type_aliases(
+        {
+            let target = expand_type_aliases(
                 &target.substitute(&environment.borrow().type_bindings()),
                 environment,
                 span,
-            )?
-        {
-            return self.specialize_user_function(function, &arguments, environment, span);
+            )?;
+            if matches!(target, Type::Named { .. }) {
+                return self.specialize_user_function(
+                    function,
+                    Some(&target),
+                    &[],
+                    environment,
+                    span,
+                );
+            }
         }
         Ok(value)
     }

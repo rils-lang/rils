@@ -1,0 +1,12 @@
+struct Holder<T> {
+    value: T,
+}
+
+impl<T: Default> Holder<T> {
+    fn make<U: Default>() -> (T, U) {
+        (T::default(), U::default())
+    }
+}
+
+let result = Holder::<i32>::make::<bool>();
+let factory = Holder::<i32>::make::<char>;

@@ -18,9 +18,17 @@ impl Inferencer<'_> {
             Expr::Path { segments, .. } => (segments, &[][..]),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => (segments, arguments.as_slice()),
+            } => (
+                segments,
+                if segments.len() == 1 {
+                    arguments.as_slice()
+                } else {
+                    owner_arguments.as_slice()
+                },
+            ),
             _ => return inferred,
         };
         let Some(declared) = self.declaration_types.variant_constructor_type(

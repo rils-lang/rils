@@ -32,9 +32,17 @@ impl Checker<'_> {
             Expr::Path { segments, .. } => (segments.join("::"), &[][..]),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => (segments.join("::"), arguments.as_slice()),
+            } => (
+                segments.join("::"),
+                if segments.len() == 1 {
+                    arguments.as_slice()
+                } else {
+                    owner_arguments.as_slice()
+                },
+            ),
             _ => return false,
         };
         let Some(variant) = self.declaration_types.variant(&name, &self.module_path) else {

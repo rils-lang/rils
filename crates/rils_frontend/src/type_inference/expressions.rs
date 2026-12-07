@@ -40,9 +40,10 @@ impl Inferencer<'_> {
     fn builtin_associated_function_type(
         &self,
         segments: &[String],
-        arguments: &[Type],
+        owner_arguments: &[Type],
+        method_arguments: &[Type],
     ) -> Option<Type> {
-        let mut owner = self.associated_owner(segments, arguments)?;
+        let mut owner = self.associated_owner(segments, owner_arguments)?;
         if let Type::Named { name, .. } = &owner
             && self.declaration_types.is_declared_type(name)
         {
@@ -60,17 +61,30 @@ impl Inferencer<'_> {
         }
         let owner = self.declaration_types.resolve_canonical(&owner);
         let name = segments.last()?;
-        crate::standard_library::builtin_associated_member_type(&owner, name)
+        let mut signature = crate::standard_library::builtin_associated_member_type(&owner, name)?;
+        if !method_arguments.is_empty()
+            && let Some(member) = crate::standard_library::builtin_member_for_type(&owner, name)
+        {
+            let substitutions = member
+                .type_parameters
+                .iter()
+                .map(|name| (*name).to_owned())
+                .zip(method_arguments.iter().map(|ty| self.syntax_type(ty)))
+                .collect();
+            signature = signature.substitute(&substitutions);
+        }
+        Some(signature)
     }
 
     fn builtin_receiver_call_type(&self, callee: &Expr, arguments: &[Type]) -> Option<Type> {
-        let (segments, owner_arguments) = match callee {
-            Expr::Path { segments, .. } => (segments, &[][..]),
+        let (segments, owner_arguments, method_arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..], &[][..]),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => (segments, arguments.as_slice()),
+            } => (segments, owner_arguments.as_slice(), arguments.as_slice()),
             _ => return None,
         };
         let segments = self
@@ -79,7 +93,8 @@ impl Inferencer<'_> {
             .unwrap_or(segments);
         let owner = self.associated_owner(segments, owner_arguments)?;
         crate::standard_library::builtin_receiver_mode(&owner, segments.last()?)?;
-        let signature = self.builtin_associated_function_type(segments, owner_arguments)?;
+        let signature =
+            self.builtin_associated_function_type(segments, owner_arguments, method_arguments)?;
         let Type::Function {
             parameters: Some(parameters),
             ..
@@ -180,9 +195,13 @@ impl Inferencer<'_> {
                 })
                 .unwrap_or(Type::Unknown),
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
-                let owner_arguments = match expression {
-                    Expr::GenericPath { arguments, .. } => arguments.as_slice(),
-                    _ => &[],
+                let (owner_arguments, method_arguments) = match expression {
+                    Expr::GenericPath {
+                        owner_arguments,
+                        arguments,
+                        ..
+                    } => (owner_arguments.as_slice(), arguments.as_slice()),
+                    _ => (&[][..], &[][..]),
                 };
                 let segments = self
                     .host_types
@@ -198,7 +217,7 @@ impl Inferencer<'_> {
                         .parameters
                         .iter()
                         .map(|parameter| parameter.name.clone())
-                        .zip(owner_arguments.iter().map(|ty| self.syntax_type(ty)))
+                        .zip(method_arguments.iter().map(|ty| self.syntax_type(ty)))
                         .collect();
                     return self
                         .declaration_types
@@ -229,7 +248,7 @@ impl Inferencer<'_> {
                         .type_parameters
                         .iter()
                         .map(|name| (*name).to_owned())
-                        .zip(owner_arguments.iter().map(|ty| self.syntax_type(ty)))
+                        .zip(method_arguments.iter().map(|ty| self.syntax_type(ty)))
                         .collect();
                     return signature.as_type().substitute(&substitutions);
                 }
@@ -261,9 +280,16 @@ impl Inferencer<'_> {
                             expression.span(),
                             segments,
                             owner_arguments,
+                            method_arguments,
                         )
                     })
-                    .or_else(|| self.builtin_associated_function_type(segments, owner_arguments))
+                    .or_else(|| {
+                        self.builtin_associated_function_type(
+                            segments,
+                            owner_arguments,
+                            method_arguments,
+                        )
+                    })
                     .or_else(|| crate::standard_library::standard_variant_type(&path))
                     .or_else(|| {
                         crate::standard_library::standard_function_signature(
@@ -274,7 +300,11 @@ impl Inferencer<'_> {
                     .or_else(|| {
                         self.declaration_types.variant_expression_type(
                             &path,
-                            owner_arguments,
+                            if segments.len() == 1 {
+                                method_arguments
+                            } else {
+                                owner_arguments
+                            },
                             &self.module_path,
                         )
                     })

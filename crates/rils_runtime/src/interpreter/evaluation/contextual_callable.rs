@@ -12,7 +12,12 @@ impl Interpreter {
             && let NativeFunctionBody::Symbol(symbol) = function.body
             && let Some(declaration) = rils_builtins::native_function(symbol)
         {
-            if let Expr::GenericPath { arguments, .. } = expression
+            if let Expr::GenericPath {
+                owner_arguments,
+                arguments,
+                ..
+            } = expression
+                && owner_arguments.is_empty()
                 && arguments.len() != declaration.type_parameters.len()
             {
                 return Err(RuntimeError::new(
@@ -116,6 +121,6 @@ impl Interpreter {
         let Some(explicit) = explicit else {
             return Ok(value);
         };
-        self.specialize_user_function(function, &explicit, environment, expression.span())
+        self.specialize_user_function(function, None, &explicit, environment, expression.span())
     }
 }

@@ -701,9 +701,10 @@ impl<'a> Checker<'a> {
                 }
                 if let Expr::GenericPath {
                     segments,
-                    arguments: type_arguments,
+                    owner_arguments: type_arguments,
                     ..
                 } = callee.as_ref()
+                    && !type_arguments.is_empty()
                     && let Some((member, owner)) = segments.split_last()
                     && let Some(owner) =
                         crate::standard_library::builtin_type_name(&owner.join("::"))
