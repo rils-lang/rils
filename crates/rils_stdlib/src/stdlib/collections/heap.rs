@@ -65,6 +65,14 @@ mod native {
             self.0.clear()
         }
     }
+    impl<T, S: rils_stdlib::storage::SequenceIter> BinaryHeap<T, S> {
+        /// Borrows each element in storage order without consuming the heap.
+        #[export_rils]
+        #[rils_return(Iter<&T>)]
+        pub fn iter(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+    }
     #[rils_impl]
     impl<T, S: rils_stdlib::storage::SequenceIntoIter> IntoIterator for BinaryHeap<T, S> {
         #[rils_associated(T)]

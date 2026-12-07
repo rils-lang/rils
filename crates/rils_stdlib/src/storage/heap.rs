@@ -50,6 +50,15 @@ impl<T> super::SequenceIntoIter for BinaryHeap<T> {
         IntoIterator::into_iter(self).into()
     }
 }
+impl<T> super::SequenceIter for BinaryHeap<T> {
+    type IterOutput<'a>
+        = crate::stdlib::iterator::Iter<&'a T>
+    where
+        Self: 'a;
+    fn iter(&self) -> Self::IterOutput<'_> {
+        crate::stdlib::iterator::Iter::from(BinaryHeap::iter(self).collect::<Vec<_>>())
+    }
+}
 
 impl<T: Ord> super::SequenceNew for BinaryHeap<T> {
     fn new() -> Self {

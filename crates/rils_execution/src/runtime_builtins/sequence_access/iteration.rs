@@ -21,6 +21,20 @@ impl rils_stdlib::storage::SequenceIter for BorrowedSequence<'_> {
         )
     }
 }
+impl rils_stdlib::storage::SequenceIterMut for BorrowedSequence<'_> {
+    type IterMutOutput<'a>
+        = Result<crate::value::BorrowedIndexedIteratorValue, String>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        crate::runtime_builtins::indexed_iter::borrow(
+            std::slice::from_ref(self.value),
+            self.schema,
+            self.method,
+            self.item_pattern,
+        )
+    }
+}
 
 pub(crate) fn with_borrowed_sequence(
     arguments: &[Value],

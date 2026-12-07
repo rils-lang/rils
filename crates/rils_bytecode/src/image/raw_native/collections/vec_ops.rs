@@ -136,13 +136,17 @@ pub(super) fn link_vec_specific(
                 fallback_import,
             })
         }
-        "iter" if args.len() == 1 => {
-            ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)?;
+        "iter" | "iter_mut" if args.len() == 1 => {
+            let mutable = member_name == "iter_mut";
+            ref_to_collection(args[0], mutable, VmCollectionKind::Vec, layouts)?;
             matches!(
                 layouts.get(dst.layout_id).kind,
                 VmLayoutKind::VmCursor { .. }
             )
-            .then_some(SeqCollectionPlan::VecIter { fallback_import })
+            .then_some(SeqCollectionPlan::VecIter {
+                mutable,
+                fallback_import,
+            })
         }
         "into_iter" if args.len() == 1 => {
             let (kind, _) = collection_layout(args[0].layout_id, layouts)?;
@@ -564,20 +568,38 @@ impl VirtualMachine<'_> {
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), same?) };
                 Ok(())
             }
-            SeqCollectionPlan::VecIter { fallback_import } => {
+            SeqCollectionPlan::VecIter {
+                mutable,
+                fallback_import,
+            } => {
                 let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
+                if *mutable && !vm_ref.is_mutable() {
+                    self.exec_drop_register(base, args[0]);
+                    return Err(BytecodeError::new(
+                        "cannot mutably borrow through an immutable reference",
+                        span,
+                    ));
+                }
                 let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 let root_depth = unsafe { vm_ref.frame_depth() };
                 let root_header = extract_root_header(vm_ref);
-                let lease =
-                    unsafe { ContainerBorrowLease::new(cell, true, root_depth, root_header) }
-                        .map_err(|msg| BytecodeError::new(msg, span));
+                let parent = super::extract_parent_lease(vm_ref);
+                let kind = if *mutable {
+                    crate::image::containers::BorrowLeaseKind::MutIterator
+                } else {
+                    crate::image::containers::BorrowLeaseKind::SharedIterator
+                };
+                let lease = unsafe {
+                    ContainerBorrowLease::new_with_kind(cell, kind, root_depth, root_header, parent)
+                }
+                .map_err(|msg| BytecodeError::new(msg, span));
                 self.exec_drop_register(base, args[0]);
                 let cursor = VmCursor::new(VmCursorState::SeqBorrow {
                     lease: lease?,
                     index: 0,
+                    mutable: *mutable,
                 });
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmCursor>(), cursor);

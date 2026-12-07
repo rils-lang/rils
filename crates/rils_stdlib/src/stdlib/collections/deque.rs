@@ -82,6 +82,22 @@ mod native {
             self.0.back_cloned()
         }
     }
+    impl<T, S: rils_stdlib::storage::SequenceIter> VecDeque<T, S> {
+        /// Borrows each element from front to back without consuming the deque.
+        #[export_rils]
+        #[rils_return(Iter<&T>)]
+        pub fn iter(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+    }
+    impl<T, S: rils_stdlib::storage::SequenceIterMut> VecDeque<T, S> {
+        /// Mutably borrows each element from front to back without consuming the deque.
+        #[export_rils]
+        #[rils_return(Iter<&mut T>)]
+        pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+    }
     #[rils_impl]
     impl<T, S: rils_stdlib::storage::SequenceIntoIter> IntoIterator for VecDeque<T, S> {
         #[rils_associated(T)]

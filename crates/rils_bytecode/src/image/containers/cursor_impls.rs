@@ -296,6 +296,7 @@ impl VmCursor {
                 slice,
                 stride,
                 index,
+                mutable,
             } => {
                 if *index >= slice.len {
                     return Ok(false);
@@ -313,6 +314,7 @@ impl VmCursor {
                                     "slice cursor projection does not match its native reference"
                                         .to_owned()
                                 })?;
+                        let indexed = indexed.reborrow(*mutable)?;
                         let next_guard = unsafe {
                             DynamicRefGuard::new(
                                 Rc::new(indexed),
@@ -321,30 +323,46 @@ impl VmCursor {
                             )
                         }
                         .map_err(str::to_owned)?;
-                        VmRef::new_dynamic(next_guard, false)
+                        VmRef::new_dynamic(next_guard, *mutable)
                     }
-                    _ => unsafe { slice.element_vm_ref(cur, *stride, false) }
+                    _ => unsafe { slice.element_vm_ref(cur, *stride, *mutable) }
                         .map_err(str::to_owned)?,
                 };
                 unsafe { ptr::write(dst_ptr.cast::<VmRef>(), vm_ref) };
                 Ok(true)
             }
-            VmCursorState::SeqBorrow { lease, index } => {
+            VmCursorState::SeqBorrow {
+                lease,
+                index,
+                mutable,
+            } => {
                 let data = unsafe { &*lease.cell.data.get() };
-                let buf = match data {
-                    RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => b,
-                    RawCollectionData::HashSet(t) => &t.entries,
+                let elem_ptr = match data {
+                    RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => {
+                        if *index >= b.len() {
+                            return Ok(false);
+                        }
+                        unsafe { b.elem_ptr(*index) }
+                    }
+                    RawCollectionData::Deque(d) => {
+                        if *index >= d.len() {
+                            return Ok(false);
+                        }
+                        unsafe { d.elem_ptr(*index) }
+                    }
+                    RawCollectionData::HashSet(t) => {
+                        if *index >= t.entries.len() {
+                            return Ok(false);
+                        }
+                        unsafe { t.entries.elem_ptr(*index) }
+                    }
                     _ => return Err("invalid sequence borrow cursor".into()),
                 };
-                if *index >= buf.len() {
-                    return Ok(false);
-                }
-                let elem_ptr = unsafe { buf.elem_ptr(*index) };
                 *index += 1;
                 let vm_ref = VmRef::new_container(
                     unsafe { NonNull::new_unchecked(elem_ptr) },
                     Rc::clone(lease),
-                    false,
+                    *mutable,
                 );
                 unsafe { ptr::write(dst_ptr.cast::<VmRef>(), vm_ref) };
                 Ok(true)
@@ -356,6 +374,7 @@ impl VmCursor {
                 val_offset,
                 dst_ref0_offset,
                 dst_ref1_offset,
+                mutable,
             } => {
                 let data = unsafe { &*lease.cell.data.get() };
                 let RawCollectionData::HashMap(table) = data else {
@@ -374,7 +393,7 @@ impl VmCursor {
                 let v_ref = VmRef::new_container(
                     unsafe { NonNull::new_unchecked(entry_ptr.add(*val_offset as usize)) },
                     Rc::clone(lease),
-                    false,
+                    *mutable,
                 );
                 unsafe {
                     ptr::write(
@@ -424,6 +443,7 @@ impl VmCursor {
                 val_offset,
                 dst_ref0_offset,
                 dst_ref1_offset,
+                mutable,
             } => {
                 let data = unsafe { &*lease.cell.data.get() };
                 let RawCollectionData::BTreeMap(ordered) = data else {
@@ -448,7 +468,7 @@ impl VmCursor {
                 let v_ref = VmRef::new_container(
                     unsafe { NonNull::new_unchecked(entry_ptr.add(*val_offset as usize)) },
                     Rc::clone(lease),
-                    false,
+                    *mutable,
                 );
                 unsafe {
                     ptr::write(

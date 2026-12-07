@@ -114,6 +114,15 @@ mod native {
         }
     }
 
+    impl<T, S: rils_stdlib::storage::SequenceIterMut> Vec<T, S> {
+        /// Mutably borrows each element without consuming the Vec.
+        #[export_rils]
+        #[rils_return(Iter<&mut T>)]
+        pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+    }
+
     impl<T> std::ops::Deref for Vec<T> {
         type Target = std::vec::Vec<T>;
         fn deref(&self) -> &Self::Target {

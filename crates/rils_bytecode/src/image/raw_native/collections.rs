@@ -72,6 +72,7 @@ pub(in crate::image) enum SeqCollectionPlan {
         fallback_import: u32,
     },
     VecIter {
+        mutable: bool,
         fallback_import: u32,
     },
     VecIntoIter,
@@ -305,6 +306,19 @@ pub(super) fn extract_root_header(vm_ref: VmRef) -> Option<*const BorrowHeader> 
         VmRefKind::Stack(h) => Some(h),
         VmRefKind::Container(lease) => unsafe { (*lease).root_header },
         VmRefKind::HeapTemp(_) | VmRefKind::Dynamic(_) => None,
+    }
+}
+
+#[inline]
+pub(super) fn extract_parent_lease(
+    vm_ref: VmRef,
+) -> Option<Rc<crate::image::containers::ContainerBorrowLease>> {
+    match vm_ref.kind() {
+        VmRefKind::Container(lease) => Some(unsafe {
+            Rc::increment_strong_count(lease);
+            Rc::from_raw(lease)
+        }),
+        _ => None,
     }
 }
 

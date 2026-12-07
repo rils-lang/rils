@@ -9,6 +9,7 @@ pub struct SequenceBorrowLedger {
     length: Cell<usize>,
     references: RefCell<BTreeMap<usize, Weak<()>>>,
     iterators: OnceCell<Rc<Cell<usize>>>,
+    mut_iterators: OnceCell<Rc<Cell<usize>>>,
 }
 
 pub struct SequenceItemLease {
@@ -28,6 +29,7 @@ impl SequenceBorrowLedger {
             length: Cell::new(length),
             references: RefCell::new(BTreeMap::new()),
             iterators: OnceCell::new(),
+            mut_iterators: OnceCell::new(),
         }
     }
     pub fn reference(&self, index: usize) -> Result<SequenceItemLease, String> {
@@ -48,6 +50,16 @@ impl SequenceBorrowLedger {
         Ok(SequenceItemLease { _owner: owner })
     }
     pub fn begin_iteration(&self) -> Result<SequenceIteratorLease, String> {
+        if self
+            .mut_iterators
+            .get()
+            .is_some_and(|count| count.get() > 0)
+        {
+            return Err(
+                "cannot immutably iterate a sequence while it is mutably borrowed by an iterator"
+                    .into(),
+            );
+        }
         let iterators = self.iterators.get_or_init(|| Rc::new(Cell::new(0)));
         iterators.set(
             iterators
@@ -57,8 +69,25 @@ impl SequenceBorrowLedger {
         );
         Ok(SequenceIteratorLease(iterators.clone()))
     }
+    pub fn begin_mut_iteration(&self) -> Result<SequenceIteratorLease, String> {
+        if self.has_active() {
+            return Err("cannot mutably iterate a sequence while it is already borrowed".into());
+        }
+        let mut_iterators = self.mut_iterators.get_or_init(|| Rc::new(Cell::new(0)));
+        mut_iterators.set(
+            mut_iterators
+                .get()
+                .checked_add(1)
+                .ok_or("too many sequence iterators")?,
+        );
+        Ok(SequenceIteratorLease(mut_iterators.clone()))
+    }
     pub fn has_active(&self) -> bool {
         self.iterators.get().is_some_and(|count| count.get() > 0)
+            || self
+                .mut_iterators
+                .get()
+                .is_some_and(|count| count.get() > 0)
             || self.references.try_borrow().map_or(true, |references| {
                 references.values().any(|owner| owner.strong_count() > 0)
             })

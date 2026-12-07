@@ -49,6 +49,9 @@
 
 ### Added
 
+- 标准库集合补齐借用迭代器与 `iter_mut()`（解释器、字节码 VM 与 Analyzer 统一支持）：
+  - 新增 `VecDeque<T>::iter(&self) -> Iter<&T>`、`BinaryHeap<T>::iter(&self) -> Iter<&T>`，以及 `Vec<T>`、`VecDeque<T>`、定长数组 `[T; N]`、切片 `[T]` 的 `iter_mut(&mut self) -> Iter<&mut T>` 与 `HashMap<K, V>`、`BTreeMap<K, V>` 的 `iter_mut(&mut self) -> Iter<(&K, &mut V)>`（键保持不可变 `&K`，`BinaryHeap`/`HashSet`/`BTreeSet` 保持不提供 `iter_mut()`）。
+  - `rils_value::SequenceBorrowLedger` 与字节码 VM `RawCollectionCell`/`ContainerBorrowLease` 区分共享迭代租约与可变迭代租约：可变迭代期间允许通过产出的 `&mut` 原位写元素，同时继续阻断结构修改与冲突借用；字节码 VM 同步补齐 `VecDeque`/`BinaryHeap`、`[T; N]`、`[T]` 与 `HashMap`/`BTreeMap` 的零装箱 `VmCursorState` 借用迭代快路径。
 - `rils-analyzer` 新增工作区符号检索（`workspace/symbol`）与跨文件语义重命名（`textDocument/prepareRename`、`textDocument/rename`）：
   - `workspace/symbol` 在全部已索引项目模块中检索声明符号，支持精确、前缀、子串、`Container::name` 限定路径与子序列模糊排序，附带 `containerName` 并过滤局部变量、参数、`use` 绑定与派生合成锚点。
   - `textDocument/prepareRename` 与 `textDocument/rename` 基于共享 `SymbolId`/定义跨度/已选方法身份执行跨文件重命名，覆盖遮蔽安全的局部变量、参数、函数、`const`/`static`、结构体（同步补齐 `Pattern::Record` 结构体模式类型引用解析）、枚举与变体、固有方法、用户 trait 方法族（联动更新 `trait` 声明、所有 `impl Trait for *` 及调用点）与结构体字段（自动将简写解构模式 `Player { hp }` 展开为 `Player { new_hp: hp }` 或 `Player { hp: new_local }`），保留 `use ... as alias` 别名，并拒绝关键字/非法标识符、内建/宿主/派生符号、内建 trait 方法与文件映射 `mod foo;` 声明。
@@ -83,6 +86,7 @@
 
 ### Fixed
 
+- 修复静态借用检查器在通过不可变引用（如 `&[T]` 或 `&Vec<T>`）隐式 reborrow 调用 `&mut self` 方法时未静态报错的问题，以及字节码链接期 `SlicePlan`/`ArrayIter` 因结构化类型路径名为 `"[T]"`/`"[T; N]"` 导致切片方法回退 `Value` 桥接拷贝的问题。
 - 修复 AST 解释器在临时值（如 `map.into_iter().next()`、`make_vec().push(...)`、`Counter::new(1).bump(1)`、`StepIter::new(...).next()`）与原生结构体字段 place（如 `holder.range.next()`）上调用 `&self`/`&mut self` 方法时未自动借用或错误移出接收者的问题，与字节码 VM 行为保持一致。
 - 修复有符号整数最小值负字面量（如 `-128i8`、`-32768i16`、`-2147483648i32`、`-9223372036854775808i64`、`-170141183460469231731687303715884105728i128`、`-isize` 最小值及按上下文推导的无后缀 `-128` 等）在表达式、`const` 声明与 `match` 模式中被误报正操作数越界的问题，同时保留用户自定义 `Neg`、一元运算符优先级（`-128.abs()`）、双重取负（`--128i8` 溢出）及正值越界诊断语义。
 - 修复多文件 `rils.toml` 项目中跨文件固有 `impl` 实例方法（如 `c.score()`）、关联函数与构造器（如 `Counter::new(...)`、`crate::models::Counter::new(...)`、省略泛型实参的 `Boxed::new(...)`）的类型推导、泛型约束检查与 Analyzer 定义/悬停解析。

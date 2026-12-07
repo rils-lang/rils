@@ -130,14 +130,16 @@ pub(super) fn link_btree_map(
                 fallback_import,
             })
         }
-        "iter" if args.len() == 1 => {
-            let info = ref_to_map(args[0], false, VmCollectionKind::BTreeMap, layouts)?;
+        "iter" | "iter_mut" if args.len() == 1 => {
+            let mutable = member_name == "iter_mut";
+            let info = ref_to_map(args[0], mutable, VmCollectionKind::BTreeMap, layouts)?;
             let (dst_ref0_offset, dst_ref1_offset) = map_iter_dst_ref_offsets(dst, layouts)?;
             Some(MapSetPlan::BTreeMapIter {
                 key_offset: info.key_offset,
                 val_offset: info.val_offset,
                 dst_ref0_offset,
                 dst_ref1_offset,
+                mutable,
                 fallback_import,
             })
         }
@@ -923,17 +925,32 @@ impl VirtualMachine<'_> {
                 val_offset,
                 dst_ref0_offset,
                 dst_ref1_offset,
+                mutable,
                 fallback_import,
             } => {
                 let Some((vm_ref, target)) = self.deref_direct_ref(base, args[0]) else {
                     return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
+                if *mutable && !vm_ref.is_mutable() {
+                    self.exec_drop_register(base, args[0]);
+                    return Err(BytecodeError::new(
+                        "cannot mutably borrow through an immutable reference",
+                        span,
+                    ));
+                }
                 let cell = Rc::clone(unsafe { &*target.cast::<VmCollection>() }.cell());
                 let root_depth = unsafe { vm_ref.frame_depth() };
                 let root_header = extract_root_header(vm_ref);
-                let lease =
-                    unsafe { ContainerBorrowLease::new(cell, true, root_depth, root_header) }
-                        .map_err(|msg| BytecodeError::new(msg, span));
+                let parent = super::super::collections::extract_parent_lease(vm_ref);
+                let kind = if *mutable {
+                    crate::image::containers::BorrowLeaseKind::MutIterator
+                } else {
+                    crate::image::containers::BorrowLeaseKind::SharedIterator
+                };
+                let lease = unsafe {
+                    ContainerBorrowLease::new_with_kind(cell, kind, root_depth, root_header, parent)
+                }
+                .map_err(|msg| BytecodeError::new(msg, span));
                 self.exec_drop_register(base, args[0]);
                 let cursor = VmCursor::new(VmCursorState::OrderedMapBorrow {
                     lease: lease?,
@@ -943,6 +960,7 @@ impl VirtualMachine<'_> {
                     val_offset: *val_offset,
                     dst_ref0_offset: *dst_ref0_offset,
                     dst_ref1_offset: *dst_ref1_offset,
+                    mutable: *mutable,
                 });
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmCursor>(), cursor);

@@ -711,6 +711,14 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if mutable
+            && matches!(
+                self.expression_types.get(expression),
+                Some(Type::Reference { mutable: false, .. })
+            )
+        {
+            self.diagnostic("cannot mutably borrow through an immutable reference", span);
+        }
         let root_binding = place_root(expression).and_then(|(root, _)| self.lookup(&root).cloned());
         // Static references (e.g. `let s = "lit";` with `reference_region == None`) reborrow
         // as immutable `&str` without tying their lifetime to the local binding slot `s`.

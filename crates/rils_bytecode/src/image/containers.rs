@@ -134,10 +134,23 @@ impl RawCollectionData {
     }
 }
 
+/// Lease classification for a [`ContainerBorrowLease`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::image) enum BorrowLeaseKind {
+    /// Element or slice reference borrow (`&v[i]`, `&mut v[i]`, `&[T]`, `&mut [T]`).
+    Element,
+    /// Shared iterator borrow (`iter()`): blocks structural mutation AND element writes.
+    SharedIterator,
+    /// Mutable iterator borrow (`iter_mut()`): blocks structural mutation and conflicting
+    /// iterators, while permitting element writes through yielded `&mut` references.
+    MutIterator,
+}
+
 /// Heap cell storing a raw VM collection and its active element/iterator borrow counters.
 pub(in crate::image) struct RawCollectionCell {
     active_elem_borrows: Cell<u32>,
     active_iter_borrows: Cell<u32>,
+    active_mut_iter_borrows: Cell<u32>,
     pub(in crate::image) data: UnsafeCell<RawCollectionData>,
     pub(in crate::image) layouts: Rc<LayoutTable>,
 }
@@ -147,6 +160,7 @@ impl RawCollectionCell {
         Rc::new(Self {
             active_elem_borrows: Cell::new(0),
             active_iter_borrows: Cell::new(0),
+            active_mut_iter_borrows: Cell::new(0),
             data: UnsafeCell::new(data),
             layouts,
         })
@@ -154,7 +168,9 @@ impl RawCollectionCell {
 
     #[inline]
     pub(in crate::image) fn has_active_borrows(&self) -> bool {
-        self.active_elem_borrows.get() > 0 || self.active_iter_borrows.get() > 0
+        self.active_elem_borrows.get() > 0
+            || self.active_iter_borrows.get() > 0
+            || self.active_mut_iter_borrows.get() > 0
     }
 
     #[inline]
@@ -194,6 +210,11 @@ impl RawCollectionCell {
 
     #[inline]
     pub(in crate::image) fn inc_iter_borrow(&self) -> Result<(), &'static str> {
+        if self.active_mut_iter_borrows.get() > 0 {
+            return Err(
+                "cannot immutably iterate a sequence while it is mutably borrowed by an iterator",
+            );
+        }
         let next = self
             .active_iter_borrows
             .get()
@@ -207,6 +228,26 @@ impl RawCollectionCell {
     pub(in crate::image) fn dec_iter_borrow(&self) {
         self.active_iter_borrows
             .set(self.active_iter_borrows.get().saturating_sub(1));
+    }
+
+    #[inline]
+    pub(in crate::image) fn inc_mut_iter_borrow(&self) -> Result<(), &'static str> {
+        if self.has_active_borrows() {
+            return Err("cannot mutably iterate a sequence while it is already borrowed");
+        }
+        let next = self
+            .active_mut_iter_borrows
+            .get()
+            .checked_add(1)
+            .ok_or("too many active iterator references")?;
+        self.active_mut_iter_borrows.set(next);
+        Ok(())
+    }
+
+    #[inline]
+    pub(in crate::image) fn dec_mut_iter_borrow(&self) {
+        self.active_mut_iter_borrows
+            .set(self.active_mut_iter_borrows.get().saturating_sub(1));
     }
 }
 
@@ -257,7 +298,7 @@ impl VmCollection {
 #[repr(align(8))]
 pub(in crate::image) struct ContainerBorrowLease {
     pub(in crate::image) cell: Rc<RawCollectionCell>,
-    pub(in crate::image) is_iterator: bool,
+    pub(in crate::image) kind: BorrowLeaseKind,
     pub(in crate::image) root_depth: u16,
     pub(in crate::image) root_header: Option<*const BorrowHeader>,
     /// Optional parent lease when indexing through nested containers (`&v[i][j]`),
@@ -277,7 +318,12 @@ impl ContainerBorrowLease {
         root_depth: u16,
         root_header: Option<*const BorrowHeader>,
     ) -> Result<Rc<Self>, &'static str> {
-        unsafe { Self::new_nested(cell, is_iterator, root_depth, root_header, None) }
+        let kind = if is_iterator {
+            BorrowLeaseKind::SharedIterator
+        } else {
+            BorrowLeaseKind::Element
+        };
+        unsafe { Self::new_with_kind(cell, kind, root_depth, root_header, None) }
     }
 
     /// Creates a new lease optionally chaining a parent container lease (`&v[i][j]`).
@@ -291,13 +337,32 @@ impl ContainerBorrowLease {
         root_header: Option<*const BorrowHeader>,
         parent: Option<Rc<ContainerBorrowLease>>,
     ) -> Result<Rc<Self>, &'static str> {
+        let kind = if is_iterator {
+            BorrowLeaseKind::SharedIterator
+        } else {
+            BorrowLeaseKind::Element
+        };
+        unsafe { Self::new_with_kind(cell, kind, root_depth, root_header, parent) }
+    }
+
+    /// Creates a new lease with an explicit [`BorrowLeaseKind`].
+    ///
+    /// # Safety
+    /// If `root_header` is `Some(h)`, `h` must remain live for the entire lifetime of this lease.
+    pub(in crate::image) unsafe fn new_with_kind(
+        cell: Rc<RawCollectionCell>,
+        kind: BorrowLeaseKind,
+        root_depth: u16,
+        root_header: Option<*const BorrowHeader>,
+        parent: Option<Rc<ContainerBorrowLease>>,
+    ) -> Result<Rc<Self>, &'static str> {
         if let Some(h) = root_header {
             unsafe { BorrowHeader::inc_child(h)? };
         }
-        let res = if is_iterator {
-            cell.inc_iter_borrow()
-        } else {
-            cell.inc_elem_borrow()
+        let res = match kind {
+            BorrowLeaseKind::Element => cell.inc_elem_borrow(),
+            BorrowLeaseKind::SharedIterator => cell.inc_iter_borrow(),
+            BorrowLeaseKind::MutIterator => cell.inc_mut_iter_borrow(),
         };
         if let Err(err) = res {
             if let Some(h) = root_header {
@@ -307,7 +372,7 @@ impl ContainerBorrowLease {
         }
         Ok(Rc::new(Self {
             cell,
-            is_iterator,
+            kind,
             root_depth,
             root_header,
             parent,
@@ -317,10 +382,10 @@ impl ContainerBorrowLease {
 
 impl Drop for ContainerBorrowLease {
     fn drop(&mut self) {
-        if self.is_iterator {
-            self.cell.dec_iter_borrow();
-        } else {
-            self.cell.dec_elem_borrow();
+        match self.kind {
+            BorrowLeaseKind::Element => self.cell.dec_elem_borrow(),
+            BorrowLeaseKind::SharedIterator => self.cell.dec_iter_borrow(),
+            BorrowLeaseKind::MutIterator => self.cell.dec_mut_iter_borrow(),
         }
         if let Some(h) = self.root_header {
             unsafe { BorrowHeader::dec_child(h) };
@@ -383,10 +448,12 @@ pub(in crate::image) enum VmCursorState {
         slice: crate::image::borrow::VmSliceRef,
         stride: usize,
         index: usize,
+        mutable: bool,
     },
     SeqBorrow {
         lease: Rc<ContainerBorrowLease>,
         index: usize,
+        mutable: bool,
     },
     MapBorrow {
         lease: Rc<ContainerBorrowLease>,
@@ -395,6 +462,7 @@ pub(in crate::image) enum VmCursorState {
         val_offset: u32,
         dst_ref0_offset: u32,
         dst_ref1_offset: u32,
+        mutable: bool,
     },
     OrderedSetBorrow {
         lease: Rc<ContainerBorrowLease>,
@@ -409,6 +477,7 @@ pub(in crate::image) enum VmCursorState {
         val_offset: u32,
         dst_ref0_offset: u32,
         dst_ref1_offset: u32,
+        mutable: bool,
     },
     SeqOwned {
         cell: Rc<RawCollectionCell>,

@@ -132,7 +132,8 @@ fn generate(
                     {
                     use rils_builtins::TypePattern;
                     super::super::sequence_access::with_borrowed_sequence(arguments, &SCHEMA, #method_name, #item_pattern, |storage| {
-                        #receiver::<#(#generics,)* _>::with_storage(storage).#name()
+                        let mut target = #receiver::<#(#generics,)* _>::with_storage(storage);
+                        target.#name()
                     })
                     }
                 },
