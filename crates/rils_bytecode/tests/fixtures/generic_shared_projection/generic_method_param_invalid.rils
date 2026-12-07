@@ -1,0 +1,18 @@
+struct Reader {
+    tag: i32,
+}
+
+impl Reader {
+    fn read<T: Copy>(&self, input: &(T,)) -> T {
+        input.0
+    }
+}
+
+{
+    let reader = Reader { tag: 0 };
+    let mut value = 1;
+    let pair = (&mut value,);
+    let alias = reader.read(&pair);
+    *alias = 42;
+    value
+}

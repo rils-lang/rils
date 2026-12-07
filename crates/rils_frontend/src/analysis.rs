@@ -945,13 +945,19 @@ impl Analyzer {
             std::mem::take(&mut self.owner_ids),
         );
         for pending in deferred_projections {
-            let Some(body) = def_map
-                .resolution(pending.owner_name)
-                .and_then(|definition| def_map.body(definition))
-            else {
+            let definition = match &pending.owner {
+                crate::ownership::PendingOwner::Function(span) => def_map.resolution(*span),
+                crate::ownership::PendingOwner::Method {
+                    source_method,
+                    name_span,
+                } => def_map
+                    .method_resolution(source_method)
+                    .or_else(|| def_map.resolution(*name_span)),
+            };
+            let Some(body) = definition.and_then(|definition| def_map.body(definition)) else {
                 self.result.diagnostics.push(AnalysisDiagnostic::error(
                     "generic projection has no source function identity",
-                    pending.owner_name,
+                    pending.owner.span(),
                 ));
                 continue;
             };

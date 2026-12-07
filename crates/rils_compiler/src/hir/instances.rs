@@ -318,9 +318,11 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(instance) = self.generated.instances.borrow().get(&key) {
             return Ok(*instance);
         }
-        if let Some(body) = self
-            .def_map
-            .resolution(declaration.name_span)
+        if let Some(body) = declaration
+            .source_method
+            .as_ref()
+            .and_then(|method| self.def_map.method_resolution(method))
+            .or_else(|| self.def_map.resolution(declaration.name_span))
             .and_then(|definition| self.def_map.body(definition))
             && let Some(constraints) = self.generated.shared_projections.get(&body)
         {

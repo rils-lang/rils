@@ -45,7 +45,12 @@ fn visit_mutable_reference(
             visit_mutable_reference(declarations, module, ok, clone, visiting)
                 || visit_mutable_reference(declarations, module, err, clone, visiting)
         }
-        Type::Named { .. } => {
+        Type::Named { name, arguments } => {
+            if !declarations.is_declared_type(name) && !arguments.is_empty() {
+                return arguments.iter().any(|argument| {
+                    visit_mutable_reference(declarations, module, argument, clone, visiting)
+                });
+            }
             if clone && !declarations.has_derived_builtin_trait(&ty, "Clone") {
                 return false;
             }
@@ -62,6 +67,95 @@ fn visit_mutable_reference(
         }
         _ => false,
     }
+}
+
+pub(crate) fn is_unresolved_root_type(
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    ty: &Type,
+) -> bool {
+    match ty {
+        Type::Unknown
+        | Type::Variable(_)
+        | Type::BoundVariable { .. }
+        | Type::Associated { .. } => true,
+        Type::Named { name, .. } => {
+            !declarations.is_declared_type(name)
+                && !declarations.is_host_type(name)
+                && crate::standard_library::builtin_type_name(name).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Return whether any inspectable type component remains unresolved, preventing
+/// static proof that no mutable reference can leak through a shared reference.
+pub(crate) fn contains_unresolved_type(
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
+    ty: &Type,
+    clone: bool,
+) -> bool {
+    fn visit(
+        declarations: &crate::semantic::DeclarationTypeResolver,
+        module: &[String],
+        ty: &Type,
+        clone: bool,
+        visiting: &mut HashSet<Type>,
+    ) -> bool {
+        let ty = declarations.resolve(ty, module);
+        match &ty {
+            Type::Unknown
+            | Type::Variable(_)
+            | Type::BoundVariable { .. }
+            | Type::Associated { .. } => true,
+            Type::Reference { mutable, .. } => {
+                // A concrete shared or mutable reference is already decided by
+                // `visit_mutable_reference`; its inner type does not make the
+                // reference itself unresolved.
+                let _ = mutable;
+                false
+            }
+            Type::Tuple(elements) => elements
+                .iter()
+                .any(|item| visit(declarations, module, item, clone, visiting)),
+            Type::Array { element, .. }
+            | Type::ArrayParameter { element, .. }
+            | Type::Slice(element)
+            | Type::Option(element) => visit(declarations, module, element, clone, visiting),
+            Type::Result(ok, err) => {
+                visit(declarations, module, ok, clone, visiting)
+                    || visit(declarations, module, err, clone, visiting)
+            }
+            Type::Named { name, arguments } => {
+                if declarations.is_host_type(name) {
+                    return false;
+                }
+                if !declarations.is_declared_type(name) {
+                    if crate::standard_library::builtin_type_name(name).is_none() {
+                        return true;
+                    }
+                    return arguments
+                        .iter()
+                        .any(|argument| visit(declarations, module, argument, clone, visiting));
+                }
+                if clone && !declarations.has_derived_builtin_trait(&ty, "Clone") {
+                    return false;
+                }
+                if visiting.len() >= 64 || !visiting.insert(ty.clone()) {
+                    return false;
+                }
+                let mut unresolved = false;
+                declarations.copy_types().fields_satisfy(&ty, |field| {
+                    unresolved |= visit(declarations, module, field, clone, visiting);
+                    true
+                });
+                visiting.remove(&ty);
+                unresolved
+            }
+            _ => false,
+        }
+    }
+    visit(declarations, module, ty, clone, &mut HashSet::new())
 }
 
 impl Checker<'_> {
@@ -169,6 +263,25 @@ impl Checker<'_> {
         }) {
             self.diagnostic(
                 "cannot clone a mutable reference through a shared reference",
+                expression.span(),
+            );
+        } else if self.deferred_owner.is_none()
+            && let Some(owner) = &owner
+            && contains_unresolved_type(
+                self.declaration_types,
+                &self.module_path,
+                &owner.substitute(&self.generic_assumptions),
+                true,
+            )
+        {
+            let resolved = self.declaration_types.resolve(
+                &owner.substitute(&self.generic_assumptions),
+                &self.module_path,
+            );
+            self.diagnostic(
+                format!(
+                    "cannot verify shared reference permissions for unresolved type `{resolved}`"
+                ),
                 expression.span(),
             );
         }
@@ -321,11 +434,46 @@ impl Checker<'_> {
         let Some(ty) = self.expression_types.get(expression) else {
             return;
         };
-        if self.carries_mutable_reference(ty) && shared_path(self, expression) {
+        let is_shared = shared_path(self, expression);
+        if self.carries_mutable_reference(ty) && is_shared {
             self.diagnostic(
                 "cannot extract a mutable reference through a shared reference",
                 expression.span(),
             );
+        } else if self.deferred_owner.is_none()
+            && is_shared
+            && contains_unresolved_type(
+                self.declaration_types,
+                &self.module_path,
+                &ty.substitute(&self.generic_assumptions),
+                false,
+            )
+        {
+            // When a member lookup on a resolved nominal type fails, type
+            // inference already reports the missing member at the field token.
+            let missing_member_on_resolved_owner = matches!(ty, Type::Unknown)
+                && matches!(expression, Expr::Member { object, .. }
+                if self.expression_types.get(object).is_some_and(|owner| {
+                    let mut current = self.declaration_types.resolve(
+                        &owner.substitute(&self.generic_assumptions),
+                        &self.module_path,
+                    );
+                    while let Type::Reference { inner, .. } = current {
+                        current = *inner;
+                    }
+                    !is_unresolved_root_type(self.declaration_types, &current)
+                }));
+            if !missing_member_on_resolved_owner {
+                let resolved = self
+                    .declaration_types
+                    .resolve(&ty.substitute(&self.generic_assumptions), &self.module_path);
+                self.diagnostic(
+                    format!(
+                        "cannot verify shared reference permissions for unresolved type `{resolved}`"
+                    ),
+                    expression.span(),
+                );
+            }
         }
     }
 }

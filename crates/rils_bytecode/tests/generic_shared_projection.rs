@@ -8,6 +8,8 @@ fn generic_shared_projection_allows_safe_instances() {
         include_str!("fixtures/generic_shared_projection/deref_valid.rils"),
         include_str!("fixtures/generic_shared_projection/clone_valid.rils"),
         include_str!("fixtures/generic_shared_projection/clone_method_valid.rils"),
+        include_str!("fixtures/generic_shared_projection/generic_method_valid.rils"),
+        include_str!("fixtures/generic_shared_projection/local_generic_valid.rils"),
     ] {
         let interpreted = rils_runtime::eval_value(source).unwrap();
         let module = compile(source).unwrap();
@@ -77,6 +79,9 @@ fn generic_shared_projection_rejects_mutable_reference_instances() {
     for source in [
         include_str!("fixtures/generic_shared_projection/invalid.rils"),
         include_str!("fixtures/generic_shared_projection/multiple_instances.rils"),
+        include_str!("fixtures/generic_shared_projection/generic_method_invalid.rils"),
+        include_str!("fixtures/generic_shared_projection/generic_method_param_invalid.rils"),
+        include_str!("fixtures/generic_shared_projection/local_generic_invalid.rils"),
     ] {
         let error = compile(source)
             .err()

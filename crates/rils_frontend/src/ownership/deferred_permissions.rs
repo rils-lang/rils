@@ -25,23 +25,46 @@ pub struct SharedProjectionStep {
     pub explicit_dereference: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum PendingOwner {
+    Function(Span),
+    Method {
+        source_method: crate::semantic::SourceMethodId,
+        name_span: Span,
+    },
+}
+
+impl PendingOwner {
+    pub(crate) fn span(&self) -> Span {
+        match self {
+            Self::Function(span)
+            | Self::Method {
+                name_span: span, ..
+            } => *span,
+        }
+    }
+}
+
 pub(crate) struct PendingProjection {
-    pub owner_name: Span,
+    pub owner: PendingOwner,
     pub constraint: SharedProjectionConstraint,
 }
 
-/// Report only proven violations. Unresolved types remain unchecked here;
-/// runtime checks cover visible children but cannot inspect arbitrary opaque
-/// native or host payloads.
+/// Check shared-reference extraction and cloning permissions once concrete type
+/// arguments are known. Both proven mutable-reference leaks and remaining
+/// unresolved types on a shared path (or unresolved receivers hiding a mutable
+/// reference) are rejected statically.
 pub fn check_shared_projection(
     declarations: &crate::semantic::DeclarationTypeResolver,
     constraint: &SharedProjectionConstraint,
     bindings: &HashMap<String, Type>,
 ) -> Option<AnalysisDiagnostic> {
-    let (shared, message) = match &constraint.access {
+    let mut unresolved_step = false;
+    let (shared, message, clone) = match &constraint.access {
         SharedAccess::Clone => (
             true,
             "cannot clone a mutable reference through a shared reference",
+            true,
         ),
         SharedAccess::Projection(path) => (
             path.iter().any(|step| {
@@ -49,37 +72,80 @@ pub fn check_shared_projection(
                     &step.object_type.substitute(bindings),
                     &constraint.module_path,
                 );
-                while let Type::Reference { mutable, inner } = ty {
-                    if !mutable {
-                        return true;
-                    }
-                    if step.explicit_dereference {
+                let mut visited = HashSet::new();
+                for _ in 0..32 {
+                    if !visited.insert(ty.to_string()) {
                         break;
                     }
-                    ty = *inner;
+                    if let Type::Reference { mutable, inner } = ty {
+                        if !mutable {
+                            return true;
+                        }
+                        if step.explicit_dereference {
+                            break;
+                        }
+                        ty = *inner;
+                    } else if let Some(inner) = declarations.deref_target(&ty) {
+                        if !declarations.implements_deref_mut(&ty) {
+                            return true;
+                        }
+                        if step.explicit_dereference {
+                            break;
+                        }
+                        ty = inner;
+                    } else {
+                        if super::reference_permissions::is_unresolved_root_type(declarations, &ty)
+                        {
+                            unresolved_step = true;
+                        }
+                        break;
+                    }
                 }
                 false
             }),
             "cannot extract a mutable reference through a shared reference",
+            false,
         ),
     };
     let value_type = constraint.value_type.substitute(bindings);
-    let carries = match &constraint.access {
-        SharedAccess::Clone => super::reference_permissions::clone_carries_mutable_reference(
+    let carries = if clone {
+        super::reference_permissions::clone_carries_mutable_reference(
             declarations,
             &constraint.module_path,
             &value_type,
-        ),
-        SharedAccess::Projection(_) => {
-            carries_mutable_reference(declarations, &constraint.module_path, &value_type)
-        }
+        )
+    } else {
+        carries_mutable_reference(declarations, &constraint.module_path, &value_type)
     };
-    (shared && carries).then(|| AnalysisDiagnostic::error(message, constraint.span))
+    if shared && carries {
+        return Some(AnalysisDiagnostic::error(message, constraint.span));
+    }
+    if shared
+        && super::reference_permissions::contains_unresolved_type(
+            declarations,
+            &constraint.module_path,
+            &value_type,
+            clone,
+        )
+    {
+        let resolved = declarations.resolve(&value_type, &constraint.module_path);
+        return Some(AnalysisDiagnostic::error(
+            format!("cannot verify shared reference permissions for unresolved type `{resolved}`"),
+            constraint.span,
+        ));
+    }
+    if !shared && carries && unresolved_step {
+        return Some(AnalysisDiagnostic::error(
+            "cannot verify shared reference permissions through an unresolved receiver type",
+            constraint.span,
+        ));
+    }
+    None
 }
 
 impl Checker<'_> {
     pub(super) fn record_shared_projection(&mut self, expression: &Expr) {
-        let Some(owner_name) = self.deferred_owner else {
+        let Some(owner) = self.deferred_owner.clone() else {
             return;
         };
         let Some(value_type) = self.expression_types.get(expression).cloned() else {
@@ -110,7 +176,7 @@ impl Checker<'_> {
             .id(expression)
             .expect("checked projection belongs to the indexed program");
         self.deferred_projections.push(PendingProjection {
-            owner_name,
+            owner,
             constraint: SharedProjectionConstraint {
                 expression: expression_id,
                 span: expression.span(),
@@ -121,8 +187,8 @@ impl Checker<'_> {
         });
     }
 
-    pub(super) fn record_shared_clone(&mut self, expression: &Expr, owner: &Type) {
-        let Some(owner_name) = self.deferred_owner else {
+    pub(super) fn record_shared_clone(&mut self, expression: &Expr, owner_type: &Type) {
+        let Some(owner) = self.deferred_owner.clone() else {
             return;
         };
         let expression_id = self
@@ -130,12 +196,12 @@ impl Checker<'_> {
             .id(expression)
             .expect("checked clone belongs to the indexed program");
         self.deferred_projections.push(PendingProjection {
-            owner_name,
+            owner,
             constraint: SharedProjectionConstraint {
                 expression: expression_id,
                 span: expression.span(),
                 module_path: self.module_path.clone(),
-                value_type: owner.clone(),
+                value_type: owner_type.clone(),
                 access: SharedAccess::Clone,
             },
         });
