@@ -10,6 +10,8 @@ mod incremental;
 mod limits;
 #[path = "cli_smoke/output.rs"]
 mod output;
+#[path = "cli_smoke/prune.rs"]
+mod prune;
 
 fn temporary_directory() -> std::path::PathBuf {
     let nonce = SystemTime::now()

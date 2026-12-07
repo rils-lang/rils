@@ -103,6 +103,9 @@ Rils 的执行后端分为两条路径：树遍历解释器负责快速验证完
   - **单次前端分析与依赖感知 `ModuleCache`**：在 `ProjectSources` 首次分析前幂等挂载标准库字节码 `impl`（无 trait 默认方法展开时完全免除第二遍全项目前端分析），`ProjectSources::analyze_project` 接入 `CompilationSession::analyze_project_cached`，并将 `ModuleCache` 扩展为同时支持 `impl` 方法体/内联 `mod` 豁免以及基于模块导入/路径依赖图的细粒度失效（新增函数、修改签名或位置偏移时仅重分析变更模块及其传递引用方，无关兄弟模块与导出表条目保持命中）；`sync_file_modules` 跳过未修改文件的重解析。
   - **Tier 2 可重定位逐函数 MIR 缓存与 `.rilsmir` 磁盘持久化（`FunctionUnitCache`）**：在 `rils_compiler` 中按逐函数键（全局 trait/impl 头哈希、单文件作用域哈希、规范函数名、函数签名、源码位置与归一化函数体 AST）缓存非泛型 `MirFunction` 及归属局部闭包，并记录逐单元依赖签名与重定位表（直接被调函数、引用类型、`const`/`static` 模块槽位、源码 `SourceId`、泛型模板实例化、原生/宿主导入需求与副作用）。即使新增/删除函数、修改某模块签名或结构体字段，未受影响的模块与 `[dependencies]` 依赖包仍可直接复用并重定位 `FunctionId`/`TypeId`/`module_slot`/`SourceId`（泛型模板始终按需重单态化）。启用 `--cache-dir` 时，缓存通过显式版本化、带 CRC32 校验与严格边界检查的二进制格式持久化至 `<cache_dir>/mir_units/<hash>.rilsmir`，支持冷启动进程复用并在损坏时静默回退重编。
   - **CLI 与写保护（Write-if-Changed）**：`rils compile` 与 `rils library compile` 新增 `--cache-dir <DIR>`；命中且目标文件字节未变时跳过覆盖写入（保留目标文件 mtime，避免 Unity `AssetPostprocessor` 无效重导）。
+- **字节码自动裁剪（Tree Shaking：`BytecodeModule::prune` / `prune_with_stats` / `RilsLibrary::prune`）**：不改变 `.rilsbc` v9 磁盘格式，按根集合区分两种裁剪策略并在压缩重排全部索引后强制通过完整 `verify` 与原生链接：
+  - **库与宿主多入口模式（`PruneMode::Library` / `--prune-library` / `rils library compile --prune`）**：以 `entry`、全部 `pub fn` 及可选 `--keep-trait <TRAIT>` 为根，剔除不可达的私有函数、私有模块文件、死类型、死 trait 实现、死迭代器、未引用静态数据槽及冗余导入。
+  - **闭环可执行模式（`PruneMode::Executable` / `--prune`）**：仅以 `entry`、显式白名单 `--keep-export <NAME>`（未知或非公开函数直接报错）及可选 `--keep-trait <TRAIT>` 为根做完整可达性分析，进一步剔除未使用的 `pub fn`、仅被死路径引用的能力导入（如 `std::fs`）与未引用源文件，并同步重排静态数据槽与入口动态模块槽位；可与 `--strip` 及 `--cache-dir` 组合使用。
 - **同 VM 可重入原生与 trait 回调**：原生回调（如 `Option::map`、`Iterator` 适配器）与上下文 trait 回调（`Hash`/`PartialEq`/`Ord`/`Display`/`Debug` 等）直接在同一 `VirtualMachine` 的帧栈上压帧执行并共享统一的 `max_steps` / `max_call_depth` 预算，不再每次回调新建嵌套 `VirtualMachine` 或为内部 trait 回调包装临时 `BytecodeFunctionValue`。
 
 Option/Result 的普通方法使用共享的签名生成桥接：`CallNative` 将拥有型参数交给原生转换，再调用标准库方法体（VM 链接期将热路径进一步特化为 `VmOp::CallNativeRaw`）。返回 sum 直接保留原生布局及声明；`take/replace` 通过同一可变视图访问局部、字段和集合元素，保留借用记录并拒绝替换有存活子引用的父值。VM 不另写方法分派或失败分支，方法错误保留调用源码范围；IO/FS 原生结果保留两侧类型及构造处的声明。
@@ -362,8 +365,9 @@ CLI 入口为：
 ```console
 rils compile scripts/main.rils -o scripts/main.rilsbc
 rils compile --cache-dir .rils-cache scripts/main.rils -o scripts/main.rilsbc
-rils compile --strip scripts/main.rils -o scripts/main-stripped.rilsbc
-rils library compile --cache-dir .rils-cache path/to/lib -o lib.rilslib
+rils compile --prune --keep-export main::tick --strip scripts/main.rils -o scripts/main-release.rilsbc
+rils compile --prune-library --keep-trait Behavior scripts/lib.rils -o scripts/lib.rilsbc
+rils library compile --cache-dir .rils-cache --prune path/to/lib -o lib.rilslib
 rils verify scripts/main.rilsbc
 rils run scripts/main.rilsbc
 rils run scripts/main.rils

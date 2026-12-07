@@ -30,6 +30,7 @@ mod instruction;
 pub mod layout;
 mod native_import;
 mod operators;
+mod prune;
 mod raw_native;
 mod raw_ops;
 mod typed_host;
@@ -56,6 +57,7 @@ pub use layout::{
     SlotPlan, VariantCaseLayout, VmLayout, VmLayoutKind,
 };
 use operators::*;
+pub use prune::{PruneMode, PruneOptions, PruneStats};
 pub use rils_native::{
     RawCursorVTable, RawLayoutView, RawNativeError, RawNativeFn, RawSlot, RawVmContext,
 };

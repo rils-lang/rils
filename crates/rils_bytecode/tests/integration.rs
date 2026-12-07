@@ -73,6 +73,7 @@ mod partial_order_contracts;
 mod prelude_scope;
 mod primitive_default;
 mod project_defaults;
+mod prune;
 mod receiver_identity;
 mod recursive_layouts;
 mod reference_projection;
