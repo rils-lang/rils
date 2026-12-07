@@ -14,8 +14,13 @@ use crate::image::{LayoutTable, borrow::BorrowHeader};
 pub(in crate::image) mod cursor_impls;
 pub(in crate::image) mod hash_table;
 pub(in crate::image) mod key_ops;
+mod lazy_cursor;
 pub(in crate::image) mod ordered_buf;
 pub(in crate::image) mod raw_buf;
+
+pub(in crate::image) use lazy_cursor::{
+    VmLazyAdapter, VmLazyKind, VmLazySource, lazy_adapter_to_value,
+};
 
 use hash_table::RawHashTable;
 use ordered_buf::RawOrderedTable;
@@ -491,6 +496,8 @@ pub(in crate::image) enum VmCursorState {
         chunk_idx: usize,
         elem_idx: usize,
     },
+    /// Pull-based lazy iterator adapter (`take`/`skip`/`enumerate`/`map`/`filter`/`filter_map`).
+    Lazy(Box<VmLazyAdapter>),
     /// Seamless fallback wrapping any legacy `Value`-based `NativeCursor` or `BytecodeIteratorValue`.
     Dynamic(Box<Value>),
 }

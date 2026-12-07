@@ -1,0 +1,16 @@
+fn check() {
+    let mut v: Vec<i32> = Vec::new();
+    v.push(1);
+    let owned = "moved".to_string();
+    fn consume_once(x: i32) -> i32 {
+        let consumed = owned;
+        if consumed.len() > 0usize {
+            x + 1
+        } else {
+            x
+        }
+    }
+    let _ = v.into_iter().map(consume_once);
+}
+
+check()

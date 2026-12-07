@@ -1,0 +1,307 @@
+use core::cell::Cell;
+
+let PULLS: Cell<i32> = Cell::new(0);
+let MAP_CALLS: Cell<i32> = Cell::new(0);
+let FILTER_CALLS: Cell<i32> = Cell::new(0);
+
+struct CountingIter {
+    current: i32,
+    limit: i32,
+}
+
+impl Iterator for CountingIter {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.current >= self.limit {
+            None
+        } else {
+            let value = self.current;
+            self.current = self.current + 1;
+            PULLS.set(PULLS.get() + 1);
+            Some(value)
+        }
+    }
+}
+
+struct OverrideTake {
+    value: i32,
+}
+
+impl Iterator for OverrideTake {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        let out = self.value;
+        self.value = self.value + 1;
+        Some(out)
+    }
+
+    fn take(self, count: usize) -> Iter<i32> {
+        let mut out: Vec<i32> = Vec::new();
+        let bonus = if count == 3usize { 300 } else { 0 };
+        out.push(self.value + bonus);
+        out.into_iter().take(1usize)
+    }
+}
+
+fn check_true_laziness() -> bool {
+    PULLS.set(0);
+    MAP_CALLS.set(0);
+    FILTER_CALLS.set(0);
+
+    fn scale_and_count(x: i32) -> i32 {
+        MAP_CALLS.set(MAP_CALLS.get() + 1);
+        x * 10
+    }
+
+    fn keep_even_tens(x: &i32) -> bool {
+        FILTER_CALLS.set(FILTER_CALLS.get() + 1);
+        *x % 20 == 0
+    }
+
+    let mut pipeline = CountingIter {
+        current: 1,
+        limit: 1000000,
+    }
+    .map(scale_and_count)
+    .filter(keep_even_tens)
+    .skip(1usize)
+    .take(2usize)
+    .enumerate();
+
+    // Zero work before the first `.next()`
+    let zero_before = PULLS.get() == 0 && MAP_CALLS.get() == 0 && FILTER_CALLS.get() == 0;
+
+    // 1st yielded item: skips 20 (pulls 1,2), yields 40 (pulls 3,4) => (0usize, 40)
+    let first = pipeline.next();
+    let after_first = PULLS.get() == 4 && MAP_CALLS.get() == 4 && FILTER_CALLS.get() == 4;
+
+    // 2nd yielded item: yields 60 (pulls 5,6) => (1usize, 60)
+    let second = pipeline.next();
+    let after_second = PULLS.get() == 6 && MAP_CALLS.get() == 6 && FILTER_CALLS.get() == 6;
+
+    // 3rd `.next()`: take(2) is exhausted, MUST NOT pull upstream again!
+    let third = pipeline.next();
+    let after_third = PULLS.get() == 6 && MAP_CALLS.get() == 6 && FILTER_CALLS.get() == 6;
+
+    // take(0) must never pull upstream
+    PULLS.set(0);
+    let mut empty = CountingIter {
+        current: 0,
+        limit: 100,
+    }
+    .take(0usize);
+    let take_zero_ok = empty.next().is_none() && PULLS.get() == 0;
+
+    zero_before
+        && first == Some((0usize, 40))
+        && after_first
+        && second == Some((1usize, 60))
+        && after_second
+        && third.is_none()
+        && after_third
+        && take_zero_ok
+}
+
+fn check_huge_ranges_and_filter_map() -> bool {
+    fn div_by_7(x: &i32) -> bool {
+        *x % 7 == 0
+    }
+
+    fn triple_ten(x: i32) -> Option<i32> {
+        if x % 3 == 0 {
+            Some(x * 10)
+        } else {
+            None
+        }
+    }
+
+    let skipped = (0..1000000000).skip(5usize).take(3usize).collect_vec();
+    let filtered = (0..1000000000)
+        .filter(div_by_7)
+        .skip(2usize)
+        .take(3usize)
+        .collect_vec();
+    let mapped = (0..1000000000)
+        .filter_map(triple_ten)
+        .take(3usize)
+        .collect_vec();
+
+    let mut for_idx_sum = 0usize;
+    let mut for_val_sum = 0;
+    for pair in (10..1000000000).skip(2usize).take(3usize).enumerate() {
+        for_idx_sum = for_idx_sum + pair.0;
+        for_val_sum = for_val_sum + pair.1;
+    }
+
+    skipped.len() == 3usize
+        && skipped[0usize] == 5
+        && skipped[2usize] == 7
+        && filtered.len() == 3usize
+        && filtered[0usize] == 14
+        && filtered[1usize] == 21
+        && filtered[2usize] == 28
+        && mapped.len() == 3usize
+        && mapped[0usize] == 0
+        && mapped[1usize] == 30
+        && mapped[2usize] == 60
+        && for_idx_sum == 3usize
+        && for_val_sum == 39
+}
+
+fn check_owned_borrowed_and_alignment() -> bool {
+    fn longer_than_two(s: &string) -> bool {
+        s.len() > 2usize
+    }
+
+    fn at_least_ten(x: & &mut i32) -> bool {
+        **x >= 10
+    }
+
+    // Non-Copy strings without cloning
+    let mut words: Vec<string> = Vec::new();
+    words.push("a".to_string());
+    words.push("hello".to_string());
+    words.push("to".to_string());
+    words.push("world".to_string());
+    words.push("extra".to_string());
+    let picked = words
+        .into_iter()
+        .filter(longer_than_two)
+        .take(2usize)
+        .collect_vec();
+
+    // Mutable borrowed iteration mutated lazily in place
+    let mut nums: Vec<i32> = Vec::new();
+    nums.push(5);
+    nums.push(10);
+    nums.push(20);
+    nums.push(30);
+    for x in nums.iter_mut().filter(at_least_ten).take(2usize) {
+        *x = *x + 1;
+    }
+
+    // HashMap::iter_mut with lazy take(1)
+    let mut scores: HashMap<string, i32> = HashMap::new();
+    scores.insert("a".to_string(), 10);
+    scores.insert("b".to_string(), 20);
+    for entry in scores.iter_mut().take(1usize) {
+        *entry.1 = *entry.1 + 5;
+    }
+    let map_sum = scores.get_cloned("a").unwrap() + scores.get_cloned("b").unwrap();
+
+    // String split + VecDeque::iter + 16-byte aligned i128 enumerate
+    let mut parts_len = 0usize;
+    for part in "one,two,three,four".split(",").skip(1usize).take(2usize) {
+        parts_len = parts_len + part.len();
+    }
+
+    let mut deque: VecDeque<i32> = VecDeque::new();
+    deque.push_back(7);
+    deque.push_back(8);
+    let mut deque_idx_sum = 0usize;
+    let mut deque_val_sum = 0;
+    for pair in deque.iter().enumerate() {
+        deque_idx_sum = deque_idx_sum + pair.0;
+        deque_val_sum = deque_val_sum + *pair.1;
+    }
+
+    let mut big: Vec<i128> = Vec::new();
+    big.push(100i128);
+    big.push(200i128);
+    let big_pairs = big.into_iter().enumerate().collect_vec();
+
+    picked.len() == 2usize
+        && picked[0usize] == "hello"
+        && picked[1usize] == "world"
+        && nums[0usize] == 5
+        && nums[1usize] == 11
+        && nums[2usize] == 21
+        && nums[3usize] == 30
+        && map_sum == 35
+        && parts_len == 8usize
+        && deque_idx_sum == 1usize
+        && deque_val_sum == 15
+        && big_pairs.len() == 2usize
+        && big_pairs[0usize].0 == 0usize
+        && big_pairs[0usize].1 == 100i128
+        && big_pairs[1usize].0 == 1usize
+        && big_pairs[1usize].1 == 200i128
+}
+
+fn check_ufcs_override_last_and_value_bridge() -> bool {
+    fn add_ref(acc: i32, x: &i32) -> i32 {
+        acc + *x
+    }
+
+    fn times_three(x: i32) -> i32 {
+        x * 3
+    }
+
+    fn is_odd(x: &i32) -> bool {
+        *x % 2 == 1
+    }
+
+    let mut v: Vec<i32> = Vec::new();
+    v.push(2);
+    v.push(4);
+    v.push(6);
+    let ufcs_sum = Iterator::take(v.iter(), 2usize).fold(0, add_ref);
+
+    PULLS.set(0);
+    let ufcs_custom = Iterator::map(
+        CountingIter {
+            current: 1,
+            limit: 100,
+        },
+        times_three
+    )
+    .take(2usize)
+    .collect_vec();
+    let ufcs_pulls_ok = PULLS.get() == 2;
+
+    // Override of a native-default adapter still takes priority
+    let overridden = OverrideTake { value: 7 }.take(3usize).collect_vec();
+
+    // O(1)-space last()
+    let last_odd = (1..10).filter(is_odd).last();
+    let last_empty = (1..1).last();
+
+    // Crossing Option and function return boundaries preserves laziness
+    fn make_lazy_pipeline() -> Iter<i32> {
+        fn add_one(x: i32) -> i32 {
+            x + 1
+        }
+        CountingIter {
+            current: 10,
+            limit: 1000,
+        }
+        .map(add_one)
+        .take(2usize)
+    }
+
+    PULLS.set(0);
+    let stored = (make_lazy_pipeline(), 99);
+    let lazy_in_tuple = PULLS.get() == 0 && stored.1 == 99;
+    let popped = stored.0.collect_vec();
+    let after_pop_ok =
+        PULLS.get() == 2 && popped.len() == 2usize && popped[0usize] == 11 && popped[1usize] == 12;
+
+    ufcs_sum == 6
+        && ufcs_custom.len() == 2usize
+        && ufcs_custom[0usize] == 3
+        && ufcs_custom[1usize] == 6
+        && ufcs_pulls_ok
+        && overridden.len() == 1usize
+        && overridden[0usize] == 307
+        && last_odd == Some(9)
+        && last_empty.is_none()
+        && lazy_in_tuple
+        && after_pop_ok
+}
+
+check_true_laziness()
+    && check_huge_ranges_and_filter_map()
+    && check_owned_borrowed_and_alignment()
+    && check_ufcs_override_last_and_value_bridge()

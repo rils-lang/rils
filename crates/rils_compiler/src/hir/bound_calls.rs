@@ -147,12 +147,10 @@ impl<'a> FunctionLowerer<'a> {
             Type::Reference { inner, .. } => inner.as_ref(),
             target => target,
         };
-        if matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
-        {
-            return None;
-        }
-        if let Some(declaration) =
-            rils_frontend::standard_library::builtin_member_for_type(target, member)
+        let is_declared = matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name));
+        if !is_declared
+            && let Some(declaration) =
+                rils_frontend::standard_library::builtin_member_for_type(target, member)
         {
             let symbol = declaration.native_symbol?;
             return Some(rils_frontend::semantic::ResolvedCall::Native {
@@ -160,10 +158,13 @@ impl<'a> FunctionLowerer<'a> {
                 receiver: declaration.receiver,
             });
         }
-        let candidates =
+        let candidates: Vec<_> =
             rils_frontend::standard_library::native_trait_method_candidates(member, |owner| {
                 self.declaration_types.implements_trait(target, owner)
-            });
+            })
+            .into_iter()
+            .filter(|(_, decl)| !is_declared || (!decl.required && decl.native_bridge))
+            .collect();
         let defaults =
             rils_frontend::standard_library::builtin_trait_default_candidates(member, |owner| {
                 self.declaration_types.implements_trait(target, owner)

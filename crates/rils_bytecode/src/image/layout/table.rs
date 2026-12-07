@@ -1388,9 +1388,10 @@ impl LayoutTableBuilder<'_> {
                     || self.type_contains_refs_inner(err, visited, visited_defs)
             }
             Type::Named { name, arguments } => {
-                if arguments
-                    .iter()
-                    .any(|arg| self.type_contains_refs_inner(arg, visited, visited_defs))
+                if matches!(name.as_str(), "Iter" | "core::iter::Iter")
+                    || arguments
+                        .iter()
+                        .any(|arg| self.type_contains_refs_inner(arg, visited, visited_defs))
                 {
                     true
                 } else if let Some(def) = self.linked_types.iter().find(|def| match def {

@@ -464,6 +464,7 @@ impl Checker<'_> {
                                 && receiver.is_none()
                                 && !value.loans.is_empty()
                                 && self.loans[value.loans[0].0 as usize].mutable
+                                && matches!(&arguments[0], Expr::Borrow { mutable: true, .. })
                             {
                                 discarded_loans.push(value.loans[0]);
                                 result_loans.extend_from_slice(&value.loans[1..]);
@@ -510,7 +511,17 @@ impl Checker<'_> {
                         }
                     }
                     if let Some(ref recv) = receiver {
+                        let receiver_is_mut_borrow = matches!(
+                            callee.as_ref(),
+                            Expr::Member { object, name, .. }
+                                if self.receiver_mode(
+                                    self.expression_types.get(object),
+                                    name,
+                                    Some(arguments),
+                                ) == Some(ReceiverMode::Mutable)
+                        );
                         if is_container_extract
+                            && receiver_is_mut_borrow
                             && !recv.loans.is_empty()
                             && self.loans[recv.loans[0].0 as usize].mutable
                         {

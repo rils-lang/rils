@@ -1,17 +1,38 @@
-//! Tier 2 raw plans for zero-boxing string iterators (`split`, `chars`, `bytes`, `lines`)
+//! Tier 2 raw plans for zero-boxing string iterators (`split`, `chars`, `bytes`, `lines`),
+//! lazy iterator adapters (`take`, `skip`, `enumerate`, `map`, `filter`, `filter_map`),
 //! and cursor `.next()` calls (`Iter::next`, `*IntoIter::next`, `Iterator::next`).
 
-use std::ptr;
+use std::{ptr, rc::Rc};
 
+use rils_execution::value::callable::CallableKind;
 use rils_native::LayoutId;
 
-use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
-    borrow::VmStrRef,
-    containers::{SPLIT_EMPTY, SPLIT_SINGLE_BYTE, VmCursor, VmCursorState},
-    raw_ops,
-    vm_op::{DirectLocalBorrow, SlotRef},
+use crate::{
+    image::{
+        BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
+        borrow::{HeapTempGuard, VmCallable, VmStrRef},
+        bridge::{self, SlotReadMode},
+        containers::{
+            SPLIT_EMPTY, SPLIT_SINGLE_BYTE, VmCursor, VmCursorState, VmLazyAdapter, VmLazyKind,
+            VmLazySource,
+        },
+        raw_ops,
+        vm_op::{DirectLocalBorrow, SlotRef},
+    },
+    types::{IntegerType, Type},
 };
+
+#[derive(Clone, Copy)]
+pub(in crate::image) enum LazySourcePlan {
+    Cursor,
+    Script {
+        next_function: usize,
+        ref_layout: LayoutId,
+        option_layout: LayoutId,
+        item_offset: u32,
+    },
+    Dynamic,
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::image) enum CursorPlan {
@@ -19,15 +40,104 @@ pub(in crate::image) enum CursorPlan {
     StrChars,
     StrBytes,
     StrLines,
+    Take {
+        source: LazySourcePlan,
+    },
+    Skip {
+        source: LazySourcePlan,
+        item_layout: LayoutId,
+    },
+    Enumerate {
+        source: LazySourcePlan,
+    },
+    Map {
+        source: LazySourcePlan,
+        inner_item_layout: LayoutId,
+    },
+    Filter {
+        source: LazySourcePlan,
+        ref_layout: Option<LayoutId>,
+    },
+    FilterMap {
+        source: LazySourcePlan,
+        inner_item_layout: LayoutId,
+        opt_layout: Option<LayoutId>,
+        opt_item_offset: u32,
+    },
     Next {
         item_layout: LayoutId,
         item_offset: u32,
         fallback_import: u32,
+        may_be_lazy: bool,
     },
 }
 
 fn is_str_ref(slot: SlotRef, layouts: &LayoutTable) -> bool {
     matches!(layouts.get(slot.layout_id).kind, VmLayoutKind::StrRef)
+}
+
+fn resolve_lazy_source(
+    arg0: SlotRef,
+    layouts: &LayoutTable,
+    module: &BytecodeModule,
+) -> (LazySourcePlan, Option<LayoutId>) {
+    let layout = layouts.get(arg0.layout_id);
+    if let VmLayoutKind::VmCursor { item_layout, .. } = layout.kind {
+        return (LazySourcePlan::Cursor, item_layout);
+    }
+    if let Type::Named { name, arguments } = &layout.ty {
+        if let Some(methods) = module
+            .iterators
+            .get(&layout.ty.to_string())
+            .or_else(|| module.iterators.get(name))
+            && let Some(next_function) = methods.next
+            && let Some(next_fn) = module.functions.get(next_function)
+            && next_fn.capture_count == 0
+            && next_fn.parameter_count == 1
+            && let Some(ref_layout) = layouts.layout_id(&next_fn.parameter_types[0])
+            && let Some(option_layout) = layouts.layout_id(&next_fn.return_type)
+            && let VmLayoutKind::Option { item, item_offset } = layouts.get(option_layout).kind
+        {
+            return (
+                LazySourcePlan::Script {
+                    next_function,
+                    ref_layout,
+                    option_layout,
+                    item_offset,
+                },
+                Some(item),
+            );
+        }
+        if matches!(name.as_str(), "Range" | "core::ops::Range")
+            && arguments.len() == 1
+            && let Some(item_layout) = layouts.layout_id(&arguments[0])
+        {
+            return (LazySourcePlan::Dynamic, Some(item_layout));
+        }
+    }
+    (LazySourcePlan::Dynamic, None)
+}
+
+fn callable_param0_and_return(
+    arg: SlotRef,
+    layouts: &LayoutTable,
+) -> Option<(Option<LayoutId>, Option<LayoutId>)> {
+    if !matches!(layouts.get(arg.layout_id).kind, VmLayoutKind::Callable) {
+        return None;
+    }
+    let Type::Function {
+        parameters,
+        return_type,
+    } = &layouts.get(arg.layout_id).ty
+    else {
+        return Some((None, None));
+    };
+    let param0 = parameters
+        .as_ref()
+        .and_then(|params| params.first())
+        .and_then(|ty| layouts.layout_id(ty));
+    let ret = layouts.layout_id(return_type);
+    Some((param0, ret))
 }
 
 pub(in crate::image) fn link_cursor(
@@ -36,6 +146,7 @@ pub(in crate::image) fn link_cursor(
     dst: SlotRef,
     args: &[SlotRef],
     layouts: &LayoutTable,
+    module: &BytecodeModule,
     fallback_import: u32,
 ) -> Option<CursorPlan> {
     if matches!(owner_name, "str" | "Str") {
@@ -66,6 +177,84 @@ pub(in crate::image) fn link_cursor(
         };
     }
 
+    if owner_name == "Iterator"
+        && matches!(
+            layouts.get(dst.layout_id).kind,
+            VmLayoutKind::VmCursor { .. }
+        )
+    {
+        let dst_item_layout = match layouts.get(dst.layout_id).kind {
+            VmLayoutKind::VmCursor { item_layout, .. } => item_layout,
+            _ => None,
+        };
+        match member_name {
+            "take"
+                if args.len() == 2
+                    && matches!(
+                        layouts.get(args[1].layout_id).kind,
+                        VmLayoutKind::Integer(IntegerType::Usize)
+                    ) =>
+            {
+                let (source, _) = resolve_lazy_source(args[0], layouts, module);
+                return Some(CursorPlan::Take { source });
+            }
+            "skip"
+                if args.len() == 2
+                    && matches!(
+                        layouts.get(args[1].layout_id).kind,
+                        VmLayoutKind::Integer(IntegerType::Usize)
+                    ) =>
+            {
+                let (source, src_item) = resolve_lazy_source(args[0], layouts, module);
+                let item_layout = src_item.or(dst_item_layout)?;
+                return Some(CursorPlan::Skip {
+                    source,
+                    item_layout,
+                });
+            }
+            "enumerate" if args.len() == 1 => {
+                let (source, _) = resolve_lazy_source(args[0], layouts, module);
+                return Some(CursorPlan::Enumerate { source });
+            }
+            "map" if args.len() == 2 => {
+                let (param0, _) = callable_param0_and_return(args[1], layouts)?;
+                let (source, src_item) = resolve_lazy_source(args[0], layouts, module);
+                let inner_item_layout = src_item.or(param0)?;
+                return Some(CursorPlan::Map {
+                    source,
+                    inner_item_layout,
+                });
+            }
+            "filter" if args.len() == 2 => {
+                let (param0, _) = callable_param0_and_return(args[1], layouts)?;
+                let (source, _) = resolve_lazy_source(args[0], layouts, module);
+                return Some(CursorPlan::Filter {
+                    source,
+                    ref_layout: param0,
+                });
+            }
+            "filter_map" if args.len() == 2 => {
+                let (param0, ret) = callable_param0_and_return(args[1], layouts)?;
+                let (source, src_item) = resolve_lazy_source(args[0], layouts, module);
+                let inner_item_layout = src_item.or(param0)?;
+                let (opt_layout, opt_item_offset) = match ret {
+                    Some(opt_id) => match layouts.get(opt_id).kind {
+                        VmLayoutKind::Option { item_offset, .. } => (Some(opt_id), item_offset),
+                        _ => (None, 0),
+                    },
+                    None => (None, 0),
+                };
+                return Some(CursorPlan::FilterMap {
+                    source,
+                    inner_item_layout,
+                    opt_layout,
+                    opt_item_offset,
+                });
+            }
+            _ => {}
+        }
+    }
+
     if member_name == "next"
         && args.len() == 1
         && (VmCursor::is_cursor_type_name(owner_name) || owner_name == "Iterator")
@@ -83,10 +272,15 @@ pub(in crate::image) fn link_cursor(
         let VmLayoutKind::Option { item, item_offset } = layouts.get(dst.layout_id).kind else {
             return None;
         };
+        let may_be_lazy = match &layouts.get(inner).ty {
+            Type::Named { name, .. } => matches!(name.as_str(), "Iter" | "core::iter::Iter"),
+            _ => true,
+        };
         return Some(CursorPlan::Next {
             item_layout: item,
             item_offset,
             fallback_import,
+            may_be_lazy,
         });
     }
 
@@ -94,6 +288,111 @@ pub(in crate::image) fn link_cursor(
 }
 
 impl VirtualMachine<'_> {
+    fn take_lazy_source(
+        &self,
+        base: *mut u8,
+        frame_depth: u16,
+        slot: SlotRef,
+        plan: LazySourcePlan,
+        span: Span,
+    ) -> Result<VmLazySource, BytecodeError> {
+        let src_ptr = unsafe { base.add(slot.byte_offset as usize) };
+        match plan {
+            LazySourcePlan::Cursor => {
+                let cursor = unsafe { ptr::read(src_ptr.cast::<VmCursor>()) };
+                if slot.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            slot.drop_bit_start,
+                            slot.drop_bit_len,
+                        );
+                    }
+                }
+                Ok(VmLazySource::Cursor(cursor))
+            }
+            LazySourcePlan::Script {
+                next_function,
+                ref_layout,
+                option_layout,
+                item_offset,
+            } => {
+                let storage = unsafe {
+                    HeapTempGuard::from_moved(
+                        src_ptr,
+                        slot.layout_id,
+                        Rc::clone(&self.linked.layout_table),
+                        frame_depth,
+                        span,
+                    )?
+                };
+                if slot.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            slot.drop_bit_start,
+                            slot.drop_bit_len,
+                        );
+                    }
+                }
+                Ok(VmLazySource::Script {
+                    storage,
+                    next_function,
+                    ref_layout,
+                    option_layout,
+                    item_offset,
+                })
+            }
+            LazySourcePlan::Dynamic => {
+                let val = unsafe {
+                    bridge::slot_to_value_mode(
+                        src_ptr,
+                        slot.layout_id,
+                        SlotReadMode::Move,
+                        self.linked,
+                    )
+                    .map_err(|msg| BytecodeError::new(msg, span))?
+                };
+                if slot.drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            slot.drop_bit_start,
+                            slot.drop_bit_len,
+                        );
+                    }
+                }
+                Ok(VmLazySource::Dynamic(val))
+            }
+        }
+    }
+
+    fn take_fn_mut_callable(
+        &self,
+        base: *mut u8,
+        slot: SlotRef,
+        adapter_name: &str,
+        span: Span,
+    ) -> Result<VmCallable, BytecodeError> {
+        let func = unsafe { ptr::read(base.add(slot.byte_offset as usize).cast::<VmCallable>()) };
+        if slot.drop_bit_len > 0 {
+            unsafe {
+                raw_ops::bits_clear_range(
+                    base.cast::<u64>(),
+                    slot.drop_bit_start,
+                    slot.drop_bit_len,
+                );
+            }
+        }
+        if !func.0.capability.satisfies(CallableKind::Mut) {
+            return Err(BytecodeError::new(
+                format!("`{adapter_name}` requires a repeatable FnMut callable, found FnOnce"),
+                span,
+            ));
+        }
+        Ok(func)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(in crate::image) fn exec_cursor_raw(
         &mut self,
@@ -166,10 +465,130 @@ impl VirtualMachine<'_> {
                 }
                 Ok(())
             }
+            CursorPlan::Take { source } => {
+                let remaining = unsafe { *base.add(args[1].byte_offset as usize).cast::<usize>() };
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::Take { remaining },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::Skip {
+                source,
+                item_layout,
+            } => {
+                let remaining = unsafe { *base.add(args[1].byte_offset as usize).cast::<usize>() };
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::Skip {
+                        remaining,
+                        item_layout,
+                    },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::Enumerate { source } => {
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::Enumerate { index: 0 },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::Map {
+                source,
+                inner_item_layout,
+            } => {
+                let func = match self.take_fn_mut_callable(base, args[1], "Iterator::map", span) {
+                    Ok(func) => func,
+                    Err(err) => {
+                        self.exec_drop_register(base, args[0]);
+                        return Err(err);
+                    }
+                };
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::Map {
+                        func,
+                        inner_item_layout,
+                    },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::Filter { source, ref_layout } => {
+                let func = match self.take_fn_mut_callable(base, args[1], "Iterator::filter", span)
+                {
+                    Ok(func) => func,
+                    Err(err) => {
+                        self.exec_drop_register(base, args[0]);
+                        return Err(err);
+                    }
+                };
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::Filter { func, ref_layout },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::FilterMap {
+                source,
+                inner_item_layout,
+                opt_layout,
+                opt_item_offset,
+            } => {
+                let func =
+                    match self.take_fn_mut_callable(base, args[1], "Iterator::filter_map", span) {
+                        Ok(func) => func,
+                        Err(err) => {
+                            self.exec_drop_register(base, args[0]);
+                            return Err(err);
+                        }
+                    };
+                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
+                    source,
+                    kind: VmLazyKind::FilterMap {
+                        func,
+                        inner_item_layout,
+                        opt_layout,
+                        opt_item_offset,
+                    },
+                })));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
             CursorPlan::Next {
                 item_layout,
                 item_offset,
                 fallback_import,
+                ..
             } => {
                 let Some((_, target)) =
                     self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
@@ -178,14 +597,15 @@ impl VirtualMachine<'_> {
                 };
                 let cursor = unsafe { &mut *target.cast::<VmCursor>() };
                 let has_item = unsafe {
-                    cursor.next_into_slot(
+                    self.advance_cursor_into_slot(
+                        cursor,
                         dst_ptr.add(item_offset as usize),
                         item_layout,
-                        self.linked,
+                        span,
                     )
                 };
                 self.drop_vm_ref_slot(base, args[0], direct_arg0);
-                let has_item = has_item.map_err(|msg| BytecodeError::new(msg, span))?;
+                let has_item = has_item?;
                 unsafe {
                     *dst_ptr = u8::from(has_item);
                     self.mark_slot_init(base, dst);

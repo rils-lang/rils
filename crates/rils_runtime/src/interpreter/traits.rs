@@ -28,7 +28,13 @@ pub(super) fn validate_trait_implementation(
     for required in &definition.methods {
         let implementation = methods.iter().find(|method| method.name == required.name);
         let Some(implementation) = implementation else {
-            if required.body.is_some() {
+            let has_native_default =
+                rils_frontend::standard_library::builtin_trait_name(&definition.name)
+                    .and_then(|trait_name| {
+                        rils_builtins::builtin_member(trait_name, &required.name)
+                    })
+                    .is_some_and(|member| !member.required && member.native_bridge);
+            if required.body.is_some() || has_native_default {
                 continue;
             }
             return Err(RuntimeError::new(

@@ -1,0 +1,11 @@
+fn deref_i32(x: &i32) -> i32 {
+    *x
+}
+
+fn escape() -> Iter<i32> {
+    let mut v: Vec<i32> = Vec::new();
+    v.push(1);
+    v.iter().map(deref_i32)
+}
+
+escape()

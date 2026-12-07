@@ -43,7 +43,13 @@ pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
         }
     }
     for method in methods {
-        if method.body.is_none() && !supplied_methods.contains(method.name.as_str()) {
+        let has_native_default = declaration
+            .member(&method.name)
+            .is_some_and(|member| !member.required && member.native_bridge);
+        if method.body.is_none()
+            && !has_native_default
+            && !supplied_methods.contains(method.name.as_str())
+        {
             return Err(format!("missing required method `{}`", method.name));
         }
     }

@@ -1033,7 +1033,7 @@ pub(in crate::image) unsafe fn check_no_ref_escape(
         }
         VmLayoutKind::VmCursor { .. } => {
             let cursor = unsafe { &*ptr.cast::<VmCursor>() };
-            cursor.check_ref_escape(max_allowed_depth)
+            cursor.check_ref_escape(max_allowed_depth, layouts)
         }
         _ => Ok(()),
     }

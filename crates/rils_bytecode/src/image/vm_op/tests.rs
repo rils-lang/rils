@@ -1315,10 +1315,8 @@ fn inline_cursors_elide_into_iter_fuse_next_and_str_ref_len_with_full_parity() {
     let nl_h = linked.function_handle("split_next_len").unwrap();
     let nl = &linked.inner.compiled_functions[nl_h.function];
     assert!(
-        nl.raw_native_calls
-            .iter()
-            .any(|c| c.is_leaf && c.direct_arg0.is_some()),
-        "expected CursorPlan::Next to be leaf with fused direct_arg0 in split_next_len"
+        nl.raw_native_calls.iter().any(|c| c.direct_arg0.is_some()),
+        "expected CursorPlan::Next to fuse direct_arg0 in split_next_len"
     );
 
     assert_parity(source).unwrap();

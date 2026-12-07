@@ -282,15 +282,15 @@ fn native_trait_member(
     name: &str,
     environment: &EnvironmentRef,
 ) -> Option<&'static rils_builtins::BuiltinMember> {
-    if rils_execution::value::native_instance::value_definition(value)
-        .ok()
-        .flatten()
-        .is_some()
-        || value.host_type_definition().ok().flatten().is_some()
+    if value.host_type_definition().ok().flatten().is_some()
         || super::super::call::builtin_runtime_member(value, name).is_some()
     {
         return None;
     }
+    let is_declared = rils_execution::value::native_instance::value_definition(value)
+        .ok()
+        .flatten()
+        .is_some();
     let target = rils_execution::runtime_type::receiver_type(value)?;
     if environment
         .borrow()
@@ -302,10 +302,13 @@ fn native_trait_member(
         // abstract native symbol is not an implementation for this receiver.
         return None;
     }
-    let candidates =
+    let candidates: Vec<_> =
         rils_frontend::standard_library::native_trait_method_candidates(name, |owner| {
             super::super::type_check::type_implements_trait(&target, owner, environment)
-        });
+        })
+        .into_iter()
+        .filter(|(_, member)| !is_declared || (!member.required && member.native_bridge))
+        .collect();
     match candidates.as_slice() {
         [(_, member)]
             if rils_frontend::standard_library::builtin_member_receiver_available(

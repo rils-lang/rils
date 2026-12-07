@@ -78,6 +78,7 @@ impl VmCursor {
     pub(in crate::image) fn check_ref_escape(
         &self,
         max_allowed_depth: u16,
+        layouts: &crate::image::LayoutTable,
     ) -> Result<(), &'static str> {
         match &self.0 {
             VmCursorState::StrSplit { source, .. }
@@ -177,6 +178,7 @@ impl VmCursor {
                 }
                 Ok(())
             }
+            VmCursorState::Lazy(adapter) => adapter.check_ref_escape(max_allowed_depth, layouts),
             VmCursorState::Dynamic(val) => {
                 raw_ops::check_value_ref_escape_pub(val.as_ref(), max_allowed_depth)
             }
@@ -539,6 +541,7 @@ impl VmCursor {
                 *elem_idx += 1;
                 Ok(true)
             }
+            VmCursorState::Lazy(_) => Err("lazy cursor requires VM re-entrant advancement".into()),
             VmCursorState::Dynamic(iter_val) => {
                 let item = rils_execution::iteration::next_builtin(iter_val.as_mut())
                     .ok_or_else(|| format!("{} is not an iterator", iter_val.type_name()))??;

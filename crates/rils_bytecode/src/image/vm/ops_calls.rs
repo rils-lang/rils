@@ -1083,7 +1083,7 @@ impl VirtualMachine<'_> {
         self.run_until_depth(base_depth)
     }
 
-    pub(super) fn invoke_native_callback(
+    pub(in crate::image) fn invoke_native_callback(
         &mut self,
         function: &Value,
         arguments: Vec<Value>,

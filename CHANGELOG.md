@@ -49,6 +49,9 @@
 
 ### Added
 
+- `Iterator` 适配器升级为按需惰性拉取（不改变公共返回类型 `Iter<...>` 与 `.rilsbc` v9 磁盘格式）：
+  - `take`、`skip`、`enumerate`、`map`、`filter` 与 `filter_map` 在解释器与字节码 VM（`VmCursorState::Lazy`）中均改为零预先收集的拉取式适配器，支持大区间短路、`&T`/`&mut T` 借用迭代器链式转换与原位修改、非 Copy 元素无克隆筛选、UFCS、跨 `Value` 桥接保惰以及用户自定义 `impl Iterator` 继承或显式覆盖。
+  - `Iterator::last(self)` 优化为 O(1) 额外空间扫描；字节码 VM 中 `skip` 在跳过循环内计入指令步数限制，`CursorPlan::Next` 保留 `direct_arg0` 借用融合与非 `Iter` 具象游标的 leaf 快路径。
 - 标准库集合补齐借用迭代器与 `iter_mut()`（解释器、字节码 VM 与 Analyzer 统一支持）：
   - 新增 `VecDeque<T>::iter(&self) -> Iter<&T>`、`BinaryHeap<T>::iter(&self) -> Iter<&T>`，以及 `Vec<T>`、`VecDeque<T>`、定长数组 `[T; N]`、切片 `[T]` 的 `iter_mut(&mut self) -> Iter<&mut T>` 与 `HashMap<K, V>`、`BTreeMap<K, V>` 的 `iter_mut(&mut self) -> Iter<(&K, &mut V)>`（键保持不可变 `&K`，`BinaryHeap`/`HashSet`/`BTreeSet` 保持不提供 `iter_mut()`）。
   - `rils_value::SequenceBorrowLedger` 与字节码 VM `RawCollectionCell`/`ContainerBorrowLease` 区分共享迭代租约与可变迭代租约：可变迭代期间允许通过产出的 `&mut` 原位写元素，同时继续阻断结构修改与冲突借用；字节码 VM 同步补齐 `VecDeque`/`BinaryHeap`、`[T; N]`、`[T]` 与 `HashMap`/`BTreeMap` 的零装箱 `VmCursorState` 借用迭代快路径。
@@ -86,6 +89,7 @@
 
 ### Fixed
 
+- 修复静态所有权检查中 `is_container_extract` 在拥有型接收者调用（如 `v.iter_mut().take(2)`）上误剥离源可变借用租约的问题，以及字节码 VM `LayoutTable` 未将 `Iter<T>` 标记为可能包含引用导致惰性包装借用迭代器的 `Iter<i32>` 跳过运行时逃逸检查的问题。
 - 修复静态借用检查器在通过不可变引用（如 `&[T]` 或 `&Vec<T>`）隐式 reborrow 调用 `&mut self` 方法时未静态报错的问题，以及字节码链接期 `SlicePlan`/`ArrayIter` 因结构化类型路径名为 `"[T]"`/`"[T; N]"` 导致切片方法回退 `Value` 桥接拷贝的问题。
 - 修复 AST 解释器在临时值（如 `map.into_iter().next()`、`make_vec().push(...)`、`Counter::new(1).bump(1)`、`StepIter::new(...).next()`）与原生结构体字段 place（如 `holder.range.next()`）上调用 `&self`/`&mut self` 方法时未自动借用或错误移出接收者的问题，与字节码 VM 行为保持一致。
 - 修复有符号整数最小值负字面量（如 `-128i8`、`-32768i16`、`-2147483648i32`、`-9223372036854775808i64`、`-170141183460469231731687303715884105728i128`、`-isize` 最小值及按上下文推导的无后缀 `-128` 等）在表达式、`const` 声明与 `match` 模式中被误报正操作数越界的问题，同时保留用户自定义 `Neg`、一元运算符优先级（`-128.abs()`）、双重取负（`--128i8` 溢出）及正值越界诊断语义。
