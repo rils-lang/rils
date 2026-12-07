@@ -1,0 +1,13 @@
+fn run() -> i32 {
+    fn peek<T: Copy>(input: &(T,)) -> T {
+        input.0
+    }
+    {
+        let mut value = 1;
+        let pair = (&mut value,);
+        let alias = peek(&pair);
+        *alias = 42;
+        value
+    }
+}
+run()

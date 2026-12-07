@@ -107,6 +107,7 @@
 - 修复一批解释器与字节码 VM 行为不一致与借用安全问题：`str::chars()`/`str::bytes()` 统一按 Rust 语义绑定 receiver 借用并在字节码 VM 中通过 `VmStrRef` 的 `BorrowHeader::child_count` 租约阻止存活期间原位修改 `VmString`；修复 `str::lines()` 在字节码 VM 误删末尾孤立 `\r`、MIR NLL 提前释放混入 `scope_cleanups` 导致 `continue` 误清外层引用、嵌套子表达式与 `while`/`for` 中 `break expr` 的类型检查/控制流传播差异、字节码赋值顺序（统一为先右值后左值）、导入的单位枚举变体作方法接收者（`use Color::Red; Red.code()`）以及解释器对临时值投影隐式 reborrow（如 `take_shared(make_holder(&mut x).r)`）的错误拒绝。
 - 修复 `rils-analyzer` 与 VS Code 插件若干 0.5 特性缺口：补齐 `&T`/`&mut T` 借用数值与宿主类型接收者的点号补全和签名提示、内置与用户宏（`format!`/`print!`/`println!`/`assert!` 等）的 `signatureHelp` 与补全文档、用户类型 `Type::` 固有 `impl` 关联函数/方法补全、缺失关键字（`static`/`macro`/`true`/`false`）补全与宿主方法文档换行转义，并在 VS Code 插件补齐 `keyword`/`macro` 语义 token scope 及 `impl Trait for &T`/`&[T]` 语法高亮。
 - 完善 `#[derive(Debug)]` 的跨模块与规范 trait 身份静态校验（改由 `NATIVE_DERIVES` 的 `fields(core::fmt::Debug)` 在解析后统一检查字段与泛型实例约束，生成规范 `core::fmt::Debug` / `core::fmt::Formatter` / `core::fmt::FormatError` 实现并修复模块内遮蔽 `trait Debug`、`Formatter` 或 `FormatError` 时的误匹配与误报）；同时修复同一结构体/枚举同时派生 `Clone` 与 `Default` 等多个 derive 时因共享合成 `Span` 导致类型推导、`DefMap`、`CallableDefinitions` 与 HIR 误混方法签名或目标实现（如 `T::default()` 误报期望 1 个参数）的问题。
+- 完善共享引用权限静态诊断：将延迟共享投影/克隆约束从顶层泛型函数扩展至泛型方法（`impl<T>`、方法级泛型参数与泛型 trait impl）和任意作用域深度的局部泛型函数，补齐标准库泛型容器（如 `Vec<&mut T>`、`Box<&mut T>`）与非 `DerefMut` 智能指针路径检查，并在共享路径遇到尚未解析的类型（`Unknown`、未绑定类型变量、未归约关联类型或未声明名义类型）时显式报错而非静默放行。
 
 ## 0.4.0 - 2026-12-01
 

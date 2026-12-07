@@ -7,6 +7,7 @@ mod loans;
 mod module_data;
 mod receivers;
 mod reference_permissions;
+pub(crate) use deferred_permissions::PendingOwner;
 pub use deferred_permissions::{
     SharedAccess, SharedProjectionConstraint, SharedProjectionStep, check_shared_projection,
 };
@@ -98,7 +99,7 @@ struct Checker<'a> {
     early_drops: HashMap<Span, Vec<Span>>,
     return_destinations: Vec<RegionId>,
     generic_assumptions: HashMap<String, Type>,
-    deferred_owner: Option<Span>,
+    deferred_owner: Option<deferred_permissions::PendingOwner>,
     deferred_projections: Vec<deferred_permissions::PendingProjection>,
 }
 
@@ -251,9 +252,11 @@ impl<'a> Checker<'a> {
                     self.diagnostic("functions cannot capture local references", body.span);
                 }
                 let previous = self.assume_generics(generic_parameters.iter());
-                let previous_owner = self.deferred_owner;
-                self.deferred_owner = (!generic_parameters.is_empty() && self.scopes.len() == 1)
-                    .then_some(*name_span);
+                let previous_owner = self.deferred_owner.clone();
+                if !generic_parameters.is_empty() {
+                    self.deferred_owner =
+                        Some(deferred_permissions::PendingOwner::Function(*name_span));
+                }
                 self.function(
                     parameters
                         .iter()
@@ -299,8 +302,10 @@ impl<'a> Checker<'a> {
                 }
             }
             Stmt::Impl {
+                trait_name,
                 methods,
                 generic_parameters,
+                span,
                 ..
             } => {
                 for method in methods {
@@ -310,6 +315,17 @@ impl<'a> Checker<'a> {
                     let previous = self.assume_generics(
                         generic_parameters.iter().chain(&method.generic_parameters),
                     );
+                    let previous_owner = self.deferred_owner.clone();
+                    self.deferred_owner = (!generic_parameters.is_empty()
+                        || !method.generic_parameters.is_empty())
+                    .then(|| deferred_permissions::PendingOwner::Method {
+                        source_method: crate::semantic::SourceMethodId::new(
+                            *span,
+                            trait_name.as_deref().unwrap_or_default(),
+                            &method.name,
+                        ),
+                        name_span: method.name_span,
+                    });
                     self.function(
                         method
                             .parameters
@@ -317,6 +333,7 @@ impl<'a> Checker<'a> {
                             .map(|parameter| (&parameter.name, parameter.span, parameter.mutable)),
                         &method.body,
                     );
+                    self.deferred_owner = previous_owner;
                     self.generic_assumptions = previous;
                 }
             }

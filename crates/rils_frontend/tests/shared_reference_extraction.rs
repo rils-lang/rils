@@ -168,3 +168,44 @@ fn qualified_standard_trait_is_distinct_from_a_shadowing_trait() {
         .collect::<Vec<_>>();
     assert_eq!(errors.len(), 2, "{:?}", analysis.diagnostics);
 }
+
+#[test]
+fn shared_projection_rejects_standard_containers_holding_mut_refs_and_unresolved_types() {
+    let container_source = r#"
+        struct Holder<T> { value: T }
+        fn f() {
+            let mut n = 0;
+            let mut items: Vec<&mut i32> = Vec::new();
+            items.push(&mut n);
+            let holder = Holder { value: items };
+            let shared = &holder;
+            let _extracted = shared.value;
+        }
+    "#;
+    let analysis = analyze_program(&parse(lex(container_source).unwrap()).unwrap());
+    assert!(
+        analysis.diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("cannot extract a mutable reference through a shared reference")
+        }),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let unresolved_source = r#"
+        fn f(input: &MissingType) {
+            let _x = *input;
+        }
+    "#;
+    let analysis = analyze_program(&parse(lex(unresolved_source).unwrap()).unwrap());
+    assert!(
+        analysis.diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("cannot verify shared reference permissions for unresolved type")
+        }),
+        "{:?}",
+        analysis.diagnostics
+    );
+}
