@@ -151,6 +151,50 @@ fn sequence_leases_block_structural_changes_without_holding_rust_borrows() {
 }
 
 #[test]
+fn mut_iterator_leases_allow_element_writes_while_blocking_structural_and_conflicting_borrows() {
+    let number = DynamicLayout::copy_of::<i32>(Type::I32);
+    let sequence = DynamicLayout::sequence::<rils_stdlib::storage::Contiguous>(
+        Type::Named {
+            name: "Vec".into(),
+            arguments: vec![Type::I32],
+        },
+        number.clone(),
+    );
+    let payload = DynamicValue::sequence(
+        sequence.clone(),
+        vec![DynamicValue::from_rust(number.clone(), 4).unwrap()],
+    )
+    .unwrap();
+    let object = rils_value::DynamicObject::<()>::new(
+        Rc::new(rils_value::DynamicType::new(sequence)),
+        payload,
+    )
+    .unwrap();
+    let ledger = object
+        .with(|value| value.sequence_borrows())
+        .unwrap()
+        .unwrap();
+
+    // Shared iterator blocks mutable iterator.
+    let shared = ledger.begin_iteration().unwrap();
+    assert!(ledger.begin_mut_iteration().is_err());
+    drop(shared);
+
+    // Mutable iterator allows element writes while blocking structural mutation & second iterator.
+    let mut_iter = ledger.begin_mut_iteration().unwrap();
+    assert!(ledger.has_active());
+    assert!(ledger.check_structural_mutation().is_err());
+    assert!(ledger.begin_iteration().is_err());
+    assert!(ledger.begin_mut_iteration().is_err());
+    assert!(ledger.check_element_write(0).is_ok());
+
+    drop(mut_iter);
+    assert!(!ledger.has_active());
+    assert!(ledger.check_structural_mutation().is_ok());
+    assert!(ledger.begin_iteration().is_ok());
+}
+
+#[test]
 fn checked_path_reaches_leaf_across_all_composite_kinds() {
     let number = DynamicLayout::copy_of::<i32>(Type::I32);
     let unit = DynamicLayout::copy_of::<()>(Type::Unit);

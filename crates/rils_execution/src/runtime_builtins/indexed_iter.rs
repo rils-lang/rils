@@ -31,6 +31,10 @@ pub(super) fn borrow(
     let declaration =
         rils_builtins::builtin(schema.owner).ok_or("iterator owner has no shared declaration")?;
     let projection = projection(item_pattern, declaration, &type_arguments, schema)?;
+    let requires_mut = projection.contains_mutable();
+    if requires_mut && !receiver.mutable {
+        return Err("mutable iterator requires a mutable reference".into());
+    }
     let Some(Type::Function { return_type, .. }) =
         rils_frontend::standard_library::builtin_member_type(&owner_type, method)
     else {
@@ -67,7 +71,11 @@ pub(super) fn borrow(
             .clone();
         let (length, ledger) = object
             .with(|view| Ok::<_, String>((view.sequence_len()?, view.sequence_borrows()?)))??;
-        let lease = ledger.begin_iteration()?;
+        let lease = if requires_mut {
+            ledger.begin_mut_iteration()?
+        } else {
+            ledger.begin_iteration()?
+        };
         (
             IndexedIteratorStorage::Native {
                 ledger,
@@ -97,10 +105,7 @@ fn projection(
     schema: &EntrySchema,
 ) -> Result<BorrowedIteratorProjection, String> {
     match pattern {
-        TypePattern::Reference {
-            mutable: false,
-            inner,
-        } => {
+        TypePattern::Reference { mutable, inner } => {
             let (TypePattern::Generic(name) | TypePattern::BoundGeneric { name, .. }) = inner
             else {
                 return Err(
@@ -127,14 +132,18 @@ fn projection(
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(BorrowedIteratorProjection::Reference { path, inner })
+            Ok(BorrowedIteratorProjection::Reference {
+                mutable,
+                path,
+                inner,
+            })
         }
         TypePattern::Tuple(fields) => fields
             .iter()
             .map(|field| projection(*field, owner, arguments, schema))
             .collect::<Result<Vec<_>, _>>()
             .map(BorrowedIteratorProjection::Tuple),
-        _ => Err("borrowed iterator item must contain shared references or tuples".into()),
+        _ => Err("borrowed iterator item must contain references or tuples".into()),
     }
 }
 

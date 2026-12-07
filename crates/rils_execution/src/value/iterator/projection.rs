@@ -9,15 +9,26 @@ use super::NativeRecordCodec;
 
 /// The declaration determines which stored type parameter each reference projects.
 pub(crate) enum BorrowedIteratorProjection {
-    Reference { path: Vec<usize>, inner: Type },
+    Reference {
+        mutable: bool,
+        path: Vec<usize>,
+        inner: Type,
+    },
     Tuple(Vec<Self>),
 }
 
 impl BorrowedIteratorProjection {
+    pub(crate) fn contains_mutable(&self) -> bool {
+        match self {
+            Self::Reference { mutable, .. } => *mutable,
+            Self::Tuple(fields) => fields.iter().any(Self::contains_mutable),
+        }
+    }
+
     pub(crate) fn item_type(&self) -> Type {
         match self {
-            Self::Reference { inner, .. } => Type::Reference {
-                mutable: false,
+            Self::Reference { mutable, inner, .. } => Type::Reference {
+                mutable: *mutable,
                 inner: Box::new(inner.clone()),
             },
             Self::Tuple(fields) => Type::Tuple(fields.iter().map(Self::item_type).collect()),
@@ -27,9 +38,10 @@ impl BorrowedIteratorProjection {
     pub(super) fn prepare(self, codec: &NativeRecordCodec) -> Result<PreparedProjection, String> {
         let layout = codec.resolve_layout(&self.item_type(), &[])?;
         let kind = match self {
-            Self::Reference { path, .. } => {
-                Projection::Reference(path.into_iter().map(DynamicPathStep::Field).collect())
-            }
+            Self::Reference { mutable, path, .. } => Projection::Reference {
+                mutable,
+                path: path.into_iter().map(DynamicPathStep::Field).collect(),
+            },
             Self::Tuple(fields) => Projection::Tuple(
                 fields
                     .into_iter()
@@ -47,14 +59,17 @@ pub(super) struct PreparedProjection {
 }
 
 enum Projection {
-    Reference(Vec<DynamicPathStep>),
+    Reference {
+        mutable: bool,
+        path: Vec<DynamicPathStep>,
+    },
     Tuple(Vec<PreparedProjection>),
 }
 
 impl PreparedProjection {
     pub(super) fn project(&self, entry: &Rc<ReferenceValue>) -> Result<DynamicValue, String> {
         match &self.kind {
-            Projection::Reference(path) => {
+            Projection::Reference { mutable, path } => {
                 let mut source = entry.clone();
                 for step in path {
                     source = Rc::new(
@@ -64,7 +79,7 @@ impl PreparedProjection {
                     );
                 }
                 super::super::runtime_layouts::encode_reference(
-                    Rc::new(source.reborrow(false)?),
+                    Rc::new(source.reborrow(*mutable)?),
                     self.layout.clone(),
                 )
             }

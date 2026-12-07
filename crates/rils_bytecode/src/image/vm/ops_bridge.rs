@@ -979,7 +979,10 @@ impl VirtualMachine<'_> {
 
         if dst_is_cursor {
             match &layouts.get(src.layout_id).kind {
-                VmLayoutKind::SliceRef { stride, .. } => {
+                VmLayoutKind::SliceRef {
+                    mutable, stride, ..
+                } => {
+                    let mutable = *mutable;
                     let stride = *stride as usize;
                     let slice = unsafe { ptr::read(src_ptr.cast::<VmSliceRef>()) };
                     if src.drop_bit_len > 0 {
@@ -995,6 +998,7 @@ impl VirtualMachine<'_> {
                                     slice,
                                     stride,
                                     index: 0,
+                                    mutable,
                                 },
                             ),
                         );

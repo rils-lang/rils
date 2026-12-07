@@ -6,7 +6,8 @@ use crate::stdlib::collections::{
 use crate::stdlib::iterator::Iter;
 use crate::stdlib::option::Option as RilsOption;
 use crate::storage::{
-    SequenceClear, SequenceClone, SequenceIntoIter, SequenceIter, SequenceNew, SequenceRead,
+    SequenceClear, SequenceClone, SequenceIntoIter, SequenceIter, SequenceIterMut, SequenceNew,
+    SequenceRead,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
@@ -220,6 +221,15 @@ impl<K, V> SequenceIter for HashMap<K, V> {
         Iter::from(self.iter().collect::<Vec<_>>())
     }
 }
+impl<K, V> SequenceIterMut for HashMap<K, V> {
+    type IterMutOutput<'a>
+        = Iter<(&'a K, &'a mut V)>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        Iter::from(self.iter_mut().collect::<Vec<_>>())
+    }
+}
 impl<K, V> SequenceIntoIter for HashMap<K, V> {
     type Item = (K, V);
     type IntoIter = HashMapIntoIter<K, V>;
@@ -289,6 +299,15 @@ impl<K, V> SequenceIter for BTreeMap<K, V> {
         Self: 'a;
     fn iter(&self) -> Self::IterOutput<'_> {
         Iter::from(self.iter().collect::<Vec<_>>())
+    }
+}
+impl<K, V> SequenceIterMut for BTreeMap<K, V> {
+    type IterMutOutput<'a>
+        = Iter<(&'a K, &'a mut V)>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        Iter::from(self.iter_mut().collect::<Vec<_>>())
     }
 }
 impl<K, V> SequenceIntoIter for BTreeMap<K, V> {

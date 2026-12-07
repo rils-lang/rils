@@ -6,34 +6,46 @@ pub(super) fn supports(
     parameters: &[syn::Ident],
     cursors: &cursor::Catalog,
 ) -> bool {
-    if method.sig.inputs.len() != 1
-        || !method
-            .sig
-            .receiver()
-            .is_some_and(|r| r.reference.is_some() && r.mutability.is_none())
-    {
+    let Some(receiver) = method.sig.receiver() else {
+        return false;
+    };
+    if method.sig.inputs.len() != 1 || receiver.reference.is_none() {
         return false;
     }
+    let receiver_mut = receiver.mutability.is_some();
     let Ok((output, _)) = signature::language_output(method) else {
         return false;
     };
     cursors
         .item_type(&output)
-        .is_some_and(|item| shared_item(&item, parameters))
+        .is_some_and(|item| borrowed_item(&item, parameters, receiver_mut) == Some(receiver_mut))
 }
 
-fn shared_item(ty: &Type, parameters: &[syn::Ident]) -> bool {
+/// Validates that `ty` consists only of references to declared type parameters (and tuples thereof).
+/// Returns `Some(has_mut)` when valid, or `None` if invalid (including any `&mut` when `!allow_mut`).
+fn borrowed_item(ty: &Type, parameters: &[syn::Ident], allow_mut: bool) -> Option<bool> {
     match ty {
         Type::Reference(reference) => {
-            reference.mutability.is_none()
-                && signature::parameter(&reference.elem, parameters).is_some()
+            let is_mut = reference.mutability.is_some();
+            if is_mut && !allow_mut {
+                return None;
+            }
+            signature::parameter(&reference.elem, parameters)?;
+            Some(is_mut)
         }
         Type::Tuple(tuple) => {
-            !tuple.elems.is_empty() && tuple.elems.iter().all(|ty| shared_item(ty, parameters))
+            if tuple.elems.is_empty() {
+                return None;
+            }
+            let mut has_mut = false;
+            for elem in &tuple.elems {
+                has_mut |= borrowed_item(elem, parameters, allow_mut)?;
+            }
+            Some(has_mut)
         }
-        Type::Paren(ty) => shared_item(&ty.elem, parameters),
-        Type::Group(ty) => shared_item(&ty.elem, parameters),
-        _ => false,
+        Type::Paren(ty) => borrowed_item(&ty.elem, parameters, allow_mut),
+        Type::Group(ty) => borrowed_item(&ty.elem, parameters, allow_mut),
+        _ => None,
     }
 }
 
@@ -102,6 +114,18 @@ mod tests {
             syn::parse_quote!(
                 #[rils_return(Entries<&K, &V>)]
                 fn walk(&self) -> S::IterOutput<'_> {
+                    todo!()
+                }
+            ),
+            syn::parse_quote!(
+                #[rils_return(Traversal<&mut K>)]
+                fn walk_mut(&mut self) -> S::IterMutOutput<'_> {
+                    todo!()
+                }
+            ),
+            syn::parse_quote!(
+                #[rils_return(Traversal<(&K, &mut V)>)]
+                fn walk_entries_mut(&mut self) -> S::IterMutOutput<'_> {
                     todo!()
                 }
             ),

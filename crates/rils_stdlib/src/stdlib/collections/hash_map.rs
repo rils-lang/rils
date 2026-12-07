@@ -63,6 +63,14 @@ mod native {
             self.0.iter()
         }
     }
+    impl<K, V, S: rils_stdlib::storage::SequenceIterMut> HashMap<K, V, S> {
+        /// Borrows each key immutably and each value mutably without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<(&K, &mut V)>)]
+        pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+    }
     #[rils_impl]
     impl<K, V, S: rils_stdlib::storage::SequenceIntoIter> IntoIterator for HashMap<K, V, S> {
         #[rils_associated((K, V))]

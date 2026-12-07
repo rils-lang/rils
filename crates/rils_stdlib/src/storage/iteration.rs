@@ -17,6 +17,23 @@ impl<T> SequenceIter for Vec<T> {
     }
 }
 
+/// Mutable borrowed iteration supplied by a sequence storage backend.
+pub trait SequenceIterMut {
+    type IterMutOutput<'a>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_>;
+}
+impl<T> SequenceIterMut for Vec<T> {
+    type IterMutOutput<'a>
+        = Iter<&'a mut T>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        Iter::from(<[T]>::iter_mut(self).collect::<Vec<_>>())
+    }
+}
+
 /// Owning cursor construction, preserving each backend's iterator representation.
 pub trait SequenceIntoIter {
     type Item;

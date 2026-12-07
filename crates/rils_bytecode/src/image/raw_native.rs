@@ -68,7 +68,10 @@ impl RawNativePlan {
         match self {
             Self::Numeric(_) | Self::Float(_) | Self::String(_) | Self::StrSlice(_) => true,
             Self::Slice(plan) => match plan {
-                slice::SlicePlan::Len | slice::SlicePlan::IsEmpty | slice::SlicePlan::Iter => true,
+                slice::SlicePlan::Len
+                | slice::SlicePlan::IsEmpty
+                | slice::SlicePlan::Iter { .. }
+                | slice::SlicePlan::ArrayIter { .. } => true,
                 slice::SlicePlan::Contains { eq, .. } | slice::SlicePlan::Eq { eq, .. } => {
                     eq.is_builtin()
                 }

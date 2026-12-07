@@ -40,6 +40,15 @@ mod native {
         }
     }
 
+    impl<T, S: rils_stdlib::storage::SequenceIterMut> Slice<T, S> {
+        /// Mutably borrows each element without extending the owner's scope.
+        #[export_rils]
+        #[rils_return(Iter<&mut T>)]
+        pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+    }
+
     impl<T, S: rils_stdlib::storage::SequenceSearch<T>> Slice<T, S> {
         /// Returns whether an equal element is present.
         #[export_rils]

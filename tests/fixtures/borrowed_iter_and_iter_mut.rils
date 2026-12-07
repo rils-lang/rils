@@ -1,0 +1,158 @@
+fn scale_slice(values: &mut [i32], factor: i32) {
+    for item in values.iter_mut() {
+        *item = *item * factor;
+    }
+}
+
+fn check_vec_deque_iter_and_iter_mut() -> bool {
+    let mut queue: VecDeque<i32> = VecDeque::new();
+    queue.push_back(1);
+    queue.push_back(2);
+    queue.push_back(3);
+    let _ = queue.pop_front();
+    queue.push_front(0);
+    queue.push_back(4);
+    // Logical order across ring wrap-around: [0, 2, 3, 4]
+    let mut shared_sum = 0;
+    let mut shared_order = Vec::new();
+    for x in queue.iter() {
+        shared_sum = shared_sum + *x;
+        shared_order.push(*x);
+    }
+    if shared_sum != 9 || shared_order.len() != 4usize {
+        return false;
+    }
+    if shared_order[0usize] != 0 || shared_order[1usize] != 2 || shared_order[2usize] != 3 || shared_order[3usize] != 4 {
+        return false;
+    }
+    // Mutate wrapped deque in place
+    for x in queue.iter_mut() {
+        *x = *x + 10;
+    }
+    // Lease released after loop: structural mutation works again
+    queue.push_back(99);
+    let mut mutated = Vec::new();
+    for x in queue.iter() {
+        mutated.push(*x);
+    }
+    mutated.len() == 5usize
+        && mutated[0usize] == 10
+        && mutated[1usize] == 12
+        && mutated[2usize] == 13
+        && mutated[3usize] == 14
+        && mutated[4usize] == 99
+}
+
+fn check_binary_heap_iter() -> bool {
+    let mut heap: BinaryHeap<i32> = BinaryHeap::new();
+    heap.push(5);
+    heap.push(20);
+    heap.push(10);
+    let mut count = 0usize;
+    let mut sum = 0;
+    for x in heap.iter() {
+        count = count + 1usize;
+        sum = sum + *x;
+    }
+    // Heap remains intact and ordered for pop()
+    let max1 = heap.pop().unwrap();
+    let max2 = heap.pop().unwrap();
+    let max3 = heap.pop().unwrap();
+    count == 3usize && sum == 35 && max1 == 20 && max2 == 10 && max3 == 5 && heap.is_empty()
+}
+
+fn check_vec_array_slice_iter_mut() -> bool {
+    // Vec<i32> iter_mut + disjoint next() + NLL release
+    let mut nums = Vec::from([10, 20, 30]);
+    {
+        let mut it = nums.iter_mut();
+        let a = it.next().unwrap();
+        let b = it.next().unwrap();
+        *a = *a + 1;
+        *b = *b + 2;
+    }
+    assert!(nums[0usize] == 11 && nums[1usize] == 22 && nums[2usize] == 30);
+    nums.push(40);
+    scale_slice(&mut nums, 2);
+
+    // Vec<string> non-Copy element mutation
+    let mut words = Vec::from(["hi".to_string(), "ok".to_string()]);
+    for w in words.iter_mut() {
+        w.push_str("!");
+    }
+    let mut it_w = words.iter_mut();
+    let first_w = it_w.next().unwrap();
+    *first_w = "done".to_string();
+
+    // Fixed array iter_mut + slice coercion iter_mut
+    let mut arr = [1, 2, 3];
+    for x in arr.iter_mut() {
+        *x = *x + 5;
+    }
+    scale_slice(&mut arr, 3);
+
+    // Nested container iter_mut
+    let mut matrix: Vec<Vec<i32>> = Vec::new();
+    matrix.push(Vec::from([1, 2]));
+    matrix.push(Vec::from([3, 4]));
+    for x in matrix[0usize].iter_mut() {
+        *x = *x + 10;
+    }
+
+    assert!(nums[0usize] == 22 && nums[1usize] == 44 && nums[2usize] == 60 && nums[3usize] == 80);
+    assert!(words[0usize] == "done" && words[1usize] == "ok!");
+    assert!(arr[0usize] == 18 && arr[1usize] == 21 && arr[2usize] == 24);
+    assert!(matrix[0usize][0usize] == 11 && matrix[0usize][1usize] == 12);
+    true
+}
+
+fn check_map_iter_mut() -> bool {
+    let mut hmap: HashMap<i32, i32> = HashMap::new();
+    hmap.insert(2, 10);
+    hmap.insert(5, 20);
+    for entry in hmap.iter_mut() {
+        *entry.1 = *entry.1 + *entry.0;
+    }
+    hmap.insert(9, 1);
+
+    let mut smap: HashMap<string, string> = HashMap::new();
+    smap.insert("a".to_string(), "hello".to_string());
+    for entry in smap.iter_mut() {
+        entry.1.push_str("_world");
+    }
+
+    let mut bmap: BTreeMap<i32, i32> = BTreeMap::new();
+    bmap.insert(3, 30);
+    bmap.insert(1, 10);
+    bmap.insert(2, 20);
+    let mut keys = Vec::new();
+    for entry in bmap.iter_mut() {
+        keys.push(*entry.0);
+        *entry.1 = *entry.1 * 2;
+    }
+    bmap.insert(4, 40);
+
+    let k1 = 1;
+    let k2 = 2;
+    let k3 = 3;
+    let k4 = 4;
+    let k5 = 5;
+    let k9 = 9;
+    hmap.get_cloned(&k2).unwrap() == 12
+        && hmap.get_cloned(&k5).unwrap() == 25
+        && hmap.get_cloned(&k9).unwrap() == 1
+        && smap.get_cloned("a").unwrap() == "hello_world"
+        && keys[0usize] == 1
+        && keys[1usize] == 2
+        && keys[2usize] == 3
+        && bmap.get_cloned(&k1).unwrap() == 20
+        && bmap.get_cloned(&k2).unwrap() == 40
+        && bmap.get_cloned(&k3).unwrap() == 60
+        && bmap.get_cloned(&k4).unwrap() == 40
+}
+
+assert!(check_vec_deque_iter_and_iter_mut());
+assert!(check_binary_heap_iter());
+assert!(check_vec_array_slice_iter_mut());
+assert!(check_map_iter_mut());
+true

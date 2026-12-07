@@ -195,8 +195,10 @@ let copied = Vec::from([1, 2, 3]);
 }
 ```
 
-借用迭代器和它产出的引用不能超过源集合的词法作用域。借用迭代期间不能结构修改 Vec；
-HashMap、HashSet、BTreeMap 和 BTreeSet 也提供共享借用迭代；`iter_mut()` 尚未提供。
+借用迭代器和它产出的引用不能超过源集合的词法作用域。借用迭代期间不能结构修改集合；
+`Vec`、`VecDeque`、数组 `[T; N]` 与切片 `[T]` 均提供共享借用迭代 `iter() -> Iter<&T>` 与可变借用迭代 `iter_mut() -> Iter<&mut T>`；
+`HashMap` 与 `BTreeMap` 提供 `iter() -> Iter<(&K, &V)>` 与 `iter_mut() -> Iter<(&K, &mut V)>`（键保持不可变 `&K`，值可原位修改）；
+`BinaryHeap`、`HashSet` 和 `BTreeSet` 提供共享借用迭代 `iter() -> Iter<&T>`，为保持堆/哈希/有序不变量不提供 `iter_mut()`。
 
 ## `&str`、`string` 与内建迭代器
 
@@ -220,10 +222,10 @@ let characters = "R世".chars().count(); // 2
 
 ## VecDeque 与 BinaryHeap
 
-`VecDeque<T>` 提供双端 `push_front/push_back`、`pop_front/pop_back`、`front_cloned/back_cloned`，
-适合队列。`VecDeque<T>::into_iter()` 返回 `core::collections::VecDequeIntoIter<T>`；`for` 也会消费队列，并从队首到队尾产出元素。
-`BinaryHeap<T>` 是最大优先队列，提供 `new/len/is_empty/push/pop/peek_cloned/clear`；
-`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。排序操作要求 `T: Ord`，`peek_cloned` 还要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
+`VecDeque<T>` 提供双端 `push_front/push_back`、`pop_front/pop_back`、`front_cloned/back_cloned`、
+`iter()` 与 `iter_mut()`，适合队列。`VecDeque<T>::into_iter()` 返回 `core::collections::VecDequeIntoIter<T>`；`for` 也会消费队列，并从队首到队尾产出元素；`iter()` / `iter_mut()` 则按队首到队尾逻辑顺序借用元素而不消费队列。
+`BinaryHeap<T>` 是最大优先队列，提供 `new/len/is_empty/push/pop/peek_cloned/clear/iter`；
+`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。排序操作要求 `T: Ord`，`peek_cloned` 还要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`，`iter()` 借用内部存储顺序的 `&T` 而不消费堆；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
 两个类型都可由 prelude 或 `std::collections` 访问。
 
 ```rust
@@ -239,7 +241,7 @@ let highest = priorities.pop(); // Some(5)
 支持 `new/len/is_empty/clear/contains_key/insert/get_cloned/remove`，
 `first_key_cloned/last_key_cloned` 返回两端键的显式克隆；`into_iter()` 或直接用于 `for` 会消费 Map，
 按键从小到大产生 `(K, V)`，返回的具体类型是 `core::collections::BTreeMapIntoIter<K, V>`。
-`iter()` 则按键顺序借用并产生 `(&K, &V)`，不会消费 Map。
+`iter()` 按键顺序借用并产生 `(&K, &V)`，`iter_mut()` 按键顺序借用并产生 `(&K, &mut V)`，均不会消费 Map。
 键操作要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
 两端键的克隆要求 `K: Clone`。浮点类型只实现偏序，不能直接用于这些有序键操作。
 

@@ -91,6 +91,18 @@ pub(super) fn link_deque_specific(
                 })
             }
         }
+        "iter" | "iter_mut" if args.len() == 1 => {
+            let mutable = member_name == "iter_mut";
+            ref_to_collection(args[0], mutable, VmCollectionKind::VecDeque, layouts)?;
+            matches!(
+                layouts.get(dst.layout_id).kind,
+                VmLayoutKind::VmCursor { .. }
+            )
+            .then_some(SeqCollectionPlan::VecIter {
+                mutable,
+                fallback_import,
+            })
+        }
         "into_iter" if args.len() == 1 => {
             let (kind, _) = collection_layout(args[0].layout_id, layouts)?;
             (kind == VmCollectionKind::VecDeque
@@ -149,6 +161,17 @@ pub(super) fn link_heap_specific(
             Some(SeqCollectionPlan::HeapPeekCloned {
                 item_offset,
                 clone: CloneDispatch::resolve(elem, layouts, module),
+                fallback_import,
+            })
+        }
+        "iter" if args.len() == 1 => {
+            ref_to_collection(args[0], false, VmCollectionKind::BinaryHeap, layouts)?;
+            matches!(
+                layouts.get(dst.layout_id).kind,
+                VmLayoutKind::VmCursor { .. }
+            )
+            .then_some(SeqCollectionPlan::VecIter {
+                mutable: false,
                 fallback_import,
             })
         }

@@ -83,7 +83,7 @@ mod extend;
 pub use extend::SequenceExtend;
 
 mod iteration;
-pub use iteration::{SequenceIntoIter, SequenceIter};
+pub use iteration::{SequenceIntoIter, SequenceIter, SequenceIterMut};
 
 mod deque;
 pub use deque::SequenceDeque;

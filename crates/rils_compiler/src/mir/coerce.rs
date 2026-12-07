@@ -172,8 +172,11 @@ impl Builder<'_> {
             arguments[0] = self.coerce_register(arguments[0], &Type::str_ref(), span);
         } else if symbol.starts_with("core::slice::slice::") {
             if let Some(elem) = slice_element_type(&self.register_types[arguments[0]]) {
+                let mutable = rils_builtins::native_member(symbol).is_some_and(|member| {
+                    member.receiver == Some(rils_builtins::ReceiverMode::Mutable)
+                });
                 let expected = Type::Reference {
-                    mutable: false,
+                    mutable,
                     inner: Box::new(Type::Slice(Box::new(elem))),
                 };
                 arguments[0] = self.coerce_register(arguments[0], &expected, span);

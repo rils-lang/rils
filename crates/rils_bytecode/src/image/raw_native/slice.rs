@@ -4,7 +4,7 @@ use std::ptr;
 
 use crate::image::{
     BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
-    borrow::{VmRefKind, VmSliceRef},
+    borrow::{VmRef, VmRefKind, VmSliceRef},
     containers::{VmCursor, VmCursorState, key_ops::EqDispatch},
     raw_ops,
     vm_op::SlotRef,
@@ -13,7 +13,15 @@ use crate::image::{
 pub(in crate::image) enum SlicePlan {
     Len,
     IsEmpty,
-    Iter,
+    Iter {
+        mutable: bool,
+    },
+    ArrayIter {
+        mutable: bool,
+        length: usize,
+        stride: usize,
+        fallback_import: u32,
+    },
     Contains {
         stride: usize,
         eq: EqDispatch,
@@ -35,7 +43,30 @@ pub(in crate::image) fn link_slice(
     module: &BytecodeModule,
     fallback_import: u32,
 ) -> Option<SlicePlan> {
-    if !matches!(owner_name, "slice" | "Slice") {
+    if matches!(owner_name, "array" | "Array" | "[T; N]") {
+        if matches!(member_name, "iter" | "iter_mut")
+            && args.len() == 1
+            && matches!(
+                layouts.get(dst.layout_id).kind,
+                VmLayoutKind::VmCursor { .. }
+            )
+            && let VmLayoutKind::VmRef { mutable, inner } = layouts.get(args[0].layout_id).kind
+            && let VmLayoutKind::Array { length, stride, .. } = layouts.get(inner).kind
+        {
+            let want_mut = member_name == "iter_mut";
+            if !want_mut || mutable {
+                return Some(SlicePlan::ArrayIter {
+                    mutable: want_mut,
+                    length,
+                    stride: stride as usize,
+                    fallback_import,
+                });
+            }
+        }
+        return None;
+    }
+
+    if !matches!(owner_name, "slice" | "Slice" | "[T]") {
         if owner_name == "PartialEq"
             && member_name == "eq"
             && args.len() == 2
@@ -86,18 +117,18 @@ pub(in crate::image) fn link_slice(
         {
             Some(SlicePlan::IsEmpty)
         }
-        "iter"
+        "iter" | "iter_mut"
             if args.len() == 1
-                && matches!(
-                    layouts.get(args[0].layout_id).kind,
-                    VmLayoutKind::SliceRef { .. }
-                )
                 && matches!(
                     layouts.get(dst.layout_id).kind,
                     VmLayoutKind::VmCursor { .. }
                 ) =>
         {
-            Some(SlicePlan::Iter)
+            let VmLayoutKind::SliceRef { mutable, .. } = layouts.get(args[0].layout_id).kind else {
+                return None;
+            };
+            let want_mut = member_name == "iter_mut";
+            (!want_mut || mutable).then_some(SlicePlan::Iter { mutable: want_mut })
         }
         "contains"
             if args.len() == 2 && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) =>
@@ -177,13 +208,20 @@ impl VirtualMachine<'_> {
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), empty) };
                 Ok(())
             }
-            SlicePlan::Iter => {
+            SlicePlan::Iter { mutable } => {
                 let VmLayoutKind::SliceRef { stride, .. } =
                     self.layouts().get(args[0].layout_id).kind
                 else {
                     unreachable!()
                 };
                 let slice = read_slice(args[0]);
+                if *mutable && !slice.is_mutable() {
+                    self.exec_drop_register(base, args[0]);
+                    return Err(BytecodeError::new(
+                        "cannot mutably borrow through an immutable reference",
+                        span,
+                    ));
+                }
                 if args[0].drop_bit_len > 0 {
                     unsafe {
                         raw_ops::bits_clear_range(
@@ -197,6 +235,52 @@ impl VirtualMachine<'_> {
                     slice,
                     stride: stride as usize,
                     index: 0,
+                    mutable: *mutable,
+                });
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            SlicePlan::ArrayIter {
+                mutable,
+                length,
+                stride,
+                fallback_import,
+            } => {
+                let vm_ref =
+                    unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmRef>()) };
+                if matches!(vm_ref.kind(), VmRefKind::Dynamic(_)) {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                }
+                if *mutable && !vm_ref.is_mutable() {
+                    self.exec_drop_register(base, args[0]);
+                    return Err(BytecodeError::new(
+                        "cannot mutably borrow through an immutable reference",
+                        span,
+                    ));
+                }
+                if args[0].drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            args[0].drop_bit_start,
+                            args[0].drop_bit_len,
+                        );
+                    }
+                }
+                let slice = VmSliceRef::from_raw_and_guard(
+                    vm_ref.target,
+                    *length,
+                    vm_ref.guard_tagged,
+                    *mutable,
+                );
+                let cursor = VmCursor::new(VmCursorState::SliceBorrow {
+                    slice,
+                    stride: *stride,
+                    index: 0,
+                    mutable: *mutable,
                 });
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmCursor>(), cursor);

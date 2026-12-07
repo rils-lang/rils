@@ -315,8 +315,7 @@ game.validate_host(&game_host)?;
 ```
 
 不在当前子集中的合法语义会返回带源码范围的 `CompileError`，不会静默退回解释执行。当前 AST
-中的表达式、控制流和模块级声明语法均已有字节码路径；剩余边界是 `VecDeque` / `BinaryHeap` 的
-借用迭代器与 `iter_mut()`，以及解释器 Engine 注册内容与 `HostContract` 的统一描述。运行时错误使用 `BytecodeError`，同样可以通过 `render`
+中的表达式、控制流、集合借用迭代（含 `VecDeque`/`BinaryHeap` 的 `iter()` 及 `Vec`/`VecDeque`/`[T; N]`/`[T]`/`HashMap`/`BTreeMap` 的 `iter_mut()`）和模块级声明语法均已有字节码路径；剩余边界主要是解释器 Engine 注册内容与 `HostContract` 的统一描述。运行时错误使用 `BytecodeError`，同样可以通过 `render`
 生成带源码位置的诊断。
 
 ## 磁盘格式
