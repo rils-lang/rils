@@ -43,11 +43,34 @@ impl DocumentAnalysis {
             if self.native_trait_members.contains_key(receiver) {
                 continue;
             }
-            let inherent = declaration_types.source_inherent_completions(ty);
+            let mut deref_chain = Vec::new();
+            let mut cursor = ty.clone();
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                if !visited.insert(cursor.to_string()) {
+                    break;
+                }
+                deref_chain.push(cursor.clone());
+                let Some(next) = declaration_types.deref_step(&cursor) else {
+                    break;
+                };
+                cursor = next;
+            }
+            let mut inherent = Vec::new();
+            let mut seen_inherent = std::collections::HashSet::new();
+            for candidate_ty in &deref_chain {
+                for (name, signature) in declaration_types.source_inherent_completions(candidate_ty)
+                {
+                    if seen_inherent.insert(name.clone()) {
+                        inherent.push((name, signature));
+                    }
+                }
+            }
             if !inherent.is_empty() {
                 self.inherent_completions.insert(receiver.clone(), inherent);
             }
-            let fields = match ty {
+            let field_ty = declaration_types.peel_deref_chain(ty);
+            let fields = match &field_ty {
                 Type::Tuple(items) => items
                     .iter()
                     .enumerate()
@@ -59,22 +82,31 @@ impl DocumentAnalysis {
                         .flat_map(|owner| owner.members)
                         .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Field)
                         .filter_map(|member| {
-                            let ty = crate::standard_library::builtin_member_type(ty, member.name)?;
+                            let ty = crate::standard_library::builtin_member_type(
+                                &field_ty,
+                                member.name,
+                            )?;
                             Some((member.name.to_owned(), ty))
                         })
                         .collect()
                 }
                 _ => declaration_types
                     .inline_layouts()
-                    .instantiated_fields(ty)
+                    .instantiated_fields(&field_ty)
                     .into_iter()
-                    .filter(|(name, _)| declaration_types.has_field(ty, name))
+                    .filter(|(name, _)| declaration_types.has_field(&field_ty, name))
                     .map(|(name, ty)| (name, declaration_types.resolve_canonical(&ty)))
                     .collect(),
             };
             self.declared_fields.insert(receiver.clone(), fields);
-            let mut declared = default_members(declaration_types, ty);
+            let mut declared = Vec::new();
             declared.extend(declaration_types.source_member_signatures(receiver));
+            for candidate_ty in &deref_chain {
+                declared.extend(default_members(declaration_types, candidate_ty));
+                if candidate_ty != receiver {
+                    declared.extend(declaration_types.source_member_signatures(candidate_ty));
+                }
+            }
             declared.sort_by(|left, right| {
                 (&left.1, left.0.to_string()).cmp(&(&right.1, right.0.to_string()))
             });

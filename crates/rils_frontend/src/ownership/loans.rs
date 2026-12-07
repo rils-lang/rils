@@ -30,6 +30,7 @@ impl PlaceRoot {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PlaceElem {
     Deref,
+    DerefTrait,
     Field(String),
     Index,
 }
@@ -72,7 +73,7 @@ impl PlacePath {
         let mut out = self.root.display_name().to_owned();
         for elem in &self.elems {
             match elem {
-                PlaceElem::Deref => out = format!("*{out}"),
+                PlaceElem::Deref | PlaceElem::DerefTrait => out = format!("*{out}"),
                 PlaceElem::Field(name) => {
                     out.push('.');
                     out.push_str(name);
@@ -115,6 +116,7 @@ pub(super) fn places_conflict(left: &PlacePath, right: &PlacePath) -> bool {
                 }
             }
             (PlaceElem::Index, PlaceElem::Index) => return true,
+            (PlaceElem::DerefTrait, PlaceElem::DerefTrait) => return true,
             (PlaceElem::Deref, PlaceElem::Deref) => {}
             _ => return true,
         }
@@ -173,6 +175,8 @@ pub(super) fn build_place_path<'t, F, G>(
     mut lookup_local: F,
     mut lookup_static: G,
     expr_type: &dyn Fn(&Expr) -> Option<&'t Type>,
+    deref_target: &dyn Fn(&Type) -> Option<Type>,
+    has_direct_field: &dyn Fn(&Type, &str) -> bool,
 ) -> Option<PlacePath>
 where
     F: FnMut(&str) -> Option<(Span, &'t Type)>,
@@ -184,6 +188,8 @@ where
         lookup_local: &mut dyn FnMut(&str) -> Option<(Span, &'t Type)>,
         lookup_static: &mut dyn FnMut(&Expr) -> Option<String>,
         expr_type: &dyn Fn(&Expr) -> Option<&'t Type>,
+        deref_target: &dyn Fn(&Type) -> Option<Type>,
+        has_direct_field: &dyn Fn(&Type, &str) -> bool,
     ) -> Option<PlaceRoot> {
         match expression {
             Expr::Variable { name, .. } => {
@@ -201,19 +207,67 @@ where
                 operand,
                 ..
             } => {
-                let root = walk(operand, elems, lookup_local, lookup_static, expr_type)?;
-                elems.push(PlaceElem::Deref);
+                let root = walk(
+                    operand,
+                    elems,
+                    lookup_local,
+                    lookup_static,
+                    expr_type,
+                    deref_target,
+                    has_direct_field,
+                )?;
+                let operand_ty = expr_type(operand).or_else(|| match operand.as_ref() {
+                    Expr::Variable { name, .. } => lookup_local(name).map(|(_, ty)| ty),
+                    _ => None,
+                });
+                if matches!(operand_ty, Some(Type::Reference { .. })) || operand_ty.is_none() {
+                    elems.push(PlaceElem::Deref);
+                } else {
+                    elems.push(PlaceElem::DerefTrait);
+                }
                 Some(root)
             }
             Expr::Member { object, name, .. } => {
-                let root = walk(object, elems, lookup_local, lookup_static, expr_type)?;
-                push_auto_derefs(object, elems, lookup_local, expr_type);
+                let root = walk(
+                    object,
+                    elems,
+                    lookup_local,
+                    lookup_static,
+                    expr_type,
+                    deref_target,
+                    has_direct_field,
+                )?;
+                push_auto_derefs(
+                    object,
+                    Some(name.as_str()),
+                    elems,
+                    lookup_local,
+                    expr_type,
+                    deref_target,
+                    has_direct_field,
+                );
                 elems.push(PlaceElem::Field(name.clone()));
                 Some(root)
             }
             Expr::Index { object, .. } => {
-                let root = walk(object, elems, lookup_local, lookup_static, expr_type)?;
-                push_auto_derefs(object, elems, lookup_local, expr_type);
+                let root = walk(
+                    object,
+                    elems,
+                    lookup_local,
+                    lookup_static,
+                    expr_type,
+                    deref_target,
+                    has_direct_field,
+                )?;
+                push_auto_derefs(
+                    object,
+                    None,
+                    elems,
+                    lookup_local,
+                    expr_type,
+                    deref_target,
+                    has_direct_field,
+                );
                 elems.push(PlaceElem::Index);
                 Some(root)
             }
@@ -223,20 +277,39 @@ where
 
     fn push_auto_derefs<'t>(
         object: &Expr,
+        field_name: Option<&str>,
         elems: &mut Vec<PlaceElem>,
         lookup_local: &mut dyn FnMut(&str) -> Option<(Span, &'t Type)>,
         expr_type: &dyn Fn(&Expr) -> Option<&'t Type>,
+        deref_target: &dyn Fn(&Type) -> Option<Type>,
+        has_direct_field: &dyn Fn(&Type, &str) -> bool,
     ) {
-        let mut ty = expr_type(object);
+        let mut ty = expr_type(object).cloned();
         if ty.is_none()
             && let Expr::Variable { name, .. } = object
             && let Some((_, binding_ty)) = lookup_local(name)
         {
-            ty = Some(binding_ty);
+            ty = Some(binding_ty.clone());
         }
-        while let Some(Type::Reference { inner, .. }) = ty {
-            elems.push(PlaceElem::Deref);
-            ty = Some(inner);
+        let mut visited = HashSet::new();
+        for _ in 0..32 {
+            let Some(current) = ty else {
+                break;
+            };
+            if !visited.insert(current.to_string()) {
+                break;
+            }
+            if let Type::Reference { inner, .. } = current {
+                elems.push(PlaceElem::Deref);
+                ty = Some(*inner);
+            } else if field_name.is_some_and(|name| has_direct_field(&current, name)) {
+                break;
+            } else if let Some(target) = deref_target(&current) {
+                elems.push(PlaceElem::DerefTrait);
+                ty = Some(target);
+            } else {
+                break;
+            }
         }
     }
 
@@ -247,6 +320,8 @@ where
         &mut lookup_local,
         &mut lookup_static,
         expr_type,
+        deref_target,
+        has_direct_field,
     )?;
     Some(PlacePath { root, elems })
 }

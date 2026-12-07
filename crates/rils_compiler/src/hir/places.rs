@@ -139,7 +139,7 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
-    fn record_field_projection(
+    pub(super) fn record_field_projection(
         &self,
         expression: &Expr,
         object: &Expr,
@@ -156,12 +156,10 @@ impl<'a> FunctionLowerer<'a> {
                 index: field.index,
             });
         }
-        let mut ty = self.expression_type(object).ok_or_else(|| {
+        let ty = self.expression_type(object).ok_or_else(|| {
             CompileError::unsupported("field receiver has no resolved type", span)
         })?;
-        while let Type::Reference { inner, .. } = &ty {
-            ty = inner.as_ref().clone();
-        }
+        let ty = self.declaration_types.peel_deref_for_field(&ty, name);
         if matches!(ty, Type::Variable(_) | Type::BoundVariable { .. }) {
             // The frontend checked the member, but this receiver has no concrete
             // record declaration in this body.

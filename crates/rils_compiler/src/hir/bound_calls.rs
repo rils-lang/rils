@@ -143,10 +143,10 @@ impl<'a> FunctionLowerer<'a> {
                 target,
             });
         }
-        let target = match &target {
-            Type::Reference { inner, .. } => inner.as_ref(),
-            target => target,
-        };
+        let (resolved_target, _) = self
+            .declaration_types
+            .resolve_member_target(&target, member);
+        let target = &resolved_target;
         let is_declared = matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name));
         if !is_declared
             && let Some(declaration) =

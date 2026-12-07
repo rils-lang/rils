@@ -8,6 +8,7 @@ mod builtin_methods;
 mod builtins;
 mod call;
 mod construction;
+mod deref;
 mod evaluation;
 mod execution;
 mod fields;

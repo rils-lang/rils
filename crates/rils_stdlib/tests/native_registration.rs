@@ -69,7 +69,7 @@ fn opaque_layouts_are_registered_without_resolving_recursive_children() {
         assert_eq!(layout.rils_type(), &ty);
         match name {
             "Box" => {
-                assert!(layout.is_rust_type::<rils_stdlib::stdlib::basic::Box<DynamicValue>>())
+                assert!(layout.is_rust_type::<rils_stdlib::stdlib::basic::Box<DynamicValue, rils_value::DynamicSlot>>())
             }
             "Rc" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::rc::Rc<DynamicValue>>()),
             "Weak" => assert!(layout.is_rust_type::<rils_stdlib::stdlib::rc::Weak<DynamicValue>>()),

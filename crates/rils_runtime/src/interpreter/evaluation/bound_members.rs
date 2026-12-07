@@ -15,12 +15,12 @@ impl Interpreter {
             return Ok(None);
         };
         let original = target.clone();
-        let target = environment
+        let (target, crossed_deref) = environment
             .borrow()
             .declaration_types()
-            .member_target(&target, name)
-            .clone();
-        let borrowed = matches!(original, Type::Reference { .. }) && original != target;
+            .resolve_member_target(&target, name);
+        let borrowed =
+            (matches!(original, Type::Reference { .. }) && original != target) || crossed_deref;
         {
             let environment = environment.borrow();
             let declarations = environment.declaration_types();
@@ -73,7 +73,14 @@ impl Interpreter {
             .borrow()
             .declaration_types()
             .trait_receiver_mode(required, name);
-        let receiver = self.evaluate_method_receiver(object, mode, borrowed, *span, environment)?;
+        let receiver = self.evaluate_method_receiver(
+            object,
+            mode,
+            borrowed,
+            crossed_deref.then_some(&target),
+            *span,
+            environment,
+        )?;
         let selector = TraitMethodSelector {
             trait_name: required.clone(),
             method_name: name.clone(),
@@ -101,8 +108,10 @@ impl Interpreter {
         };
         let original = raw;
         let declarations = environment.borrow().declaration_types();
-        let raw = declarations.member_target(raw, member);
-        let borrowed = matches!(original, Type::Reference { .. }) && original != raw;
+        let (raw_target, crossed_deref) = declarations.resolve_member_target(raw, member);
+        let raw = &raw_target;
+        let borrowed =
+            (matches!(original, Type::Reference { .. }) && original != raw) || crossed_deref;
         let target = expand_source_type(raw, environment, span)?;
         let mut candidates = environment
             .borrow()
@@ -131,7 +140,14 @@ impl Interpreter {
             return Ok(None);
         };
         let mode = declarations.trait_receiver_mode(required, member);
-        let receiver = self.evaluate_method_receiver(object, mode, borrowed, span, environment)?;
+        let receiver = self.evaluate_method_receiver(
+            object,
+            mode,
+            borrowed,
+            crossed_deref.then_some(&target),
+            span,
+            environment,
+        )?;
         Ok(Some(Value::from_callable(Rc::new(BoundMethod {
             receiver: Rc::new(receiver),
             function,
@@ -142,10 +158,28 @@ impl Interpreter {
         object: &Expr,
         mode: Option<rils_builtins::ReceiverMode>,
         borrowed: bool,
+        deref_target: Option<&Type>,
         span: Span,
         environment: &EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
         use rils_builtins::ReceiverMode;
+        if let Some(target_ty) = deref_target {
+            let mutable = matches!(mode, Some(ReceiverMode::Mutable));
+            let place =
+                self.resolve_place_with_mutability(object, environment, span, true, mutable)?;
+            let place = self.peel_place_deref_traits(
+                place,
+                mutable,
+                |ty| ty != target_ty,
+                environment,
+                span,
+            )?;
+            return match mode {
+                Some(ReceiverMode::Owned) => place.read(span),
+                Some(ReceiverMode::Mutable) => place.borrow(true, span),
+                _ => place.borrow(false, span),
+            };
+        }
         let mutable = match mode {
             Some(ReceiverMode::Shared) if borrowed => {
                 return self.reborrow_method_receiver(object, false, span, environment);
@@ -180,7 +214,7 @@ impl Interpreter {
                 }
         ) {
             return self
-                .resolve_deref_operand(object, environment, span, true)?
+                .resolve_deref_operand(object, environment, span, true, mutable)?
                 .borrow(mutable, span);
         }
         let value = self.evaluate(object, environment.clone())?;

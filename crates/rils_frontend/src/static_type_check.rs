@@ -564,7 +564,8 @@ impl<'a> Checker<'a> {
                         } else if !matches!(
                             ty,
                             Type::Reference { .. } | Type::Unknown | Type::Variable(_)
-                        ) {
+                        ) && self.declaration_types.deref_target(&ty).is_none()
+                        {
                             self.diagnostic(
                                 format!("cannot dereference value of type `{ty}`"),
                                 *span,

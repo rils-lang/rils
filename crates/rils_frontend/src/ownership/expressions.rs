@@ -228,10 +228,21 @@ impl Checker<'_> {
                     self.expression(operand)
                 };
                 if *operator == UnaryOp::Dereference
-                    && let Some(Type::Reference { inner, .. }) = self.expression_types.get(operand)
-                    && !self.is_copy(inner)
+                    && let Some(operand_ty) = self.expression_types.get(operand)
                 {
-                    self.diagnostic("cannot move a non-Copy value out of a reference", *span);
+                    let resolved = self.declaration_types.resolve(
+                        &operand_ty.substitute(&self.generic_assumptions),
+                        &self.module_path,
+                    );
+                    let inner = match resolved {
+                        Type::Reference { inner, .. } => Some(*inner),
+                        other => self.declaration_types.deref_target(&other),
+                    };
+                    if let Some(inner) = inner
+                        && !self.is_copy(&inner)
+                    {
+                        self.diagnostic("cannot move a non-Copy value out of a reference", *span);
+                    }
                 }
                 self.discard(value);
                 self.typed_value(expression)

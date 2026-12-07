@@ -18,6 +18,7 @@ mod call_expression;
 mod captures;
 mod construction;
 mod defaults;
+mod deref;
 mod expression;
 mod function;
 mod function_ids;

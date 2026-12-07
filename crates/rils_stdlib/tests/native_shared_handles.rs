@@ -113,17 +113,18 @@ fn native_handles_execute_declared_bodies_and_clone_without_cloning_the_child() 
 fn opaque_box_uses_the_declared_owned_body_and_does_not_gain_clone() {
     let drops = Rc::new(Cell::new(0));
     let (value, address) = probe(&drops);
-    let boxed = native(NativeBox::new(value));
+    let boxed = native(NativeBox::<DynamicValue, rils_value::DynamicSlot>::new(value).unwrap());
     assert!(
         rils_stdlib::native::registry()
             .clone_borrowed_element(&boxed)
             .is_err()
     );
     let value = boxed
-        .into_rust::<NativeBox<DynamicValue>>()
+        .into_rust::<NativeBox<DynamicValue, rils_value::DynamicSlot>>()
         .map_err(|failure| failure.1)
         .unwrap()
-        .into_inner();
+        .into_inner()
+        .unwrap();
     assert_eq!(
         value.with::<Probe, _>(|value| value.text.as_ptr()),
         Ok(address)

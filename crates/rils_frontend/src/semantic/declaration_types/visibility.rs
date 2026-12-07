@@ -50,20 +50,18 @@ impl DeclarationTypeResolver {
     /// The declaration and accessibility of a named field on a resolved receiver.
     pub fn field_access(
         &self,
-        mut ty: &Type,
+        ty: &Type,
         field: &str,
         module: &[String],
         source: crate::SourceId,
     ) -> Option<(Visibility, bool)> {
-        while let Type::Reference { inner, .. } = ty {
-            ty = inner;
-        }
-        let Type::Named { name, .. } = ty else {
+        let ty = self.peel_deref_for_field(ty, field);
+        let Type::Named { name, .. } = &ty else {
             return None;
         };
         let Some(owner) = self.fields.get(name) else {
             if !self.is_declared_type(name)
-                && crate::standard_library::builtin_member_for_type(ty, field)
+                && crate::standard_library::builtin_member_for_type(&ty, field)
                     .is_some_and(|member| member.kind == rils_builtins::BuiltinMemberKind::Field)
             {
                 return Some((Visibility::Public, true));

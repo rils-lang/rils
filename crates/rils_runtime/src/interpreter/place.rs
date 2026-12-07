@@ -364,7 +364,16 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Place, RuntimeError> {
-        self.resolve_place_inner(expression, environment, span, false)
+        self.resolve_place_with_mutability(expression, environment, span, false, false)
+    }
+
+    pub(super) fn resolve_place_for_write(
+        &mut self,
+        expression: &Expr,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Place, RuntimeError> {
+        self.resolve_place_with_mutability(expression, environment, span, false, true)
     }
 
     /// A read or implicit receiver can project a computed owner. Explicit
@@ -375,7 +384,79 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Place, RuntimeError> {
-        self.resolve_place_inner(expression, environment, span, true)
+        self.resolve_place_with_mutability(expression, environment, span, true, false)
+    }
+
+    pub(super) fn resolve_place_with_mutability(
+        &mut self,
+        expression: &Expr,
+        environment: &EnvironmentRef,
+        span: Span,
+        allow_temporary: bool,
+        mutable_access: bool,
+    ) -> Result<Place, RuntimeError> {
+        self.resolve_place_inner(
+            expression,
+            environment,
+            span,
+            allow_temporary,
+            mutable_access,
+        )
+    }
+
+    pub(super) fn extract_place_reference(
+        &self,
+        place: &Place,
+        span: Span,
+    ) -> Result<Option<Rc<ReferenceValue>>, RuntimeError> {
+        match place {
+            Place::Storage { slot, name } => slot
+                .borrow()
+                .with_value(|value| Ok(value.as_reference()))
+                .map_err(|_| {
+                    RuntimeError::new(format!("cannot access moved value `{name}`"), span)
+                }),
+            Place::NativeField { place, .. } => place
+                .stored_reference()
+                .map_err(|message| RuntimeError::new(message, span)),
+            Place::Reference { reference } => {
+                let Some(nested) = reference
+                    .projection_next()
+                    .map_err(|message| RuntimeError::new(message, span))?
+                else {
+                    return Ok(None);
+                };
+                if !reference.mutable && nested.mutable {
+                    Ok(Some(Rc::new(
+                        nested
+                            .reborrow(false)
+                            .map_err(|message| RuntimeError::new(message, span))?,
+                    )))
+                } else {
+                    Ok(Some(nested))
+                }
+            }
+            Place::DynamicIndexedElement { mutable, .. } => {
+                let Some(guard) = place.projection_guard(span)? else {
+                    return Ok(None);
+                };
+                let Some(nested) = guard
+                    .projection_next()
+                    .map_err(|message| RuntimeError::new(message, span))?
+                else {
+                    return Ok(None);
+                };
+                if !*mutable && nested.mutable {
+                    Ok(Some(Rc::new(
+                        nested
+                            .reborrow(false)
+                            .map_err(|message| RuntimeError::new(message, span))?,
+                    )))
+                } else {
+                    Ok(Some(nested))
+                }
+            }
+        }
     }
 
     pub(super) fn resolve_deref_operand(
@@ -384,6 +465,7 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
         allow_temporary: bool,
+        mutable_access: bool,
     ) -> Result<Place, RuntimeError> {
         if matches!(
             operand,
@@ -396,71 +478,36 @@ impl Interpreter {
                     ..
                 }
         ) {
-            let place = self.resolve_place_inner(operand, environment, span, allow_temporary)?;
-            let reference = match place {
-                Place::Storage { slot, name } => slot
-                    .borrow()
-                    .with_value(|value| Ok(value.as_reference()))
-                    .map_err(|_| {
-                        RuntimeError::new(format!("cannot access moved value `{name}`"), span)
-                    })?
-                    .ok_or_else(|| {
-                        RuntimeError::new("dereference target is not a reference", span)
-                    })?,
-                Place::NativeField { place, .. } => place
-                    .stored_reference()
-                    .map_err(|message| RuntimeError::new(message, span))?
-                    .ok_or_else(|| {
-                        RuntimeError::new("dereference target is not a reference", span)
-                    })?,
-                Place::Reference { reference } => {
-                    let nested = reference
-                        .projection_next()
-                        .map_err(|message| RuntimeError::new(message, span))?
-                        .ok_or_else(|| {
-                            RuntimeError::new("dereference target is not a reference", span)
-                        })?;
-                    if !reference.mutable && nested.mutable {
-                        Rc::new(
-                            nested
-                                .reborrow(false)
-                                .map_err(|message| RuntimeError::new(message, span))?,
-                        )
-                    } else {
-                        nested
-                    }
-                }
-                Place::DynamicIndexedElement { mutable, .. } => {
-                    let guard = place.projection_guard(span)?.ok_or_else(|| {
-                        RuntimeError::new("dereference target is not a reference", span)
-                    })?;
-                    let nested = guard
-                        .projection_next()
-                        .map_err(|message| RuntimeError::new(message, span))?
-                        .ok_or_else(|| {
-                            RuntimeError::new("dereference target is not a reference", span)
-                        })?;
-                    if !mutable && nested.mutable {
-                        Rc::new(
-                            nested
-                                .reborrow(false)
-                                .map_err(|message| RuntimeError::new(message, span))?,
-                        )
-                    } else {
-                        nested
-                    }
-                }
+            let place = self.resolve_place_inner(
+                operand,
+                environment,
+                span,
+                allow_temporary,
+                mutable_access,
+            )?;
+            if let Some(reference) = self.extract_place_reference(&place, span)? {
+                return Ok(Place::Reference { reference });
+            }
+            return match self.deref_trait_place_once(place, mutable_access, environment, span)? {
+                Ok(derefed) => Ok(derefed),
+                Err(_) => Err(RuntimeError::new(
+                    "dereference target is not a reference",
+                    span,
+                )),
             };
-            return Ok(Place::Reference { reference });
         }
         let value = self.evaluate(operand, environment.clone())?;
-        let Some(reference) = value.as_reference() else {
-            return Err(RuntimeError::new(
+        if let Some(reference) = value.as_reference() {
+            return Ok(Place::Reference { reference });
+        }
+        let temp = Place::temporary(value, true);
+        match self.deref_trait_place_once(temp, mutable_access, environment, span)? {
+            Ok(derefed) => Ok(derefed),
+            Err(_) => Err(RuntimeError::new(
                 "dereference target is not a reference",
                 span,
-            ));
-        };
-        Ok(Place::Reference { reference })
+            )),
+        }
     }
 
     fn resolve_place_inner(
@@ -469,6 +516,7 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
         allow_temporary: bool,
+        mutable_access: bool,
     ) -> Result<Place, RuntimeError> {
         match expression {
             Expr::Path { segments, .. } => {
@@ -504,14 +552,56 @@ impl Interpreter {
                 operator: UnaryOp::Dereference,
                 operand,
                 ..
-            } => self.resolve_deref_operand(operand, environment, span, allow_temporary),
+            } => self.resolve_deref_operand(
+                operand,
+                environment,
+                span,
+                allow_temporary,
+                mutable_access,
+            ),
             Expr::Member { object, name, .. } => {
-                let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
+                let owner = self.resolve_place_inner(
+                    object,
+                    environment,
+                    span,
+                    allow_temporary,
+                    mutable_access,
+                )?;
+                let owner = self.peel_place_deref_traits(
+                    owner,
+                    mutable_access,
+                    |ty| {
+                        let env = environment.borrow();
+                        let decls = env.declaration_types();
+                        !decls.has_direct_field(ty, name) && decls.deref_step(ty).is_some()
+                    },
+                    environment,
+                    span,
+                )?;
                 let field = self.field_access(expression, name);
                 self.project_field(owner, &field, environment, span)
             }
             Expr::Index { object, index, .. } => {
-                let owner = self.resolve_place_inner(object, environment, span, allow_temporary)?;
+                let owner = self.resolve_place_inner(
+                    object,
+                    environment,
+                    span,
+                    allow_temporary,
+                    mutable_access,
+                )?;
+                let owner = self.peel_place_deref_traits(
+                    owner,
+                    mutable_access,
+                    |ty| {
+                        environment
+                            .borrow()
+                            .declaration_types()
+                            .deref_step(ty)
+                            .is_some()
+                    },
+                    environment,
+                    span,
+                )?;
                 let mutable = owner.is_mutable();
                 let owner_name = owner.description();
                 let index = self.evaluate(index, environment.clone())?;

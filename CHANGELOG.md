@@ -49,6 +49,8 @@
 
 ### Added
 
+- 新增 `core::ops::Deref` 与 `core::ops::DerefMut` 标准库 trait，并为 `Box<T>`（以及实现该 trait 的用户类型）补齐解引用与自动成员解析支持（不改变 `.rilsbc` v9 磁盘格式）：
+  - `Box<T>` 底层切换至 `DynamicSlot` 槽位存储并实现 `Deref<Target = T>` 与 `DerefMut`，支持 `*b` 读取 Copy 值、`*b = value` 原位写回、`&*b`/`&mut *b` 词法借用、自动解引用字段/元组/数组/`Vec` 索引与方法调用（如 `b.field`、`b.push(...)`、`b.len()`），同时在解释器、字节码 VM 与静态借用检查中统一强制可变性、独占可变借用、共享引用权限、NLL 释放与防逃逸规则；`rils-analyzer` 同步支持 `Box<T>` 的自动解引用补全、定义跳转与签名提示。
 - `Iterator` 适配器升级为按需惰性拉取（不改变公共返回类型 `Iter<...>` 与 `.rilsbc` v9 磁盘格式）：
   - `take`、`skip`、`enumerate`、`map`、`filter` 与 `filter_map` 在解释器与字节码 VM（`VmCursorState::Lazy`）中均改为零预先收集的拉取式适配器，支持大区间短路、`&T`/`&mut T` 借用迭代器链式转换与原位修改、非 Copy 元素无克隆筛选、UFCS、跨 `Value` 桥接保惰以及用户自定义 `impl Iterator` 继承或显式覆盖。
   - `Iterator::last(self)` 优化为 O(1) 额外空间扫描；字节码 VM 中 `skip` 在跳过循环内计入指令步数限制，`CursorPlan::Next` 保留 `direct_arg0` 借用融合与非 `Iter` 具象游标的 leaf 快路径。

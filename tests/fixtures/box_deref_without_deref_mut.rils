@@ -1,0 +1,19 @@
+use core::ops::Deref;
+
+struct ReadOnly<T> {
+    value: T,
+}
+
+impl<T> Deref for ReadOnly<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+fn check() {
+    let mut ro = ReadOnly { value: 1 };
+    *ro = 2;
+}
+check()

@@ -68,41 +68,65 @@ pub const NATIVE_FORMAT_UNIT: rils_native::FormatRegistration =
 mod boxed {
     /// An owned heap indirection for recursive data structures.
     #[rils_struct]
-    #[rils_native(opaque, rils_stdlib::stdlib::basic::Box)]
     #[rils_fundamental]
-    pub struct Box<T>(std::boxed::Box<T>);
+    pub struct Box<T, #[rils_storage(slot(T), rils_stdlib::stdlib::basic::Box)] S = std::boxed::Box<T>>(
+        S,
+        std::marker::PhantomData<T>,
+    );
 
-    impl<T> Box<T> {
-        /// Allocates a value on the heap.
-        #[export_rils]
-        pub fn new(value: T) -> Self {
-            Self(std::boxed::Box::new(value))
+    impl<T, S> Box<T, S> {
+        pub fn with_storage(storage: S) -> Self {
+            Self(storage, std::marker::PhantomData)
         }
 
-        /// Consumes the box and returns its value.
-        #[export_rils]
-        pub fn into_inner(self) -> T {
-            *self.0
+        pub fn storage(&self) -> &S {
+            &self.0
+        }
+
+        pub fn into_storage(self) -> S {
+            self.0
         }
     }
 
-    impl<T> std::ops::Deref for Box<T> {
-        type Target = std::boxed::Box<T>;
+    impl<T, S: rils_stdlib::storage::SlotNew<T>> Box<T, S> {
+        /// Allocates a value on the heap.
+        #[export_rils]
+        #[rils_return(Self)]
+        pub fn new(value: T) -> S::NewOutput<Self> {
+            S::new(value, Self::with_storage)
+        }
+    }
 
-        fn deref(&self) -> &Self::Target {
+    impl<T, S: rils_stdlib::storage::SlotIntoInner<T>> Box<T, S> {
+        /// Consumes the box and returns its value.
+        #[export_rils]
+        #[rils_return(T)]
+        pub fn into_inner(self) -> S::IntoInnerOutput {
+            self.0.into_inner()
+        }
+    }
+
+    #[rils_impl]
+    impl<T> ::core::ops::Deref for Box<T> {
+        type Target = T;
+
+        /// Dereferences the box for reading.
+        fn deref(&self) -> &T {
             &self.0
         }
     }
 
-    impl<T> std::ops::DerefMut for Box<T> {
-        fn deref_mut(&mut self) -> &mut Self::Target {
+    #[rils_impl]
+    impl<T> ::core::ops::DerefMut for Box<T> {
+        /// Mutably dereferences the box for writing.
+        fn deref_mut(&mut self) -> &mut T {
             &mut self.0
         }
     }
 
     impl<T> From<std::boxed::Box<T>> for Box<T> {
         fn from(value: std::boxed::Box<T>) -> Self {
-            Self(value)
+            Self(value, std::marker::PhantomData)
         }
     }
 }

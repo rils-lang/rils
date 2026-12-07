@@ -161,14 +161,14 @@ impl CallableDefinitions {
             }
             Expr::Member { object, name, .. } => {
                 let receiver = results.expression_type(expression_ids.get(object)?)?;
-                let receiver = self.declarations.member_target(receiver, name);
-                if self.declarations.has_field(receiver, name) {
+                let (receiver, _) = self.declarations.resolve_member_target(receiver, name);
+                if self.declarations.has_field(&receiver, name) {
                     return None;
                 }
-                if let Some(definition) = self.selected_trait_method(receiver, name) {
+                if let Some(definition) = self.selected_trait_method(&receiver, name) {
                     return Some(definition);
                 }
-                let Type::Named { name: owner, .. } = receiver else {
+                let Type::Named { name: owner, .. } = &receiver else {
                     return None;
                 };
                 let inherent = self.methods.iter().filter(|method| {
@@ -180,7 +180,7 @@ impl CallableDefinitions {
                             && method.name == *name
                             && method.trait_name.as_ref().is_some_and(|required| {
                                 self.declarations
-                                    .member_candidate_available(receiver, name, required)
+                                    .member_candidate_available(&receiver, name, required)
                             })
                     }))
                 })

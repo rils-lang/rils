@@ -2914,6 +2914,101 @@ fn completes_and_provides_signature_help_for_borrowed_numeric_and_host_receivers
 }
 
 #[test]
+fn completes_and_provides_signature_help_for_boxed_deref_receivers() {
+    let text = concat!(
+        "struct Counter { value: i32 }\n",
+        "impl Counter {\n",
+        "    fn bump(&mut self, delta: i32) { self.value = self.value + delta; }\n",
+        "}\n",
+        "fn probe(mut bc: Box<Counter>, mut bv: Box<Vec<i32>>, bs: Box<string>) {\n",
+        "    bc.bump(1);\n",
+        "    let _ = bc.value;\n",
+        "    bv.push(42);\n",
+        "    let _ = bs.len();\n",
+        "}\n",
+    );
+    let uri = "file:///boxed-deref.rils".to_owned();
+    let server = test_server(&uri, text, HostContract::new());
+
+    // Box<Counter>: completes Box::into_inner, Counter::bump, and Counter::value
+    let bc_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 5, "character": 7 }
+        }))
+        .unwrap();
+    for expected in ["into_inner", "deref", "deref_mut", "bump", "value"] {
+        assert!(
+            bc_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on Box<Counter>: {bc_items}"
+        );
+    }
+
+    // Box<Vec<i32>>: completes Vec::push & Vec::len alongside Box::into_inner, and does not
+    // suggest owned Vec::into_iter
+    let bv_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 7, "character": 7 }
+        }))
+        .unwrap();
+    for expected in ["into_inner", "push", "len", "iter"] {
+        assert!(
+            bv_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on Box<Vec<i32>>: {bv_items}"
+        );
+    }
+    assert!(
+        !bv_items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| completion_named(item, "into_iter")),
+        "Box<Vec<i32>> should not complete owned Vec::into_iter: {bv_items}"
+    );
+
+    // Box<string>: completes str::len
+    let bs_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 8, "character": 15 }
+        }))
+        .unwrap();
+    for expected in ["into_inner", "len", "trim"] {
+        assert!(
+            bs_items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `{expected}` on Box<string>: {bs_items}"
+        );
+    }
+
+    // Signature help on bv.push(42)
+    let push_sig = server
+        .signature_help(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 7, "character": 12 }
+        }))
+        .unwrap();
+    assert!(
+        push_sig["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("push") && label.contains("i32")),
+        "unexpected Box<Vec<i32>>::push signature help: {push_sig}"
+    );
+}
+
+#[test]
 fn provides_macro_signature_help_documentation_and_complete_keywords() {
     let text = concat!(
         "macro add_one {\n",

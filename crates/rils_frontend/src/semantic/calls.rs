@@ -306,9 +306,13 @@ fn resolve_callee(
             {
                 return Some(call);
             }
-            let mut receiver = receiver;
-            while let Type::Reference { inner, .. } = receiver {
-                receiver = inner;
+            let (resolved_receiver, _) =
+                callables.declarations.resolve_member_target(receiver, name);
+            let receiver = &resolved_receiver;
+            if let Some(call) =
+                builtin_source_impl_call(receiver, None, name, &callables.declarations)
+            {
+                return Some(call);
             }
             let intrinsic = match receiver {
                 Type::Integer(_) | Type::IntegerVariable(_) => crate::integer_method(name),

@@ -631,6 +631,10 @@ impl<'a> Inferencer<'a> {
         if field == "clone"
             && !matches!(object_type, Type::Str | Type::Slice(_))
             && crate::standard_library::builtin_owner_name(object_type).is_some()
+            && (self.declaration_types.deref_target(object_type).is_none()
+                || self
+                    .declaration_types
+                    .implements_trait(object_type, "core::clone::Clone"))
             && let Some(member) =
                 crate::standard_library::builtin_trait_member_type("Clone", object_type, field)
         {
@@ -692,7 +696,28 @@ impl<'a> Inferencer<'a> {
             })
             .or_else(|| self.blanket_member_type(object_type, field))
             .or_else(|| self.native_trait_member_type(object_type, field))
+            .or_else(|| self.deref_field_type(object_type, field))
             .unwrap_or(Type::Unknown)
+    }
+
+    fn deref_field_type(&self, object_type: &Type, field: &str) -> Option<Type> {
+        let mut current = self.declaration_types.deref_target(object_type)?;
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(object_type.to_string());
+        for _ in 0..32 {
+            if !visited.insert(current.to_string()) {
+                break;
+            }
+            let member = self.field_type(&current, field);
+            if member != Type::Unknown {
+                return Some(member);
+            }
+            let Some(next) = self.declaration_types.deref_step(&current) else {
+                break;
+            };
+            current = next;
+        }
+        None
     }
 
     fn iterable_item_type(&self, iterable_type: &Type) -> Type {

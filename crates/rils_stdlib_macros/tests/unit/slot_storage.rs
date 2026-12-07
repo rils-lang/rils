@@ -88,9 +88,20 @@ fn slot_marker_rejects_ambiguous_storage_and_exposed_layouts() {
 #[test]
 fn slot_bridge_rejects_signatures_outside_its_declared_protocol() {
     for source in [
+        "fn into_inner(self) -> E { todo!() }",
+        "fn deref_mut(&mut self) -> &mut E { todo!() }",
+    ] {
+        let method = syn::parse_str::<ImplItemFn>(source).unwrap();
+        assert!(
+            Signature::parse(&method, &syn::parse_quote!(E)).is_ok(),
+            "{source}"
+        );
+    }
+    for source in [
         "fn create() -> Self { todo!() }",
         "fn create(value: E) -> E { todo!() }",
-        "fn consume(self) -> E { todo!() }",
+        "fn consume_self(self) -> Self { todo!() }",
+        "fn mut_shared(&mut self) -> &E { todo!() }",
         "fn modify(&mut self, value: E) -> E { todo!() }",
         "fn duplicate(&self, value: &E) -> E { todo!() }",
         "fn exchange(&self, left: E, right: E) -> E { todo!() }",

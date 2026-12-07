@@ -109,6 +109,8 @@ Rust 宿主直接调用 `RecordLayoutResolver` 时，依赖检查在展开具体
 enum Tree<T> { Leaf(T), Branch(Box<Tree<T>>), Empty }
 ```
 
+`Box<T>` 实现 `core::ops::Deref<Target = T>` 与 `core::ops::DerefMut`，支持 `*b` 读取 Copy 内容、`*b = value` 原位修改、`&*b`/`&mut *b` 借用以及自动解引用访问内部字段、索引与方法；消费取出所有权使用 `b.into_inner()`。
+
 标准库集合的元素布局按需解析，支持递归 struct/enum、Map 条目和逐层改变泛型参数的类型，
 不会为了构造空集合而展开无限的类型族。例如：
 

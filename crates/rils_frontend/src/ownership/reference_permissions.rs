@@ -179,28 +179,60 @@ impl Checker<'_> {
     // however, cannot be used to regain mutable access through such a field.
     pub(super) fn place_allows_mutation(&self, target: &Expr, root_mutable: bool) -> bool {
         fn access(checker: &Checker<'_>, expression: &Expr, root_mutable: bool) -> (bool, bool) {
-            let object = match expression {
-                Expr::Member { object, .. } | Expr::Index { object, .. } => object.as_ref(),
+            let (object, member_name) = match expression {
+                Expr::Member { object, name, .. } => (object.as_ref(), Some(name.as_str())),
+                Expr::Index { object, .. } => (object.as_ref(), None),
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => operand.as_ref(),
+                } => (operand.as_ref(), None),
                 _ => return (root_mutable, false),
             };
             let (mut writable, mut shared) = access(checker, object, root_mutable);
-            let mut ty = checker.expression_types.get(object);
-            while let Some(Type::Reference { mutable, inner }) = ty {
-                if *mutable {
-                    writable = !shared;
-                } else {
-                    writable = false;
-                    shared = true;
-                }
-                if matches!(expression, Expr::Unary { .. }) {
+            let mut ty = checker.expression_types.get(object).map(|ty| {
+                checker.declaration_types.resolve(
+                    &ty.substitute(&checker.generic_assumptions),
+                    &checker.module_path,
+                )
+            });
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                let Some(current) = ty else {
+                    break;
+                };
+                if !visited.insert(current.to_string()) {
                     break;
                 }
-                ty = Some(inner);
+                if let Type::Reference { mutable, inner } = current {
+                    if mutable {
+                        writable = !shared;
+                    } else {
+                        writable = false;
+                        shared = true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(*inner);
+                } else if member_name
+                    .is_some_and(|name| checker.declaration_types.has_direct_field(&current, name))
+                {
+                    break;
+                } else if let Some(inner) = checker.declaration_types.deref_target(&current) {
+                    if !checker.declaration_types.implements_deref_mut(&current) {
+                        writable = false;
+                        shared = true;
+                    } else if !writable {
+                        shared = true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(inner);
+                } else {
+                    break;
+                }
             }
             (writable, shared)
         }
@@ -228,26 +260,60 @@ impl Checker<'_> {
     pub(super) fn check_shared_reference_extraction(&mut self, expression: &Expr) {
         self.record_shared_projection(expression);
         fn shared_path(checker: &Checker<'_>, expression: &Expr) -> bool {
-            let object = match expression {
-                Expr::Member { object, .. } | Expr::Index { object, .. } => object.as_ref(),
+            let (object, member_name) = match expression {
+                Expr::Member { object, name, .. } => (object.as_ref(), Some(name.as_str())),
+                Expr::Index { object, .. } => (object.as_ref(), None),
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => operand.as_ref(),
+                } => (operand.as_ref(), None),
                 _ => return false,
             };
-            let mut ty = checker.expression_types.get(object);
-            while let Some(Type::Reference { mutable, inner }) = ty {
-                if !mutable {
-                    return true;
-                }
-                // An explicit `*` follows exactly one reference. Member and
-                // index projections may automatically follow further layers.
-                if matches!(expression, Expr::Unary { .. }) {
+            let mut ty = checker.expression_types.get(object).map(|ty| {
+                checker.declaration_types.resolve(
+                    &ty.substitute(&checker.generic_assumptions),
+                    &checker.module_path,
+                )
+            });
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                let Some(current) = ty else {
+                    break;
+                };
+                if !visited.insert(current.to_string()) {
                     break;
                 }
-                ty = Some(inner);
+                if let Type::Reference { mutable, inner } = current {
+                    if !mutable {
+                        return true;
+                    }
+                    // An explicit `*` follows exactly one reference. Member and
+                    // index projections may automatically follow further layers.
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(*inner);
+                } else if member_name
+                    .is_some_and(|name| checker.declaration_types.has_direct_field(&current, name))
+                {
+                    break;
+                } else if let Some(inner) = checker.declaration_types.deref_target(&current) {
+                    let root_mutable = place_root(object)
+                        .and_then(|(root, _)| checker.lookup(&root))
+                        .is_some_and(|binding| binding.mutable);
+                    if !checker.declaration_types.implements_deref_mut(&current)
+                        || !checker.place_allows_mutation(object, root_mutable)
+                    {
+                        return true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(inner);
+                } else {
+                    break;
+                }
             }
             shared_path(checker, object)
         }

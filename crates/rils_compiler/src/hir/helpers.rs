@@ -401,9 +401,25 @@ impl<'a> FunctionLowerer<'a> {
         member: &str,
         receiver: ReceiverMode,
     ) -> Result<HirExpression, CompileError> {
+        if let Some(lowered) = self.lower_deref_method_receiver(expression, member, receiver)? {
+            return Ok(lowered);
+        }
         let target_depth = self.expression_type(expression).as_ref().map_or(0, |ty| {
             reference_depth(self.declaration_types.member_target(ty, member))
         });
+        self.method_receiver_for_depth(expression, receiver, target_depth)
+    }
+
+    pub(super) fn method_receiver_for_member(
+        &mut self,
+        expression: &'a Expr,
+        member: &str,
+        receiver: ReceiverMode,
+        target_depth: usize,
+    ) -> Result<HirExpression, CompileError> {
+        if let Some(lowered) = self.lower_deref_method_receiver(expression, member, receiver)? {
+            return Ok(lowered);
+        }
         self.method_receiver_for_depth(expression, receiver, target_depth)
     }
 
