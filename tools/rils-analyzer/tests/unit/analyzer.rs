@@ -14,6 +14,7 @@ mod macro_delimiters_and_builtins;
 mod native_callback;
 mod pattern_sugar_and_destructuring;
 mod prelude_scope;
+mod string_escapes_and_raw_strings;
 mod structural_sequences;
 mod type_impl_callable_bounds;
 use lsp_server::Connection;

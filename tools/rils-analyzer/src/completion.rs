@@ -628,29 +628,70 @@ fn recover_member_completion_analysis(
 
 fn close_open_delimiters(source: &str) -> String {
     let mut delimiters = Vec::new();
-    let mut in_string = None;
-    let mut escaped = false;
-    for character in source.chars() {
-        if let Some(quote) = in_string {
-            if escaped {
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == quote {
-                in_string = None;
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    let mut previous_is_ident = false;
+    while index < bytes.len() {
+        let ch = source[index..].chars().next().expect("valid char boundary");
+        let ch_len = ch.len_utf8();
+        if ch == '/' && bytes.get(index + 1) == Some(&b'/') {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
             }
+            previous_is_ident = false;
             continue;
         }
-        match character {
-            '"' | '\'' => in_string = Some(character),
+        if ch == 'r' && !previous_is_ident {
+            let rest = &bytes[index + 1..];
+            let hashes = rest.iter().take_while(|&&byte| byte == b'#').count();
+            if rest.get(hashes) == Some(&b'"') {
+                index += 1 + hashes + 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'"'
+                        && bytes.len() - (index + 1) >= hashes
+                        && bytes[index + 1..index + 1 + hashes]
+                            .iter()
+                            .all(|&byte| byte == b'#')
+                    {
+                        index += 1 + hashes;
+                        break;
+                    }
+                    index += 1;
+                }
+                previous_is_ident = false;
+                continue;
+            }
+        }
+        if ch == '"' || ch == '\'' {
+            let quote = ch as u8;
+            index += 1;
+            let mut escaped = false;
+            while index < bytes.len() {
+                let byte = bytes[index];
+                index += 1;
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == quote {
+                    break;
+                }
+            }
+            previous_is_ident = false;
+            continue;
+        }
+        match ch {
             '(' => delimiters.push(')'),
             '[' => delimiters.push(']'),
             '{' => delimiters.push('}'),
-            ')' | ']' | '}' if delimiters.last() == Some(&character) => {
+            ')' | ']' | '}' if delimiters.last() == Some(&ch) => {
                 delimiters.pop();
             }
             _ => {}
         }
+        previous_is_ident = ch == '_' || ch.is_alphanumeric();
+        index += ch_len;
     }
     let mut completed = source.to_owned();
     completed.extend(delimiters.into_iter().rev());
