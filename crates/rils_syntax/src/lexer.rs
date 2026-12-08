@@ -3,6 +3,8 @@ use crate::{
     token::{Token, TokenKind},
 };
 
+mod literals;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LexError {
     pub message: String,
@@ -149,60 +151,19 @@ impl<'a> Lexer<'a> {
             ' ' | '\r' | '\t' | '\n' => {}
             '"' => self.string()?,
             '\'' => self.character()?,
+            'r' => {
+                if let Some(hashes) = self.raw_string_hashes() {
+                    self.raw_string(hashes)?;
+                } else {
+                    self.identifier();
+                }
+            }
             ch if ch.is_ascii_digit() => self.number()?,
             ch if is_identifier_start(ch) => self.identifier(),
             _ => {
                 return Err(self.error(format!("unexpected character `{ch}`")));
             }
         }
-        Ok(())
-    }
-
-    fn string(&mut self) -> Result<(), LexError> {
-        let mut value = String::new();
-        loop {
-            match self.advance() {
-                Some('"') => break,
-                Some('\\') => match self.advance() {
-                    Some('n') => value.push('\n'),
-                    Some('r') => value.push('\r'),
-                    Some('t') => value.push('\t'),
-                    Some('"') => value.push('"'),
-                    Some('\\') => value.push('\\'),
-                    Some(other) => {
-                        return Err(self.error(format!("unsupported escape sequence `\\{other}`")));
-                    }
-                    None => return Err(self.error("unterminated string".into())),
-                },
-                Some(ch) => value.push(ch),
-                None => return Err(self.error("unterminated string".into())),
-            }
-        }
-        self.add(TokenKind::String(value));
-        Ok(())
-    }
-
-    fn character(&mut self) -> Result<(), LexError> {
-        let value = match self.advance() {
-            Some('\\') => match self.advance() {
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some('t') => '\t',
-                Some('0') => '\0',
-                Some('\'') => '\'',
-                Some('\\') => '\\',
-                Some(other) => {
-                    return Err(self.error(format!("unsupported escape sequence `\\{other}`")));
-                }
-                None => return Err(self.error("unterminated character literal".into())),
-            },
-            Some('\'') | None => return Err(self.error("empty character literal".into())),
-            Some(value) => value,
-        };
-        if self.advance() != Some('\'') {
-            return Err(self.error("character literal must contain exactly one character".into()));
-        }
-        self.add(TokenKind::Char(value));
         Ok(())
     }
 
@@ -372,9 +333,13 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&self, message: String) -> LexError {
+        self.error_at(self.start, self.current, message)
+    }
+
+    fn error_at(&self, start: usize, end: usize, message: String) -> LexError {
         LexError {
             message,
-            span: self.span(self.start, self.current),
+            span: self.span(start, end),
         }
     }
 

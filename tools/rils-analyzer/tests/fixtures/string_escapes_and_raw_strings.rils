@@ -1,0 +1,10 @@
+fn demo() -> usize {
+    let raw_quote = r#"path: "C:\tools\{"#;
+    let raw_slash = r"trail\";
+    let escaped = "a\0b\x41\u{1_F600}\
+        tail";
+    let quote_char = '"';
+    let uni_char = '\u{4E2D}';
+    let _ = (raw_slash, escaped, quote_char, uni_char);
+    raw_quote.len()
+}

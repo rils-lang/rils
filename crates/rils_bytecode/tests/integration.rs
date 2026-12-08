@@ -89,6 +89,7 @@ mod slot_projection;
 mod static_native_abi;
 mod strict_impl_matching;
 mod string_default;
+mod string_escapes_and_raw_strings;
 mod structural_sequences;
 mod sum_shadowing;
 mod sum_symbol_identity;

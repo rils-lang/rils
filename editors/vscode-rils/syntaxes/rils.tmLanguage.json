@@ -49,17 +49,35 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.double.raw.rils",
+          "begin": "(?<![_\\p{L}\\p{N}])(r)(#*)(\")",
+          "beginCaptures": {
+            "1": {"name": "storage.type.string.rils"},
+            "2": {"name": "punctuation.definition.string.begin.rils"},
+            "3": {"name": "punctuation.definition.string.begin.rils"}
+          },
+          "end": "(\")(\\2)",
+          "endCaptures": {
+            "1": {"name": "punctuation.definition.string.end.rils"},
+            "2": {"name": "punctuation.definition.string.end.rils"}
+          }
+        },
+        {
           "name": "string.quoted.double.rils",
           "begin": "\"",
           "end": "\"",
           "patterns": [
             {
               "name": "constant.character.escape.rils",
-              "match": "\\\\[nrt\"\\\\]"
+              "match": "\\\\(?:[nrt0'\"\\\\]|x[0-7][0-9a-fA-F]|u\\{(?:[0-9a-fA-F]_*){1,6}\\})"
+            },
+            {
+              "name": "constant.character.escape.line-continuation.rils",
+              "match": "\\\\$"
             },
             {
               "name": "invalid.illegal.escape.rils",
-              "match": "\\\\."
+              "match": "\\\\(?:x[0-9a-fA-F]{0,2}|u(?:\\{[^}\\n\"]*\\}?)?|.)"
             }
           ]
         }
@@ -74,11 +92,11 @@
           "patterns": [
             {
               "name": "constant.character.escape.rils",
-              "match": "\\\\(?:[nrt0'\\\\])"
+              "match": "\\\\(?:[nrt0'\"\\\\]|x[0-7][0-9a-fA-F]|u\\{(?:[0-9a-fA-F]_*){1,6}\\})"
             },
             {
               "name": "invalid.illegal.escape.rils",
-              "match": "\\\\."
+              "match": "\\\\(?:x[0-9a-fA-F]{0,2}|u(?:\\{[^}\\n']*\\}?)?|.)"
             }
           ]
         }

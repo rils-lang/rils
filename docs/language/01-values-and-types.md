@@ -13,8 +13,8 @@
 | `i8`～`i128`、`isize` | `42i8`、`-7i64` |
 | `u8`～`u128`、`usize` | `42u8`、`1usize` |
 | `f32`、`f64` | `3.14f32`、`3.14` |
-| `char` | `'a'`、`'你'`、`'\n'` |
-| `&str` | `"hello\n"`（静态/借用 UTF-8 字符串切片，`Copy`） |
+| `char` | `'a'`、`'你'`、`'\n'`、`'\x41'`、`'\u{1F600}'` |
+| `&str` | `"hello\n"`、`r#"C:\path"#`（静态/借用 UTF-8 字符串切片，`Copy`） |
 | `string` | `"hello".to_string()`、`string::from("hi")`、`format!(...)`（拥有型可变 UTF-8 字符串） |
 | `&T` | 局部共享只读引用（`Copy + Clone`） |
 | `&mut T` | 局部独占可写引用（`!Copy + !Clone`） |
@@ -108,6 +108,28 @@ Rils 采用 Rust 风格的字符串分层：
 - **拥有型 `string`**：需要堆上独立拥有或就地修改时使用 `string`，通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或 `format!(...)` 构造；提供 `as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)`、`clear(&mut self)`、`clone(&self) -> string` 与消费式拼接 `string + &str`（也支持 `string + &other_string`）。
 - **零拷贝方法与隐式强制**：`core::str::str` 上的共享方法（`len`、`is_empty`、`contains`、`starts_with`、`ends_with`、`find`、`rfind`、`trim`/`trim_start`/`trim_end`、`strip_prefix`/`strip_suffix`、`split_once`、`get(start..end)`、`split`/`lines`/`chars`/`bytes`、`replace`/`repeat`/`to_lowercase`/`to_uppercase`/`to_string`）同时支持 `&str` 与拥有型 `string` 接收者；`&string` 在参数、带标注 `let`、赋值、返回及 `string + &str` 位点自动强制为 `&str`；`string` 与 `&str` 支持直接 `==`/`!=`/`<`/`<=`/`>`/`>=` 比较。
 - **来源与借用检查**：从局部 `string` 借出的 `&str`（如 `owned.as_str()`、`owned.trim()`、`owned.split(",")`）遵循词法借用与 NLL 规则，不能从定义函数返回或被闭包捕获，存活期间禁止修改或移动原 `string`；`strip_prefix`/`strip_suffix`/`split_once`/`split` 的结果仅依赖 receiver 的借用来源，不受临时 pattern 实参作用域限制。
+
+### 字符串/字符转义与原始字符串
+
+普通字符串字面量 `"..."` 与字符字面量 `'...'` 共用以下转义序列：
+
+- 常用单字符转义：`\n`、`\r`、`\t`、`\0`（NUL）、`\\`、`\'`、`\"`。字符串内可直接书写未转义的 `'`（`"'"`），字符字面量内可直接书写未转义的 `"`（`'"'`）。
+- 7 位 ASCII 十六进制转义：`\xNN`（固定 2 位十六进制，范围 `0x00..=0x7F`；非 ASCII 字符请使用 `\u{...}`）。
+- Unicode 标量值转义：`\u{...}`（1～6 位十六进制，允许在首个十六进制数字后使用 `_` 分隔，例如 `'\u{1_F600}'`、`"中\u{4E2D}"`；拒绝空花括号、前导 `_`、超过 6 位、代理区 `0xD800..=0xDFFF` 以及大于 `0x10FFFF` 的码点）。
+- 行尾续行转义（仅限普通字符串）：行尾反斜杠 `\` 紧接换行（LF 或 CRLF）会吞掉换行及其后连续的 ASCII 空白字符（空格、`\t`、`\n`、`\r`）；字符字面量不支持续行转义。
+
+原始字符串字面量使用 `r"..."` 或带任意数量（至多 255 个）`#` 定界符的 `r#"..."#` / `r##"..."##`：
+
+```rust
+let path = r"C:\Users\rils\";
+let json = r#"{"name": "Rils", "ok": true}"#;
+let nested = r##"contains "# and ""##;
+let joined = "hello \
+    world";
+```
+
+- 原始字符串内容按字面保留，不解析任何反斜杠转义或续行；多行普通字符串与原始字符串中的源码 CRLF（`\r\n`）统一规范为 `\n`。
+- 原始字符串同样生成静态 `&str`，可直接用于 `const`/`static`、`match` 模式、`format!`/`println!` 等格式化模板以及宏 `:lit` 片段；独立的 `r` 标识符（如 `let r = 1;`、`r + 1`）不受影响。
 
 ## 单元类型
 

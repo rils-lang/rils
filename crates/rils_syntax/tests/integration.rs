@@ -7,4 +7,5 @@ mod generic_type_defaults;
 mod macro_delimiters_and_builtins;
 mod pattern_sugar_and_destructuring;
 mod quote;
+mod string_escapes_and_raw_strings;
 mod structural_sequences;

@@ -1,0 +1,68 @@
+macro echo_lit {
+    ($v:lit) => { $v };
+}
+
+const RAW_PATH: &str = r#"C:\Users\"rils"\config"#;
+const ESCAPED: &str = "a\0b\x41\x7f\u{0}\u{41}\u{000041}\u{D7FF}\u{E000}\u{4E2D}\u{1_F600}\u{10FFFF}\'\"\\";
+const CONTINUATION: &str = "hello \
+    world\
+
+    !";
+
+fn r(v: i32) -> i32 {
+    let r_value = v + 1;
+    r_value
+}
+
+fn check_literals() -> bool {
+    let q_in_str = "'";
+    let q_in_str_escaped = "\'";
+    let dq_in_char = '"';
+    let dq_in_char_escaped = '\"';
+    let sq_in_char = '\'';
+    let nul_char = '\0';
+    let hex_char = '\x41';
+    let hex_max = '\x7F';
+    let uni_char = '\u{1_F600}';
+    let uni_max = '\u{10FFFF}';
+
+    let empty_raw = r"";
+    let empty_hash_raw = r#""#;
+    let raw_backslash = r"trail\";
+    let raw_escapes_verbatim = r"\n\r\t\0\x41\u{41}";
+    let raw_multi_hash = r##"inner "# and ""##;
+    let raw_multiline = r#"line 1
+line 2"#;
+    let from_macro = echo_lit!(r#"macro "raw""#);
+    let formatted = format!(r#"path="{}" len={}"#, RAW_PATH, ESCAPED.len());
+
+    let matched = match hex_char {
+        '\x41' => true,
+        '\u{0}' => false,
+        _ => false,
+    };
+
+    let r = r(41);
+    let _ = (
+        q_in_str,
+        q_in_str_escaped,
+        dq_in_char,
+        dq_in_char_escaped,
+        sq_in_char,
+        nul_char,
+        hex_max,
+        uni_char,
+        uni_max,
+        empty_raw,
+        empty_hash_raw,
+        raw_backslash,
+        raw_escapes_verbatim,
+        raw_multi_hash,
+        raw_multiline,
+        from_macro,
+        formatted,
+        CONTINUATION,
+        r,
+    );
+    matched
+}
