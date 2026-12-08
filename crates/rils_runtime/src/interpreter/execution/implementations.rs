@@ -402,6 +402,10 @@ impl Interpreter {
                         .semantic_expression_ids
                         .as_ref()
                         .map(|ids| ids.for_cloned_block(&method.body, &function_body));
+                    let semantic_pattern_ids = self
+                        .semantic_pattern_ids
+                        .as_ref()
+                        .map(|ids| ids.for_cloned_block(&method.body, &function_body));
                     let function = Rc::new(UserFunction {
                         invocation: Default::default(),
                         owner_type: Some(target.clone()),
@@ -418,6 +422,7 @@ impl Interpreter {
                         body: function_body,
                         closure: method_environment,
                         semantic_expression_ids,
+                        semantic_pattern_ids,
                         typeck_results: self.typeck_results.clone(),
                     });
                     environment.borrow().register_source_method(

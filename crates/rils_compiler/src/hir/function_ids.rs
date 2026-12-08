@@ -100,6 +100,12 @@ impl Remap<'_> {
             match statement {
                 HirStatement::DefineFunction { function, span, .. } => self.id(function, *span)?,
                 HirStatement::Let { initializer, .. } => self.expression(initializer)?,
+                HirStatement::LetPattern(let_pattern) => {
+                    self.expression(&mut let_pattern.initializer)?;
+                    if let Some(else_branch) = &mut let_pattern.else_branch {
+                        self.statements(else_branch)?;
+                    }
+                }
                 HirStatement::Expression { expression, .. } => self.expression(expression)?,
                 HirStatement::While {
                     condition, body, ..

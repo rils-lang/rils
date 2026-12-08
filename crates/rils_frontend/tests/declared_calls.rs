@@ -28,8 +28,15 @@ fn assert_initializers(source: &str, expected: &[(&str, Type)]) {
             .iter()
             .find_map(|statement| match statement {
                 Stmt::Let {
-                    name, initializer, ..
-                } if name == binding => Some(initializer),
+                    pattern,
+                    initializer,
+                    ..
+                } if pattern
+                    .simple_binding()
+                    .is_some_and(|(name, ..)| name == *binding) =>
+                {
+                    Some(initializer)
+                }
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing binding {binding}"));

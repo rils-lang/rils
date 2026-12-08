@@ -22,6 +22,7 @@ pub(super) fn statement_span(statement: &Stmt) -> Span {
         | Stmt::Impl { span, .. }
         | Stmt::Trait { span, .. }
         | Stmt::While { span, .. }
+        | Stmt::WhileLet { span, .. }
         | Stmt::Loop { span, .. }
         | Stmt::For { span, .. }
         | Stmt::Return { span, .. }

@@ -34,11 +34,16 @@ impl Inferencer<'_> {
             return;
         }
         match pattern {
-            Pattern::Binding { name, span } => {
-                if self
-                    .declaration_types
-                    .variant(name, &self.module_path)
-                    .is_some()
+            Pattern::Binding {
+                name,
+                mutable,
+                span,
+            } => {
+                if !*mutable
+                    && self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_some()
                 {
                     return;
                 }
@@ -393,15 +398,19 @@ impl Inferencer<'_> {
     }
 }
 
-fn collect_pattern_binding_spans(
+pub(super) fn collect_pattern_binding_spans(
     pattern: &Pattern,
     declarations: &crate::semantic::DeclarationTypeResolver,
     module_path: &[String],
     out: &mut HashMap<String, Span>,
 ) {
     match pattern {
-        Pattern::Binding { name, span } => {
-            if declarations.variant(name, module_path).is_none() {
+        Pattern::Binding {
+            name,
+            mutable,
+            span,
+        } => {
+            if *mutable || declarations.variant(name, module_path).is_none() {
                 out.entry(name.clone()).or_insert(*span);
             }
         }

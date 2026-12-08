@@ -101,15 +101,15 @@ impl<'a> FunctionLowerer<'a> {
         }
         let bind_local = |this: &mut Self,
                           arm_locals: &mut HashMap<String, LocalId>,
-                          name: &str,
+                          binding: &rils_frontend::semantic::ResolvedBinding,
                           expected: &Type,
                           borrowed: Option<bool>|
          -> LocalId {
-            if let Some(&existing) = arm_locals.get(name) {
+            if let Some(&existing) = arm_locals.get(&binding.name) {
                 return existing;
             }
             let local = this.mutable.len();
-            this.mutable.push(false);
+            this.mutable.push(!guard_ref_mode && binding.mutable);
             let binding_type = match borrowed {
                 Some(mutable) => Type::Reference {
                     mutable,
@@ -126,14 +126,14 @@ impl<'a> FunctionLowerer<'a> {
             this.scopes
                 .last_mut()
                 .unwrap()
-                .insert(name.to_owned(), scoped);
-            arm_locals.insert(name.to_owned(), local);
+                .insert(binding.name.clone(), scoped);
+            arm_locals.insert(binding.name.clone(), local);
             local
         };
         Ok(match pattern {
             ResolvedPattern::Wildcard => HirPattern::Wildcard,
-            ResolvedPattern::Binding(name) => {
-                HirPattern::Binding(bind_local(self, arm_locals, name, expected, borrowed))
+            ResolvedPattern::Binding(binding) => {
+                HirPattern::Binding(bind_local(self, arm_locals, binding, expected, borrowed))
             }
             ResolvedPattern::At { binding, pattern } => {
                 let local = bind_local(self, arm_locals, binding, expected, borrowed);
@@ -319,7 +319,7 @@ impl<'a> FunctionLowerer<'a> {
 
     pub(super) fn record_pattern_def_spans(&mut self, pattern: &crate::ast::Pattern) {
         match pattern {
-            crate::ast::Pattern::Binding { name, span } => {
+            crate::ast::Pattern::Binding { name, span, .. } => {
                 if let Some(ScopedBinding::Local(local)) =
                     self.scopes.last().and_then(|scope| scope.get(name))
                 {
@@ -358,6 +358,65 @@ impl<'a> FunctionLowerer<'a> {
             crate::ast::Pattern::Record { fields, .. } => {
                 for (_, field) in fields {
                     self.record_pattern_def_spans(field);
+                }
+            }
+            crate::ast::Pattern::Wildcard { .. }
+            | crate::ast::Pattern::Rest { .. }
+            | crate::ast::Pattern::Literal { .. }
+            | crate::ast::Pattern::Path { .. } => {}
+        }
+    }
+
+    pub(super) fn collect_pattern_definitions(
+        &self,
+        pattern: &crate::ast::Pattern,
+        seen: &mut HashSet<LocalId>,
+        out: &mut Vec<(LocalId, rils_frontend::DefId)>,
+    ) {
+        match pattern {
+            crate::ast::Pattern::Binding { name, span, .. } => {
+                if let Some(ScopedBinding::Local(local)) =
+                    self.scopes.last().and_then(|scope| scope.get(name))
+                    && seen.insert(*local)
+                    && let Some(def_id) = self.def_map.resolution(*span)
+                {
+                    out.push((*local, def_id));
+                }
+            }
+            crate::ast::Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
+                if let Some(ScopedBinding::Local(local)) =
+                    self.scopes.last().and_then(|scope| scope.get(name))
+                    && seen.insert(*local)
+                    && let Some(def_id) = self.def_map.resolution(*name_span)
+                {
+                    out.push((*local, def_id));
+                }
+                self.collect_pattern_definitions(pattern, seen, out);
+            }
+            crate::ast::Pattern::Or { patterns, .. } => {
+                for alt in patterns {
+                    self.collect_pattern_definitions(alt, seen, out);
+                }
+            }
+            crate::ast::Pattern::Tuple { elements, .. }
+            | crate::ast::Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.collect_pattern_definitions(element, seen, out);
+                }
+            }
+            crate::ast::Pattern::TupleVariant { fields, .. } => {
+                for field in fields {
+                    self.collect_pattern_definitions(field, seen, out);
+                }
+            }
+            crate::ast::Pattern::Record { fields, .. } => {
+                for (_, field) in fields {
+                    self.collect_pattern_definitions(field, seen, out);
                 }
             }
             crate::ast::Pattern::Wildcard { .. }
@@ -670,6 +729,15 @@ impl<'a> FunctionLowerer<'a> {
         self.expression_ids.get(expression).ok_or_else(|| {
             CompileError::new("expression has no semantic identity", expression.span())
         })
+    }
+
+    pub(super) fn pattern_id(
+        &self,
+        pattern: &crate::ast::Pattern,
+    ) -> Result<rils_frontend::PatternId, CompileError> {
+        self.pattern_ids
+            .get(pattern)
+            .ok_or_else(|| CompileError::new("pattern has no semantic identity", pattern.span()))
     }
 
     pub(super) fn expression_type(&self, expression: &Expr) -> Option<Type> {

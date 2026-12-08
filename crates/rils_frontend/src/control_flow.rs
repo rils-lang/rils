@@ -165,13 +165,41 @@ impl<'a> Checker<'a> {
                 self.block(body);
                 true
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.expression(value);
+                let ty = self
+                    .expression_types
+                    .get(value)
+                    .cloned()
+                    .unwrap_or(Type::Unknown);
+                self.validate_pattern(pattern, &ty);
+                self.block(body);
+                true
+            }
             Stmt::Loop { body, .. } => {
                 let can_break = block_contains_break(body);
                 self.block(body);
                 can_break
             }
-            Stmt::For { iterable, body, .. } => {
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
                 self.expression(iterable);
+                let iterable_ty = self
+                    .expression_types
+                    .get(iterable)
+                    .cloned()
+                    .unwrap_or(Type::Unknown);
+                let item_ty = self.iterable_item_type(&iterable_ty);
+                self.check_irrefutable(pattern, &item_ty, "for loop");
                 self.block(body);
                 true
             }
@@ -182,8 +210,40 @@ impl<'a> Checker<'a> {
                 false
             }
             Stmt::Continue { .. } => false,
-            Stmt::Let { initializer, .. } => {
+            Stmt::Let {
+                kind,
+                pattern,
+                type_annotation,
+                initializer,
+                else_branch,
+                ..
+            } => {
                 self.expression(initializer);
+                if *kind == crate::ast::BindingKind::Local {
+                    let ty = self
+                        .expression_types
+                        .get(initializer)
+                        .cloned()
+                        .filter(|ty| ty.is_type_witness())
+                        .or_else(|| {
+                            type_annotation
+                                .as_ref()
+                                .map(|ty| self.declarations.resolve(ty, &self.module))
+                        })
+                        .unwrap_or(Type::Unknown);
+                    if let Some(else_branch) = else_branch {
+                        self.validate_pattern(pattern, &ty);
+                        let else_falls_through = self.block(else_branch);
+                        if else_falls_through {
+                            self.diagnostics.push(AnalysisDiagnostic::error(
+                                "`else` clause of `let...else` does not diverge",
+                                else_branch.span,
+                            ));
+                        }
+                    } else {
+                        self.check_irrefutable(pattern, &ty, "local binding");
+                    }
+                }
                 true
             }
             Stmt::Expr { expression, .. } => self.expression(expression),
@@ -300,6 +360,26 @@ impl<'a> Checker<'a> {
                     .is_none_or(|branch| self.expression(branch));
                 then_falls_through || else_falls_through
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value);
+                let ty = self
+                    .expression_types
+                    .get(value)
+                    .cloned()
+                    .unwrap_or(Type::Unknown);
+                self.validate_pattern(pattern, &ty);
+                let then_falls_through = self.block(then_branch);
+                let else_falls_through = else_branch
+                    .as_deref()
+                    .is_none_or(|branch| self.expression(branch));
+                then_falls_through || else_falls_through
+            }
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
                 let exhaustive = self.check_match(value, arms);
@@ -367,6 +447,94 @@ impl<'a> Checker<'a> {
         }
         false
     }
+
+    fn validate_pattern(&mut self, pattern: &Pattern, ty: &Type) {
+        let resolved = self.expression_types.pattern(pattern);
+        let _ = self.coverage_patterns(resolved, ty);
+    }
+
+    fn check_irrefutable(&mut self, pattern: &Pattern, ty: &Type, context: &str) {
+        let resolved = self.expression_types.pattern(pattern);
+        self.check_irrefutable_resolved(resolved, ty, context);
+    }
+
+    fn check_irrefutable_resolved(&mut self, pattern: &Pattern, ty: &Type, context: &str) {
+        let mut inner_ty = ty;
+        while let Type::Reference { inner, .. } = inner_ty {
+            inner_ty = inner;
+        }
+        if let Type::Array { element, length } = inner_ty
+            && *length > 256
+            && let Pattern::Array { elements, .. } = pattern
+        {
+            let (prefix, suffix, has_rest) = crate::semantic::split_rest(elements);
+            let ok = if has_rest {
+                prefix.len() + suffix.len() <= *length
+            } else {
+                elements.len() == *length
+            };
+            if ok {
+                for child in prefix.iter().chain(suffix.iter()) {
+                    self.check_irrefutable_resolved(child, element, context);
+                }
+            }
+            return;
+        }
+        let Some(covers) = self.coverage_patterns(pattern, ty) else {
+            return;
+        };
+        let mut coverage = coverage::MatchCoverage::default();
+        for cover in covers {
+            coverage.insert(self, cover, ty);
+        }
+        match coverage.missing(self, ty) {
+            Some(missing) if missing.is_empty() => {}
+            Some(missing) => {
+                self.diagnostics.push(AnalysisDiagnostic::error(
+                    format!(
+                        "refutable pattern in {context}: {} not covered",
+                        missing.join(", ")
+                    ),
+                    pattern.span(),
+                ));
+            }
+            None => {
+                // `coverage.missing` returns `None` only when `catch_all` is false on an open
+                // domain (e.g. integers, floats, chars, strings) — meaning the pattern is a
+                // refutable literal or case on an open domain.
+                self.diagnostics.push(AnalysisDiagnostic::error(
+                    format!("refutable pattern in {context}: `_` not covered"),
+                    pattern.span(),
+                ));
+            }
+        }
+    }
+
+    fn iterable_item_type(&self, iterable_type: &Type) -> Type {
+        let projected = self.declarations.resolve_canonical(&Type::Associated {
+            base: Box::new(iterable_type.clone()),
+            trait_name: Some("core::iter::IntoIterator".into()),
+            trait_arguments: Vec::new(),
+            name: "Item".into(),
+            arguments: Vec::new(),
+        });
+        if !matches!(projected, Type::Associated { .. }) {
+            return projected;
+        }
+        if matches!(iterable_type, Type::BoundVariable { .. })
+            && self
+                .declarations
+                .implements_trait(iterable_type, "core::iter::IntoIterator")
+        {
+            return projected;
+        }
+        match iterable_type {
+            Type::Reference { inner, .. } => self.iterable_item_type(inner),
+            Type::Array { element, .. } => (**element).clone(),
+            _ => crate::standard_library::builtin_into_iterator_item_type(iterable_type)
+                .unwrap_or(Type::Unknown),
+        }
+    }
 }
 
 /// A branch that exits its enclosing control flow contributes no result to a type join.
@@ -387,6 +555,11 @@ pub(crate) fn expression_diverges(expression: &Expr) -> bool {
     match expression {
         Expr::Block(block) => block_diverges(block),
         Expr::If {
+            then_branch,
+            else_branch: Some(branch),
+            ..
+        }
+        | Expr::IfLet {
             then_branch,
             else_branch: Some(branch),
             ..
@@ -421,6 +594,11 @@ fn expression_can_produce_unit(expression: &Expr) -> bool {
         }
         | Expr::Assign { .. } => true,
         Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        }
+        | Expr::IfLet {
             then_branch,
             else_branch,
             ..
@@ -482,7 +660,16 @@ fn statement_can_break_unit(statement: &Stmt) -> bool {
     match statement {
         Stmt::Break { value, .. } => value.as_ref().is_none_or(expression_can_produce_unit),
         Stmt::Expr { expression, .. } => expression_can_break_unit(expression),
+        Stmt::Let {
+            initializer,
+            else_branch,
+            ..
+        } => {
+            expression_can_break_unit(initializer)
+                || else_branch.as_ref().is_some_and(loop_can_break_unit)
+        }
         Stmt::While { .. }
+        | Stmt::WhileLet { .. }
         | Stmt::Loop { .. }
         | Stmt::For { .. }
         | Stmt::Function { .. }
@@ -504,6 +691,18 @@ fn expression_can_break_unit(expression: &Expr) -> bool {
                     .as_deref()
                     .is_some_and(expression_can_break_unit)
         }
+        Expr::IfLet {
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression_can_break_unit(value)
+                || loop_can_break_unit(then_branch)
+                || else_branch
+                    .as_deref()
+                    .is_some_and(expression_can_break_unit)
+        }
         Expr::Match { arms, .. } => arms.iter().any(|arm| {
             arm.guard.as_ref().is_some_and(expression_can_break_unit)
                 || expression_can_break_unit(&arm.expression)
@@ -517,7 +716,16 @@ fn statement_contains_break(statement: &Stmt) -> bool {
     match statement {
         Stmt::Break { .. } => true,
         Stmt::Expr { expression, .. } => expression_contains_break(expression),
+        Stmt::Let {
+            initializer,
+            else_branch,
+            ..
+        } => {
+            expression_contains_break(initializer)
+                || else_branch.as_ref().is_some_and(block_contains_break)
+        }
         Stmt::While { .. }
+        | Stmt::WhileLet { .. }
         | Stmt::Loop { .. }
         | Stmt::For { .. }
         | Stmt::Function { .. }
@@ -535,6 +743,18 @@ fn expression_contains_break(expression: &Expr) -> bool {
             ..
         } => {
             block_contains_break(then_branch)
+                || else_branch
+                    .as_deref()
+                    .is_some_and(expression_contains_break)
+        }
+        Expr::IfLet {
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression_contains_break(value)
+                || block_contains_break(then_branch)
                 || else_branch
                     .as_deref()
                     .is_some_and(expression_contains_break)
@@ -560,6 +780,7 @@ fn statement_span(statement: &Stmt) -> Span {
         | Stmt::Impl { span, .. }
         | Stmt::Trait { span, .. }
         | Stmt::While { span, .. }
+        | Stmt::WhileLet { span, .. }
         | Stmt::Loop { span, .. }
         | Stmt::For { span, .. }
         | Stmt::Return { span, .. }

@@ -102,6 +102,15 @@ pub struct HirFunction {
     pub span: Span,
 }
 
+pub struct HirLetPattern {
+    pub definitions: Vec<(LocalId, rils_frontend::DefId)>,
+    pub pattern: HirPattern,
+    pub scrutinee_type: Type,
+    pub initializer: HirExpression,
+    pub else_branch: Option<Vec<HirStatement>>,
+    pub span: Span,
+}
+
 pub enum HirStatement {
     DefineFunction {
         local: LocalId,
@@ -115,6 +124,7 @@ pub enum HirStatement {
         initializer: HirExpression,
         span: Span,
     },
+    LetPattern(Box<HirLetPattern>),
     While {
         condition: HirExpression,
         body: Vec<HirStatement>,

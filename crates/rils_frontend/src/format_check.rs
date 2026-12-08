@@ -89,11 +89,24 @@ impl Checker<'_> {
                     }
                     self.generic_bounds = previous_impl;
                 }
-                Stmt::Let { initializer, .. } => self.expression(initializer),
+                Stmt::Let {
+                    initializer,
+                    else_branch,
+                    ..
+                } => {
+                    self.expression(initializer);
+                    if let Some(else_branch) = else_branch {
+                        self.block(else_branch);
+                    }
+                }
                 Stmt::While {
                     condition, body, ..
                 } => {
                     self.expression(condition);
+                    self.block(body);
+                }
+                Stmt::WhileLet { value, body, .. } => {
+                    self.expression(value);
                     self.block(body);
                 }
                 Stmt::Loop { body, .. } => self.block(body),
@@ -203,6 +216,18 @@ impl Checker<'_> {
                 ..
             } => {
                 self.expression(condition);
+                self.block(then_branch);
+                if let Some(branch) = else_branch {
+                    self.expression(branch);
+                }
+            }
+            Expr::IfLet {
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value);
                 self.block(then_branch);
                 if let Some(branch) = else_branch {
                     self.expression(branch);

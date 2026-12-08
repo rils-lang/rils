@@ -85,6 +85,7 @@ pub struct UserFunction {
     pub body: Block,
     pub closure: EnvironmentRef,
     pub semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
+    pub semantic_pattern_ids: Option<rils_frontend::semantic::PatternIdentityMap>,
     pub typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
 }
 

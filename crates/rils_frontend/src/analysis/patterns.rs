@@ -11,8 +11,8 @@ impl Analyzer {
     fn pattern_in_branch(
         &mut self,
         pattern: &Pattern,
-        bound: &mut HashMap<String, (Span, SymbolId)>,
-        canonical_or: Option<&HashMap<String, (Span, SymbolId)>>,
+        bound: &mut HashMap<String, (Span, SymbolId, bool)>,
+        canonical_or: Option<&HashMap<String, (Span, SymbolId, bool)>>,
     ) -> Option<Pattern> {
         let semantic_path = self
             .pattern_ids
@@ -29,7 +29,11 @@ impl Analyzer {
             self.result.diagnostics.push(error);
         }
         let data = match pattern {
-            Pattern::Binding { name, span } => self.data_pattern(std::slice::from_ref(name), *span),
+            Pattern::Binding {
+                name,
+                mutable: false,
+                span,
+            } => self.data_pattern(std::slice::from_ref(name), *span),
             Pattern::Path { path, span } => self.data_pattern(path, *span),
             _ => None,
         };
@@ -48,15 +52,17 @@ impl Analyzer {
             Pattern::At {
                 name,
                 name_span,
+                mutable,
                 pattern,
                 span,
             } => {
-                self.bind_pattern_variable(name, *name_span, bound, canonical_or);
+                self.bind_pattern_variable(name, *name_span, *mutable, bound, canonical_or);
                 return self
                     .pattern_in_branch(pattern, bound, canonical_or)
                     .map(|inner| Pattern::At {
                         name: name.clone(),
                         name_span: *name_span,
+                        mutable: *mutable,
                         pattern: Box::new(inner),
                         span: *span,
                     });
@@ -64,9 +70,9 @@ impl Analyzer {
             Pattern::Or { patterns, span } => {
                 let outer_bound = bound.clone();
                 let mut resolved: Option<Vec<Pattern>> = None;
-                let mut branch_maps: Vec<HashMap<String, (Span, SymbolId)>> =
+                let mut branch_maps: Vec<HashMap<String, (Span, SymbolId, bool)>> =
                     Vec::with_capacity(patterns.len());
-                let mut canonical: HashMap<String, (Span, SymbolId)> =
+                let mut canonical: HashMap<String, (Span, SymbolId, bool)> =
                     canonical_or.cloned().unwrap_or_default();
                 for (index, alt) in patterns.iter().enumerate() {
                     let mut branch_bound = outer_bound.clone();
@@ -81,7 +87,7 @@ impl Analyzer {
                         resolved.get_or_insert_with(|| patterns.clone())[index] = alt_resolved;
                     }
                     // Extract only bindings introduced by this alternative.
-                    let local_only: HashMap<String, (Span, SymbolId)> = branch_bound
+                    let local_only: HashMap<String, (Span, SymbolId, bool)> = branch_bound
                         .into_iter()
                         .filter(|(k, _)| !outer_bound.contains_key(k))
                         .collect();
@@ -143,15 +149,20 @@ impl Analyzer {
             Pattern::Path { path, span } => {
                 self.pattern_variant_symbols(semantic_path.as_deref().unwrap_or(path), *span, true)
             }
-            Pattern::Binding { name, span } => {
-                if self
-                    .declaration_types
-                    .variant(name, &self.module_path)
-                    .is_some()
+            Pattern::Binding {
+                name,
+                mutable,
+                span,
+            } => {
+                if !*mutable
+                    && self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_some()
                 {
                     self.variant_symbol_for_path(std::slice::from_ref(name), *span, true);
                 } else {
-                    self.bind_pattern_variable(name, *span, bound, canonical_or);
+                    self.bind_pattern_variable(name, *span, *mutable, bound, canonical_or);
                 }
             }
             Pattern::TupleVariant { path, fields, span } => {
@@ -278,8 +289,9 @@ impl Analyzer {
         &mut self,
         name: &str,
         span: Span,
-        bound: &mut HashMap<String, (Span, SymbolId)>,
-        canonical_or: Option<&HashMap<String, (Span, SymbolId)>>,
+        mutable: bool,
+        bound: &mut HashMap<String, (Span, SymbolId, bool)>,
+        canonical_or: Option<&HashMap<String, (Span, SymbolId, bool)>>,
     ) {
         if bound.contains_key(name) {
             let error = AnalysisDiagnostic::error(
@@ -290,7 +302,18 @@ impl Analyzer {
             self.result.diagnostics.push(error);
             return;
         }
-        if let Some(&(first_span, first_id)) = canonical_or.and_then(|map| map.get(name)) {
+        if let Some(&(first_span, first_id, first_mut)) = canonical_or.and_then(|map| map.get(name))
+        {
+            if first_mut != mutable {
+                let error = AnalysisDiagnostic::error(
+                    format!(
+                        "variable `{name}` is bound with different mutability across pattern alternatives"
+                    ),
+                    span,
+                );
+                self.result.data_diagnostics.push(error.clone());
+                self.result.diagnostics.push(error);
+            }
             self.result.symbols.push(SymbolOccurrence {
                 is_derive_generated: self.inside_derive,
                 external_function: None,
@@ -305,10 +328,10 @@ impl Analyzer {
                 detail: None,
                 container: None,
             });
-            bound.insert(name.to_owned(), (first_span, first_id));
+            bound.insert(name.to_owned(), (first_span, first_id, first_mut));
         } else {
             let id = self.define(name, span, SymbolKind::Variable);
-            bound.insert(name.to_owned(), (span, id));
+            bound.insert(name.to_owned(), (span, id, mutable));
         }
     }
 

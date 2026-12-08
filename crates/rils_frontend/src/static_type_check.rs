@@ -230,20 +230,27 @@ impl<'a> Checker<'a> {
                 self.module_path.pop();
             }
             Stmt::Let {
-                type_annotation: Some(expected),
+                pattern,
+                type_annotation,
                 initializer,
+                else_branch,
                 ..
             } => {
+                self.check_pattern_fields(pattern);
                 self.expression(initializer);
-                let expected = self.syntax_type(expected);
-                self.expect(
-                    &expected,
-                    self.ty(initializer),
-                    initializer.span(),
-                    "initializer",
-                );
+                if let Some(expected) = type_annotation {
+                    let expected = self.syntax_type(expected);
+                    self.expect(
+                        &expected,
+                        self.ty(initializer),
+                        initializer.span(),
+                        "initializer",
+                    );
+                }
+                if let Some(else_branch) = else_branch {
+                    self.block(else_branch);
+                }
             }
-            Stmt::Let { initializer, .. } => self.expression(initializer),
             Stmt::Function {
                 attributes,
                 return_type,
@@ -293,10 +300,26 @@ impl<'a> Checker<'a> {
                 self.expect_bool(condition, "while condition");
                 self.check_loop(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.check_pattern_fields(pattern);
+                self.expression(value);
+                self.check_loop(body);
+            }
             Stmt::Loop { body, .. } => {
                 self.check_loop(body);
             }
-            Stmt::For { iterable, body, .. } => {
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                self.check_pattern_fields(pattern);
                 self.expression(iterable);
                 self.check_loop(body);
             }
@@ -760,6 +783,50 @@ impl<'a> Checker<'a> {
             } => {
                 self.expression(condition);
                 self.expect_bool(condition, "if condition");
+                self.block(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.expression(else_branch);
+                    if let Some(Stmt::Expr {
+                        expression: then_value,
+                        terminated: false,
+                    }) = then_branch.statements.last()
+                        && !crate::control_flow::block_diverges(then_branch)
+                        && !crate::control_flow::expression_diverges(else_branch)
+                    {
+                        let merged = self.ty(expression);
+                        if merged != Type::Unknown {
+                            self.expect(
+                                &merged,
+                                self.ty(then_value),
+                                then_value.span(),
+                                "if branch",
+                            );
+                            self.expect(
+                                &merged,
+                                self.ty(else_branch),
+                                else_branch.span(),
+                                "if branch",
+                            );
+                        } else {
+                            self.expect(
+                                &self.ty(then_value),
+                                self.ty(else_branch),
+                                else_branch.span(),
+                                "if branch",
+                            );
+                        }
+                    }
+                }
+            }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.check_pattern_fields(pattern);
+                self.expression(value);
                 self.block(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.expression(else_branch);

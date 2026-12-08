@@ -49,7 +49,7 @@ impl TypeIdentityMap {
 ///
 /// Nested patterns are assigned independently in AST preorder. Multiple nodes
 /// may share a source range without sharing identity.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PatternIdentityMap {
     by_node: HashMap<*const Pattern, PatternId>,
     by_span: HashMap<Span, Vec<PatternId>>,
@@ -82,6 +82,36 @@ impl PatternIdentityMap {
         self.spans.extend(other.spans);
         self.by_node.extend(other.by_node);
     }
+
+    pub fn id(&self, pattern: &Pattern) -> PatternId {
+        self.get(pattern)
+            .expect("pattern must belong to the indexed program")
+    }
+
+    pub fn for_cloned_block(&self, original: &Block, cloned: &Block) -> Self {
+        let mut original_patterns = Vec::new();
+        collect_block_patterns(original, &mut original_patterns);
+        let original_ids = original_patterns
+            .into_iter()
+            .map(|pattern| self.id(pattern))
+            .collect::<Vec<_>>();
+        let mut cloned_patterns = Vec::new();
+        collect_block_patterns(cloned, &mut cloned_patterns);
+        assert_eq!(
+            original_ids.len(),
+            cloned_patterns.len(),
+            "cloned function body must preserve pattern structure"
+        );
+        let mut by_node = HashMap::with_capacity(cloned_patterns.len());
+        for (pattern, id) in cloned_patterns.into_iter().zip(original_ids) {
+            by_node.insert(pattern as *const Pattern, id);
+        }
+        Self {
+            by_node,
+            by_span: self.by_span.clone(),
+            spans: self.spans.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -105,15 +135,21 @@ impl SyntaxIdentityMaps {
                     ..
                 } => self.visit_statements(statements, fallback_source),
                 Stmt::Let {
+                    pattern,
                     type_annotation,
                     initializer,
+                    else_branch,
                     span,
                     ..
                 } => {
+                    self.visit_pattern(pattern, fallback_source);
                     if let Some(ty) = type_annotation {
                         self.visit_type(ty, *span, fallback_source);
                     }
                     self.visit_expression(initializer, fallback_source);
+                    if let Some(else_branch) = else_branch {
+                        self.visit_block(else_branch, fallback_source);
+                    }
                 }
                 Stmt::Function {
                     parameters,
@@ -213,8 +249,24 @@ impl SyntaxIdentityMaps {
                     self.visit_expression(condition, fallback_source);
                     self.visit_block(body, fallback_source);
                 }
+                Stmt::WhileLet {
+                    pattern,
+                    value,
+                    body,
+                    ..
+                } => {
+                    self.visit_pattern(pattern, fallback_source);
+                    self.visit_expression(value, fallback_source);
+                    self.visit_block(body, fallback_source);
+                }
                 Stmt::Loop { body, .. } => self.visit_block(body, fallback_source),
-                Stmt::For { iterable, body, .. } => {
+                Stmt::For {
+                    pattern,
+                    iterable,
+                    body,
+                    ..
+                } => {
+                    self.visit_pattern(pattern, fallback_source);
                     self.visit_expression(iterable, fallback_source);
                     self.visit_block(body, fallback_source);
                 }
@@ -323,6 +375,20 @@ impl SyntaxIdentityMaps {
                 ..
             } => {
                 self.visit_expression(condition, fallback_source);
+                self.visit_block(then_branch, fallback_source);
+                if let Some(else_branch) = else_branch {
+                    self.visit_expression(else_branch, fallback_source);
+                }
+            }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.visit_pattern(pattern, fallback_source);
+                self.visit_expression(value, fallback_source);
                 self.visit_block(then_branch, fallback_source);
                 if let Some(else_branch) = else_branch {
                     self.visit_expression(else_branch, fallback_source);
@@ -452,5 +518,223 @@ fn source_or_fallback(span: Span, fallback: SourceId) -> SourceId {
         fallback
     } else {
         span.source
+    }
+}
+
+fn collect_block_patterns<'a>(block: &'a Block, out: &mut Vec<&'a Pattern>) {
+    collect_stmt_patterns(&block.statements, out);
+}
+
+fn collect_stmt_patterns<'a>(statements: &'a [Stmt], out: &mut Vec<&'a Pattern>) {
+    for statement in statements {
+        match statement {
+            Stmt::Module {
+                statements: Some(statements),
+                ..
+            } => collect_stmt_patterns(statements, out),
+            Stmt::Let {
+                pattern,
+                initializer,
+                else_branch,
+                ..
+            } => {
+                collect_pattern_nodes(pattern, out);
+                collect_expr_patterns(initializer, out);
+                if let Some(else_branch) = else_branch {
+                    collect_block_patterns(else_branch, out);
+                }
+            }
+            Stmt::Function { body, .. } | Stmt::Loop { body, .. } => {
+                collect_block_patterns(body, out);
+            }
+            Stmt::Impl { methods, .. } => {
+                for method in methods {
+                    collect_block_patterns(&method.body, out);
+                }
+            }
+            Stmt::While {
+                condition, body, ..
+            } => {
+                collect_expr_patterns(condition, out);
+                collect_block_patterns(body, out);
+            }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                collect_pattern_nodes(pattern, out);
+                collect_expr_patterns(value, out);
+                collect_block_patterns(body, out);
+            }
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                collect_pattern_nodes(pattern, out);
+                collect_expr_patterns(iterable, out);
+                collect_block_patterns(body, out);
+            }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
+                if let Some(value) = value {
+                    collect_expr_patterns(value, out);
+                }
+            }
+            Stmt::Expr { expression, .. } => collect_expr_patterns(expression, out),
+            Stmt::Module {
+                statements: None, ..
+            }
+            | Stmt::Use { .. }
+            | Stmt::Struct { .. }
+            | Stmt::Enum { .. }
+            | Stmt::TypeAlias { .. }
+            | Stmt::Trait { .. }
+            | Stmt::Continue { .. } => {}
+        }
+    }
+}
+
+fn collect_expr_patterns<'a>(expression: &'a Expr, out: &mut Vec<&'a Pattern>) {
+    match expression {
+        Expr::Member { object, .. }
+        | Expr::Try {
+            operand: object, ..
+        }
+        | Expr::Borrow { target: object, .. }
+        | Expr::Unary {
+            operand: object, ..
+        }
+        | Expr::Cast {
+            operand: object, ..
+        } => collect_expr_patterns(object, out),
+        Expr::Index { object, index, .. }
+        | Expr::Assign {
+            target: object,
+            value: index,
+            ..
+        }
+        | Expr::Binary {
+            left: object,
+            right: index,
+            ..
+        }
+        | Expr::Logical {
+            left: object,
+            right: index,
+            ..
+        }
+        | Expr::Range {
+            start: object,
+            end: index,
+            ..
+        } => {
+            collect_expr_patterns(object, out);
+            collect_expr_patterns(index, out);
+        }
+        Expr::Tuple { elements, .. } => {
+            for element in elements {
+                collect_expr_patterns(element, out);
+            }
+        }
+        Expr::Array {
+            elements, repeat, ..
+        } => {
+            for element in elements {
+                collect_expr_patterns(element, out);
+            }
+            if let Some(repeat) = repeat {
+                collect_expr_patterns(repeat, out);
+            }
+        }
+        Expr::RecordLiteral { fields, .. } => {
+            for field in fields {
+                collect_expr_patterns(&field.value, out);
+            }
+        }
+        Expr::Call {
+            callee, arguments, ..
+        } => {
+            collect_expr_patterns(callee, out);
+            for argument in arguments {
+                collect_expr_patterns(argument, out);
+            }
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_expr_patterns(condition, out);
+            collect_block_patterns(then_branch, out);
+            if let Some(else_branch) = else_branch {
+                collect_expr_patterns(else_branch, out);
+            }
+        }
+        Expr::IfLet {
+            pattern,
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            collect_pattern_nodes(pattern, out);
+            collect_expr_patterns(value, out);
+            collect_block_patterns(then_branch, out);
+            if let Some(else_branch) = else_branch {
+                collect_expr_patterns(else_branch, out);
+            }
+        }
+        Expr::Match { value, arms, .. } => {
+            collect_expr_patterns(value, out);
+            for arm in arms {
+                collect_pattern_nodes(&arm.pattern, out);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_patterns(guard, out);
+                }
+                collect_expr_patterns(&arm.expression, out);
+            }
+        }
+        Expr::Block(block) => collect_block_patterns(block, out),
+        Expr::Literal { .. }
+        | Expr::Variable { .. }
+        | Expr::Path { .. }
+        | Expr::GenericPath { .. }
+        | Expr::QualifiedPath { .. } => {}
+    }
+}
+
+fn collect_pattern_nodes<'a>(pattern: &'a Pattern, out: &mut Vec<&'a Pattern>) {
+    out.push(pattern);
+    match pattern {
+        Pattern::At { pattern, .. } => collect_pattern_nodes(pattern, out),
+        Pattern::Or { patterns, .. } => {
+            for item in patterns {
+                collect_pattern_nodes(item, out);
+            }
+        }
+        Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+            for element in elements {
+                collect_pattern_nodes(element, out);
+            }
+        }
+        Pattern::TupleVariant { fields, .. } => {
+            for field in fields {
+                collect_pattern_nodes(field, out);
+            }
+        }
+        Pattern::Record { fields, .. } => {
+            for (_, field) in fields {
+                collect_pattern_nodes(field, out);
+            }
+        }
+        Pattern::Wildcard { .. }
+        | Pattern::Rest { .. }
+        | Pattern::Binding { .. }
+        | Pattern::Literal { .. }
+        | Pattern::Path { .. } => {}
     }
 }

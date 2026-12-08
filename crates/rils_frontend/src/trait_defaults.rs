@@ -320,7 +320,9 @@ pub(crate) fn resolve_block_types(
     for statement in &mut block.statements {
         match statement {
             Stmt::Let {
-                type_annotation, ..
+                type_annotation,
+                else_branch,
+                ..
             } => {
                 if let Some(ty) = type_annotation.take() {
                     *type_annotation = Some(resolve_associated_type(
@@ -330,8 +332,14 @@ pub(crate) fn resolve_block_types(
                         associated_types,
                     ));
                 }
+                if let Some(else_branch) = else_branch {
+                    resolve_block_types(else_branch, target, trait_name, associated_types);
+                }
             }
-            Stmt::Loop { body, .. } | Stmt::While { body, .. } | Stmt::For { body, .. } => {
+            Stmt::Loop { body, .. }
+            | Stmt::While { body, .. }
+            | Stmt::WhileLet { body, .. }
+            | Stmt::For { body, .. } => {
                 resolve_block_types(body, target, trait_name, associated_types);
             }
             _ => {}

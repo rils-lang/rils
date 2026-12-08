@@ -48,6 +48,47 @@ impl Parser<'_> {
             });
         }
         match token.kind {
+            TokenKind::Mut => {
+                let (name, name_span) = match self.advance().clone() {
+                    Token {
+                        kind: TokenKind::Identifier(name),
+                        span,
+                    } if name != "_" => (name, span),
+                    next => {
+                        return Err(ParseError {
+                            message: "expected binding name after `mut` in pattern".into(),
+                            span: next.span,
+                        });
+                    }
+                };
+                if self.check(&TokenKind::ColonColon)
+                    || self.check(&TokenKind::LeftParen)
+                    || self.check(&TokenKind::LeftBrace)
+                {
+                    return Err(ParseError {
+                        message: format!(
+                            "`mut` can only precede a pattern binding, not `{name}`"
+                        ),
+                        span: token.span,
+                    });
+                }
+                if self.take(&TokenKind::At).is_some() {
+                    let sub = self.single_pattern()?;
+                    let full_span = token.span.merge(sub.span());
+                    return Ok(Pattern::At {
+                        name,
+                        name_span,
+                        mutable: true,
+                        pattern: Box::new(sub),
+                        span: full_span,
+                    });
+                }
+                Ok(Pattern::Binding {
+                    name,
+                    mutable: true,
+                    span: name_span,
+                })
+            }
             TokenKind::Identifier(name) if name == "_" => {
                 Ok(Pattern::Wildcard { span: token.span })
             }
@@ -188,6 +229,7 @@ impl Parser<'_> {
                     }
                     break;
                 }
+                let mut_token = self.take(&TokenKind::Mut).map(|token| token.span);
                 let (field_name, field_span) =
                     self.expect_identifier("expected field name in record pattern")?;
                 if fields
@@ -199,11 +241,18 @@ impl Parser<'_> {
                         span: field_span,
                     });
                 }
-                let pattern = if self.take(&TokenKind::Colon).is_some() {
+                let pattern = if let Some(colon) = self.take(&TokenKind::Colon) {
+                    if mut_token.is_some() {
+                        return Err(ParseError {
+                            message: "place `mut` after `:` on the bound variable, not before the field name".into(),
+                            span: colon.span,
+                        });
+                    }
                     self.pattern()?
                 } else {
                     Pattern::Binding {
                         name: field_name.clone(),
+                        mutable: mut_token.is_some(),
                         span: field_span,
                     }
                 };
@@ -231,11 +280,16 @@ impl Parser<'_> {
                 return Ok(Pattern::At {
                     name,
                     name_span: start,
+                    mutable: false,
                     pattern: Box::new(sub),
                     span: full_span,
                 });
             }
-            Ok(Pattern::Binding { name, span })
+            Ok(Pattern::Binding {
+                name,
+                mutable: false,
+                span,
+            })
         } else {
             Ok(Pattern::Path { path, span })
         }

@@ -21,7 +21,7 @@ pub(super) fn collect<'a>(
     parameters: &'a [Parameter],
     body: &'a Block,
     outer_scopes: &[HashMap<String, ScopedBinding<'a>>],
-    expression_ids: &rils_frontend::semantic::ExpressionIdentityMap,
+    pattern_ids: &rils_frontend::semantic::PatternIdentityMap,
     typeck_results: &rils_frontend::semantic::TypeckResults,
 ) -> FreeVariables<'a> {
     let initial_bound = parameters
@@ -31,7 +31,7 @@ pub(super) fn collect<'a>(
     let mut collector = Collector {
         self_name,
         outer_scopes,
-        expression_ids,
+        pattern_ids,
         typeck_results,
         bound: vec![initial_bound],
         locals: HashMap::new(),
@@ -61,7 +61,7 @@ pub(super) fn collect<'a>(
 struct Collector<'a, 'b> {
     self_name: &'a str,
     outer_scopes: &'b [HashMap<String, ScopedBinding<'a>>],
-    expression_ids: &'b rils_frontend::semantic::ExpressionIdentityMap,
+    pattern_ids: &'b rils_frontend::semantic::PatternIdentityMap,
     typeck_results: &'b rils_frontend::semantic::TypeckResults,
     bound: Vec<HashSet<&'a str>>,
     locals: HashMap<LocalId, String>,
@@ -125,13 +125,31 @@ impl<'a> Collector<'a, '_> {
         }
     }
 
+    fn bind_pattern(&self, pattern: &'a Pattern, scope: &mut HashSet<&'a str>) {
+        if let Some(id) = self.pattern_ids.get(pattern)
+            && let Some(resolved) = self.typeck_results.executable_pattern(id)
+        {
+            collect_resolved_pattern_bindings(pattern, resolved, scope);
+        } else {
+            collect_ast_pattern_bindings(pattern, scope);
+        }
+    }
+
     fn statement(&mut self, statement: &'a Stmt) {
         match statement {
             Stmt::Let {
-                name, initializer, ..
+                pattern,
+                initializer,
+                else_branch,
+                ..
             } => {
                 self.expression(initializer);
-                self.bound.last_mut().unwrap().insert(name.as_str());
+                if let Some(else_branch) = else_branch {
+                    self.block(else_branch);
+                }
+                let mut names = HashSet::new();
+                self.bind_pattern(pattern, &mut names);
+                self.bound.last_mut().unwrap().extend(names);
             }
             Stmt::Function {
                 name,
@@ -154,16 +172,29 @@ impl<'a> Collector<'a, '_> {
                 self.expression(condition);
                 self.block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.expression(value);
+                let mut scope = HashSet::new();
+                self.bind_pattern(pattern, &mut scope);
+                self.bound.push(scope);
+                self.block_contents(body);
+                self.bound.pop();
+            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::For {
-                binding,
+                pattern,
                 iterable,
                 body,
                 ..
             } => {
                 self.expression(iterable);
                 let mut scope = HashSet::new();
-                scope.insert(binding.as_str());
+                self.bind_pattern(pattern, &mut scope);
                 self.bound.push(scope);
                 self.block_contents(body);
                 self.bound.pop();
@@ -268,17 +299,28 @@ impl<'a> Collector<'a, '_> {
                     self.expression(else_branch);
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value);
+                let mut scope = HashSet::new();
+                self.bind_pattern(pattern, &mut scope);
+                self.bound.push(scope);
+                self.block_contents(then_branch);
+                self.bound.pop();
+                if let Some(else_branch) = else_branch {
+                    self.expression(else_branch);
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
                 for arm in arms {
                     let mut scope = HashSet::new();
-                    if let Some(arm_id) = self.expression_ids.get(&arm.expression)
-                        && let Some(resolved) = self.typeck_results.executable_pattern(arm_id)
-                    {
-                        collect_resolved_pattern_bindings(&arm.pattern, resolved, &mut scope);
-                    } else {
-                        collect_ast_pattern_bindings(&arm.pattern, &mut scope);
-                    }
+                    self.bind_pattern(&arm.pattern, &mut scope);
                     self.bound.push(scope);
                     if let Some(guard) = &arm.guard {
                         self.expression(guard);

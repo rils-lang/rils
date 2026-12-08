@@ -110,6 +110,15 @@ impl Builder<'_> {
                 );
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
+            HirStatement::LetPattern(let_pattern) => self.let_pattern_statement(
+                &let_pattern.definitions,
+                &let_pattern.pattern,
+                &let_pattern.scrutinee_type,
+                &let_pattern.initializer,
+                let_pattern.else_branch.as_deref(),
+                let_pattern.span,
+                target,
+            )?,
             HirStatement::While {
                 condition,
                 body,

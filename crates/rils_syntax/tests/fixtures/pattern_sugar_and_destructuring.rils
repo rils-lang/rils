@@ -1,0 +1,67 @@
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Single {
+    Only(i32),
+}
+
+fn demo(opt: Option<i32>, res: Result<i32, i32>, pair: (i32, i32), arr: [i32; 3], p: Point, s: Single) -> i32 {
+    let (mut a, b): (i32, i32) = pair;
+    let [first, .., last] = arr;
+    let Point { mut x, y } = p;
+    let Single::Only(mut only) = s;
+    let whole @ (p0, _) = (a, b);
+    let Some(mut val) = opt else {
+        return 0;
+    };
+    let Ok(v) | Err(v) = res else {
+        return 0;
+    };
+
+    let branch = if let Some(mut inner) = opt {
+        inner = inner + 1;
+        inner
+    } else if let Ok(ok_v) = res {
+        ok_v
+    } else if a > 0 {
+        a
+    } else {
+        0
+    };
+
+    if let Point { x: px, .. } = Point { x: 1, y: 2 } {
+        a = a + px;
+    }
+
+    let mut acc = 0;
+    while let Some(mut item) = opt {
+        item = item + 1;
+        acc = acc + item;
+        break;
+    }
+
+    for (mut k, val2) in [(1, 2), (3, 4)] {
+        k = k + val2;
+        acc = acc + k;
+    }
+
+    for Point { mut x, y: py } in [Point { x: 1, y: 2 }] {
+        x = x + py;
+        acc = acc + x;
+    }
+
+    let matched = match opt {
+        Some(mut m) => {
+            m = m + 1;
+            m
+        }
+        None => 0,
+    };
+
+    val = val + 1;
+    x = x + y;
+    only = only + 1;
+    first + last + whole.0 + p0 + v + branch + acc + matched + val + x + only
+}

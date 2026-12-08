@@ -85,7 +85,7 @@ impl Server {
                     // span text does not match the renamed identifier.
                     continue;
                 }
-                let replacement = rename_replacement_text(
+                let edit = rename_edit_for_symbol(
                     candidate,
                     candidate_analysis,
                     candidate_program.as_ref(),
@@ -93,11 +93,7 @@ impl Server {
                     &target.old_name,
                     &new_name,
                 );
-                file_edits.push(RawTextEdit {
-                    start: candidate.span.start,
-                    end: candidate.span.end,
-                    new_text: replacement,
-                });
+                file_edits.push(edit);
             }
 
             // Expand shorthand record pattern fields (`Point { x }` -> `Point { new_x: x }`)
@@ -123,7 +119,7 @@ impl Server {
             for &def_span in &target.def_spans {
                 let already_covered = file_edits
                     .iter()
-                    .any(|edit| edit.start == def_span.start && edit.end == def_span.end);
+                    .any(|edit| edit.start <= def_span.start && def_span.end <= edit.end);
                 if !already_covered
                     && def_span.source == candidate_doc.source_id
                     && candidate_doc.text.get(def_span.start..def_span.end)
@@ -618,14 +614,30 @@ fn is_external_file_module(text: &str, name_span: Span) -> bool {
         == Some(';')
 }
 
-fn rename_replacement_text(
+fn mut_keyword_start(text: &str, ident_start: usize) -> Option<usize> {
+    let before = text.get(..ident_start)?.trim_end();
+    let mut_end = before.len();
+    let mut_start = mut_end.checked_sub(3)?;
+    if before.get(mut_start..mut_end) != Some("mut") {
+        return None;
+    }
+    if mut_start > 0 {
+        let prev = before[..mut_start].chars().next_back()?;
+        if prev == '_' || prev.is_alphanumeric() {
+            return None;
+        }
+    }
+    Some(mut_start)
+}
+
+fn rename_edit_for_symbol(
     candidate: &SymbolOccurrence,
     doc_analysis: &DocumentAnalysis,
     program: Option<&rils_frontend::ast::Program>,
     text: &str,
     old_name: &str,
     new_name: &str,
-) -> String {
+) -> RawTextEdit {
     let followed_by_colon = text
         .get(candidate.span.end..)
         .and_then(|rest| rest.trim_start().chars().next())
@@ -638,22 +650,59 @@ fn rename_replacement_text(
                     && other.kind == SymbolKind::Variable
             });
             if has_same_span_binding {
-                return format!("{new_name}: {old_name}");
+                let is_mut = program
+                    .and_then(|program| {
+                        shorthand_record_pattern_binding_mutability(
+                            &program.statements,
+                            candidate.span,
+                        )
+                    })
+                    .unwrap_or(false);
+                if is_mut && let Some(mut_start) = mut_keyword_start(text, candidate.span.start) {
+                    return RawTextEdit {
+                        start: mut_start,
+                        end: candidate.span.end,
+                        new_text: format!("{new_name}: mut {old_name}"),
+                    };
+                }
+                return RawTextEdit {
+                    start: candidate.span.start,
+                    end: candidate.span.end,
+                    new_text: format!("{new_name}: {old_name}"),
+                };
             }
         } else if candidate.kind == SymbolKind::Variable && candidate.is_definition {
-            let is_shorthand = doc_analysis
-                .symbols
-                .iter()
-                .any(|other| other.span == candidate.span && other.kind == SymbolKind::Field)
-                || program.is_some_and(|program| {
-                    span_is_shorthand_record_pattern_binding(&program.statements, candidate.span)
-                });
+            let pattern_shorthand = program.and_then(|program| {
+                shorthand_record_pattern_binding_mutability(&program.statements, candidate.span)
+            });
+            let is_shorthand = pattern_shorthand.is_some()
+                || doc_analysis
+                    .symbols
+                    .iter()
+                    .any(|other| other.span == candidate.span && other.kind == SymbolKind::Field);
             if is_shorthand {
-                return format!("{old_name}: {new_name}");
+                if pattern_shorthand == Some(true)
+                    && let Some(mut_start) = mut_keyword_start(text, candidate.span.start)
+                {
+                    return RawTextEdit {
+                        start: mut_start,
+                        end: candidate.span.end,
+                        new_text: format!("{old_name}: mut {new_name}"),
+                    };
+                }
+                return RawTextEdit {
+                    start: candidate.span.start,
+                    end: candidate.span.end,
+                    new_text: format!("{old_name}: {new_name}"),
+                };
             }
         }
     }
-    new_name.to_owned()
+    RawTextEdit {
+        start: candidate.span.start,
+        end: candidate.span.end,
+        new_text: new_name.to_owned(),
+    }
 }
 
 fn find_struct_field_owner_span(statements: &[Stmt], field_span: Span) -> Option<Span> {
@@ -716,11 +765,24 @@ fn collect_shorthand_field_pattern_edits(
                         && subpattern.span() == *field_span
                         && text.get(field_span.start..field_span.end) == Some(old_name)
                     {
-                        out.push(RawTextEdit {
-                            start: field_span.start,
-                            end: field_span.end,
-                            new_text: format!("{new_name}: {old_name}"),
-                        });
+                        let is_mut = matches!(
+                            subpattern,
+                            rils_frontend::ast::Pattern::Binding { mutable: true, .. }
+                        );
+                        if is_mut && let Some(mut_start) = mut_keyword_start(text, field_span.start)
+                        {
+                            out.push(RawTextEdit {
+                                start: mut_start,
+                                end: field_span.end,
+                                new_text: format!("{new_name}: mut {old_name}"),
+                            });
+                        } else {
+                            out.push(RawTextEdit {
+                                start: field_span.start,
+                                end: field_span.end,
+                                new_text: format!("{new_name}: {old_name}"),
+                            });
+                        }
                     }
                 }
             }
@@ -728,8 +790,11 @@ fn collect_shorthand_field_pattern_edits(
     });
 }
 
-fn span_is_shorthand_record_pattern_binding(statements: &[Stmt], target_span: Span) -> bool {
-    let mut found = false;
+fn shorthand_record_pattern_binding_mutability(
+    statements: &[Stmt],
+    target_span: Span,
+) -> Option<bool> {
+    let mut found = None;
     visit_patterns_in_statements(statements, &mut |pattern| {
         if let rils_frontend::ast::Pattern::Record {
             fields,
@@ -739,7 +804,10 @@ fn span_is_shorthand_record_pattern_binding(statements: &[Stmt], target_span: Sp
         {
             for ((_, subpattern), field_span) in fields.iter().zip(field_spans) {
                 if *field_span == target_span && subpattern.span() == *field_span {
-                    found = true;
+                    found = Some(matches!(
+                        subpattern,
+                        rils_frontend::ast::Pattern::Binding { mutable: true, .. }
+                    ));
                 }
             }
         }
@@ -770,15 +838,42 @@ fn visit_patterns_in_statements(
                 statements: Some(body),
                 ..
             } => visit_patterns_in_statements(body, visitor),
-            Stmt::Let { initializer, .. } => visit_patterns_in_expr(initializer, visitor),
+            Stmt::Let {
+                pattern,
+                initializer,
+                else_branch,
+                ..
+            } => {
+                visit_patterns_in_pattern(pattern, visitor);
+                visit_patterns_in_expr(initializer, visitor);
+                if let Some(else_branch) = else_branch {
+                    visit_patterns_in_block(else_branch, visitor);
+                }
+            }
             Stmt::While {
                 condition, body, ..
             } => {
                 visit_patterns_in_expr(condition, visitor);
                 visit_patterns_in_block(body, visitor);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                visit_patterns_in_pattern(pattern, visitor);
+                visit_patterns_in_expr(value, visitor);
+                visit_patterns_in_block(body, visitor);
+            }
             Stmt::Loop { body, .. } => visit_patterns_in_block(body, visitor),
-            Stmt::For { iterable, body, .. } => {
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                visit_patterns_in_pattern(pattern, visitor);
                 visit_patterns_in_expr(iterable, visitor);
                 visit_patterns_in_block(body, visitor);
             }
@@ -851,6 +946,20 @@ fn visit_patterns_in_expr(
             ..
         } => {
             visit_patterns_in_expr(condition, visitor);
+            visit_patterns_in_block(then_branch, visitor);
+            if let Some(else_branch) = else_branch {
+                visit_patterns_in_expr(else_branch, visitor);
+            }
+        }
+        Expr::IfLet {
+            pattern,
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            visit_patterns_in_pattern(pattern, visitor);
+            visit_patterns_in_expr(value, visitor);
             visit_patterns_in_block(then_branch, visitor);
             if let Some(else_branch) = else_branch {
                 visit_patterns_in_expr(else_branch, visitor);

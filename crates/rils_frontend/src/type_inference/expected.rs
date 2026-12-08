@@ -282,6 +282,11 @@ impl Inferencer<'_> {
                     then_branch,
                     else_branch,
                     ..
+                }
+                | Expr::IfLet {
+                    then_branch,
+                    else_branch,
+                    ..
                 },
                 _,
             ) => {

@@ -9,17 +9,25 @@ pub(crate) fn block(block: &mut Block, bindings: &HashMap<String, Type>) {
             Stmt::Let {
                 type_annotation,
                 initializer,
+                else_branch,
                 ..
             } => {
                 if let Some(ty) = type_annotation {
                     *ty = ty.substitute(bindings);
                 }
                 expression(initializer, bindings);
+                if let Some(else_branch) = else_branch {
+                    self::block(else_branch, bindings);
+                }
             }
             Stmt::While {
                 condition, body, ..
             } => {
                 expression(condition, bindings);
+                self::block(body, bindings);
+            }
+            Stmt::WhileLet { value, body, .. } => {
+                expression(value, bindings);
                 self::block(body, bindings);
             }
             Stmt::For { iterable, body, .. } => {
@@ -134,6 +142,18 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
             ..
         } => {
             expression(condition, bindings);
+            block(then_branch, bindings);
+            if let Some(branch) = else_branch {
+                expression(branch, bindings);
+            }
+        }
+        Expr::IfLet {
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression(value, bindings);
             block(then_branch, bindings);
             if let Some(branch) = else_branch {
                 expression(branch, bindings);

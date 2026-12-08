@@ -1,0 +1,132 @@
+use std::collections::HashMap;
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Single {
+    Only(i32),
+}
+
+enum Color {
+    Red,
+    Rgb(i32, i32, i32),
+}
+
+fn destructuring_and_split_borrows() -> i32 {
+    let mut pair = (10, 20);
+    let (a, b) = &mut pair;
+    *a = *a + 1;
+    *b = *b + 2;
+    let total = pair.0 + pair.1;
+
+    let mut pt = Point { x: 3, y: 4 };
+    let Point { x, y } = &mut pt;
+    *x = 30;
+    *y = 40;
+    let pt_sum = pt.x + pt.y;
+
+    let Single::Only(mut only) = Single::Only(5);
+    only = only + 1;
+
+    let [first, .., last] = [1, 2, 3, 4];
+    let whole @ (p0, _) = (7, 8);
+    let true | false = true;
+
+    total + pt_sum + only + first + last + whole.0 + p0
+}
+
+fn first_mut(v: &mut Vec<i32>) -> Option<&mut i32> {
+    if v.is_empty() {
+        None
+    } else {
+        Some(&mut v[0])
+    }
+}
+
+fn let_else_and_nll(v: &mut Vec<i32>, opt: Option<i32>, res: Result<i32, i32>) -> i32 {
+    let Some(first) = first_mut(v) else {
+        v.push(99);
+        return -1;
+    };
+    *first = *first + 1;
+
+    let Some(mut n): Option<i32> = opt else {
+        return 0;
+    };
+    n = n + 1;
+
+    let Ok(val) | Err(val) = res else {
+        return 0;
+    };
+
+    let mut items = Vec::new();
+    items.push(1);
+    items.push(2);
+    let loop_res = {
+        loop {
+            let Some(item) = items.pop() else {
+                break 42;
+            };
+            n = n + item;
+        }
+    };
+
+    n + val + loop_res
+}
+
+fn if_let_and_while_let(v: &mut Vec<i32>, c: Color) -> i32 {
+    if let Some(elem) = first_mut(v) {
+        *elem = *elem + 5;
+    } else {
+        v.push(10);
+    }
+
+    let color_score = if let Color::Red = &c {
+        1
+    } else if let Color::Rgb(r, g, b) = &c {
+        *r + *g + *b
+    } else {
+        0
+    };
+
+    let mut stack = Vec::new();
+    stack.push(Some(3));
+    stack.push(Some(4));
+    let mut sum = 0;
+    while let Some(Some(mut x)) = stack.pop() {
+        x = x * 2;
+        sum = sum + x;
+    }
+
+    color_score + sum
+}
+
+fn for_destructuring() -> i32 {
+    let mut map: HashMap<i32, i32> = HashMap::new();
+    map.insert(1, 10);
+    map.insert(2, 20);
+    let mut acc = 0;
+    for (k, v) in map.iter() {
+        acc = acc + *k + *v;
+    }
+    let pts = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+    for Point { mut x, y } in pts {
+        x = x + y;
+        acc = acc + x;
+    }
+    for mut i in 0..4 {
+        i = i + 1;
+        acc = acc + i;
+    }
+    acc
+}
+
+fn return_borrowed_from_param(opt: Option<&i32>, fallback: &i32) -> &i32 {
+    if let Some(r) = opt {
+        r
+    } else {
+        fallback
+    }
+}

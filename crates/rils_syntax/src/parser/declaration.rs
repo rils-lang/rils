@@ -131,30 +131,49 @@ impl Parser<'_> {
 
     pub(super) fn binding_statement(&mut self, kind: BindingKind) -> Result<Stmt, ParseError> {
         let start = self.previous().span;
-        let mutable =
-            !matches!(kind, BindingKind::Const(_)) && self.take(&TokenKind::Mut).is_some();
-        let (name, name_span) = self.expect_identifier("expected binding name")?;
+        let pattern = if kind == BindingKind::Local {
+            self.pattern()?
+        } else {
+            let mutable =
+                !matches!(kind, BindingKind::Const(_)) && self.take(&TokenKind::Mut).is_some();
+            let (name, name_span) = self.expect_identifier("expected binding name")?;
+            Pattern::Binding {
+                name,
+                mutable,
+                span: name_span,
+            }
+        };
         let type_annotation = if self.take(&TokenKind::Colon).is_some() {
             let ty = self.type_annotation()?;
             Some(ty)
         } else if kind != BindingKind::Local {
             return Err(ParseError {
                 message: "a constant or static declaration needs an explicit type".into(),
-                span: name_span,
+                span: pattern.span(),
             });
         } else {
             None
         };
-        self.expect(&TokenKind::Equal, "expected `=` after variable name")?;
+        self.expect(&TokenKind::Equal, "expected `=` after variable pattern")?;
         let initializer = self.expression()?;
+        let else_branch = if let Some(else_token) = self.take(&TokenKind::Else) {
+            if kind != BindingKind::Local {
+                return Err(ParseError {
+                    message: "`else` is only allowed on `let` bindings".into(),
+                    span: else_token.span,
+                });
+            }
+            Some(self.block("expected `{` after `else` in `let ... else`")?)
+        } else {
+            None
+        };
         let end = self.statement_end("expected `;` after variable declaration")?;
         Ok(Stmt::Let {
             kind,
-            name,
-            name_span,
-            mutable,
+            pattern,
             type_annotation,
             initializer,
+            else_branch,
             span: start.merge(end),
         })
     }
@@ -738,6 +757,22 @@ impl Parser<'_> {
     }
 
     pub(super) fn while_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
+        if self.take(&TokenKind::Let).is_some() {
+            let pattern = self.pattern()?;
+            self.expect(&TokenKind::Equal, "expected `=` after `while let` pattern")?;
+            let value = self.expression()?;
+            self.loop_depth += 1;
+            let body = self.block("expected `{` after `while let` expression");
+            self.loop_depth -= 1;
+            let body = body?;
+            let span = start.merge(body.span);
+            return Ok(Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                span,
+            });
+        }
         let condition = self.expression()?;
         self.loop_depth += 1;
         let body = self.block("expected `{` after `while` condition");
@@ -763,9 +798,8 @@ impl Parser<'_> {
     }
 
     pub(super) fn for_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
-        let (binding, binding_span) =
-            self.expect_identifier("expected loop binding after `for`")?;
-        self.expect(&TokenKind::In, "expected `in` after loop binding")?;
+        let pattern = self.pattern()?;
+        self.expect(&TokenKind::In, "expected `in` after loop pattern")?;
         let iterable = self.expression()?;
         self.loop_depth += 1;
         let body = self.block("expected `{` after for-loop iterator");
@@ -773,8 +807,7 @@ impl Parser<'_> {
         let body = body?;
         let span = start.merge(body.span);
         Ok(Stmt::For {
-            binding,
-            binding_span,
+            pattern,
             iterable,
             body,
             span,
@@ -853,7 +886,7 @@ impl Parser<'_> {
         let at_boundary = self.check(&TokenKind::RightBrace) || self.is_at_end();
         let is_block_like = matches!(
             expression,
-            Expr::If { .. } | Expr::Match { .. } | Expr::Block(_)
+            Expr::If { .. } | Expr::IfLet { .. } | Expr::Match { .. } | Expr::Block(_)
         );
         if !terminated && !at_boundary && !is_block_like && self.editor_statement_end().is_none() {
             return Err(self.error_here("expected `;` after expression"));

@@ -758,13 +758,58 @@ impl Inferencer<'_> {
                 }
                 merged
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let value_type = self.expression(value, returns);
+                let resolved_value_type = self.resolve_type(&value_type);
+                self.maybe_record_pattern_reborrow(value, pattern, &resolved_value_type);
+                let then_type = self.with_scope_value(|inferencer| {
+                    inferencer.infer_pattern(pattern, &value_type);
+                    inferencer.push_pattern_hint_sites(pattern);
+                    inferencer.block_contents(then_branch, returns)
+                });
+                let else_type = else_branch
+                    .as_ref()
+                    .map_or(Type::Unit, |branch| self.expression(branch, returns));
+                let merged = if crate::control_flow::block_diverges(then_branch) {
+                    else_type
+                } else if else_branch
+                    .as_deref()
+                    .is_some_and(crate::control_flow::expression_diverges)
+                {
+                    then_type
+                } else if else_branch.is_some() {
+                    self.join_values([then_type, else_type], expression.span(), "if let branch")
+                } else {
+                    self.merge_inferred_types(&then_type, &else_type)
+                        .unwrap_or(Type::Unknown)
+                };
+                self.apply_expected_block_tail(then_branch, &merged);
+                if let Some(branch) = else_branch {
+                    self.apply_expected_type(branch, &merged);
+                    if let Some(Stmt::Expr {
+                        expression,
+                        terminated: false,
+                    }) = then_branch.statements.last()
+                    {
+                        self.require_value_type(expression, "if let branch");
+                    }
+                    self.require_value_type(branch, "else branch");
+                }
+                merged
+            }
             Expr::Match { value, arms, .. } => {
                 let value_type = self.expression(value, returns);
                 let resolved_value_type = self.resolve_type(&value_type);
                 let mut arm_types = Vec::new();
                 for arm in arms {
                     let ty = self.with_scope_value(|inferencer| {
-                        inferencer.infer_arm_pattern(arm, &value_type);
+                        inferencer.infer_pattern(&arm.pattern, &value_type);
                         if let Some(guard) = &arm.guard {
                             let guard_ty = inferencer.expression(guard, returns);
                             inferencer.unify(&guard_ty, &Type::Bool);
@@ -776,18 +821,9 @@ impl Inferencer<'_> {
                     }
                 }
                 if matches!(resolved_value_type, Type::Reference { mutable: true, .. })
-                    && arms.iter().all(|arm| {
-                        if let Some(exec) = self
-                            .expression_ids
-                            .get(&arm.expression)
-                            .and_then(|id| self.patterns.executable_pattern(id))
-                        {
-                            !matches!(exec, crate::semantic::ResolvedPattern::Binding(_))
-                        } else {
-                            let resolved = self.patterns.arm_pattern(&self.expression_ids, arm);
-                            !matches!(resolved, Pattern::Binding { name, .. } if name != "None")
-                        }
-                    })
+                    && arms
+                        .iter()
+                        .all(|arm| self.pattern_destructures_ref(&arm.pattern))
                 {
                     self.record_implicit_reborrow(value, &resolved_value_type);
                 }

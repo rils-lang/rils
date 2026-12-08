@@ -275,14 +275,20 @@ impl UnitDependencies {
                 }
                 Stmt::TypeAlias { target, .. } => self.visit_type(scope, target),
                 Stmt::Let {
+                    pattern,
                     type_annotation,
                     initializer,
+                    else_branch,
                     ..
                 } => {
+                    self.visit_pattern(scope, pattern);
                     if let Some(ty) = type_annotation {
                         self.visit_type(scope, ty);
                     }
                     self.visit_expr(scope, initializer);
+                    if let Some(else_branch) = else_branch {
+                        self.visit_block(scope, else_branch);
+                    }
                 }
                 Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
                     if let Some(expr) = value {
@@ -296,8 +302,24 @@ impl UnitDependencies {
                     self.visit_expr(scope, condition);
                     self.visit_block(scope, body);
                 }
+                Stmt::WhileLet {
+                    pattern,
+                    value,
+                    body,
+                    ..
+                } => {
+                    self.visit_pattern(scope, pattern);
+                    self.visit_expr(scope, value);
+                    self.visit_block(scope, body);
+                }
                 Stmt::Loop { body, .. } => self.visit_block(scope, body),
-                Stmt::For { iterable, body, .. } => {
+                Stmt::For {
+                    pattern,
+                    iterable,
+                    body,
+                    ..
+                } => {
+                    self.visit_pattern(scope, pattern);
                     self.visit_expr(scope, iterable);
                     self.visit_block(scope, body);
                 }
@@ -531,6 +553,20 @@ impl UnitDependencies {
                 ..
             } => {
                 self.visit_expr(scope, condition);
+                self.visit_block(scope, then_branch);
+                if let Some(e) = else_branch {
+                    self.visit_expr(scope, e);
+                }
+            }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.visit_pattern(scope, pattern);
+                self.visit_expr(scope, value);
                 self.visit_block(scope, then_branch);
                 if let Some(e) = else_branch {
                     self.visit_expr(scope, e);

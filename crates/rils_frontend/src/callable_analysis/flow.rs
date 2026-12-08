@@ -277,24 +277,34 @@ impl Checker<'_> {
                     }
                 }
                 Stmt::Let {
-                    name_span,
+                    pattern,
                     type_annotation,
                     initializer,
+                    else_branch,
                     span,
                     ..
                 } => {
+                    let scrutinee_ty = self.ty(initializer);
                     let facts = self.expression(initializer, Access::Owned, state);
                     if let Some(annotation) = type_annotation {
                         self.check_type_annotation_contracts(
                             annotation,
-                            &self.ty(initializer),
+                            &scrutinee_ty,
                             &facts,
                             *span,
                         );
                     }
-                    if let Some(id) = self.definitions.resolution(*name_span) {
-                        self.bind(id, facts, state);
+                    if let Some(else_branch) = else_branch {
+                        let mut else_state = state.clone();
+                        self.statements(&else_branch.statements, &mut else_state);
                     }
+                    self.pattern(
+                        self.types
+                            .resolved_pattern(&self.registry.patterns, pattern),
+                        &facts,
+                        &scrutinee_ty,
+                        state,
+                    );
                 }
                 Stmt::Expr {
                     expression,
@@ -324,11 +334,20 @@ impl Checker<'_> {
                 }
                 Stmt::While {
                     condition, body, ..
-                } => self.loop_body(Some(condition), None, body, state),
-                Stmt::For { iterable, body, .. } => {
-                    self.loop_body(None, Some(iterable), body, state)
-                }
-                Stmt::Loop { body, .. } => self.loop_body(None, None, body, state),
+                } => self.loop_body(Some(condition), None, None, body, state),
+                Stmt::WhileLet {
+                    pattern,
+                    value,
+                    body,
+                    ..
+                } => self.loop_body(Some(value), Some(pattern), None, body, state),
+                Stmt::For {
+                    pattern,
+                    iterable,
+                    body,
+                    ..
+                } => self.loop_body(None, Some(pattern), Some(iterable), body, state),
+                Stmt::Loop { body, .. } => self.loop_body(None, None, None, body, state),
                 Stmt::Break { value, .. } => {
                     if let Some(value) = value {
                         self.expression(value, Access::Owned, state);
@@ -352,6 +371,7 @@ impl Checker<'_> {
     fn loop_body(
         &mut self,
         condition: Option<&Expr>,
+        pattern: Option<&crate::ast::Pattern>,
         iterable: Option<&Expr>,
         body: &Block,
         state: &mut State,
@@ -360,10 +380,22 @@ impl Checker<'_> {
             self.expression(iterable, Access::Owned, state);
         }
         let before = state.clone();
-        if let Some(condition) = condition {
-            self.expression(condition, Access::Owned, state);
-        }
+        let (cond_facts, cond_ty) = if let Some(condition) = condition {
+            let ty = self.ty(condition);
+            (self.expression(condition, Access::Owned, state), ty)
+        } else {
+            (Facts::default(), Type::Unknown)
+        };
         let after_condition = state.clone();
+        if let Some(pattern) = pattern {
+            self.pattern(
+                self.types
+                    .resolved_pattern(&self.registry.patterns, pattern),
+                &cond_facts,
+                &cond_ty,
+                state,
+            );
+        }
         self.loops.push((Vec::new(), Vec::new()));
         self.statements(&body.statements, state);
         let (mut breaks, mut backedges) = self.loops.pop().unwrap();

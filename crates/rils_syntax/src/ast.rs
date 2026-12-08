@@ -258,11 +258,10 @@ pub enum Stmt {
     },
     Let {
         kind: BindingKind,
-        name: String,
-        name_span: Span,
-        mutable: bool,
+        pattern: Pattern,
         type_annotation: Option<Type>,
         initializer: Expr,
+        else_branch: Option<Block>,
         span: Span,
     },
     Function {
@@ -326,13 +325,18 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    WhileLet {
+        pattern: Pattern,
+        value: Expr,
+        body: Block,
+        span: Span,
+    },
     Loop {
         body: Block,
         span: Span,
     },
     For {
-        binding: String,
-        binding_span: Span,
+        pattern: Pattern,
         iterable: Expr,
         body: Block,
         span: Span,
@@ -384,6 +388,7 @@ impl Stmt {
             | Self::Impl { span, .. }
             | Self::Trait { span, .. }
             | Self::While { span, .. }
+            | Self::WhileLet { span, .. }
             | Self::Loop { span, .. }
             | Self::For { span, .. }
             | Self::Return { span, .. }
@@ -523,11 +528,13 @@ pub enum Pattern {
     },
     Binding {
         name: String,
+        mutable: bool,
         span: Span,
     },
     At {
         name: String,
         name_span: Span,
+        mutable: bool,
         pattern: Box<Pattern>,
         span: Span,
     },
@@ -579,6 +586,60 @@ impl Pattern {
             | Self::TupleVariant { span, .. }
             | Self::Record { span, .. }
             | Self::Path { span, .. } => *span,
+        }
+    }
+
+    pub fn simple_binding(&self) -> Option<(&str, Span, bool)> {
+        match self {
+            Self::Binding {
+                name,
+                mutable,
+                span,
+            } => Some((name.as_str(), *span, *mutable)),
+            _ => None,
+        }
+    }
+
+    pub fn for_each_binding(&self, f: &mut impl FnMut(&str, Span, bool)) {
+        match self {
+            Self::Binding {
+                name,
+                mutable,
+                span,
+            } => f(name, *span, *mutable),
+            Self::At {
+                name,
+                name_span,
+                mutable,
+                pattern,
+                ..
+            } => {
+                f(name, *name_span, *mutable);
+                pattern.for_each_binding(f);
+            }
+            Self::Or { patterns, .. } => {
+                for pattern in patterns {
+                    pattern.for_each_binding(f);
+                }
+            }
+            Self::Tuple { elements, .. }
+            | Self::Array { elements, .. }
+            | Self::TupleVariant {
+                fields: elements, ..
+            } => {
+                for element in elements {
+                    element.for_each_binding(f);
+                }
+            }
+            Self::Record { fields, .. } => {
+                for (_, field) in fields {
+                    field.for_each_binding(f);
+                }
+            }
+            Self::Wildcard { .. }
+            | Self::Rest { .. }
+            | Self::Literal { .. }
+            | Self::Path { .. } => {}
         }
     }
 }
@@ -703,6 +764,13 @@ pub enum Expr {
         else_branch: Option<Box<Expr>>,
         span: Span,
     },
+    IfLet {
+        pattern: Box<Pattern>,
+        value: Box<Expr>,
+        then_branch: Block,
+        else_branch: Option<Box<Expr>>,
+        span: Span,
+    },
     Match {
         value: Box<Expr>,
         arms: Vec<MatchArm>,
@@ -734,6 +802,7 @@ impl Expr {
             | Self::Range { span, .. }
             | Self::Call { span, .. }
             | Self::If { span, .. }
+            | Self::IfLet { span, .. }
             | Self::Match { span, .. } => *span,
             Self::Block(block) => block.span,
         }

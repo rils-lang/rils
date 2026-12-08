@@ -144,6 +144,7 @@ pub(super) struct ProgramLowerer {
     pub(super) host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
     pub(super) host_contract: HostContract,
     pub(super) expression_ids: rils_frontend::semantic::ExpressionIdentityMap,
+    pub(super) pattern_ids: rils_frontend::semantic::PatternIdentityMap,
     pub(super) typeck_results: rils_frontend::semantic::TypeckResults,
     pub(super) def_map: rils_frontend::semantic::DefMap,
     pub(super) declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
@@ -358,8 +359,13 @@ impl ProgramLowerer {
         }
         let host_methods = host.method_function_overloads();
         let mut expression_ids = rils_frontend::semantic::ExpressionIdentityMap::default();
+        let mut pattern_ids = rils_frontend::semantic::PatternIdentityMap::default();
         for unit in units {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+                unit.program,
+                unit.source,
+            ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
                 unit.program,
                 unit.source,
             ));
@@ -384,6 +390,7 @@ impl ProgramLowerer {
             host_methods,
             host_contract: host.clone(),
             expression_ids,
+            pattern_ids,
             typeck_results: analysis.typeck_results.clone(),
             def_map: analysis.def_map.clone(),
             declaration_types,
@@ -497,6 +504,7 @@ impl ProgramLowerer {
             &self.host_methods,
             &self.host_contract,
             &self.expression_ids,
+            &self.pattern_ids,
             &self.typeck_results,
             &self.def_map,
             &self.declaration_types,
@@ -552,6 +560,7 @@ impl ProgramLowerer {
                     &self.host_methods,
                     &self.host_contract,
                     &self.expression_ids,
+                    &self.pattern_ids,
                     &self.typeck_results,
                     &self.def_map,
                     &self.declaration_types,
@@ -596,6 +605,7 @@ impl ProgramLowerer {
             &self.host_methods,
             &self.host_contract,
             &self.expression_ids,
+            &self.pattern_ids,
             &self.typeck_results,
             &self.def_map,
             &self.declaration_types,

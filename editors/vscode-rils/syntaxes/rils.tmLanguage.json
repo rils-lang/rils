@@ -197,7 +197,7 @@
           }
         },
         {
-          "match": "\\b(let)\\s+(mut\\s+)?([_\\p{L}][_\\p{L}\\p{N}]*)",
+          "match": "\\b(let)\\s+(mut\\s+)?(?!(?:None|Some|Ok|Err)\\b)([_\\p{Ll}][_\\p{L}\\p{N}]*)(?!\\s*(?:::|\\(|\\{))",
           "captures": {
             "1": {"name": "storage.type.rils"},
             "2": {"name": "storage.modifier.rils"},
@@ -245,7 +245,7 @@
           "match": "(?<![_\\p{L}\\p{N}:])[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::)|(?<=::)[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::|$)"
         },
         {
-          "match": "\\b(\\p{Lu}[_\\p{L}\\p{N}]*)(::)(\\p{Lu}[_\\p{L}\\p{N}]*)(?=\\s*(?:\\(|\\{|,|\\}|\\||=>|\\bif\\b|$))",
+          "match": "\\b(\\p{Lu}[_\\p{L}\\p{N}]*)(::)(\\p{Lu}[_\\p{L}\\p{N}]*)(?=\\s*(?:\\(|\\{|,|\\}|\\||=>|=|\\bif\\b|$))",
           "captures": {
             "1": {"name": "entity.name.type.rils"},
             "2": {"name": "punctuation.accessor.double-colon.rils"},

@@ -69,6 +69,22 @@ let label = if score >= 60 {
 
 没有 `else` 且条件为假时结果为 `()`，而不是 `None`。
 
+`if let` 与 `while let` 用于按模式条件执行分支或循环，支持 `else if let` / `else if` / `else` 链以及模式内 `mut` 绑定：
+
+```rust
+let label = if let Some(n) = opt {
+    n
+} else if let Ok(v) = res {
+    v
+} else {
+    0
+};
+
+while let Some(item) = stack.pop() {
+    println!("{}", item);
+}
+```
+
 ```rust
 let mut index = 0;
 while index < 3 {
@@ -88,7 +104,7 @@ for value in Range { current: 1, end: 4 } {
 }
 ```
 
-循环变量在每次迭代的新局部作用域中创建。
+循环变量在每次迭代的新局部作用域中创建。`for` 循环头支持任意不可反驳模式解构与 `mut` 绑定（例如 `for (k, v) in map.iter()`、`for (i, x) in vec.iter().enumerate()`、`for Point { mut x, y } in points`、`for mut i in 0..5`）。
 
 两个相同具体整数类型的值之间可以使用半开区间语法 `start..end`。结果是内置 `Range<T>`，实现了
 `Iterator<Item = T>`，包含起点、不包含终点：

@@ -78,7 +78,7 @@ impl<'a> FunctionLowerer<'a> {
             parameters,
             body,
             &self.scopes,
-            self.expression_ids,
+            self.pattern_ids,
             self.typeck_results,
         );
         let qualified_name = if self.namespace.is_empty() {
@@ -634,6 +634,7 @@ impl<'a> FunctionLowerer<'a> {
             self.host_methods,
             self.host_contract,
             self.expression_ids,
+            self.pattern_ids,
             self.typeck_results,
             self.def_map,
             self.declaration_types,

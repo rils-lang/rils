@@ -192,6 +192,9 @@ impl Interpreter {
         let ids =
             rils_frontend::semantic::ExpressionIdentityMap::allocate(&program, body.span.source)
                 .for_cloned_block(body, &function_body);
+        let pattern_ids =
+            rils_frontend::semantic::PatternIdentityMap::allocate(&program, body.span.source)
+                .for_cloned_block(body, &function_body);
         let function = Rc::new(UserFunction {
             invocation: Default::default(),
             owner_type: None,
@@ -203,6 +206,7 @@ impl Interpreter {
             body: function_body,
             closure: self.globals.clone(),
             semantic_expression_ids: Some(ids),
+            semantic_pattern_ids: Some(pattern_ids),
             typeck_results: Some(Rc::new(analysis.typeck_results)),
         });
         self.builtin_impl_functions

@@ -42,7 +42,7 @@ enum HintSite {
 #[derive(Default)]
 pub(crate) struct InferenceResult {
     pub binding_types: HashMap<Span, Type>,
-    pub resolved_patterns: HashMap<ExprId, std::sync::Arc<Pattern>>,
+    pub resolved_patterns: HashMap<crate::PatternId, std::sync::Arc<Pattern>>,
     pub inference_diagnostics: Vec<(Span, crate::analysis::AnalysisDiagnostic)>,
     pub pattern_diagnostics: Vec<crate::analysis::AnalysisDiagnostic>,
     pub expression_types_by_id: HashMap<ExprId, Type>,
@@ -116,6 +116,7 @@ struct Inferencer<'a> {
     variant_references: HashSet<Span>,
     result: InferenceResult,
     expression_ids: crate::semantic::ExpressionIdentityMap,
+    pattern_ids: crate::semantic::PatternIdentityMap,
     numeric_parents: HashMap<ExprId, ExprId>,
     numeric_fixed: HashMap<ExprId, Type>,
     host_functions: HashMap<String, FunctionSignature>,
@@ -192,6 +193,7 @@ impl<'a> Inferencer<'a> {
         }
 
         let expression_ids = crate::semantic::ExpressionIdentityMap::allocate(program, source);
+        let pattern_ids = crate::semantic::PatternIdentityMap::allocate(program, source);
         let mut inferencer = Self {
             pending_inherent_bounds: HashMap::new(),
             patterns: &analysis.typeck_results,
@@ -211,6 +213,7 @@ impl<'a> Inferencer<'a> {
                 .collect(),
             result: InferenceResult::default(),
             expression_ids,
+            pattern_ids,
             numeric_parents: HashMap::new(),
             numeric_fixed: HashMap::new(),
             host_functions: host_functions.clone(),

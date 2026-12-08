@@ -23,7 +23,7 @@ use crate::{
 use super::*;
 
 mod guards_and_ors;
-use guards_and_ors::contains_binding_or;
+use guards_and_ors::{contains_binding_or, expand_binding_ors};
 
 pub(super) fn needs_probe(pattern: &HirPattern) -> bool {
     match pattern {
@@ -85,6 +85,211 @@ fn single_variant_child(
 }
 
 impl Builder<'_> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "destructuring let coordinates module slots, pattern, scrutinee, initializer, optional diverging else, and result target"
+    )]
+    pub(super) fn let_pattern_statement(
+        &mut self,
+        definitions: &[(LocalId, rils_frontend::DefId)],
+        pattern: &HirPattern,
+        scrutinee_type: &Type,
+        initializer: &HirExpression,
+        else_branch: Option<&[HirStatement]>,
+        span: Span,
+        target: ResultTarget,
+    ) -> Result<(), CompileError> {
+        let value_reg = self.expression(initializer)?;
+        let value_reg = self.coerce_register(value_reg, scrutinee_type, span);
+
+        let local_module_slots: HashMap<LocalId, usize> = definitions
+            .iter()
+            .filter_map(|&(local, def_id)| {
+                self.module_slots
+                    .get(&def_id)
+                    .copied()
+                    .map(|slot| (local, slot))
+            })
+            .collect();
+
+        if matches!(pattern, HirPattern::Wildcard) {
+            self.emit(
+                MirInstruction::DropRegister {
+                    register: value_reg,
+                },
+                span,
+            );
+            self.write_constant(target, &HirLiteral::Unit, span);
+            return Ok(());
+        }
+        if let HirPattern::Binding(local) = pattern {
+            let expected = self.local_types[*local].clone();
+            let source = self.coerce_register(value_reg, &expected, span);
+            self.emit(
+                MirInstruction::InitLocal {
+                    module_slot: local_module_slots.get(local).copied(),
+                    local: *local,
+                    source,
+                },
+                span,
+            );
+            self.write_constant(target, &HirLiteral::Unit, span);
+            return Ok(());
+        }
+
+        let scrutinee_local = self.alloc_local(
+            matches!(scrutinee_type, Type::Reference { mutable: true, .. }),
+            scrutinee_type.clone(),
+        );
+        self.emit(
+            MirInstruction::InitLocal {
+                module_slot: None,
+                local: scrutinee_local,
+                source: value_reg,
+            },
+            span,
+        );
+
+        let alts = expand_binding_ors(pattern);
+        let saved_slots =
+            std::mem::replace(&mut self.pending_pattern_module_slots, local_module_slots);
+
+        if else_branch.is_none() && alts.len() == 1 {
+            let alt = &alts[0];
+            if alt.has_binding() {
+                let mut bind_temps = Vec::new();
+                let root_bind_reg = self.register_typed(scrutinee_type.clone());
+                self.emit(
+                    MirInstruction::TakeLocal {
+                        destination: root_bind_reg,
+                        local: scrutinee_local,
+                    },
+                    span,
+                );
+                bind_temps.push(root_bind_reg);
+                let empty = HashMap::new();
+                self.emit_bind(
+                    root_bind_reg,
+                    scrutinee_type,
+                    None,
+                    false,
+                    alt,
+                    &empty,
+                    &mut bind_temps,
+                    span,
+                );
+                self.drop_registers(&bind_temps, span);
+            }
+            self.pending_pattern_module_slots = saved_slots;
+            self.emit(
+                MirInstruction::DropLocal {
+                    local: scrutinee_local,
+                },
+                span,
+            );
+            self.write_constant(target, &HirLiteral::Unit, span);
+            return Ok(());
+        }
+
+        let done_block = self.block();
+        let else_block = self.block();
+        for (alt_idx, alt) in alts.iter().enumerate() {
+            let next_block = if alt_idx + 1 == alts.len() {
+                else_block
+            } else {
+                self.block()
+            };
+            let probe_fail_block = self.block();
+            let mut probe_temps = Vec::new();
+            let mut reusable = HashMap::new();
+            if needs_probe(alt) {
+                let (root_probe_reg, root_inner_ty) =
+                    self.emit_probe_root(scrutinee_local, scrutinee_type, &mut probe_temps, span);
+                let (root_reg, root_ty) =
+                    self.follow_probe_refs(root_probe_reg, root_inner_ty, &mut probe_temps, span);
+                self.emit_probe(
+                    root_reg,
+                    root_ty,
+                    alt,
+                    probe_fail_block,
+                    &mut probe_temps,
+                    &mut reusable,
+                    span,
+                );
+            }
+            self.drop_registers(&probe_temps, span);
+            if alt.has_binding() {
+                let mut bind_temps = Vec::new();
+                let root_bind_reg = self.register_typed(scrutinee_type.clone());
+                self.emit(
+                    MirInstruction::TakeLocal {
+                        destination: root_bind_reg,
+                        local: scrutinee_local,
+                    },
+                    span,
+                );
+                bind_temps.push(root_bind_reg);
+                let empty = HashMap::new();
+                self.emit_bind(
+                    root_bind_reg,
+                    scrutinee_type,
+                    None,
+                    false,
+                    alt,
+                    &empty,
+                    &mut bind_temps,
+                    span,
+                );
+                self.drop_registers(&bind_temps, span);
+            }
+            self.terminate(MirTerminator::Goto(done_block), span);
+
+            self.current = probe_fail_block;
+            self.drop_registers(&probe_temps, span);
+            self.terminate(MirTerminator::Goto(next_block), span);
+            self.current = next_block;
+        }
+        self.pending_pattern_module_slots = saved_slots;
+
+        self.current = else_block;
+        self.emit(
+            MirInstruction::DropLocal {
+                local: scrutinee_local,
+            },
+            span,
+        );
+        if let Some(else_stmts) = else_branch {
+            self.discard_result(span, |builder, output| {
+                builder.statements(else_stmts, output, span)
+            })?;
+        }
+        if self.is_open() {
+            self.terminate(MirTerminator::MatchFail, span);
+        }
+
+        self.current = done_block;
+        self.emit(
+            MirInstruction::DropLocal {
+                local: scrutinee_local,
+            },
+            span,
+        );
+        self.write_constant(target, &HirLiteral::Unit, span);
+        Ok(())
+    }
+
+    fn emit_pattern_init_local(&mut self, local: LocalId, source: Register, span: Span) {
+        let module_slot = self.pending_pattern_module_slots.get(&local).copied();
+        self.emit(
+            MirInstruction::InitLocal {
+                module_slot,
+                local,
+                source,
+            },
+            span,
+        );
+    }
+
     pub(super) fn match_expression(
         &mut self,
         value: &HirExpression,
@@ -145,6 +350,14 @@ impl Builder<'_> {
             }
             match &arm.pattern {
                 HirPattern::Wildcard => {
+                    if index + 1 == arms.len() {
+                        self.emit(
+                            MirInstruction::DropLocal {
+                                local: scrutinee_local,
+                            },
+                            arm.span,
+                        );
+                    }
                     self.expression_into(&arm.expression, target)?;
                     self.terminate(MirTerminator::Goto(join_block), arm.span);
                 }
@@ -1296,14 +1509,7 @@ impl Builder<'_> {
                 } else {
                     cur_reg
                 };
-                self.emit(
-                    MirInstruction::InitLocal {
-                        module_slot: None,
-                        local: *local,
-                        source,
-                    },
-                    span,
-                );
+                self.emit_pattern_init_local(*local, source, span);
             }
             HirPattern::At { binding, pattern } => {
                 if pattern.has_binding() {
@@ -1346,14 +1552,7 @@ impl Builder<'_> {
                 } else {
                     cur_reg
                 };
-                self.emit(
-                    MirInstruction::InitLocal {
-                        module_slot: None,
-                        local: *binding,
-                        source,
-                    },
-                    span,
-                );
+                self.emit_pattern_init_local(*binding, source, span);
             }
             HirPattern::Tuple {
                 prefix,
@@ -1411,14 +1610,7 @@ impl Builder<'_> {
                         child_reg
                     };
                     if let HirPattern::Binding(local) = child {
-                        self.emit(
-                            MirInstruction::InitLocal {
-                                module_slot: None,
-                                local: *local,
-                                source: child_reg,
-                            },
-                            span,
-                        );
+                        self.emit_pattern_init_local(*local, child_reg, span);
                     } else {
                         self.emit_bind(
                             child_reg,
@@ -1490,14 +1682,7 @@ impl Builder<'_> {
                         child_reg
                     };
                     if let HirPattern::Binding(local) = child {
-                        self.emit(
-                            MirInstruction::InitLocal {
-                                module_slot: None,
-                                local: *local,
-                                source: child_reg,
-                            },
-                            span,
-                        );
+                        self.emit_pattern_init_local(*local, child_reg, span);
                     } else {
                         self.emit_bind(
                             child_reg,
@@ -1577,14 +1762,7 @@ impl Builder<'_> {
                         child_reg
                     };
                     if let HirPattern::Binding(local) = child {
-                        self.emit(
-                            MirInstruction::InitLocal {
-                                module_slot: None,
-                                local: *local,
-                                source: child_reg,
-                            },
-                            span,
-                        );
+                        self.emit_pattern_init_local(*local, child_reg, span);
                     } else {
                         self.emit_bind(
                             child_reg,
@@ -1645,14 +1823,7 @@ impl Builder<'_> {
                         child_reg
                     };
                     if let HirPattern::Binding(local) = child {
-                        self.emit(
-                            MirInstruction::InitLocal {
-                                module_slot: None,
-                                local: *local,
-                                source: child_reg,
-                            },
-                            span,
-                        );
+                        self.emit_pattern_init_local(*local, child_reg, span);
                     } else {
                         self.emit_bind(
                             child_reg,
