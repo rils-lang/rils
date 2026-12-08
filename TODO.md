@@ -25,6 +25,9 @@
 
 ### 常量、模式与语法
 
+- **模式匹配语法糖与不可反驳解构**：支持 `if let`、`while let`、`let ... else` 以及 `let (a, b) = ...` / `for (k, v) in ...` 不可反驳模式解构，复用现有 `match` 的静态分析、所有权与 MIR 降低管线（不改变 `.rilsbc` v9 磁盘格式）。
+- **宏分隔符与常用内置宏**：扩展宏调用支持 `[...]` 与 `{...}` 分隔符，新增 `vec![...]`（含 `vec![val; n]`）、`matches!`、`assert_eq!`、`assert_ne!` 等高频内置宏，并同步更新编辑器语法高亮。
+- **字符串/字符转义与原始字符串**：补齐字符串 `\0`、ASCII `\xNN`、Unicode 标量值 `\u{...}`、行尾续行转义及原始字符串 `r"..."` / `r#"..."#`（可选兼容 `\'`/`\"`），同步更新 VS Code TextMate 语法规则。
 - 为标准库设计可显式声明的编译期运算协议，使 `const` 初始化可调用经过验证的运算符或函数。
 - tuple struct、trait object 和 `where` 从句。
 - 带标签的循环控制，以及更多宏片段类型、嵌套重复、卫生宏能力与按需评估 `stringify!`。
@@ -37,8 +40,12 @@
 
 ### 基础类型与标准库
 
-- 评估 `HashMap` / `HashSet` 的借用查询与索引 place（遵守词法引用不逃逸规则）。
-- 补充常用字符串解析、格式化和 Unicode 操作（不引入隐式深拷贝）。
+- **标准转换与收集 Trait 体系**：引入 `core::convert::{From, Into, TryFrom, TryInto}`（补齐标准库 blanket impl 对仅出现在 `trait_type` 中泛型参数的匹配，以支持 `impl<T, U: From<T>> Into<U> for T`）以及 `core::iter::{FromIterator, Extend}` 与 `Iterator::collect`，收口现有 `Vec::from`、`string::from`、数值 `try_from` 与集合互转。
+- **`Vec` / 数组 / 切片高频辅助方法**：为 `Vec<T>` 补齐 `Clone`/`Eq`/`Hash`、`get`/`get_mut`/`first`/`last`/`first_mut`/`last_mut`、`as_slice`/`as_mut_slice`、`with_capacity`/`capacity`/`reserve`、`reverse`/`swap`/`sort`/`sort_by`/`retain`/`dedup`/`resize`/`join`；为 `[T; N]` 与 `&[T]` 补齐 `to_vec`（`T: Clone`）、`as_slice`/`as_mut_slice`、`get`/`first`/`last` 及 `&[T]` 的 `IntoIterator`。
+- **`Option` / `Result` 常用辅助方法**：补齐 `as_ref`/`as_mut`（词法借用，避免非 `Copy` 值移动）、`unwrap_or_else`/`unwrap_or_default`、`map_or`/`map_or_else`、`ok_or`/`ok_or_else`、`copied`/`cloned`、`flatten`/`transpose`/`zip`、`is_some_and`/`is_ok_and`/`is_err_and`；评估将 `expect`/`expect_err` 参数由拥有型 `string` 调整为 `&str`（涉及签名变更须写明迁移说明）。
+- **集合与迭代器辅助能力**：为 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet`/`BinaryHeap` 补齐 `Clone`/`PartialEq`/`Eq` 及 `BTree*`/`BinaryHeap` 的 `Debug`，补充 `from([...])`、`keys`/`values` 借用迭代、`retain`、`pop_first`/`pop_last`、`BinaryHeap::peek`；为 `Iterator` 补齐 `zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned`/`min`/`max`/`sum`/`reduce`/`find_map`/`partition`（并评估 `any`/`all`/`position` 对齐 `&mut self`）。
+- 评估 `HashMap` / `BTreeMap` / `HashSet` 的借用查询（`get` / `get_mut`）与索引 place（遵守词法引用不逃逸规则）。
+- 补充常用字符串解析（`FromStr` / `str::parse`）、拆分/修改辅助方法（`split_whitespace`、`rsplit`/`rsplit_once`、`as_bytes`、`char_indices`、`string::pop`/`truncate`/`with_capacity`）、格式化和 Unicode 操作（不引入隐式深拷贝），并评估将 `string` 成员转发收口到 `Deref<Target = str>`。
 - 补齐 `Hasher` 的其他 Rust 风格方法。
 - **标准库声明与原生桥接扩展**：
   - 扩展 `decl_rils` 原生桥接与回调宏改写范围：支持普通自由函数的可变参数、可变 receiver 内的脚本回调、按需惰性迭代器输入、其他方法 receiver 的原生桥接与引用/容器值转换，以及对缺少实现的导出方法报错。
