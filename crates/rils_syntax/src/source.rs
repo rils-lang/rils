@@ -98,7 +98,18 @@ impl Span {
         } else {
             SourceId::UNKNOWN
         };
-        Self::in_source(source, self.start, other.end)
+        let start = if self.start <= other.start {
+            self.start
+        } else {
+            other.start
+        };
+        let end = if self.end >= other.end {
+            self.end
+        } else {
+            other.end
+        };
+        let end = if end < start { start } else { end };
+        Self::in_source(source, start, end)
     }
 }
 

@@ -373,7 +373,7 @@ impl TypeckResults {
             .iter()
             .filter_map(|(id, ty)| Some((*id, self.expression_span(*id)?, ty)))
             .filter(|(_, span, _)| span.source == source && span.end == end)
-            .max_by_key(|(_, span, _)| span.start)
+            .max_by_key(|(id, span, ty)| (span.start, **ty != Type::Unknown, *id))
             .map(|(id, _, ty)| (id, ty))
     }
 
