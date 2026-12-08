@@ -57,4 +57,5 @@ mod trait_contract_identity;
 mod trait_impl_targets;
 mod trait_receiver_dispatch;
 mod trusted_declarations;
+mod type_impl_callable_bounds;
 mod type_paths;

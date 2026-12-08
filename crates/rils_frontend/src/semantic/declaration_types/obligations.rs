@@ -233,6 +233,11 @@ impl DeclarationTypeResolver {
                 return None;
             }
         }
+        let _ = crate::semantic::infer_callable_generics(
+            &declaration.parameters,
+            &mut matcher.bindings,
+            |bound, known| self.resolve(&bound.substitute(known), &declaration.module),
+        );
         Some(matcher.bindings)
     }
 
@@ -356,6 +361,13 @@ impl DeclarationTypeResolver {
         // They still cannot acquire concrete native implementations by fallback.
         if matches!(target, Type::Variable(_) | Type::BoundVariable { .. }) {
             return Unsatisfied;
+        }
+        if let Some(signature) = crate::semantic::callable_contract_signature(required) {
+            return if target == &signature {
+                Satisfied
+            } else {
+                Unsatisfied
+            };
         }
         let Type::Named { name, arguments } = required else {
             return Unsatisfied;

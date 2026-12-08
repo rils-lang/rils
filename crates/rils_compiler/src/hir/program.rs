@@ -434,9 +434,6 @@ impl ProgramLowerer {
         ),
         CompileError,
     > {
-        for unit in units {
-            reject_unchecked_callable_bounds(&unit.program.statements)?;
-        }
         let mut declarations = Vec::new();
         for unit in units {
             declarations.extend(unit.program.statements.iter().filter_map(|statement| {
@@ -621,62 +618,4 @@ impl ProgramLowerer {
             trait_implementations,
         ))
     }
-}
-
-pub(super) fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileError> {
-    for statement in statements {
-        match statement {
-            Stmt::Function { body, .. } => {
-                reject_unchecked_callable_bounds(&body.statements)?;
-            }
-            Stmt::Impl {
-                generic_parameters,
-                methods,
-                ..
-            } => {
-                reject_callable_parameters(generic_parameters)?;
-                for method in methods {
-                    reject_unchecked_callable_bounds(&method.body.statements)?;
-                }
-            }
-            Stmt::Struct {
-                generic_parameters, ..
-            }
-            | Stmt::Enum {
-                generic_parameters, ..
-            }
-            | Stmt::TypeAlias {
-                generic_parameters, ..
-            } => {
-                reject_callable_parameters(generic_parameters)?;
-            }
-            Stmt::Module {
-                statements: Some(children),
-                ..
-            } => {
-                reject_unchecked_callable_bounds(children)?;
-            }
-            Stmt::While { body, .. } | Stmt::Loop { body, .. } | Stmt::For { body, .. } => {
-                reject_unchecked_callable_bounds(&body.statements)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn reject_callable_parameters(
-    parameters: &[rils_frontend::ast::GenericParameter],
-) -> Result<(), CompileError> {
-    for parameter in parameters {
-        if parameter.bounds.iter().any(|bound| {
-            matches!(bound, Type::Named { name, .. } if rils_stdlib::stdlib::ops::callable_trait_kind(name).is_some())
-        }) {
-            return Err(CompileError::unsupported(
-                "callable bounds on type declarations and impl parameters are not supported by the bytecode backend yet",
-                parameter.span,
-            ));
-        }
-    }
-    Ok(())
 }

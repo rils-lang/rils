@@ -101,6 +101,18 @@ impl Inferencer<'_> {
         for (field, actual) in fields.iter().zip(actual) {
             infer_type_variables(field, actual, &mut substitutions);
         }
+        if let Some((parameters, decl_module)) =
+            self.declaration_types.declared_type_parameters(&name)
+        {
+            let _ = crate::semantic::infer_callable_generics(
+                parameters,
+                &mut substitutions,
+                |bound, known| {
+                    self.declaration_types
+                        .resolve(&bound.substitute(known), decl_module)
+                },
+            );
+        }
         for (field, argument) in fields.iter().zip(arguments) {
             self.apply_expected_type(argument, &field.substitute(&substitutions));
         }
@@ -187,6 +199,18 @@ impl Inferencer<'_> {
             if let Some(expected) = declared_fields.get(field) {
                 infer_type_variables(expected, &actual, &mut substitutions);
             }
+        }
+        if let Some((parameters, decl_module)) =
+            self.declaration_types.declared_type_parameters(&name)
+        {
+            let _ = crate::semantic::infer_callable_generics(
+                parameters,
+                &mut substitutions,
+                |bound, known| {
+                    self.declaration_types
+                        .resolve(&bound.substitute(known), decl_module)
+                },
+            );
         }
         for field in fields {
             if let Some(expected) = declared_fields.get(&field.name) {

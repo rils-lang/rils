@@ -54,9 +54,6 @@ impl ProgramLowerer {
         cache: Option<&mut FunctionUnitCache>,
     ) -> Result<(MirProgram, IncrementalLoweringStats), CompileError> {
         let initializers = initializers.into_iter().collect::<Vec<_>>();
-        for unit in units {
-            program::reject_unchecked_callable_bounds(&unit.program.statements)?;
-        }
 
         let mut declarations = Vec::new();
         for unit in units {

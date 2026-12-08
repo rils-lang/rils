@@ -18,7 +18,7 @@ pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
 pub use patterns::{MatchPattern, ResolvedPattern, VariantId, split_rest};
 mod declaration_types;
 use callable_lookup::*;
-pub(crate) use declaration_types::associated_signature_bindings;
+pub(crate) use declaration_types::{associated_signature_bindings, resolve_impl_self};
 mod documents;
 mod expression_ids;
 mod function_references;

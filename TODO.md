@@ -31,7 +31,6 @@
 
 ### 泛型、Trait 与静态分析
 
-- 支持类型声明与 `impl` 级别的 `Fn`/`FnMut`/`FnOnce` callable bound。
 - 将其他声明形式的约束投影收拢到统一协议，并扩展复合类型谓词。
 - 数组 `const N: usize` 扩展 const 表达式、函数体内 const 值读取与显式 const 实参。
 - 完善泛型聚合字段、关联项约束推导和未限定的链式投影，并设计用户 blanket impl 与更精确的重叠检查。

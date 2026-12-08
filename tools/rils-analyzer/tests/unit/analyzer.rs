@@ -13,6 +13,7 @@ mod generic_type_defaults;
 mod native_callback;
 mod prelude_scope;
 mod structural_sequences;
+mod type_impl_callable_bounds;
 use lsp_server::Connection;
 use rils_frontend::FunctionSignature;
 use rils_frontend::analysis::analyze_with_source_id_and_external_exports_and_host_types;
