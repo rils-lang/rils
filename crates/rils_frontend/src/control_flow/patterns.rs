@@ -214,6 +214,7 @@ impl Checker<'_> {
                         .collect(),
                 );
             }
+            Pattern::Binding { mutable: true, .. } => return Some(vec![Cover::Any]),
             Pattern::Binding { name, .. } => name.clone(),
             Pattern::Path { path, .. }
             | Pattern::TupleVariant { path, .. }

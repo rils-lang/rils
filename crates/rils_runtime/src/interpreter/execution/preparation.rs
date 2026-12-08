@@ -93,26 +93,30 @@ impl Interpreter {
         for (index, statement) in statements.iter().enumerate() {
             if let Stmt::Let {
                 kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
-                name,
-                name_span,
+                pattern,
                 ..
             } = statement
             {
+                let Some((name, name_span, _)) = pattern.simple_binding() else {
+                    continue;
+                };
                 let scope = environment.borrow();
                 if scope.contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
-                        *name_span,
+                        name_span,
                     ));
                 }
                 let context = crate::runtime_builtins::NativeOwnedContext::from_environment(&scope);
                 let slot = scope
                     .module_data_slot(name, &context)
-                    .map_err(|msg| RuntimeError::new(msg, *name_span))?;
+                    .map_err(|msg| RuntimeError::new(msg, name_span))?;
                 drop(scope);
-                environment.borrow_mut().define_slot(name.clone(), slot);
-            } else if let Stmt::Let { name, .. } = statement {
-                positions.entry(name.clone()).or_insert(index);
+                environment.borrow_mut().define_slot(name.to_owned(), slot);
+            } else if let Stmt::Let { pattern, .. } = statement {
+                pattern.for_each_binding(&mut |name, _, _| {
+                    positions.entry(name.to_owned()).or_insert(index);
+                });
             }
         }
         let positions = Rc::new(positions);

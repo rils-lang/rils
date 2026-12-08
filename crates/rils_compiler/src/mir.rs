@@ -96,6 +96,7 @@ struct Builder<'a> {
     fn_return_type: Type,
     loops: Vec<LoopContext>,
     scope_cleanups: Vec<Vec<ScopeCleanup>>,
+    pending_pattern_module_slots: std::collections::HashMap<LocalId, usize>,
 }
 
 impl<'a> Builder<'a> {
@@ -123,6 +124,7 @@ impl<'a> Builder<'a> {
             fn_return_type: Type::Unit,
             loops: Vec::new(),
             scope_cleanups: Vec::new(),
+            pending_pattern_module_slots: Default::default(),
         }
     }
 

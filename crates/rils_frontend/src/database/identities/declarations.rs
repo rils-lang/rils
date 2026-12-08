@@ -71,18 +71,15 @@ fn statements(statements: &[Stmt], owner: &Key, result: &mut Vec<Declaration>) {
                     self::statements(children, &owner, result);
                 }
             }
-            Stmt::Let {
-                kind,
-                name,
-                name_span,
-                ..
-            } if *kind != crate::ast::BindingKind::Local => {
-                let key = if matches!(kind, crate::ast::BindingKind::Const(_)) {
-                    "const"
-                } else {
-                    "static"
-                };
-                add(result, owner, key, name, *name_span);
+            Stmt::Let { kind, pattern, .. } if *kind != crate::ast::BindingKind::Local => {
+                if let Some((name, name_span, _)) = pattern.simple_binding() {
+                    let key = if matches!(kind, crate::ast::BindingKind::Const(_)) {
+                        "const"
+                    } else {
+                        "static"
+                    };
+                    add(result, owner, key, name, name_span);
+                }
             }
             Stmt::Function {
                 name, name_span, ..

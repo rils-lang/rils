@@ -18,6 +18,19 @@ impl Interpreter {
                 else_branch,
                 ..
             } => self.evaluate_if(condition, then_branch, else_branch.as_deref(), environment),
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => self.evaluate_if_let(
+                pattern,
+                value,
+                then_branch,
+                else_branch.as_deref(),
+                environment,
+            ),
             _ => self.evaluate_other_control(expression, environment),
         }
     }
@@ -144,6 +157,92 @@ impl Interpreter {
         }
     }
 
+    pub(in crate::interpreter) fn pattern_is_simple_binding(
+        &self,
+        pattern: &crate::ast::Pattern,
+    ) -> bool {
+        self.semantic_pattern_ids
+            .as_ref()
+            .and_then(|ids| ids.get(pattern))
+            .and_then(|id| self.typeck_results.as_ref()?.executable_pattern(id))
+            .is_some_and(|resolved| {
+                matches!(
+                    resolved,
+                    rils_frontend::semantic::ResolvedPattern::Binding(_)
+                )
+            })
+    }
+
+    pub(in crate::interpreter) fn try_match_pattern(
+        &self,
+        pattern: &crate::ast::Pattern,
+        value: &Value,
+        environment: &EnvironmentRef,
+    ) -> Result<Option<Vec<(rils_frontend::semantic::ResolvedBinding, Value)>>, RuntimeError> {
+        let resolved = self
+            .semantic_pattern_ids
+            .as_ref()
+            .and_then(|ids| ids.get(pattern))
+            .and_then(|id| self.typeck_results.as_ref()?.executable_pattern(id))
+            .ok_or_else(|| RuntimeError::new("pattern has no resolved plan", pattern.span()))?;
+        let alternatives = rils_execution::patterns::expand_binding_ors(resolved);
+        let declarations = PatternDeclarations(environment);
+        for alt in &alternatives {
+            let matched = rils_execution::patterns::matches(&declarations, alt, value)
+                .map_err(|error| RuntimeError::new(error, pattern.span()))?;
+            if matched {
+                let mut bindings = Vec::new();
+                rils_execution::patterns::collect_bindings(
+                    &declarations,
+                    alt,
+                    value,
+                    &mut bindings,
+                )
+                .map_err(|error| RuntimeError::new(error, pattern.span()))?;
+                return Ok(Some(bindings));
+            }
+        }
+        Ok(None)
+    }
+
+    fn evaluate_if_let(
+        &mut self,
+        pattern: &crate::ast::Pattern,
+        value: &Expr,
+        then_branch: &Block,
+        else_branch: Option<&Expr>,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
+        let scrutinee = self.evaluate(value, environment.clone())?;
+        if let Some(bindings) = self.try_match_pattern(pattern, &scrutinee, &environment)? {
+            let branch_environment = Environment::child(environment);
+            {
+                let mut env = branch_environment.borrow_mut();
+                for (binding, val) in bindings {
+                    env.define(binding.name, val, binding.mutable, None);
+                }
+                record_pattern_def_spans(pattern, &mut env);
+            }
+            drop(scrutinee);
+            let flow = self.execute_block(then_branch, branch_environment)?;
+            if else_branch.is_none() {
+                match flow {
+                    Flow::Value(_) => Ok(Value::from(rils_execution::value::native_unit())),
+                    other => self.flow_value(other, then_branch.span),
+                }
+            } else {
+                self.flow_value(flow, then_branch.span)
+            }
+        } else {
+            drop(scrutinee);
+            if let Some(else_branch) = else_branch {
+                self.evaluate(else_branch, environment)
+            } else {
+                Ok(Value::from(rils_execution::value::native_unit()))
+            }
+        }
+    }
+
     fn evaluate_other_control(
         &mut self,
         expression: &Expr,
@@ -169,7 +268,7 @@ impl Interpreter {
                     }
                 }
             }
-            Expr::Call { .. } | Expr::If { .. } => {
+            Expr::Call { .. } | Expr::If { .. } | Expr::IfLet { .. } => {
                 unreachable!("call and if expressions use dedicated evaluators")
             }
             Expr::Match {
@@ -180,9 +279,9 @@ impl Interpreter {
                 for arm in arms {
                     self.tick(arm.pattern.span())?;
                     let pattern = self
-                        .semantic_expression_ids
+                        .semantic_pattern_ids
                         .as_ref()
-                        .and_then(|ids| ids.get(&arm.expression))
+                        .and_then(|ids| ids.get(&arm.pattern))
                         .and_then(|id| self.typeck_results.as_ref()?.executable_pattern(id))
                         .ok_or_else(|| {
                             RuntimeError::new(
@@ -237,14 +336,14 @@ impl Interpreter {
                                         RuntimeError::new(error, arm.pattern.span())
                                     })?;
                                     let mut env = guard_environment.borrow_mut();
-                                    for (name, val) in guard_bindings {
+                                    for (binding, val) in guard_bindings {
                                         let reference = val.as_reference().ok_or_else(|| {
                                             RuntimeError::new(
                                                 "expected borrowed guard binding",
                                                 arm.pattern.span(),
                                             )
                                         })?;
-                                        env.define_guard_ref(name, reference);
+                                        env.define_guard_ref(binding.name, reference);
                                     }
                                 } else {
                                     rils_execution::patterns::collect_bindings(
@@ -257,8 +356,8 @@ impl Interpreter {
                                         RuntimeError::new(error, arm.pattern.span())
                                     })?;
                                     let mut env = guard_environment.borrow_mut();
-                                    for (name, val) in guard_bindings {
-                                        env.define(name, val, false, None);
+                                    for (binding, val) in guard_bindings {
+                                        env.define(binding.name, val, false, None);
                                     }
                                 }
                                 let guard_value = self.evaluate(guard, guard_environment)?;
@@ -294,8 +393,8 @@ impl Interpreter {
                         let branch_environment = Environment::child(environment.clone());
                         {
                             let mut env = branch_environment.borrow_mut();
-                            for (name, value) in bindings {
-                                env.define(name, value, false, None);
+                            for (binding, value) in bindings {
+                                env.define(binding.name, value, binding.mutable, None);
                             }
                             record_pattern_def_spans(&arm.pattern, &mut env);
                         }
@@ -324,9 +423,12 @@ impl Interpreter {
     }
 }
 
-fn record_pattern_def_spans(pattern: &crate::ast::Pattern, env: &mut Environment) {
+pub(in crate::interpreter) fn record_pattern_def_spans(
+    pattern: &crate::ast::Pattern,
+    env: &mut Environment,
+) {
     match pattern {
-        crate::ast::Pattern::Binding { name, span } => env.record_def_span(*span, name),
+        crate::ast::Pattern::Binding { name, span, .. } => env.record_def_span(*span, name),
         crate::ast::Pattern::At {
             name,
             name_span,

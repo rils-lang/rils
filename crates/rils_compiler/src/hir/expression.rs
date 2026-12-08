@@ -576,7 +576,7 @@ impl<'a> FunctionLowerer<'a> {
                 for arm in arms {
                     let plan = self
                         .typeck_results
-                        .executable_pattern(self.expression_id(&arm.expression)?)
+                        .executable_pattern(self.pattern_id(&arm.pattern)?)
                         .ok_or_else(|| {
                             CompileError::new(
                                 "match arm has no resolved pattern",
@@ -710,6 +710,20 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                span,
+            } => self.lower_if_let_expression(
+                expression,
+                pattern,
+                value,
+                then_branch,
+                else_branch.as_deref(),
+                *span,
+            ),
             Expr::Block(block) => {
                 let result_type = self
                     .expression_type(expression)
@@ -726,5 +740,92 @@ impl<'a> FunctionLowerer<'a> {
                 expression.span(),
             )),
         }
+    }
+
+    #[inline(never)]
+    fn lower_if_let_expression(
+        &mut self,
+        expression: &'a Expr,
+        pattern: &'a crate::ast::Pattern,
+        value: &'a Expr,
+        then_branch: &'a Block,
+        else_branch: Option<&'a Expr>,
+        span: Span,
+    ) -> Result<HirExpression, CompileError> {
+        let scrutinee_type = self
+            .expression_type(value)
+            .filter(Type::is_concrete_type)
+            .unwrap_or(Type::Unit);
+        let result_type = self
+            .expression_type(expression)
+            .filter(Type::is_concrete_type)
+            .unwrap_or(Type::Unit);
+        let value = Box::new(self.expression(value)?);
+        let plan = self
+            .typeck_results
+            .executable_pattern(self.pattern_id(pattern)?)
+            .ok_or_else(|| CompileError::new("`if let` has no resolved pattern", pattern.span()))?;
+        let first_local = self.mutable.len();
+        self.scopes.push(HashMap::new());
+        let mut arm_locals = HashMap::new();
+        let lowered_pattern = self.pattern(
+            plan,
+            &scrutinee_type,
+            None,
+            false,
+            &mut arm_locals,
+            pattern.span(),
+        )?;
+        self.record_pattern_def_spans(pattern);
+        let after_pattern_local = self.mutable.len();
+        let mut then_statements = self.block_statements(then_branch)?;
+        self.scopes.pop();
+        if else_branch.is_none()
+            && let Some(HirStatement::Expression { terminated, .. }) = then_statements
+                .iter_mut()
+                .rev()
+                .find(|stmt| !matches!(stmt, HirStatement::DropLocal { .. }))
+        {
+            *terminated = true;
+        }
+        for local in (first_local..after_pattern_local).rev() {
+            if self.should_drop_local_on_scope_exit(local) {
+                then_statements.push(HirStatement::DropLocal {
+                    local,
+                    scope_exit: true,
+                    span: then_branch.span,
+                });
+            }
+        }
+        let then_arm = HirMatchArm {
+            pattern: lowered_pattern,
+            guard: None,
+            expression: HirExpression::Block {
+                statements: then_statements,
+                result_type: result_type.clone(),
+                span: then_branch.span,
+            },
+            span: pattern.span(),
+        };
+        let else_expr = match else_branch {
+            Some(branch) => self.expression(branch)?,
+            None => HirExpression::Literal {
+                value: HirLiteral::Unit,
+                span,
+            },
+        };
+        let else_arm = HirMatchArm {
+            pattern: HirPattern::Wildcard,
+            guard: None,
+            expression: else_expr,
+            span,
+        };
+        Ok(HirExpression::Match {
+            value,
+            scrutinee_type,
+            arms: vec![then_arm, else_arm],
+            result_type,
+            span,
+        })
     }
 }

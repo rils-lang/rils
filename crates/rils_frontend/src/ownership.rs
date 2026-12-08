@@ -194,43 +194,104 @@ impl<'a> Checker<'a> {
                 }
             }
             Stmt::Let {
-                name,
-                name_span,
-                mutable,
                 kind,
+                pattern,
                 type_annotation: _,
                 initializer,
+                else_branch,
                 span,
             } => {
                 if *kind != crate::ast::BindingKind::Local {
-                    self.define(name, *name_span, *mutable);
-                    self.lookup_mut(name).unwrap().module_data = true;
+                    if let Some((name, name_span, mutable)) = pattern.simple_binding() {
+                        self.define(name, name_span, mutable);
+                        self.lookup_mut(name).unwrap().module_data = true;
+                    }
                     return;
                 }
                 let value = self.expression(initializer);
-                if self.scopes.len() == 1 && value.contains_reference() {
-                    self.diagnostic("references cannot be stored in global bindings", *span);
-                } else if value.reference_region.is_some_and(|region| {
-                    !self
-                        .regions
-                        .outlives(region, self.scopes.last().expect("scope exists").region)
-                }) {
-                    self.diagnostic("reference cannot outlive its source in this binding", *span);
+                if let Some(else_branch) = else_branch {
+                    let before_else = self.snapshot();
+                    self.remove_in_flight(&value.loans);
+                    let else_value = self.block(else_branch);
+                    self.discard(else_value);
+                    let else_state = self.snapshot();
+                    self.restore(before_else);
+                    self.merge_captured_scopes(&[else_state]);
                 }
-                if value.contains_reference()
-                    && self
-                        .scopes
-                        .last()
-                        .is_some_and(|scope| scope.captured_by_function)
+                let resolved_pattern = self.expression_types.pattern(pattern);
+                if else_branch.is_none()
+                    && let Some((name, name_span, mutable)) = resolved_pattern.simple_binding()
+                    && (mutable
+                        || self
+                            .declaration_types
+                            .variant(name, &self.module_path)
+                            .is_none())
                 {
-                    self.diagnostic(
-                        "a reference cannot be introduced into a scope captured by a local function",
-                        *span,
+                    if self.scopes.len() == 1 && value.contains_reference() {
+                        self.diagnostic("references cannot be stored in global bindings", *span);
+                    } else if value.reference_region.is_some_and(|region| {
+                        !self
+                            .regions
+                            .outlives(region, self.scopes.last().expect("scope exists").region)
+                    }) {
+                        self.diagnostic(
+                            "reference cannot outlive its source in this binding",
+                            *span,
+                        );
+                    }
+                    if value.contains_reference()
+                        && self
+                            .scopes
+                            .last()
+                            .is_some_and(|scope| scope.captured_by_function)
+                    {
+                        self.diagnostic(
+                            "a reference cannot be introduced into a scope captured by a local function",
+                            *span,
+                        );
+                    }
+                    let loans = value.loans.clone();
+                    self.remove_in_flight(&value.loans);
+                    self.define_with_region(
+                        name,
+                        name_span,
+                        mutable,
+                        value.reference_region,
+                        loans,
                     );
+                } else {
+                    let loans = value.loans.clone();
+                    self.remove_in_flight(&value.loans);
+                    let bound_reference =
+                        self.pattern(resolved_pattern, value.reference_region, &loans);
+                    if bound_reference {
+                        if self.scopes.len() == 1 {
+                            self.diagnostic(
+                                "references cannot be stored in global bindings",
+                                *span,
+                            );
+                        } else if value.reference_region.is_some_and(|region| {
+                            !self
+                                .regions
+                                .outlives(region, self.scopes.last().expect("scope exists").region)
+                        }) {
+                            self.diagnostic(
+                                "reference cannot outlive its source in this binding",
+                                *span,
+                            );
+                        }
+                        if self
+                            .scopes
+                            .last()
+                            .is_some_and(|scope| scope.captured_by_function)
+                        {
+                            self.diagnostic(
+                                "a reference cannot be introduced into a scope captured by a local function",
+                                *span,
+                            );
+                        }
+                    }
                 }
-                let loans = value.loans.clone();
-                self.remove_in_flight(&value.loans);
-                self.define_with_region(name, *name_span, *mutable, value.reference_region, loans);
             }
             Stmt::Function {
                 generic_parameters,
@@ -362,6 +423,60 @@ impl<'a> Checker<'a> {
                 }
                 self.merge_captured_scopes(&[body_state]);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                let before_value = self.snapshot();
+                let scrutinee = self.expression(value);
+                let pattern_region = scrutinee.reference_region;
+                let scrutinee_loans = scrutinee.loans.clone();
+                let after_value = self.snapshot();
+                self.break_states.push(Vec::new());
+                self.push_scope();
+                let resolved_pattern = self.expression_types.pattern(pattern);
+                self.pattern(resolved_pattern, pattern_region, &scrutinee_loans);
+                if self
+                    .scopes
+                    .last()
+                    .is_some_and(|scope| scope.bindings.is_empty())
+                {
+                    self.remove_in_flight(&scrutinee_loans);
+                }
+                self.statements(&body.statements);
+                self.pop_scope();
+                self.break_states.pop();
+                let body_state = self.snapshot();
+                self.restore(after_value);
+                self.discard(scrutinee);
+                let post_loop = self.snapshot();
+                if self.merge_binding_loans(std::slice::from_ref(&body_state)) {
+                    self.restore(before_value);
+                    self.merge_binding_loans(std::slice::from_ref(&body_state));
+                    let scrutinee2 = self.expression(value);
+                    let pattern_region2 = scrutinee2.reference_region;
+                    let scrutinee_loans2 = scrutinee2.loans.clone();
+                    self.break_states.push(Vec::new());
+                    self.push_scope();
+                    self.pattern(resolved_pattern, pattern_region2, &scrutinee_loans2);
+                    if self
+                        .scopes
+                        .last()
+                        .is_some_and(|scope| scope.bindings.is_empty())
+                    {
+                        self.remove_in_flight(&scrutinee_loans2);
+                    }
+                    self.statements(&body.statements);
+                    self.pop_scope();
+                    self.break_states.pop();
+                    self.discard(scrutinee2);
+                    self.restore(post_loop);
+                    self.merge_binding_loans(std::slice::from_ref(&body_state));
+                }
+                self.merge_captured_scopes(&[body_state]);
+            }
             Stmt::Loop { body, .. } => {
                 let snapshot = self.snapshot();
                 self.break_states.push(Vec::new());
@@ -382,8 +497,7 @@ impl<'a> Checker<'a> {
                 self.merge_captured_scopes(&[body_state]);
             }
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
@@ -395,13 +509,24 @@ impl<'a> Checker<'a> {
                 let snapshot = self.snapshot();
                 self.break_states.push(Vec::new());
                 self.push_scope();
-                self.define_with_region(
-                    binding,
-                    *binding_span,
-                    false,
-                    iter_region,
-                    iter_loans.clone(),
-                );
+                let resolved_pattern = self.expression_types.pattern(pattern);
+                if let Some((binding, binding_span, mutable)) = resolved_pattern.simple_binding()
+                    && (mutable
+                        || self
+                            .declaration_types
+                            .variant(binding, &self.module_path)
+                            .is_none())
+                {
+                    self.define_with_region(
+                        binding,
+                        binding_span,
+                        mutable,
+                        iter_region,
+                        iter_loans.clone(),
+                    );
+                } else {
+                    self.pattern(resolved_pattern, iter_region, &iter_loans);
+                }
                 self.statements(&body.statements);
                 self.pop_scope();
                 self.break_states.pop();
@@ -514,13 +639,18 @@ impl<'a> Checker<'a> {
         pattern: &Pattern,
         reference_region: Option<RegionId>,
         inherited_loans: &[LoanId],
-    ) {
+    ) -> bool {
         match pattern {
-            Pattern::Binding { name, span } => {
-                if self
-                    .declaration_types
-                    .variant(name, &self.module_path)
-                    .is_none()
+            Pattern::Binding {
+                name,
+                mutable,
+                span,
+            } => {
+                if *mutable
+                    || self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_none()
                 {
                     let ty = self
                         .binding_types
@@ -538,12 +668,16 @@ impl<'a> Checker<'a> {
                     } else {
                         None
                     };
-                    self.define_with_region(name, *span, false, region, loans);
+                    self.define_with_region(name, *span, *mutable, region, loans);
+                    region.is_some()
+                } else {
+                    false
                 }
             }
             Pattern::At {
                 name,
                 name_span,
+                mutable,
                 pattern: sub,
                 ..
             } => {
@@ -584,8 +718,9 @@ impl<'a> Checker<'a> {
                 } else {
                     None
                 };
-                self.define_with_region(name, *name_span, false, region, loans);
-                self.pattern(sub, reference_region, inherited_loans);
+                self.define_with_region(name, *name_span, *mutable, region, loans);
+                let sub_ref = self.pattern(sub, reference_region, inherited_loans);
+                region.is_some() || sub_ref
             }
             Pattern::Or { patterns, .. } => {
                 if let Some((first, rest)) = patterns.split_first() {
@@ -594,31 +729,41 @@ impl<'a> Checker<'a> {
                         .last()
                         .map(|s| s.bindings.clone())
                         .unwrap_or_default();
+                    let mut bound_ref = false;
                     for alt in rest {
-                        self.pattern(alt, reference_region, inherited_loans);
+                        bound_ref |= self.pattern(alt, reference_region, inherited_loans);
                         if let Some(scope) = self.scopes.last_mut() {
                             scope.bindings = base_bindings.clone();
                         }
                     }
-                    self.pattern(first, reference_region, inherited_loans);
+                    bound_ref |= self.pattern(first, reference_region, inherited_loans);
+                    bound_ref
+                } else {
+                    false
                 }
             }
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                let mut bound_ref = false;
                 for element in elements {
-                    self.pattern(element, reference_region, inherited_loans);
+                    bound_ref |= self.pattern(element, reference_region, inherited_loans);
                 }
+                bound_ref
             }
             Pattern::TupleVariant { fields, .. } => {
+                let mut bound_ref = false;
                 for field in fields {
-                    self.pattern(field, reference_region, inherited_loans);
+                    bound_ref |= self.pattern(field, reference_region, inherited_loans);
                 }
+                bound_ref
             }
             Pattern::Record { fields, .. } => {
+                let mut bound_ref = false;
                 for (_, field) in fields {
-                    self.pattern(field, reference_region, inherited_loans);
+                    bound_ref |= self.pattern(field, reference_region, inherited_loans);
                 }
+                bound_ref
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -1223,10 +1368,13 @@ impl<'a> Checker<'a> {
 
     fn pattern_has_binding(&self, pattern: &Pattern) -> bool {
         match pattern {
-            Pattern::Binding { name, .. } => self
-                .declaration_types
-                .variant(name, &self.module_path)
-                .is_none(),
+            Pattern::Binding { name, mutable, .. } => {
+                *mutable
+                    || self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_none()
+            }
             Pattern::At { .. } => true,
             Pattern::Or { patterns, .. } => patterns.iter().any(|p| self.pattern_has_binding(p)),
             Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
@@ -1247,11 +1395,16 @@ impl<'a> Checker<'a> {
 
     fn pattern_has_non_copy_binding(&self, pattern: &Pattern) -> bool {
         match pattern {
-            Pattern::Binding { name, span } => {
-                if self
-                    .declaration_types
-                    .variant(name, &self.module_path)
-                    .is_some()
+            Pattern::Binding {
+                name,
+                mutable,
+                span,
+            } => {
+                if !*mutable
+                    && self
+                        .declaration_types
+                        .variant(name, &self.module_path)
+                        .is_some()
                 {
                     return false;
                 }

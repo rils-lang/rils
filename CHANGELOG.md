@@ -49,6 +49,10 @@
 
 ### Added
 
+- 支持模式匹配语法糖、不可反驳模式解构与模式内 `mut` 绑定（不改变 `.rilsbc` v9 磁盘格式）：
+  - 新增 `if let`（含 `else if let` / `else if` / `else` 链）、`while let` 与要求 `else` 分支必发散的 `let ... else`；支持 `let` 局部变量解构（如 `let (a, b) = ...;`、`let [first, .., last] = ...;`、`let Point { mut x, y } = ...;`、`let Single::Only(v) = ...;`）与 `for` 循环模式解构（如 `for (k, v) in map.iter()`、`for Point { mut x, y } in items`）。
+  - 所有模式位置（`match`、`let`、`if let`、`while let`、`for`）支持绑定级 `mut` 修饰（`mut x`、`mut x @ pat`、`Point { mut x, y }`），并在 `|` 或模式中检查跨备选分支的可变性一致；`const` 与 `static` 保持简单标识符绑定并拒绝 `else`。
+  - 前端复用 `match` 穷尽算法在 `let`（无 `else`）和 `for` 上静态校验不可反驳性并输出缺失见证，校验 `let ... else` 发散性、失败匹配释放临时借用以及 `&mut` 拆分借用与 NLL 活跃性；字节码编译器将 `if let`、`while let` 与解构 `let`/`for` 降至现有 MIR/v9 指令，解释器与 `rils-analyzer`（悬停、跳转、行内提示与 `Point { mut x }` 重命名展开）及 VS Code TextMate 语法同步保持一致。
 - 支持类型声明（`struct`、`enum`、`type` 别名）与 `impl`（固有 `impl` 与 trait `impl`）级别的 `Fn` / `FnMut` / `FnOnce` callable bound（不改变 `.rilsbc` v9 磁盘格式）：
   - 共享声明求解器与类型推导支持从 `Fn*` 约束反向推导关联泛型参数（如 `struct Mapper<T, U, F: FnMut<(T,), U>>`、`impl<T, U, F: Fn<(T,), U>> BoxedFn<F>`），并校验类型标注、别名与方法解析中的精确签名匹配。
   - 前端捕获能力分析、所有权检查、字节码 HIR 单态化、解释器运行时校验与 `rils-analyzer` 补全/悬停/诊断保持一致，覆盖结构体/枚举构造、类型别名链、枚举模式解构、`impl` 方法调用与通过借用调用 `FnOnce` 字段的静态拒绝。

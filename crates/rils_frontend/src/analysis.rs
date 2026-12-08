@@ -749,9 +749,12 @@ impl Analyzer {
         // identities live in side tables and must not be written back into syntax.
         let checker_expression_ids =
             crate::semantic::ExpressionIdentityMap::allocate(program, self.source_id);
+        let checker_pattern_ids =
+            crate::semantic::PatternIdentityMap::allocate(program, self.source_id);
         self.enrich_member_symbols(&inference.expression_types_by_id);
         let expression_types = crate::semantic::ExpressionTypes::new(
             &checker_expression_ids,
+            &checker_pattern_ids,
             &inference.expression_types_by_id,
             &self.result.typeck_results,
         );

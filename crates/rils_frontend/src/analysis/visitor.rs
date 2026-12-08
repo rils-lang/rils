@@ -111,33 +111,51 @@ impl Analyzer {
             }
             Stmt::Use { imports, .. } => imports::analyze(self, imports),
             Stmt::Let {
-                name,
-                name_span,
+                pattern,
                 initializer,
+                else_branch,
                 kind,
-                mutable,
                 type_annotation,
                 ..
             } => {
-                if let Some((_, item)) = self.declaration_types.data_path(name, &self.module_path)
-                    && item.span == *name_span
-                    && let Err(error) = &item.value
-                {
-                    self.result.data_diagnostics.push(error.clone());
-                    self.result.diagnostics.push(error.clone());
-                }
-                self.expression(initializer);
-                self.define(name, *name_span, SymbolKind::Variable);
-                if let Some(ty) = type_annotation
-                    && *kind != crate::ast::BindingKind::Local
-                {
-                    let keyword = match kind {
-                        crate::ast::BindingKind::Const(_) => "const",
-                        _ if *mutable => "static mut",
-                        _ => "static",
-                    };
-                    self.set_last_container(SymbolContainer::Module(self.module_path.join("::")));
-                    self.set_last_detail(format!("{keyword} {name}: {ty}"));
+                if *kind != crate::ast::BindingKind::Local {
+                    if let Some((name, name_span, mutable)) = pattern.simple_binding() {
+                        if let Some((_, item)) =
+                            self.declaration_types.data_path(name, &self.module_path)
+                            && item.span == name_span
+                            && let Err(error) = &item.value
+                        {
+                            self.result.data_diagnostics.push(error.clone());
+                            self.result.diagnostics.push(error.clone());
+                        }
+                        self.expression(initializer);
+                        self.define(name, name_span, SymbolKind::Variable);
+                        if let Some(ty) = type_annotation {
+                            let keyword = match kind {
+                                crate::ast::BindingKind::Const(_) => "const",
+                                _ if mutable => "static mut",
+                                _ => "static",
+                            };
+                            self.set_last_container(SymbolContainer::Module(
+                                self.module_path.join("::"),
+                            ));
+                            self.set_last_detail(format!("{keyword} {name}: {ty}"));
+                        }
+                    } else {
+                        self.expression(initializer);
+                    }
+                } else {
+                    self.expression(initializer);
+                    if let Some(else_branch) = else_branch {
+                        self.block(else_branch);
+                    }
+                    if let Some(resolved) = self.pattern(pattern) {
+                        let id = self.pattern_ids.id(pattern);
+                        self.result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
                 }
             }
             Stmt::Function {
@@ -406,17 +424,42 @@ impl Analyzer {
                 self.expression(condition);
                 self.block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.expression(value);
+                self.with_scope(body.span, |analyzer| {
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
+                    analyzer.block_contents(body);
+                });
+            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
             } => {
                 self.expression(iterable);
                 self.with_scope(body.span, |analyzer| {
-                    analyzer.define(binding, *binding_span, SymbolKind::Variable);
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
                     analyzer.block_contents(body);
                 });
             }
@@ -849,12 +892,35 @@ impl Analyzer {
                     self.expression(else_branch);
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value);
+                self.with_scope(then_branch.span, |analyzer| {
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
+                    analyzer.block_contents(then_branch);
+                });
+                if let Some(else_branch) = else_branch {
+                    self.expression(else_branch);
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
                 for arm in arms {
                     self.with_scope(arm.expression.span(), |analyzer| {
                         if let Some(pattern) = analyzer.pattern(&arm.pattern) {
-                            let id = analyzer.expression_ids.id(&arm.expression);
+                            let id = analyzer.pattern_ids.id(&arm.pattern);
                             analyzer
                                 .result
                                 .typeck_results

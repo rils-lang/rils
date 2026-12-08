@@ -356,13 +356,13 @@ impl DeclarationTypeResolver {
             }
             if let Some(visibility) = statement.visibility().filter(|v| !v.is_public()) {
                 let name = match statement {
-                    Stmt::Let { name, .. }
-                    | Stmt::Struct { name, .. }
+                    Stmt::Let { pattern, .. } => pattern.simple_binding().map(|(name, _, _)| name),
+                    Stmt::Struct { name, .. }
                     | Stmt::Enum { name, .. }
                     | Stmt::Trait { name, .. }
                     | Stmt::TypeAlias { name, .. }
                     | Stmt::Function { name, .. }
-                    | Stmt::Module { name, .. } => Some(name),
+                    | Stmt::Module { name, .. } => Some(name.as_str()),
                     _ => None,
                 };
                 if let Some(name) = name {
@@ -376,38 +376,35 @@ impl DeclarationTypeResolver {
             match statement {
                 Stmt::Let {
                     kind,
-                    name,
-                    name_span,
-                    mutable,
+                    pattern,
                     type_annotation: Some(ty),
                     initializer,
                     ..
                 } if *kind != crate::ast::BindingKind::Local => {
-                    self.data.insert(
-                        crate::exports::join_path(&namespace, name),
-                        module,
-                        *name_span,
-                        kind.clone(),
-                        *mutable,
-                        ty,
-                        initializer,
-                    );
+                    if let Some((name, name_span, mutable)) = pattern.simple_binding() {
+                        self.data.insert(
+                            crate::exports::join_path(&namespace, name),
+                            module,
+                            name_span,
+                            kind.clone(),
+                            mutable,
+                            ty,
+                            initializer,
+                        );
+                    }
                 }
-                Stmt::Let {
-                    name,
-                    name_span,
-                    mutable,
-                    ..
-                } => {
-                    self.module_lets.insert(
-                        crate::exports::join_path(&namespace, name),
-                        ModuleLet {
-                            session_type: None,
-                            owner: module.to_vec(),
-                            span: *name_span,
-                            mutable: *mutable,
-                        },
-                    );
+                Stmt::Let { pattern, .. } => {
+                    pattern.for_each_binding(&mut |name, name_span, mutable| {
+                        self.module_lets.insert(
+                            crate::exports::join_path(&namespace, name),
+                            ModuleLet {
+                                session_type: None,
+                                owner: module.to_vec(),
+                                span: name_span,
+                                mutable,
+                            },
+                        );
+                    });
                 }
                 Stmt::Impl {
                     target,

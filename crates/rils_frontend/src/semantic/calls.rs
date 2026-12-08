@@ -1,5 +1,6 @@
 //! Resolve callable identities for compiler lowering after type checking.
 use super::*;
+use crate::semantic::visit::visit_pattern_sites;
 
 pub(crate) fn resolve_program_calls(
     program: &Program,
@@ -66,7 +67,24 @@ pub(crate) fn resolve_project_calls(
     }
     for (source, module_path, program) in units {
         let expression_ids = ExpressionIdentityMap::allocate(program, *source);
+        let pattern_ids = PatternIdentityMap::allocate(program, *source);
         let host_types = crate::HostTypeResolutionView::new(program, *source, host.0);
+        visit_pattern_sites(
+            &program.statements,
+            &mut module_path.to_vec(),
+            None,
+            &mut |pattern, namespace, self_type| {
+                let resolved = results.resolved_pattern(&pattern_ids, pattern);
+                match patterns::resolve(declarations, namespace, self_type, host.1, resolved) {
+                    Ok(plan) => {
+                        results
+                            .executable_patterns
+                            .insert(pattern_ids.id(pattern), plan.into());
+                    }
+                    Err(error) => diagnostics.push(error),
+                }
+            },
+        );
         visit_statements(
             &program.statements,
             &mut module_path.to_vec(),
@@ -75,20 +93,6 @@ pub(crate) fn resolve_project_calls(
                 let id = expression_ids
                     .get(expression)
                     .expect("visited expression must have a semantic identity");
-                if let Expr::Match { arms, .. } = expression {
-                    for arm in arms {
-                        let pattern = results.arm_pattern(&expression_ids, arm);
-                        match patterns::resolve(declarations, namespace, self_type, host.1, pattern)
-                        {
-                            Ok(plan) => {
-                                results
-                                    .executable_patterns
-                                    .insert(expression_ids.id(&arm.expression), plan.into());
-                            }
-                            Err(error) => diagnostics.push(error),
-                        }
-                    }
-                }
                 if let Expr::Member { object, name, .. } = expression
                     && let Some(ty) = results.expression_type(expression_ids.id(object))
                     && let Some(field) = declarations.resolved_record_field(ty, name)

@@ -33,6 +33,7 @@ pub(super) struct Registry<'a> {
     pub generated_bodies: Vec<Span>,
     pub names: HashMap<DefId, Span>,
     pub expressions: ExpressionIdentityMap,
+    pub patterns: crate::semantic::PatternIdentityMap,
 }
 
 impl<'a> Registry<'a> {
@@ -46,6 +47,11 @@ impl<'a> Registry<'a> {
             registry
                 .expressions
                 .extend(ExpressionIdentityMap::allocate(program, *source));
+            registry
+                .patterns
+                .extend(crate::semantic::PatternIdentityMap::allocate(
+                    program, *source,
+                ));
             registry.statements(&program.statements, module, definitions, derived_origins);
         }
         registry
@@ -228,15 +234,32 @@ impl<'a> Registry<'a> {
                     module.push(name.clone());
                     self.statements(children, &module, definitions, derived_origins);
                 }
-                Stmt::Let { initializer, .. }
-                | Stmt::Expr {
-                    expression: initializer,
+                Stmt::Let {
+                    initializer,
+                    else_branch,
                     ..
-                } => self.expression(initializer, module, definitions, derived_origins),
+                } => {
+                    self.expression(initializer, module, definitions, derived_origins);
+                    if let Some(else_branch) = else_branch {
+                        self.statements(
+                            &else_branch.statements,
+                            module,
+                            definitions,
+                            derived_origins,
+                        );
+                    }
+                }
+                Stmt::Expr { expression, .. } => {
+                    self.expression(expression, module, definitions, derived_origins)
+                }
                 Stmt::While {
                     condition, body, ..
                 } => {
                     self.expression(condition, module, definitions, derived_origins);
+                    self.statements(&body.statements, module, definitions, derived_origins);
+                }
+                Stmt::WhileLet { value, body, .. } => {
+                    self.expression(value, module, definitions, derived_origins);
                     self.statements(&body.statements, module, definitions, derived_origins);
                 }
                 Stmt::For { iterable, body, .. } => {
@@ -274,6 +297,23 @@ impl<'a> Registry<'a> {
                 ..
             } => {
                 self.expression(condition, module, definitions, derived_origins);
+                self.statements(
+                    &then_branch.statements,
+                    module,
+                    definitions,
+                    derived_origins,
+                );
+                if let Some(branch) = else_branch {
+                    self.expression(branch, module, definitions, derived_origins);
+                }
+            }
+            Expr::IfLet {
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value, module, definitions, derived_origins);
                 self.statements(
                     &then_branch.statements,
                     module,

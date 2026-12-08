@@ -72,6 +72,7 @@ mod numeric_defaults;
 mod numeric_dispatch;
 mod option_default;
 mod partial_order_contracts;
+mod pattern_sugar_and_destructuring;
 mod prelude_scope;
 mod primitive_default;
 mod project_defaults;

@@ -44,13 +44,17 @@ impl DeclarationTypeResolver {
         let (name, span, kind) = match statement {
             Stmt::Let {
                 kind: crate::ast::BindingKind::Static(_) | crate::ast::BindingKind::Const(_),
-                name,
-                name_span,
+                pattern,
                 ..
-            } => (name, name_span, SymbolKind::Variable),
+            } => {
+                let Some((name, name_span, _)) = pattern.simple_binding() else {
+                    return;
+                };
+                (name, name_span, SymbolKind::Variable)
+            }
             Stmt::Function {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Function),
+            } => (name.as_str(), *name_span, SymbolKind::Function),
             Stmt::Struct {
                 name, name_span, ..
             }
@@ -59,13 +63,13 @@ impl DeclarationTypeResolver {
             }
             | Stmt::TypeAlias {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Type),
+            } => (name.as_str(), *name_span, SymbolKind::Type),
             Stmt::Trait {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Trait),
+            } => (name.as_str(), *name_span, SymbolKind::Trait),
             Stmt::Module {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Module),
+            } => (name.as_str(), *name_span, SymbolKind::Module),
             _ => return,
         };
         self.symbols.insert(
@@ -74,7 +78,7 @@ impl DeclarationTypeResolver {
             } else {
                 crate::exports::join_path(&module.join("::"), name)
             },
-            (*span, kind),
+            (span, kind),
         );
     }
 

@@ -123,6 +123,10 @@ impl Interpreter {
             .semantic_expression_ids
             .as_ref()
             .map(|ids| ids.for_cloned_block(&function.body, &specialized.body));
+        specialized.semantic_pattern_ids = function
+            .semantic_pattern_ids
+            .as_ref()
+            .map(|ids| ids.for_cloned_block(&function.body, &specialized.body));
         specialized.closure = Environment::child(function.closure.clone());
         specialized
             .closure
@@ -353,10 +357,15 @@ impl Interpreter {
             &mut self.semantic_expression_ids,
             function.semantic_expression_ids.clone(),
         );
+        let previous_pattern_ids = std::mem::replace(
+            &mut self.semantic_pattern_ids,
+            function.semantic_pattern_ids.clone(),
+        );
         let previous_typeck_results =
             std::mem::replace(&mut self.typeck_results, function.typeck_results.clone());
         let result = self.execute_statements(&function.body.statements, environment.clone());
         self.semantic_expression_ids = previous_expression_ids;
+        self.semantic_pattern_ids = previous_pattern_ids;
         self.typeck_results = previous_typeck_results;
         self.function_depth -= 1;
         let result = match result {

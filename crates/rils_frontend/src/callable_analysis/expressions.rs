@@ -212,6 +212,37 @@ impl Checker<'_> {
                 *state = State::merge(&[left, right]);
                 result
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let scrutinee_ty = self.ty(value);
+                let value_facts = self.expression(value, Access::Owned, state);
+                let mut left = state.clone();
+                let mut right = state.clone();
+                self.pattern(
+                    self.types
+                        .resolved_pattern(&self.registry.patterns, pattern),
+                    &value_facts,
+                    &scrutinee_ty,
+                    &mut left,
+                );
+                let a = self.statements(&then_branch.statements, &mut left);
+                let b = else_branch
+                    .as_ref()
+                    .map(|branch| self.expression(branch, access, &mut right))
+                    .unwrap_or_default();
+                let result = match (left.unreachable, right.unreachable) {
+                    (false, true) => a,
+                    (true, false) => b,
+                    _ => a.meet(&b),
+                };
+                *state = State::merge(&[left, right]);
+                result
+            }
             Expr::Match { value, arms, .. } => {
                 let scrutinee_ty = self.ty(value);
                 let value = self.expression(value, Access::Owned, state);
@@ -220,7 +251,8 @@ impl Checker<'_> {
                 for arm in arms {
                     let mut branch = state.clone();
                     self.pattern(
-                        self.types.arm_pattern(&self.registry.expressions, arm),
+                        self.types
+                            .resolved_pattern(&self.registry.patterns, &arm.pattern),
                         &value,
                         &scrutinee_ty,
                         &mut branch,
@@ -287,7 +319,7 @@ impl Checker<'_> {
             Expr::Literal { .. } => Facts::default(),
         }
     }
-    fn pattern(
+    pub(super) fn pattern(
         &mut self,
         pattern: &Pattern,
         facts: &Facts,
@@ -295,8 +327,14 @@ impl Checker<'_> {
         state: &mut State,
     ) {
         match pattern {
-            Pattern::Binding { span, .. } => {
-                if let Some(id) = self.definitions.resolution(*span) {
+            Pattern::Binding {
+                name,
+                mutable,
+                span,
+            } => {
+                if (*mutable || self.declarations.variant(name, &self.module).is_none())
+                    && let Some(id) = self.definitions.resolution(*span)
+                {
                     self.bind(id, facts.clone(), state);
                 }
             }

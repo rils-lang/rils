@@ -11,6 +11,7 @@ mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
 mod native_callback;
+mod pattern_sugar_and_destructuring;
 mod prelude_scope;
 mod structural_sequences;
 mod type_impl_callable_bounds;

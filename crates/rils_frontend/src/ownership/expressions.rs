@@ -623,6 +623,74 @@ impl Checker<'_> {
                     loans,
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let scrutinee = self.expression(value);
+                let pattern_region = scrutinee.reference_region;
+                let scrutinee_loans = scrutinee.loans.clone();
+                let base = self.snapshot();
+
+                self.push_scope();
+                let resolved_pattern = self.expression_types.pattern(pattern);
+                self.pattern(resolved_pattern, pattern_region, &scrutinee_loans);
+                if self
+                    .scopes
+                    .last()
+                    .is_some_and(|scope| scope.bindings.is_empty())
+                {
+                    self.remove_in_flight(&scrutinee_loans);
+                }
+                let then_value = self.block(then_branch);
+                let then_region = then_value.reference_region;
+                let then_loans = if then_value.contains_reference() {
+                    let loans = then_value.loans.clone();
+                    self.remove_in_flight(&then_value.loans);
+                    loans
+                } else {
+                    self.discard(then_value);
+                    Vec::new()
+                };
+                self.pop_scope();
+                let then_state = self.snapshot();
+
+                self.restore(base.clone());
+                self.remove_in_flight(&scrutinee_loans);
+                let else_value = else_branch
+                    .as_deref()
+                    .map(|branch| self.expression(branch))
+                    .unwrap_or_default();
+                let else_region = else_value.reference_region;
+                let else_loans = if else_value.contains_reference() {
+                    let loans = else_value.loans.clone();
+                    self.remove_in_flight(&else_value.loans);
+                    loans
+                } else {
+                    self.discard(else_value);
+                    Vec::new()
+                };
+                let else_state = self.snapshot();
+
+                self.restore(base);
+                self.merge_moved(&[then_state.clone(), else_state.clone()]);
+                self.merge_binding_loans(&[then_state.clone(), else_state.clone()]);
+                self.merge_captured_scopes(&[then_state, else_state]);
+                self.discard(scrutinee);
+                let mut loans = then_loans;
+                extend_unique_loans(&mut loans, else_loans);
+                self.push_in_flight(&loans);
+                ExpressionValue {
+                    reference_region: [then_region, else_region]
+                        .into_iter()
+                        .flatten()
+                        .reduce(|a, b| self.shorter_region(a, b)),
+                    loans,
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 let scrutinee = self.expression(value);
                 let pattern_region = scrutinee.reference_region;

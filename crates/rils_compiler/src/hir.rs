@@ -220,6 +220,7 @@ struct FunctionLowerer<'a> {
     host_methods: &'a HashMap<String, Vec<HostFunctionDeclaration>>,
     host_contract: &'a HostContract,
     expression_ids: &'a rils_frontend::semantic::ExpressionIdentityMap,
+    pattern_ids: &'a rils_frontend::semantic::PatternIdentityMap,
     typeck_results: &'a rils_frontend::semantic::TypeckResults,
     def_map: &'a rils_frontend::semantic::DefMap,
     declaration_types: &'a rils_frontend::semantic::DeclarationTypeResolver,

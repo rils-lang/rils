@@ -84,6 +84,7 @@ pub struct Interpreter {
     output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
+    semantic_pattern_ids: Option<rils_frontend::semantic::PatternIdentityMap>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
     field_lookups: RefCell<HashMap<rils_frontend::ExprId, rils_value::FieldLookup>>,
     builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
@@ -116,6 +117,7 @@ impl Interpreter {
             output_handler: crate::output::default_output_handler(),
             host_value_formatter: None,
             semantic_expression_ids: None,
+            semantic_pattern_ids: None,
             typeck_results: None,
             field_lookups: RefCell::default(),
             builtin_default_functions: RefCell::new(HashMap::new()),
@@ -328,9 +330,14 @@ impl Interpreter {
                 program,
                 crate::SourceId::UNKNOWN,
             ));
+        self.semantic_pattern_ids = Some(rils_frontend::semantic::PatternIdentityMap::allocate(
+            program,
+            crate::SourceId::UNKNOWN,
+        ));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let result = self.execute_inner(program, &analysis.module_imports);
         self.semantic_expression_ids = None;
+        self.semantic_pattern_ids = None;
         self.typeck_results = None;
         result
     }
@@ -365,8 +372,13 @@ impl Interpreter {
             ),
         );
         let mut expression_ids = rils_frontend::semantic::ExpressionIdentityMap::default();
+        let mut pattern_ids = rils_frontend::semantic::PatternIdentityMap::default();
         for program in syntax.roots() {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+                program,
+                crate::SourceId::UNKNOWN,
+            ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
                 program,
                 crate::SourceId::UNKNOWN,
             ));
@@ -379,9 +391,13 @@ impl Interpreter {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
                 program, source,
             ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
+                program, source,
+            ));
         }
         self.field_lookups.get_mut().clear();
         self.semantic_expression_ids = Some(expression_ids);
+        self.semantic_pattern_ids = Some(pattern_ids);
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let previous_semantics_verified =
             std::mem::replace(&mut self.frontend_semantics_verified, true);
@@ -419,6 +435,7 @@ impl Interpreter {
         })();
 
         self.semantic_expression_ids = None;
+        self.semantic_pattern_ids = None;
         self.typeck_results = None;
         self.frontend_semantics_verified = previous_semantics_verified;
         self.frontend_verified_trait_impls = previous_verified_trait_impls;

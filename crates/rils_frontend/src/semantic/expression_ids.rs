@@ -153,6 +153,7 @@ impl ExpressionIdentityMap {
 #[derive(Clone, Copy)]
 pub(crate) struct ExpressionTypes<'a> {
     identities: &'a ExpressionIdentityMap,
+    pattern_ids: &'a super::PatternIdentityMap,
     types: &'a HashMap<ExprId, Type>,
     patterns: &'a super::TypeckResults,
 }
@@ -164,18 +165,24 @@ impl<'a> ExpressionTypes<'a> {
 
     pub(crate) fn new(
         identities: &'a ExpressionIdentityMap,
+        pattern_ids: &'a super::PatternIdentityMap,
         types: &'a HashMap<ExprId, Type>,
         patterns: &'a super::TypeckResults,
     ) -> Self {
         Self {
             identities,
+            pattern_ids,
             types,
             patterns,
         }
     }
 
+    pub(crate) fn pattern(self, pattern: &'a crate::ast::Pattern) -> &'a crate::ast::Pattern {
+        self.patterns.resolved_pattern(self.pattern_ids, pattern)
+    }
+
     pub(crate) fn arm_pattern(self, arm: &'a crate::ast::MatchArm) -> &'a crate::ast::Pattern {
-        self.patterns.arm_pattern(self.identities, arm)
+        self.pattern(&arm.pattern)
     }
 
     pub(crate) fn get(self, expression: &Expr) -> Option<&'a Type> {

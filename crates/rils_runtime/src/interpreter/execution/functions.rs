@@ -49,6 +49,10 @@ impl Interpreter {
             .semantic_expression_ids
             .as_ref()
             .map(|ids| ids.for_cloned_block(body, &function_body));
+        let semantic_pattern_ids = self
+            .semantic_pattern_ids
+            .as_ref()
+            .map(|ids| ids.for_cloned_block(body, &function_body));
         let function = Value::from_callable(Rc::new(UserFunction {
             invocation: Default::default(),
             owner_type: None,
@@ -60,6 +64,7 @@ impl Interpreter {
             body: function_body,
             closure: signature_environment,
             semantic_expression_ids,
+            semantic_pattern_ids,
             typeck_results: self.typeck_results.clone(),
         }));
         let mut environment = environment.borrow_mut();

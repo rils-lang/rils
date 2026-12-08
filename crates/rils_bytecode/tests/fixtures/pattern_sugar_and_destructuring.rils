@@ -1,0 +1,362 @@
+use std::collections::HashMap;
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Single {
+    Only(i32),
+}
+
+enum Msg {
+    Ping,
+    Add(i32, i32),
+    Named { tag: i32, payload: string },
+}
+
+let (TOP_A, TOP_B) = (13, 29);
+
+fn sum_top() -> i32 {
+    TOP_A + TOP_B
+}
+
+fn generic_swap<A, B>(pair: (A, B)) -> (B, A) {
+    let (a, b) = pair;
+    (b, a)
+}
+
+fn test_let_destructuring() -> bool {
+    let (mut a, b): (i32, i32) = (10, 20);
+    a = a + 5;
+    let (single,) = (99,);
+    let ((n1, n2), n3) = ((1, 2), 3);
+    let [first, .., last] = [10, 20, 30, 40];
+    let Point { mut x, y } = Point { x: 3, y: 4 };
+    x = x * 10;
+    let Single::Only(mut only) = Single::Only(7);
+    only = only + 1;
+    let whole @ (w0, w1) = (6, 7);
+    let true | false = true;
+
+    // Owned non-Copy partial discard drops the ignored element cleanly.
+    let (keep, _) = ("keep".to_string(), "drop".to_string());
+
+    // Split mutable borrows via destructuring + NLL reuse afterward.
+    let mut pair = (1, 2);
+    let (pa, pb) = &mut pair;
+    *pa = 100;
+    *pb = 200;
+    let after_pair = pair.0 + pair.1;
+
+    let mut pt = Point { x: 5, y: 6 };
+    let Point { x: px, y: py } = &mut pt;
+    *px = *px + 10;
+    *py = *py + 20;
+    let after_pt = pt.x + pt.y;
+
+    let (swapped_a, swapped_b) = generic_swap((1, "ok".to_string()));
+
+    a == 15
+        && b == 20
+        && single == 99
+        && n1 + n2 + n3 == 6
+        && first == 10
+        && last == 40
+        && x == 30
+        && y == 4
+        && only == 8
+        && whole.0 == 6
+        && whole.1 == 7
+        && w0 + w1 == 13
+        && keep == "keep"
+        && after_pair == 300
+        && after_pt == 41
+        && swapped_a == "ok"
+        && swapped_b == 1
+        && sum_top() == 42
+}
+
+fn first_mut(v: &mut Vec<i32>) -> Option<&mut i32> {
+    if v.is_empty() {
+        None
+    } else {
+        Some(&mut v[0])
+    }
+}
+
+fn classify_msg(msg: &Msg, flag: bool) -> i32 {
+    if let Msg::Ping = msg {
+        1
+    } else if let Msg::Add(a, b) = msg {
+        *a + *b
+    } else if let Msg::Named { tag, payload } = msg {
+        *tag + i32::try_from(payload.len()).unwrap()
+    } else if flag {
+        99
+    } else {
+        0
+    }
+}
+
+fn return_opt_ref(opt: Option<&i32>, fallback: &i32) -> &i32 {
+    if let Some(r) = opt {
+        r
+    } else {
+        fallback
+    }
+}
+
+fn test_if_let() -> bool {
+    let m1 = Msg::Ping;
+    let m2 = Msg::Add(10, 32);
+    let m3 = Msg::Named { tag: 100, payload: "abc".to_string() };
+    let r1 = classify_msg(&m1, false);
+    let r2 = classify_msg(&m2, false);
+    let r3 = classify_msg(&m3, false);
+
+    // Owned `if let` with `mut` binding.
+    let mut_if = if let Msg::Add(mut a, b) = Msg::Add(20, 22) {
+        a = a + b;
+        a
+    } else {
+        0
+    };
+
+    // `if let` without `else` discarding a non-unit tail expression.
+    let mut side = 0;
+    let opt = Some(7);
+    if let Some(v) = opt {
+        side = v;
+        v + 1
+    }
+    let none_opt: Option<i32> = None;
+    if let Some(v) = none_opt {
+        side = v;
+    }
+
+    // Diverging `then` branch paired with value-producing `else`.
+    fn early(o: Option<i32>) -> i32 {
+        let base = if let Some(x) = o {
+            return x * 10;
+        } else {
+            5
+        };
+        base + 1
+    }
+
+    // Failed match on `&mut` temporary releases lease before `else` executes.
+    let mut vec = Vec::new();
+    vec.push(10);
+    if let Some(0) = first_mut(&mut vec) {
+        side = -1;
+    } else {
+        vec.push(20);
+    }
+
+    let x = 77;
+    let y = 88;
+    let picked = *return_opt_ref(Some(&x), &y);
+    let picked_fallback = *return_opt_ref(None, &y);
+
+    r1 == 1
+        && r2 == 42
+        && r3 == 103
+        && mut_if == 42
+        && side == 7
+        && early(Some(3)) == 30
+        && early(None) == 6
+        && vec.len() == 2
+        && vec[1] == 20
+        && picked == 77
+        && picked_fallback == 88
+}
+
+fn let_else_helper(opt: Option<i32>, res: Result<i32, i32>) -> i32 {
+    let Some(mut a): Option<i32> = opt else {
+        return -1;
+    };
+    let Ok(mut b) | Err(mut b) = res else {
+        return -2;
+    };
+    a = a + 1;
+    b = b * 2;
+    a + b
+}
+
+fn test_let_else() -> bool {
+    let h1 = let_else_helper(Some(9), Ok(5));
+    let h2 = let_else_helper(Some(9), Err(7));
+    let h3 = let_else_helper(None, Ok(5));
+
+    // `let ... else` with `break value` and `continue` inside a loop.
+    let mut items = Vec::new();
+    items.push(Some(2));
+    items.push(None);
+    items.push(Some(5));
+    items.push(Some(3));
+    let mut acc = 0;
+    let broken = {
+        loop {
+            let Some(entry) = items.pop() else {
+                break acc;
+            };
+            let Some(n) = entry else {
+                continue;
+            };
+            acc = acc + n;
+        }
+    };
+
+    // Failed `let ... else` releases temporary mutable borrow before `else` runs.
+    fn push_if_missing(v: &mut Vec<i32>) -> i32 {
+        let Some(first) = first_mut(v) else {
+            v.push(42);
+            return -1;
+        };
+        *first = *first + 1;
+        *first
+    }
+    let mut empty: Vec<i32> = Vec::new();
+    let p1 = push_if_missing(&mut empty);
+    let p2 = push_if_missing(&mut empty);
+
+    h1 == 20
+        && h2 == 24
+        && h3 == -1
+        && broken == 10
+        && p1 == -1
+        && p2 == 43
+        && empty.len() == 1
+        && empty[0] == 43
+}
+
+fn test_while_let() -> bool {
+    let mut stack = Vec::new();
+    stack.push(1);
+    stack.push(2);
+    stack.push(0);
+    stack.push(4);
+    stack.push(99);
+    stack.push(5);
+
+    let mut sum = 0;
+    while let Some(mut x) = stack.pop() {
+        if x == 0 {
+            continue;
+        }
+        if x == 99 {
+            break;
+        }
+        x = x * 2;
+        sum = sum + x;
+    }
+
+    // Drain remaining with borrowed iterator.
+    let mut iter = stack.iter();
+    let mut rest_sum = 0;
+    while let Some(v) = iter.next() {
+        rest_sum = rest_sum + *v;
+    }
+
+    // `while let` with `or` pattern and `mut` binding.
+    let mut results: Vec<Result<i32, i32>> = Vec::new();
+    results.push(Ok(3));
+    results.push(Err(4));
+    let mut or_sum = 0;
+    while let Some(Ok(mut n) | Err(mut n)) = results.pop() {
+        n = n + 10;
+        or_sum = or_sum + n;
+    }
+
+    sum == 10 && rest_sum == 7 && or_sum == 27
+}
+
+fn test_for_destructuring_and_match_mut() -> bool {
+    let mut map: HashMap<i32, i32> = HashMap::new();
+    map.insert(1, 10);
+    map.insert(2, 20);
+    map.insert(3, 30);
+    let mut map_sum = 0;
+    for (k, v) in map.iter() {
+        map_sum = map_sum + *k + *v;
+    }
+
+    let mut v = Vec::new();
+    v.push(100);
+    v.push(200);
+    let mut enum_sum = 0;
+    for (idx, val) in v.iter().enumerate() {
+        enum_sum = enum_sum + i32::try_from(idx).unwrap() + *val;
+    }
+
+    let pts = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+    let mut pt_sum = 0;
+    for Point { mut x, y } in pts {
+        x = x * 2;
+        pt_sum = pt_sum + x + y;
+    }
+
+    let mut arr_sum = 0;
+    for [a, _, c] in [[1, 2, 3], [4, 5, 6]] {
+        arr_sum = arr_sum + a + c;
+    }
+
+    // Mutable range loop binding must NOT corrupt the range iterator counter.
+    let mut range_sum = 0;
+    for mut i in 0..5 {
+        i = i * 10;
+        range_sum = range_sum + i;
+    }
+
+    let mut wild_count = 0;
+    for _ in 0..4 {
+        wild_count = wild_count + 1;
+    }
+
+    // `match` with `mut` bindings (plain, shorthand struct, `or`, `@`).
+    let m1 = match Some(5) {
+        Some(mut n) => {
+            n = n + 1;
+            n
+        }
+        None => 0,
+    };
+    let m2 = match Point { x: 3, y: 4 } {
+        Point { mut x, y } => {
+            x = x + y;
+            x
+        }
+    };
+    let res_err: Result<i32, i32> = Err(8);
+    let m3 = match res_err {
+        Ok(mut n) | Err(mut n) => {
+            n = n * 2;
+            n
+        }
+    };
+    let m4 = match 2 {
+        mut n @ (1 | 2) => {
+            n = n + 10;
+            n
+        }
+        _ => 0,
+    };
+
+    map_sum == 66
+        && enum_sum == 301
+        && pt_sum == 14
+        && arr_sum == 14
+        && range_sum == 100
+        && wild_count == 4
+        && m1 == 6
+        && m2 == 7
+        && m3 == 16
+        && m4 == 12
+}
+
+test_let_destructuring()
+    && test_if_let()
+    && test_let_else()
+    && test_while_let()
+    && test_for_destructuring_and_match_mut()

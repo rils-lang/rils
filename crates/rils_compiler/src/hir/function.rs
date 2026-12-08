@@ -13,6 +13,7 @@ impl<'a> FunctionLowerer<'a> {
         host_methods: &'a HashMap<String, Vec<HostFunctionDeclaration>>,
         host_contract: &'a HostContract,
         expression_ids: &'a rils_frontend::semantic::ExpressionIdentityMap,
+        pattern_ids: &'a rils_frontend::semantic::PatternIdentityMap,
         typeck_results: &'a rils_frontend::semantic::TypeckResults,
         def_map: &'a rils_frontend::semantic::DefMap,
         declaration_types: &'a rils_frontend::semantic::DeclarationTypeResolver,
@@ -28,6 +29,7 @@ impl<'a> FunctionLowerer<'a> {
             host_methods,
             host_contract,
             expression_ids,
+            pattern_ids,
             typeck_results,
             def_map,
             declaration_types,
@@ -108,9 +110,12 @@ impl<'a> FunctionLowerer<'a> {
                 .expression_type(expression)
                 .filter(Type::is_concrete_type)
                 .unwrap_or(Type::Unit),
-            Some(Stmt::Loop { body, .. } | Stmt::While { body, .. } | Stmt::For { body, .. }) => {
-                self.loop_result_type(body)
-            }
+            Some(
+                Stmt::Loop { body, .. }
+                | Stmt::While { body, .. }
+                | Stmt::WhileLet { body, .. }
+                | Stmt::For { body, .. },
+            ) => self.loop_result_type(body),
             _ => Type::Unit,
         }
     }
@@ -141,18 +146,27 @@ impl<'a> FunctionLowerer<'a> {
                     });
                 }
                 Stmt::Expr { expression, .. }
-                | Stmt::Let {
-                    initializer: expression,
-                    ..
-                }
                 | Stmt::Return {
                     value: Some(expression),
                     ..
                 } => self.collect_expr_loop_break_types(expression, found),
+                Stmt::Let {
+                    initializer,
+                    else_branch,
+                    ..
+                } => {
+                    self.collect_expr_loop_break_types(initializer, found);
+                    if let Some(else_branch) = else_branch {
+                        self.collect_loop_break_types(else_branch, found);
+                    }
+                }
                 // Nested loop bodies capture their own `break`, but their condition/iterable
                 // expressions still evaluate in the enclosing loop.
                 Stmt::While { condition, .. } => {
                     self.collect_expr_loop_break_types(condition, found);
+                }
+                Stmt::WhileLet { value, .. } => {
+                    self.collect_expr_loop_break_types(value, found);
                 }
                 Stmt::For { iterable, .. } => {
                     self.collect_expr_loop_break_types(iterable, found);
@@ -177,6 +191,18 @@ impl<'a> FunctionLowerer<'a> {
                 ..
             } => {
                 self.collect_expr_loop_break_types(condition, found);
+                self.collect_loop_break_types(then_branch, found);
+                if let Some(branch) = else_branch {
+                    self.collect_expr_loop_break_types(branch, found);
+                }
+            }
+            Expr::IfLet {
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.collect_expr_loop_break_types(value, found);
                 self.collect_loop_break_types(then_branch, found);
                 if let Some(branch) = else_branch {
                     self.collect_expr_loop_break_types(branch, found);
@@ -464,52 +490,19 @@ impl<'a> FunctionLowerer<'a> {
     ) -> Result<Option<HirStatement>, CompileError> {
         match statement {
             Stmt::Let {
-                name,
-                name_span,
-                mutable,
+                pattern,
                 type_annotation,
                 initializer,
+                else_branch,
                 span,
                 ..
-            } => {
-                let local_type = type_annotation
-                    .as_ref()
-                    .map(|ty| self.signature_type(ty))
-                    .or_else(|| {
-                        self.expression_type(initializer)
-                            .map(|ty| self.resolved_signature_type(&ty))
-                    })
-                    .or_else(|| {
-                        self.def_map
-                            .definition_at(*name_span)
-                            .and_then(|def| def.inferred_type.as_ref())
-                            .map(|ty| self.resolved_signature_type(ty))
-                    })
-                    .filter(Type::is_concrete_type)
-                    .unwrap_or(Type::Unit);
-                let definition = self.def_map.resolution(*name_span);
-                if let Some(id) = definition {
-                    self.generated
-                        .module_bindings
-                        .borrow_mut()
-                        .update_let_type(id, local_type.clone());
-                }
-                let initializer = self.expression(initializer)?;
-                let local = self.mutable.len();
-                self.mutable.push(*mutable);
-                self.local_types.push(local_type);
-                self.local_by_def_span.insert(*name_span, local);
-                self.scopes
-                    .last_mut()
-                    .unwrap()
-                    .insert(name.clone(), ScopedBinding::Local(local));
-                Ok(Some(HirStatement::Let {
-                    definition,
-                    local,
-                    initializer,
-                    span: *span,
-                }))
-            }
+            } => self.lower_let_statement(
+                pattern,
+                type_annotation.as_ref(),
+                initializer,
+                else_branch.as_ref(),
+                *span,
+            ),
             Stmt::While {
                 condition,
                 body,
@@ -519,59 +512,24 @@ impl<'a> FunctionLowerer<'a> {
                 body: self.block_statements(body)?,
                 span: *span,
             })),
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                span,
+            } => self.lower_while_let_statement(pattern, value, body, *span),
             Stmt::Loop { body, span } => Ok(Some(HirStatement::Loop {
                 result_type: self.loop_result_type(body),
                 body: self.block_statements(body)?,
                 span: *span,
             })),
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 span,
                 ..
-            } => {
-                let iterable_type = self.expression_type(iterable);
-                if let Some(target) = &iterable_type {
-                    self.remember_concrete_type(target);
-                }
-                let item_type = self
-                    .def_map
-                    .definition_at(*binding_span)
-                    .and_then(|def| def.inferred_type.as_ref())
-                    .map(|ty| self.resolved_signature_type(ty))
-                    .filter(Type::is_concrete_type)
-                    .or_else(|| {
-                        iterable_type
-                            .as_ref()
-                            .and_then(|ty| self.resolve_iterable_item_type(ty))
-                    })
-                    .unwrap_or(Type::Unit);
-                let iterator_type = iterable_type
-                    .as_ref()
-                    .map(|ty| self.resolve_iterator_type(ty))
-                    .unwrap_or(Type::Unit);
-                let iterable = self.expression(iterable)?;
-                let local = self.mutable.len();
-                self.mutable.push(false);
-                self.local_types.push(item_type);
-                self.local_by_def_span.insert(*binding_span, local);
-                self.scopes.push(HashMap::new());
-                self.scopes
-                    .last_mut()
-                    .unwrap()
-                    .insert(binding.clone(), ScopedBinding::Local(local));
-                let body = self.block_statements(body);
-                self.scopes.pop();
-                Ok(Some(HirStatement::For {
-                    binding: local,
-                    iterable,
-                    iterator_type,
-                    body: body?,
-                    span: *span,
-                }))
-            }
+            } => self.lower_for_statement(pattern, iterable, body, *span),
             Stmt::Return { value, span } if self.in_function => {
                 let value = value
                     .as_ref()
@@ -621,5 +579,303 @@ impl<'a> FunctionLowerer<'a> {
                 statement_span(unsupported),
             )),
         }
+    }
+
+    #[inline(never)]
+    fn lower_let_statement(
+        &mut self,
+        pattern: &'a crate::ast::Pattern,
+        type_annotation: Option<&'a Type>,
+        initializer: &'a Expr,
+        else_branch: Option<&'a Block>,
+        span: Span,
+    ) -> Result<Option<HirStatement>, CompileError> {
+        let plan = self
+            .typeck_results
+            .executable_pattern(self.pattern_id(pattern)?)
+            .ok_or_else(|| {
+                CompileError::new("`let` statement has no resolved pattern", pattern.span())
+            })?;
+        if else_branch.is_none()
+            && let rils_frontend::semantic::ResolvedPattern::Binding(resolved) = plan
+            && let Some((name, name_span, mutable)) = pattern.simple_binding()
+        {
+            let local_type = type_annotation
+                .map(|ty| self.signature_type(ty))
+                .or_else(|| {
+                    self.expression_type(initializer)
+                        .map(|ty| self.resolved_signature_type(&ty))
+                })
+                .or_else(|| {
+                    self.def_map
+                        .definition_at(name_span)
+                        .and_then(|def| def.inferred_type.as_ref())
+                        .map(|ty| self.resolved_signature_type(ty))
+                })
+                .filter(Type::is_concrete_type)
+                .unwrap_or(Type::Unit);
+            let definition = self.def_map.resolution(name_span);
+            if let Some(id) = definition {
+                self.generated
+                    .module_bindings
+                    .borrow_mut()
+                    .update_let_type(id, local_type.clone());
+            }
+            let initializer = self.expression(initializer)?;
+            let local = self.mutable.len();
+            self.mutable.push(mutable || resolved.mutable);
+            self.local_types.push(local_type);
+            self.local_by_def_span.insert(name_span, local);
+            self.scopes
+                .last_mut()
+                .unwrap()
+                .insert(name.to_owned(), ScopedBinding::Local(local));
+            return Ok(Some(HirStatement::Let {
+                definition,
+                local,
+                initializer,
+                span,
+            }));
+        }
+        let scrutinee_type = type_annotation
+            .map(|ty| self.signature_type(ty))
+            .or_else(|| {
+                self.expression_type(initializer)
+                    .map(|ty| self.resolved_signature_type(&ty))
+            })
+            .filter(Type::is_concrete_type)
+            .unwrap_or(Type::Unit);
+        let initializer = self.expression(initializer)?;
+        let else_branch = else_branch
+            .map(|block| self.block_statements(block))
+            .transpose()?;
+        let mut bound_locals = HashMap::new();
+        let lowered_pattern = self.pattern(
+            plan,
+            &scrutinee_type,
+            None,
+            false,
+            &mut bound_locals,
+            pattern.span(),
+        )?;
+        self.record_pattern_def_spans(pattern);
+        let mut seen = HashSet::new();
+        let mut definitions = Vec::new();
+        self.collect_pattern_definitions(pattern, &mut seen, &mut definitions);
+        for &(local, id) in &definitions {
+            self.generated
+                .module_bindings
+                .borrow_mut()
+                .update_let_type(id, self.local_types[local].clone());
+        }
+        Ok(Some(HirStatement::LetPattern(Box::new(HirLetPattern {
+            definitions,
+            pattern: lowered_pattern,
+            scrutinee_type,
+            initializer,
+            else_branch,
+            span,
+        }))))
+    }
+
+    #[inline(never)]
+    fn lower_while_let_statement(
+        &mut self,
+        pattern: &'a crate::ast::Pattern,
+        value: &'a Expr,
+        body: &'a Block,
+        span: Span,
+    ) -> Result<Option<HirStatement>, CompileError> {
+        let scrutinee_type = self
+            .expression_type(value)
+            .filter(Type::is_concrete_type)
+            .unwrap_or(Type::Unit);
+        let value = Box::new(self.expression(value)?);
+        let plan = self
+            .typeck_results
+            .executable_pattern(self.pattern_id(pattern)?)
+            .ok_or_else(|| {
+                CompileError::new("`while let` has no resolved pattern", pattern.span())
+            })?;
+        let first_local = self.mutable.len();
+        self.scopes.push(HashMap::new());
+        let mut arm_locals = HashMap::new();
+        let lowered_pattern = self.pattern(
+            plan,
+            &scrutinee_type,
+            None,
+            false,
+            &mut arm_locals,
+            pattern.span(),
+        )?;
+        self.record_pattern_def_spans(pattern);
+        let after_pattern_local = self.mutable.len();
+        let mut body_statements = self.block_statements(body)?;
+        self.scopes.pop();
+        if let Some(HirStatement::Expression { terminated, .. }) = body_statements
+            .iter_mut()
+            .rev()
+            .find(|stmt| !matches!(stmt, HirStatement::DropLocal { .. }))
+        {
+            *terminated = true;
+        }
+        for local in (first_local..after_pattern_local).rev() {
+            if self.should_drop_local_on_scope_exit(local) {
+                body_statements.push(HirStatement::DropLocal {
+                    local,
+                    scope_exit: true,
+                    span: body.span,
+                });
+            }
+        }
+        let then_arm = HirMatchArm {
+            pattern: lowered_pattern,
+            guard: None,
+            expression: HirExpression::Block {
+                statements: body_statements,
+                result_type: Type::Unit,
+                span: body.span,
+            },
+            span: pattern.span(),
+        };
+        let break_arm = HirMatchArm {
+            pattern: HirPattern::Wildcard,
+            guard: None,
+            expression: HirExpression::Block {
+                statements: vec![HirStatement::Break { value: None, span }],
+                result_type: Type::Unit,
+                span,
+            },
+            span,
+        };
+        Ok(Some(HirStatement::Loop {
+            result_type: Type::Unit,
+            body: vec![HirStatement::Expression {
+                expression: HirExpression::Match {
+                    value,
+                    scrutinee_type,
+                    arms: vec![then_arm, break_arm],
+                    result_type: Type::Unit,
+                    span,
+                },
+                terminated: true,
+                span,
+            }],
+            span,
+        }))
+    }
+
+    #[inline(never)]
+    fn lower_for_statement(
+        &mut self,
+        pattern: &'a crate::ast::Pattern,
+        iterable: &'a Expr,
+        body: &'a Block,
+        span: Span,
+    ) -> Result<Option<HirStatement>, CompileError> {
+        let iterable_type = self.expression_type(iterable);
+        if let Some(target) = &iterable_type {
+            self.remember_concrete_type(target);
+        }
+        let iterator_type = iterable_type
+            .as_ref()
+            .map(|ty| self.resolve_iterator_type(ty))
+            .unwrap_or(Type::Unit);
+        let plan = self
+            .typeck_results
+            .executable_pattern(self.pattern_id(pattern)?)
+            .ok_or_else(|| {
+                CompileError::new("`for` loop has no resolved pattern", pattern.span())
+            })?;
+        if let rils_frontend::semantic::ResolvedPattern::Binding(resolved) = plan
+            && let Some((binding, binding_span, mutable)) = pattern.simple_binding()
+        {
+            let item_type = self
+                .def_map
+                .definition_at(binding_span)
+                .and_then(|def| def.inferred_type.as_ref())
+                .map(|ty| self.resolved_signature_type(ty))
+                .filter(Type::is_concrete_type)
+                .or_else(|| {
+                    iterable_type
+                        .as_ref()
+                        .and_then(|ty| self.resolve_iterable_item_type(ty))
+                })
+                .unwrap_or(Type::Unit);
+            let iterable = self.expression(iterable)?;
+            let local = self.mutable.len();
+            self.mutable.push(mutable || resolved.mutable);
+            self.local_types.push(item_type);
+            self.local_by_def_span.insert(binding_span, local);
+            self.scopes.push(HashMap::new());
+            self.scopes
+                .last_mut()
+                .unwrap()
+                .insert(binding.to_owned(), ScopedBinding::Local(local));
+            let body = self.block_statements(body);
+            self.scopes.pop();
+            return Ok(Some(HirStatement::For {
+                binding: local,
+                iterable,
+                iterator_type,
+                body: body?,
+                span,
+            }));
+        }
+        let item_type = iterable_type
+            .as_ref()
+            .and_then(|ty| self.resolve_iterable_item_type(ty))
+            .filter(Type::is_concrete_type)
+            .unwrap_or(Type::Unit);
+        let iterable = self.expression(iterable)?;
+        let item_local = self.mutable.len();
+        self.mutable.push(false);
+        self.local_types.push(item_type.clone());
+        let first_pattern_local = self.mutable.len();
+        self.scopes.push(HashMap::new());
+        let mut pattern_locals = HashMap::new();
+        let lowered_pattern = self.pattern(
+            plan,
+            &item_type,
+            None,
+            false,
+            &mut pattern_locals,
+            pattern.span(),
+        )?;
+        self.record_pattern_def_spans(pattern);
+        let after_pattern_local = self.mutable.len();
+        let inner_body = self.block_statements(body);
+        self.scopes.pop();
+        let inner_body = inner_body?;
+        let mut wrapped_body =
+            Vec::with_capacity(1 + inner_body.len() + (after_pattern_local - first_pattern_local));
+        wrapped_body.push(HirStatement::LetPattern(Box::new(HirLetPattern {
+            definitions: Vec::new(),
+            pattern: lowered_pattern,
+            scrutinee_type: item_type,
+            initializer: HirExpression::Local {
+                local: item_local,
+                span: pattern.span(),
+            },
+            else_branch: None,
+            span: pattern.span(),
+        })));
+        wrapped_body.extend(inner_body);
+        for local in (first_pattern_local..after_pattern_local).rev() {
+            if self.should_drop_local_on_scope_exit(local) {
+                wrapped_body.push(HirStatement::DropLocal {
+                    local,
+                    scope_exit: true,
+                    span: body.span,
+                });
+            }
+        }
+        Ok(Some(HirStatement::For {
+            binding: item_local,
+            iterable,
+            iterator_type,
+            body: wrapped_body,
+            span,
+        }))
     }
 }

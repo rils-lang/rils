@@ -2,7 +2,7 @@ use super::*;
 
 mod bound_members;
 mod contextual_callable;
-mod control;
+pub(super) mod control;
 mod member;
 mod values;
 
@@ -100,6 +100,7 @@ impl Interpreter {
                 | Expr::Tuple { .. }
                 | Expr::Array { .. }
                 | Expr::If { .. }
+                | Expr::IfLet { .. }
                 | Expr::Match { .. }
                 | Expr::Block(_)
         );
@@ -108,6 +109,7 @@ impl Interpreter {
         let value = match expression {
             Expr::Call { .. }
             | Expr::If { .. }
+            | Expr::IfLet { .. }
             | Expr::Match { .. }
             | Expr::Block(_)
             | Expr::Try { .. } => self.evaluate_control(expression, environment),
@@ -467,9 +469,11 @@ impl Interpreter {
                     .syntax_constructor("range", vec![start, end])
                     .map_err(|message| RuntimeError::new(message, *span))
             }
-            Expr::Call { .. } | Expr::If { .. } | Expr::Match { .. } | Expr::Block(_) => {
-                self.evaluate_control(expression, environment)
-            }
+            Expr::Call { .. }
+            | Expr::If { .. }
+            | Expr::IfLet { .. }
+            | Expr::Match { .. }
+            | Expr::Block(_) => self.evaluate_control(expression, environment),
         }
     }
 

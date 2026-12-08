@@ -93,17 +93,21 @@ impl<'a> BindingResolver<'a> {
                 self.scopes.pop();
             }
             Stmt::Let {
-                name,
-                name_span,
                 kind,
+                pattern,
                 initializer,
+                else_branch,
                 ..
             } => {
                 if *kind != crate::ast::BindingKind::Local {
                     return;
                 }
                 self.resolve_expr(initializer);
-                self.define(name, *name_span);
+                if let Some(else_branch) = else_branch {
+                    self.resolve_block(else_branch);
+                }
+                let pattern = self.expression_types.pattern(pattern);
+                self.resolve_pattern(pattern);
             }
             Stmt::Function {
                 name,
@@ -126,17 +130,30 @@ impl<'a> BindingResolver<'a> {
                 self.resolve_expr(condition);
                 self.resolve_block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.resolve_expr(value);
+                self.scopes.push(HashMap::new());
+                let pattern = self.expression_types.pattern(pattern);
+                self.resolve_pattern(pattern);
+                self.resolve_statements(&body.statements);
+                self.scopes.pop();
+            }
             Stmt::Loop { body, .. } => self.resolve_block(body),
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
             } => {
                 self.resolve_expr(iterable);
                 self.scopes.push(HashMap::new());
-                self.define(binding, *binding_span);
+                let pattern = self.expression_types.pattern(pattern);
+                self.resolve_pattern(pattern);
                 self.resolve_statements(&body.statements);
                 self.scopes.pop();
             }
@@ -174,7 +191,7 @@ impl<'a> BindingResolver<'a> {
 
     fn resolve_pattern(&mut self, pattern: &Pattern) {
         match pattern {
-            Pattern::Binding { name, span } => self.define(name, *span),
+            Pattern::Binding { name, span, .. } => self.define(name, *span),
             Pattern::At {
                 name,
                 name_span,
@@ -300,6 +317,23 @@ impl<'a> BindingResolver<'a> {
                     self.resolve_expr(branch);
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.resolve_expr(value);
+                self.scopes.push(HashMap::new());
+                let pattern = self.expression_types.pattern(pattern);
+                self.resolve_pattern(pattern);
+                self.resolve_block(then_branch);
+                self.scopes.pop();
+                if let Some(branch) = else_branch {
+                    self.resolve_expr(branch);
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 self.resolve_expr(value);
                 for arm in arms {
@@ -377,15 +411,22 @@ impl<'a> BackwardAnalyzer<'a> {
                 self.walk_statements(statements, &mut module_live, None);
             }
             Stmt::Let {
-                name_span,
                 kind,
+                pattern,
                 initializer,
+                else_branch,
                 ..
             } => {
                 if *kind != crate::ast::BindingKind::Local {
                     return;
                 }
-                live.remove(name_span);
+                let pattern = self.expression_types.pattern(pattern);
+                Self::remove_pattern_bindings(pattern, live);
+                if let Some(else_branch) = else_branch {
+                    let mut else_live = HashSet::new();
+                    self.walk_block(else_branch, &mut else_live, loop_ctx);
+                    live.extend(else_live);
+                }
                 self.walk_expr(initializer, live, loop_ctx);
             }
             Stmt::Function {
@@ -427,6 +468,33 @@ impl<'a> BackwardAnalyzer<'a> {
                     head = next_head;
                 }
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                let after = live.clone();
+                let mut head = after.clone();
+                let pattern = self.expression_types.pattern(pattern);
+                loop {
+                    let mut body_live = head.clone();
+                    let ctx = LoopContext {
+                        break_live: &after,
+                        continue_live: &head,
+                    };
+                    self.walk_block(body, &mut body_live, Some(ctx));
+                    Self::remove_pattern_bindings(pattern, &mut body_live);
+                    let mut next_head = after.clone();
+                    next_head.extend(body_live);
+                    self.walk_expr(value, &mut next_head, Some(ctx));
+                    if next_head == head {
+                        *live = head;
+                        break;
+                    }
+                    head = next_head;
+                }
+            }
             Stmt::Loop { body, .. } => {
                 let after = live.clone();
                 let mut head = HashSet::new();
@@ -445,13 +513,14 @@ impl<'a> BackwardAnalyzer<'a> {
                 }
             }
             Stmt::For {
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
             } => {
                 let after = live.clone();
                 let mut head = after.clone();
+                let pattern = self.expression_types.pattern(pattern);
                 loop {
                     let mut body_live = head.clone();
                     let ctx = LoopContext {
@@ -459,7 +528,7 @@ impl<'a> BackwardAnalyzer<'a> {
                         continue_live: &head,
                     };
                     self.walk_block(body, &mut body_live, Some(ctx));
-                    body_live.remove(binding_span);
+                    Self::remove_pattern_bindings(pattern, &mut body_live);
                     let mut next_head = after.clone();
                     next_head.extend(body_live);
                     if next_head == head {
@@ -661,6 +730,26 @@ impl<'a> BackwardAnalyzer<'a> {
                 live.extend(then_live);
                 live.extend(else_live);
                 self.walk_expr(condition, live, loop_ctx);
+            }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let mut then_live = live.clone();
+                self.walk_block(then_branch, &mut then_live, loop_ctx);
+                let pattern = self.expression_types.pattern(pattern);
+                Self::remove_pattern_bindings(pattern, &mut then_live);
+                let mut else_live = live.clone();
+                if let Some(branch) = else_branch {
+                    self.walk_expr(branch, &mut else_live, loop_ctx);
+                }
+                live.clear();
+                live.extend(then_live);
+                live.extend(else_live);
+                self.walk_expr(value, live, loop_ctx);
             }
             Expr::Match { value, arms, .. } => {
                 let mut later_live = HashSet::new();

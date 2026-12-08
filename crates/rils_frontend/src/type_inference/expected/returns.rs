@@ -24,10 +24,16 @@ fn walk_loop_block(block: &Block, visitor: &mut impl FnMut(&Expr)) {
                 walk_loop_expression(value, visitor);
             }
             Stmt::Let {
-                initializer: expression,
+                initializer,
+                else_branch,
                 ..
+            } => {
+                walk_loop_expression(initializer, visitor);
+                if let Some(else_branch) = else_branch {
+                    walk_loop_block(else_branch, visitor);
+                }
             }
-            | Stmt::Expr { expression, .. }
+            Stmt::Expr { expression, .. }
             | Stmt::Return {
                 value: Some(expression),
                 ..
@@ -101,6 +107,12 @@ fn walk_loop_expression(expression: &Expr, visitor: &mut impl FnMut(&Expr)) {
             then_branch,
             else_branch,
             ..
+        }
+        | Expr::IfLet {
+            value: condition,
+            then_branch,
+            else_branch,
+            ..
         } => {
             walk_loop_expression(condition, visitor);
             walk_loop_block(then_branch, visitor);
@@ -136,16 +148,27 @@ fn walk_block(block: &Block, visitor: &mut impl FnMut(&Expr), propagated: &mut i
                 walk_expression(value, visitor, propagated);
             }
             Stmt::Let {
-                initializer: expression,
+                initializer,
+                else_branch,
                 ..
+            } => {
+                walk_expression(initializer, visitor, propagated);
+                if let Some(else_branch) = else_branch {
+                    walk_block(else_branch, visitor, propagated);
+                }
             }
-            | Stmt::Expr { expression, .. }
+            Stmt::Expr { expression, .. }
             | Stmt::Break {
                 value: Some(expression),
                 ..
             } => walk_expression(expression, visitor, propagated),
             Stmt::While {
                 condition, body, ..
+            }
+            | Stmt::WhileLet {
+                value: condition,
+                body,
+                ..
             } => {
                 walk_expression(condition, visitor, propagated);
                 walk_block(body, visitor, propagated);
@@ -225,6 +248,12 @@ fn walk_expression(
         }
         Expr::If {
             condition,
+            then_branch,
+            else_branch,
+            ..
+        }
+        | Expr::IfLet {
+            value: condition,
             then_branch,
             else_branch,
             ..

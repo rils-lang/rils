@@ -120,6 +120,7 @@ impl ProgramLowerer {
                 &self.host_methods,
                 &self.host_contract,
                 &self.expression_ids,
+                &self.pattern_ids,
                 &self.typeck_results,
                 &self.def_map,
                 &self.declaration_types,
@@ -728,9 +729,11 @@ fn hash_unit_scope_stmts(h: &mut Fingerprint128, stmts: &[Stmt], has_glob: &mut 
                 h.write_u8(6);
                 h.write_str(name);
             }
-            Stmt::Let { name, .. } => {
+            Stmt::Let { pattern, .. } => {
                 h.write_u8(7);
-                h.write_str(name);
+                pattern.for_each_binding(&mut |name, _, _| {
+                    h.write_str(name);
+                });
             }
             Stmt::Module {
                 name, statements, ..

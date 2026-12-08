@@ -214,9 +214,14 @@ fn string_factory_aliases_infer_the_primitive_result_type() {
     let mut checked = 0;
     for statement in &program.statements {
         let Stmt::Let {
-            name, initializer, ..
+            pattern,
+            initializer,
+            ..
         } = statement
         else {
+            continue;
+        };
+        let Some((name, ..)) = pattern.simple_binding() else {
             continue;
         };
         assert!(
@@ -326,12 +331,17 @@ fn self_factories_retain_contextual_and_declared_generic_result_types() {
     );
     for statement in &program.statements {
         let Stmt::Let {
-            name, initializer, ..
+            pattern,
+            initializer,
+            ..
         } = statement
         else {
             continue;
         };
-        let expected = match name.as_str() {
+        let Some((name, ..)) = pattern.simple_binding() else {
+            continue;
+        };
+        let expected = match name {
             "entries" => named("HashMap", vec![Type::I32, Type::Bool]),
             _ => named("Vec", vec![Type::I32]),
         };

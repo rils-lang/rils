@@ -46,7 +46,13 @@ pub enum MatchPattern<O, B, L> {
     },
 }
 
-pub type ResolvedPattern = MatchPattern<NominalOwner, String, Literal>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedBinding {
+    pub name: String,
+    pub mutable: bool,
+}
+
+pub type ResolvedPattern = MatchPattern<NominalOwner, ResolvedBinding, Literal>;
 
 impl<O, B, L> MatchPattern<O, B, L> {
     pub fn has_binding(&self) -> bool {
@@ -138,12 +144,25 @@ pub(super) fn resolve(
     };
     Ok(match pattern {
         Pattern::Wildcard { .. } | Pattern::Rest { .. } => MatchPattern::Wildcard,
-        Pattern::Binding { name, .. } if declarations.variant(name, module).is_some() => {
-            positional(name, None)?
-        }
-        Pattern::Binding { name, .. } => MatchPattern::Binding(name.clone()),
-        Pattern::At { name, pattern, .. } => MatchPattern::At {
-            binding: name.clone(),
+        Pattern::Binding {
+            name,
+            mutable: false,
+            ..
+        } if declarations.variant(name, module).is_some() => positional(name, None)?,
+        Pattern::Binding { name, mutable, .. } => MatchPattern::Binding(ResolvedBinding {
+            name: name.clone(),
+            mutable: *mutable,
+        }),
+        Pattern::At {
+            name,
+            mutable,
+            pattern,
+            ..
+        } => MatchPattern::At {
+            binding: ResolvedBinding {
+                name: name.clone(),
+                mutable: *mutable,
+            },
             pattern: Box::new(child(pattern)?),
         },
         Pattern::Or { patterns, .. } => {

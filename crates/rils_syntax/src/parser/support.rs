@@ -58,19 +58,26 @@ impl Parser<'_> {
     }
 
     pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
+        if self.take(&TokenKind::Let).is_some() {
+            let pattern = self.pattern()?;
+            self.expect(&TokenKind::Equal, "expected `=` after `if let` pattern")?;
+            let value = self.expression()?;
+            let then_branch = self.block("expected `{` after `if let` expression")?;
+            let else_branch = self.parse_else_branch()?;
+            let end = else_branch
+                .as_ref()
+                .map_or(then_branch.span, |branch| branch.span());
+            return Ok(Expr::IfLet {
+                pattern: Box::new(pattern),
+                value: Box::new(value),
+                then_branch,
+                else_branch,
+                span: start.merge(end),
+            });
+        }
         let condition = self.expression()?;
         let then_branch = self.block("expected `{` after `if` condition")?;
-        let else_branch = if self.take(&TokenKind::Else).is_some() {
-            if let Some(if_token) = self.take(&TokenKind::If) {
-                Some(Box::new(self.if_expression(if_token.span)?))
-            } else {
-                Some(Box::new(Expr::Block(
-                    self.block("expected `{` or `if` after `else`")?,
-                )))
-            }
-        } else {
-            None
-        };
+        let else_branch = self.parse_else_branch()?;
         let end = else_branch
             .as_ref()
             .map_or(then_branch.span, |branch| branch.span());
@@ -80,6 +87,20 @@ impl Parser<'_> {
             else_branch,
             span: start.merge(end),
         })
+    }
+
+    fn parse_else_branch(&mut self) -> Result<Option<Box<Expr>>, ParseError> {
+        if self.take(&TokenKind::Else).is_some() {
+            if let Some(if_token) = self.take(&TokenKind::If) {
+                Ok(Some(Box::new(self.if_expression(if_token.span)?)))
+            } else {
+                Ok(Some(Box::new(Expr::Block(
+                    self.block("expected `{` or `if` after `else`")?,
+                ))))
+            }
+        } else {
+            Ok(None)
+        }
     }
 
     pub(super) fn block(&mut self, message: &str) -> Result<Block, ParseError> {

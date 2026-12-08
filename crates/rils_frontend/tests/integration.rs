@@ -38,6 +38,7 @@ mod native_self_factories;
 mod native_type_reexports;
 mod ownership_diagnostics;
 mod partial_eq_constraints;
+mod pattern_sugar_and_destructuring;
 mod prelude_scope;
 mod project_cache;
 mod project_defaults;

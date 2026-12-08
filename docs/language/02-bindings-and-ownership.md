@@ -20,6 +20,18 @@ let mut count: i32 = 0;
 count = count + 1;
 ```
 
+局部 `let` 同样支持不可反驳模式解构（元组、定长数组、结构体、单变体枚举、通配符 `_` 与 `@` 绑定），以及需要处理可反驳模式的 `let ... else`（`else` 块必须通过 `return`、`break`、`continue` 或无限循环发散，且不能访问模式中引入的绑定）；模式中的每个绑定都可单独加 `mut`：
+
+```rust
+let (mut left, right) = (10, 20);
+let Point { mut x, y } = point;
+let Some(value) = opt else {
+    return 0;
+};
+```
+
+解构 `&mut` 结构体或元组（如 `let (a, b) = &mut pair;`、`let Point { x, y } = &mut p;`）会按不相交字段拆分可变借用，并在各子绑定 NLL 最后使用点释放原绑定；`let ... else` 匹配失败时会在进入 `else` 块前释放临时 scrutinee 持有的借用租约。`const` 与 `static` 仅允许单个标识符绑定且不支持 `else`。
+
 内部作用域可以遮蔽外部变量。函数采用词法作用域，嵌套函数可以捕获外部绑定。
 
 ### 所有权、移动与局部引用

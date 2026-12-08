@@ -362,13 +362,19 @@ impl<'a> Resolver<'a> {
                 self.module_path.pop();
             }
             Stmt::Let {
+                pattern,
                 type_annotation,
                 initializer,
+                else_branch,
                 span,
                 ..
             } => {
+                self.resolve_pattern(pattern);
                 self.resolve_optional_type(type_annotation.as_ref(), *span);
                 self.resolve_expression(initializer);
+                if let Some(else_branch) = else_branch {
+                    self.resolve_block(else_branch);
+                }
             }
             Stmt::Function {
                 parameters,
@@ -452,8 +458,24 @@ impl<'a> Resolver<'a> {
                 self.resolve_expression(condition);
                 self.resolve_block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
+                self.resolve_expression(value);
+                self.resolve_block(body);
+            }
             Stmt::Loop { body, .. } => self.resolve_block(body),
-            Stmt::For { iterable, body, .. } => {
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
                 self.resolve_expression(iterable);
                 self.resolve_block(body);
             }
@@ -616,6 +638,20 @@ impl<'a> Resolver<'a> {
                 ..
             } => {
                 self.resolve_expression(condition);
+                self.resolve_block(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.resolve_expression(else_branch);
+                }
+            }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
+                self.resolve_expression(value);
                 self.resolve_block(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.resolve_expression(else_branch);

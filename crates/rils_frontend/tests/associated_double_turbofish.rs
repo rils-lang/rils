@@ -40,8 +40,15 @@ fn frontend_infers_types_for_dual_owner_and_method_turbofish_calls() {
             .iter()
             .find_map(|statement| match statement {
                 Stmt::Let {
-                    name, initializer, ..
-                } if name == binding => Some(initializer),
+                    pattern,
+                    initializer,
+                    ..
+                } if pattern
+                    .simple_binding()
+                    .is_some_and(|(name, ..)| name == binding) =>
+                {
+                    Some(initializer)
+                }
                 _ => None,
             })
             .unwrap_or_else(|| panic!("missing binding `{binding}`"));
