@@ -108,6 +108,11 @@ impl<'a> FunctionLowerer<'a> {
             if let Some(callable) = self.source_trait_callable(&target, &qualified_trait, member) {
                 return self.direct_function_call(callable.function, expression, callee, arguments);
             }
+            if let Some(expr) =
+                self.lower_numeric_conversion(&target, &qualified_trait, member, arguments, *span)?
+            {
+                return Ok(expr);
+            }
             if let Type::Named { name, .. } = &resolved_trait
                 && let Some(trait_name) = rils_frontend::standard_library::builtin_trait_name(name)
                 && let Some(declaration) =
@@ -272,6 +277,11 @@ impl<'a> FunctionLowerer<'a> {
             {
                 return Ok(call);
             }
+            if let Some(call) =
+                self.concrete_associated_trait_call(expression, callee, &segments, arguments)?
+            {
+                return Ok(call);
+            }
             if let Some(symbol) = self.native_associated_symbol(&segments, callee) {
                 return Ok(HirExpression::CallNative {
                     symbol: symbol.to_owned(),
@@ -341,7 +351,7 @@ impl<'a> FunctionLowerer<'a> {
                 .expression_type(object)
                 .is_some_and(|ty| self.declaration_types.has_field(&ty, name))
         {
-            let concrete_call = self.concrete_builtin_call(object, name);
+            let concrete_call = self.concrete_builtin_call(object, name, arguments, expression);
             let resolved_call = self
                 .typeck_results
                 .resolved_call(expression_id)

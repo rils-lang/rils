@@ -2,7 +2,7 @@
 
 空集合可从后续方法实参推导元素类型，例如 `let mut values = Vec::new(); values.push(42i32);`。内层同名变量独立推导；冲突的元素类型会报错。完整路径构造（如 `std::collections::BinaryHeap::new()`）同样接受绑定的类型标注。
 
-通用拥有型迭代器使用 `Iter<T>`，通过 `Iterator` trait 提供 `map`、`filter`、`rev`、`collect_vec` 等默认方法。字节码中的普通函数、绑定方法和捕获函数保留回调签名，泛型返回类型可由回调确定。
+通用拥有型迭代器使用 `Iter<T>`，通过 `Iterator` trait 提供 `map`、`filter`、`rev`、`collect`、`collect_vec` 等默认方法。字节码中的普通函数、绑定方法和捕获函数保留回调签名，泛型返回类型可由回调确定。
 
 原生 `Option<T>` / `Result<T, E>` 的嵌套字段和模式绑定保留具体类型及原生存储。
 拥有型模式先确认整条分支匹配成功，再移动绑定的非 Copy 负载；借用模式保持原对象的引用。
@@ -218,9 +218,34 @@ let characters = "R世".chars().count(); // 2
 其中 `trim`/`trim_start`/`trim_end` 返回零拷贝 `&str`，`strip_prefix`/`strip_suffix`/`get(start..end)` 返回 `Option<&str>`，`split_once` 返回 `Option<(&str, &str)>`；`to_lowercase`/`to_uppercase`/`repeat`/`replace`/`to_string` 返回新的拥有型 `string`。`chars()` 产生 `Iter<char>`，`bytes()` 产生 `Iter<u8>`，`lines()` 和 `split(pattern)` 产生零拷贝 `Iter<&str>`；四者均按 Rust 借用语义绑定 receiver 来源（迭代器存活期间禁止移动或修改局部 `string`，并在最后使用点经 NLL 释放），且可直接用于 `for`。
 
 `Iterator` 支持 `next/nth/count/last`，可通过 `take/skip/rev/enumerate` 继续组成迭代器，通过
-`map/filter/filter_map` 转换或筛选，通过 `fold/for_each/any/all/find/position` 聚合和查询，或通过
-`collect_vec()` 收集为 `Vec<T>`。实现 `Iterator` 时必须声明 `Item` 并实现 `next`；上述其他方法均提供默认行为，也可以在 impl 中按原签名重写。它们的元素类型由 `Item` 决定，不要求它是类型的第一个泛型参数。`any/all/find/position`
+`map/filter/filter_map` 转换或筛选，通过 `fold/for_each/any/all/find/position` 聚合和查询，通过
+`collect<B: FromIterator<Self::Item>>(self) -> B` 收集为任意实现 `FromIterator` 的目标集合或 `string`（如 `let v: Vec<i32> = (0..4).collect();` 或 `(0..4).collect::<BTreeSet<i32>>()`），也继续提供 `collect_vec()` 便捷方法。实现 `Iterator` 时必须声明 `Item` 并实现 `next`；上述其他方法均提供默认行为，也可以在 impl 中按原签名重写。它们的元素类型由 `Item` 决定，不要求它是类型的第一个泛型参数。`any/all/find/position`
 会短路。`filter/find` 的谓词接收 `&T`，筛选拥有型非 Copy 元素时不需要 Clone。
+
+### 标准集合转换（`From` / `FromIterator` / `Extend`）
+
+标准库集合、`string`、`Option<T>` 与 `Box<T>` 统一实现了 `From`、`FromIterator` 与 `Extend`：
+
+- **`From` / `Into`**：
+  - `string`：`From<&str>`、`From<&string>`、`From<char>`；
+  - `Option<T>`：`From<T>`（包装为 `Some(value)`）；`Box<T>`：`From<T>`（等价 `Box::new(value)`）；
+  - `Vec<T>`：`From<[T; N]>`、`From<&[T]>`（要求 `T: Clone`）、`From<VecDeque<T>>`、`From<BinaryHeap<T>>`；
+  - `VecDeque<T>`：`From<[T; N]>`、`From<Vec<T>>`；
+  - `BinaryHeap<T>`（`T: Ord`）：`From<[T; N]>`、`From<Vec<T>>`；
+  - `HashMap<K, V>`（`K: Eq + Hash`）与 `BTreeMap<K, V>`（`K: Ord`）：`From<[(K, V); N]>`；
+  - `HashSet<T>`（`T: Eq + Hash`）与 `BTreeSet<T>`（`T: Ord`）：`From<[T; N]>`。
+- **`FromIterator`（配合 `Type::from_iter(...)` 或 `iter.collect::<B>()`）与 `Extend`（`collection.extend(iter)`）**：
+  - `Vec<T>`、`VecDeque<T>`、`BinaryHeap<T>`（`T: Ord`）、`HashSet<T>`（`T: Eq + Hash`）、`BTreeSet<T>`（`T: Ord`）按元素类型 `T` 实现；
+  - `HashMap<K, V>`（`K: Eq + Hash`）与 `BTreeMap<K, V>`（`K: Ord`）按键值对 `(K, V)` 实现；
+  - `string` 对 `char`、`&str` 与 `string` 三种元素类型分别实现 `FromIterator` 与 `Extend`，可根据传入迭代器的 `Item` 类型自动消歧（如 `s.extend(['!', '?'])`、`s.extend(["a", "b"])`、`words.collect::<string>()`）。
+
+```rust
+let doubled = (1i32..5i32).collect::<Vec<i32>>();
+let mut tags = BTreeSet::from([3, 1, 2]);
+tags.extend([4, 2]);
+let mut text = string::from("rils");
+text.extend(['!', '?']);
+```
 
 除 `next/nth` 会推进现有迭代器外，上述方法会消费 receiver。`take/skip/rev/enumerate/map/filter/filter_map` 的返回类型是 `Iter<...>`，与产生的新迭代器一致，不再是原 receiver 的 `Self`。数组和 Vec 的拥有型 `into_iter()` 接管原有元素存储，并在调用 `next()` 时逐项移出；`iter()` / `iter_mut()` 借用元素，保留原集合的长度和索引。字符串的 `chars/bytes/lines/split` 与 `Iterator` 的 `take/skip/enumerate/map/filter/filter_map` 均为按需惰性拉取适配器，不会在构造时预先收集元素；`last()` 也在 O(1) 额外空间内逐项扫描。目前仅 `rev()` 仍会在内部收集元素以便逆序产出。这些默认行为（含原生惰性适配器与 Rils 默认方法体）由标准库的 trait 声明统一导出，解释器与字节码 VM 共享一致语义，并继续支持在用户 `impl Iterator` 中按原签名覆盖。
 

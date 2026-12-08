@@ -175,14 +175,14 @@ pub(super) fn validate_generic_bounds_with_templates(
             let bound = environment
                 .borrow()
                 .resolve_declaration_type(&bound.substitute(substitutions));
-            let Type::Named {
-                name: bound_name, ..
-            } = &bound
-            else {
-                return Err(RuntimeError::new(
-                    format!("invalid trait bound `{bound}`"),
-                    span,
-                ));
+            let bound_name = match &bound {
+                Type::Named { name, .. } | Type::ConstrainedTrait { name, .. } => name.as_str(),
+                _ => {
+                    return Err(RuntimeError::new(
+                        format!("invalid trait bound `{bound}`"),
+                        span,
+                    ));
+                }
             };
             let trait_value = environment.borrow().get_declaration(bound_name);
             if !matches!(trait_value, Some(crate::value::Declaration::TraitType(_))) {
@@ -316,6 +316,11 @@ fn type_implements_trait_bound(
     templates: &[(&Type, &Value)],
     environment: &EnvironmentRef,
 ) -> bool {
+    if matches!(bound, Type::ConstrainedTrait { .. }) {
+        return environment
+            .borrow()
+            .implements_declared_trait(actual, bound);
+    }
     let Type::Named { name, arguments } = bound else {
         return false;
     };

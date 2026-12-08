@@ -149,7 +149,7 @@ fn is_runtime(name: &str) -> bool {
         .is_some_and(|item| item.backend == rils_builtins::BuiltinBackend::Runtime)
 }
 
-pub(super) fn associated_types(
+pub(crate) fn associated_types(
     declaration: &'static rils_builtins::BuiltinDeclaration,
 ) -> &'static HashMap<(String, String), crate::types::Type> {
     type AssociatedTypes = HashMap<(String, String), crate::types::Type>;

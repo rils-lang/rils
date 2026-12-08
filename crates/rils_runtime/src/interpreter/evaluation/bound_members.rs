@@ -6,9 +6,16 @@ impl Interpreter {
         &mut self,
         callee: &Expr,
         arguments: &[Expr],
+        expected: Option<&Type>,
         environment: &EnvironmentRef,
     ) -> Result<Option<Value>, RuntimeError> {
-        let Expr::Member { object, name, span } = callee else {
+        let Expr::Member {
+            object,
+            name,
+            arguments: method_explicit,
+            span,
+        } = callee
+        else {
             return Ok(None);
         };
         let Some(target) = self.constructor_type(object, environment)? else {
@@ -21,36 +28,48 @@ impl Interpreter {
             .resolve_member_target(&target, name);
         let borrowed =
             (matches!(original, Type::Reference { .. }) && original != target) || crossed_deref;
-        {
+        let has_builtin_return_or_multi = {
             let environment = environment.borrow();
             let declarations = environment.declaration_types();
-            let Some(candidates) = declarations.member_candidates(&target, name) else {
-                return Ok(None);
-            };
-            if !candidates.windows(2).all(|pair| matches!((&pair[0].0, &pair[1].0), (Type::Named { name: left, .. }, Type::Named { name: right, .. }) if left == right)) {
+            let is_return_inferred = matches!(name.as_str(), "into" | "try_into")
+                && !declarations.has_inherent_method(&target, name);
+            if is_return_inferred {
+                true
+            } else if let Some(candidates) = declarations.member_candidates(&target, name) {
+                if !candidates.windows(2).all(|pair| {
+                    matches!(
+                        (&pair[0].0, &pair[1].0),
+                        (Type::Named { name: left, .. }, Type::Named { name: right, .. })
+                            if left == right
+                    )
+                }) {
+                    return Ok(None);
+                }
+                if candidates.len() == 1
+                    && (candidates.iter().any(|(_, result)| {
+                        *result == rils_frontend::semantic::TraitObligation::Satisfied
+                    }) || candidates
+                        .iter()
+                        .all(|(required, _)| required.is_concrete_type()))
+                {
+                    return Ok(None);
+                }
+                false
+            } else {
                 return Ok(None);
             }
-            if candidates.len() == 1
-                && (candidates.iter().any(|(_, result)| {
-                    *result == rils_frontend::semantic::TraitObligation::Satisfied
-                }) || candidates
-                    .iter()
-                    .all(|(required, _)| required.is_concrete_type()))
-            {
-                return Ok(None);
-            }
-        }
-        let arguments = arguments
+        };
+        let arg_types = arguments
             .iter()
             .map(|argument| self.constructor_type(argument, environment))
             .collect::<Result<Option<Vec<_>>, _>>()?;
-        let Some(arguments) = arguments else {
+        let Some(arg_types) = arg_types else {
             return Ok(None);
         };
         let candidates = environment
             .borrow()
             .declaration_types()
-            .member_call_candidates(&target, name, &arguments);
+            .member_call_candidates_with_result(&target, name, &arg_types, expected);
         let [(required, _)] = candidates.as_slice() else {
             if candidates.len() > 1 {
                 return Err(RuntimeError::new(
@@ -62,11 +81,16 @@ impl Interpreter {
             }
             return Ok(None);
         };
-        if environment
+        let has_source = environment
             .borrow()
             .source_trait_method(&target, required, name)
-            .is_none()
-        {
+            .is_some();
+        let has_builtin = environment
+            .borrow()
+            .declaration_types()
+            .builtin_impl_method(&target, Some(required), name)
+            .is_some();
+        if !has_source && !has_builtin && !has_builtin_return_or_multi {
             return Ok(None);
         }
         let mode = environment
@@ -87,8 +111,26 @@ impl Interpreter {
             target: Some(target),
             environment: environment.clone(),
         };
-        self.bind_qualified_trait_method(&selector, &receiver, *span)
-            .map(Some)
+        let bound = self.bind_qualified_trait_method(&selector, &receiver, *span)?;
+        if !method_explicit.is_empty()
+            && let Some(method) = bound.as_callable::<crate::value::BoundMethod>()
+        {
+            let specialized = self.specialize_user_function(
+                method.function.clone(),
+                None,
+                method_explicit,
+                environment,
+                *span,
+            )?;
+            let function = specialized
+                .into_callable::<UserFunction>()
+                .expect("specialized user function");
+            return Ok(Some(Value::from_callable(Rc::new(BoundMethod {
+                receiver: method.receiver.clone(),
+                function,
+            }))));
+        }
+        Ok(Some(bound))
     }
 
     pub(super) fn evaluate_bound_member(
@@ -112,7 +154,7 @@ impl Interpreter {
         let raw = &raw_target;
         let borrowed =
             (matches!(original, Type::Reference { .. }) && original != raw) || crossed_deref;
-        let target = expand_source_type(raw, environment, span)?;
+        let target = expand_resolved_type(raw, environment, span)?;
         let mut candidates = environment
             .borrow()
             .generic_member_candidates(raw, member)

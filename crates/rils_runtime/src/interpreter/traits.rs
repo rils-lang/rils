@@ -235,6 +235,20 @@ fn optional_types_compatible(expected: Option<&Type>, actual: Option<&Type>) -> 
 }
 
 fn trait_types_compatible(expected: &Type, actual: &Type) -> bool {
+    let normalize_builtin = |ty: &Type| -> Option<Type> {
+        if let Type::Named { name, arguments } = ty
+            && let Some(builtin) = rils_frontend::standard_library::builtin_type_name(name)
+        {
+            return Type::from_builtin_name(builtin, arguments);
+        }
+        None
+    };
+    if let Some(normalized) = normalize_builtin(expected) {
+        return trait_types_compatible(&normalized, actual);
+    }
+    if let Some(normalized) = normalize_builtin(actual) {
+        return trait_types_compatible(expected, &normalized);
+    }
     match (expected, actual) {
         (Type::Unknown | Type::Variable(_), _) => true,
         (Type::Option(expected), Type::Option(actual)) => trait_types_compatible(expected, actual),
@@ -362,6 +376,21 @@ pub(super) fn substitute_self(value: &Type, target: &Type) -> Type {
                 .map(|argument| substitute_self(argument, target))
                 .collect(),
         },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| substitute_self(argument, target))
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| (item.clone(), substitute_self(ty, target)))
+                .collect(),
+        },
         Type::BoundVariable { name, bounds } => Type::BoundVariable {
             name: name.clone(),
             bounds: bounds
@@ -439,6 +468,26 @@ pub(super) fn substitute_associated(
                     .collect()
             }),
             return_type: Box::new(substitute_associated(return_type, target, associated_types)),
+        },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| substitute_associated(argument, target, associated_types))
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| {
+                    (
+                        item.clone(),
+                        substitute_associated(ty, target, associated_types),
+                    )
+                })
+                .collect(),
         },
         Type::Named { name, arguments } if name == "Self" && arguments.is_empty() => target.clone(),
         Type::Named { name, arguments } => Type::Named {

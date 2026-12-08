@@ -113,3 +113,31 @@ test("TextMate string and char rules highlight raw strings, hex/unicode escapes,
     "char literals must not allow line continuation"
   );
 });
+
+test("TextMate rules highlight conversion/collection traits and method turbofish", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const builtinTypesRule = grammar.repository.types.patterns.find(
+    rule => rule.name === "entity.name.type.rils" && rule.match.includes("Iterator")
+  );
+  assert.ok(builtinTypesRule, "builtin type/trait rule must exist");
+  const typePattern = new RegExp(builtinTypesRule.match, "u");
+  for (const name of ["From", "Into", "TryFrom", "TryInto", "FromIterator", "Extend", "convert", "iter"]) {
+    assert.ok(typePattern.test(name), `builtin trait/module \`${name}\` should be highlighted`);
+  }
+
+  const memberRule = grammar.repository.functions.patterns.find(
+    rule => rule.name === "entity.name.function.member.rils"
+  );
+  assert.ok(memberRule, "member call rule must exist");
+  const memberPattern = new RegExp(memberRule.match, "u");
+  for (const [sample, expected] of [
+    ["iter.collect::<Vec<i32>>()", "collect"],
+    ["iter.collect :: <HashSet<string>>()", "collect"],
+    ["x.into()", "into"],
+  ]) {
+    const match = sample.match(memberPattern);
+    assert.ok(match, `expected member rule to match \`${sample}\``);
+    assert.equal(match[0], expected);
+  }
+});

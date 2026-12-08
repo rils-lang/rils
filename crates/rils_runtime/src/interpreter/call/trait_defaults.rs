@@ -204,6 +204,15 @@ impl Interpreter {
                 parameter.type_annotation = Some(argument_types.next()?);
             }
         }
+        let live_declarations = self.globals.borrow().declaration_types();
+        let mut generic_parameters = method.generic_parameters.clone();
+        for parameter in &mut generic_parameters {
+            parameter.bounds = parameter
+                .bounds
+                .iter()
+                .map(|bound| live_declarations.resolve_canonical(bound))
+                .collect();
+        }
         let body = method.body.clone().expect("default method has a body");
         let program = crate::ast::Program {
             statements: vec![crate::ast::Stmt::Function {
@@ -211,7 +220,7 @@ impl Interpreter {
                 attributes: Vec::new(),
                 name: method.name.clone(),
                 name_span: method.name_span,
-                generic_parameters: method.generic_parameters.clone(),
+                generic_parameters: generic_parameters.clone(),
                 parameters: parameters.clone(),
                 return_type: Some(return_type.clone()),
                 span: body.span,
@@ -222,7 +231,7 @@ impl Interpreter {
             macros: Vec::new(),
             generated_sources: Vec::new(),
         };
-        let analysis = rils_frontend::analysis::analyze_program(&program);
+        let analysis = self.analyze_program(&program);
         let crate::ast::Stmt::Function { body, .. } = &program.statements[0] else {
             unreachable!()
         };
@@ -238,7 +247,7 @@ impl Interpreter {
             owner_type: None,
             owner_parameter_count: 0,
             name: format!("{}::{name}", key.trait_instance),
-            generic_parameters: method.generic_parameters.clone(),
+            generic_parameters,
             parameters,
             return_type: Some(return_type),
             body: function_body,

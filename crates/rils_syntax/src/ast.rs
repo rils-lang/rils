@@ -691,6 +691,7 @@ pub enum Expr {
     Member {
         object: Box<Expr>,
         name: String,
+        arguments: Vec<Type>,
         span: Span,
     },
     Index {

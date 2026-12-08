@@ -66,9 +66,43 @@ impl<'a> FunctionLowerer<'a> {
             }
             _ => return Ok(None),
         };
-        let Some((implementation, receiver)) =
-            self.declaration_types
-                .builtin_impl_method(&target, required.as_ref(), member)
+        let Some((implementation, receiver)) = self
+            .declaration_types
+            .builtin_impl_method(&target, required.as_ref(), member)
+            .or_else(|| {
+                let candidates = if object.is_some() {
+                    self.declaration_types
+                        .member_call_candidates_with_result(
+                            &target,
+                            member,
+                            &parameters,
+                            Some(&return_type),
+                        )
+                        .into_iter()
+                        .map(|(trait_ty, _)| (target.clone(), trait_ty))
+                        .collect::<Vec<_>>()
+                } else {
+                    self.declaration_types
+                        .associated_trait_call_candidates(
+                            &target,
+                            member,
+                            &parameters,
+                            Some(&return_type),
+                        )
+                        .into_iter()
+                        .map(|(resolved_target, trait_ty, _)| (resolved_target, trait_ty))
+                        .collect::<Vec<_>>()
+                };
+                if let [(resolved_target, trait_ty)] = candidates.as_slice() {
+                    self.declaration_types.builtin_impl_method(
+                        resolved_target,
+                        Some(trait_ty),
+                        member,
+                    )
+                } else {
+                    None
+                }
+            })
         else {
             return Ok(None);
         };
@@ -80,12 +114,14 @@ impl<'a> FunctionLowerer<'a> {
             ));
         };
         let mut actual = parameters;
-        let receiver = match receiver {
+        let receiver = receiver.map(|receiver| match receiver {
             rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
             rils_builtins::ReceiverMode::Shared => ReceiverMode::Reference { mutable: false },
             rils_builtins::ReceiverMode::Mutable => ReceiverMode::Reference { mutable: true },
-        };
-        if object.is_some() {
+        });
+        if object.is_some()
+            && let Some(receiver) = receiver
+        {
             actual.insert(
                 0,
                 match receiver {
@@ -97,25 +133,33 @@ impl<'a> FunctionLowerer<'a> {
                 },
             );
         }
+        let explicit = match expression {
+            Expr::Member { arguments, .. } | Expr::GenericPath { arguments, .. } => {
+                arguments.as_slice()
+            }
+            _ => &[],
+        };
         let function = self.instantiate_function(
             function,
             &actual,
             Some(&return_type),
-            &[],
+            explicit,
             expression.span(),
         )?;
-        Ok(Some(if let Some(object) = object {
-            HirExpression::BindMethod {
-                function,
-                receiver: Box::new(self.method_receiver(object, receiver)?),
-                span: expression.span(),
-            }
-        } else {
-            HirExpression::Function {
-                function,
-                span: expression.span(),
-            }
-        }))
+        Ok(Some(
+            if let (Some(object), Some(receiver)) = (object, receiver) {
+                HirExpression::BindMethod {
+                    function,
+                    receiver: Box::new(self.method_receiver(object, receiver)?),
+                    span: expression.span(),
+                }
+            } else {
+                HirExpression::Function {
+                    function,
+                    span: expression.span(),
+                }
+            },
+        ))
     }
 
     pub(super) fn instantiate_builtin_impls(
@@ -126,7 +170,10 @@ impl<'a> FunctionLowerer<'a> {
     ) -> Result<(), CompileError> {
         for declaration in rils_frontend::builtin_impls() {
             let mut bindings = HashMap::new();
-            if crate::types::infer_generic_arguments(&declaration.target, target, &mut bindings)
+            let declared_target = self
+                .declaration_types
+                .resolve(&declaration.target, &declaration.module);
+            if crate::types::infer_generic_arguments(&declared_target, target, &mut bindings)
                 .is_err()
             {
                 continue;
@@ -135,6 +182,21 @@ impl<'a> FunctionLowerer<'a> {
                 .declaration_types
                 .resolve(&declaration.trait_type, &declaration.module)
                 .substitute(&bindings);
+            if !required.is_concrete_type() {
+                continue;
+            }
+            let builtin_trait = match &required {
+                Type::Named { name, .. } => {
+                    rils_frontend::standard_library::builtin_trait_name(name)
+                }
+                _ => None,
+            };
+            if matches!(
+                builtin_trait,
+                Some("From" | "Into" | "TryFrom" | "TryInto" | "FromIterator" | "Extend")
+            ) {
+                continue;
+            }
             if implementations.iter().any(|entry| {
                 entry.target == target.to_string() && entry.trait_name == required.to_string()
             }) {
@@ -151,9 +213,12 @@ impl<'a> FunctionLowerer<'a> {
                 {
                     continue;
                 }
-                let Some(specialized) =
-                    rils_frontend::specialize_builtin_impl(declaration.id, target, &method.name)
-                else {
+                let Some(specialized) = rils_frontend::specialize_builtin_impl(
+                    declaration.id,
+                    target,
+                    Some(&required),
+                    &method.name,
+                ) else {
                     continue;
                 };
                 let name = rils_frontend::builtin_impl_function_name(declaration.id, &method.name);

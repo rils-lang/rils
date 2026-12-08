@@ -98,8 +98,57 @@ impl<'a> ImplMatcher<'a> {
                 Type::Slice(element),
                 Type::Array {
                     element: actual, ..
+                }
+                | Type::ArrayParameter {
+                    element: actual, ..
                 },
-            ) => self.matches(element, actual),
+            ) => self.argument_matches(element, actual),
+            (Type::Str, Type::String) => true,
+            (Type::Integer(_), Type::IntegerInference(_) | Type::IntegerVariable(_)) => true,
+            (Type::Float(_), Type::FloatInference(_) | Type::FloatVariable(_)) => true,
+            (
+                Type::Array { element, length },
+                Type::Array {
+                    element: actual,
+                    length: count,
+                },
+            ) => length == count && self.argument_matches(element, actual),
+            (
+                Type::ArrayParameter { element, length },
+                Type::Array {
+                    element: actual,
+                    length: count,
+                },
+            ) if self.parameter(length, true) => {
+                self.bind(length, &Type::ConstUsize(*count))
+                    && self.argument_matches(element, actual)
+            }
+            (Type::Tuple(pattern), Type::Tuple(actual)) => {
+                pattern.len() == actual.len()
+                    && pattern
+                        .iter()
+                        .zip(actual)
+                        .all(|(p, a)| self.argument_matches(p, a))
+            }
+            (Type::Option(pattern), Type::Option(actual))
+            | (Type::Slice(pattern), Type::Slice(actual)) => self.argument_matches(pattern, actual),
+            (Type::Result(ok, err), Type::Result(actual_ok, actual_err)) => {
+                self.argument_matches(ok, actual_ok) && self.argument_matches(err, actual_err)
+            }
+            (
+                Type::Named { name, arguments },
+                Type::Named {
+                    name: actual_name,
+                    arguments: actual,
+                },
+            ) => {
+                name == actual_name
+                    && arguments.len() == actual.len()
+                    && arguments
+                        .iter()
+                        .zip(actual)
+                        .all(|(p, a)| self.argument_matches(p, a))
+            }
             _ => self.matches(expected, actual),
         }
     }
@@ -161,6 +210,26 @@ impl<'a> ImplMatcher<'a> {
                     arguments: actual,
                 },
             ) => name == actual_name && self.list(arguments, actual),
+            (
+                Type::ConstrainedTrait {
+                    name,
+                    arguments,
+                    bindings,
+                },
+                Type::ConstrainedTrait {
+                    name: actual_name,
+                    arguments: actual,
+                    bindings: actual_bindings,
+                },
+            ) => {
+                name == actual_name
+                    && self.list(arguments, actual)
+                    && bindings.len() == actual_bindings.len()
+                    && bindings
+                        .iter()
+                        .zip(actual_bindings)
+                        .all(|((k1, v1), (k2, v2))| k1 == k2 && self.matches(v1, v2))
+            }
             (
                 Type::Function {
                     parameters,

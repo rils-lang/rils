@@ -87,6 +87,27 @@ pub fn infer_generic_arguments(
             },
         ) if name == actual_name => infer_list(arguments, actual, bindings),
         (
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings: expected_bindings,
+            },
+            Type::ConstrainedTrait {
+                name: actual_name,
+                arguments: actual,
+                bindings: actual_bindings,
+            },
+        ) if name == actual_name && expected_bindings.len() == actual_bindings.len() => {
+            infer_list(arguments, actual, bindings)?;
+            for (assoc, expected_ty) in expected_bindings {
+                let Some((_, actual_ty)) = actual_bindings.iter().find(|(k, _)| k == assoc) else {
+                    return Err(format!("missing associated type binding `{assoc}`"));
+                };
+                infer_generic_arguments(expected_ty, actual_ty, bindings)?;
+            }
+            Ok(())
+        }
+        (
             Type::Function {
                 parameters,
                 return_type,

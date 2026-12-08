@@ -12,6 +12,7 @@ mod collection_defaults;
 mod collection_inference;
 mod comparison_contracts;
 mod conditional_traits;
+mod convert_and_collect_traits;
 mod cross_file_inherent_impls;
 mod declaration_types;
 mod declared_calls;

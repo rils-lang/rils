@@ -33,6 +33,11 @@ pub enum TypePattern {
         path: &'static str,
         arguments: &'static [TypePattern],
     },
+    ConstrainedTrait {
+        path: &'static str,
+        arguments: &'static [TypePattern],
+        bindings: &'static [(&'static str, TypePattern)],
+    },
     Option(&'static TypePattern),
     Result {
         ok: &'static TypePattern,

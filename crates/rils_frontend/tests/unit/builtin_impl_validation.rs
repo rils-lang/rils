@@ -3,8 +3,9 @@ use super::*;
 #[test]
 fn exported_impl_contract_rejects_missing_unknown_and_duplicate_members() {
     let original = crate::builtin_impls()
-        .first()
-        .expect("exported source implementation");
+        .iter()
+        .find(|implementation| !implementation.associated_types.is_empty())
+        .expect("exported source implementation with associated type");
     assert_eq!(validate(original), Ok(()));
     let mut missing = original.clone();
     missing.methods.clear();

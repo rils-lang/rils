@@ -16,6 +16,7 @@ mod comparison_contracts;
 mod composite_clone_callbacks;
 mod conditional_copy;
 mod conditional_members;
+mod convert_and_collect_traits;
 mod cross_file_inherent_impls;
 mod declaration_bindings;
 mod declaration_shadowing;

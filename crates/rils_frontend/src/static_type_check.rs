@@ -417,13 +417,18 @@ impl<'a> Checker<'a> {
     }
 
     fn expression(&mut self, expression: &Expr) {
-        self.expression_with_call_arguments(expression, None);
+        self.expression_with_call_arguments(expression, None, None);
     }
 
-    fn expression_with_call_arguments(&mut self, expression: &Expr, arguments: Option<&[Expr]>) {
+    fn expression_with_call_arguments(
+        &mut self,
+        expression: &Expr,
+        arguments: Option<&[Expr]>,
+        call_result: Option<&Type>,
+    ) {
         self.check_constructor_application(expression);
         self.check_builtin_requirements(expression, None);
-        self.check_conditional_member(expression, arguments);
+        self.check_conditional_member(expression, arguments, call_result);
         if matches!(expression, Expr::GenericPath { .. }) {
             let result = match self.ty(expression) {
                 Type::Function { return_type, .. } => *return_type,
@@ -442,8 +447,22 @@ impl<'a> Checker<'a> {
             self.check_function_path_visibility(name, *span);
         }
         match expression {
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object,
+                name,
+                arguments,
+                span,
+            } => {
                 self.expression(object);
+                for ty in arguments {
+                    self.check_type_visibility(ty, *span);
+                    if let Some(error) = self
+                        .declaration_types
+                        .type_application_error(ty, &self.module_path)
+                    {
+                        self.diagnostic(error, *span);
+                    }
+                }
                 let object_type = self.ty(object);
                 self.check_field_access(
                     &object_type,
@@ -657,9 +676,10 @@ impl<'a> Checker<'a> {
                 arguments,
                 span,
             } => {
-                self.expression_with_call_arguments(callee, Some(arguments));
-                self.check_generic_call(callee, arguments, &self.ty(expression));
-                self.check_builtin_requirements(callee, Some((arguments, self.ty(expression))));
+                let call_ty = self.ty(expression);
+                self.expression_with_call_arguments(callee, Some(arguments), Some(&call_ty));
+                self.check_generic_call(callee, arguments, &call_ty);
+                self.check_builtin_requirements(callee, Some((arguments, call_ty)));
                 for argument in arguments {
                     self.expression(argument);
                 }
@@ -1049,6 +1069,23 @@ impl<'a> Checker<'a> {
                 };
             }
             Type::Named { name, arguments } => (name, arguments),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                return Type::ConstrainedTrait {
+                    name: name.clone(),
+                    arguments: arguments
+                        .iter()
+                        .map(|argument| self.expand(argument))
+                        .collect(),
+                    bindings: bindings
+                        .iter()
+                        .map(|(item, ty)| (item.clone(), self.expand(ty)))
+                        .collect(),
+                };
+            }
             _ => return ty.clone(),
         };
         if name == "Self"

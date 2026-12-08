@@ -10,15 +10,41 @@ use syn::{Error, FnArg, ImplItem, ItemImpl, Path, Type, fold::Fold};
 mod body_scope;
 
 pub(crate) fn is_source(item: &ItemImpl) -> syn::Result<bool> {
-    let markers = item
+    let source_markers = item
+        .attrs
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("rils_source_impl"))
+        .collect::<Vec<_>>();
+    let impl_markers = item
         .attrs
         .iter()
         .filter(|attribute| attribute.path().is_ident("rils_impl"))
         .collect::<Vec<_>>();
-    let Some(marker) = markers.first() else {
+    if !source_markers.is_empty() && !impl_markers.is_empty() {
+        return Err(Error::new_spanned(
+            source_markers[0],
+            "cannot combine #[rils_source_impl] with #[rils_impl]",
+        ));
+    }
+    if let Some(marker) = source_markers.first() {
+        if source_markers.len() != 1 {
+            return Err(Error::new_spanned(
+                marker,
+                "duplicate #[rils_source_impl] marker",
+            ));
+        }
+        if !matches!(marker.meta, syn::Meta::Path(_)) {
+            return Err(Error::new_spanned(
+                marker,
+                "#[rils_source_impl] does not accept arguments",
+            ));
+        }
+        return Ok(true);
+    }
+    let Some(marker) = impl_markers.first() else {
         return Ok(false);
     };
-    if markers.len() != 1 {
+    if impl_markers.len() != 1 {
         return Err(Error::new_spanned(marker, "duplicate #[rils_impl] marker"));
     }
     if !matches!(marker.meta, syn::Meta::Path(_)) {
@@ -34,7 +60,8 @@ pub(crate) fn is_source(item: &ItemImpl) -> syn::Result<bool> {
 
 pub(crate) struct Definition {
     item: ItemImpl,
-    target: syn::Ident,
+    target_param: Option<syn::Ident>,
+    explicit_source_marker: bool,
     pub(crate) id: String,
     pub(crate) module: String,
     pub(crate) source: String,
@@ -45,9 +72,13 @@ impl Definition {
         if !is_source(item)? {
             return Err(Error::new_spanned(
                 item,
-                "expected #[rils_impl] on a type parameter",
+                "expected #[rils_source_impl] or #[rils_impl] on a type parameter",
             ));
         }
+        let explicit_source_marker = item
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("rils_source_impl"));
         let Some((None, _, _)) = &item.trait_ else {
             return Err(Error::new_spanned(
                 item,
@@ -61,46 +92,76 @@ impl Definition {
             ));
         }
         if let Some(attribute) = item.attrs.iter().find(|attribute| {
-            !attribute.path().is_ident("doc") && !attribute.path().is_ident("rils_impl")
+            !attribute.path().is_ident("doc")
+                && !attribute.path().is_ident("rils_impl")
+                && !attribute.path().is_ident("rils_source_impl")
         }) {
             return Err(Error::new_spanned(
                 attribute,
                 "unsupported source implementation attribute",
             ));
         }
-        let Type::Path(target) = item.self_ty.as_ref() else {
+        if item.generics.where_clause.is_some() {
+            return Err(Error::new_spanned(
+                &item.generics,
+                "source implementation does not support where clauses",
+            ));
+        }
+        let mut impl_param_names = Vec::new();
+        for param in &item.generics.params {
+            match param {
+                syn::GenericParam::Type(parameter) => {
+                    if parameter.default.is_some()
+                        || !parameter.bounds.iter().all(|bound| {
+                            matches!(bound,
+                                syn::TypeParamBound::Trait(bound)
+                                    if matches!(bound.modifier, syn::TraitBoundModifier::None)
+                                        && bound.lifetimes.is_none())
+                        })
+                    {
+                        return Err(Error::new_spanned(
+                            parameter,
+                            "source implementation type parameters support only positive inline trait bounds without defaults",
+                        ));
+                    }
+                    impl_param_names.push(parameter.ident.to_string());
+                }
+                syn::GenericParam::Const(parameter) => {
+                    if parameter.default.is_some()
+                        || !matches!(&parameter.ty, Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident("usize"))
+                    {
+                        return Err(Error::new_spanned(
+                            parameter,
+                            "source implementation const parameters must be `const N: usize` without defaults",
+                        ));
+                    }
+                    impl_param_names.push(parameter.ident.to_string());
+                }
+                syn::GenericParam::Lifetime(lifetime) => {
+                    return Err(Error::new_spanned(
+                        lifetime,
+                        "source implementation does not support lifetime parameters",
+                    ));
+                }
+            }
+        }
+        let target_param = match item.self_ty.as_ref() {
+            Type::Path(target)
+                if target.qself.is_none()
+                    && target.path.get_ident().is_some_and(|name| {
+                        item.generics
+                            .type_params()
+                            .any(|parameter| parameter.ident == *name)
+                    }) =>
+            {
+                target.path.get_ident().cloned()
+            }
+            _ => None,
+        };
+        if !explicit_source_marker && target_param.is_none() {
             return Err(Error::new_spanned(
                 &item.self_ty,
                 "source implementation target must be a type parameter",
-            ));
-        };
-        let target = target
-            .path
-            .get_ident()
-            .filter(|_| target.qself.is_none())
-            .ok_or_else(|| {
-                Error::new_spanned(
-                    target,
-                    "source implementation target must be a type parameter",
-                )
-            })?;
-        if item.generics.params.len() != 1
-            || item.generics.where_clause.is_some()
-            || !item.generics.type_params().any(|parameter| {
-                parameter.ident == *target
-                    && parameter.default.is_none()
-                    && !parameter.bounds.is_empty()
-                    && parameter.bounds.iter().all(|bound| {
-                        matches!(bound,
-                        syn::TypeParamBound::Trait(bound)
-                            if matches!(bound.modifier, syn::TraitBoundModifier::None)
-                                && bound.lifetimes.is_none())
-                    })
-            })
-        {
-            return Err(Error::new_spanned(
-                &item.generics,
-                "source implementation requires one type parameter with positive inline trait bounds",
             ));
         }
         for member in &item.items {
@@ -114,25 +175,62 @@ impl Definition {
                         && method.sig.unsafety.is_none()
                         && method.sig.abi.is_none()
                         && method.sig.variadic.is_none()
-                        && method.sig.generics.params.is_empty()
                         && method.sig.generics.where_clause.is_none() => {}
                 _ => {
                     return Err(Error::new_spanned(
                         member,
-                        "source implementation supports associated types and ordinary non-generic methods",
+                        "source implementation supports associated types and ordinary methods",
                     ));
                 }
             }
             if let ImplItem::Fn(method) = member {
-                if !matches!(method.sig.inputs.first(), Some(FnArg::Receiver(receiver))
-                    if receiver.reference.is_none() && receiver.colon_token.is_none())
+                let mut method_params = impl_param_names.clone();
+                for param in &method.sig.generics.params {
+                    match param {
+                        syn::GenericParam::Type(parameter) => {
+                            if parameter.default.is_some()
+                                || !parameter.bounds.iter().all(|bound| {
+                                    matches!(bound,
+                                        syn::TypeParamBound::Trait(bound)
+                                            if matches!(bound.modifier, syn::TraitBoundModifier::None)
+                                                && bound.lifetimes.is_none())
+                                })
+                            {
+                                return Err(Error::new_spanned(
+                                    parameter,
+                                    "source implementation method type parameters support only positive inline trait bounds without defaults",
+                                ));
+                            }
+                            method_params.push(parameter.ident.to_string());
+                        }
+                        syn::GenericParam::Const(parameter) => {
+                            if parameter.default.is_some()
+                                || !matches!(&parameter.ty, Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident("usize"))
+                            {
+                                return Err(Error::new_spanned(
+                                    parameter,
+                                    "source implementation method const parameters must be `const N: usize` without defaults",
+                                ));
+                            }
+                            method_params.push(parameter.ident.to_string());
+                        }
+                        syn::GenericParam::Lifetime(lifetime) => {
+                            return Err(Error::new_spanned(
+                                lifetime,
+                                "source implementation methods do not support lifetime parameters",
+                            ));
+                        }
+                    }
+                }
+                if let Some(FnArg::Receiver(receiver)) = method.sig.inputs.first()
+                    && receiver.colon_token.is_some()
                 {
                     return Err(Error::new_spanned(
-                        &method.sig,
-                        "source implementation methods require an owned self or mut self receiver",
+                        receiver,
+                        "source implementation methods use Rust-style receivers without explicit `: Type`",
                     ));
                 }
-                body_scope::validate(method, target)?;
+                body_scope::validate(method, &method_params)?;
             }
             let attributes = match member {
                 ImplItem::Type(item) => &item.attrs,
@@ -154,7 +252,10 @@ impl Definition {
         for member in &mut item.items {
             match member {
                 ImplItem::Type(item) => item.attrs.clear(),
-                ImplItem::Fn(item) => item.attrs.clear(),
+                ImplItem::Fn(item) => {
+                    item.attrs.clear();
+                    item.sig.inputs.pop_punct();
+                }
                 _ => unreachable!(),
             }
         }
@@ -176,11 +277,17 @@ impl Definition {
         header.items.clear();
         let id = format!(
             "{module}::{}",
-            header.to_token_stream().to_string().replace(' ', "")
+            header
+                .to_token_stream()
+                .to_string()
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect::<String>()
         );
         Ok(Self {
             item,
-            target: target.clone(),
+            target_param,
+            explicit_source_marker,
             id,
             module,
             source,
@@ -195,7 +302,36 @@ impl Definition {
     }
 
     pub(crate) fn rust_check(&self) -> syn::Result<TokenStream> {
-        let target = &self.target;
+        // Emit a Rust-side type check when the blanket impl directly mirrors a
+        // single-parameter, owned-receiver Rust blanket impl (e.g. `IntoIterator for I`).
+        // Multi-parameter blanket impls and `#[rils_source_impl]` templates referencing
+        // Rils-only types/paths (such as `string` or `core::collections::Vec`) are validated
+        // by `rils_syntax`, `body_scope`, and `rils_frontend::builtin_impls::validation`.
+        let single_bounded_param = !self.explicit_source_marker
+            && self.item.generics.params.len() == 1
+            && self
+                .item
+                .generics
+                .type_params()
+                .next()
+                .is_some_and(|p| !p.bounds.is_empty());
+        let owned_non_generic_methods = self.item.items.iter().all(|item| match item {
+            ImplItem::Fn(method) => {
+                method.sig.generics.params.is_empty()
+                    && matches!(method.sig.inputs.first(), Some(FnArg::Receiver(r)) if r.reference.is_none())
+            }
+            _ => true,
+        });
+        let (Some(target), true, true) = (
+            self.target_param.as_ref(),
+            single_bounded_param,
+            owned_non_generic_methods,
+        ) else {
+            return Ok(quote! {
+                #[allow(dead_code)]
+                const _: () = {};
+            });
+        };
         let mut substitute = Receiver {
             target: target.clone(),
         };

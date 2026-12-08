@@ -321,6 +321,7 @@ pub(crate) fn resolve_block_types(
         match statement {
             Stmt::Let {
                 type_annotation,
+                initializer,
                 else_branch,
                 ..
             } => {
@@ -332,18 +333,178 @@ pub(crate) fn resolve_block_types(
                         associated_types,
                     ));
                 }
+                resolve_expr_types(initializer, target, trait_name, associated_types);
                 if let Some(else_branch) = else_branch {
                     resolve_block_types(else_branch, target, trait_name, associated_types);
                 }
             }
-            Stmt::Loop { body, .. }
-            | Stmt::While { body, .. }
-            | Stmt::WhileLet { body, .. }
-            | Stmt::For { body, .. } => {
+            Stmt::While {
+                condition, body, ..
+            } => {
+                resolve_expr_types(condition, target, trait_name, associated_types);
                 resolve_block_types(body, target, trait_name, associated_types);
+            }
+            Stmt::WhileLet { value, body, .. } => {
+                resolve_expr_types(value, target, trait_name, associated_types);
+                resolve_block_types(body, target, trait_name, associated_types);
+            }
+            Stmt::For { iterable, body, .. } => {
+                resolve_expr_types(iterable, target, trait_name, associated_types);
+                resolve_block_types(body, target, trait_name, associated_types);
+            }
+            Stmt::Loop { body, .. } => {
+                resolve_block_types(body, target, trait_name, associated_types);
+            }
+            Stmt::Return { value, .. } | Stmt::Break { value, .. } => {
+                if let Some(value) = value {
+                    resolve_expr_types(value, target, trait_name, associated_types);
+                }
+            }
+            Stmt::Expr { expression, .. } => {
+                resolve_expr_types(expression, target, trait_name, associated_types);
             }
             _ => {}
         }
+    }
+}
+
+fn resolve_expr_types(
+    expr: &mut crate::ast::Expr,
+    target: &Type,
+    trait_name: &str,
+    associated_types: &[AssociatedType],
+) {
+    use crate::ast::Expr;
+    let resolve = |ty: Type| resolve_associated_type(ty, target, trait_name, associated_types);
+    match expr {
+        Expr::QualifiedPath {
+            target: path_target,
+            trait_arguments,
+            ..
+        } => {
+            *path_target = resolve(std::mem::replace(path_target, Type::Unknown));
+            for ty in trait_arguments {
+                *ty = resolve(std::mem::replace(ty, Type::Unknown));
+            }
+        }
+        Expr::GenericPath {
+            owner_arguments,
+            arguments,
+            ..
+        } => {
+            for ty in owner_arguments {
+                *ty = resolve(std::mem::replace(ty, Type::Unknown));
+            }
+            for ty in arguments {
+                *ty = resolve(std::mem::replace(ty, Type::Unknown));
+            }
+        }
+        Expr::Cast {
+            operand,
+            target: cast_target,
+            ..
+        } => {
+            *cast_target = resolve(std::mem::replace(cast_target, Type::Unknown));
+            resolve_expr_types(operand, target, trait_name, associated_types);
+        }
+        Expr::Member {
+            object, arguments, ..
+        } => {
+            resolve_expr_types(object, target, trait_name, associated_types);
+            for ty in arguments {
+                *ty = resolve(std::mem::replace(ty, Type::Unknown));
+            }
+        }
+        Expr::Try {
+            operand: object, ..
+        }
+        | Expr::Borrow { target: object, .. }
+        | Expr::Unary {
+            operand: object, ..
+        } => resolve_expr_types(object, target, trait_name, associated_types),
+        Expr::Index {
+            object: left,
+            index: right,
+            ..
+        }
+        | Expr::Assign {
+            target: left,
+            value: right,
+            ..
+        }
+        | Expr::Binary { left, right, .. }
+        | Expr::Logical { left, right, .. }
+        | Expr::Range {
+            start: left,
+            end: right,
+            ..
+        } => {
+            resolve_expr_types(left, target, trait_name, associated_types);
+            resolve_expr_types(right, target, trait_name, associated_types);
+        }
+        Expr::Tuple { elements, .. } => {
+            for element in elements {
+                resolve_expr_types(element, target, trait_name, associated_types);
+            }
+        }
+        Expr::Array {
+            elements, repeat, ..
+        } => {
+            for element in elements {
+                resolve_expr_types(element, target, trait_name, associated_types);
+            }
+            if let Some(repeat) = repeat {
+                resolve_expr_types(repeat, target, trait_name, associated_types);
+            }
+        }
+        Expr::RecordLiteral { fields, .. } => {
+            for field in fields {
+                resolve_expr_types(&mut field.value, target, trait_name, associated_types);
+            }
+        }
+        Expr::Call {
+            callee, arguments, ..
+        } => {
+            resolve_expr_types(callee, target, trait_name, associated_types);
+            for argument in arguments {
+                resolve_expr_types(argument, target, trait_name, associated_types);
+            }
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            resolve_expr_types(condition, target, trait_name, associated_types);
+            resolve_block_types(then_branch, target, trait_name, associated_types);
+            if let Some(branch) = else_branch {
+                resolve_expr_types(branch, target, trait_name, associated_types);
+            }
+        }
+        Expr::IfLet {
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            resolve_expr_types(value, target, trait_name, associated_types);
+            resolve_block_types(then_branch, target, trait_name, associated_types);
+            if let Some(branch) = else_branch {
+                resolve_expr_types(branch, target, trait_name, associated_types);
+            }
+        }
+        Expr::Match { value, arms, .. } => {
+            resolve_expr_types(value, target, trait_name, associated_types);
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    resolve_expr_types(guard, target, trait_name, associated_types);
+                }
+                resolve_expr_types(&mut arm.expression, target, trait_name, associated_types);
+            }
+        }
+        Expr::Block(body) => resolve_block_types(body, target, trait_name, associated_types),
+        Expr::Literal { .. } | Expr::Variable { .. } | Expr::Path { .. } => {}
     }
 }
 
@@ -425,6 +586,15 @@ pub(crate) fn resolve_associated_type(
             )),
             length,
         },
+        Type::ArrayParameter { element, length } => Type::ArrayParameter {
+            element: Box::new(resolve_associated_type(
+                *element,
+                target,
+                trait_name,
+                associated_types,
+            )),
+            length,
+        },
         Type::Slice(element) => Type::Slice(Box::new(resolve_associated_type(
             *element,
             target,
@@ -456,6 +626,28 @@ pub(crate) fn resolve_associated_type(
                 .into_iter()
                 .map(|argument| {
                     resolve_associated_type(argument, target, trait_name, associated_types)
+                })
+                .collect(),
+        },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name,
+            arguments: arguments
+                .into_iter()
+                .map(|argument| {
+                    resolve_associated_type(argument, target, trait_name, associated_types)
+                })
+                .collect(),
+            bindings: bindings
+                .into_iter()
+                .map(|(item, ty)| {
+                    (
+                        item,
+                        resolve_associated_type(ty, target, trait_name, associated_types),
+                    )
                 })
                 .collect(),
         },

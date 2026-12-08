@@ -44,7 +44,9 @@ impl<'a> FunctionLowerer<'a> {
         projections: &mut Vec<HirProjection>,
     ) -> Result<&'a Expr, CompileError> {
         let (root, projection) = match expression {
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object, name, span, ..
+            } => {
                 let root = self.projection_root(object, projections)?;
                 let field = match name.parse::<usize>() {
                     Ok(index) => HirProjection::TupleField(index),

@@ -8,7 +8,7 @@ pub(super) struct TypeParameters {
 }
 
 impl DeclarationTypeResolver {
-    pub(crate) fn type_parameter_names(&self, name: &str) -> Option<Vec<&str>> {
+    pub fn type_parameter_names(&self, name: &str) -> Option<Vec<&str>> {
         self.type_parameters.get(name).map(|declaration| {
             declaration
                 .parameters
@@ -257,6 +257,14 @@ impl DeclarationTypeResolver {
 pub(super) fn type_children(ty: &Type) -> Vec<&Type> {
     match ty {
         Type::Named { arguments, .. } | Type::Tuple(arguments) => arguments.iter().collect(),
+        Type::ConstrainedTrait {
+            arguments,
+            bindings,
+            ..
+        } => arguments
+            .iter()
+            .chain(bindings.iter().map(|(_, ty)| ty))
+            .collect(),
         Type::Option(inner)
         | Type::Slice(inner)
         | Type::Reference { inner, .. }

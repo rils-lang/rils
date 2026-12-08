@@ -39,14 +39,14 @@ impl<'a> FunctionLowerer<'a> {
         receiver: rils_builtins::ReceiverMode,
     ) -> Result<HirExpression, CompileError> {
         let name = rils_frontend::builtin_default_function_name(trait_name, method);
-        self.declared_body_call(call, &name, receiver)
+        self.declared_body_call(call, &name, Some(receiver))
     }
 
     pub(super) fn declared_body_call(
         &mut self,
         call: &'a Expr,
         name: &str,
-        receiver: rils_builtins::ReceiverMode,
+        receiver: Option<rils_builtins::ReceiverMode>,
     ) -> Result<HirExpression, CompileError> {
         let Expr::Call {
             callee,
@@ -55,6 +55,40 @@ impl<'a> FunctionLowerer<'a> {
         } = call
         else {
             unreachable!("trait default resolution belongs to a call")
+        };
+        let explicit = match callee.as_ref() {
+            Expr::Member { arguments, .. } | Expr::GenericPath { arguments, .. } => {
+                arguments.as_slice()
+            }
+            _ => &[],
+        };
+        let function = self.symbol_id(self.functions, name).ok_or_else(|| {
+            CompileError::unsupported(
+                format!("exported declaration `{name}` has no compiled body"),
+                *span,
+            )
+        })?;
+        let Some(receiver) = receiver else {
+            let actual = arguments
+                .iter()
+                .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+                .collect::<Vec<_>>();
+            let function = self.instantiate_function(
+                function,
+                &actual,
+                self.expression_type(call).as_ref(),
+                explicit,
+                *span,
+            )?;
+            let lowered = arguments
+                .iter()
+                .map(|argument| self.expression(argument))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(HirExpression::Call {
+                function,
+                arguments: lowered,
+                span: *span,
+            });
         };
         let (object, arguments, implicit_receiver) = match callee.as_ref() {
             Expr::Member { object, .. } => (object.as_ref(), arguments.as_slice(), true),
@@ -71,12 +105,6 @@ impl<'a> FunctionLowerer<'a> {
                 ));
             }
         };
-        let function = self.symbol_id(self.functions, name).ok_or_else(|| {
-            CompileError::unsupported(
-                format!("exported declaration `{name}` has no compiled body"),
-                *span,
-            )
-        })?;
         let mut object_type = self.expression_type(object).unwrap_or(Type::Unknown);
         if receiver == rils_builtins::ReceiverMode::Mutable
             && matches!(object_type, Type::Reference { mutable: false, .. })
@@ -114,7 +142,7 @@ impl<'a> FunctionLowerer<'a> {
             function,
             &actual,
             self.expression_type(call).as_ref(),
-            &[],
+            explicit,
             *span,
         )?;
         let object = if implicit_receiver {

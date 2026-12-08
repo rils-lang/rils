@@ -207,7 +207,9 @@ impl<'a> FunctionLowerer<'a> {
                     *span,
                 ))
             }
-            Expr::Member { object, name, span } if self.resolved_value(expression_id).is_some() => {
+            Expr::Member {
+                object, name, span, ..
+            } if self.resolved_value(expression_id).is_some() => {
                 let method = self
                     .resolved_value(expression_id)
                     .expect("guarded method value");

@@ -1030,7 +1030,7 @@ fn migrated_vec_members_use_native_imports_without_host_imports() {
         [] as [&str; 0]
     );
     let vector = rils_builtins::builtin("Vec").unwrap();
-    let symbols = ["from", "push", "len"]
+    let symbols = ["new", "push", "len"]
         .map(|name| vector.member(name).unwrap().native_symbol.unwrap())
         .into_iter()
         .collect::<HashSet<_>>();

@@ -181,7 +181,7 @@ assert!(!flag && marker == '\0' && factory() == 0);
 
 字节码编译器按具体类型生成并缓存函数实例，递归调用复用相同实例；未使用的模板不写入字节码。无法推断具体类型或递归不断产生新类型时，编译器报告带源码位置的错误。实例化复用普通函数、直接调用和现有字节码格式，不生成机器码，也不改变值的存储布局。
 
-关联函数支持 `Box::<i32>::new(value)`、`Owner::<T>::method::<U>(...)`、`Owner::method::<U>(...)` 与 `Owner::<T>::method(...)`，也可在 `Box::new(value)` 中由实参和预期返回类型推导；跨模块路径、泛型类型别名、trait 方法、`Self::method::<U>` 与关联函数值均遵循同一规则。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从显式类型实参、调用实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
+关联函数支持 `Box::<i32>::new(value)`、`Owner::<T>::method::<U>(...)`、`Owner::method::<U>(...)` 与 `Owner::<T>::method(...)`，实例方法同样支持方法级显式类型实参 turbofish（如 `iter.collect::<Vec<i32>>()`、`value.method::<U>(...)`，拒绝空的 `::<>`），也可在 `Box::new(value)` 或带目标类型标注的 `let v: Vec<i32> = (0..4).collect();` 中由实参和预期返回类型推导；跨模块路径、泛型类型别名、trait 方法、`Self::method::<U>` 与关联函数值均遵循同一规则。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从显式类型实参、调用实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
 
 局部泛型函数在字节码后端同样支持完整单态化与自由变量捕获分析；函数/impl/方法上的默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
 
@@ -309,6 +309,32 @@ trait IntoIterator {
     type Item;
     type IntoIter;
     fn into_iter(self) -> Self::IntoIter;
+}
+
+trait From<T> {
+    fn from(value: T) -> Self;
+}
+
+trait Into<T> {
+    fn into(self) -> T;
+}
+
+trait TryFrom<T> {
+    type Error;
+    fn try_from(value: T) -> Result<Self, Self::Error>;
+}
+
+trait TryInto<T> {
+    type Error;
+    fn try_into(self) -> Result<T, Self::Error>;
+}
+
+trait FromIterator<A> {
+    fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self;
+}
+
+trait Extend<A> {
+    fn extend<I: IntoIterator<Item = A>>(&mut self, iter: I);
 }
 ```
 
@@ -622,6 +648,30 @@ impl<T: Clone> Clone for Wrapper<T> {
 显式实现 `IntoIterator` 时需声明 `Item` 和 `IntoIter`；`IntoIter` 必须实现 `Iterator`，
 且 `Item` 必须与 `IntoIter` 的 `Iterator::Item` 一致。
 
+### 关联类型等式约束与标准转换 / 收集 Trait
+
+Trait bound 支持关联类型等式约束（如 `I: IntoIterator<Item = T>`、`I: Iterator<Item = i32>`），可用于函数、方法、结构体、枚举及 `impl` 的泛型参数，并参与泛型类型参数反向推导与关联类型投影解析：
+
+```rils
+fn collect_all<T, I: Iterator<Item = T>, B: FromIterator<T>>(iter: I) -> B {
+    iter.collect()
+}
+
+struct Pipe<I: Iterator<Item = i32>> {
+    iter: I,
+}
+```
+
+标准库从 `core::convert`（`std::convert` 与 prelude 重导出）提供 `From<T>`、`Into<T>`、`TryFrom<T>` 与 `TryInto<T>`，并内置三项标准 blanket impl：
+
+- `impl<T> From<T> for T`（反身转换，`from(value)` 原样返回）
+- `impl<T, U: From<T>> Into<U> for T`（实现 `From<T> for U` 自动获得 `T::into() -> U`）
+- `impl<T, U: TryFrom<T>> TryInto<U> for T`（`type Error = <U as TryFrom<T>>::Error`，自动获得 `T::try_into() -> Result<U, Error>`）
+
+用户类型通常只需实现 `From` 或 `TryFrom` 即可自动使用 `.into()`、`.try_into()`（配合 `?`）与 `T: Into<U>` / `T: TryInto<U>` 泛型约束；与标准 blanket impl 重叠的实现（例如手写 `impl From<Local> for Local`，或在已有 `From<T> for U` 时再写 `impl Into<U> for T`）会在静态一致性检查阶段拒绝。无法从目标上下文推断类型时（如裸 `let x = 1i32.into();`、`let x = (0..3).collect();`）会在静态检查报错，需要补充类型标注或方法 turbofish。
+
+`core::iter`（`std::iter` 与 prelude 重导出）同时提供 `FromIterator<A>`、`Extend<A>` 与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B`。标准库集合、`string`、`Option<T>`、`Box<T>` 与数值类型均已接入上述 trait；自定义类型实现 `FromIterator` / `Extend` 后同样可接入 `.collect::<MyType>()` 与泛型 `C: Extend<T>`。
+
 Trait 本身也可以声明类型参数，impl 必须给出相同数量的类型实参，方法签名按这些实参检查：
 
 ```rils
@@ -707,7 +757,6 @@ impl core::fmt::Display for Point {
 
 当前暂不支持：
 
-- 同一类型对同一泛型 trait 的不同类型实参分别实现
 - trait 对象和 `dyn Trait`
 - 关联常量
 - `where` 子句
@@ -747,5 +796,5 @@ let value = first([1, 2, 3]);
 ```
 
 当前 const 参数支持范围是数组签名与调用推导，不包含 const 表达式计算、函数体中的 const
-值读取、默认 const 参数或显式 const 实参。`Vec::from` 的导出签名为
-`from<const N: usize>(values: [T; N]) -> Vec<T>`，不再使用 `_` 放宽输入类型。
+值读取、默认 const 参数或显式 const 实参。`Vec::from` 等数组转集合构造统一通过标准库
+`impl<T, const N: usize> From<[T; N]> for Vec<T>` 提供，不再使用 `_` 放宽输入类型。

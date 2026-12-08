@@ -672,31 +672,43 @@ fn generic_enum_variants_and_nested_sum_sequence_paths_track_partial_moves() {
         "Listed",
         vec![],
         vec![("items", {
-            let array = declarations
-                .context()
-                .construct_array(
-                    &Type::Array {
-                        element: Box::new(item_type.clone()),
-                        length: 1,
-                    },
-                    vec![declarations.owned("listed")],
-                )
-                .unwrap();
             let context = rils_execution::runtime_builtins::NativeOwnedContext {
                 structs: declarations.structs.clone(),
                 enums: declarations.enums.clone(),
                 ..Default::default()
             };
-            rils_execution::runtime_builtins::call_native_owned_symbol(
-                rils_builtins::builtin_member("Vec", "from")
+            let vec_ty = Type::Named {
+                name: "Vec".into(),
+                arguments: vec![item_type.clone()],
+            };
+            let vec_value = rils_execution::runtime_builtins::call_native_constructor_symbol(
+                rils_builtins::builtin_member("Vec", "new")
                     .unwrap()
                     .native_symbol
                     .unwrap(),
-                vec![array],
+                Vec::new(),
+                &context,
+                Some(&vec_ty),
+            )
+            .unwrap()
+            .unwrap();
+            let slot = Rc::new(RefCell::new(
+                rils_execution::environment::StorageSlot::uninitialized(true),
+            ));
+            slot.borrow_mut().initialize(vec_value);
+            let receiver =
+                Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+            rils_execution::runtime_builtins::call_native_owned_symbol(
+                rils_builtins::builtin_member("Vec", "push")
+                    .unwrap()
+                    .native_symbol
+                    .unwrap(),
+                vec![receiver, declarations.owned("listed")],
                 &context,
             )
             .unwrap()
-            .unwrap()
+            .unwrap();
+            slot.borrow_mut().take().unwrap()
         })],
     );
     let nested = place(&listed)

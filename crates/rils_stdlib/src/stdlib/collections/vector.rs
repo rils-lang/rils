@@ -98,8 +98,6 @@ mod native {
 
     impl<T, S: rils_stdlib::storage::SequenceExtend> Vec<T, S> {
         /// Moves every element from another Vec into this Vec.
-        #[export_rils]
-        #[rils_return(())]
         pub fn extend(&mut self, other: Self) -> S::ExtendOutput {
             self.0.extend(other.0)
         }
@@ -170,10 +168,8 @@ mod native {
 
     impl<T, S: rils_stdlib::storage::SequenceFromArray<T>> Vec<T, S> {
         /// Creates a Vec from an owned array.
-        #[export_rils]
-        #[rils_return(Self)]
         pub fn from<const N: usize>(
-            #[rils_param([T; N])] values: S::Array<N>,
+            values: S::Array<N>,
         ) -> <S::Array<N> as rils_stdlib::storage::ArrayInput>::Output<Self> {
             rils_stdlib::storage::ArrayInput::build(values, Self::with_storage)
         }

@@ -83,7 +83,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_type_visibility(&mut self, ty: &Type, span: Span) {
+    pub(super) fn check_type_visibility(&mut self, ty: &Type, span: Span) {
         self.check_type_application(ty, span);
         if let Some(message) = self
             .declaration_types

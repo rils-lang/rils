@@ -52,8 +52,12 @@ impl DeclarationTypeResolver {
 
     /// Instantiate direct parent obligations with this receiver and trait's arguments.
     pub fn trait_supertraits(&self, target: &Type, required: &Type) -> Vec<Type> {
-        let Some(Type::Named { name, arguments }) = self.trait_instance(target, required) else {
-            return Vec::new();
+        let (name, arguments) = match self.trait_instance(target, required) {
+            Some(Type::Named { name, arguments })
+            | Some(Type::ConstrainedTrait {
+                name, arguments, ..
+            }) => (name, arguments),
+            _ => return Vec::new(),
         };
         let (parameters, bounds) = if let Some(declaration) = self.traits.get(&name) {
             (&declaration.parameters, &declaration.bounds)
@@ -85,8 +89,18 @@ impl DeclarationTypeResolver {
             .map(|bound| (bound, HashSet::new()))
             .collect::<Vec<_>>();
         while let Some((bound, mut path)) = pending.pop() {
-            let Type::Named { name, .. } = &bound else {
-                continue;
+            let base = match &bound {
+                Type::Named { .. } => bound,
+                Type::ConstrainedTrait {
+                    name, arguments, ..
+                } => Type::Named {
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                },
+                _ => continue,
+            };
+            let Type::Named { name, .. } = &base else {
+                unreachable!()
             };
             let canonical = self
                 .path(name, &[], &mut HashSet::new())
@@ -99,8 +113,8 @@ impl DeclarationTypeResolver {
                 continue;
             }
             let bound = self
-                .trait_instance(target, &bound)
-                .unwrap_or_else(|| self.resolve_canonical(&bound));
+                .trait_instance(target, &base)
+                .unwrap_or_else(|| self.resolve_canonical(&base));
             // A generic cycle can keep growing its arguments without repeating
             // an identical instance. Stop revisiting a declaration on this path.
             if let Type::Named { name, .. } = &bound

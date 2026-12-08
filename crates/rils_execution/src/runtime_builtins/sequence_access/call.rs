@@ -64,32 +64,6 @@ impl<'a> Call<'a> {
         self.services = Services(codec);
         Ok(value)
     }
-    pub(crate) fn consume(&mut self, value: Value) -> Result<OwnedSource, String> {
-        let source = NativeReceiver::from_value(&value)?
-            .ok_or("sequence argument requires native storage")?;
-        if self.receiver.same_storage(&source) {
-            return Err("sequence cannot consume itself".into());
-        }
-        if value.as_reference().is_some() {
-            return Err("sequence argument requires an owned value".into());
-        }
-        if !self
-            .receiver
-            .descriptor()
-            .layout()
-            .compatible_with(source.descriptor().layout())
-        {
-            return Err("sequence argument has a different layout".into());
-        }
-        let services = Services(source.codec());
-        source.with(|view| self.services.0.retain_view_declarations(&services.0, view))??;
-        drop(source);
-        let Value::Dynamic(value) = value else {
-            return Err("sequence argument requires an owned value".into());
-        };
-        let payload = value.into_value().map_err(|error| error.1)?;
-        Ok(OwnedSource { payload })
-    }
     pub(crate) fn shared<R: StorageOutput>(
         self,
         shape: ResultShape,
@@ -117,16 +91,5 @@ impl<'a> Call<'a> {
             call(storage.after_insert(&retain))
         })??;
         output.into_value(shape, &self)
-    }
-}
-pub(crate) struct OwnedSource {
-    payload: DynamicValue,
-}
-impl OwnedSource {
-    pub(crate) fn access<'a, B: rils_stdlib::storage::SequenceStorage>(
-        &'a mut self,
-        schema: &'a EntrySchema,
-    ) -> Result<MutableAccess<'a, B>, String> {
-        MutableAccess::new(self.payload.view_mut(), schema)
     }
 }

@@ -39,7 +39,7 @@ values[index]
 
 旧的 `int` 与 `float` 类型名已经移除；迁移时应根据实际语义明确选择具体类型。
 
-## 显式整数转换
+## 显式数值转换
 
 整数可以使用 `expression as Target` 显式转换。当前只允许不会缩小可表示范围的整数转换；同符号
 类型可以等宽或扩宽，无符号转有符号时目标必须更宽。例如：
@@ -54,22 +54,32 @@ values[index as usize]
 `usize as i32`、`i64 as i32` 等可能丢失信息的转换在静态检查阶段拒绝，即使某次运行中的具体值
 碰巧可以放入目标类型。当前不支持整数与浮点数之间的 `as` 转换。
 
-潜在缩窄或可能失败的数值转换使用返回结构化 `Copy` 错误枚举的关联函数，浮点近似转换与位转换使用明确命名的方法：
+无损与可失败数值转换统一接入标准转换 trait `core::convert::{From, Into, TryFrom, TryInto}`（由 prelude 导出），浮点近似转换与位转换使用明确命名的方法：
 
 ```rust
 use core::num::{TryFromFloatError, TryFromIntError};
 
+let widened: i64 = i64::from(42i32);
+let widened_into: f64 = 1.5f32.into();
+let flag_num: u8 = u8::from(true);
 let narrowed: Result<i16, TryFromIntError> = i16::try_from(100usize);
-let from_float: Result<i32, TryFromFloatError> = i32::try_from_f64(-3.9f64);
+let narrowed_into: Result<i16, TryFromIntError> = 100i64.try_into();
+let from_float: Result<i32, TryFromFloatError> = i32::try_from(-3.9f64);
 let approximate = 16_777_217i32.to_f32();
-let widened = approximate.to_f64();
+let widened_f = approximate.to_f64();
 let bits: u32 = approximate.to_bits();
 let restored: f32 = f32::from_bits(bits);
 ```
 
-- `T::try_from(value)` 返回 `Result<T, core::num::TryFromIntError>`（`Underflow` / `Overflow`），在源整数超出目标范围时返回对应错误。
-- `T::try_from_f32(value)` 与 `T::try_from_f64(value)` 返回 `Result<T, core::num::TryFromFloatError>`（`Nan` / `Infinite` / `OutOfRange`），向零截断小数部分并拒绝 `NaN`、无穷大以及超出目标整数范围的值。
-- `TryFromIntError` 与 `TryFromFloatError` 均为零堆分配 `Copy + Clone + PartialEq + Eq + Display + Debug` 枚举，因此 `Result<T, TryFromIntError>` 与 `Result<T, TryFromFloatError>` 同样满足 `Copy`。
+- **无损 `From` / `Into`**：
+  - 同符号扩宽整数（如 `i8 -> i16/i32/i64/i128/isize`、`u8 -> u16/u32/u64/u128/usize`）与严格更宽的无符号转有符号（如 `u8 -> i16..i128/isize`、`u16 -> i32..i128`、`u32 -> i64/i128`、`u64 -> i128`）；
+  - 精确无损的整数转浮点（`i8`/`u8`/`i16`/`u16` → `f32`/`f64`，`i32`/`u32` → `f64`）与 `f32 -> f64`；
+  - `bool` 到全部 12 种整数类型（`false -> 0`、`true -> 1`）以及反身 `From<T> for T`；
+  - 缩窄或会丢精度的组合（如 `i32::from(1i64)`、`f32::from(1i32)`）会在静态检查阶段拒绝。
+- **可失败 `TryFrom` / `TryInto`**：
+  - 任意整数到整数的 `T::try_from(value)` / `value.try_into()` 返回 `Result<T, core::num::TryFromIntError>`（`Underflow` / `Overflow`）；
+  - `f32`/`f64` 到任意整数的 `T::try_from(value)` / `value.try_into()`（以及既有 `T::try_from_f32` / `T::try_from_f64`）返回 `Result<T, core::num::TryFromFloatError>`（`Nan` / `Infinite` / `OutOfRange`），向零截断小数部分并拒绝 `NaN`、无穷大以及超出目标整数范围的值；
+  - `TryFromIntError` 与 `TryFromFloatError` 均为零堆分配 `Copy + Clone + PartialEq + Eq + Display + Debug` 枚举，因此 `Result<T, TryFromIntError>` 与 `Result<T, TryFromFloatError>` 同样满足 `Copy`。
 
 整数还提供 `checked_add/sub/mul/div/rem`、`wrapping_add/sub/mul`、`saturating_add/sub/mul` 和
 `overflowing_add/sub/mul`。普通运算符始终检查溢出；这些方法用于显式选择其他 Rust 风格行为。

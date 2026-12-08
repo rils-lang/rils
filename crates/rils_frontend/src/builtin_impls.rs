@@ -110,10 +110,22 @@ pub fn builtin_impl_function_name(id: &str, method: &str) -> String {
     format!("@impl_{encoded}_{method}")
 }
 
-fn bindings(implementation: &BuiltinImpl, target: &Type) -> Option<HashMap<String, Type>> {
+fn bindings(
+    implementation: &BuiltinImpl,
+    target: &Type,
+    required: Option<&Type>,
+) -> Option<HashMap<String, Type>> {
+    let resolver = crate::semantic::DeclarationTypeResolver::default();
     let mut bindings = HashMap::new();
-    crate::types::infer_generic_arguments(&implementation.target, target, &mut bindings).ok()?;
-    bindings.insert("Self".into(), target.clone());
+    let declared_target = resolver.resolve(&implementation.target, &implementation.module);
+    let target = resolver.resolve_canonical(target);
+    crate::types::infer_generic_arguments(&declared_target, &target, &mut bindings).ok()?;
+    if let Some(required) = required {
+        let declared = resolver.resolve(&implementation.trait_type, &implementation.module);
+        let required = resolver.resolve_canonical(required);
+        crate::types::infer_generic_arguments(&declared, &required, &mut bindings).ok()?;
+    }
+    bindings.insert("Self".into(), target);
     Some(bindings)
 }
 
@@ -124,7 +136,7 @@ pub fn builtin_impl_trait(id: &str, target: &Type) -> Option<Type> {
     Some(
         implementation
             .trait_type
-            .substitute(&bindings(implementation, target)?),
+            .substitute(&bindings(implementation, target, None)?),
     )
 }
 
@@ -135,7 +147,7 @@ pub fn builtin_impl_method_with(
     required: Option<&Type>,
     name: &str,
     mut satisfies: impl FnMut(&Type, &Type) -> bool,
-) -> Option<(&'static str, rils_builtins::ReceiverMode)> {
+) -> Option<(&'static str, Option<rils_builtins::ReceiverMode>)> {
     let resolver = crate::semantic::DeclarationTypeResolver::default();
     let required = required.map(|ty| resolver.resolve_canonical(ty));
     let mut selected = None;
@@ -147,7 +159,7 @@ pub fn builtin_impl_method_with(
         else {
             continue;
         };
-        let Some(bindings) = bindings(implementation, target) else {
+        let Some(bindings) = bindings(implementation, target, required.as_ref()) else {
             continue;
         };
         let provided = resolver
@@ -173,7 +185,7 @@ pub fn builtin_impl_method_with(
         }) {
             continue;
         }
-        let candidate = (implementation.id, receiver_mode(method)?);
+        let candidate = (implementation.id, receiver_mode(method));
         if selected.is_some() {
             return None;
         }
@@ -195,11 +207,16 @@ pub(crate) fn receiver_mode(method: &ImplMethod) -> Option<rils_builtins::Receiv
 }
 
 /// Substitute only declaration parameters; applicability is checked by the caller.
-pub fn specialize_builtin_impl(id: &str, target: &Type, name: &str) -> Option<ImplMethod> {
+pub fn specialize_builtin_impl(
+    id: &str,
+    target: &Type,
+    required: Option<&Type>,
+    name: &str,
+) -> Option<ImplMethod> {
     let implementation = builtin_impls()
         .iter()
         .find(|implementation| implementation.id == id)?;
-    let bindings = bindings(implementation, target)?;
+    let bindings = bindings(implementation, target, required)?;
     specialize_method(implementation, target, name, &bindings)
 }
 

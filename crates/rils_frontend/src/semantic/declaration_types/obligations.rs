@@ -13,6 +13,8 @@ pub enum TraitObligation {
 #[derive(Clone, Debug)]
 pub(super) struct ImplementationDeclaration {
     pub builtin_id: Option<&'static str>,
+    pub builtin_trait_key: Option<&'static str>,
+    pub builtin_target_key: Option<&'static str>,
     pub target: Type,
     pub trait_type: Type,
     pub parameters: Vec<crate::ast::GenericParameter>,
@@ -108,18 +110,55 @@ impl DeclarationTypeResolver {
     }
 
     pub fn overlaps_builtin_impl(&self, target: &Type, required: &Type) -> bool {
+        let required = self
+            .trait_instance(target, required)
+            .unwrap_or_else(|| self.resolve_canonical(required));
         self.implementations.iter().any(|declaration| {
-            declaration.builtin_id.is_some()
-                && self
-                    .match_implementation(declaration, target, Some(required))
-                    .is_some_and(|bindings| {
-                        self.check_requirements(
-                            declaration,
-                            target,
-                            &bindings,
-                            &RefCell::new(Query::default()),
-                        ) == TraitObligation::Satisfied
-                    })
+            if declaration.builtin_id.is_none() {
+                return false;
+            }
+            if self
+                .match_implementation(declaration, target, Some(&required))
+                .is_some_and(|bindings| {
+                    self.check_requirements(
+                        declaration,
+                        target,
+                        &bindings,
+                        &RefCell::new(Query::default()),
+                    ) == TraitObligation::Satisfied
+                })
+            {
+                return true;
+            }
+            if declaration
+                .parameters
+                .iter()
+                .all(|parameter| parameter.bounds.is_empty())
+                && let (
+                    Type::Named {
+                        name: req_name,
+                        arguments: req_args,
+                    },
+                    Type::Named {
+                        name: decl_name,
+                        arguments: decl_args,
+                    },
+                ) = (
+                    &required,
+                    self.resolve(&declaration.trait_type, &declaration.module),
+                )
+                && (req_name == &decl_name
+                    || crate::standard_library::builtin_trait_name(req_name).is_some_and(|left| {
+                        crate::standard_library::builtin_trait_name(&decl_name) == Some(left)
+                    }))
+            {
+                let decl_target = self.resolve(&declaration.target, &declaration.module);
+                return crate::trait_check::overlap::headers(
+                    (&decl_target, &decl_args),
+                    (target, req_args),
+                );
+            }
+            false
         })
     }
 
@@ -220,6 +259,31 @@ impl DeclarationTypeResolver {
         target: &Type,
         required: Option<&Type>,
     ) -> Option<HashMap<String, Type>> {
+        if let (Some(decl_trait_key), Some(required)) = (declaration.builtin_trait_key, required) {
+            let req_name = match required {
+                Type::Named { name, .. } | Type::ConstrainedTrait { name, .. } => name.as_str(),
+                _ => return None,
+            };
+            if self.is_declared_type(req_name)
+                || crate::standard_library::builtin_trait_name(req_name) != Some(decl_trait_key)
+            {
+                return None;
+            }
+        }
+        if let Some(decl_target_key) = declaration.builtin_target_key {
+            let target_key = match target {
+                Type::String => Some("string"),
+                Type::Option(_) => Some("Option"),
+                Type::Result(_, _) => Some("Result"),
+                Type::Named { name, .. } if !self.is_declared_type(name) => {
+                    crate::standard_library::builtin_type_name(name)
+                }
+                _ => None,
+            };
+            if target_key != Some(decl_target_key) {
+                return None;
+            }
+        }
         let pattern = self.resolve(&declaration.target, &declaration.module);
         let mut matcher = super::impl_matching::ImplMatcher::new(&declaration.parameters);
         if !matcher.matches(&pattern, target) {
@@ -310,6 +374,38 @@ impl DeclarationTypeResolver {
         query: &RefCell<Query>,
     ) -> TraitObligation {
         use TraitObligation::*;
+        if let Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } = required
+        {
+            let base = Type::Named {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            };
+            let base_result = self.solve(target, &base, query);
+            if base_result != Satisfied {
+                return base_result;
+            }
+            for (assoc_name, expected_ty) in bindings {
+                let actual = self.resolve_canonical(&Type::Associated {
+                    base: Box::new(target.clone()),
+                    trait_name: Some(name.clone()),
+                    trait_arguments: arguments.clone(),
+                    name: assoc_name.clone(),
+                    arguments: Vec::new(),
+                });
+                let expected = self.resolve_canonical(expected_ty);
+                let compatible = super::bound_identity::same(&actual, &expected)
+                    || ((has_numeric_inference(&actual) || has_numeric_inference(&expected))
+                        && crate::types::merge_types(&actual, &expected).is_some());
+                if !compatible {
+                    return Unsatisfied;
+                }
+            }
+            return Satisfied;
+        }
         if let Type::BoundVariable { bounds, .. } = target
             && bounds.iter().any(|bound| {
                 self.trait_ancestors(target, std::slice::from_ref(bound))
@@ -386,6 +482,20 @@ impl DeclarationTypeResolver {
             };
         }
         if !arguments.is_empty() {
+            if let Some(trait_name) = crate::standard_library::builtin_trait_name(name) {
+                if trait_name == "From"
+                    && arguments.len() == 1
+                    && rils_builtins::numeric_from_supported(target, &arguments[0])
+                {
+                    return Satisfied;
+                }
+                if trait_name == "TryFrom"
+                    && arguments.len() == 1
+                    && rils_builtins::numeric_try_from_error(target, &arguments[0]).is_some()
+                {
+                    return Satisfied;
+                }
+            }
             let Some((implementation, bindings)) =
                 self.builtin_trait_implementation(target, required)
             else {
@@ -466,10 +576,52 @@ impl DeclarationTypeResolver {
                 {
                     true
                 }
+                Type::IntegerVariable(_) | Type::IntegerInference(_)
+                    if matches!(
+                        name,
+                        "Clone"
+                            | "Eq"
+                            | "PartialEq"
+                            | "Ord"
+                            | "PartialOrd"
+                            | "Hash"
+                            | "Debug"
+                            | "Display"
+                            | "Default"
+                    ) =>
+                {
+                    true
+                }
+                Type::FloatVariable(_) | Type::FloatInference(_)
+                    if matches!(
+                        name,
+                        "Clone" | "PartialEq" | "PartialOrd" | "Debug" | "Display" | "Default"
+                    ) =>
+                {
+                    true
+                }
                 Type::Named { name, .. } if self.is_declared_type(name) => false,
                 _ => crate::standard_library::builtin_implements_with(target, name, satisfies),
             }
         };
         if supported { Satisfied } else { Unsatisfied }
+    }
+}
+
+fn has_numeric_inference(ty: &Type) -> bool {
+    match ty {
+        Type::IntegerInference(_)
+        | Type::FloatInference(_)
+        | Type::IntegerVariable(_)
+        | Type::FloatVariable(_) => true,
+        Type::Tuple(items) => items.iter().any(has_numeric_inference),
+        Type::Array { element, .. }
+        | Type::ArrayParameter { element, .. }
+        | Type::Slice(element)
+        | Type::Option(element)
+        | Type::Reference { inner: element, .. } => has_numeric_inference(element),
+        Type::Result(ok, err) => has_numeric_inference(ok) || has_numeric_inference(err),
+        Type::Named { arguments, .. } => arguments.iter().any(has_numeric_inference),
+        _ => false,
     }
 }

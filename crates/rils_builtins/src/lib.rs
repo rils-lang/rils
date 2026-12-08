@@ -1,5 +1,6 @@
 #[macro_use]
 mod catalog;
+mod convert;
 mod entries;
 mod imports;
 mod modules;
@@ -7,6 +8,7 @@ pub mod native_definitions;
 mod numeric;
 
 pub use catalog::*;
+pub use convert::*;
 pub use entries::*;
 pub use imports::*;
 pub use numeric::*;

@@ -113,8 +113,39 @@ pub(super) fn function_declaration(statement: &Stmt) -> Option<FunctionDeclarati
     else {
         return None;
     };
+    let owner_parameter_count = if name.starts_with("@trait_") {
+        rils_builtins::BUILTINS
+            .iter()
+            .filter(|decl| decl.kind == rils_builtins::BuiltinKind::Trait)
+            .find_map(|decl| {
+                decl.members
+                    .iter()
+                    .any(|member| {
+                        rils_frontend::builtin_default_function_name(decl.path, member.name)
+                            == *name
+                    })
+                    .then_some(1 + decl.type_parameters.len())
+            })
+            .unwrap_or(0)
+    } else if name.starts_with("@impl_") {
+        rils_frontend::builtin_impls()
+            .iter()
+            .find_map(|implementation| {
+                implementation
+                    .methods
+                    .iter()
+                    .any(|method| {
+                        rils_frontend::builtin_impl_function_name(implementation.id, &method.name)
+                            == *name
+                    })
+                    .then_some(implementation.generic_parameters.len())
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
     Some(FunctionDeclaration {
-        owner_parameter_count: 0,
+        owner_parameter_count,
         generic_parameters: generic_parameters.clone(),
         name,
         name_span: *name_span,

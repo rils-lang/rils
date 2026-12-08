@@ -473,7 +473,10 @@ impl ProgramLowerer {
             templates: Rc::new(
                 declarations
                     .iter()
-                    .filter(|(_, declaration)| !declaration.generic_parameters.is_empty())
+                    .filter(|(_, declaration)| {
+                        !declaration.generic_parameters.is_empty()
+                            || declaration.name.starts_with("@impl_")
+                    })
                     .map(|(id, declaration)| (*id, declaration.clone()))
                     .collect(),
             ),
@@ -547,7 +550,8 @@ impl ProgramLowerer {
         lowered.push((0, entry_function));
 
         for (id, declaration) in declarations {
-            if !declaration.generic_parameters.is_empty() {
+            if !declaration.generic_parameters.is_empty() || declaration.name.starts_with("@impl_")
+            {
                 continue;
             }
             lowered.push((

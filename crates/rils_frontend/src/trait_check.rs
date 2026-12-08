@@ -10,7 +10,7 @@ use crate::{
 mod coherence;
 mod contracts;
 mod orphan;
-mod overlap;
+pub(crate) mod overlap;
 
 use contracts::{check_builtin_associated_types, check_contract};
 mod iterator_contract;

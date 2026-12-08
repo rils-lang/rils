@@ -1,0 +1,106 @@
+// Standard From, FromIterator, Extend across string, Option, Box, and all 7 collections.
+
+fn run() -> bool {
+    // 1. string From, FromIterator, Extend
+    let base = string::from("hello");
+    let slice_ref: &str = base.as_str();
+    let from_str = string::from(slice_ref);
+    let from_ref_string = string::from(&base);
+    let from_char = string::from('R');
+    assert_eq!(from_str, "hello");
+    assert_eq!(from_ref_string, "hello");
+    assert_eq!(from_char, "R");
+
+    let mut s = string::from_iter(['a', 'b', 'c']);
+    assert_eq!(s, "abc");
+    s.extend(['d', 'e']);
+    assert_eq!(s, "abcde");
+    s.extend(["_", "fg"]);
+    assert_eq!(s, "abcde_fg");
+    let owned_parts = Vec::from([string::from("!"), string::from("?")]);
+    s.extend(owned_parts);
+    assert_eq!(s, "abcde_fg!?");
+
+    let joined_slices = string::from_iter(["ri", "ls"]);
+    assert_eq!(joined_slices, "rils");
+    let joined_owned = string::from_iter([string::from("foo"), string::from("bar")]);
+    assert_eq!(joined_owned, "foobar");
+
+    // 2. Option::from & Box::from & Into
+    let opt: Option<i32> = 42.into();
+    assert_eq!(opt, Some(42));
+    let opt2 = Option::from(string::from("wrapped"));
+    assert_eq!(opt2.unwrap(), "wrapped");
+    let boxed: Box<i32> = 99.into();
+    assert_eq!(*boxed, 99);
+    let boxed2 = Box::from(string::from("heap"));
+    assert_eq!(boxed2.as_str(), "heap");
+
+    // 3. Vec From (&[T], [T; N], VecDeque, BinaryHeap), FromIterator, Extend
+    let arr = [10, 20, 30];
+    let slice: &[i32] = &arr;
+    let mut v = Vec::from(slice);
+    assert_eq!(v, Vec::from([10, 20, 30]));
+    v.extend([40, 50]);
+    assert_eq!(v.len(), 5usize);
+    assert_eq!(v[4usize], 50);
+
+    let v_iter = Vec::from_iter(0i32..4i32);
+    assert_eq!(v_iter, Vec::from([0, 1, 2, 3]));
+
+    // 4. VecDeque <-> Vec conversions, From, FromIterator, Extend
+    let mut dq = VecDeque::from([1, 2]);
+    dq.extend([3, 4]);
+    let dq_from_vec = VecDeque::from(Vec::from([1, 2, 3, 4]));
+    assert_eq!(dq.len(), dq_from_vec.len());
+    let back_to_vec = Vec::from(dq);
+    assert_eq!(back_to_vec, Vec::from([1, 2, 3, 4]));
+    let dq_iter = VecDeque::from_iter([7, 8, 9]);
+    assert_eq!(Vec::from(dq_iter), Vec::from([7, 8, 9]));
+
+    // 5. BinaryHeap <-> Vec conversions, From, FromIterator, Extend
+    let mut heap = BinaryHeap::from([3, 1, 5]);
+    heap.extend([4, 2]);
+    assert_eq!(heap.len(), 5usize);
+    assert_eq!(heap.pop(), Some(5));
+    let heap_from_vec = BinaryHeap::from(Vec::from([10, 30, 20]));
+    let heap_vec = Vec::from(heap_from_vec);
+    assert_eq!(heap_vec.len(), 3usize);
+    let mut heap_iter = BinaryHeap::from_iter([8, 2, 9]);
+    assert_eq!(heap_iter.pop(), Some(9));
+
+    // 6. HashMap & BTreeMap From, FromIterator, Extend
+    let mut hm = HashMap::from([(string::from("a"), 1), (string::from("b"), 2)]);
+    hm.extend([(string::from("c"), 3)]);
+    assert_eq!(hm.len(), 3usize);
+    assert_eq!(hm.get_cloned("c"), Some(3));
+    let hm_iter = HashMap::from_iter([(1, 10), (2, 20)]);
+    assert_eq!(hm_iter.get_cloned(&2), Some(20));
+
+    let mut bm = BTreeMap::from([(2, string::from("two")), (1, string::from("one"))]);
+    bm.extend([(3, string::from("three"))]);
+    fn first_key(pair: (i32, string)) -> i32 { pair.0 }
+    let bm_keys = bm.into_iter().map(first_key).collect::<Vec<i32>>();
+    assert_eq!(bm_keys, Vec::from([1, 2, 3]));
+    let bm_iter = BTreeMap::from_iter([(10, 100), (5, 50)]);
+    assert_eq!(bm_iter.get_cloned(&5), Some(50));
+
+    // 7. HashSet & BTreeSet From, FromIterator, Extend
+    let mut hs = HashSet::from([1, 2, 2, 3]);
+    hs.extend([3, 4]);
+    assert_eq!(hs.len(), 4usize);
+    assert!(hs.contains(&4));
+    let hs_iter = HashSet::from_iter([5, 6, 5]);
+    assert_eq!(hs_iter.len(), 2usize);
+
+    let mut bs = BTreeSet::from([30, 10, 20, 10]);
+    bs.extend([5, 25]);
+    let sorted = bs.into_iter().collect::<Vec<i32>>();
+    assert_eq!(sorted, Vec::from([5, 10, 20, 25, 30]));
+    let bs_iter = BTreeSet::from_iter([3, 1, 2]);
+    assert_eq!(bs_iter.len(), 3usize);
+
+    true
+}
+
+run()

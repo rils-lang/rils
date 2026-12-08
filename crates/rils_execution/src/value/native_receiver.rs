@@ -103,14 +103,4 @@ impl NativeReceiver {
             Storage::Reference(reference) => reference.with_native_mut(callback),
         }
     }
-
-    pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        match (
-            self.with(|view| view.sequence_borrows()),
-            other.with(|view| view.sequence_borrows()),
-        ) {
-            (Ok(Ok(left)), Ok(Ok(right))) => Rc::ptr_eq(&left, &right),
-            _ => false,
-        }
-    }
 }

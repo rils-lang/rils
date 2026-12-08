@@ -159,9 +159,8 @@ impl DocumentAnalysis {
                                 declaration_types.resolve_canonical(&Type::named(owner))
                             });
                         if declaration_types
-                            .builtin_impl_method(ty, None, member.name)
-                            .and_then(|(id, _)| crate::builtin_impl_trait(id, ty))
-                            .is_some_and(|provided| {
+                            .builtin_impl_method_with_trait(ty, None, member.name)
+                            .is_some_and(|(_, _, provided)| {
                                 declaration_types.resolve_canonical(&provided) == required
                             })
                         {

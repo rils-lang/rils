@@ -242,6 +242,33 @@ fn expand_type(
                     stack,
                 )
             }
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| expand(argument, environment, span, stack))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let bindings = bindings
+                    .iter()
+                    .map(|(item, ty)| Ok((item.clone(), expand(ty, environment, span, stack)?)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let resolved_name = match resolve_type_path(environment, name, span) {
+                    Some(crate::value::Declaration::TraitType(definition)) => {
+                        definition.name.clone()
+                    }
+                    _ => rils_frontend::standard_library::builtin_trait_name(name)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| name.clone()),
+                };
+                Ok(Type::ConstrainedTrait {
+                    name: resolved_name,
+                    arguments,
+                    bindings,
+                })
+            }
             Type::Named { name, arguments } => {
                 let arguments = arguments
                     .iter()

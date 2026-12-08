@@ -257,6 +257,10 @@ mod native {
         /// Lazily yields each remaining item together with its zero-based index.
         #[rils_native_default]
         fn enumerate(self) -> Iter<(usize, <Self as Iterator>::Item)>;
+        /// Transforms an iterator into a collection.
+        fn collect<B: core::iter::FromIterator<<Self as Iterator>::Item>>(self) -> B {
+            <B as core::iter::FromIterator<<Self as Iterator>::Item>>::from_iter(self)
+        }
     }
 
     /// Conversion into an iterator.
@@ -282,6 +286,258 @@ mod native {
             self
         }
     }
+
+    /// Conversion from an iterator into a collection or aggregate type.
+    #[rils_trait]
+    pub trait FromIterator<A>: ::core::iter::FromIterator<A> {
+        /// Creates a value from an iterator.
+        fn from_iter<I: core::iter::IntoIterator<Item = A>>(iter: I) -> Self;
+    }
+
+    /// Extends a collection with the contents of an iterator.
+    #[rils_trait]
+    pub trait Extend<A>: ::core::iter::Extend<A> {
+        /// Extends a collection with the contents of an iterator.
+        fn extend<I: core::iter::IntoIterator<Item = A>>(&mut self, iter: I);
+    }
+
+    /// Collects items from an iterator into a `Vec`.
+    #[rils_source_impl]
+    impl<T> core::iter::FromIterator<T> for core::collections::Vec<T> {
+        fn from_iter<I: core::iter::IntoIterator<Item = T>>(iter: I) -> core::collections::Vec<T> {
+            let mut out = core::collections::Vec::new();
+            for item in iter {
+                out.push(item);
+            }
+            out
+        }
+    }
+
+    /// Collects items from an iterator into a `VecDeque`.
+    #[rils_source_impl]
+    impl<T> core::iter::FromIterator<T> for core::collections::VecDeque<T> {
+        fn from_iter<I: core::iter::IntoIterator<Item = T>>(
+            iter: I,
+        ) -> core::collections::VecDeque<T> {
+            let mut out = core::collections::VecDeque::new();
+            for item in iter {
+                out.push_back(item);
+            }
+            out
+        }
+    }
+
+    /// Collects key-value pairs from an iterator into a `HashMap`.
+    #[rils_source_impl]
+    impl<K: core::cmp::Eq + core::hash::Hash, V> core::iter::FromIterator<(K, V)>
+        for core::collections::HashMap<K, V>
+    {
+        fn from_iter<I: core::iter::IntoIterator<Item = (K, V)>>(
+            iter: I,
+        ) -> core::collections::HashMap<K, V> {
+            let mut out = core::collections::HashMap::new();
+            for (key, value) in iter {
+                out.insert(key, value);
+            }
+            out
+        }
+    }
+
+    /// Collects key-value pairs from an iterator into a `BTreeMap`.
+    #[rils_source_impl]
+    impl<K: core::cmp::Ord, V> core::iter::FromIterator<(K, V)> for core::collections::BTreeMap<K, V> {
+        fn from_iter<I: core::iter::IntoIterator<Item = (K, V)>>(
+            iter: I,
+        ) -> core::collections::BTreeMap<K, V> {
+            let mut out = core::collections::BTreeMap::new();
+            for (key, value) in iter {
+                out.insert(key, value);
+            }
+            out
+        }
+    }
+
+    /// Collects items from an iterator into a `HashSet`.
+    #[rils_source_impl]
+    impl<T: core::cmp::Eq + core::hash::Hash> core::iter::FromIterator<T>
+        for core::collections::HashSet<T>
+    {
+        fn from_iter<I: core::iter::IntoIterator<Item = T>>(
+            iter: I,
+        ) -> core::collections::HashSet<T> {
+            let mut out = core::collections::HashSet::new();
+            for item in iter {
+                out.insert(item);
+            }
+            out
+        }
+    }
+
+    /// Collects items from an iterator into a `BTreeSet`.
+    #[rils_source_impl]
+    impl<T: core::cmp::Ord> core::iter::FromIterator<T> for core::collections::BTreeSet<T> {
+        fn from_iter<I: core::iter::IntoIterator<Item = T>>(
+            iter: I,
+        ) -> core::collections::BTreeSet<T> {
+            let mut out = core::collections::BTreeSet::new();
+            for item in iter {
+                out.insert(item);
+            }
+            out
+        }
+    }
+
+    /// Collects ordered items from an iterator into a `BinaryHeap`.
+    #[rils_source_impl]
+    impl<T: core::cmp::Ord> core::iter::FromIterator<T> for core::collections::BinaryHeap<T> {
+        fn from_iter<I: core::iter::IntoIterator<Item = T>>(
+            iter: I,
+        ) -> core::collections::BinaryHeap<T> {
+            let mut out = core::collections::BinaryHeap::new();
+            for item in iter {
+                out.push(item);
+            }
+            out
+        }
+    }
+
+    /// Collects characters from an iterator into an owned `string`.
+    #[rils_source_impl]
+    impl core::iter::FromIterator<char> for string {
+        fn from_iter<I: core::iter::IntoIterator<Item = char>>(iter: I) -> string {
+            let mut out = string::new();
+            for ch in iter {
+                out.push(ch);
+            }
+            out
+        }
+    }
+
+    /// Collects string slices from an iterator into an owned `string`.
+    #[rils_source_impl]
+    impl core::iter::FromIterator<&str> for string {
+        fn from_iter<I: core::iter::IntoIterator<Item = &str>>(iter: I) -> string {
+            let mut out = string::new();
+            for part in iter {
+                out.push_str(part);
+            }
+            out
+        }
+    }
+
+    /// Collects owned strings from an iterator into an owned `string`.
+    #[rils_source_impl]
+    impl core::iter::FromIterator<string> for string {
+        fn from_iter<I: core::iter::IntoIterator<Item = string>>(iter: I) -> string {
+            let mut out = string::new();
+            for part in iter {
+                out.push_str(part.as_str());
+            }
+            out
+        }
+    }
+
+    /// Extends a `Vec` with elements from an iterator.
+    #[rils_source_impl]
+    impl<T> core::iter::Extend<T> for core::collections::Vec<T> {
+        fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+            for item in iter {
+                self.push(item);
+            }
+        }
+    }
+
+    /// Extends a `VecDeque` with elements from an iterator.
+    #[rils_source_impl]
+    impl<T> core::iter::Extend<T> for core::collections::VecDeque<T> {
+        fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+            for item in iter {
+                self.push_back(item);
+            }
+        }
+    }
+
+    /// Extends a `HashMap` with key-value pairs from an iterator.
+    #[rils_source_impl]
+    impl<K: core::cmp::Eq + core::hash::Hash, V> core::iter::Extend<(K, V)>
+        for core::collections::HashMap<K, V>
+    {
+        fn extend<I: core::iter::IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
+            for (key, value) in iter {
+                self.insert(key, value);
+            }
+        }
+    }
+
+    /// Extends a `BTreeMap` with key-value pairs from an iterator.
+    #[rils_source_impl]
+    impl<K: core::cmp::Ord, V> core::iter::Extend<(K, V)> for core::collections::BTreeMap<K, V> {
+        fn extend<I: core::iter::IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
+            for (key, value) in iter {
+                self.insert(key, value);
+            }
+        }
+    }
+
+    /// Extends a `HashSet` with elements from an iterator.
+    #[rils_source_impl]
+    impl<T: core::cmp::Eq + core::hash::Hash> core::iter::Extend<T> for core::collections::HashSet<T> {
+        fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+            for item in iter {
+                self.insert(item);
+            }
+        }
+    }
+
+    /// Extends a `BTreeSet` with elements from an iterator.
+    #[rils_source_impl]
+    impl<T: core::cmp::Ord> core::iter::Extend<T> for core::collections::BTreeSet<T> {
+        fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+            for item in iter {
+                self.insert(item);
+            }
+        }
+    }
+
+    /// Extends a `BinaryHeap` with ordered elements from an iterator.
+    #[rils_source_impl]
+    impl<T: core::cmp::Ord> core::iter::Extend<T> for core::collections::BinaryHeap<T> {
+        fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+            for item in iter {
+                self.push(item);
+            }
+        }
+    }
+
+    /// Extends an owned `string` with characters from an iterator.
+    #[rils_source_impl]
+    impl core::iter::Extend<char> for string {
+        fn extend<I: core::iter::IntoIterator<Item = char>>(&mut self, iter: I) {
+            for ch in iter {
+                self.push(ch);
+            }
+        }
+    }
+
+    /// Extends an owned `string` with string slices from an iterator.
+    #[rils_source_impl]
+    impl core::iter::Extend<&str> for string {
+        fn extend<I: core::iter::IntoIterator<Item = &str>>(&mut self, iter: I) {
+            for part in iter {
+                self.push_str(part);
+            }
+        }
+    }
+
+    /// Extends an owned `string` with owned strings from an iterator.
+    #[rils_source_impl]
+    impl core::iter::Extend<string> for string {
+        fn extend<I: core::iter::IntoIterator<Item = string>>(&mut self, iter: I) {
+            for part in iter {
+                self.push_str(part.as_str());
+            }
+        }
+    }
 }
 
-pub use native::{IntoIterator, Iter, Iterator};
+pub use native::{Extend, FromIterator, IntoIterator, Iter, Iterator};

@@ -41,6 +41,18 @@ fn qualify_type(ty: &Type, module: &str) -> Type {
             name: qualify_name(name, module),
             arguments: many(arguments),
         },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: qualify_name(name, module),
+            arguments: many(arguments),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| (item.clone(), qualify_type(ty, module)))
+                .collect(),
+        },
         Type::BoundVariable { name, bounds } => Type::BoundVariable {
             name: name.clone(),
             bounds: many(bounds),

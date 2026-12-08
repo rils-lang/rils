@@ -1,7 +1,135 @@
 //! Resolve associated calls against an instance's declared generic constraints.
 use super::*;
 
+fn integer_literal(kind: crate::types::IntegerType, value: bool) -> HirLiteral {
+    use crate::types::IntegerType::*;
+    match kind {
+        I8 => HirLiteral::I8(i8::from(value)),
+        I16 => HirLiteral::I16(i16::from(value)),
+        I32 => HirLiteral::I32(i32::from(value)),
+        I64 => HirLiteral::I64(i64::from(value)),
+        I128 => HirLiteral::I128(i128::from(value)),
+        Isize => HirLiteral::Isize(isize::from(value)),
+        U8 => HirLiteral::U8(u8::from(value)),
+        U16 => HirLiteral::U16(u16::from(value)),
+        U32 => HirLiteral::U32(u32::from(value)),
+        U64 => HirLiteral::U64(u64::from(value)),
+        U128 => HirLiteral::U128(u128::from(value)),
+        Usize => HirLiteral::Usize(usize::from(value)),
+    }
+}
+
 impl<'a> FunctionLowerer<'a> {
+    pub(super) fn lower_numeric_conversion(
+        &mut self,
+        target: &Type,
+        required: &Type,
+        member: &str,
+        arguments: &'a [Expr],
+        span: Span,
+    ) -> Result<Option<HirExpression>, CompileError> {
+        let Type::Named {
+            name,
+            arguments: trait_args,
+        } = required
+        else {
+            return Ok(None);
+        };
+        let [source] = trait_args.as_slice() else {
+            return Ok(None);
+        };
+        let [arg] = arguments else {
+            return Ok(None);
+        };
+        let Some(trait_name) = rils_frontend::standard_library::builtin_trait_name(name) else {
+            return Ok(None);
+        };
+        if trait_name == "From"
+            && member == "from"
+            && rils_builtins::numeric_from_supported(target, source)
+        {
+            let lowered = self.expression(arg)?;
+            return Ok(Some(match (target, source) {
+                (Type::Integer(dst), Type::Integer(src)) => HirExpression::Cast {
+                    operand: Box::new(lowered),
+                    from: *src,
+                    target: *dst,
+                    span,
+                },
+                (Type::Float(crate::types::FloatType::F32), Type::Integer(_)) => {
+                    HirExpression::CallNative {
+                        symbol: "core::integer::to_f32".into(),
+                        return_type: Type::Float(crate::types::FloatType::F32),
+                        arguments: vec![lowered],
+                        span,
+                    }
+                }
+                (Type::Float(crate::types::FloatType::F64), Type::Integer(_)) => {
+                    HirExpression::CallNative {
+                        symbol: "core::integer::to_f64".into(),
+                        return_type: Type::Float(crate::types::FloatType::F64),
+                        arguments: vec![lowered],
+                        span,
+                    }
+                }
+                (
+                    Type::Float(crate::types::FloatType::F64),
+                    Type::Float(crate::types::FloatType::F32),
+                ) => HirExpression::CallNative {
+                    symbol: "core::float::to_f64".into(),
+                    return_type: Type::Float(crate::types::FloatType::F64),
+                    arguments: vec![lowered],
+                    span,
+                },
+                (Type::Integer(dst), Type::Bool) => HirExpression::If {
+                    condition: Box::new(lowered),
+                    then_branch: vec![HirStatement::Expression {
+                        expression: HirExpression::Literal {
+                            value: integer_literal(*dst, true),
+                            span,
+                        },
+                        terminated: false,
+                        span,
+                    }],
+                    else_branch: Some(Box::new(HirExpression::Block {
+                        statements: vec![HirStatement::Expression {
+                            expression: HirExpression::Literal {
+                                value: integer_literal(*dst, false),
+                                span,
+                            },
+                            terminated: false,
+                            span,
+                        }],
+                        result_type: Type::Integer(*dst),
+                        span,
+                    })),
+                    result_type: Type::Integer(*dst),
+                    span,
+                },
+                _ => return Ok(None),
+            }));
+        }
+        if trait_name == "TryFrom"
+            && member == "try_from"
+            && rils_builtins::numeric_try_from_error(target, source).is_some()
+            && let Type::Integer(dst) = target
+        {
+            let suffix = match source {
+                Type::Integer(_) => "try_from",
+                Type::Float(crate::types::FloatType::F32) => "try_from_f32",
+                Type::Float(crate::types::FloatType::F64) => "try_from_f64",
+                _ => return Ok(None),
+            };
+            return Ok(Some(HirExpression::CallNative {
+                symbol: format!("core::integer::{}::{suffix}", dst.name()),
+                return_type: Type::Unknown,
+                arguments: vec![self.expression(arg)?],
+                span,
+            }));
+        }
+        Ok(None)
+    }
+
     pub(super) fn source_trait_callable(
         &self,
         target: &Type,
@@ -15,8 +143,7 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     /// Resolve a trait-qualified associated call against the concrete receiver
-    /// before considering a native fallback. This also handles trait aliases
-    /// and calls from an instantiated generic body.
+    /// or inferred target type before considering a native fallback.
     pub(super) fn concrete_trait_associated_call(
         &mut self,
         call: &'a Expr,
@@ -25,12 +152,6 @@ impl<'a> FunctionLowerer<'a> {
         arguments: &'a [Expr],
     ) -> Result<Option<HirExpression>, CompileError> {
         let Some((member, owner)) = segments.split_last() else {
-            return Ok(None);
-        };
-        let Some(receiver) = arguments
-            .first()
-            .and_then(|argument| self.expression_type(argument))
-        else {
             return Ok(None);
         };
         let (owner_arguments, explicit) = match callee {
@@ -45,57 +166,251 @@ impl<'a> FunctionLowerer<'a> {
             name: owner.join("::"),
             arguments: owner_arguments,
         });
-        if let Some((implementation, mode)) =
-            self.declaration_types
-                .builtin_impl_method(&receiver, Some(&required), member)
+        if self
+            .declaration_types
+            .trait_receiver_mode(&required, member)
+            .is_some()
         {
+            let Some(receiver) = arguments
+                .first()
+                .and_then(|argument| self.expression_type(argument))
+            else {
+                return Ok(None);
+            };
+            if let Some((implementation, mode)) =
+                self.declaration_types
+                    .builtin_impl_method(&receiver, Some(&required), member)
+            {
+                let name = rils_frontend::builtin_impl_function_name(implementation, member);
+                return self.declared_body_call(call, &name, mode).map(Some);
+            }
+            let target = match (
+                self.declaration_types
+                    .trait_receiver_mode(&required, member),
+                receiver,
+            ) {
+                (
+                    Some(
+                        rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable,
+                    ),
+                    Type::Reference { inner, .. },
+                ) => *inner,
+                (_, receiver) => receiver,
+            };
+            if !self
+                .declaration_types
+                .is_nongeneric_trait_receiver(&required, member)
+            {
+                return Ok(None);
+            }
+            let Some(required) = self.declaration_types.trait_instance(&target, &required) else {
+                return Ok(None);
+            };
+            let Some(callable) = self.source_trait_callable(&target, &required, member) else {
+                return Ok(None);
+            };
+            let actual = arguments
+                .iter()
+                .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+                .collect::<Vec<_>>();
+            let expected = self.expression_type(call);
+            let function = self.instantiate_with_owner(
+                callable.function,
+                &actual,
+                expected.as_ref(),
+                explicit,
+                Some(&target),
+                call.span(),
+            )?;
+            return Ok(Some(HirExpression::Call {
+                function,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        let Type::Named {
+            name: trait_name, ..
+        } = &required
+        else {
+            return Ok(None);
+        };
+        if self
+            .declaration_types
+            .trait_parameters(trait_name)
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let Some(result_ty) = self.expression_type(call) else {
+            return Ok(None);
+        };
+        let target = if rils_frontend::standard_library::builtin_trait_name(trait_name)
+            == Some("TryFrom")
+            && let Type::Result(ok, _) = &result_ty
+        {
+            ok.as_ref().clone()
+        } else {
+            result_ty.clone()
+        };
+        if !target.is_type_witness() {
+            return Ok(None);
+        }
+        let arg_types = arguments
+            .iter()
+            .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+            .collect::<Vec<_>>();
+        let candidates = self
+            .declaration_types
+            .associated_trait_call_candidates(&target, member, &arg_types, Some(&result_ty))
+            .into_iter()
+            .filter(|(_, candidate_trait, _)| {
+                matches!(candidate_trait, Type::Named { name, .. } if name == trait_name
+                || rils_frontend::standard_library::builtin_trait_name(name).is_some_and(|l| {
+                    rils_frontend::standard_library::builtin_trait_name(trait_name) == Some(l)
+                }))
+            })
+            .collect::<Vec<_>>();
+        let [(resolved_target, resolved_trait, _)] = candidates.as_slice() else {
+            return Ok(None);
+        };
+        if let Some(callable) = self.source_trait_callable(resolved_target, resolved_trait, member)
+        {
+            let function = self.instantiate_with_owner(
+                callable.function,
+                &arg_types,
+                Some(&result_ty),
+                explicit,
+                Some(resolved_target),
+                call.span(),
+            )?;
+            return Ok(Some(HirExpression::Call {
+                function,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        if let Some((implementation, mode)) = self.declaration_types.builtin_impl_method(
+            resolved_target,
+            Some(resolved_trait),
+            member,
+        ) {
             let name = rils_frontend::builtin_impl_function_name(implementation, member);
             return self.declared_body_call(call, &name, mode).map(Some);
         }
-        let target = match (
-            self.declaration_types
-                .trait_receiver_mode(&required, member),
-            receiver,
-        ) {
-            (
-                Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable),
-                Type::Reference { inner, .. },
-            ) => *inner,
-            (_, receiver) => receiver,
+        self.lower_numeric_conversion(
+            resolved_target,
+            resolved_trait,
+            member,
+            arguments,
+            call.span(),
+        )
+    }
+
+    /// Resolve a concrete owner associated trait call (such as `i64::from`,
+    /// `f64::from`, `i16::try_from`, or `Vec::from` inside generic bodies).
+    pub(super) fn concrete_associated_trait_call(
+        &mut self,
+        call: &'a Expr,
+        callee: &'a Expr,
+        segments: &[String],
+        arguments: &'a [Expr],
+    ) -> Result<Option<HirExpression>, CompileError> {
+        let Some((member, owner)) = segments.split_last().filter(|(_, owner)| !owner.is_empty())
+        else {
+            return Ok(None);
         };
-        if !self
-            .declaration_types
-            .is_nongeneric_trait_receiver(&required, member)
-        {
+        if arguments.is_empty() {
             return Ok(None);
         }
-        let Some(required) = self.declaration_types.trait_instance(&target, &required) else {
-            return Ok(None);
+        let (owner_arguments, explicit) = match callee {
+            Expr::GenericPath {
+                owner_arguments,
+                arguments,
+                ..
+            } => (owner_arguments.clone(), arguments.as_slice()),
+            _ => (Vec::new(), &[][..]),
         };
-        let Some(callable) = self.source_trait_callable(&target, &required, member) else {
-            return Ok(None);
-        };
-        let actual = arguments
+        let mut owner_ty = self.signature_type(&Type::Named {
+            name: owner.join("::"),
+            arguments: owner_arguments,
+        });
+        if let Type::Named {
+            name: owner_name,
+            arguments: owner_args,
+        } = &mut owner_ty
+            && owner_args.is_empty()
+        {
+            if let Some(params) = self.declaration_types.type_parameter_names(owner_name) {
+                owner_args.extend(
+                    params
+                        .into_iter()
+                        .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                );
+            } else if let Some(builtin) =
+                rils_frontend::standard_library::builtin_named_declaration(owner_name)
+            {
+                owner_args.extend(
+                    builtin
+                        .type_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                );
+            }
+        }
+        let arg_types = arguments
             .iter()
             .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
             .collect::<Vec<_>>();
         let expected = self.expression_type(call);
-        let function = self.instantiate_with_owner(
-            callable.function,
-            &actual,
+        let candidates = self.declaration_types.associated_trait_call_candidates(
+            &owner_ty,
+            member,
+            &arg_types,
             expected.as_ref(),
-            explicit,
-            Some(&target),
+        );
+        let [(resolved_target, resolved_trait, _)] = candidates.as_slice() else {
+            return Ok(None);
+        };
+        if let Some(callable) = self.source_trait_callable(resolved_target, resolved_trait, member)
+        {
+            let function = self.instantiate_with_owner(
+                callable.function,
+                &arg_types,
+                expected.as_ref(),
+                explicit,
+                Some(resolved_target),
+                call.span(),
+            )?;
+            return Ok(Some(HirExpression::Call {
+                function,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        if let Some((implementation, mode)) = self.declaration_types.builtin_impl_method(
+            resolved_target,
+            Some(resolved_trait),
+            member,
+        ) {
+            let name = rils_frontend::builtin_impl_function_name(implementation, member);
+            return self.declared_body_call(call, &name, mode).map(Some);
+        }
+        self.lower_numeric_conversion(
+            resolved_target,
+            resolved_trait,
+            member,
+            arguments,
             call.span(),
-        )?;
-        Ok(Some(HirExpression::Call {
-            function,
-            arguments: arguments
-                .iter()
-                .map(|argument| self.expression(argument))
-                .collect::<Result<_, _>>()?,
-            span: call.span(),
-        }))
+        )
     }
 
     pub(super) fn bound_receiver_method(
@@ -139,26 +454,65 @@ impl<'a> FunctionLowerer<'a> {
         &self,
         object: &Expr,
         member: &str,
+        arguments: &[Expr],
+        call: &Expr,
     ) -> Option<rils_frontend::semantic::ResolvedCall> {
         let target = self.expression_type(object)?;
         if self.declaration_types.has_field(&target, member) {
             return None;
         }
-        if let Some((implementation, receiver)) = self
+        if let Some((implementation, receiver, trait_type)) = self
             .declaration_types
-            .builtin_impl_method(&target, None, member)
+            .builtin_impl_method_with_trait(&target, None, member)
         {
             return Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
                 implementation: implementation.into(),
                 method: member.into(),
                 receiver,
                 target,
+                trait_type,
             });
         }
         let (resolved_target, _) = self
             .declaration_types
             .resolve_member_target(&target, member);
         let target = &resolved_target;
+        if let Some((implementation, receiver, trait_type)) = self
+            .declaration_types
+            .builtin_impl_method_with_trait(target, None, member)
+        {
+            return Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                implementation: implementation.into(),
+                method: member.into(),
+                receiver,
+                target: target.clone(),
+                trait_type,
+            });
+        }
+        let arg_types = arguments
+            .iter()
+            .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+            .collect::<Vec<_>>();
+        let call_result = self.expression_type(call);
+        let trait_candidates = self.declaration_types.member_call_candidates_with_result(
+            target,
+            member,
+            &arg_types,
+            call_result.as_ref(),
+        );
+        if let [(required, _)] = trait_candidates.as_slice()
+            && let Some((implementation, receiver, trait_type)) = self
+                .declaration_types
+                .builtin_impl_method_with_trait(target, Some(required), member)
+        {
+            return Some(rils_frontend::semantic::ResolvedCall::BuiltinImpl {
+                implementation: implementation.into(),
+                method: member.into(),
+                receiver,
+                target: target.clone(),
+                trait_type,
+            });
+        }
         let is_declared = matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name));
         if !is_declared
             && let Some(declaration) =
@@ -250,9 +604,43 @@ impl<'a> FunctionLowerer<'a> {
             return self.default_expression(&target, call.span()).map(Some);
         }
         if let Some(callable) = self.source_trait_callable(&target, required, member) {
-            return self
-                .direct_function_call(callable.function, call, callee, arguments)
-                .map(Some);
+            let actual = arguments
+                .iter()
+                .map(|argument| self.expression_type(argument).unwrap_or(Type::Unknown))
+                .collect::<Vec<_>>();
+            let expected = self.expression_type(call);
+            let explicit = match callee {
+                Expr::GenericPath { arguments, .. } => arguments.as_slice(),
+                _ => &[],
+            };
+            let function = self.instantiate_with_owner(
+                callable.function,
+                &actual,
+                expected.as_ref(),
+                explicit,
+                Some(&target),
+                call.span(),
+            )?;
+            return Ok(Some(HirExpression::Call {
+                function,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        if let Some((implementation, receiver)) =
+            self.declaration_types
+                .builtin_impl_method(&target, Some(required), member)
+        {
+            let name = rils_frontend::builtin_impl_function_name(implementation, member);
+            return self.declared_body_call(call, &name, receiver).map(Some);
+        }
+        if let Some(expr) =
+            self.lower_numeric_conversion(&target, required, member, arguments, call.span())?
+        {
+            return Ok(Some(expr));
         }
         if let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
             &target, trait_name, member,

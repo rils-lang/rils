@@ -29,17 +29,18 @@ pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
     };
     let mut supplied_methods = HashSet::new();
     for method in &implementation.methods {
-        if super::receiver_mode(method) != Some(rils_builtins::ReceiverMode::Owned) {
-            return Err(format!(
-                "source implementation method `{}` requires an owned receiver",
-                method.name
-            ));
-        }
         if !supplied_methods.insert(method.name.as_str()) {
             return Err(format!("duplicate method `{}`", method.name));
         }
-        if !methods.iter().any(|declared| declared.name == method.name) {
+        let Some(declared) = methods.iter().find(|declared| declared.name == method.name) else {
             return Err(format!("unknown method `{}`", method.name));
+        };
+        let expected_receiver = declared_receiver_mode(&declared.parameters);
+        if super::receiver_mode(method) != expected_receiver {
+            return Err(format!(
+                "source implementation method `{}` receiver mode does not match trait declaration",
+                method.name
+            ));
         }
     }
     for method in methods {
@@ -80,6 +81,19 @@ pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn declared_receiver_mode(
+    parameters: &[crate::ast::Parameter],
+) -> Option<rils_builtins::ReceiverMode> {
+    let receiver = parameters
+        .first()
+        .filter(|parameter| parameter.name == "self")?;
+    Some(match receiver.type_annotation.as_ref() {
+        Some(Type::Reference { mutable: true, .. }) => rils_builtins::ReceiverMode::Mutable,
+        Some(Type::Reference { mutable: false, .. }) => rils_builtins::ReceiverMode::Shared,
+        _ => rils_builtins::ReceiverMode::Owned,
+    })
 }
 
 #[cfg(test)]

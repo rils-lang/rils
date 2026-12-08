@@ -158,6 +158,23 @@ pub(super) fn write_type(writer: &mut Writer, value: &Type, depth: usize) -> Res
                 write_type(writer, bound, next)?;
             }
         }
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => {
+            writer.u8(24);
+            writer.string(name)?;
+            writer.len(arguments.len(), "trait arguments")?;
+            for argument in arguments {
+                write_type(writer, argument, next)?;
+            }
+            writer.len(bindings.len(), "associated type bindings")?;
+            for (assoc, value) in bindings {
+                writer.string(assoc)?;
+                write_type(writer, value, next)?;
+            }
+        }
         Type::Unknown => writer.u8(17),
     }
     Ok(())
@@ -254,6 +271,15 @@ pub(super) fn read_type(reader: &mut Reader<'_>) -> Result<Type> {
         21 => Ok(Type::BoundVariable {
             name: reader.string()?,
             bounds: reader.collection(read_type)?,
+        }),
+        24 => Ok(Type::ConstrainedTrait {
+            name: reader.string()?,
+            arguments: reader.collection(read_type)?,
+            bindings: reader.collection(|reader| {
+                let assoc = reader.string()?;
+                let value = read_type(reader)?;
+                Ok((assoc, value))
+            })?,
         }),
         17 => Ok(Type::Unknown),
         value => Err(BytecodeFormatError::new(format!(
@@ -482,5 +508,16 @@ mod tests {
         malformed.string("Add").unwrap();
         malformed.len(0, "trait arguments").unwrap();
         assert!(read_type(&mut Reader::new(&malformed.finish())).is_err());
+
+        let constrained = Type::ConstrainedTrait {
+            name: "core::iter::IntoIterator".into(),
+            arguments: Vec::new(),
+            bindings: vec![("Item".into(), Type::I32)],
+        };
+        let mut writer = Writer::default();
+        write_type(&mut writer, &constrained, 0).unwrap();
+        let encoded = writer.finish();
+        assert_eq!(encoded[0], 24);
+        assert_eq!(read_type(&mut Reader::new(&encoded)).unwrap(), constrained);
     }
 }

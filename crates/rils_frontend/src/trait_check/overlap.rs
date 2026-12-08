@@ -21,6 +21,15 @@ fn term(ty: &Type, side: bool) -> Term {
         Type::Named { name, arguments } => {
             (Type::named(name), arguments.iter().map(nested).collect())
         }
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => {
+            let mut children: Vec<_> = arguments.iter().map(nested).collect();
+            children.extend(bindings.iter().map(|(_, ty)| nested(ty)));
+            (Type::named(name), children)
+        }
         Type::Option(item) => (Type::Option(Box::new(Type::Unknown)), vec![nested(item)]),
         Type::Result(ok, error) => (
             Type::Result(Box::new(Type::Unknown), Box::new(Type::Unknown)),
@@ -133,7 +142,7 @@ impl Unifier {
     }
 }
 
-pub(super) fn headers(left: (&Type, &[Type]), right: (&Type, &[Type])) -> bool {
+pub(crate) fn headers(left: (&Type, &[Type]), right: (&Type, &[Type])) -> bool {
     let mut unifier = Unifier::default();
     left.1.len() == right.1.len()
         && std::iter::once(left.0)
