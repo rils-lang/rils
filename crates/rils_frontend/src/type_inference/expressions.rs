@@ -491,10 +491,15 @@ impl Inferencer<'_> {
             }
             Expr::Borrow {
                 mutable, target, ..
-            } => Type::Reference {
-                mutable: *mutable,
-                inner: Box::new(self.expression(target, returns)),
-            },
+            } => {
+                let inner = self.expression(target, returns);
+                self.borrow_targets
+                    .insert(id, self.expression_ids.id(target));
+                Type::Reference {
+                    mutable: *mutable,
+                    inner: Box::new(inner),
+                }
+            }
             Expr::Unary {
                 operator, operand, ..
             } => match operator {
@@ -504,7 +509,7 @@ impl Inferencer<'_> {
                 }
                 UnaryOp::Dereference => {
                     let operand_ty = self.expression(operand, returns);
-                    let resolved = self.resolve_type(&operand_ty);
+                    let resolved = self.resolve_numeric_type(&operand_ty, false);
                     match resolved {
                         Type::Reference { inner, .. } => *inner,
                         other => self

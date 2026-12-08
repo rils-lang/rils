@@ -418,6 +418,7 @@ fn function_signature(name: String, member_type: Type) -> Option<(String, Functi
 struct CallContext {
     open: usize,
     argument: usize,
+    has_semicolon: bool,
     callee: Option<(usize, usize)>,
     is_macro: bool,
 }
@@ -446,15 +447,47 @@ fn active_call<'a>(tokens: impl Iterator<Item = &'a Token>) -> Option<CallContex
                 stack.push(Delimiter::Call(CallContext {
                     open: token.span.start,
                     argument: 0,
+                    has_semicolon: false,
                     callee,
                     is_macro,
                 }));
             }
-            TokenKind::LeftBracket => stack.push(Delimiter::Bracket),
-            TokenKind::LeftBrace => stack.push(Delimiter::Brace),
+            TokenKind::LeftBracket => {
+                if previous_macro.is_some() {
+                    stack.push(Delimiter::Call(CallContext {
+                        open: token.span.start,
+                        argument: 0,
+                        has_semicolon: false,
+                        callee: previous_macro,
+                        is_macro: true,
+                    }));
+                } else {
+                    stack.push(Delimiter::Bracket);
+                }
+            }
+            TokenKind::LeftBrace => {
+                if previous_macro.is_some() {
+                    stack.push(Delimiter::Call(CallContext {
+                        open: token.span.start,
+                        argument: 0,
+                        has_semicolon: false,
+                        callee: previous_macro,
+                        is_macro: true,
+                    }));
+                } else {
+                    stack.push(Delimiter::Brace);
+                }
+            }
             TokenKind::Comma => {
                 if let Some(Delimiter::Call(context)) = stack.last_mut() {
                     context.argument += 1;
+                }
+            }
+            TokenKind::Semicolon => {
+                if let Some(Delimiter::Call(context)) = stack.last_mut()
+                    && context.is_macro
+                {
+                    context.has_semicolon = true;
                 }
             }
             TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
@@ -480,54 +513,62 @@ fn macro_signature_help(
 ) -> Option<Value> {
     let (start, end) = context.callee?;
     let name = text.get(start..end)?;
-    if let Some(definition) = rils_builtins::STANDARD_NATIVE_MACROS
-        .iter()
-        .find(|definition| definition.name == name)
+    if let Some(declaration) = rils_builtins::macro_declaration(name)
+        && let Some(entry) = declaration.entry
+        && !entry.macro_signatures.is_empty()
     {
-        let declaration = rils_builtins::macro_function(definition.target);
-        let return_type = declaration
-            .and_then(|decl| {
-                rils_frontend::standard_library::erased_standard_function_signature(decl.path)
-            })
-            .map(|sig| sig.return_type)
-            .unwrap_or(Type::Unit);
-        let parameters: Vec<&'static str> = if definition.format.is_some() {
-            if definition.min_arity == 0 {
-                vec!["template?: &str", "args: ..."]
-            } else {
-                vec!["template: &str", "args: ..."]
-            }
-        } else if definition.name == "assert" {
-            vec!["condition: bool", "message?: Display"]
+        let active_signature = if context.has_semicolon {
+            entry
+                .macro_signatures
+                .iter()
+                .position(|sig| sig.separator.contains(';'))
+                .unwrap_or(0)
         } else {
-            vec!["args: ..."]
-        };
-        let label = format!("macro {name}!({}) -> {return_type}", parameters.join(", "));
-        let active_parameter = if parameters.is_empty() {
             0
-        } else {
-            context.argument.min(parameters.len() - 1)
         };
-        let mut signature = json!({
-            "label": label,
-            "parameters": parameters.iter().map(|param| json!({ "label": param })).collect::<Vec<_>>(),
-        });
-        if let Some(doc) = declaration
-            .map(|decl| decl.documentation)
-            .filter(|doc| !doc.is_empty())
-        {
-            signature["documentation"] = json!({
-                "kind": "markdown",
-                "value": doc,
-            });
-        }
+        let active_sig = &entry.macro_signatures[active_signature];
+        let active_parameter = if active_sig.parameters.is_empty() {
+            0
+        } else if active_sig.separator.contains(';') {
+            usize::from(context.has_semicolon).min(active_sig.parameters.len() - 1)
+        } else {
+            context.argument.min(active_sig.parameters.len() - 1)
+        };
+        let doc = (!declaration.documentation.is_empty()).then_some(declaration.documentation);
+        let signatures = entry
+            .macro_signatures
+            .iter()
+            .map(|sig| {
+                let (open, close) = sig.delimiters;
+                let label = format!(
+                    "macro {name}!{open}{}{close} -> {}",
+                    sig.parameters.join(sig.separator),
+                    sig.return_type
+                );
+                let mut item = json!({
+                    "label": label,
+                    "parameters": sig
+                        .parameters
+                        .iter()
+                        .map(|param| json!({ "label": param }))
+                        .collect::<Vec<_>>(),
+                });
+                if let Some(doc) = doc {
+                    item["documentation"] = json!({
+                        "kind": "markdown",
+                        "value": doc,
+                    });
+                }
+                item
+            })
+            .collect::<Vec<_>>();
         return Some(json!({
-            "signatures": [signature],
-            "activeSignature": 0,
+            "signatures": signatures,
+            "activeSignature": active_signature,
             "activeParameter": active_parameter,
         }));
     }
-    // User-defined script macro in the current document: extract `macro name!(...)` header.
+    // User-defined script macro in the current document: extract the first matcher header.
     let def_span = current_analysis?.symbols.iter().find_map(|symbol| {
         (symbol.kind == SymbolKind::Macro
             && symbol.is_definition
@@ -535,25 +576,29 @@ fn macro_signature_help(
             && symbol.name == name)
             .then_some(symbol.span)
     })?;
-    let rest = text.get(def_span.end..)?;
-    let open_rel = rest.find('(')?;
+    let rest = text.get(def_span.end..)?.trim_start();
+    let matcher_source = rest.strip_prefix('{').map_or(rest, str::trim_start);
+    let (open_ch, close_ch) = match matcher_source.chars().next()? {
+        '(' => ('(', ')'),
+        '[' => ('[', ']'),
+        '{' => ('{', '}'),
+        _ => return None,
+    };
     let mut depth = 0usize;
     let mut close_rel = None;
-    for (index, ch) in rest[open_rel..].char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    close_rel = Some(open_rel + index);
-                    break;
-                }
+    for (index, ch) in matcher_source.char_indices() {
+        if ch == open_ch {
+            depth += 1;
+        } else if ch == close_ch {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                close_rel = Some(index);
+                break;
             }
-            _ => {}
         }
     }
     let close_rel = close_rel?;
-    let params_raw = rest[open_rel + 1..close_rel].trim();
+    let params_raw = matcher_source[1..close_rel].trim();
     let parameters: Vec<String> = if params_raw.is_empty() {
         Vec::new()
     } else {
@@ -563,7 +608,7 @@ fn macro_signature_help(
             .filter(|part| !part.is_empty())
             .collect()
     };
-    let label = format!("macro {name}!({})", parameters.join(", "));
+    let label = format!("macro {name}!{open_ch}{}{close_ch}", parameters.join(", "));
     let active_parameter = if parameters.is_empty() {
         0
     } else {

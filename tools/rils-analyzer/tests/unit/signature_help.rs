@@ -47,6 +47,7 @@ fn finds_nested_active_call_and_argument() {
         Some(CallContext {
             open: 14,
             argument: 1,
+            has_semicolon: false,
             callee: Some((9, 14)),
             is_macro: false,
         })
@@ -61,6 +62,7 @@ fn ignores_commas_inside_nested_calls() {
         Some(CallContext {
             open: 5,
             argument: 1,
+            has_semicolon: false,
             callee: Some((0, 5)),
             is_macro: false,
         })
@@ -75,6 +77,7 @@ fn ignores_commas_inside_collection_arguments() {
         Some(CallContext {
             open: 5,
             argument: 2,
+            has_semicolon: false,
             callee: Some((0, 5)),
             is_macro: false,
         })
@@ -89,7 +92,47 @@ fn detects_macro_call_context_and_argument_index() {
         Some(CallContext {
             open: 7,
             argument: 1,
+            has_semicolon: false,
             callee: Some((0, 6)),
+            is_macro: true,
+        })
+    );
+}
+
+#[test]
+fn detects_bracket_and_brace_macro_call_contexts() {
+    let vec_list = "vec![1, 2";
+    assert_eq!(
+        call_context(vec_list, vec_list.len()),
+        Some(CallContext {
+            open: 4,
+            argument: 1,
+            has_semicolon: false,
+            callee: Some((0, 3)),
+            is_macro: true,
+        })
+    );
+
+    let vec_repeat = "vec![0; 4";
+    assert_eq!(
+        call_context(vec_repeat, vec_repeat.len()),
+        Some(CallContext {
+            open: 4,
+            argument: 0,
+            has_semicolon: true,
+            callee: Some((0, 3)),
+            is_macro: true,
+        })
+    );
+
+    let brace_macro = "assert_eq!{1, 2";
+    assert_eq!(
+        call_context(brace_macro, brace_macro.len()),
+        Some(CallContext {
+            open: 10,
+            argument: 1,
+            has_semicolon: false,
+            callee: Some((0, 9)),
             is_macro: true,
         })
     );

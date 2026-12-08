@@ -364,7 +364,7 @@ impl Checker<'_> {
                     {
                         self.diagnostic("reference cannot escape its local scope", *span);
                     }
-                    if !arg_loans.is_empty() {
+                    if !arg_loans.is_empty() || arg_region.is_some() {
                         let current_region = self
                             .lookup(&root)
                             .and_then(|binding| binding.reference_region);

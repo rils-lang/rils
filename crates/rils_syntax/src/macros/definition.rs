@@ -7,7 +7,16 @@ pub(super) fn collect_definitions(
 ) -> Result<CollectedMacros, ParseError> {
     let mut definitions = native_macros
         .iter()
-        .map(|definition| (definition.name.to_owned(), forwarding_template(*definition)))
+        .map(|definition| {
+            let template = match definition.kind {
+                BuiltinMacroKind::Forward => forwarding_template(*definition),
+                _ => MacroTemplate {
+                    native: Some(*definition),
+                    arms: Vec::new(),
+                },
+            };
+            (definition.name.to_owned(), template)
+        })
         .collect::<HashMap<_, _>>();
     let mut symbols = Vec::new();
     let mut output = Vec::new();
@@ -16,10 +25,11 @@ pub(super) fn collect_definitions(
     let mut current = 0;
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
 
     while current < tokens.len() {
         if matches!(tokens[current].kind, TokenKind::Macro) {
-            if brace_depth != 0 || paren_depth != 0 {
+            if brace_depth != 0 || paren_depth != 0 || bracket_depth != 0 {
                 return Err(error(
                     "macro declarations are only allowed at the top level",
                     tokens[current].span,
@@ -59,6 +69,8 @@ pub(super) fn collect_definitions(
             TokenKind::RightBrace => brace_depth = brace_depth.saturating_sub(1),
             TokenKind::LeftParen => paren_depth += 1,
             TokenKind::RightParen => paren_depth = paren_depth.saturating_sub(1),
+            TokenKind::LeftBracket => bracket_depth += 1,
+            TokenKind::RightBracket => bracket_depth = bracket_depth.saturating_sub(1),
             _ => {}
         }
         output.push(tokens[current].clone());
@@ -174,19 +186,19 @@ pub(super) fn branching_arms(
             .cursor_at(*current)
             .peek()
             .map_or(declaration_span, |token| token.span);
-        expect(
-            stream,
-            current,
-            &TokenKind::LeftParen,
-            "expected `(` before macro matcher",
-        )?;
-        let matcher_tokens = delimited(
-            stream,
-            current,
-            TokenKind::LeftParen,
-            TokenKind::RightParen,
-            start,
-        )?;
+        let (open_kind, close_kind) = if take(stream, current, &TokenKind::LeftParen) {
+            (TokenKind::LeftParen, TokenKind::RightParen)
+        } else if take(stream, current, &TokenKind::LeftBracket) {
+            (TokenKind::LeftBracket, TokenKind::RightBracket)
+        } else if take(stream, current, &TokenKind::LeftBrace) {
+            (TokenKind::LeftBrace, TokenKind::RightBrace)
+        } else {
+            return Err(error(
+                "expected `(`, `[`, or `{` before macro matcher",
+                token_span(stream.cursor_at(*current).peek()),
+            ));
+        };
+        let matcher_tokens = delimited(stream, current, open_kind, close_kind, start)?;
         let mut names = HashSet::new();
         let matcher = parse_matcher(&matcher_tokens, false, &mut names)?;
         expect(
@@ -501,10 +513,7 @@ pub(super) fn invocation_references(
                     kind: TokenKind::Bang,
                     ..
                 }),
-                crate::token_tree::TokenTree::Group {
-                    delimiter: crate::token_tree::Delimiter::Parenthesis,
-                    ..
-                },
+                crate::token_tree::TokenTree::Group { .. },
             ] = window
             {
                 references.entry(name.clone()).or_default().push(*span);

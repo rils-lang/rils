@@ -10,6 +10,7 @@ mod capability_function_values;
 mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
+mod macro_delimiters_and_builtins;
 mod native_callback;
 mod pattern_sugar_and_destructuring;
 mod prelude_scope;

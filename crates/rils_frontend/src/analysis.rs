@@ -472,6 +472,7 @@ impl Analyzer {
         }
         for name in rils_builtins::STANDARD_NATIVE_MACROS
             .iter()
+            .filter(|definition| !definition.target.is_empty())
             .map(|definition| definition.target)
         {
             globals.insert(
@@ -531,6 +532,7 @@ impl Analyzer {
                 | rils_builtins::BuiltinKind::Struct
                 | rils_builtins::BuiltinKind::Enum => SymbolKind::Type,
                 rils_builtins::BuiltinKind::Function => SymbolKind::Function,
+                rils_builtins::BuiltinKind::Macro => SymbolKind::Macro,
             };
             globals.insert(
                 builtin.path.into(),

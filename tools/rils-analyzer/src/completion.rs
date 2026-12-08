@@ -391,7 +391,8 @@ impl Server {
                 } else {
                     declaration.map_or(9, |declaration| match declaration.kind {
                         rils_builtins::BuiltinKind::Module => 9,
-                        rils_builtins::BuiltinKind::Function => 3,
+                        rils_builtins::BuiltinKind::Function
+                        | rils_builtins::BuiltinKind::Macro => 3,
                         rils_builtins::BuiltinKind::Trait => 8,
                         _ => 7,
                     })
@@ -538,7 +539,7 @@ fn unqualified_completions(
                 "detail": "built-in macro",
                 "sortText": format!("1_{macro_name}"),
             });
-            if let Some(declaration) = rils_builtins::macro_function(definition.target)
+            if let Some(declaration) = rils_builtins::macro_declaration(definition.name)
                 && !declaration.documentation.is_empty()
             {
                 item["documentation"] = json!({

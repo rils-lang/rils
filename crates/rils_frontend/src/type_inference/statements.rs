@@ -188,7 +188,9 @@ impl Inferencer<'_> {
                             initializer.span(),
                             Some(self.expression_ids.id(initializer)),
                         );
-                        self.hint_sites.push(HintSite::Binding(name_span));
+                        if !name.starts_with("#rils_") {
+                            self.hint_sites.push(HintSite::Binding(name_span));
+                        }
                     } else if !ty.is_type_witness() {
                         self.value_bindings
                             .push((name, name_span, initializer.span()));

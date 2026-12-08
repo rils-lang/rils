@@ -1,0 +1,6 @@
+fn run() -> bool {
+    println! { "line-one" }
+    println! { "line-{}", 2 }
+    true
+}
+run()

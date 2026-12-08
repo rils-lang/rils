@@ -558,11 +558,15 @@ impl VirtualMachine<'_> {
                     header,
                     mutable,
                     depth,
+                    heap_guard,
                     container_lease,
                     ..
                 },
                 CompiledPlaceStep::DynamicIndex { index_off, .. },
             ) => {
+                // `HeapTempGuard` owns `header`; do not hand a raw pointer into its
+                // heap-allocated headers to a lease/dynamic cursor that drops `heap_guard`.
+                let root_header = if heap_guard.is_some() { None } else { header };
                 if let Some((f, bs)) = flags
                     && !unsafe { raw_ops::bit_get(f, bs) }
                 {
@@ -599,7 +603,7 @@ impl VirtualMachine<'_> {
                                     Rc::clone(cell),
                                     false,
                                     depth,
-                                    header,
+                                    root_header,
                                     container_lease,
                                 )
                             }
@@ -655,7 +659,7 @@ impl VirtualMachine<'_> {
                 Ok(PlaceCursor::Dynamic {
                     reference: Rc::new(reference),
                     root_depth: depth,
-                    root_header: header,
+                    root_header,
                     mutable,
                     via_index: true,
                 })
@@ -667,10 +671,12 @@ impl VirtualMachine<'_> {
                     header,
                     mutable,
                     depth,
+                    heap_guard,
                     ..
                 },
                 CompiledPlaceStep::DynamicField { name, .. },
             ) => {
+                let root_header = if heap_guard.is_some() { None } else { header };
                 if let Some((f, bs)) = flags
                     && !unsafe { raw_ops::bit_get(f, bs) }
                 {
@@ -713,7 +719,7 @@ impl VirtualMachine<'_> {
                 Ok(PlaceCursor::Dynamic {
                     reference: Rc::new(reference),
                     root_depth: depth,
-                    root_header: header,
+                    root_header,
                     mutable,
                     via_index: false,
                 })

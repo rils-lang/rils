@@ -9,12 +9,16 @@ use crate::{
     source::Span,
 };
 
+pub(super) type BindingKey = (Span, String);
+
 #[derive(Default)]
 pub(super) struct LivenessMap {
-    /// Local binding declaration `Span`s live when evaluating `ExprId`.
-    pub(super) live_at_expr: HashMap<ExprId, HashSet<Span>>,
-    /// Local binding declaration `Span`s live immediately after `Stmt` completes.
-    pub(super) live_after_stmt: HashMap<Span, HashSet<Span>>,
+    /// Local binding declaration `(Span, name)` keys live when evaluating `ExprId`.
+    pub(super) live_at_expr: HashMap<ExprId, HashSet<BindingKey>>,
+    /// Local binding declaration `(Span, name)` keys live immediately after `Stmt` completes.
+    pub(super) live_after_stmt: HashMap<Span, HashSet<BindingKey>>,
+    /// Statement `Span`s shared by more than one statement (e.g. derived/macro bodies).
+    pub(super) duplicate_stmt_spans: HashSet<Span>,
 }
 
 impl LivenessMap {
@@ -26,7 +30,10 @@ impl LivenessMap {
             expression_types,
             var_defs: &resolver.var_defs,
             nested_captures: &resolver.nested_captures,
-            result: Self::default(),
+            result: Self {
+                duplicate_stmt_spans: resolver.duplicate_stmt_spans,
+                ..Self::default()
+            },
         };
         let mut live = HashSet::new();
         analyzer.walk_statements(&program.statements, &mut live, None);
@@ -34,15 +41,17 @@ impl LivenessMap {
     }
 }
 
-/// Forward pass mapping each `Expr::Variable` (`ExprId`) to the declaration `Span` of the
+/// Forward pass mapping each `Expr::Variable` (`ExprId`) to the declaration `(Span, name)` of the
 /// lexical local binding it resolves to, immune to later variable shadowing.
 struct BindingResolver<'a> {
     expression_types: ExpressionTypes<'a>,
-    scopes: Vec<HashMap<String, Span>>,
-    var_defs: HashMap<ExprId, Span>,
+    scopes: Vec<HashMap<String, BindingKey>>,
+    var_defs: HashMap<ExprId, BindingKey>,
     /// Outer bindings referenced inside nested function bodies (keyed by function `body.span`).
-    nested_captures: HashMap<Span, HashSet<Span>>,
+    nested_captures: HashMap<Span, HashSet<BindingKey>>,
     function_depths: Vec<usize>,
+    seen_stmt_spans: HashSet<Span>,
+    duplicate_stmt_spans: HashSet<Span>,
 }
 
 impl<'a> BindingResolver<'a> {
@@ -53,20 +62,22 @@ impl<'a> BindingResolver<'a> {
             var_defs: HashMap::new(),
             nested_captures: HashMap::new(),
             function_depths: Vec::new(),
+            seen_stmt_spans: HashSet::new(),
+            duplicate_stmt_spans: HashSet::new(),
         }
     }
 
-    fn lookup(&self, name: &str) -> Option<(usize, Span)> {
+    fn lookup(&self, name: &str) -> Option<(usize, BindingKey)> {
         self.scopes
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(depth, scope)| scope.get(name).copied().map(|span| (depth, span)))
+            .find_map(|(depth, scope)| scope.get(name).cloned().map(|key| (depth, key)))
     }
 
     fn define(&mut self, name: &str, span: Span) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_owned(), span);
+            scope.insert(name.to_owned(), (span, name.to_owned()));
         }
     }
 
@@ -83,6 +94,10 @@ impl<'a> BindingResolver<'a> {
     }
 
     fn resolve_statement(&mut self, statement: &Stmt) {
+        let stmt_span = statement.span();
+        if !self.seen_stmt_spans.insert(stmt_span) {
+            self.duplicate_stmt_spans.insert(stmt_span);
+        }
         match statement {
             Stmt::Module {
                 statements: Some(statements),
@@ -231,10 +246,10 @@ impl<'a> BindingResolver<'a> {
     fn resolve_expr(&mut self, expression: &Expr) {
         match expression {
             Expr::Variable { name, .. } => {
-                if let Some((depth, def_span)) = self.lookup(name)
+                if let Some((depth, def_key)) = self.lookup(name)
                     && let Some(id) = self.expression_types.id(expression)
                 {
-                    self.var_defs.insert(id, def_span);
+                    self.var_defs.insert(id, def_key.clone());
                     if let Some(&fn_depth) = self.function_depths.last()
                         && depth < fn_depth
                     {
@@ -244,7 +259,7 @@ impl<'a> BindingResolver<'a> {
                         self.nested_captures
                             .entry(Span::default())
                             .or_default()
-                            .insert(def_span);
+                            .insert(def_key);
                     }
                 }
             }
@@ -358,14 +373,14 @@ impl<'a> BindingResolver<'a> {
 
 #[derive(Clone, Copy)]
 struct LoopContext<'a> {
-    break_live: &'a HashSet<Span>,
-    continue_live: &'a HashSet<Span>,
+    break_live: &'a HashSet<BindingKey>,
+    continue_live: &'a HashSet<BindingKey>,
 }
 
 struct BackwardAnalyzer<'a> {
     expression_types: ExpressionTypes<'a>,
-    var_defs: &'a HashMap<ExprId, Span>,
-    nested_captures: &'a HashMap<Span, HashSet<Span>>,
+    var_defs: &'a HashMap<ExprId, BindingKey>,
+    nested_captures: &'a HashMap<Span, HashSet<BindingKey>>,
     result: LivenessMap,
 }
 
@@ -373,7 +388,7 @@ impl<'a> BackwardAnalyzer<'a> {
     fn walk_statements(
         &mut self,
         statements: &[Stmt],
-        live: &mut HashSet<Span>,
+        live: &mut HashSet<BindingKey>,
         loop_ctx: Option<LoopContext<'_>>,
     ) {
         for statement in statements.iter().rev() {
@@ -381,7 +396,7 @@ impl<'a> BackwardAnalyzer<'a> {
             self.result
                 .live_after_stmt
                 .entry(stmt_span)
-                .and_modify(|existing| existing.extend(live.iter().copied()))
+                .and_modify(|existing| existing.extend(live.iter().cloned()))
                 .or_insert_with(|| live.clone());
             self.walk_statement(statement, live, loop_ctx);
         }
@@ -390,7 +405,7 @@ impl<'a> BackwardAnalyzer<'a> {
     fn walk_block(
         &mut self,
         block: &Block,
-        live: &mut HashSet<Span>,
+        live: &mut HashSet<BindingKey>,
         loop_ctx: Option<LoopContext<'_>>,
     ) {
         self.walk_statements(&block.statements, live, loop_ctx);
@@ -399,7 +414,7 @@ impl<'a> BackwardAnalyzer<'a> {
     fn walk_statement(
         &mut self,
         statement: &Stmt,
-        live: &mut HashSet<Span>,
+        live: &mut HashSet<BindingKey>,
         loop_ctx: Option<LoopContext<'_>>,
     ) {
         match statement {
@@ -430,11 +445,14 @@ impl<'a> BackwardAnalyzer<'a> {
                 self.walk_expr(initializer, live, loop_ctx);
             }
             Stmt::Function {
-                name_span, body, ..
+                name,
+                name_span,
+                body,
+                ..
             } => {
-                live.remove(name_span);
+                live.remove(&(*name_span, name.clone()));
                 if let Some(captured) = self.nested_captures.get(&Span::default()) {
-                    live.extend(captured.iter().copied());
+                    live.extend(captured.iter().cloned());
                 }
                 let mut fn_live = HashSet::new();
                 self.walk_block(body, &mut fn_live, None);
@@ -548,7 +566,7 @@ impl<'a> BackwardAnalyzer<'a> {
             Stmt::Break { value, .. } => {
                 live.clear();
                 if let Some(ctx) = loop_ctx {
-                    live.extend(ctx.break_live.iter().copied());
+                    live.extend(ctx.break_live.iter().cloned());
                 }
                 if let Some(value) = value {
                     self.walk_expr(value, live, loop_ctx);
@@ -557,7 +575,7 @@ impl<'a> BackwardAnalyzer<'a> {
             Stmt::Continue { .. } => {
                 live.clear();
                 if let Some(ctx) = loop_ctx {
-                    live.extend(ctx.continue_live.iter().copied());
+                    live.extend(ctx.continue_live.iter().cloned());
                 }
             }
             Stmt::Expr { expression, .. } => self.walk_expr(expression, live, loop_ctx),
@@ -572,25 +590,28 @@ impl<'a> BackwardAnalyzer<'a> {
         }
     }
 
-    fn record_expr(&mut self, expression: &Expr, live: &HashSet<Span>) {
+    fn record_expr(&mut self, expression: &Expr, live: &HashSet<BindingKey>) {
         if let Some(id) = self.expression_types.id(expression) {
             self.result
                 .live_at_expr
                 .entry(id)
-                .and_modify(|existing| existing.extend(live.iter().copied()))
+                .and_modify(|existing| existing.extend(live.iter().cloned()))
                 .or_insert_with(|| live.clone());
         }
     }
 
-    fn remove_pattern_bindings(pattern: &Pattern, live: &mut HashSet<Span>) {
+    fn remove_pattern_bindings(pattern: &Pattern, live: &mut HashSet<BindingKey>) {
         match pattern {
-            Pattern::Binding { span, .. } => {
-                live.remove(span);
+            Pattern::Binding { name, span, .. } => {
+                live.remove(&(*span, name.clone()));
             }
             Pattern::At {
-                name_span, pattern, ..
+                name,
+                name_span,
+                pattern,
+                ..
             } => {
-                live.remove(name_span);
+                live.remove(&(*name_span, name.clone()));
                 Self::remove_pattern_bindings(pattern, live);
             }
             Pattern::Or { patterns, .. } => {
@@ -623,16 +644,16 @@ impl<'a> BackwardAnalyzer<'a> {
     fn walk_expr(
         &mut self,
         expression: &Expr,
-        live: &mut HashSet<Span>,
+        live: &mut HashSet<BindingKey>,
         loop_ctx: Option<LoopContext<'_>>,
     ) {
         self.record_expr(expression, live);
         match expression {
             Expr::Variable { .. } => {
                 if let Some(id) = self.expression_types.id(expression)
-                    && let Some(&def_span) = self.var_defs.get(&id)
+                    && let Some(def_key) = self.var_defs.get(&id)
                 {
-                    live.insert(def_span);
+                    live.insert(def_key.clone());
                 }
             }
             Expr::Assign { target, value, .. } => {
@@ -643,9 +664,9 @@ impl<'a> BackwardAnalyzer<'a> {
                         // Full overwrite of a plain variable kills its prior value before `value`.
                         self.record_expr(target, live);
                         if let Some(id) = self.expression_types.id(target)
-                            && let Some(&def_span) = self.var_defs.get(&id)
+                            && let Some(def_key) = self.var_defs.get(&id)
                         {
-                            live.remove(&def_span);
+                            live.remove(def_key);
                         }
                     }
                     Expr::Unary {
@@ -758,7 +779,7 @@ impl<'a> BackwardAnalyzer<'a> {
                     self.walk_expr(&arm.expression, &mut arm_live, loop_ctx);
                     let pattern = self.expression_types.arm_pattern(arm);
                     if let Some(guard) = &arm.guard {
-                        arm_live.extend(later_live.iter().copied());
+                        arm_live.extend(later_live.iter().cloned());
                         self.walk_expr(guard, &mut arm_live, loop_ctx);
                     }
                     Self::remove_pattern_bindings(pattern, &mut arm_live);

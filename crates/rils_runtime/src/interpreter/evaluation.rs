@@ -323,7 +323,7 @@ impl Interpreter {
                 target,
                 span,
             } => self
-                .resolve_place_with_mutability(target, &environment, *span, false, *mutable)?
+                .resolve_place_with_mutability(target, &environment, *span, !*mutable, *mutable)?
                 .borrow(*mutable, *span),
             Expr::Unary {
                 operator,

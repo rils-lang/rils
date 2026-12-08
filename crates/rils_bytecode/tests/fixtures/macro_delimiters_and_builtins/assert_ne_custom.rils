@@ -1,0 +1,4 @@
+fn run() {
+    assert_ne!(7, 7, "dup {}", 7);
+}
+run()

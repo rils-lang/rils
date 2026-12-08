@@ -392,15 +392,30 @@ impl<'a> FunctionLowerer<'a> {
                     return Ok(target_ref);
                 }
                 match target.as_ref() {
-                    Expr::Variable { .. } | Expr::Path { .. } => {
-                        let place = self.place(target)?;
-                        if place.projections.is_empty() {
-                            Ok(HirExpression::BorrowLocal {
-                                local: place.local,
-                                mutable: *mutable,
+                    Expr::Variable { name, .. } => {
+                        if self.value_local(name, *span).is_some() {
+                            let place = self.place(target)?;
+                            if place.projections.is_empty() {
+                                Ok(HirExpression::BorrowLocal {
+                                    local: place.local,
+                                    mutable: *mutable,
+                                    span: *span,
+                                })
+                            } else {
+                                Ok(HirExpression::BorrowPlace {
+                                    place,
+                                    mutable: *mutable,
+                                    span: *span,
+                                })
+                            }
+                        } else if !*mutable {
+                            Ok(HirExpression::BorrowTemporary {
+                                value: Box::new(self.expression(target)?),
+                                mutable: false,
                                 span: *span,
                             })
                         } else {
+                            let place = self.place(target)?;
                             Ok(HirExpression::BorrowPlace {
                                 place,
                                 mutable: *mutable,
@@ -408,11 +423,48 @@ impl<'a> FunctionLowerer<'a> {
                             })
                         }
                     }
-                    Expr::Index { .. } | Expr::Member { .. } => Ok(HirExpression::BorrowPlace {
-                        place: self.place(target)?,
-                        mutable: *mutable,
-                        span: *span,
-                    }),
+                    Expr::Path { segments, .. } => {
+                        if self.data_path_local(segments, *span) {
+                            let place = self.place(target)?;
+                            if place.projections.is_empty() {
+                                Ok(HirExpression::BorrowLocal {
+                                    local: place.local,
+                                    mutable: *mutable,
+                                    span: *span,
+                                })
+                            } else {
+                                Ok(HirExpression::BorrowPlace {
+                                    place,
+                                    mutable: *mutable,
+                                    span: *span,
+                                })
+                            }
+                        } else if !*mutable {
+                            Ok(HirExpression::BorrowTemporary {
+                                value: Box::new(self.expression(target)?),
+                                mutable: false,
+                                span: *span,
+                            })
+                        } else {
+                            let place = self.place(target)?;
+                            Ok(HirExpression::BorrowPlace {
+                                place,
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        }
+                    }
+                    Expr::Index { .. } | Expr::Member { .. } => {
+                        if self.is_local_place_root(target) || *mutable {
+                            Ok(HirExpression::BorrowPlace {
+                                place: self.place(target)?,
+                                mutable: *mutable,
+                                span: *span,
+                            })
+                        } else {
+                            self.projected_operand(target, Some(false))
+                        }
+                    }
                     Expr::Unary {
                         operator: UnaryOp::Dereference,
                         operand,
@@ -432,6 +484,11 @@ impl<'a> FunctionLowerer<'a> {
                             })
                         }
                     }
+                    _ if !*mutable => Ok(HirExpression::BorrowTemporary {
+                        value: Box::new(self.expression(target)?),
+                        mutable: false,
+                        span: *span,
+                    }),
                     _ => Err(CompileError::unsupported(
                         "borrow place is not supported by the bytecode backend yet",
                         *span,

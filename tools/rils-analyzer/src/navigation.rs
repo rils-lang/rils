@@ -401,10 +401,7 @@ impl Server {
                 SymbolKind::Type | SymbolKind::Trait => {
                     builtin_documents::type_declaration(symbol, manifest_path.as_deref())
                 }
-                SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
-                    .iter()
-                    .find(|definition| definition.name == symbol.name)
-                    .and_then(|definition| rils_builtins::macro_function(definition.target)),
+                SymbolKind::Macro => rils_builtins::macro_declaration(&symbol.name),
                 _ => None,
             }
         } else {

@@ -37,7 +37,7 @@ pub(super) fn expand_sequence(
             current += 1;
             continue;
         }
-        let Some((name, call_span, children, close)) = (match tree {
+        let Some((name, call_span, delimiter, children, close)) = (match tree {
             TokenTree::Token(Token {
                 kind: TokenKind::Identifier(name),
                 span,
@@ -48,12 +48,12 @@ pub(super) fn expand_sequence(
                         ..
                     })),
                     Some(TokenTree::Group {
-                        delimiter: Delimiter::Parenthesis,
+                        delimiter,
                         children,
                         close,
                         ..
                     }),
-                ) => Some((name.as_str(), *span, children, close)),
+                ) => Some((name.as_str(), *span, *delimiter, children, close)),
                 _ => None,
             },
             _ => None,
@@ -62,7 +62,15 @@ pub(super) fn expand_sequence(
             current += 1;
             continue;
         };
-        let result = expand_call(name, call_span, children, definitions, stack, editor);
+        let result = expand_call(
+            name,
+            call_span,
+            delimiter,
+            children,
+            definitions,
+            stack,
+            editor,
+        );
         match result {
             Ok(result) => output.extend(result.trees().iter().cloned()),
             Err(_) if editor => {
@@ -84,6 +92,7 @@ pub(super) fn expand_sequence(
 fn expand_call(
     name: &str,
     call_span: Span,
+    delimiter: Delimiter,
     children: &[TokenTree],
     definitions: &HashMap<String, MacroTemplate>,
     stack: &mut Vec<String>,
@@ -102,6 +111,37 @@ fn expand_call(
             format!("macro expansion exceeded {MAX_EXPANSION_DEPTH} levels: {chain}"),
             call_span,
         ));
+    }
+    if let Some(native) = definition.native
+        && native.kind != BuiltinMacroKind::Forward
+    {
+        let mut substituted = expand_builtin(native, call_span, children)?;
+        if delimiter == Delimiter::Brace
+            && !matches!(
+                substituted.trees(),
+                [TokenTree::Group {
+                    delimiter: Delimiter::Brace,
+                    ..
+                }]
+            )
+            && !matches!(
+                substituted.trees().first(),
+                Some(TokenTree::Token(Token {
+                    kind: TokenKind::Match,
+                    ..
+                }))
+            )
+        {
+            substituted = TokenStream::from_trees_owned(vec![group(
+                Delimiter::Brace,
+                substituted.trees().to_vec(),
+            )]);
+        }
+        let substituted = fix_spans(substituted, call_span);
+        stack.push(name.to_owned());
+        let result = expand_sequence(&substituted, definitions, stack, editor);
+        stack.pop();
+        return result;
     }
     let input_stream = TokenStream::from_trees(children);
     if let Some(native) = definition.native {
@@ -146,7 +186,17 @@ fn expand_call(
             call_span,
         ));
     };
-    let substituted = expand_template(&arm.template, &bindings, None)?;
+    let mut substituted = expand_template(&arm.template, &bindings, None)?;
+    if delimiter == Delimiter::Brace
+        && definition
+            .native
+            .is_some_and(|native| native.kind == BuiltinMacroKind::Forward)
+    {
+        substituted = TokenStream::from_trees_owned(vec![group(
+            Delimiter::Brace,
+            substituted.trees().to_vec(),
+        )]);
+    }
     let substituted = fix_spans(substituted, call_span);
     stack.push(name.to_owned());
     let result = expand_sequence(&substituted, definitions, stack, editor);
@@ -203,6 +253,15 @@ fn validate_format_invocation(
         .get(index..)
         .filter(|args| !args.is_empty())
         .ok_or_else(|| error("missing format string", call_span))?;
+    validate_format_arguments(name, arguments, call_span, "first argument")
+}
+
+pub(super) fn validate_format_arguments(
+    name: &str,
+    arguments: &[TokenStream],
+    call_span: Span,
+    position_label: &str,
+) -> Result<(), ParseError> {
     let [
         TokenTree::Token(Token {
             kind: TokenKind::String(format),
@@ -211,7 +270,7 @@ fn validate_format_invocation(
     ] = arguments[0].trees()
     else {
         return Err(error(
-            format!("macro `{name}` requires a string literal as its first argument"),
+            format!("macro `{name}` requires a string literal as its {position_label}"),
             arguments[0].trees().first().map_or(call_span, tree_span),
         ));
     };
@@ -266,7 +325,7 @@ fn top_level_arguments(stream: &TokenStream) -> Vec<TokenStream> {
     arguments
 }
 
-fn tree_span(tree: &TokenTree) -> Span {
+pub(super) fn tree_span(tree: &TokenTree) -> Span {
     match tree {
         TokenTree::Token(token) => token.span,
         TokenTree::Group { open, close, .. } => open.span.merge(close.span),

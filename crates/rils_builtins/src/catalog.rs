@@ -12,6 +12,7 @@ pub enum BuiltinKind {
     Enum,
     Trait,
     Function,
+    Macro,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
