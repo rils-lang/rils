@@ -1,0 +1,4 @@
+fn run() {
+    assert_ne!(vec![1, 2], vec![1, 2]);
+}
+run()

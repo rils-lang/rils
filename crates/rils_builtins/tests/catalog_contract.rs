@@ -10,29 +10,61 @@ fn context_entries_supply_macro_policies_signatures_and_capabilities() {
     let mut names = std::collections::HashSet::new();
     for definition in rils_builtins::STANDARD_NATIVE_MACROS {
         assert!(names.insert(definition.name));
-        let declaration = rils_builtins::macro_function(definition.target).unwrap();
+        let declaration = rils_builtins::macro_declaration(definition.name).unwrap();
         let entry = declaration.entry.unwrap();
         assert_eq!(entry.macro_definition, Some(*definition));
+        assert!(
+            !entry.macro_signatures.is_empty(),
+            "built-in macro `{}` must declare editor signature help metadata",
+            definition.name
+        );
+        assert!(
+            !declaration.documentation.is_empty(),
+            "built-in macro `{}` must declare documentation",
+            definition.name
+        );
         assert_eq!(
             (entry.min_arity, entry.max_arity),
             (definition.min_arity, definition.max_arity)
         );
         assert_eq!(entry.format, definition.format);
-        assert_eq!(declaration.kind, BuiltinKind::Function);
-        assert!(declaration.signature.is_some());
-        if entry.output {
-            assert!(matches!(declaration.backend, BuiltinBackend::Host(_)));
-            assert!(
-                declaration.native_symbol.is_none(),
-                "output cannot bypass capability linking"
-            );
+        if definition.kind == rils_syntax::macros::BuiltinMacroKind::Forward {
+            assert!(std::ptr::eq(
+                rils_builtins::macro_function(definition.target).unwrap(),
+                declaration
+            ));
+            assert_eq!(declaration.kind, BuiltinKind::Function);
+            assert!(declaration.signature.is_some());
+            if entry.output {
+                assert!(matches!(declaration.backend, BuiltinBackend::Host(_)));
+                assert!(
+                    declaration.native_symbol.is_none(),
+                    "output cannot bypass capability linking"
+                );
+            } else {
+                assert_eq!(declaration.backend, BuiltinBackend::Runtime);
+            }
         } else {
-            assert_eq!(declaration.backend, BuiltinBackend::Runtime);
+            assert!(definition.target.is_empty());
+            assert!(rils_builtins::macro_function(definition.target).is_none());
+            assert_eq!(declaration.kind, BuiltinKind::Macro);
+            assert!(declaration.signature.is_none());
+            assert_eq!(declaration.backend, BuiltinBackend::Metadata);
+            assert!(!entry.output);
         }
     }
     assert_eq!(
         names,
-        std::collections::HashSet::from(["print", "println", "assert", "format"])
+        std::collections::HashSet::from([
+            "print",
+            "println",
+            "assert",
+            "assert_eq",
+            "assert_ne",
+            "format",
+            "matches",
+            "vec",
+        ])
     );
     assert!(rils_builtins::builtin_function("type_of").is_none());
 }

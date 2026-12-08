@@ -13,6 +13,7 @@ impl Analyzer {
         // Prelude bindings live in the enclosing fallback scope. Only actual
         // declarations in this scope participate in duplicate checks.
         if !merges_host_module
+            && !name.starts_with("#rils_")
             && self
                 .scopes
                 .last()
@@ -24,7 +25,7 @@ impl Analyzer {
             ));
         }
         let id = self.definition_only(name, span, kind);
-        let is_synthetic = span.start == span.end;
+        let is_synthetic = span.start == span.end || name.starts_with("#rils_");
         self.scopes.last_mut().expect("scope exists").insert(
             name.into(),
             Definition {
@@ -63,20 +64,22 @@ impl Analyzer {
                 *next_symbol = next_symbol.checked_add(1).expect("symbol id overflow");
                 id
             });
-        self.result.symbols.push(SymbolOccurrence {
-            is_derive_generated: self.inside_derive,
-            external_function: None,
-            name: name.into(),
-            span,
-            definition_span: Some(span),
-            symbol_id: Some(id),
-            definition_id: Some(id),
-            kind,
-            is_definition: true,
-            inferred_type: None,
-            detail: None,
-            container: None,
-        });
+        if !name.starts_with("#rils_") {
+            self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
+                external_function: None,
+                name: name.into(),
+                span,
+                definition_span: Some(span),
+                symbol_id: Some(id),
+                definition_id: Some(id),
+                kind,
+                is_definition: true,
+                inferred_type: None,
+                detail: None,
+                container: None,
+            });
+        }
         id
     }
 
@@ -96,6 +99,9 @@ impl Analyzer {
     }
 
     pub(super) fn reference(&mut self, name: &str, span: Span) {
+        if name.starts_with("#rils_") {
+            return;
+        }
         let binding = self
             .scopes
             .iter()

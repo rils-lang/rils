@@ -9,7 +9,7 @@ pub(super) fn start() -> Result<(), AnyError> {
         "referencesProvider": true,
         "hoverProvider": true,
         "signatureHelpProvider": {
-            "triggerCharacters": ["(", ","]
+            "triggerCharacters": ["(", "[", "{", ",", ";"]
         },
         "completionProvider": {
             "triggerCharacters": [":", ".", "#", "!", " ", "{", ","]

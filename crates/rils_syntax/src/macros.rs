@@ -1,11 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
+mod builtins;
 mod definition;
 mod expansion;
 mod matcher;
 mod support;
 mod template;
 
+use builtins::*;
 use definition::*;
 use expansion::*;
 use matcher::*;
@@ -23,9 +25,24 @@ use crate::{
 const MAX_EXPANSION_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinMacroKind {
+    /// Forwards arguments to a hidden native entry function (`target`).
+    Forward,
+    /// Expands `vec![]`, `vec![a, b, ...]`, or `vec![value; count]`.
+    Vec,
+    /// Expands `matches!(expr, pat)` or `matches!(expr, pat if guard)`.
+    Matches,
+    /// Expands `assert_eq!(left, right)` or `assert_eq!(left, right, fmt, args...)`.
+    AssertEq,
+    /// Expands `assert_ne!(left, right)` or `assert_ne!(left, right, fmt, args...)`.
+    AssertNe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeMacroDefinition {
     pub name: &'static str,
     pub target: &'static str,
+    pub kind: BuiltinMacroKind,
     pub min_arity: usize,
     pub max_arity: usize,
     pub format: Option<usize>,

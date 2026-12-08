@@ -3,11 +3,11 @@
 //! All other standard-library types, traits, collections, numeric types, strings, and IO/FS APIs
 //! are exported directly from `rils_stdlib` via `crate::native_definitions`.
 
-use rils_syntax::macros::NativeMacroDefinition;
+use rils_syntax::macros::{BuiltinMacroKind, NativeMacroDefinition};
 
 use crate::{
-    BuiltinBackend, BuiltinDeclaration, BuiltinEntry, BuiltinKind, BuiltinModule, BuiltinSignature,
-    TypePattern,
+    BuiltinBackend, BuiltinDeclaration, BuiltinEntry, BuiltinKind, BuiltinMacroSignature,
+    BuiltinModule, BuiltinSignature, TypePattern,
 };
 
 const fn builtin_module_decl(
@@ -47,6 +47,7 @@ const fn builtin_macro_entry_decl(
     output: bool,
     result: TypePattern,
     backend: BuiltinBackend,
+    macro_signatures: &'static [BuiltinMacroSignature],
     documentation: &'static str,
 ) -> BuiltinDeclaration {
     BuiltinDeclaration {
@@ -61,10 +62,12 @@ const fn builtin_macro_entry_decl(
             macro_definition: Some(NativeMacroDefinition {
                 name: macro_name,
                 target,
+                kind: BuiltinMacroKind::Forward,
                 min_arity,
                 max_arity,
                 format,
             }),
+            macro_signatures,
             min_arity,
             max_arity,
             format,
@@ -89,7 +92,52 @@ const fn builtin_macro_entry_decl(
     }
 }
 
-/// Top-level built-in module namespaces and variadic macro entries.
+const fn builtin_syntax_macro_decl(
+    path: &'static str,
+    macro_name: &'static str,
+    kind: BuiltinMacroKind,
+    min_arity: usize,
+    max_arity: usize,
+    macro_signatures: &'static [BuiltinMacroSignature],
+    documentation: &'static str,
+) -> BuiltinDeclaration {
+    BuiltinDeclaration {
+        structural_sequence: None,
+        path,
+        kind: BuiltinKind::Macro,
+        opaque_native: false,
+        fundamental: false,
+        layout: None,
+        native_instances: &[],
+        entry: Some(BuiltinEntry {
+            macro_definition: Some(NativeMacroDefinition {
+                name: macro_name,
+                target: "",
+                kind,
+                min_arity,
+                max_arity,
+                format: None,
+            }),
+            macro_signatures,
+            min_arity,
+            max_arity,
+            format: None,
+            output: false,
+        }),
+        syntax_constructors: &[],
+        source: None,
+        supertraits: &[],
+        trait_impls: &[],
+        type_parameters: &[],
+        members: &[],
+        signature: None,
+        native_symbol: None,
+        backend: BuiltinBackend::Metadata,
+        documentation,
+    }
+}
+
+/// Top-level built-in module namespaces and built-in macro entries.
 pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
     builtin_macro_entry_decl(
         "core::assert",
@@ -101,7 +149,41 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         false,
         TypePattern::Unit,
         BuiltinBackend::Runtime,
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["condition: bool", "message?: Display"],
+            separator: ", ",
+            return_type: "()",
+        }],
         "Fails when the condition is false, with an optional message.",
+    ),
+    builtin_syntax_macro_decl(
+        "core::assert_eq",
+        "assert_eq",
+        BuiltinMacroKind::AssertEq,
+        2,
+        usize::MAX,
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["left: T", "right: T", "template?: &str", "args: ..."],
+            separator: ", ",
+            return_type: "()",
+        }],
+        "Asserts that two expressions are equal (`==`), formatting both with `Debug` on failure.",
+    ),
+    builtin_syntax_macro_decl(
+        "core::assert_ne",
+        "assert_ne",
+        BuiltinMacroKind::AssertNe,
+        2,
+        usize::MAX,
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["left: T", "right: T", "template?: &str", "args: ..."],
+            separator: ", ",
+            return_type: "()",
+        }],
+        "Asserts that two expressions are not equal (`!=`), formatting both with `Debug` on failure.",
     ),
     builtin_macro_entry_decl(
         "core::format",
@@ -113,7 +195,57 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         false,
         TypePattern::String,
         BuiltinBackend::Runtime,
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["template: &str", "args: ..."],
+            separator: ", ",
+            return_type: "string",
+        }],
         "Formats borrowed arguments into a new owned `string`.",
+    ),
+    builtin_syntax_macro_decl(
+        "core::matches",
+        "matches",
+        BuiltinMacroKind::Matches,
+        2,
+        2,
+        &[
+            BuiltinMacroSignature {
+                delimiters: ("(", ")"),
+                parameters: &["expression: T", "pattern: pat"],
+                separator: ", ",
+                return_type: "bool",
+            },
+            BuiltinMacroSignature {
+                delimiters: ("(", ")"),
+                parameters: &["expression: T", "pattern: pat if guard: bool"],
+                separator: ", ",
+                return_type: "bool",
+            },
+        ],
+        "Returns whether an expression matches the given pattern (with an optional `if` guard).",
+    ),
+    builtin_syntax_macro_decl(
+        "core::vec",
+        "vec",
+        BuiltinMacroKind::Vec,
+        0,
+        usize::MAX,
+        &[
+            BuiltinMacroSignature {
+                delimiters: ("[", "]"),
+                parameters: &["elements: T..."],
+                separator: ", ",
+                return_type: "Vec<T>",
+            },
+            BuiltinMacroSignature {
+                delimiters: ("[", "]"),
+                parameters: &["value: T", "count: usize"],
+                separator: "; ",
+                return_type: "Vec<T>",
+            },
+        ],
+        "Creates a `Vec<T>` from elements (`vec![a, b, ...]`) or by repeating a `Clone` value (`vec![val; n]`).",
     ),
     builtin_module_decl("core", "Host-independent core APIs."),
     builtin_module_decl("std", "Host and platform APIs."),
@@ -128,6 +260,12 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         true,
         TypePattern::Unit,
         BuiltinBackend::Host("std::io"),
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["template: &str", "args: ..."],
+            separator: ", ",
+            return_type: "()",
+        }],
         "Formats borrowed arguments and writes without a trailing newline.",
     ),
     builtin_macro_entry_decl(
@@ -140,6 +278,12 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         true,
         TypePattern::Unit,
         BuiltinBackend::Host("std::io"),
+        &[BuiltinMacroSignature {
+            delimiters: ("(", ")"),
+            parameters: &["template?: &str", "args: ..."],
+            separator: ", ",
+            return_type: "()",
+        }],
         "Formats borrowed arguments and writes a trailing newline.",
     ),
 ];

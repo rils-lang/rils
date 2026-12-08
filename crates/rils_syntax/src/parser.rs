@@ -215,17 +215,26 @@ fn mask_macro_invocations(trees: &[TokenTree]) -> Vec<TokenTree> {
                     ..
                 }),
                 TokenTree::Group {
-                    delimiter: Delimiter::Parenthesis,
+                    delimiter,
+                    open,
                     close,
                     ..
                 },
             ],
         ) = trees.get(current..current + 3)
         {
-            output.push(TokenTree::Token(Token::new(
-                TokenKind::I32(0),
-                span.merge(close.span),
-            )));
+            let placeholder =
+                TokenTree::Token(Token::new(TokenKind::I32(0), span.merge(close.span)));
+            if *delimiter == Delimiter::Brace {
+                output.push(TokenTree::Group {
+                    delimiter: Delimiter::Brace,
+                    open: open.clone(),
+                    children: Box::new([placeholder]),
+                    close: close.clone(),
+                });
+            } else {
+                output.push(placeholder);
+            }
             current += 3;
             continue;
         }

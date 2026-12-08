@@ -543,13 +543,37 @@ impl Interpreter {
                 if let Some(reference) = environment.borrow().guard_ref(name) {
                     return Ok(Place::Reference { reference });
                 }
-                let slot = environment.borrow().slot(name).ok_or_else(|| {
-                    RuntimeError::new(format!("undefined variable `{name}`"), span)
-                })?;
-                Ok(Place::Storage {
-                    slot,
-                    name: name.clone(),
-                })
+                if let Some(slot) = environment.borrow().slot(name) {
+                    let is_unit_variant = allow_temporary
+                        && slot
+                            .borrow()
+                            .with_value(|value| {
+                                Ok(value
+                                    .as_callable::<crate::value::VariantConstructor>()
+                                    .is_some_and(|constructor| {
+                                        constructor.type_definition.variants.iter().any(|variant| {
+                                            matches!(variant, EnumVariant::Unit { name, .. } if name == &constructor.variant)
+                                        })
+                                    }))
+                            })
+                            .unwrap_or(false);
+                    if !is_unit_variant {
+                        return Ok(Place::Storage {
+                            slot,
+                            name: name.clone(),
+                        });
+                    }
+                }
+                if allow_temporary {
+                    return Ok(Place::temporary(
+                        self.evaluate(expression, environment.clone())?,
+                        true,
+                    ));
+                }
+                Err(RuntimeError::new(
+                    format!("undefined variable `{name}`"),
+                    span,
+                ))
             }
             Expr::Unary {
                 operator: UnaryOp::Dereference,

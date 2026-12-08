@@ -31,6 +31,7 @@ mod generic_type_defaults;
 mod hash_contracts;
 mod inherited_members;
 mod layout_contracts;
+mod macro_delimiters_and_builtins;
 mod method_requirements;
 mod module_visibility;
 mod native_map_iterator;

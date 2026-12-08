@@ -1,0 +1,6 @@
+fn run() {
+    let left = string::from("a");
+    let right = string::from("b");
+    assert_eq!(left, right, "idx={}", 3);
+}
+run()

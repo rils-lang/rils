@@ -340,7 +340,7 @@
       "patterns": [
         {
           "name": "entity.name.function.preprocessor.rils",
-          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*!\\s*\\()"
+          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*(?=\\s*!\\s*[\\(\\[\\{])"
         },
         {
           "name": "entity.name.function.member.rils",

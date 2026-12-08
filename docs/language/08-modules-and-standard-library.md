@@ -10,6 +10,10 @@
 | `println!(format, values...)` | 宏 | 按 Rust 风格格式串输出并换行，返回 `()`；也支持空的 `println!()` |
 | `format!(format, values...)` | 宏 | 按 Rust 风格格式串格式化并返回拥有型 `string`，按临时借用读取参数 |
 | `assert!(condition, message?)` | 宏 | 要求布尔条件为真 |
+| `assert_eq!(left, right, fmt?, args...)` | 宏 | 断言 `left == right`，借用两侧值且仅求值一次，失败时以 `Debug` 输出两侧值及可选格式消息 |
+| `assert_ne!(left, right, fmt?, args...)` | 宏 | 断言 `left != right`，借用两侧值且仅求值一次，失败时以 `Debug` 输出两侧值及可选格式消息 |
+| `matches!(expr, pat [if guard])` | 宏 | 检查表达式是否匹配模式（支持 `\|`、`@`、`..` 与 `if` 守卫）并返回 `bool` |
+| `vec![elements...]` / `vec![val; n]` | 宏 | 从元素列表或重复 `Clone` 值构造 `Vec<T>` |
 
 标准库不自动向全局环境提供普通函数；函数必须通过模块路径访问，或由用户显式 `use` 导入。
 Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
@@ -19,8 +23,8 @@ Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
 `Clone::clone(&value)`，状态查询使用 `.is_some()`、`.is_none()`、`.is_ok()`、`.is_err()`。
 对应的独立函数及旧模块导出均不再提供。
 
-`print`、`println`、`format` 和 `assert` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
-调用写法会被视为普通的未定义名称。
+`print`、`println`、`format`、`assert`、`assert_eq`、`assert_ne`、`matches` 和 `vec` 是保留的内置宏名，不能由用户再次声明；不带 `!` 的旧函数
+调用写法会被视为普通的未定义名称。所有宏调用均支持 `(...)`、`[...]` 与 `{...}` 三种分隔符。
 
 `std::fs` 文件路径与写入内容接口统一接受 `&str`（同时接受 `&string` 自动强制）；`HashMap<string, V>`、`BTreeMap<string, V>`、`HashSet<string>` 与 `BTreeSet<string>` 的查询/删除方法（`contains_key`/`get_cloned`/`contains`/`remove`）支持直接传入 `&str` 或 `&string` 进行零分配查找。
 
@@ -298,7 +302,7 @@ std::{collections, io, fs}
 prelude
 ```
 
-`core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供内置宏入口（`assert!`、`format!`、`print!`、`println!`）。
+`core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供运行时/宿主内置宏入口（`assert!`、`format!`、`print!`、`println!`），`vec!`、`matches!`、`assert_eq!`、`assert_ne!` 则由 `rils_builtins` 统一声明并在语法层展开。
 
 `core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出，并实现 `core::ops::Deref<Target = T>` 与 `core::ops::DerefMut`：支持通过 `*b` 读取 Copy 内容、`*b = value` 原位替换内部值、`&*b`/`&mut *b` 显式借用内部存储，以及自动解引用访问字段、元组/集合索引与内部方法（同时遵守可变性、独占可变借用、NLL 释放与词法逃逸规则；非 Copy 值不能通过 `*b` 移出，消费取出请使用 `into_inner()`）。用户自定义类型同样可实现 `core::ops::Deref` / `core::ops::DerefMut` 以支持解引用与自动成员查找。`core::rc::Rc<T>`
 使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；

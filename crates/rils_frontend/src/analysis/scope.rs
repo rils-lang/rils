@@ -40,6 +40,7 @@ impl Analyzer {
             .get(depth)
             .into_iter()
             .flatten()
+            .filter(|(name, _)| !name.starts_with("#rils_"))
             .map(|(name, definition)| {
                 let export = self.module_exports.values().flatten().find(|export| {
                     (definition.span.is_some() && export.span == definition.span)

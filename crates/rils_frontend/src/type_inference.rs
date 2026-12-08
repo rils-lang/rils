@@ -112,6 +112,7 @@ struct Inferencer<'a> {
     unresolved: std::collections::BTreeMap<ExprId, (Span, crate::analysis::AnalysisDiagnostic)>,
     scopes: Vec<HashMap<String, Binding>>,
     inferred_bindings: Vec<HashMap<String, (Span, Option<ExprId>)>>,
+    borrow_targets: HashMap<ExprId, ExprId>,
     types: HashMap<String, TypeDefinition>,
     variant_references: HashSet<Span>,
     result: InferenceResult,
@@ -139,6 +140,9 @@ impl<'a> Inferencer<'a> {
     ) -> Self {
         let mut globals = HashMap::new();
         for definition in rils_builtins::STANDARD_NATIVE_MACROS {
+            if definition.target.is_empty() {
+                continue;
+            }
             let declaration =
                 rils_builtins::macro_function(definition.target).expect("macro declaration");
             let signature = crate::standard_library::standard_function_signature(declaration.path)
@@ -204,6 +208,7 @@ impl<'a> Inferencer<'a> {
             unresolved: Default::default(),
             scopes: vec![globals],
             inferred_bindings: vec![HashMap::new()],
+            borrow_targets: HashMap::new(),
             types: HashMap::new(),
             variant_references: analysis
                 .symbols
@@ -359,8 +364,11 @@ impl<'a> Inferencer<'a> {
         for (name, span, initializer) in &self.value_bindings {
             let ty = &self.result.binding_types[span];
             if !ty.is_type_witness() {
-                let message =
-                    format!("cannot infer the type of binding `{name}` (inferred `{ty}`)");
+                let message = if name.starts_with("#rils_") {
+                    format!("cannot infer the type in macro expression (inferred `{ty}`)")
+                } else {
+                    format!("cannot infer the type of binding `{name}` (inferred `{ty}`)")
+                };
                 let error = crate::analysis::AnalysisDiagnostic::error(message, *span);
                 self.result
                     .inference_diagnostics

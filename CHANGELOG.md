@@ -49,6 +49,10 @@
 
 ### Added
 
+- 扩展宏调用与匹配器支持 `[...]`、`{...}` 分隔符，新增 `vec!`、`matches!`、`assert_eq!`、`assert_ne!` 四个内置语法宏（不改变 `.rilsbc` v9 磁盘格式）：
+  - 宏调用现支持 `name!(...)`、`name![...]` 与 `name!{...}`（含嵌套在 `:expr` 片段中的调用），多分支宏匹配器亦支持 `(...)`/`[...]`/`{...}`；内置宏以 `{...}` 调用时可在语句位置省略尾部分号。
+  - 新增 `vec![]` / `vec![a, b, ...]` / `vec![val; n]`（支持上下文元素类型推导、`val` 与 `n: usize` 单次求值、`T: Clone` 静态检查与 `n == 1` 零克隆移动）、`matches!(expr, pat [if guard])`（完整复用 `|`、`@`、`..` 与 `if` 守卫）以及 `assert_eq!` / `assert_ne!`（两侧表达式单次求值并通过共享借用比较、不移走非 `Copy` 局部变量、静态校验 `PartialEq` 与 `Debug`，并支持失败分支惰性求值的自定义格式消息）。
+  - 同步补充只读临时值共享借用（`&expr` 受词法防逃逸约束）、UFCS trait 调用（如 `Clone::clone(&x)`）的静态 trait 义务检查与宏展开多绑定 NLL 活跃性隔离；`rils_builtins` 统一驱动所有内置宏的文档与多签名提示，`rils-analyzer`（补全、悬停、签名提示、未闭合 `[`/`{` 恢复与合成宏局部变量隐藏）及 VS Code TextMate 语法高亮同步更新。
 - 支持模式匹配语法糖、不可反驳模式解构与模式内 `mut` 绑定（不改变 `.rilsbc` v9 磁盘格式）：
   - 新增 `if let`（含 `else if let` / `else if` / `else` 链）、`while let` 与要求 `else` 分支必发散的 `let ... else`；支持 `let` 局部变量解构（如 `let (a, b) = ...;`、`let [first, .., last] = ...;`、`let Point { mut x, y } = ...;`、`let Single::Only(v) = ...;`）与 `for` 循环模式解构（如 `for (k, v) in map.iter()`、`for Point { mut x, y } in items`）。
   - 所有模式位置（`match`、`let`、`if let`、`while let`、`for`）支持绑定级 `mut` 修饰（`mut x`、`mut x @ pat`、`Point { mut x, y }`），并在 `|` 或模式中检查跨备选分支的可变性一致；`const` 与 `static` 保持简单标识符绑定并拒绝 `else`。

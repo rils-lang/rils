@@ -66,15 +66,33 @@ impl Server {
     }
 }
 
+fn is_macro_open(tokens: &[Token], index: usize) -> bool {
+    index >= 2
+        && tokens[index - 1].kind == K::Bang
+        && matches!(tokens[index - 2].kind, K::Identifier(_))
+}
+
 fn is_call_open(tokens: &[Token], index: usize) -> bool {
-    if index == 0 || tokens[index].kind != K::LeftParen {
+    if index == 0 {
         return false;
     }
-    match tokens[index - 1].kind {
-        K::Identifier(_) => index < 2 || tokens[index - 2].kind != K::Fn,
-        K::Bang => index >= 2 && matches!(tokens[index - 2].kind, K::Identifier(_)),
-        K::RightParen | K::RightBracket | K::Greater => true,
+    match tokens[index].kind {
+        K::LeftParen => match tokens[index - 1].kind {
+            K::Identifier(_) => index < 2 || tokens[index - 2].kind != K::Fn,
+            K::Bang => is_macro_open(tokens, index),
+            K::RightParen | K::RightBracket | K::Greater => true,
+            _ => false,
+        },
+        K::LeftBracket | K::LeftBrace => is_macro_open(tokens, index),
         _ => false,
+    }
+}
+
+fn closing_delimiter(open: &K) -> K {
+    match open {
+        K::LeftBracket => K::RightBracket,
+        K::LeftBrace => K::RightBrace,
+        _ => K::RightParen,
     }
 }
 
@@ -82,12 +100,16 @@ fn parser_tokens(tokens: &[Token]) -> Vec<Token> {
     // Keep a trailing argument comma for the editor's active parameter. The
     // strict parser accepts only complete arguments in this call.
     let mut input = Vec::with_capacity(tokens.len());
-    let mut calls = Vec::new();
+    let mut calls: Vec<Option<K>> = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         match token.kind {
-            K::LeftParen => calls.push(is_call_open(tokens, i)),
-            K::RightParen
-                if calls.pop() == Some(true) && i > 0 && tokens[i - 1].kind == K::Comma =>
+            K::LeftParen => calls.push(is_call_open(tokens, i).then_some(K::RightParen)),
+            K::LeftBracket => calls.push(is_macro_open(tokens, i).then_some(K::RightBracket)),
+            K::LeftBrace => calls.push(is_macro_open(tokens, i).then_some(K::RightBrace)),
+            K::RightParen | K::RightBracket | K::RightBrace
+                if calls.pop().flatten() == Some(token.kind.clone())
+                    && i > 0
+                    && tokens[i - 1].kind == K::Comma =>
             {
                 input.pop();
             }
@@ -208,7 +230,7 @@ fn close_unfinished_calls(text: &str, tokens: &[Token]) -> Vec<Token> {
                 break;
             }
             let span = Span::in_source(tokens[open].span.source, boundary, boundary);
-            output.push(Token::new(K::RightParen, span));
+            output.push(Token::new(closing_delimiter(&tokens[open].kind), span));
             stack.pop();
             closed = true;
         }

@@ -1,0 +1,13 @@
+macro pair_sum {
+    [$a:expr, $b:expr] => { ($a) + ($b) }
+}
+
+fn demo(opt: Option<i32>) -> bool {
+    let values = vec![1, 2, 3];
+    let zeros = vec![0; 4];
+    let matched = matches!(opt, Some(1 | 2));
+    let sum = pair_sum!(1, 2) + pair_sum![3, 4] + pair_sum!{ 5, 6 };
+    assert_eq!(values.len(), 3usize, "sum={}", sum);
+    assert_ne!{ zeros.len(), 0usize }
+    matched
+}

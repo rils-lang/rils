@@ -99,8 +99,42 @@ impl Inferencer<'_> {
                         self.result
                             .expression_types_by_id
                             .insert(initializer, ty.clone());
+                        if let Type::Reference { inner, .. } = &ty
+                            && let Some(&target_id) = self.borrow_targets.get(&initializer)
+                        {
+                            self.result
+                                .expression_types_by_id
+                                .insert(target_id, (**inner).clone());
+                        }
                     }
                     self.result.binding_types.insert(span, ty);
+                }
+            }
+            (Expr::Borrow { target, .. }, Type::Reference { inner, .. }) => {
+                self.apply_expected_type_mode(target, inner, false);
+                self.record_compatible_type(expression, &expected);
+            }
+            (
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    operand,
+                    ..
+                },
+                _,
+            ) => {
+                let operand_id = self.expression_ids.id(operand);
+                if let Some(Type::Reference { mutable, .. }) =
+                    self.result.expression_types_by_id.get(&operand_id).cloned()
+                {
+                    self.apply_expected_type_mode(
+                        operand,
+                        &Type::Reference {
+                            mutable,
+                            inner: Box::new(expected.clone()),
+                        },
+                        false,
+                    );
+                    self.record_compatible_type(expression, &expected);
                 }
             }
             (Expr::Try { operand, .. }, _) => {

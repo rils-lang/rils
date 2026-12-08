@@ -169,6 +169,7 @@ impl Engine {
         self.native_macros.push(macros::NativeMacroDefinition {
             name: macro_name,
             target: native_name,
+            kind: macros::BuiltinMacroKind::Forward,
             min_arity,
             max_arity,
             format: None,

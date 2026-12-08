@@ -1,0 +1,49 @@
+macro add_pair {
+    [$a:expr, $b:expr] => { ($a) + ($b) }
+}
+
+macro double_brace {
+    {$x:expr} => { ($x) * 2 }
+}
+
+#[derive(Debug, PartialEq)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn make_vec() -> Vec<string> {
+    vec![string::from("alpha"), string::from("beta")]
+}
+
+fn demo(opt: Option<i32>) -> bool {
+    let empty: Vec<i32> = vec![];
+    let bytes: Vec<u8> = vec![1, 2, 3,];
+    let repeated_bytes: Vec<u8> = vec![7; 4];
+    let local = 42;
+    let refs = vec![&local; 3];
+
+    let s = string::from("hello");
+    assert_eq!(s, "hello");
+    assert_eq!(s.len(), 5usize);
+
+    let owned_vec = vec![1, 2, 3];
+    assert_eq!(owned_vec, vec![1, 2, 3]);
+    assert_eq!(owned_vec.len(), 3usize);
+
+    let x: u8 = 5;
+    assert_eq!(x, 5);
+    assert_eq!(opt, None);
+    assert_eq!(empty, vec![]);
+    assert_eq!(make_vec()[0usize], "alpha");
+    assert_eq!(Point { x: 1, y: 2 }, Point { x: 1, y: 2 }, "pt={}", 1);
+    assert_ne! { bytes.len(), 0usize }
+    assert_ne!(repeated_bytes.len(), 0usize, "count={}", repeated_bytes.len());
+
+    let matched = matches!(opt, Some(1 | 2))
+        || matches!(opt, Some(v) if v > 10)
+        || matches!(&s, _ if s.len() == 5usize);
+
+    let sum = add_pair![10, 20] + double_brace!{ 5 } + *refs[0usize];
+    matched && sum > 0
+}

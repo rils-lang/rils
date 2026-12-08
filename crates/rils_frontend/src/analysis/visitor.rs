@@ -492,7 +492,7 @@ impl Analyzer {
         match expression {
             Expr::Literal { .. } => {}
             Expr::Variable { name, span } => {
-                if !name.starts_with("#rils_native_") {
+                if !name.starts_with("#rils_") {
                     self.reference(name, *span);
                 }
             }

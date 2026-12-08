@@ -64,14 +64,14 @@ impl Checker<'_> {
         }
         if conflict.is_none() {
             'outer: for scope in &self.scopes {
-                for binding in scope.bindings.values() {
+                for (name, binding) in &scope.bindings {
                     if binding.loans.is_empty() || binding.early_dropped || binding.moved {
                         continue;
                     }
                     let binding_active = !(is_early_droppable_ref_type(&binding.ty)
                         || !binding.loans.is_empty()
                         || binding.reference_region.is_some())
-                        || live_set.is_none_or(|live| live.contains(&binding.span));
+                        || live_set.is_none_or(|live| live.contains(&(binding.span, name.clone())));
                     if !binding_active {
                         continue;
                     }
@@ -97,29 +97,35 @@ impl Checker<'_> {
     /// Releases pure reference-holding bindings that are no longer live after `stmt_span`,
     /// recording early drops so MIR/VM and Interpreter drop their runtime leases in lockstep.
     pub(super) fn release_dead_bindings_after(&mut self, stmt_span: Span) {
+        if self.liveness.duplicate_stmt_spans.contains(&stmt_span) {
+            return;
+        }
         let Some(live_after) = self.liveness.live_after_stmt.get(&stmt_span) else {
             return;
         };
-        let mut keep: HashSet<Span> = HashSet::new();
+        let mut keep: HashSet<(Span, String)> = HashSet::new();
         for &loan_id in &self.in_flight_loans {
-            if let loans::PlaceRoot::Local { span, .. } = self.loans[loan_id.0 as usize].place.root
+            if let loans::PlaceRoot::Local { span, name } =
+                &self.loans[loan_id.0 as usize].place.root
             {
-                keep.insert(span);
+                keep.insert((*span, name.clone()));
             }
         }
-        let is_early_drop_candidate = |binding: &Binding| {
-            !binding.early_dropped
+        let is_early_drop_candidate = |name: &str, binding: &Binding| {
+            !name.starts_with("#rils_")
+                && !binding.early_dropped
                 && !binding.moved
                 && !binding.module_data
                 && (binding.reference_region.is_some() || !binding.loans.is_empty())
         };
         for scope in &self.scopes {
-            for binding in scope.bindings.values() {
+            for (name, binding) in &scope.bindings {
                 if binding.early_dropped || binding.moved || binding.module_data {
                     continue;
                 }
-                if !is_early_drop_candidate(binding) || live_after.contains(&binding.span) {
-                    keep.insert(binding.span);
+                let key = (binding.span, name.clone());
+                if !is_early_drop_candidate(name, binding) || live_after.contains(&key) {
+                    keep.insert(key);
                 }
             }
         }
@@ -128,15 +134,16 @@ impl Checker<'_> {
         loop {
             let before = keep.len();
             for scope in &self.scopes {
-                for binding in scope.bindings.values() {
-                    if binding.early_dropped || binding.moved || !keep.contains(&binding.span) {
+                for (name, binding) in &scope.bindings {
+                    let key = (binding.span, name.clone());
+                    if binding.early_dropped || binding.moved || !keep.contains(&key) {
                         continue;
                     }
                     for &loan_id in &binding.loans {
-                        if let loans::PlaceRoot::Local { span, .. } =
-                            self.loans[loan_id.0 as usize].place.root
+                        if let loans::PlaceRoot::Local { span, name } =
+                            &self.loans[loan_id.0 as usize].place.root
                         {
-                            keep.insert(span);
+                            keep.insert((*span, name.clone()));
                         }
                     }
                 }
@@ -145,13 +152,16 @@ impl Checker<'_> {
                 break;
             }
         }
+        let keep_spans: HashSet<Span> = keep.iter().map(|(span, _)| *span).collect();
         let mut dropped = Vec::new();
         for scope in &mut self.scopes {
-            for binding in scope.bindings.values_mut() {
-                if !is_early_drop_candidate(binding) {
+            for (name, binding) in &mut scope.bindings {
+                if !is_early_drop_candidate(name, binding) {
                     continue;
                 }
-                if !keep.contains(&binding.span) {
+                if !keep.contains(&(binding.span, name.clone()))
+                    && !keep_spans.contains(&binding.span)
+                {
                     binding.early_dropped = true;
                     binding.loans.clear();
                     dropped.push(binding.span);
@@ -268,6 +278,10 @@ impl Checker<'_> {
             for name in names {
                 let mut extra = Vec::new();
                 let mut any_not_early_dropped = false;
+                let mut merged_region = self.scopes[scope_index]
+                    .bindings
+                    .get(&name)
+                    .and_then(|binding| binding.reference_region);
                 for (scopes, _) in states {
                     if let Some(candidate) = scopes
                         .get(scope_index)
@@ -277,14 +291,21 @@ impl Checker<'_> {
                             any_not_early_dropped = true;
                         }
                         extra.extend_from_slice(&candidate.loans);
+                        if let Some(region) = candidate.reference_region {
+                            merged_region = Some(match merged_region {
+                                None => region,
+                                Some(existing) => self.shorter_region(existing, region),
+                            });
+                        }
                     }
                 }
                 if let Some(binding) = self.scopes[scope_index].bindings.get_mut(&name) {
                     let before = binding.loans.len();
                     extend_unique_loans(&mut binding.loans, extra);
-                    if binding.loans.len() > before {
+                    if binding.loans.len() > before || binding.reference_region != merged_region {
                         changed = true;
                     }
+                    binding.reference_region = merged_region;
                     if any_not_early_dropped {
                         binding.early_dropped = false;
                     }

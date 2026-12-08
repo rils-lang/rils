@@ -11,7 +11,9 @@ pub(crate) use deferred_permissions::PendingOwner;
 pub use deferred_permissions::{
     SharedAccess, SharedProjectionConstraint, SharedProjectionStep, check_shared_projection,
 };
-pub(crate) use reference_permissions::carries_mutable_reference;
+pub(crate) use reference_permissions::{
+    carries_mutable_reference, clone_carries_mutable_reference,
+};
 mod regions;
 mod scopes;
 use liveness::LivenessMap;
@@ -870,6 +872,19 @@ impl<'a> Checker<'a> {
             return value;
         }
         let Some((root, _)) = place_root(target) else {
+            if !mutable {
+                let mut value = self.projection_inputs(target);
+                let local_region = self.scopes.last().expect("scope exists").region;
+                let mut out = context_expr
+                    .map(|expr| self.typed_value(expr))
+                    .unwrap_or_else(|| self.typed_value(target));
+                out.reference_region = Some(match value.reference_region {
+                    Some(inner) => self.shorter_region(local_region, inner),
+                    None => local_region,
+                });
+                out.loans.append(&mut value.loans);
+                return out;
+            }
             return self.typed_value(target);
         };
         if let Some(binding) = self.lookup(&root).cloned() {
@@ -902,7 +917,17 @@ impl<'a> Checker<'a> {
             }
         }
         let Some(path) = self.place_path(target) else {
-            return self.typed_value(target);
+            let mut out = context_expr
+                .map(|expr| self.typed_value(expr))
+                .unwrap_or_else(|| self.typed_value(target));
+            if !mutable {
+                let local_region = self.scopes.last().expect("scope exists").region;
+                out.reference_region = Some(match out.reference_region {
+                    Some(inner) => self.shorter_region(local_region, inner),
+                    None => local_region,
+                });
+            }
+            return out;
         };
         let access = if mutable {
             AccessKind::BorrowMut

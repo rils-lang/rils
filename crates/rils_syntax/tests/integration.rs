@@ -4,6 +4,7 @@ mod builtin_impls;
 mod empty_record;
 mod function_type_arguments;
 mod generic_type_defaults;
+mod macro_delimiters_and_builtins;
 mod pattern_sugar_and_destructuring;
 mod quote;
 mod structural_sequences;
