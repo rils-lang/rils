@@ -162,10 +162,23 @@ impl<'a> FunctionLowerer<'a> {
                 rils_builtins::ReceiverMode::Shared => ReceiverMode::Reference { mutable: false },
                 rils_builtins::ReceiverMode::Mutable => ReceiverMode::Reference { mutable: true },
             };
+            let param_depth = self
+                .generated
+                .functions
+                .borrow()
+                .iter()
+                .find(|(id, _)| *id == function)
+                .and_then(|(_, hir)| hir.parameter_types.first())
+                .map(helpers::reference_depth)
+                .unwrap_or_else(|| helpers::reference_depth(&actual[0]));
+            let target_depth = match receiver_mode {
+                ReceiverMode::Owned => param_depth,
+                ReceiverMode::Reference { .. } => param_depth.saturating_sub(1),
+            };
             if let Some(member_name) = member_name {
-                self.method_receiver_for_member(object, member_name, receiver_mode, 0)?
+                self.method_receiver_for_member(object, member_name, receiver_mode, target_depth)?
             } else {
-                self.method_receiver(object, receiver_mode)?
+                self.method_receiver_for_depth(object, receiver_mode, target_depth)?
             }
         } else {
             self.expression(object)?

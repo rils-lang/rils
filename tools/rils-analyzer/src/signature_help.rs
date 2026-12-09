@@ -65,9 +65,13 @@ impl Server {
                 })
             })
             .or_else(|| {
+                let declarations = recovered
+                    .map(|view| &view.declarations)
+                    .or_else(|| self.completion_declarations(document));
                 current_analysis.and_then(|analysis| {
                     builtin_signature_at_call(
                         analysis,
+                        declarations,
                         document.source_id,
                         &document.text,
                         context.open,
@@ -381,6 +385,7 @@ fn peel_receiver_box_and_refs(mut ty: &Type) -> &Type {
 
 fn builtin_signature_at_call(
     analysis: &DocumentAnalysis,
+    declarations: Option<&rils_frontend::semantic::DeclarationTypeResolver>,
     source: rils_frontend::SourceId,
     text: &str,
     open: usize,
@@ -408,8 +413,13 @@ fn builtin_signature_at_call(
             rils_frontend::standard_library::float_intrinsic_type(intrinsic, *float),
         );
     }
-    let member_type = rils_frontend::standard_library::builtin_member_type(peeled_receiver, &name)?;
-    function_signature(name, member_type)
+    if let Some(member_type) =
+        rils_frontend::standard_library::builtin_member_type(peeled_receiver, &name)
+    {
+        return function_signature(name, member_type);
+    }
+    let signature = declarations?.builtin_inherent_member_signature(peeled_receiver, &name)?;
+    Some((name, signature))
 }
 
 fn function_signature(name: String, member_type: Type) -> Option<(String, FunctionSignature)> {

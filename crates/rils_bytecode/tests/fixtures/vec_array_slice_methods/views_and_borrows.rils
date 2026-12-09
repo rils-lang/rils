@@ -1,0 +1,110 @@
+fn first_from_slice(s: &[i32]) -> Option<&i32> {
+    s.first()
+}
+
+fn last_from_slice(s: &[i32]) -> Option<&i32> {
+    s.last()
+}
+
+fn get_from_slice(s: &[i32], idx: usize) -> Option<&i32> {
+    s.get(idx)
+}
+
+fn mutate_endpoints(s: &mut [i32]) {
+    if let Some(first) = s.first_mut() {
+        *first = *first + 100;
+    }
+    if let Some(last) = s.last_mut() {
+        *last = *last + 200;
+    }
+    if let Some(mid) = s.get_mut(1usize) {
+        *mid = *mid + 50;
+    }
+}
+
+fn check() -> bool {
+    // 1. Empty Vec views
+    let mut empty: Vec<i32> = Vec::new();
+    assert!(empty.get(0usize).is_none());
+    assert!(empty.first().is_none());
+    assert!(empty.last().is_none());
+    assert!(empty.get_mut(0usize).is_none());
+    assert!(empty.first_mut().is_none());
+    assert!(empty.last_mut().is_none());
+    assert!(empty.as_slice().is_empty());
+    assert!(empty.as_mut_slice().is_empty());
+
+    // 2. Non-empty Vec views + in-place mutation + NLL release before push
+    let mut v = vec![1, 2, 3];
+    assert_eq!(*v.get(1usize).unwrap(), 2);
+    assert!(v.get(3usize).is_none());
+    assert_eq!(*v.first().unwrap(), 1);
+    assert_eq!(*v.last().unwrap(), 3);
+    if let Some(x) = v.get_mut(1usize) {
+        *x = 20;
+    }
+    if let Some(x) = v.first_mut() {
+        *x = 10;
+    }
+    if let Some(x) = v.last_mut() {
+        *x = 30;
+    }
+    // NLL released earlier mutable borrows; structural mutation now succeeds.
+    v.push(40);
+    assert_eq!(v, vec![10, 20, 30, 40]);
+
+    // 3. Chained as_slice + returning ref derived from param + rebinding shared &[T]
+    let v2 = vec![7, 8, 9];
+    assert_eq!(*v.as_slice().first().unwrap(), 10);
+    assert_eq!(*first_from_slice(v.as_slice()).unwrap(), 10);
+    assert_eq!(*last_from_slice(v.as_slice()).unwrap(), 40);
+    assert_eq!(*get_from_slice(v.as_slice(), 2usize).unwrap(), 30);
+    assert!(get_from_slice(v.as_slice(), 9usize).is_none());
+
+    let mut s: &[i32] = v.as_slice();
+    let pinned = s.first();
+    s = v2.as_slice();
+    assert_eq!(*pinned.unwrap(), 10);
+    assert_eq!(*s.first().unwrap(), 7);
+
+    // 4. Vec::as_mut_slice + mutating through slice methods
+    mutate_endpoints(v.as_mut_slice());
+    assert_eq!(v, vec![110, 70, 30, 240]);
+
+    // 5. Fixed array views, as_slice / as_mut_slice, and non-Copy elements
+    let mut arr: [i32; 3] = [1, 2, 3];
+    assert_eq!(*arr.first().unwrap(), 1);
+    assert_eq!(*arr.last().unwrap(), 3);
+    assert_eq!(*arr.get(1usize).unwrap(), 2);
+    assert!(arr.get(3usize).is_none());
+    assert_eq!(*arr.as_slice().last().unwrap(), 3);
+    mutate_endpoints(arr.as_mut_slice());
+    assert_eq!(arr, [101, 52, 203]);
+    if let Some(x) = arr.first_mut() {
+        *x = 5;
+    }
+    if let Some(x) = arr.last_mut() {
+        *x = 9;
+    }
+    if let Some(x) = arr.get_mut(1usize) {
+        *x = 7;
+    }
+    assert_eq!(arr, [5, 7, 9]);
+
+    let mut words: [string; 2] = ["hi".to_string(), "there".to_string()];
+    if let Some(w) = words.first_mut() {
+        w.push_str("!");
+    }
+    assert_eq!(*words.first().unwrap(), "hi!");
+    assert_eq!(*words.last().unwrap(), "there");
+
+    let empty_arr: [i32; 0] = [];
+    assert!(empty_arr.first().is_none());
+    assert!(empty_arr.last().is_none());
+    assert!(empty_arr.get(0usize).is_none());
+    assert!(empty_arr.as_slice().first().is_none());
+
+    true
+}
+
+check()

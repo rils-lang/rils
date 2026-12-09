@@ -97,18 +97,21 @@ fn constrain(expected: &Type, value: &Value) -> Option<Value> {
     if !expected.accepts(value) {
         return None;
     }
-    if let Type::Reference {
-        mutable: false,
-        inner,
-    } = expected
+    if let Type::Reference { mutable, inner } = expected
         && let Some(reference) = value.as_reference()
     {
-        if matches!(inner.as_ref(), Type::Str) && !reference.is_str_slice() {
+        if !*mutable && matches!(inner.as_ref(), Type::Str) && !reference.is_str_slice() {
             let len = reference.with_str(str::len).ok()?;
             let sliced = reference.slice_str(0, len).ok()?;
             return Some(Value::from_reference(std::rc::Rc::new(sliced)));
         }
-        if reference.mutable {
+        if matches!(inner.as_ref(), Type::Slice(_))
+            && (!reference.is_slice_view() || (!*mutable && reference.mutable))
+        {
+            let sliced = reference.coerce_slice(*mutable).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(sliced)));
+        }
+        if !*mutable && reference.mutable {
             let downgraded = reference.reborrow(false).ok()?;
             return Some(Value::from_reference(std::rc::Rc::new(downgraded)));
         }

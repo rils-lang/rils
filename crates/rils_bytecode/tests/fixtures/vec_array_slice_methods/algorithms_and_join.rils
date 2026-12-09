@@ -1,0 +1,172 @@
+use core::cmp::{Ord, Ordering, PartialEq, PartialOrd};
+
+struct Entry {
+    key: i32,
+    tag: string,
+}
+
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl core::cmp::Eq for Entry {}
+
+impl PartialOrd for Entry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Entry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key.cmp(&other.key)
+    }
+}
+
+fn check() -> bool {
+    // 1. reverse on empty, single, odd, even, and non-Copy/non-Clone Entry
+    let mut e0: Vec<i32> = Vec::new();
+    e0.reverse();
+    assert!(e0.is_empty());
+
+    let mut e1 = vec![42];
+    e1.reverse();
+    assert_eq!(e1, vec![42]);
+
+    let mut odd = vec![1, 2, 3, 4, 5];
+    odd.reverse();
+    assert_eq!(odd, vec![5, 4, 3, 2, 1]);
+
+    let mut even = vec![1, 2, 3, 4];
+    even.reverse();
+    assert_eq!(even, vec![4, 3, 2, 1]);
+
+    // 2. sort: large input (> 16 elements to exercise multi-run merge) + stability on Entry
+    let mut nums: Vec<i32> = Vec::new();
+    let mut k = 40;
+    while k > 0 {
+        nums.push((k * 17) % 13);
+        k = k - 1;
+    }
+    nums.sort();
+    let mut idx = 1usize;
+    while idx < nums.len() {
+        assert!(nums[idx - 1usize] <= nums[idx]);
+        idx = idx + 1usize;
+    }
+    assert_eq!(nums.len(), 40usize);
+
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut i = 0;
+    while i < 24 {
+        entries.push(Entry {
+            key: (24 - i) % 4,
+            tag: format!("t{}", i),
+        });
+        i = i + 1;
+    }
+    entries.sort();
+    // Verify sorted by key AND strictly stable (original index order preserved within each key)
+    let mut k_idx = 0usize;
+    while k_idx + 1usize < entries.len() {
+        assert!(entries[k_idx].key <= entries[k_idx + 1usize].key);
+        k_idx = k_idx + 1usize;
+    }
+    // Elements with key == 0 were originally pushed at i = 0, 4, 8, 12, 16, 20.
+    assert_eq!(entries[0usize].tag, "t0");
+    assert_eq!(entries[1usize].tag, "t4");
+    assert_eq!(entries[2usize].tag, "t8");
+    assert_eq!(entries[3usize].tag, "t12");
+    assert_eq!(entries[4usize].tag, "t16");
+    assert_eq!(entries[5usize].tag, "t20");
+
+    // 3. sort_by: descending with stateful FnMut comparator + stability
+    let mut comparisons = 0usize;
+    fn cmp_desc(a: &Entry, b: &Entry) -> Ordering {
+        comparisons = comparisons + 1usize;
+        b.key.cmp(&a.key)
+    }
+    entries.sort_by(cmp_desc);
+    assert!(comparisons > 0usize);
+    // Key == 3 elements were originally pushed at i = 1, 5, 9, 13, 17, 21.
+    assert_eq!(entries[0usize].key, 3);
+    assert_eq!(entries[0usize].tag, "t1");
+    assert_eq!(entries[1usize].tag, "t5");
+    assert_eq!(entries[2usize].tag, "t9");
+    assert_eq!(entries[5usize].tag, "t21");
+
+    // 4. retain: preserves order, works on non-Copy/non-Clone Entry, supports FnMut state
+    let mut seen = 0usize;
+    fn keep_key3(entry: &Entry) -> bool {
+        seen = seen + 1usize;
+        entry.key == 3
+    }
+    entries.retain(keep_key3);
+    assert_eq!(seen, 24usize);
+    assert_eq!(entries.len(), 6usize);
+    assert_eq!(entries[0usize].tag, "t1");
+    assert_eq!(entries[5usize].tag, "t21");
+
+    // 5. dedup: removes consecutive duplicates only, works on non-Copy Entry
+    let mut dup = vec![1, 1, 2, 2, 2, 3, 1, 1];
+    dup.dedup();
+    assert_eq!(dup, vec![1, 2, 3, 1]);
+
+    let mut d_empty: Vec<i32> = Vec::new();
+    d_empty.dedup();
+    assert!(d_empty.is_empty());
+
+    let mut d_entries: Vec<Entry> = Vec::new();
+    d_entries.push(Entry { key: 1, tag: "a".to_string() });
+    d_entries.push(Entry { key: 1, tag: "b".to_string() });
+    d_entries.push(Entry { key: 2, tag: "c".to_string() });
+    d_entries.push(Entry { key: 1, tag: "d".to_string() });
+    d_entries.dedup();
+    assert_eq!(d_entries.len(), 3usize);
+    assert_eq!(d_entries[0usize].tag, "a");
+    assert_eq!(d_entries[1usize].tag, "c");
+    assert_eq!(d_entries[2usize].tag, "d");
+
+    // 6. resize: grow, shrink, same-length
+    let mut resized: Vec<string> = vec!["a".to_string()];
+    resized.resize(4usize, "x".to_string());
+    assert_eq!(
+        resized,
+        vec!["a".to_string(), "x".to_string(), "x".to_string(), "x".to_string()]
+    );
+    resized.resize(4usize, "unused".to_string());
+    assert_eq!(resized.len(), 4usize);
+    resized.resize(2usize, "unused".to_string());
+    assert_eq!(resized, vec!["a".to_string(), "x".to_string()]);
+    resized.resize(0usize, "unused".to_string());
+    assert!(resized.is_empty());
+
+    // 7. join on Vec<string>, Vec<&str>, &[string], &[&str], [string; N], [&str; N]
+    let sep = " | ".to_string();
+    let empty_s: Vec<string> = Vec::new();
+    assert_eq!(empty_s.join(", "), "");
+    let single_s = vec!["only".to_string()];
+    assert_eq!(single_s.join(", "), "only");
+    let multi_s = vec!["red".to_string(), "green".to_string(), "blue".to_string()];
+    assert_eq!(multi_s.join(", "), "red, green, blue");
+    assert_eq!(multi_s.join(&sep), "red | green | blue");
+    assert_eq!(multi_s.as_slice().join("/"), "red/green/blue");
+
+    let refs: Vec<&str> = vec!["one", "two", "three"];
+    assert_eq!(refs.join("-"), "one-two-three");
+    assert_eq!(refs.as_slice().join(&sep), "one | two | three");
+
+    let arr_refs: [&str; 3] = ["x", "y", "z"];
+    assert_eq!(arr_refs.join(":"), "x:y:z");
+    assert_eq!(arr_refs.as_slice().join(""), "xyz");
+
+    let arr_strs: [string; 2] = ["hello".to_string(), "world".to_string()];
+    assert_eq!(arr_strs.join(" "), "hello world");
+    assert_eq!(arr_strs.as_slice().join(&sep), "hello | world");
+
+    true
+}
+
+check()

@@ -63,3 +63,4 @@ mod trait_receiver_dispatch;
 mod trusted_declarations;
 mod type_impl_callable_bounds;
 mod type_paths;
+mod vec_array_slice_methods;

@@ -8,6 +8,7 @@
 use std::{
     hash::{Hash, Hasher},
     ptr::{self, NonNull},
+    rc::Rc,
 };
 
 use rils_execution::value::Value;
@@ -20,6 +21,8 @@ use crate::{
         BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
         borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
+        containers::{RawCollectionData, VmCollection, VmCollectionKind},
+        raw_native::collections::IterBorrowGuard,
     },
     types::{FloatType, IntegerType, Type},
 };
@@ -189,6 +192,9 @@ pub(in crate::image) enum HashDispatch {
         ok: Box<HashDispatch>,
         err: Box<HashDispatch>,
     },
+    Vec {
+        item: Box<HashDispatch>,
+    },
     Script {
         fn_idx: usize,
         key_ref_layout: LayoutId,
@@ -300,13 +306,24 @@ impl HashDispatch {
                     Self::DynamicFallback(layout_id)
                 }
             }
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                entry_layout: Some(elem),
+                ..
+            } => Self::Vec {
+                item: Box::new(Self::resolve(*elem, layouts, module)),
+            },
             _ => Self::DynamicFallback(layout_id),
         }
     }
 
     #[inline]
     pub(in crate::image) fn is_builtin(&self) -> bool {
-        !matches!(self, Self::Script { .. } | Self::DynamicFallback(_))
+        match self {
+            Self::Script { .. } | Self::DynamicFallback(_) => false,
+            Self::Vec { item } => item.is_builtin(),
+            _ => true,
+        }
     }
 
     #[inline]
@@ -394,6 +411,17 @@ impl HashDispatch {
                     unsafe { err.hash_builtin_acc(h, payload) }
                 }
             }
+            Self::Vec { item } => {
+                let col = unsafe { &*ptr.cast::<VmCollection>() };
+                let RawCollectionData::Vec(buf) = (unsafe { &*col.cell().data.get() }) else {
+                    unreachable!("expected Vec backing in HashDispatch::Vec");
+                };
+                let mut h = fold_mix(acc, buf.len() as u64);
+                for i in 0..buf.len() {
+                    h = unsafe { item.hash_builtin_acc(h, buf.elem_ptr(i)) };
+                }
+                h
+            }
             Self::Script { .. } | Self::DynamicFallback(_) => unreachable!(),
         }
     }
@@ -461,6 +489,23 @@ impl HashDispatch {
                 .map_err(|msg| BytecodeError::new(msg, span))?;
                 Ok(digest)
             }
+            Self::Vec { item } if !item.is_builtin() => {
+                let cell = Rc::clone(unsafe { &*ptr.cast::<VmCollection>() }.cell());
+                let len = unsafe { &*cell.data.get() }.len();
+                let _guard = IterBorrowGuard::acquire(&cell, span)?;
+                let mut h = fold_mix(FOLD_SEED, len as u64);
+                for i in 0..len {
+                    let elem_ptr = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*cell.data.get() }) else {
+                            unreachable!("expected Vec backing in HashDispatch::Vec");
+                        };
+                        unsafe { buf.elem_ptr(i) }
+                    };
+                    let elem_hash = unsafe { item.hash_vm(vm, elem_ptr, span) }?;
+                    h = fold_mix(h, elem_hash);
+                }
+                Ok(h)
+            }
             Self::DynamicFallback(layout_id) => {
                 let val = unsafe {
                     bridge::slot_to_value_mode(ptr, *layout_id, SlotReadMode::Snapshot, vm.linked)
@@ -488,16 +533,49 @@ impl HashDispatch {
                         true,
                     ),
                 ));
-                if vm
+                let hashed = if vm
                     .invoke_context_trait(
                         &val,
                         &Type::named("core::hash::Hash"),
                         "hash",
-                        vec![state_ref],
+                        vec![state_ref.clone()],
                         span,
                     )?
                     .is_some()
                 {
+                    true
+                } else if let Some(hash_symbol) =
+                    rils_builtins::builtin_member("core::hash::Hash", "hash")
+                        .and_then(|m| m.native_symbol)
+                {
+                    let val_slot = std::rc::Rc::new(std::cell::RefCell::new(
+                        rils_execution::environment::StorageSlot::uninitialized(false),
+                    ));
+                    val_slot.borrow_mut().initialize(val.clone());
+                    let val_ref = Value::from_reference(std::rc::Rc::new(
+                        rils_execution::value::ReferenceValue::new_storage(val_slot, false),
+                    ));
+                    let declarations = std::rc::Rc::clone(&vm.linked.native_context);
+                    match crate::runtime_builtins::call_native_context_symbol_with_declarations(
+                        hash_symbol,
+                        &[val_ref, state_ref],
+                        &declarations,
+                        &mut |receiver, trait_name, method, arguments| {
+                            vm.invoke_context_trait(receiver, trait_name, method, arguments, span)
+                        },
+                    ) {
+                        Some(Ok(_)) => true,
+                        Some(Err(crate::runtime_builtins::NativeCallError::Callback(e))) => {
+                            return Err(e);
+                        }
+                        Some(Err(crate::runtime_builtins::NativeCallError::Bridge(_))) | None => {
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                if hashed {
                     let finished = {
                         let guard = state_slot.borrow();
                         let state_val = guard.peek_raw().ok_or_else(|| {
@@ -545,6 +623,9 @@ pub(in crate::image) enum EqDispatch {
         payload_offset: u32,
         ok: Box<EqDispatch>,
         err: Box<EqDispatch>,
+    },
+    Vec {
+        item: Box<EqDispatch>,
     },
     Script {
         fn_idx: usize,
@@ -643,13 +724,24 @@ impl EqDispatch {
                     Self::DynamicFallback(layout_id)
                 }
             }
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                entry_layout: Some(elem),
+                ..
+            } => Self::Vec {
+                item: Box::new(Self::resolve(*elem, layouts, module)),
+            },
             _ => Self::DynamicFallback(layout_id),
         }
     }
 
     #[inline]
     pub(in crate::image) fn is_builtin(&self) -> bool {
-        !matches!(self, Self::Script { .. } | Self::DynamicFallback(_))
+        match self {
+            Self::Script { .. } | Self::DynamicFallback(_) => false,
+            Self::Vec { item } => item.is_builtin(),
+            _ => true,
+        }
     }
 
     #[inline]
@@ -742,6 +834,26 @@ impl EqDispatch {
                     unsafe { err.eq_builtin(a.add(off), b.add(off)) }
                 }
             }
+            Self::Vec { item } => {
+                let ca = unsafe { &*a.cast::<VmCollection>() };
+                let cb = unsafe { &*b.cast::<VmCollection>() };
+                let (RawCollectionData::Vec(ba), RawCollectionData::Vec(bb)) =
+                    (unsafe { &*ca.cell().data.get() }, unsafe {
+                        &*cb.cell().data.get()
+                    })
+                else {
+                    unreachable!("expected Vec backing in EqDispatch::Vec");
+                };
+                if ba.len() != bb.len() {
+                    return false;
+                }
+                for i in 0..ba.len() {
+                    if !unsafe { item.eq_builtin(ba.elem_ptr(i), bb.elem_ptr(i)) } {
+                        return false;
+                    }
+                }
+                true
+            }
             Self::Script { .. } | Self::DynamicFallback(_) => unreachable!(),
         }
     }
@@ -788,6 +900,35 @@ impl EqDispatch {
                     )?;
                 }
                 Ok(result)
+            }
+            Self::Vec { item } if !item.is_builtin() => {
+                let cell_a = Rc::clone(unsafe { &*a.cast::<VmCollection>() }.cell());
+                let cell_b = Rc::clone(unsafe { &*b.cast::<VmCollection>() }.cell());
+                let len_a = unsafe { &*cell_a.data.get() }.len();
+                let len_b = unsafe { &*cell_b.data.get() }.len();
+                if len_a != len_b {
+                    return Ok(false);
+                }
+                let _ga = IterBorrowGuard::acquire(&cell_a, span)?;
+                let _gb = IterBorrowGuard::acquire(&cell_b, span)?;
+                for i in 0..len_a {
+                    let pa = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*cell_a.data.get() }) else {
+                            unreachable!("expected Vec backing in EqDispatch::Vec");
+                        };
+                        unsafe { buf.elem_ptr(i) }
+                    };
+                    let pb = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*cell_b.data.get() }) else {
+                            unreachable!("expected Vec backing in EqDispatch::Vec");
+                        };
+                        unsafe { buf.elem_ptr(i) }
+                    };
+                    if !unsafe { item.eq_vm(vm, pa, pb, span) }? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
             }
             Self::DynamicFallback(layout_id) => {
                 let va = unsafe {

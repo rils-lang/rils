@@ -1014,7 +1014,7 @@ impl<'a> FunctionLowerer<'a> {
     }
 }
 
-fn reference_depth(mut ty: &Type) -> usize {
+pub(super) fn reference_depth(mut ty: &Type) -> usize {
     let mut depth = 0;
     while let Type::Reference { inner, .. } = ty {
         depth += 1;

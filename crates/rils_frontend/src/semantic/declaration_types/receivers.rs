@@ -179,6 +179,10 @@ pub(crate) fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
             element: Box::new(resolve_impl_self(element, target)),
             length: *length,
         },
+        Type::ArrayParameter { element, length } => Type::ArrayParameter {
+            element: Box::new(resolve_impl_self(element, target)),
+            length: length.clone(),
+        },
         Type::Slice(element) => Type::Slice(Box::new(resolve_impl_self(element, target))),
         Type::Reference { mutable, inner } => Type::Reference {
             mutable: *mutable,
@@ -357,7 +361,10 @@ impl DeclarationTypeResolver {
             return methods.next().is_none().then_some(mode).flatten();
         }
         let impl_receiver = if crossed_deref { &target } else { receiver };
-        if let Some((_, Some(mode))) = self.builtin_impl_method(impl_receiver, None, member) {
+        if let Some((_, Some(mode))) = self
+            .builtin_impl_method(impl_receiver, None, member)
+            .or_else(|| self.builtin_impl_method(&target, None, member))
+        {
             return Some(mode);
         }
         if let Type::BoundVariable { bounds, .. } = &target {

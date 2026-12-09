@@ -1,0 +1,133 @@
+use core::collections::{HashMap, HashSet};
+use core::hash::{DefaultHasher, Hash, Hasher};
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct BucketKey {
+    label: string,
+    nums: Vec<i32>,
+}
+
+struct NonCopyItem {
+    tag: string,
+    value: i32,
+}
+
+struct RecordingHasher {
+    total: u64,
+    bytes: usize,
+}
+
+impl Hasher for RecordingHasher {
+    fn finish(&self) -> u64 {
+        self.total
+    }
+    fn write(&mut self, data: &[u8]) {
+        for b in data {
+            self.total = self.total + u64::from(*b);
+            self.bytes = self.bytes + 1usize;
+        }
+    }
+}
+
+fn check() -> bool {
+    // 1. with_capacity, capacity, reserve (including ZST Vec<()>)
+    let mut empty: Vec<i32> = Vec::new();
+    assert_eq!(empty.capacity(), 0usize);
+    empty.reserve(0usize);
+    assert_eq!(empty.capacity(), 0usize);
+
+    let mut pre = Vec::with_capacity(5usize);
+    assert_eq!(pre.len(), 0usize);
+    assert_eq!(pre.capacity(), 5usize);
+    pre.push(10);
+    pre.push(20);
+    assert_eq!(pre.capacity(), 5usize);
+    pre.reserve(10usize);
+    assert!(pre.capacity() >= 12usize);
+
+    let zst: Vec<()> = Vec::with_capacity(3usize);
+    let zst_empty: Vec<()> = Vec::new();
+    assert_eq!(zst.capacity(), usize::MAX);
+    assert_eq!(zst_empty.capacity(), usize::MAX);
+
+    // 2. swap on non-Copy / non-Clone items + self-swap
+    let mut items: Vec<NonCopyItem> = Vec::new();
+    items.push(NonCopyItem { tag: "first".to_string(), value: 1 });
+    items.push(NonCopyItem { tag: "second".to_string(), value: 2 });
+    items.push(NonCopyItem { tag: "third".to_string(), value: 3 });
+    items.swap(0usize, 2usize);
+    items.swap(1usize, 1usize);
+    assert_eq!(items[0usize].tag, "third");
+    assert_eq!(items[1usize].tag, "second");
+    assert_eq!(items[2usize].tag, "first");
+
+    // 3. Clone on primitive, string, nested Vec<Vec<i32>>, and derived struct
+    let mut orig: Vec<string> = vec!["alpha".to_string(), "beta".to_string()];
+    let mut cloned = orig.clone();
+    cloned.push("gamma".to_string());
+    assert_eq!(orig.len(), 2usize);
+    assert_eq!(cloned.len(), 3usize);
+    assert_eq!(orig[0usize], "alpha");
+    assert_eq!(cloned[2usize], "gamma");
+
+    let nested: Vec<Vec<i32>> = vec![vec![1, 2], vec![3]];
+    let mut nested_copy = nested.clone();
+    nested_copy[0usize].push(99);
+    assert_eq!(nested[0usize].len(), 2usize);
+    assert_eq!(nested_copy[0usize].len(), 3usize);
+    orig.clear();
+    assert!(orig.is_empty());
+
+    // 4. Eq + Hash in HashMap<Vec<i32>, string>, HashSet<Vec<string>>, and derived BucketKey
+    let mut map: HashMap<Vec<i32>, string> = HashMap::new();
+    map.insert(vec![1, 2], "one-two".to_string());
+    map.insert(vec![1, 2, 3], "one-two-three".to_string());
+    map.insert(vec![], "empty".to_string());
+    assert_eq!(map.len(), 3usize);
+    let k1 = vec![1, 2];
+    let k2 = vec![1, 2, 3];
+    let k_empty: Vec<i32> = Vec::new();
+    let k_miss = vec![2, 1];
+    assert!(map.contains_key(&k1));
+    assert!(map.contains_key(&k2));
+    assert!(map.contains_key(&k_empty));
+    assert!(!map.contains_key(&k_miss));
+    assert_eq!(map.remove(&k1), Some("one-two".to_string()));
+    assert_eq!(map.len(), 2usize);
+
+    let mut set: HashSet<Vec<string>> = HashSet::new();
+    assert!(set.insert(vec!["a".to_string(), "b".to_string()]));
+    assert!(!set.insert(vec!["a".to_string(), "b".to_string()]));
+    assert!(set.insert(vec!["ab".to_string()]));
+    assert_eq!(set.len(), 2usize);
+
+    let mut bmap: HashMap<BucketKey, i32> = HashMap::new();
+    let bk1 = BucketKey { label: "k".to_string(), nums: vec![4, 5] };
+    let bk1_dup = bk1.clone();
+    let bk2 = BucketKey { label: "k".to_string(), nums: vec![4, 5, 6] };
+    bmap.insert(bk1, 100);
+    bmap.insert(bk2, 200);
+    assert_eq!(bmap.len(), 2usize);
+    assert!(bmap.contains_key(&bk1_dup));
+
+    // 5. Direct Hash::hash with DefaultHasher and custom Hasher
+    let mut h1 = DefaultHasher::new();
+    let mut h2 = DefaultHasher::new();
+    let va = vec![7, 8, 9];
+    let vb = vec![7, 8, 9];
+    Hash::hash(&va, &mut h1);
+    Hash::hash(&vb, &mut h2);
+    assert_eq!(h1.finish(), h2.finish());
+
+    let mut rec1 = RecordingHasher { total: 0u64, bytes: 0usize };
+    let mut rec2 = RecordingHasher { total: 0u64, bytes: 0usize };
+    let vc: Vec<u8> = vec![1u8, 2u8, 3u8];
+    let vd: Vec<u8> = vec![1u8, 2u8];
+    Hash::hash(&vc, &mut rec1);
+    Hash::hash(&vd, &mut rec2);
+    assert!(rec1.bytes > rec2.bytes);
+
+    true
+}
+
+check()

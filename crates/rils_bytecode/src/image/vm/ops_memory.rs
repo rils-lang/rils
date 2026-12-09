@@ -712,6 +712,121 @@ impl VirtualMachine<'_> {
                 }
                 Ok(())
             }
+            VmLayoutKind::VmRef { inner, .. }
+                if matches!(
+                    self.layouts().get(dst.layout_id).kind,
+                    VmLayoutKind::SliceRef { .. }
+                ) =>
+            {
+                let _ = inner;
+                let outer = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
+                let reborrowed = if let Some(guard) = unsafe { outer.dynamic_guard() } {
+                    let nested = guard
+                        .reference
+                        .projection_next()
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                        .ok_or_else(|| {
+                            BytecodeError::new("cannot reborrow a non-reference value", span)
+                        })?;
+                    if mutable && !nested.mutable {
+                        self.exec_drop_register(base, src);
+                        return Err(BytecodeError::new(
+                            "cannot mutably borrow through an immutable reference",
+                            span,
+                        ));
+                    }
+                    let effective = if nested.mutable != mutable {
+                        Rc::new(
+                            nested
+                                .reborrow(mutable)
+                                .map_err(|msg| BytecodeError::new(msg, span))?,
+                        )
+                    } else {
+                        nested
+                    };
+                    let len = effective
+                        .with_borrowed_target(|read| match read {
+                            rils_execution::value::borrowed::Read::View(view) => view
+                                .sequence_len()
+                                .ok()
+                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
+                                .unwrap_or(0),
+                            _ => 0,
+                        })
+                        .map_err(|msg| BytecodeError::new(msg, span))?;
+                    let next_guard = unsafe {
+                        DynamicRefGuard::new(effective, guard.root_depth, guard.root_header)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    VmSliceRef::new_dynamic(len, next_guard, mutable)
+                } else {
+                    let inner_slice =
+                        unsafe { ptr::read(outer.target.as_ptr().cast::<VmSliceRef>()) };
+                    unsafe {
+                        inner_slice
+                            .reborrow(mutable)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    }
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmSliceRef>(), reborrowed);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            VmLayoutKind::VmRef { inner, .. }
+                if matches!(self.layouts().get(*inner).kind, VmLayoutKind::VmRef { .. })
+                    && !matches!(
+                        self.layouts().get(dst.layout_id).kind,
+                        VmLayoutKind::VmRef { inner: dst_inner, .. } if dst_inner == *inner
+                    ) =>
+            {
+                let outer = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
+                let next = if let Some(guard) = unsafe { outer.dynamic_guard() } {
+                    let nested = guard
+                        .reference
+                        .projection_next()
+                        .map_err(|msg| BytecodeError::new(msg, span))?
+                        .ok_or_else(|| {
+                            BytecodeError::new("cannot reborrow a non-reference value", span)
+                        })?;
+                    if mutable && !nested.mutable {
+                        self.exec_drop_register(base, src);
+                        return Err(BytecodeError::new(
+                            "cannot mutably borrow through an immutable reference",
+                            span,
+                        ));
+                    }
+                    let effective = if nested.mutable != mutable {
+                        Rc::new(
+                            nested
+                                .reborrow(mutable)
+                                .map_err(|msg| BytecodeError::new(msg, span))?,
+                        )
+                    } else {
+                        nested
+                    };
+                    let next_guard = unsafe {
+                        DynamicRefGuard::new(effective, guard.root_depth, guard.root_header)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    };
+                    VmRef::new_dynamic(next_guard, mutable)
+                } else {
+                    let inner_ref = unsafe { ptr::read(outer.target.as_ptr().cast::<VmRef>()) };
+                    unsafe {
+                        inner_ref
+                            .reborrow(mutable)
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                    }
+                };
+                self.exec_drop_register(base, src);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmRef>(), next);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
             _ => {
                 let vm_ref = unsafe { ptr::read(src_ptr.cast::<VmRef>()) };
                 let next = unsafe {

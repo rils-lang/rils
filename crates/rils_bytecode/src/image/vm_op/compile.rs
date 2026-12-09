@@ -226,6 +226,15 @@ impl CompiledFunction {
                             VmLayoutKind::SliceRef { item: src_item, .. },
                         ) if dst_item == src_item => {}
                         (
+                            VmLayoutKind::SliceRef { item: dst_item, .. },
+                            VmLayoutKind::VmRef {
+                                inner: src_inner, ..
+                            },
+                        ) if matches!(
+                            layouts.get(*src_inner).kind,
+                            VmLayoutKind::SliceRef { item: src_item, .. } if src_item == *dst_item
+                        ) => {}
+                        (
                             VmLayoutKind::VmRef {
                                 inner: dst_inner, ..
                             },
@@ -233,7 +242,20 @@ impl CompiledFunction {
                                 inner: src_inner, ..
                             },
                         ) => {
-                            ensure_layouts_compatible(*src_inner, *dst_inner, layouts, item.span)?;
+                            let effective_src = match layouts.get(*src_inner).kind {
+                                VmLayoutKind::VmRef { inner: nested, .. }
+                                    if *src_inner != *dst_inner =>
+                                {
+                                    nested
+                                }
+                                _ => *src_inner,
+                            };
+                            ensure_layouts_compatible(
+                                effective_src,
+                                *dst_inner,
+                                layouts,
+                                item.span,
+                            )?;
                         }
                         _ => {
                             return Err(BytecodeError::new(

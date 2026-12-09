@@ -50,16 +50,37 @@ impl RawBuf {
         layouts: &LayoutTable,
         capacity: usize,
     ) -> Self {
+        Self::try_with_capacity(elem_layout, layouts, capacity)
+            .expect("RawBuf::with_capacity allocation failed")
+    }
+
+    pub(in crate::image) fn try_with_capacity(
+        elem_layout: LayoutId,
+        layouts: &LayoutTable,
+        capacity: usize,
+    ) -> Result<Self, String> {
         let mut buf = Self::new(elem_layout, layouts);
         if capacity > 0 && buf.stride > 0 {
-            buf.reserve(capacity);
+            let bytes = capacity
+                .checked_mul(buf.stride)
+                .ok_or_else(|| "capacity overflow".to_owned())?;
+            let layout = Layout::from_size_align(bytes, buf.elem_align)
+                .map_err(|_| "capacity overflow".to_owned())?;
+            let raw = unsafe { alloc(layout) };
+            buf.ptr = NonNull::new(raw).ok_or_else(|| "out of memory".to_owned())?;
+            buf.cap = capacity;
         }
-        buf
+        Ok(buf)
     }
 
     #[inline]
     pub(in crate::image) fn len(&self) -> usize {
         self.len
+    }
+
+    #[inline]
+    pub(in crate::image) fn capacity(&self) -> usize {
+        self.cap
     }
 
     #[inline]
@@ -80,32 +101,38 @@ impl RawBuf {
         }
     }
 
-    pub(in crate::image) fn reserve(&mut self, additional: usize) {
+    pub(in crate::image) fn try_reserve(&mut self, additional: usize) -> Result<(), String> {
         if self.stride == 0 {
-            return;
+            return Ok(());
         }
         let needed = self
             .len
             .checked_add(additional)
-            .expect("RawBuf capacity overflow");
+            .ok_or_else(|| "capacity overflow".to_owned())?;
         if needed <= self.cap {
-            return;
+            return Ok(());
         }
         let new_cap = needed.max(self.cap.saturating_mul(2)).max(4);
         let new_bytes = new_cap
             .checked_mul(self.stride)
-            .expect("RawBuf byte size overflow");
-        let new_layout =
-            Layout::from_size_align(new_bytes, self.elem_align).expect("valid RawBuf layout");
+            .ok_or_else(|| "capacity overflow".to_owned())?;
+        let new_layout = Layout::from_size_align(new_bytes, self.elem_align)
+            .map_err(|_| "capacity overflow".to_owned())?;
         let raw = if self.cap == 0 {
             unsafe { alloc(new_layout) }
         } else {
             let old_layout = Layout::from_size_align(self.cap * self.stride, self.elem_align)
-                .expect("valid old RawBuf layout");
+                .map_err(|_| "capacity overflow".to_owned())?;
             unsafe { realloc(self.ptr.as_ptr(), old_layout, new_bytes) }
         };
-        self.ptr = NonNull::new(raw).expect("RawBuf allocation failed");
+        self.ptr = NonNull::new(raw).ok_or_else(|| "out of memory".to_owned())?;
         self.cap = new_cap;
+        Ok(())
+    }
+
+    pub(in crate::image) fn reserve(&mut self, additional: usize) {
+        self.try_reserve(additional)
+            .expect("RawBuf capacity overflow");
     }
 
     /// Appends one initialized element copied from `src` (moving ownership into this buffer).

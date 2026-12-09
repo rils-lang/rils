@@ -2,7 +2,9 @@
 mod construction;
 mod contiguous;
 mod mutation;
-pub use construction::{ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew};
+pub use construction::{
+    ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew, SequenceWithCapacity,
+};
 pub use contiguous::{Contiguous, SequenceStorage};
 pub use mutation::SequenceMutation;
 
@@ -51,6 +53,40 @@ impl<T> SequenceRead for &[T] {
 impl SequenceRead for rils_value::IndexedView<'_> {
     fn len(&self) -> usize {
         rils_value::IndexedView::len(self)
+    }
+}
+
+/// Read-only capacity reporting for growable contiguous sequences.
+pub trait SequenceCapacity {
+    fn capacity(&self) -> usize;
+}
+impl<T> SequenceCapacity for std::vec::Vec<T> {
+    fn capacity(&self) -> usize {
+        std::vec::Vec::capacity(self)
+    }
+}
+
+/// Reserve capacity for at least `additional` more elements.
+pub trait SequenceReserve {
+    type ReserveOutput;
+    fn reserve(&mut self, additional: usize) -> Self::ReserveOutput;
+}
+impl<T> SequenceReserve for std::vec::Vec<T> {
+    type ReserveOutput = ();
+    fn reserve(&mut self, additional: usize) {
+        std::vec::Vec::reserve(self, additional);
+    }
+}
+
+/// In-place swap of two sequence elements by index without moving out.
+pub trait SequenceSwap {
+    type SwapOutput;
+    fn swap(&mut self, a: usize, b: usize) -> Self::SwapOutput;
+}
+impl<T> SequenceSwap for std::vec::Vec<T> {
+    type SwapOutput = ();
+    fn swap(&mut self, a: usize, b: usize) {
+        self.as_mut_slice().swap(a, b);
     }
 }
 

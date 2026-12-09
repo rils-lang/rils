@@ -68,6 +68,133 @@ mod native {
             self.0 == other.0
         }
     }
+
+    #[rils_source_impl]
+    impl<T> [T] {
+        /// Returns a shared reference to the element at `index`, or `None` if out of bounds.
+        fn get(&self, index: usize) -> core::option::Option<&T> {
+            if index < self.len() {
+                core::option::Option::Some(&self[index])
+            } else {
+                core::option::Option::None
+            }
+        }
+
+        /// Returns a mutable reference to the element at `index`, or `None` if out of bounds.
+        fn get_mut(&mut self, index: usize) -> core::option::Option<&mut T> {
+            if index < self.len() {
+                core::option::Option::Some(&mut self[index])
+            } else {
+                core::option::Option::None
+            }
+        }
+
+        /// Returns a shared reference to the first element, or `None` if empty.
+        fn first(&self) -> core::option::Option<&T> {
+            if self.is_empty() {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some(&self[0usize])
+            }
+        }
+
+        /// Returns a mutable reference to the first element, or `None` if empty.
+        fn first_mut(&mut self) -> core::option::Option<&mut T> {
+            if self.is_empty() {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some(&mut self[0usize])
+            }
+        }
+
+        /// Returns a shared reference to the last element, or `None` if empty.
+        fn last(&self) -> core::option::Option<&T> {
+            let len = self.len();
+            if len == 0usize {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some(&self[len - 1usize])
+            }
+        }
+
+        /// Returns a mutable reference to the last element, or `None` if empty.
+        fn last_mut(&mut self) -> core::option::Option<&mut T> {
+            let len = self.len();
+            if len == 0usize {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some(&mut self[len - 1usize])
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Clone> [T] {
+        /// Clones every element of the slice into a new `Vec<T>`.
+        fn to_vec(&self) -> core::collections::Vec<T> {
+            let mut out = core::collections::Vec::with_capacity(self.len());
+            let mut index = 0usize;
+            while index < self.len() {
+                out.push(core::clone::Clone::clone(&self[index]));
+                index = index + 1usize;
+            }
+            out
+        }
+    }
+
+    #[rils_source_impl]
+    impl [string] {
+        /// Flattens a `[string]` slice into a single `string`, placing `separator` between elements.
+        fn join(&self, separator: &str) -> string {
+            let mut out = string::new();
+            let mut index = 0usize;
+            while index < self.len() {
+                if index > 0usize {
+                    out.push_str(separator);
+                }
+                out.push_str(&self[index]);
+                index = index + 1usize;
+            }
+            out
+        }
+    }
+
+    #[rils_source_impl]
+    impl [&str] {
+        /// Flattens a `[&str]` slice into a single `string`, placing `separator` between elements.
+        fn join(&self, separator: &str) -> string {
+            let mut out = string::new();
+            let mut index = 0usize;
+            while index < self.len() {
+                if index > 0usize {
+                    out.push_str(separator);
+                }
+                out.push_str(self[index]);
+                index = index + 1usize;
+            }
+            out
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &[T] {
+        type Item = &T;
+        type IntoIter = core::iter::Iter<&T>;
+        /// Borrows each element of the slice as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&T> {
+            self.iter()
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &mut [T] {
+        type Item = &mut T;
+        type IntoIter = core::iter::Iter<&mut T>;
+        /// Mutably borrows each element of the slice as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&mut T> {
+            self.iter_mut()
+        }
+    }
 }
 
 pub use native::Slice;

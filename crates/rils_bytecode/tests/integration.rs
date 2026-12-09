@@ -103,6 +103,7 @@ mod type_impl_callable_bounds;
 mod typed_host_api;
 mod typed_mir_v9;
 mod unary_contracts;
+mod vec_array_slice_methods;
 mod vec_native_receiver;
 mod vm_instance;
 mod vm_interpreter_parity;

@@ -66,6 +66,7 @@ impl ReferenceValue {
                         target: ReferenceTarget::Storage(target.clone()),
                         _guard: Some(ReferenceGuards::pair(self.clone(), reference.clone())),
                         owns_storage_lease: false,
+                        slice_view: reference.slice_view,
                     },
                     _ => {
                         let mut projection = reference.reborrow(mutable)?;

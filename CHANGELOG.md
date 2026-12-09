@@ -52,6 +52,10 @@
 
 ### Added
 
+- 补齐 `Vec<T>`、固定数组 `[T; N]` 与切片 `&[T]` / `&mut [T]` 的高频辅助方法与核心 Trait（不改变 `.rilsbc` v9 磁盘格式）：
+  - **`Vec<T>` 核心 Trait**：新增 `Clone`（`T: Clone`）、`Eq`（`T: Eq`）与 `Hash`（`T: Hash`，长度前缀 + 逐元素哈希，与 `[T; N]` 一致）；同步补齐解释器 `clone`/`hash` 序列分支与字节码 VM `CloneDispatch`/`EqDispatch`/`HashDispatch` 的零-`Value` `Vec` 快路径，支持 `#[derive(Clone, Eq, Hash)]`、自定义 `Hasher` 及 `HashMap<Vec<T>, V>` / `HashSet<Vec<T>>`。
+  - **`Vec<T>` 容量、原地重排与文本拼接**：新增原生 Tier 2 零-`Value` 方法 `with_capacity`、`capacity`（对齐 ZST `Vec<()>` 返回 `usize::MAX`）、`reserve` 与 `swap`；通过 `#[rils_source_impl]` 新增 `as_slice`/`as_mut_slice`、`get`/`get_mut`/`first`/`first_mut`/`last`/`last_mut`、`reverse`、`sort`（`T: Ord`）、`sort_by`（`FnMut<(&T, &T), Ordering>`，与 `sort` 均采用原地基于 `swap` 的稳定排序，支持非 `Copy`/非 `Clone` 元素）、`retain`（`FnMut<(&T,), bool>`）、`dedup`（`T: PartialEq`）、`resize`（`T: Clone`）以及 `Vec<string>` / `Vec<&str>` 的 `join(&str) -> string`。
+  - **数组 `[T; N]` 与切片 `&[T]` / `&mut [T]`**：为 `[T; N]` 新增 `as_slice`/`as_mut_slice`、`get`/`get_mut`/`first`/`first_mut`/`last`/`last_mut`、`to_vec`（`T: Clone`）与 `[string; N]`/`[&str; N]` 的 `join`；为 `[T]` 新增 `get`/`get_mut`/`first`/`first_mut`/`last`/`last_mut`、`to_vec`（`T: Clone`）、`[string]`/`[&str]` 的 `join`，并为 `&[T]` 与 `&mut [T]` 实现借用式 `IntoIterator`（支持 `for x in slice` 与 `slice.into_iter()`）；同步补齐解释器切片引用类型身份、VM 非移动式 `&mut [T]` reborrow、前端借用/重绑定规则与 `rils-analyzer` 补全（含泛型 `T: Clone` 约束过滤）、悬停及未完成调用签名提示。
 - 补齐 `Option<T>` 与 `Result<T, E>` 常用辅助方法（不改变 `.rilsbc` v9 磁盘格式）：
   - **词法借用视图**：新增 `Option::as_ref(&self) -> Option<&T>`、`Option::as_mut(&mut self) -> Option<&mut T>`、`Result::as_ref(&self) -> Result<&T, &E>` 与 `Result::as_mut(&mut self) -> Result<&mut T, &mut E>`，可在不移动非 `Copy` 负载的前提下借用或原位修改内部值，完整遵守独占可变借用、NLL 最后使用点释放与临时值/局部变量防逃逸检查。
   - **惰性回退、转换与谓词**：新增 `Option::{unwrap_or_else, unwrap_or_default, map_or, map_or_else, ok_or, ok_or_else, zip, is_some_and}` 与 `Result::{unwrap_or_else, unwrap_or_default, map_or, map_or_else, is_ok_and, is_err_and}`，所有 `*_else` 与谓词回调遵循 `FnOnce` 与未选中分支短路求值，并在字节码 VM Tier 2/3 中走零-`Value` 可重入快路径。
