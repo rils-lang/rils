@@ -100,6 +100,17 @@ impl Signature {
                             .map_err(|message| format!("type mismatch: {message}"))?;
                     }
                 }
+            } else if matches!(
+                parameter,
+                Type::Reference {
+                    mutable: false,
+                    inner
+                } if **inner == Type::Str
+            ) && matches!(
+                argument,
+                Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::Str | Type::String)
+            ) {
+                // `&str` accepts string slices and auto-coerced `&string` / `&mut string`.
             } else {
                 infer_generic_arguments(parameter, &storage_type(argument), &mut bindings)
                     .map_err(|message| format!("type mismatch: {message}"))?;

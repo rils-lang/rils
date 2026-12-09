@@ -152,6 +152,54 @@ impl Checker<'_> {
             return;
         }
         let Some(member) = crate::standard_library::builtin_member_for_type(&target, name) else {
+            let assumptions = self
+                .generic_bounds
+                .iter()
+                .map(|(name, bounds)| {
+                    (
+                        name.clone(),
+                        Type::BoundVariable {
+                            name: name.clone(),
+                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
+                        },
+                    )
+                })
+                .collect();
+            let check_target = if bound_receiver {
+                target.substitute(&assumptions)
+            } else if let Some((arguments, _)) = &call
+                && let Some(first_arg) = arguments.first()
+            {
+                let raw = self
+                    .declaration_types
+                    .resolve_canonical(&self.ty(first_arg))
+                    .substitute(&assumptions);
+                match raw {
+                    Type::Reference { inner, .. } => *inner,
+                    other => other,
+                }
+            } else {
+                target.substitute(&assumptions)
+            };
+            for (actual, required) in self
+                .declaration_types
+                .builtin_inherent_missing_bounds(&check_target, name)
+            {
+                let message = format!(
+                    "type `{actual}` does not implement required trait `{required}` for method `{name}`"
+                );
+                if self.generic_type_diagnostics.iter().any(|diagnostic| {
+                    diagnostic.span == expression.span() && diagnostic.message == message
+                }) {
+                    continue;
+                }
+                self.generic_type_diagnostics
+                    .push(AnalysisDiagnostic::error(
+                        message.clone(),
+                        expression.span(),
+                    ));
+                self.diagnostic(message, expression.span());
+            }
             return;
         };
         let signature = match call {

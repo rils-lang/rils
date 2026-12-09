@@ -158,7 +158,7 @@ pub(super) fn aliases(definition: &Definition) -> syn::Result<Tokens> {
                     format_ident!("Callback{index}Output"),
                     &output,
                 ));
-            } else {
+            } else if !super::owned::is_str_ref(&input.ty) {
                 entries.push(alias(
                     item,
                     Some(method),

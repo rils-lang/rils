@@ -8,7 +8,7 @@ fn consuming_option_methods_move_non_copy_native_payloads() {
             let mut recovered = value.unwrap_or(Vec::new()); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
-            let mut recovered = value.expect("missing".to_string()); recovered.pop().unwrap()"#,
+            let mut recovered = value.expect("missing"); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Option<Vec<string>> = Some(items);
             let mut recovered = value.or(None).unwrap(); recovered.pop().unwrap()"#,

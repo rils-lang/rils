@@ -161,7 +161,9 @@ impl DocumentAnalysis {
                         if declaration_types
                             .builtin_impl_method_with_trait(ty, None, member.name)
                             .is_some_and(|(_, _, provided)| {
-                                declaration_types.resolve_canonical(&provided) == required
+                                provided.is_some_and(|provided| {
+                                    declaration_types.resolve_canonical(&provided) == required
+                                })
                             })
                         {
                             // The source template is the selected implementation

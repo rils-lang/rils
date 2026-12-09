@@ -350,12 +350,12 @@ fn option_and_result_helpers_match_interpreter() {
             let mut option = Some(40);
             let taken = option.take();
             assert!((option).is_none());
-            assert!(taken.expect("expected a value".to_string()) == 40);
+            assert!(taken.expect("expected a value") == 40);
 
             let ok: Result<i32, string> = Ok(2);
             let err: Result<i32, string> = Err("failed".to_string());
-            assert!(ok.ok().expect("expected Ok".to_string()) == 2);
-            assert!(err.err().expect("expected Err".to_string()) == "failed");
+            assert!(ok.ok().expect("expected Ok") == 2);
+            assert!(err.err().expect("expected Err") == "failed");
             true
         "#,
     );
@@ -410,7 +410,7 @@ fn result_error_extraction_matches_interpreter() {
             let first: Result<i32, string> = Err("missing".to_string());
             assert!(first.unwrap_err() == "missing");
             let second: Result<i32, string> = Err("invalid".to_string());
-            second.expect_err("expected failure".to_string())
+            second.expect_err("expected failure")
         "#,
     );
 }

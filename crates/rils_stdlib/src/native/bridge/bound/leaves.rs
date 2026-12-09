@@ -94,6 +94,55 @@ impl BoundNative for String {
 
 impl BoundRoundTrip for String {}
 
+impl<A: BoundNative, B: BoundNative> BoundNative for (A, B) {
+    fn bind(
+        layout: Rc<DynamicLayout>,
+        context: &impl BoundContext,
+    ) -> Result<BoundPlan<Self>, String> {
+        let fields = layout
+            .record_fields()
+            .ok_or("native tuple conversion requires tuple record fields")?;
+        if fields.len() != 2
+            || !matches!(layout.rils_type(), super::Type::Tuple(items) if items.len() == 2)
+        {
+            return Err("native 2-tuple conversion requires a 2-element tuple layout".into());
+        }
+        let left = context.plan::<A>(fields[0].layout_handle())?;
+        let right = context.plan::<B>(fields[1].layout_handle())?;
+        let state = (layout.clone(), left, right);
+        Ok(BoundPlan::from_state(
+            layout,
+            state,
+            |(_, left, right), view| {
+                left.validate(view.field(0)?)?;
+                right.validate(view.field(1)?)?;
+                Ok(())
+            },
+            |(_, left, right), mut value| {
+                let first =
+                    left.decode_checked(value.take_field(0).expect("checked tuple field 0"));
+                let second =
+                    right.decode_checked(value.take_field(1).expect("checked tuple field 1"));
+                (first, second)
+            },
+            |(layout, left, right), (first, second)| {
+                DynamicValue::record(
+                    layout.clone(),
+                    vec![left.encode_checked(first), right.encode_checked(second)],
+                )
+                .expect("checked tuple layout")
+            },
+            |(_, left, right), (first, second)| {
+                left.validate_output(first)?;
+                right.validate_output(second)?;
+                Ok(())
+            },
+        ))
+    }
+}
+
+impl<A: BoundRoundTrip, B: BoundRoundTrip> BoundRoundTrip for (A, B) {}
+
 macro_rules! copy_borrow {
     ($($ty:ty),* $(,)?) => {$(
         impl BoundBorrow for $ty {

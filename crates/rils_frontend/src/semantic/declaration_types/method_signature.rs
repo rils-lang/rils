@@ -59,10 +59,18 @@ impl DeclarationTypeResolver {
                 }
             }
         }
-        methods
+        let mut result: Vec<_> = methods
             .into_iter()
             .filter_map(|(name, detail)| Some((name.clone(), detail?.clone())))
-            .collect()
+            .collect();
+        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
+            for (name, detail) in self.builtin_inherent_completions(target) {
+                if !result.iter().any(|(existing, _)| existing == &name) {
+                    result.push((name, detail));
+                }
+            }
+        }
+        result
     }
 
     pub(super) fn source_inherent_path_completions(
@@ -298,6 +306,47 @@ impl DeclarationTypeResolver {
         let Some((decl, method, mut bindings)) = methods.next() else {
             if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
                 return None;
+            }
+            if let Some((implementation, method, mut bindings)) =
+                self.builtin_inherent_impl_match(target, member)
+                && crate::builtin_impls::receiver_mode(method).is_some()
+            {
+                bindings.insert("Self".into(), target.clone());
+                let raw_sig = signature_template(
+                    &method.parameters,
+                    method.return_type.clone().unwrap_or(Type::Unit),
+                );
+                let signature = self.resolve(&raw_sig, &implementation.module);
+                let generics: Vec<_> = method
+                    .generic_parameters
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect();
+                let inferred = method_bindings(&signature, &generics, arguments, result);
+                bindings.extend(inferred);
+                let signature = self.resolve_canonical(
+                    &receivers::resolve_impl_self(&signature, target).substitute(&bindings),
+                );
+                let detail_line = impl_method_detail(method);
+                let mut detail = super::method_hover::declared_impl_detail(
+                    &implementation.generic_parameters,
+                    &bindings,
+                    None,
+                    &implementation.target,
+                    &detail_line,
+                );
+                append_method_bindings(&mut detail, &generics, &bindings);
+                return Some(SelectedMethod {
+                    self_type: Some(target.clone()),
+                    trait_type: None,
+                    hover: MethodHover {
+                        owner: self.method_owner_path(target),
+                        detail: self.display_text(&detail),
+                        documentation: implementation.method_doc(member).trim(),
+                    },
+                    definition: None,
+                    signature: call_signature(signature, result)?,
+                });
             }
             let method = NativeMethod::inherent(target, member)?;
             let generics: Vec<_> = method

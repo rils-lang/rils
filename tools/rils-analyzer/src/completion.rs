@@ -336,6 +336,27 @@ impl Server {
                     })
                     .filter_map(|member| builtin_member_completion(owner, member)),
             );
+            if let Some(decls) = declarations() {
+                declared_items.extend(
+                    decls
+                        .builtin_inherent_path_completions(owner)
+                        .into_iter()
+                        .filter(|(name, _, _)| name.starts_with(&member_prefix))
+                        .map(|(name, detail, doc)| {
+                            let mut item = json!({
+                                "label": detail,
+                                "filterText": name,
+                                "insertText": name,
+                                "kind": 2,
+                                "detail": detail,
+                            });
+                            if !doc.is_empty() {
+                                item["documentation"] = json!(doc);
+                            }
+                            item
+                        }),
+                );
+            }
             declared_items.extend(builtin_associated_trait_completions(owner, &member_prefix));
             declared_items
                 .sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));

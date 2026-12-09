@@ -91,6 +91,30 @@ mod native {
             matches!(self, Self::Err(_))
         }
 
+        /// Returns true when Ok and the predicate accepts the contained value.
+        #[export_rils]
+        pub fn is_ok_and<F>(self, predicate: F) -> bool
+        where
+            F: FnOnce(T) -> bool,
+        {
+            match self {
+                Self::Ok(value) => predicate(value),
+                Self::Err(_) => false,
+            }
+        }
+
+        /// Returns true when Err and the predicate accepts the contained error.
+        #[export_rils]
+        pub fn is_err_and<F>(self, predicate: F) -> bool
+        where
+            F: FnOnce(E) -> bool,
+        {
+            match self {
+                Self::Ok(_) => false,
+                Self::Err(error) => predicate(error),
+            }
+        }
+
         /// Converts Result<T, E> to Option<T>.
         #[export_rils]
         pub fn ok(self) -> Option<T> {
@@ -130,9 +154,21 @@ mod native {
             }
         }
 
+        /// Returns the Ok value or computes a fallback from the Err value.
+        #[export_rils]
+        pub fn unwrap_or_else<F>(self, fallback: F) -> T
+        where
+            F: FnOnce(E) -> T,
+        {
+            match self {
+                Self::Ok(value) => value,
+                Self::Err(error) => fallback(error),
+            }
+        }
+
         /// Returns the Ok value or fails with the supplied message.
         #[export_rils]
-        pub fn expect(self, message: String) -> T
+        pub fn expect(self, message: &str) -> T
         where
             E: std::fmt::Display,
         {
@@ -156,7 +192,7 @@ mod native {
 
         /// Returns the Err value or fails with the supplied message when the Result is Ok.
         #[export_rils]
-        pub fn expect_err(self, message: String) -> E
+        pub fn expect_err(self, message: &str) -> E
         where
             T: std::fmt::Display,
         {
@@ -175,6 +211,31 @@ mod native {
             match self {
                 Self::Ok(value) => Result::Ok(transform(value)),
                 Self::Err(error) => Result::Err(error),
+            }
+        }
+
+        /// Applies the function to an Ok value or returns the supplied default.
+        #[export_rils]
+        pub fn map_or<U, F>(self, default: U, transform: F) -> U
+        where
+            F: FnOnce(T) -> U,
+        {
+            match self {
+                Self::Ok(value) => transform(value),
+                Self::Err(_) => default,
+            }
+        }
+
+        /// Applies the transform to an Ok value or the fallback to an Err value.
+        #[export_rils]
+        pub fn map_or_else<U, D, F>(self, default: D, transform: F) -> U
+        where
+            D: FnOnce(E) -> U,
+            F: FnOnce(T) -> U,
+        {
+            match self {
+                Self::Ok(value) => transform(value),
+                Self::Err(error) => default(error),
             }
         }
 
@@ -227,6 +288,111 @@ mod native {
 
     #[rils_impl]
     impl<T: Copy, E: Copy> Copy for Result<T, E> {}
+
+    #[rils_source_impl]
+    impl<T, E> core::result::Result<T, E> {
+        /// Converts from `&Result<T, E>` to `Result<&T, &E>`.
+        fn as_ref(&self) -> core::result::Result<&T, &E> {
+            match self {
+                core::result::Result::Ok(value) => core::result::Result::Ok(value),
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+
+        /// Converts from `&mut Result<T, E>` to `Result<&mut T, &mut E>`.
+        fn as_mut(&mut self) -> core::result::Result<&mut T, &mut E> {
+            match self {
+                core::result::Result::Ok(value) => core::result::Result::Ok(value),
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::default::Default, E> core::result::Result<T, E> {
+        /// Returns the contained `Ok` value or the default value of `T`.
+        fn unwrap_or_default(self) -> T {
+            match self {
+                core::result::Result::Ok(value) => value,
+                core::result::Result::Err(_) => <T as core::default::Default>::default(),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Copy, E> core::result::Result<&T, E> {
+        /// Maps a `Result<&T, E>` to a `Result<T, E>` by copying the contents of the `Ok` part.
+        fn copied(self) -> core::result::Result<T, E> {
+            match self {
+                core::result::Result::Ok(value) => core::result::Result::Ok(*value),
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Copy, E> core::result::Result<&mut T, E> {
+        /// Maps a `Result<&mut T, E>` to a `Result<T, E>` by copying the contents of the `Ok` part.
+        fn copied(self) -> core::result::Result<T, E> {
+            match self {
+                core::result::Result::Ok(value) => core::result::Result::Ok(*value),
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Clone, E> core::result::Result<&T, E> {
+        /// Maps a `Result<&T, E>` to a `Result<T, E>` by cloning the contents of the `Ok` part.
+        fn cloned(self) -> core::result::Result<T, E> {
+            match self {
+                core::result::Result::Ok(value) => {
+                    core::result::Result::Ok(core::clone::Clone::clone(value))
+                }
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Clone, E> core::result::Result<&mut T, E> {
+        /// Maps a `Result<&mut T, E>` to a `Result<T, E>` by cloning the contents of the `Ok` part.
+        fn cloned(self) -> core::result::Result<T, E> {
+            match self {
+                core::result::Result::Ok(value) => {
+                    core::result::Result::Ok(core::clone::Clone::clone(&*value))
+                }
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T, E> core::result::Result<core::result::Result<T, E>, E> {
+        /// Converts from `Result<Result<T, E>, E>` to `Result<T, E>`.
+        fn flatten(self) -> core::result::Result<T, E> {
+            match self {
+                core::result::Result::Ok(inner) => inner,
+                core::result::Result::Err(error) => core::result::Result::Err(error),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T, E> core::result::Result<core::option::Option<T>, E> {
+        /// Transposes a `Result` of an `Option` into an `Option` of a `Result`.
+        fn transpose(self) -> core::option::Option<core::result::Result<T, E>> {
+            match self {
+                core::result::Result::Ok(core::option::Option::Some(value)) => {
+                    core::option::Option::Some(core::result::Result::Ok(value))
+                }
+                core::result::Result::Ok(core::option::Option::None) => core::option::Option::None,
+                core::result::Result::Err(error) => {
+                    core::option::Option::Some(core::result::Result::Err(error))
+                }
+            }
+        }
+    }
 }
 
 pub use native::Result;

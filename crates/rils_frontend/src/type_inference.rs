@@ -1046,15 +1046,24 @@ fn function_call_result(function: &Type, arguments: &[Type]) -> Type {
 }
 
 fn infer_type_variables(expected: &Type, actual: &Type, substitutions: &mut HashMap<String, Type>) {
-    // Static checking reports conflicts; inference keeps the last consistent bindings.
+    // Static checking reports conflicts; inference only commits consistent bindings
+    // so a mismatched compound/callable argument cannot partially overwrite earlier
+    // type variables.
     if let Type::BoundVariable { bounds, .. } = expected {
         for bound in bounds {
             if let Some(signature) = crate::semantic::callable_contract_signature(bound) {
-                let _ = crate::types::infer_generic_arguments(&signature, actual, substitutions);
+                let mut candidate = substitutions.clone();
+                if crate::types::infer_generic_arguments(&signature, actual, &mut candidate).is_ok()
+                {
+                    *substitutions = candidate;
+                }
             }
         }
     }
-    let _ = crate::types::infer_generic_arguments(expected, actual, substitutions);
+    let mut candidate = substitutions.clone();
+    if crate::types::infer_generic_arguments(expected, actual, &mut candidate).is_ok() {
+        *substitutions = candidate;
+    }
 }
 
 fn is_known(ty: &Type) -> bool {

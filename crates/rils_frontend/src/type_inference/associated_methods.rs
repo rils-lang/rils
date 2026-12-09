@@ -60,6 +60,44 @@ impl Inferencer<'_> {
         {
             return Some(signature);
         }
+        if !trait_owner
+            && method_arguments.is_empty()
+            && let Some((implementation, method)) = self
+                .declaration_types
+                .builtin_inherent_template(&owner, member)
+        {
+            let target = self
+                .declaration_types
+                .resolve(&implementation.target, &implementation.module);
+            let parameters = method
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let ty = parameter
+                        .type_annotation
+                        .as_ref()
+                        .map(|ty| {
+                            crate::semantic::resolve_impl_self(
+                                &self.declaration_types.resolve(ty, &implementation.module),
+                                &target,
+                            )
+                        })
+                        .unwrap_or_else(|| target.clone());
+                    self.syntax_type(&ty)
+                })
+                .collect();
+            let return_type = method
+                .return_type
+                .as_ref()
+                .map(|ty| {
+                    crate::semantic::resolve_impl_self(
+                        &self.declaration_types.resolve(ty, &implementation.module),
+                        &target,
+                    )
+                })
+                .unwrap_or(Type::Unit);
+            return Some(Type::function(parameters, self.syntax_type(&return_type)));
+        }
         let instance = match self
             .declaration_types
             .source_method_instance(&owner, member)

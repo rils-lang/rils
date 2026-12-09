@@ -1,0 +1,168 @@
+fn test_option_combinators() -> bool {
+    let mut calls = 0;
+    fn bump() -> i32 {
+        calls = calls + 1;
+        99
+    }
+    assert_eq!(Some(7).unwrap_or_else(bump), 7);
+    assert_eq!(calls, 0);
+    let absent: Option<i32> = None;
+    assert_eq!(absent.unwrap_or_else(bump), 99);
+    assert_eq!(calls, 1);
+
+    // Non-Copy move capture with FnOnce
+    let fallback_text = "fallback".to_string();
+    fn take_fallback() -> string { fallback_text }
+    let none_s: Option<string> = None;
+    assert_eq!(none_s.unwrap_or_else(take_fallback), "fallback");
+
+    // map_or (including numeric inference and non-Copy drop of unused default)
+    fn to_i64(x: i32) -> i64 { i64::from(x) * 10i64 }
+    assert_eq!(Some(3).map_or(0, to_i64), 30i64);
+    let none_i: Option<i32> = None;
+    assert_eq!(none_i.map_or(5i64, to_i64), 5i64);
+    fn append_bang(s: string) -> string { s + "!" }
+    assert_eq!(Some("hi".to_string()).map_or("unused".to_string(), append_bang), "hi!");
+    let none_s2: Option<string> = None;
+    assert_eq!(none_s2.map_or("used".to_string(), append_bang), "used");
+
+    // map_or_else with lazy evaluation and FnOnce captures
+    let mut default_runs = 0;
+    let mut map_runs = 0;
+    fn run_default() -> string {
+        default_runs = default_runs + 1;
+        "default".to_string()
+    }
+    fn run_map(s: string) -> string {
+        map_runs = map_runs + 1;
+        s + ":mapped"
+    }
+    assert_eq!(Some("a".to_string()).map_or_else(run_default, run_map), "a:mapped");
+    assert_eq!(default_runs, 0);
+    assert_eq!(map_runs, 1);
+    let none_s3: Option<string> = None;
+    assert_eq!(none_s3.map_or_else(run_default, run_map), "default");
+    assert_eq!(default_runs, 1);
+    assert_eq!(map_runs, 1);
+
+    // ok_or and ok_or_else (including expected-type back-propagation on None)
+    assert_eq!(Some("ok".to_string()).ok_or("err".to_string()), Ok("ok".to_string()));
+    let r_from_none: Result<i32, &str> = None.ok_or("missing");
+    assert_eq!(r_from_none, Err("missing"));
+
+    let mut err_runs = 0;
+    fn make_err() -> string {
+        err_runs = err_runs + 1;
+        "lazy_err".to_string()
+    }
+    assert_eq!(Some(10).ok_or_else(make_err), Ok(10));
+    assert_eq!(err_runs, 0);
+    let r_from_none_else: Result<i32, string> = None.ok_or_else(make_err);
+    assert_eq!(r_from_none_else, Err("lazy_err".to_string()));
+    assert_eq!(err_runs, 1);
+
+    // zip (all 4 combinations + non-Copy + expected-type numeric inference)
+    let zipped_num: Option<(i64, &str)> = Some(1).zip(Some("one"));
+    assert_eq!(zipped_num, Some((1i64, "one")));
+    let a_zip = Some("left".to_string());
+    let b_zip = Some(Vec::from([1, 2]));
+    let pair = a_zip.zip(b_zip).unwrap();
+    assert_eq!(pair.0, "left");
+    assert_eq!(pair.1.len(), 2usize);
+    let none_str: Option<string> = None;
+    assert!(Some("left".to_string()).zip(none_str).is_none());
+    let none_left: Option<string> = None;
+    assert!(none_left.zip(Some("right".to_string())).is_none());
+    let none_a: Option<i32> = None;
+    let none_b: Option<i32> = None;
+    assert!(none_a.zip(none_b).is_none());
+
+    // is_some_and (short-circuit on None + FnOnce capture)
+    let mut pred_runs = 0;
+    fn check_gt_five(x: i32) -> bool {
+        pred_runs = pred_runs + 1;
+        x > 5
+    }
+    assert!(Some(10).is_some_and(check_gt_five));
+    assert!(!Some(2).is_some_and(check_gt_five));
+    let none_p: Option<i32> = None;
+    assert!(!none_p.is_some_and(check_gt_five));
+    assert_eq!(pred_runs, 2);
+
+    let expected_word = "yes".to_string();
+    fn matches_expected(s: string) -> bool { s == expected_word }
+    assert!(Some("yes".to_string()).is_some_and(matches_expected));
+    true
+}
+
+fn test_result_combinators() -> bool {
+    let mut err_fallback_runs = 0;
+    fn err_len(e: string) -> i32 {
+        err_fallback_runs = err_fallback_runs + 1;
+        i32::try_from(e.len()).unwrap()
+    }
+    let ok_v: Result<i32, string> = Ok(42);
+    assert_eq!(ok_v.unwrap_or_else(err_len), 42);
+    assert_eq!(err_fallback_runs, 0);
+    let err_v: Result<i32, string> = Err("hello".to_string());
+    assert_eq!(err_v.unwrap_or_else(err_len), 5);
+    assert_eq!(err_fallback_runs, 1);
+
+    // map_or
+    fn double_str(s: string) -> string { s.clone() + s.as_str() }
+    let ok_s: Result<string, string> = Ok("ab".to_string());
+    assert_eq!(ok_s.map_or("def".to_string(), double_str), "abab");
+    let err_s: Result<string, string> = Err("drop_me".to_string());
+    assert_eq!(err_s.map_or("def".to_string(), double_str), "def");
+
+    // map_or_else
+    let mut d_runs = 0;
+    let mut m_runs = 0;
+    fn on_err(e: string) -> string {
+        d_runs = d_runs + 1;
+        "err:".to_string() + e.as_str()
+    }
+    fn on_ok(v: string) -> string {
+        m_runs = m_runs + 1;
+        "ok:".to_string() + v.as_str()
+    }
+    let r1: Result<string, string> = Ok("good".to_string());
+    assert_eq!(r1.map_or_else(on_err, on_ok), "ok:good");
+    assert_eq!(d_runs, 0);
+    assert_eq!(m_runs, 1);
+    let r2: Result<string, string> = Err("bad".to_string());
+    assert_eq!(r2.map_or_else(on_err, on_ok), "err:bad");
+    assert_eq!(d_runs, 1);
+    assert_eq!(m_runs, 1);
+
+    // is_ok_and and is_err_and (short-circuit + non-Copy payload drop)
+    let mut ok_pred_runs = 0;
+    fn ok_is_hi(s: string) -> bool {
+        ok_pred_runs = ok_pred_runs + 1;
+        s == "hi"
+    }
+    let r_ok_t: Result<string, string> = Ok("hi".to_string());
+    let r_ok_f: Result<string, string> = Ok("no".to_string());
+    let r_err_skip: Result<string, string> = Err("err_payload".to_string());
+    assert!(r_ok_t.is_ok_and(ok_is_hi));
+    assert!(!r_ok_f.is_ok_and(ok_is_hi));
+    assert!(!r_err_skip.is_ok_and(ok_is_hi));
+    assert_eq!(ok_pred_runs, 2);
+
+    let mut err_pred_runs = 0;
+    fn err_is_bad(e: string) -> bool {
+        err_pred_runs = err_pred_runs + 1;
+        e == "bad"
+    }
+    let r_err_t: Result<string, string> = Err("bad".to_string());
+    let r_err_f: Result<string, string> = Err("other".to_string());
+    let r_ok_skip: Result<string, string> = Ok("ok_payload".to_string());
+    assert!(r_err_t.is_err_and(err_is_bad));
+    assert!(!r_err_f.is_err_and(err_is_bad));
+    assert!(!r_ok_skip.is_err_and(err_is_bad));
+    assert_eq!(err_pred_runs, 2);
+
+    true
+}
+
+test_option_combinators() && test_result_combinators()

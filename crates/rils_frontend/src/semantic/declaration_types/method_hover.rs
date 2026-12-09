@@ -127,9 +127,10 @@ impl DeclarationTypeResolver {
             MethodDispatch::Dot(Some(crate::ResolvedCall::TraitDefault { trait_name, .. })) => {
                 Type::named(builtin_path(rils_builtins::builtin(trait_name)?))
             }
-            MethodDispatch::Dot(Some(crate::ResolvedCall::BuiltinImpl { trait_type, .. })) => {
-                trait_type.clone()
-            }
+            MethodDispatch::Dot(Some(crate::ResolvedCall::BuiltinImpl {
+                trait_type: Some(trait_type),
+                ..
+            })) => trait_type.clone(),
             MethodDispatch::Dot(_) => {
                 let target = target?;
                 if let Some(selection) = self.inherent_call(target, member, arguments, result) {

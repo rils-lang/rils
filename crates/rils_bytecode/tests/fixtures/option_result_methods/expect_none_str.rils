@@ -1,0 +1,3 @@
+let msg = "missing via ref".to_string();
+let absent: Option<i32> = None;
+absent.expect(&msg)

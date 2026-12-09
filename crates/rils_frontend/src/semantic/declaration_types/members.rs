@@ -657,7 +657,9 @@ impl DeclarationTypeResolver {
         if matches!(target, Type::Unknown) {
             return None;
         }
-        if self.has_inherent_method(target, member) {
+        if self.has_inherent_method(target, member)
+            || self.builtin_inherent_impl_match(target, member).is_some()
+        {
             return None;
         }
         if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))

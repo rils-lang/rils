@@ -7,6 +7,8 @@
 
 ### Breaking Changes
 
+- **`Option::expect`、`Result::expect` 与 `Result::expect_err` 的消息参数改为 `&str`。**
+  - 以上三个方法不再要求传入拥有型 `string`，改为接收只读字符串切片 `&str`（同时支持字符串字面量与 `&string` 自动强制），与 `std::fs` 及字符串/集合只读 API 对齐，避免为错误提示额外堆分配。
 - **引入 Rust 风格 `&str` 字符串切片，字符串字面量默认类型改为静态 `&str`。**
   - 新增 unsized 内建类型 `str` 与共享切片引用 `&str`；所有字符串字面量 `"..."` 默认类型为静态 `&str`（`Copy + Clone`，零堆分配，可用于 `const`/`static`、顶层绑定、`match` 模式、函数返回与闭包捕获）。
   - 拥有型 `string` 不再由裸字面量隐式产生，需通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或新内置宏 `format!(...)` 构造；`string` 拼接改为 `string + &str`（也接受 `string + &other_string`），并支持 `string == &str` / `&str == string` 与 `PartialOrd` 跨类型比较。
@@ -35,6 +37,7 @@
 
 ### Migration
 
+- **`Option::expect` / `Result::expect` / `Result::expect_err` 参数迁移：** 将调用处的 `.expect("msg".to_string())` / `.expect_err("msg".to_string())` 直接简化为 `.expect("msg")` / `.expect_err("msg")`；若消息来自已有的拥有型 `string` 变量，请改为传递共享借用 `&msg`。
 - **`&str` 字符串字面量与拥有型 `string`：**
   - 仅用于只读传递、格式化、模式匹配、常量/静态配置或错误消息的参数、返回值与 `const`/`static` 推荐改用 `&str`（例如 `fn log(msg: &str)`、`Result<T, &str>`、`const NAME: &str = "rils";`）。
   - 需要构造或存入结构体/集合的拥有型 `string`（例如 `struct User { name: string }`、`Vec<string>`、`HashMap<string, V>` 的 `insert` 键、以及测试非 `Copy` 所有权移动的场景）请将字面量改为 `"value".to_string()`、`string::from("value")` 或 `format!(...)`。
@@ -49,6 +52,10 @@
 
 ### Added
 
+- 补齐 `Option<T>` 与 `Result<T, E>` 常用辅助方法（不改变 `.rilsbc` v9 磁盘格式）：
+  - **词法借用视图**：新增 `Option::as_ref(&self) -> Option<&T>`、`Option::as_mut(&mut self) -> Option<&mut T>`、`Result::as_ref(&self) -> Result<&T, &E>` 与 `Result::as_mut(&mut self) -> Result<&mut T, &mut E>`，可在不移动非 `Copy` 负载的前提下借用或原位修改内部值，完整遵守独占可变借用、NLL 最后使用点释放与临时值/局部变量防逃逸检查。
+  - **惰性回退、转换与谓词**：新增 `Option::{unwrap_or_else, unwrap_or_default, map_or, map_or_else, ok_or, ok_or_else, zip, is_some_and}` 与 `Result::{unwrap_or_else, unwrap_or_default, map_or, map_or_else, is_ok_and, is_err_and}`，所有 `*_else` 与谓词回调遵循 `FnOnce` 与未选中分支短路求值，并在字节码 VM Tier 2/3 中走零-`Value` 可重入快路径。
+  - **特化接收者方法**：为 `Option<&T>`/`Option<&mut T>` 与 `Result<&T, E>`/`Result<&mut T, E>` 新增 `copied`（`T: Copy`）与 `cloned`（`T: Clone`），为 `Option<Option<T>>`/`Result<Result<T, E>, E>` 新增 `flatten`，为 `Option<Result<T, E>>`/`Result<Option<T>, E>` 新增 `transpose`；扩展 `#[rils_source_impl]` 支持标准库固有实现、精确可变性特化匹配与静态缺失 trait bound 诊断，同步支持类型预期向 `None`/`Err` 接收者反推，解释器、字节码 VM、重载 `.rilsbc` 及 `rils-analyzer`（按接收者类型与 trait 约束过滤的点号/路径补全、悬停与签名提示）全面一致。
 - 新增标准转换与收集 Trait 体系（`core::convert::{From, Into, TryFrom, TryInto}`、`core::iter::{FromIterator, Extend}` 与 `Iterator::collect`），同步支持关联类型等式约束与方法级 turbofish（不改变 `.rilsbc` v9 版本号）：
   - **语法与类型系统**：新增关联类型等式 trait bound（如 `I: IntoIterator<Item = T>`、`struct Pipe<I: Iterator<Item = i32>>`，`.rilsbc` v9 类型表新增 tag 24 编码且规范类型表拒绝非具体约束）及实例方法 turbofish 语法（如 `iter.collect::<Vec<i32>>()`，拒绝空 `::<>`）。
   - **标准转换 Trait 与 Blanket Impl**：新增 `core::convert`（`std::convert` 与 prelude 重导出），提供 `From<T>`、`Into<T>`、`TryFrom<T>`、`TryInto<T>` 及内置 blanket impl `impl<T> From<T> for T`、`impl<T, U: From<T>> Into<U> for T`、`impl<T, U: TryFrom<T>> TryInto<U> for T`（保留静态重叠/一致性检查）；统一覆盖无损数值 `From`（整数扩宽、精确整数转浮点、`f32 -> f64`、`bool -> 整数`）、可失败数值 `TryFrom`（整数互转与 `f32`/`f64` 转整数，分别返回 `TryFromIntError` / `TryFromFloatError`），以及 `string`（`&str`/`&string`/`char`）、`Option<T>`、`Box<T>`、`Vec<T>`（`[T; N]`/`&[T]`/`VecDeque<T>`/`BinaryHeap<T>`）、`VecDeque<T>`、`BinaryHeap<T>`、`HashMap<K, V>`、`BTreeMap<K, V>`、`HashSet<T>`、`BTreeSet<T>` 的 `From` 实现。

@@ -3,8 +3,8 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
-    borrow::{BorrowHeader, VmCallable, VmRef},
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind,
+    borrow::{BorrowHeader, VmCallable, VmRef, VmStrRef},
     raw_ops,
     vm_op::SlotRef,
 };
@@ -59,7 +59,7 @@ pub(super) fn link_option(
                 return None;
             };
             if item != dst.layout_id
-                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::String)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::StrRef)
             {
                 return None;
             }
@@ -79,6 +79,125 @@ pub(super) fn link_option(
             Some(OptionResultPlan::OptionUnwrapOr {
                 item_offset,
                 item_size: layouts.get(item).size,
+            })
+        }
+        "unwrap_or_else" if args.len() == 2 => {
+            let VmLayoutKind::Option { item, item_offset } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if item != dst.layout_id
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionUnwrapOrElse {
+                item_offset,
+                item_size: layouts.get(item).size,
+            })
+        }
+        "ok_or" if args.len() == 2 => {
+            let VmLayoutKind::Option { item, item_offset } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset: res_payload_offset,
+            } = layouts.get(dst.layout_id).kind
+            else {
+                return None;
+            };
+            if ok != item || err != args[1].layout_id {
+                return None;
+            }
+            Some(OptionResultPlan::OptionOkOr {
+                item_offset,
+                item_size: layouts.get(item).size,
+                res_payload_offset,
+            })
+        }
+        "ok_or_else" if args.len() == 2 => {
+            let VmLayoutKind::Option { item, item_offset } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::Result {
+                ok,
+                payload_offset: res_payload_offset,
+                ..
+            } = layouts.get(dst.layout_id).kind
+            else {
+                return None;
+            };
+            if ok != item || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionOkOrElse {
+                item_offset,
+                item_size: layouts.get(item).size,
+                res_payload_offset,
+            })
+        }
+        "zip" if args.len() == 2 => {
+            let VmLayoutKind::Option {
+                item: left_item,
+                item_offset: left_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::Option {
+                item: right_item,
+                item_offset: right_offset,
+            } = layouts.get(args[1].layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::Option {
+                item: dst_tuple,
+                item_offset: dst_item_offset,
+            } = layouts.get(dst.layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::Tuple { fields, .. } = &layouts.get(dst_tuple).kind else {
+                return None;
+            };
+            if fields.len() != 2
+                || fields[0].layout_id != left_item
+                || fields[1].layout_id != right_item
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionZip {
+                left_offset,
+                left_size: layouts.get(left_item).size,
+                right_offset,
+                right_size: layouts.get(right_item).size,
+                dst_item_offset,
+                dst_field0_offset: fields[0].offset,
+                dst_field1_offset: fields[1].offset,
+            })
+        }
+        "is_some_and" if args.len() == 2 => {
+            let VmLayoutKind::Option {
+                item: src_item,
+                item_offset: src_item_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionIsSomeAnd {
+                src_item,
+                src_item_offset,
             })
         }
         "take" if args.len() == 1 => {
@@ -160,6 +279,42 @@ pub(super) fn link_option(
                 src_item,
                 src_item_offset,
                 dst_item_offset,
+            })
+        }
+        "map_or" if args.len() == 3 => {
+            let VmLayoutKind::Option {
+                item: src_item,
+                item_offset: src_item_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if args[1].layout_id != dst.layout_id
+                || !matches!(layouts.get(args[2].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionMapOr {
+                src_item,
+                src_item_offset,
+            })
+        }
+        "map_or_else" if args.len() == 3 => {
+            let VmLayoutKind::Option {
+                item: src_item,
+                item_offset: src_item_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+                || !matches!(layouts.get(args[2].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::OptionMapOrElse {
+                src_item,
+                src_item_offset,
             })
         }
         "and_then" if args.len() == 2 => {
@@ -265,7 +420,7 @@ impl VirtualMachine<'_> {
                 let tag = unsafe { *src_ptr };
                 unsafe { clear_slot_bits(base, args[0]) };
                 if tag == 1 {
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_str_ref_slot(base, args[1]);
                     if item_size > 0 {
                         unsafe {
                             ptr::copy_nonoverlapping(
@@ -278,11 +433,10 @@ impl VirtualMachine<'_> {
                     unsafe { self.mark_slot_init(base, dst) };
                     Ok(())
                 } else {
-                    let msg = unsafe {
-                        ptr::read(base.add(args[1].byte_offset as usize).cast::<VmString>())
-                    }
-                    .into_string();
-                    unsafe { clear_slot_bits(base, args[1]) };
+                    let msg_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    let msg = unsafe { msg_ref.as_str() }.to_owned();
+                    self.drop_str_ref_slot(base, args[1]);
                     Err(BytecodeError::new(msg, span))
                 }
             }
@@ -308,6 +462,162 @@ impl VirtualMachine<'_> {
                     unsafe { self.move_reg_into(base, args[1], dst_ptr) };
                 }
                 unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionUnwrapOrElse {
+                item_offset,
+                item_size,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 1 {
+                    if item_size > 0 {
+                        unsafe {
+                            ptr::copy_nonoverlapping(
+                                src_ptr.add(item_offset as usize),
+                                dst_ptr,
+                                item_size as usize,
+                            );
+                        }
+                    }
+                    self.exec_drop_register(base, args[1]);
+                } else {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let res = unsafe { self.call_callable_raw(fn_ptr, &[], dst_ptr, span) };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionOkOr {
+                item_offset,
+                item_size,
+                res_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 1 {
+                    unsafe {
+                        ptr::write(dst_ptr.cast::<u32>(), 0u32);
+                        if item_size > 0 {
+                            ptr::copy_nonoverlapping(
+                                src_ptr.add(item_offset as usize),
+                                dst_ptr.add(res_payload_offset as usize),
+                                item_size as usize,
+                            );
+                        }
+                    }
+                    self.exec_drop_register(base, args[1]);
+                } else {
+                    unsafe {
+                        ptr::write(dst_ptr.cast::<u32>(), 1u32);
+                        self.move_reg_into(base, args[1], dst_ptr.add(res_payload_offset as usize));
+                    }
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionOkOrElse {
+                item_offset,
+                item_size,
+                res_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 1 {
+                    unsafe {
+                        ptr::write(dst_ptr.cast::<u32>(), 0u32);
+                        if item_size > 0 {
+                            ptr::copy_nonoverlapping(
+                                src_ptr.add(item_offset as usize),
+                                dst_ptr.add(res_payload_offset as usize),
+                                item_size as usize,
+                            );
+                        }
+                    }
+                    self.exec_drop_register(base, args[1]);
+                } else {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(
+                            fn_ptr,
+                            &[],
+                            dst_ptr.add(res_payload_offset as usize),
+                            span,
+                        )
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                    unsafe { ptr::write(dst_ptr.cast::<u32>(), 1u32) };
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionZip {
+                left_offset,
+                left_size,
+                right_offset,
+                right_size,
+                dst_item_offset,
+                dst_field0_offset,
+                dst_field1_offset,
+            } => {
+                let src0_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let src1_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                let tag0 = unsafe { *src0_ptr };
+                let tag1 = unsafe { *src1_ptr };
+                if tag0 == 1 && tag1 == 1 {
+                    unsafe {
+                        clear_slot_bits(base, args[0]);
+                        clear_slot_bits(base, args[1]);
+                        *dst_ptr = 1u8;
+                        let tuple_ptr = dst_ptr.add(dst_item_offset as usize);
+                        if left_size > 0 {
+                            ptr::copy_nonoverlapping(
+                                src0_ptr.add(left_offset as usize),
+                                tuple_ptr.add(dst_field0_offset as usize),
+                                left_size as usize,
+                            );
+                        }
+                        if right_size > 0 {
+                            ptr::copy_nonoverlapping(
+                                src1_ptr.add(right_offset as usize),
+                                tuple_ptr.add(dst_field1_offset as usize),
+                                right_size as usize,
+                            );
+                        }
+                    }
+                } else {
+                    self.exec_drop_register(base, args[0]);
+                    self.exec_drop_register(base, args[1]);
+                    unsafe { *dst_ptr = 0u8 };
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionIsSomeAnd {
+                src_item,
+                src_item_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 1 {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let item_ptr = unsafe { src_ptr.add(src_item_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(item_ptr, src_item)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                } else {
+                    self.exec_drop_register(base, args[1]);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), false) };
+                }
                 Ok(())
             }
             OptionResultPlan::OptionTake {
@@ -472,6 +782,52 @@ impl VirtualMachine<'_> {
                     self.exec_drop_register(base, args[1]);
                     unsafe { *dst_ptr = 0u8 };
                 }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionMapOr {
+                src_item,
+                src_item_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 1 {
+                    let fn_ptr = unsafe { base.add(args[2].byte_offset as usize) };
+                    let item_ptr = unsafe { src_ptr.add(src_item_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(item_ptr, src_item)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    self.exec_drop_register(base, args[2]);
+                    res?;
+                } else {
+                    self.exec_drop_register(base, args[2]);
+                    unsafe { self.move_reg_into(base, args[1], dst_ptr) };
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::OptionMapOrElse {
+                src_item,
+                src_item_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { *src_ptr };
+                unsafe { clear_slot_bits(base, args[0]) };
+                let res = if tag == 1 {
+                    let fn_ptr = unsafe { base.add(args[2].byte_offset as usize) };
+                    let item_ptr = unsafe { src_ptr.add(src_item_offset as usize) };
+                    unsafe {
+                        self.call_callable_raw(fn_ptr, &[(item_ptr, src_item)], dst_ptr, span)
+                    }
+                } else {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    unsafe { self.call_callable_raw(fn_ptr, &[], dst_ptr, span) }
+                };
+                self.exec_drop_register(base, args[1]);
+                self.exec_drop_register(base, args[2]);
+                res?;
                 unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }

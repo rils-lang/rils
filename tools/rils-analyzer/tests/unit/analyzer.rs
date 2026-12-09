@@ -12,6 +12,7 @@ mod external_function_exports;
 mod generic_type_defaults;
 mod macro_delimiters_and_builtins;
 mod native_callback;
+mod option_result_methods;
 mod pattern_sugar_and_destructuring;
 mod prelude_scope;
 mod string_escapes_and_raw_strings;

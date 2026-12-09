@@ -40,7 +40,7 @@ pub(crate) fn associated_signature_bindings(
     Some(matcher.bindings)
 }
 
-pub(super) struct ImplMatcher<'a> {
+pub(crate) struct ImplMatcher<'a> {
     // A standalone declaration signature binds its own variables. An impl
     // pattern binds only parameters declared on that impl.
     parameters: Option<&'a [GenericParameter]>,

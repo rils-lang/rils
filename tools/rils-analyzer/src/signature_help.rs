@@ -249,7 +249,7 @@ fn semantic_signature_at_call(
             let specialized = rils_frontend::specialize_builtin_impl(
                 implementation,
                 target,
-                Some(trait_type),
+                trait_type.as_ref(),
                 method,
             )?;
             let mut parameters = specialized

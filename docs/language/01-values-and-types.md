@@ -191,17 +191,27 @@ let inferred = Some(42); // Option<i32>
 | --- | --- |
 | `Some(value)` | 构造包含值的 Option |
 | `None` | 不包含值的 Option |
-| `option.is_some()` | 是否包含值 |
-| `option.is_none()` | 是否为空 |
-| `option.unwrap()` | 取出值，None 时产生错误 |
+| `option.is_some()` / `option.is_none()` | 判断是否包含值或为空（共享借用，不移动） |
+| `option.is_some_and(fn)` | 消费 `self`，存在值且谓词返回 `true` 时为 `true`（`None` 短路不执行回调） |
+| `option.as_ref()` / `option.as_mut()` | 词法借用转为 `Option<&T>` / `Option<&mut T>`，不移动非 `Copy` 值，遵守独占可变借用、NLL 释放与防逃逸规则 |
+| `option.unwrap()` | 取出值，`None` 时产生错误 |
 | `option.unwrap_or(fallback)` | 取出值或返回同类型默认值 |
-| `option.expect(message)` | 取出值，None 时使用给定消息报错 |
-| `option.take()` | 移出值并将原 Option 置为 None |
-| `option.or(other)` / `option.xor(other)` | 选择备用 Option 或仅保留恰好一个 Some |
+| `option.unwrap_or_else(fn)` | 仅在 `None` 时惰性调用回调计算默认值 |
+| `option.unwrap_or_default()` | 取出值，或在 `None` 时返回 `T::default()`（要求 `T: Default`） |
+| `option.expect(message)` | 取出值，`None` 时使用给定的 `&str` 消息报错（支持字面量与 `&string` 自动强制） |
+| `option.take()` | 移出值并将原 Option 置为 `None` |
+| `option.or(other)` / `option.xor(other)` | 选择备用 Option 或仅保留恰好一个 `Some` |
 | `option.replace(value)` | 替换值并返回替换前的 Option |
-| `option.map(fn)` | 仅对 Some 中的值执行转换 |
-| `option.and_then(fn)` | 仅对 Some 调用返回 Option 的函数，并展平结果 |
-| `option.or_else(fn)` | 仅对 None 调用零参数备用函数 |
+| `option.map(fn)` | 仅对 `Some` 中的值执行转换 |
+| `option.map_or(default, fn)` / `option.map_or_else(default_fn, fn)` | 对 `Some` 应用转换，对 `None` 返回默认值或惰性计算默认值 |
+| `option.ok_or(error)` / `option.ok_or_else(fn)` | 将 `Option<T>` 转为 `Result<T, E>`（`ok_or_else` 仅在 `None` 时构造错误） |
+| `option.and_then(fn)` | 仅对 `Some` 调用返回 Option 的函数，并展平结果 |
+| `option.or_else(fn)` | 仅对 `None` 调用零参数备用函数 |
+| `option.filter(fn)` | 以 `&T` 调用谓词，仅在返回 `true` 时保留 `Some` |
+| `option.copied()` / `option.cloned()` | 对 `Option<&T>` / `Option<&mut T>` 分别按 `T: Copy` 或 `T: Clone` 转为 `Option<T>` |
+| `option.flatten()` | 将 `Option<Option<T>>` 展平为 `Option<T>` |
+| `option.transpose()` | 将 `Option<Result<T, E>>` 转置为 `Result<Option<T>, E>` |
+| `option.zip(other)` | 两侧均为 `Some` 时返回 `Some((left, right))`，否则返回 `None` |
 
 Option/Result 的消费式方法遵守显式所有权，非 Copy 内容无需 Clone 即可移出。
 
@@ -252,10 +262,7 @@ fn load(success: bool) -> Result<i32, &str> {
 `Result::map(value, transform)` 或 `core::result::Result::unwrap(value)`；
 接收者作为第一个参数，解释器与字节码使用同一声明和实现。
 
-Result 还提供 `expect/ok/err/unwrap_err/expect_err`，以及拥有型高阶方法
-`map/map_err/and_then/or_else`。`map` 与 `and_then` 只在 Ok 分支调用回调，`map_err` 与
-`or_else` 只在 Err 分支调用回调；未选中的回调不会执行。方法级泛型会从回调参数和返回类型推断，
-例如 `Result<i32, string>.map(fn(i32) -> usize)` 的结果是 `Result<usize, string>`。
+Result 还提供 `expect(message: &str)`、`expect_err(message: &str)`（均接受 `&str` 字面量与自动强制的 `&string`）、`ok`/`err`/`unwrap_err`、`as_ref`/`as_mut`（词法借用转为 `Result<&T, &E>` / `Result<&mut T, &mut E>`）、`unwrap_or_else`/`unwrap_or_default`（要求 `T: Default`）、`copied`/`cloned`（针对 `Result<&T, E>` / `Result<&mut T, E>`，分别要求 `T: Copy` / `T: Clone`）、`flatten`（针对 `Result<Result<T, E>, E>`）、`transpose`（针对 `Result<Option<T>, E>`）、`is_ok_and`/`is_err_and`，以及拥有型高阶方法 `map`/`map_or`/`map_or_else`/`map_err`/`and_then`/`or_else`。`map`/`map_or`/`and_then`/`is_ok_and` 只在 `Ok` 分支调用转换或谓词，`map_err`/`or_else`/`unwrap_or_else`/`is_err_and` 只在 `Err` 分支调用回调，`map_or_else` 仅执行匹配分支的回调；未选中的回调不会执行。方法级泛型会从回调参数和返回类型推断，例如 `Result<i32, string>.map(fn(i32) -> usize)` 的结果是 `Result<usize, string>`。
 
 `?` 只能在函数内使用。操作数为 `Ok(value)` 时表达式结果是内部值；操作数为 `Err(error)`
 时立即从当前函数返回错误分支，后续表达式不会执行。传播只保留错误类型，成功类型由当前函数的

@@ -980,8 +980,24 @@ impl<'a> Checker<'a> {
             );
             return true;
         }
+        let mut bindings = HashMap::new();
         for (expected, argument) in parameters.iter().zip(arguments) {
-            self.expect(expected, self.ty(argument), argument.span(), "argument");
+            let expected = expected.substitute(&bindings);
+            let actual = self.ty(argument);
+            let expected_expanded =
+                self.expand(&self.declaration_types.resolve_canonical(&expected));
+            let actual_expanded = self.expand(&self.declaration_types.resolve_canonical(&actual));
+            if crate::types::infer_generic_arguments(
+                &expected_expanded,
+                &actual_expanded,
+                &mut bindings,
+            )
+            .is_err()
+            {
+                self.expect(&expected, actual, argument.span(), "argument");
+            } else {
+                bindings.retain(|name, _| !self.generic_bounds.contains_key(name));
+            }
         }
         true
     }

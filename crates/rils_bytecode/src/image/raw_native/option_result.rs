@@ -36,6 +36,33 @@ pub(in crate::image) enum OptionResultPlan {
         item_offset: u32,
         item_size: u32,
     },
+    OptionUnwrapOrElse {
+        item_offset: u32,
+        item_size: u32,
+    },
+    OptionOkOr {
+        item_offset: u32,
+        item_size: u32,
+        res_payload_offset: u32,
+    },
+    OptionOkOrElse {
+        item_offset: u32,
+        item_size: u32,
+        res_payload_offset: u32,
+    },
+    OptionZip {
+        left_offset: u32,
+        left_size: u32,
+        right_offset: u32,
+        right_size: u32,
+        dst_item_offset: u32,
+        dst_field0_offset: u32,
+        dst_field1_offset: u32,
+    },
+    OptionIsSomeAnd {
+        src_item: LayoutId,
+        src_item_offset: u32,
+    },
     OptionTake {
         inner: LayoutId,
         item_offset: u32,
@@ -54,6 +81,14 @@ pub(in crate::image) enum OptionResultPlan {
         src_item: LayoutId,
         src_item_offset: u32,
         dst_item_offset: u32,
+    },
+    OptionMapOr {
+        src_item: LayoutId,
+        src_item_offset: u32,
+    },
+    OptionMapOrElse {
+        src_item: LayoutId,
+        src_item_offset: u32,
     },
     OptionAndThen {
         src_item: LayoutId,
@@ -105,11 +140,33 @@ pub(in crate::image) enum OptionResultPlan {
         payload_offset: u32,
         ok_size: u32,
     },
+    ResultUnwrapOrElse {
+        payload_offset: u32,
+        ok_size: u32,
+        err_layout: LayoutId,
+    },
+    ResultIsOkAnd {
+        src_ok: LayoutId,
+        src_payload_offset: u32,
+    },
+    ResultIsErrAnd {
+        src_err: LayoutId,
+        src_payload_offset: u32,
+    },
     ResultMap {
         src_ok: LayoutId,
         src_err_size: u32,
         src_payload_offset: u32,
         dst_payload_offset: u32,
+    },
+    ResultMapOr {
+        src_ok: LayoutId,
+        src_payload_offset: u32,
+    },
+    ResultMapOrElse {
+        src_ok: LayoutId,
+        src_err: LayoutId,
+        src_payload_offset: u32,
     },
     ResultMapErr {
         src_err: LayoutId,
@@ -184,11 +241,18 @@ impl VirtualMachine<'_> {
             | OptionResultPlan::OptionUnwrap { .. }
             | OptionResultPlan::OptionExpect { .. }
             | OptionResultPlan::OptionUnwrapOr { .. }
+            | OptionResultPlan::OptionUnwrapOrElse { .. }
+            | OptionResultPlan::OptionOkOr { .. }
+            | OptionResultPlan::OptionOkOrElse { .. }
+            | OptionResultPlan::OptionZip { .. }
+            | OptionResultPlan::OptionIsSomeAnd { .. }
             | OptionResultPlan::OptionTake { .. }
             | OptionResultPlan::OptionReplace { .. }
             | OptionResultPlan::OptionOr
             | OptionResultPlan::OptionXor
             | OptionResultPlan::OptionMap { .. }
+            | OptionResultPlan::OptionMapOr { .. }
+            | OptionResultPlan::OptionMapOrElse { .. }
             | OptionResultPlan::OptionAndThen { .. }
             | OptionResultPlan::OptionOrElse
             | OptionResultPlan::OptionFilter { .. } => {

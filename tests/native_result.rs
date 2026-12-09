@@ -11,13 +11,13 @@ fn consuming_result_methods_move_non_copy_native_payloads() {
             let mut recovered = value.unwrap_or(Vec::new()); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
-            let mut recovered = value.expect("missing".to_string()); recovered.pop().unwrap()"#,
+            let mut recovered = value.expect("missing"); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<i32, Vec<string>> = Err(items);
             let mut recovered = value.unwrap_err(); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<i32, Vec<string>> = Err(items);
-            let mut recovered = value.expect_err("missing".to_string()); recovered.pop().unwrap()"#,
+            let mut recovered = value.expect_err("missing"); recovered.pop().unwrap()"#,
         r#"let mut items: Vec<string> = Vec::new(); items.push("first".to_string());
             let value: Result<Vec<string>, string> = Ok(items);
             let mut recovered = value.ok().unwrap(); recovered.pop().unwrap()"#,

@@ -4,7 +4,28 @@ use std::collections::HashSet;
 use super::*;
 
 pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
-    let Type::Named { name, .. } = &implementation.trait_type else {
+    let Some(trait_type) = &implementation.trait_type else {
+        if !implementation.associated_types.is_empty() {
+            return Err("inherent source implementation cannot declare associated types".into());
+        }
+        if matches!(
+            implementation.target,
+            Type::Variable(_) | Type::BoundVariable { .. } | Type::Unknown
+        ) {
+            return Err(
+                "inherent source implementation requires a concrete or parameterized type target"
+                    .into(),
+            );
+        }
+        let mut supplied_methods = HashSet::new();
+        for method in &implementation.methods {
+            if !supplied_methods.insert(method.name.as_str()) {
+                return Err(format!("duplicate method `{}`", method.name));
+            }
+        }
+        return Ok(());
+    };
+    let Type::Named { name, .. } = trait_type else {
         return Err("implementation requires a named trait".into());
     };
     let declaration = crate::standard_library::builtin_trait_name(name)

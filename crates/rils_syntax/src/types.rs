@@ -501,6 +501,10 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
         (expected, Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }) => {
             Some(expected.clone())
         }
+        (Type::IntegerInference(_), fixed @ Type::Integer(_))
+        | (fixed @ Type::Integer(_), Type::IntegerInference(_))
+        | (Type::FloatInference(_), fixed @ Type::Float(_))
+        | (fixed @ Type::Float(_), Type::FloatInference(_)) => Some(fixed.clone()),
         (Type::Option(expected), Type::Option(actual)) => {
             Some(Type::Option(Box::new(merge_types(expected, actual)?)))
         }

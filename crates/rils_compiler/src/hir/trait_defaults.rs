@@ -90,13 +90,18 @@ impl<'a> FunctionLowerer<'a> {
                 span: *span,
             });
         };
-        let (object, arguments, implicit_receiver) = match callee.as_ref() {
-            Expr::Member { object, .. } => (object.as_ref(), arguments.as_slice(), true),
+        let (object, member_name, arguments, implicit_receiver) = match callee.as_ref() {
+            Expr::Member { object, name, .. } => (
+                object.as_ref(),
+                Some(name.as_str()),
+                arguments.as_slice(),
+                true,
+            ),
             Expr::Path { .. } | Expr::GenericPath { .. } | Expr::QualifiedPath { .. } => {
                 let (object, arguments) = arguments.split_first().ok_or_else(|| {
                     CompileError::new("trait default call requires a receiver", *span)
                 })?;
-                (object, arguments, false)
+                (object, None, arguments, false)
             }
             _ => {
                 return Err(CompileError::unsupported(
@@ -124,6 +129,12 @@ impl<'a> FunctionLowerer<'a> {
             ));
         }
         if implicit_receiver && receiver != rils_builtins::ReceiverMode::Owned {
+            if let Some(member_name) = member_name {
+                let (resolved, _) = self
+                    .declaration_types
+                    .resolve_member_target(&object_type, member_name);
+                object_type = resolved;
+            }
             while let Type::Reference { inner, .. } = object_type {
                 object_type = *inner;
             }
@@ -146,18 +157,16 @@ impl<'a> FunctionLowerer<'a> {
             *span,
         )?;
         let object = if implicit_receiver {
-            self.method_receiver(
-                object,
-                match receiver {
-                    rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
-                    rils_builtins::ReceiverMode::Shared => {
-                        ReceiverMode::Reference { mutable: false }
-                    }
-                    rils_builtins::ReceiverMode::Mutable => {
-                        ReceiverMode::Reference { mutable: true }
-                    }
-                },
-            )?
+            let receiver_mode = match receiver {
+                rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
+                rils_builtins::ReceiverMode::Shared => ReceiverMode::Reference { mutable: false },
+                rils_builtins::ReceiverMode::Mutable => ReceiverMode::Reference { mutable: true },
+            };
+            if let Some(member_name) = member_name {
+                self.method_receiver_for_member(object, member_name, receiver_mode, 0)?
+            } else {
+                self.method_receiver(object, receiver_mode)?
+            }
         } else {
             self.expression(object)?
         };

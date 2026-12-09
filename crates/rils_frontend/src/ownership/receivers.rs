@@ -128,7 +128,15 @@ impl Checker<'_> {
                     }
                     owner
                 } else {
-                    self.expression(object)
+                    let mut owner = self.expression(object);
+                    if !matches!(
+                        self.expression_types.get(object),
+                        Some(Type::Reference { .. })
+                    ) {
+                        let scope = self.scopes.last().expect("scope exists").region;
+                        owner.reference_region = Some(self.regions.child(scope));
+                    }
+                    owner
                 },
             ),
             None => {

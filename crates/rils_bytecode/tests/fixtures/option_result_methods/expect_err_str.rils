@@ -1,0 +1,3 @@
+let msg = "failed via ref".to_string();
+let failed: Result<i32, string> = Err("cause".to_string());
+failed.expect(&msg)

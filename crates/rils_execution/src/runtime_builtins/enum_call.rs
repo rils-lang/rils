@@ -74,7 +74,8 @@ impl Call {
             call.retain(argument)?;
         }
         // Resolve every stored input and output before an owned frame is consumed.
-        // Callable signatures describe callbacks, not a materialized output slot.
+        // Callable signatures describe callbacks and `&str` borrows a text view,
+        // neither of which materializes an owned aggregate output slot.
         call.layout(call.receiver_type())?;
         for ty in call
             .signature
@@ -82,7 +83,7 @@ impl Call {
             .iter()
             .chain(std::iter::once(call.result_type()))
         {
-            if !matches!(ty, Type::Function { .. }) {
+            if !matches!(ty, Type::Function { .. }) && !is_str_ref(ty) {
                 call.layout(ty)?;
             }
         }
@@ -153,6 +154,11 @@ impl Call {
         plan.decode(native)
     }
 
+    pub(crate) fn decode_str(&self, value: Value) -> Result<String, String> {
+        let reference = value.as_reference().ok_or("native method expects `&str`")?;
+        reference.with_str(str::to_owned)
+    }
+
     pub(crate) fn encode_with<T: BoundNative>(
         &self,
         value: T,
@@ -220,6 +226,10 @@ impl Drop for CommitReceiver<'_> {
             let _ = self.receiver.commit_codec(&codec);
         }
     }
+}
+
+fn is_str_ref(ty: &Type) -> bool {
+    matches!(ty, Type::Reference { mutable: false, inner } if **inner == Type::Str)
 }
 
 impl BoundContext for Call {

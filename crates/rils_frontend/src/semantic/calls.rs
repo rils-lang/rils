@@ -591,9 +591,55 @@ fn resolve_callee(
                     }
                 }
                 if !matches!(&owner, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
-                    && let Some(import) = builtin_associated_import(&owner, member)
                 {
-                    return Some(import);
+                    let canonical_owner = callables.declarations.resolve_canonical(&owner);
+                    if let Some(owner_head) =
+                        crate::standard_library::builtin_owner_name(&canonical_owner)
+                        && let Some(first_arg) = arg_types.first()
+                    {
+                        let candidate_targets: &[&Type] = match first_arg {
+                            Type::Reference { inner, .. } => &[first_arg, inner.as_ref()],
+                            other => &[other],
+                        };
+                        for candidate in candidate_targets {
+                            if let Some((implementation, method, _)) = callables
+                                .declarations
+                                .builtin_inherent_impl_match(candidate, member)
+                                && let Some(receiver_mode) =
+                                    crate::builtin_impls::receiver_mode(method)
+                                && matches!(
+                                    (receiver_mode, first_arg),
+                                    (rils_builtins::ReceiverMode::Owned, _)
+                                        | (
+                                            rils_builtins::ReceiverMode::Shared,
+                                            Type::Reference { .. }
+                                        )
+                                        | (
+                                            rils_builtins::ReceiverMode::Mutable,
+                                            Type::Reference { mutable: true, .. }
+                                        )
+                                )
+                            {
+                                let impl_target = callables
+                                    .declarations
+                                    .resolve(&implementation.target, &implementation.module);
+                                if crate::standard_library::builtin_owner_name(&impl_target)
+                                    == Some(owner_head)
+                                {
+                                    return Some(ResolvedCall::BuiltinImpl {
+                                        implementation: implementation.id.into(),
+                                        method: member.into(),
+                                        receiver: Some(receiver_mode),
+                                        target: (*candidate).clone(),
+                                        trait_type: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    if let Some(import) = builtin_associated_import(&owner, member) {
+                        return Some(import);
+                    }
                 }
             }
             standard_import(&path).or_else(|| {
