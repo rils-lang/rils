@@ -382,8 +382,62 @@ impl<'a> Builder<'a> {
                 mutable,
                 span,
             } => {
-                let source = self.dereference_operand(reference)?;
+                let (source, borrowed_mut_ref_slot) = match reference.as_ref() {
+                    HirExpression::Local {
+                        local,
+                        span: local_span,
+                    } if matches!(
+                        self.local_types[*local],
+                        Type::Reference { mutable: true, .. }
+                    ) =>
+                    {
+                        let inner_ref = self.local_types[*local].clone();
+                        let ptr = self.register_typed(Type::Reference {
+                            mutable: false,
+                            inner: Box::new(inner_ref),
+                        });
+                        self.emit(
+                            MirInstruction::BorrowLocal {
+                                destination: ptr,
+                                local: *local,
+                                mutable: false,
+                            },
+                            *local_span,
+                        );
+                        (ptr, true)
+                    }
+                    HirExpression::Place {
+                        place,
+                        span: place_span,
+                    } => {
+                        let (mir_place, place_ty) = self.place(place.local, &place.projections)?;
+                        if matches!(place_ty, Type::Reference { mutable: true, .. }) {
+                            let ptr = self.register_typed(Type::Reference {
+                                mutable: false,
+                                inner: Box::new(place_ty),
+                            });
+                            self.emit(
+                                MirInstruction::BorrowPlace {
+                                    destination: ptr,
+                                    place: mir_place,
+                                    mutable: false,
+                                },
+                                *place_span,
+                            );
+                            (ptr, true)
+                        } else {
+                            (self.dereference_operand(reference)?, false)
+                        }
+                    }
+                    _ => (self.dereference_operand(reference)?, false),
+                };
                 let inner = match &self.register_types[source] {
+                    Type::Reference { inner, .. } if borrowed_mut_ref_slot => {
+                        match inner.as_ref() {
+                            Type::Reference { inner: leaf, .. } => (**leaf).clone(),
+                            other => other.clone(),
+                        }
+                    }
                     Type::Reference { inner, .. } => (**inner).clone(),
                     other => other.clone(),
                 };

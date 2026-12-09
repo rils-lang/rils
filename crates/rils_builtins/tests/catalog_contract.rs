@@ -1345,3 +1345,81 @@ fn option_and_result_helper_methods_and_str_expect_are_exported() {
         );
     }
 }
+
+#[test]
+fn vec_array_and_slice_helper_methods_and_traits_are_exported() {
+    let vec_decl = builtin("Vec").expect("Vec declaration");
+    for trait_name in [
+        "Clone",
+        "Eq",
+        "Hash",
+        "PartialEq",
+        "Default",
+        "IntoIterator",
+    ] {
+        assert!(
+            vec_decl
+                .trait_impls
+                .iter()
+                .any(|imp| imp.trait_name.ends_with(trait_name)),
+            "Vec should declare trait impl `{trait_name}`"
+        );
+    }
+
+    for method in ["with_capacity", "capacity", "reserve", "swap"] {
+        let member =
+            builtin_member("Vec", method).unwrap_or_else(|| panic!("missing native Vec::{method}"));
+        assert!(
+            member.native_symbol.is_some(),
+            "Vec::{method} native symbol"
+        );
+    }
+
+    for (module, method, expected_min) in [
+        ("core::collections", "as_slice", 1),
+        ("core::collections", "as_mut_slice", 1),
+        ("core::collections", "get", 1),
+        ("core::collections", "get_mut", 1),
+        ("core::collections", "first", 1),
+        ("core::collections", "first_mut", 1),
+        ("core::collections", "last", 1),
+        ("core::collections", "last_mut", 1),
+        ("core::collections", "reverse", 1),
+        ("core::collections", "retain", 1),
+        ("core::collections", "sort_by", 1),
+        ("core::collections", "sort", 1),
+        ("core::collections", "dedup", 1),
+        ("core::collections", "resize", 1),
+        ("core::collections", "join", 2),
+        ("core::array", "as_slice", 1),
+        ("core::array", "as_mut_slice", 1),
+        ("core::array", "get", 1),
+        ("core::array", "get_mut", 1),
+        ("core::array", "first", 1),
+        ("core::array", "first_mut", 1),
+        ("core::array", "last", 1),
+        ("core::array", "last_mut", 1),
+        ("core::array", "to_vec", 1),
+        ("core::array", "join", 2),
+        ("core::slice", "get", 1),
+        ("core::slice", "get_mut", 1),
+        ("core::slice", "first", 1),
+        ("core::slice", "first_mut", 1),
+        ("core::slice", "last", 1),
+        ("core::slice", "last_mut", 1),
+        ("core::slice", "to_vec", 1),
+        ("core::slice", "join", 2),
+        ("core::slice", "into_iter", 2),
+    ] {
+        let found = rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .filter(|decl| {
+                decl.module == module && decl.method_docs.iter().any(|(m, _)| *m == method)
+            })
+            .count();
+        assert!(
+            found >= expected_min,
+            "expected at least {expected_min} source impls for `{module}::{method}`, found {found}"
+        );
+    }
+}

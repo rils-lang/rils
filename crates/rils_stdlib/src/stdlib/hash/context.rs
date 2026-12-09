@@ -104,6 +104,13 @@ fn hash_value<C: NativeCallContext>(
                     children: (0..count).map(DynamicPathStep::Field).collect(),
                 });
             }
+            if layout.is_sequence() {
+                let len = view.sequence_len()?;
+                return Ok(HashPlan::Children {
+                    prefix: Some(len),
+                    children: (0..len).map(DynamicPathStep::Index).collect(),
+                });
+            }
             Err(format!(
                 "{} has no registered native hash",
                 layout.rils_type()

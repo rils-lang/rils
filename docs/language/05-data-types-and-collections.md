@@ -160,20 +160,28 @@ let values: [i32; 3] = [7, 8, 9];
 let result = first(&values);
 ```
 
-数组和切片可调用 `len()`、`is_empty()`、`contains()`、`iter()` 等共享读取方法。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。只有拥有型数组可调用消费式 `into_iter()`；对 `&[T]` 或 `&[T; N]` 请使用 `iter()` 借用遍历。
+数组和切片可调用 `len()`、`is_empty()`、`contains()`、`get()`、`get_mut()`、`first()`、`first_mut()`、`last()`、`last_mut()`、`iter()`、`iter_mut()` 与 `to_vec()`（要求 `T: Clone`，克隆元素构造新 `Vec<T>`）；固定数组 `[T; N]` 还提供 `as_slice() -> &[T]` 与 `as_mut_slice() -> &mut [T]`，`[string]` / `[&str]` 与 `[string; N]` / `[&str; N]` 还提供 `join(separator: &str) -> string`。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。拥有型数组 `[T; N]` 实现消费式 `IntoIterator<Item = T>`；共享/可变切片 `&[T]` 与 `&mut [T]` 分别实现借用式 `IntoIterator<Item = &T, IntoIter = Iter<&T>>` 与 `IntoIterator<Item = &mut T, IntoIter = Iter<&mut T>>`，可直接用于 `for x in slice` 或 `slice.into_iter()`（对 `&[T; N]` 仍拒绝消费式 `into_iter()`，需使用 `iter()` 或 `as_slice()`）。
 
 数组和切片的成员分别来自标准库声明，不继承 `Vec` 的成员；`push()`、`clear()`、`truncate()` 等改变长度的方法不可用于数组或切片。固定数组的元素布局和长度保持不变。
 
 数组元素必须同型，索引必须是 `usize`。无后缀整数字面量及由它初始化的绑定可从索引用法推导为 `usize`。索引表达式只复制 `Copy` 元素；非 Copy 元素不能
 通过索引移出，但可以通过 `&values[index]` 或 `&mut values[index]` 局部借用。
 
-`Vec<T>` 当前提供最小核心 API：
+`Vec<T>` 实现了 `PartialEq`（`T: PartialEq`）、`Eq`（`T: Eq`）、`Clone`（`T: Clone`）、`Hash`（`T: Hash`，长度前缀 + 逐元素哈希，可直接作为 `HashMap`/`HashSet` 键并参与 `#[derive(Clone, Eq, Hash)]`）、`Debug`（`T: Debug`）、`Default`、`IntoIterator`、`FromIterator`、`Extend` 与 `From`，提供常用构造、容量、借用视图与原地算法 API：
+
+- **构造与容量**：`Vec::new()`、`Vec::with_capacity(capacity)`、`vec![...]`、`vec![val; n]`、`len()`、`is_empty()`、`capacity()`、`reserve(additional)`
+- **增删与原地重排**：`push(value)`、`pop()`、`insert(index, value)`、`remove(index)`、`swap_remove(index)`、`truncate(length)`、`clear()`、`swap(a, b)`、`reverse()`、`sort()`（`T: Ord`，稳定排序）、`sort_by(compare)`（`FnMut<(&T, &T), Ordering>`，稳定排序，兼容非 `Copy`/非 `Clone` 元素）、`retain(predicate)`（`FnMut<(&T,), bool>`）、`dedup()`（`T: PartialEq`，移除相邻重复项）、`resize(new_len, value)`（`T: Clone`）
+- **借用视图与文本拼接**：`as_slice() -> &[T]`、`as_mut_slice() -> &mut [T]`、`get(index)`、`get_mut(index)`、`first()`、`first_mut()`、`last()`、`last_mut()`（返回受词法借用与 NLL 约束的 `Option<&T>` / `Option<&mut T>`）；`Vec<string>` 与 `Vec<&str>` 还提供 `join(separator: &str) -> string`（支持字面量与 `&string` 自动强制）
 
 ```rust
-let mut values: Vec<i32> = Vec::new();
+let mut values = Vec::with_capacity(4usize);
 values.push(20);
 values.push(22);
+values.sort();
 let length = values.len();
+let cap = values.capacity();
+let slice: &[i32] = values.as_slice();
+let head = slice.first();
 let last = values.pop();
 
 let copied = Vec::from([1, 2, 3]);
@@ -181,8 +189,7 @@ let list = vec![1, 2, 3];
 let repeated = vec![0; 4];
 ```
 
-`Vec::new()` 与空的 `vec![]` 等零参数泛型集合构造需要确定元素类型。可写 `let values: Vec<i32> = Vec::new();`、`let values: Vec<i32> = vec![];`
-或 `let values = Vec::<i32>::new();`；`let values = Vec::new();` 或 `let values = vec![];` 无法确定类型，会在编译时报错。`vec![val; n]` 要求 `n: usize` 且元素类型实现 `Clone`。
+`Vec::new()`、`Vec::with_capacity(n)` 与空的 `vec![]` 等未从实参确定元素类型的泛型集合构造，可通过类型标注、显式 turbofish（`Vec::<i32>::with_capacity(4)`）或后续如 `push(...)` 的使用点推导元素类型；若上下文仍无法确定类型，会在编译时报错。`vec![val; n]` 要求 `n: usize` 且元素类型实现 `Clone`。
 
 `pop()` 返回 `Option<T>`。数组和 Vec 实现拥有型 `IntoIterator`，所以 `for value in values`
 会消费容器。`values.iter()` 返回借用型 `Iter<&T>`，可通过 `next()` 或 `for` 读取元素，

@@ -6,7 +6,9 @@ use crate::image::{
     BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
     containers::{
         ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
-        VmCursor, VmCursorState, key_ops::EqDispatch, raw_buf::RawBuf,
+        VmCursor, VmCursorState,
+        key_ops::{CloneDispatch, EqDispatch},
+        raw_buf::RawBuf,
     },
     raw_ops,
     vm_op::{DirectLocalBorrow, SlotRef},
@@ -26,6 +28,46 @@ pub(super) fn link_vec_specific(
     fallback_import: u32,
 ) -> Option<SeqCollectionPlan> {
     match member_name {
+        "with_capacity" if args.len() == 1 => {
+            let (kind, entry_layout) = collection_layout(dst.layout_id, layouts)?;
+            if kind == VmCollectionKind::Vec
+                && matches!(
+                    layouts.get(args[0].layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                )
+            {
+                Some(SeqCollectionPlan::VecWithCapacity { entry_layout })
+            } else {
+                None
+            }
+        }
+        "capacity" if args.len() == 1 => {
+            ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)?;
+            matches!(
+                layouts.get(dst.layout_id).kind,
+                VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+            )
+            .then_some(SeqCollectionPlan::VecCapacity { fallback_import })
+        }
+        "reserve" if args.len() == 2 => {
+            ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
+            matches!(
+                layouts.get(args[1].layout_id).kind,
+                VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+            )
+            .then_some(SeqCollectionPlan::VecReserve { fallback_import })
+        }
+        "swap" if args.len() == 3 => {
+            ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
+            (matches!(
+                layouts.get(args[1].layout_id).kind,
+                VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+            ) && matches!(
+                layouts.get(args[2].layout_id).kind,
+                VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+            ))
+            .then_some(SeqCollectionPlan::VecSwap { fallback_import })
+        }
         "push" if args.len() == 2 => {
             let elem = ref_to_collection(args[0], true, VmCollectionKind::Vec, layouts)?;
             (args[1].layout_id == elem).then_some(SeqCollectionPlan::VecPush {
@@ -136,6 +178,16 @@ pub(super) fn link_vec_specific(
                 fallback_import,
             })
         }
+        "clone" if args.len() == 1 => {
+            let elem = ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)?;
+            let (kind, dst_elem) = collection_layout(dst.layout_id, layouts)?;
+            (kind == VmCollectionKind::Vec && elem == dst_elem).then_some(
+                SeqCollectionPlan::VecClone {
+                    clone: CloneDispatch::resolve(dst.layout_id, layouts, module),
+                    fallback_import,
+                },
+            )
+        }
         "iter" | "iter_mut" if args.len() == 1 => {
             let mutable = member_name == "iter_mut";
             ref_to_collection(args[0], mutable, VmCollectionKind::Vec, layouts)?;
@@ -176,6 +228,87 @@ impl VirtualMachine<'_> {
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
         match plan {
+            SeqCollectionPlan::VecWithCapacity { entry_layout } => {
+                let cap =
+                    unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<usize>()) };
+                let buf = RawBuf::try_with_capacity(*entry_layout, self.layouts(), cap)
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                let col = VmCollection(RawCollectionCell::new(
+                    RawCollectionData::Vec(buf),
+                    Rc::clone(&self.linked.layout_table),
+                ));
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCollection>(), col);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            SeqCollectionPlan::VecCapacity { fallback_import } => {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let RawCollectionData::Vec(buf) = (unsafe { &*col.cell().data.get() }) else {
+                    unreachable!("expected Vec backing");
+                };
+                let cap = buf.capacity();
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                unsafe { ptr::write(dst_ptr.cast::<usize>(), cap) };
+                Ok(())
+            }
+            SeqCollectionPlan::VecReserve { fallback_import } => {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let additional =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let cell = col.cell();
+                if let Err(msg) = cell.check_structural_mutation() {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    return Err(BytecodeError::new(msg, span));
+                }
+                let RawCollectionData::Vec(buf) = (unsafe { &mut *cell.data.get() }) else {
+                    unreachable!("expected Vec backing");
+                };
+                let res = buf.try_reserve(additional);
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                res.map_err(|msg| BytecodeError::new(msg, span))
+            }
+            SeqCollectionPlan::VecSwap { fallback_import } => {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
+                else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let a =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
+                let b =
+                    unsafe { ptr::read(base.add(args[2].byte_offset as usize).cast::<usize>()) };
+                let col = unsafe { &*target.cast::<VmCollection>() };
+                let cell = col.cell();
+                if let Err(msg) = cell.check_structural_mutation() {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    return Err(BytecodeError::new(msg, span));
+                }
+                let RawCollectionData::Vec(buf) = (unsafe { &mut *cell.data.get() }) else {
+                    unreachable!("expected Vec backing");
+                };
+                if a >= buf.len() || b >= buf.len() {
+                    self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                    return Err(BytecodeError::new(
+                        "sequence swap index is out of bounds",
+                        span,
+                    ));
+                }
+                unsafe { buf.swap(a, b) };
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                Ok(())
+            }
             SeqCollectionPlan::VecPush {
                 check_refs,
                 fallback_import,
@@ -566,6 +699,21 @@ impl VirtualMachine<'_> {
                 self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 self.drop_vm_ref_slot(base, args[1], direct_arg1);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), same?) };
+                Ok(())
+            }
+            SeqCollectionPlan::VecClone {
+                clone,
+                fallback_import,
+            } => {
+                let Some((_, target)) =
+                    self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, false, span)?
+                else {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                };
+                let result = unsafe { clone.clone_raw(self, target, dst_ptr, span) };
+                self.drop_vm_ref_slot(base, args[0], direct_arg0);
+                result?;
+                unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }
             SeqCollectionPlan::VecIter {

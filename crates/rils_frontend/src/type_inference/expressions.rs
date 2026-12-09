@@ -803,27 +803,40 @@ impl Inferencer<'_> {
                 {
                     self.require_value_type(expression, "call result");
                 }
-                if arguments.is_empty()
-                    && let Expr::Path { segments, .. } = callee.as_ref()
+                if let Expr::Path { segments, .. } = callee.as_ref()
                     && let Some((owner, owner_arguments)) =
                         self.builtin_associated_owner(segments, &[])
                     && let Some(declaration) = rils_builtins::builtin(owner)
                     && let Some(member) = segments.last().and_then(|name| declaration.member(name))
                 {
-                    // No input or explicit type argument constrains these declaration
-                    // parameters. Keep inference holes for a later annotation or method
-                    // call instead of retaining the declaration's variable names.
+                    let formal = match &callee_type {
+                        Type::Function {
+                            parameters: Some(parameters),
+                            ..
+                        } => parameters.as_slice(),
+                        _ => &[],
+                    };
+                    // Declaration parameters not mentioned in any input parameter
+                    // (e.g. `Vec::new()` or `Vec::with_capacity(n)`) remain inference
+                    // holes for a later annotation or method call instead of retaining
+                    // the declaration's variable names.
                     let substitutions = declaration
                         .type_parameters
                         .iter()
                         .skip(owner_arguments.len())
                         .chain(member.type_parameters)
+                        .filter(|parameter| {
+                            let probe = HashMap::from([((**parameter).to_owned(), Type::Unknown)]);
+                            formal.iter().all(|p| p.substitute(&probe) == *p)
+                        })
                         .map(|parameter| ((*parameter).to_owned(), Type::Unknown))
-                        .collect();
-                    return calls::map_type(&result.substitute(&substitutions), &mut |ty| {
-                        matches!(ty, Type::Variable(name) if name.starts_with("#alias:"))
-                            .then_some(Type::Unknown)
-                    });
+                        .collect::<HashMap<_, _>>();
+                    if !substitutions.is_empty() || arguments.is_empty() {
+                        return calls::map_type(&result.substitute(&substitutions), &mut |ty| {
+                            matches!(ty, Type::Variable(name) if name.starts_with("#alias:"))
+                                .then_some(Type::Unknown)
+                        });
+                    }
                 }
                 result
             }

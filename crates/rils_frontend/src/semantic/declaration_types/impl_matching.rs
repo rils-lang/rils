@@ -103,6 +103,11 @@ impl<'a> ImplMatcher<'a> {
                     element: actual, ..
                 },
             ) => self.argument_matches(element, actual),
+            (Type::Slice(element), Type::Named { name, arguments })
+                if name == "Vec" && arguments.len() == 1 =>
+            {
+                self.argument_matches(element, &arguments[0])
+            }
             (Type::Str, Type::String) => true,
             (Type::Integer(_), Type::IntegerInference(_) | Type::IntegerVariable(_)) => true,
             (Type::Float(_), Type::FloatInference(_) | Type::FloatVariable(_)) => true,

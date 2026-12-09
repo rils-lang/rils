@@ -27,6 +27,7 @@ pub struct ReferenceValue {
     target: ReferenceTarget,
     _guard: Option<Rc<ReferenceGuards>>,
     owns_storage_lease: bool,
+    slice_view: bool,
 }
 
 struct ReferenceGuards {
@@ -85,11 +86,23 @@ impl ReferenceValue {
             },
             _guard: None,
             owns_storage_lease: false,
+            slice_view: false,
         }
     }
 
     pub fn is_str_slice(&self) -> bool {
         matches!(self.target, ReferenceTarget::StrSlice { .. })
+    }
+
+    pub fn is_slice_view(&self) -> bool {
+        self.slice_view
+    }
+
+    /// Reborrow an array, `Vec`, or slice reference with unsized `[T]` slice identity.
+    pub fn coerce_slice(&self, mutable: bool) -> Result<Self, String> {
+        let mut sliced = self.reborrow(mutable)?;
+        sliced.slice_view = true;
+        Ok(sliced)
     }
 
     pub fn is_static_reference(&self) -> bool {
@@ -169,6 +182,7 @@ impl ReferenceValue {
                 },
                 _guard: base_ref._guard.clone(),
                 owns_storage_lease: false,
+                slice_view: false,
             });
         }
         let shared = Rc::new(Self::shared_reborrow(base_ref)?);
@@ -187,6 +201,7 @@ impl ReferenceValue {
             },
             _guard: Some(ReferenceGuards::single(shared)),
             owns_storage_lease: false,
+            slice_view: false,
         })
     }
 
@@ -196,6 +211,7 @@ impl ReferenceValue {
             target: ReferenceTarget::External(external),
             _guard: None,
             owns_storage_lease: false,
+            slice_view: false,
         }
     }
 
@@ -233,6 +249,7 @@ impl ReferenceValue {
             target: ReferenceTarget::Storage(target),
             _guard: None,
             owns_storage_lease: true,
+            slice_view: false,
         }
     }
 
@@ -298,6 +315,7 @@ impl ReferenceValue {
             },
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
+            slice_view: false,
         })
     }
 
@@ -318,6 +336,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
+            slice_view: false,
         })
     }
 
@@ -355,6 +374,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
+            slice_view: false,
         })
     }
 
@@ -366,6 +386,7 @@ impl ReferenceValue {
             ReferenceTarget::Storage(target) => {
                 let mut reference = Self::new_storage(target.clone(), mutable);
                 reference._guard = self._guard.clone();
+                reference.slice_view = self.slice_view;
                 Ok(reference)
             }
 
@@ -389,6 +410,7 @@ impl ReferenceValue {
                     },
                     _guard: self._guard.clone(),
                     owns_storage_lease: false,
+                    slice_view: self.slice_view,
                 })
             }
             ReferenceTarget::DynamicField(path) => Ok(Self {
@@ -396,12 +418,14 @@ impl ReferenceValue {
                 target: ReferenceTarget::DynamicField(Box::new(path.reborrow()?)),
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
+                slice_view: self.slice_view,
             }),
             ReferenceTarget::External(external) => Ok(Self {
                 mutable,
                 target: ReferenceTarget::External(external.reborrow(mutable)?),
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
+                slice_view: self.slice_view,
             }),
             ReferenceTarget::StrSlice { base, start, end } => Ok(Self {
                 mutable: false,
@@ -412,6 +436,7 @@ impl ReferenceValue {
                 },
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
+                slice_view: false,
             }),
         }
     }
@@ -420,11 +445,13 @@ impl ReferenceValue {
     /// This does not require exclusive access to the slot's bookkeeping.
     pub(crate) fn shared_reborrow(reference: Rc<Self>) -> Result<Self, String> {
         if let ReferenceTarget::Storage(target) = &reference.target {
+            let slice_view = reference.slice_view;
             return Ok(Self {
                 mutable: false,
                 target: ReferenceTarget::Storage(target.clone()),
                 _guard: Some(ReferenceGuards::single(reference)),
                 owns_storage_lease: false,
+                slice_view,
             });
         }
         reference.reborrow(false)
@@ -454,6 +481,9 @@ impl ReferenceValue {
     }
 
     pub fn read(&self) -> Result<Value, String> {
+        if self.slice_view {
+            return Err("cannot dereference unsized type `[T]`".into());
+        }
         if let ReferenceTarget::Storage(target) = &self.target {
             return target
                 .try_borrow()

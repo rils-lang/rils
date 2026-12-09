@@ -1,8 +1,8 @@
 //! Existing sequence capabilities share the same checked call access as collections.
 use super::{MutableAccess, SharedAccess};
 use crate::storage::{
-    SequenceClone, SequenceDeque, SequenceExtend, SequenceStorage, SequenceTransfer,
-    SequenceTruncate,
+    Contiguous, SequenceCapacity, SequenceClone, SequenceDeque, SequenceExtend, SequenceReserve,
+    SequenceStorage, SequenceSwap, SequenceTransfer, SequenceTruncate,
 };
 use rils_value::DynamicValue;
 
@@ -24,6 +24,28 @@ impl SharedAccess<'_> {
         self.services
             .clone_value(view.item(if back { view.len() - 1 } else { 0 })?)
             .map(Some)
+    }
+}
+
+impl SequenceCapacity for SharedAccess<'_> {
+    fn capacity(&self) -> usize {
+        self.view
+            .with_sequence_backend::<Contiguous, _>(|storage| Ok(storage.capacity()))
+            .expect("validated contiguous sequence storage")
+    }
+}
+
+impl<B: SequenceStorage> SequenceReserve for MutableAccess<'_, B> {
+    type ReserveOutput = Result<(), String>;
+    fn reserve(&mut self, additional: usize) -> Self::ReserveOutput {
+        self.with_backend(|storage| storage.reserve(additional))
+    }
+}
+
+impl<B: SequenceStorage> SequenceSwap for MutableAccess<'_, B> {
+    type SwapOutput = Result<(), String>;
+    fn swap(&mut self, a: usize, b: usize) -> Self::SwapOutput {
+        self.with_backend(|storage| storage.swap(a, b))
     }
 }
 

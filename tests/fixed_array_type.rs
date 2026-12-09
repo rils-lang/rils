@@ -38,14 +38,20 @@ fn arrays_and_slices_share_read_only_sequence_methods() {
 }
 
 #[test]
-fn borrowed_arrays_and_slices_cannot_use_consuming_iteration() {
-    for source in [
-        "let values: [i32; 2] = [1, 2]; (&values).into_iter()",
-        "fn invalid(values: &[i32]) -> usize { values.into_iter().count() } invalid(&[1, 2])",
-    ] {
-        assert!(eval_value(source).is_err(), "{source}");
-        assert!(compile(source).is_err(), "{source}");
-    }
+fn borrowed_arrays_cannot_use_consuming_iteration_while_slices_borrow_iterate() {
+    let invalid_array = "let values: [i32; 2] = [1, 2]; (&values).into_iter()";
+    assert!(eval_value(invalid_array).is_err(), "{invalid_array}");
+    assert!(compile(invalid_array).is_err(), "{invalid_array}");
+
+    let valid_slice = "fn count_borrowed(values: &[i32]) -> usize { values.into_iter().count() } count_borrowed(&[1, 2])";
+    assert_eq!(
+        eval_value(valid_slice).unwrap(),
+        Value::from(rils::value::native_usize(2))
+    );
+    assert_eq!(
+        compile(valid_slice).unwrap().execute_value().unwrap(),
+        Value::from(rils::value::native_usize(2))
+    );
 }
 
 #[test]

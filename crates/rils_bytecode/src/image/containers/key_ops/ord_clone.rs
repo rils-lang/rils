@@ -3,6 +3,7 @@
 use std::{
     cmp::Ordering,
     ptr::{self, NonNull},
+    rc::Rc,
 };
 
 use rils_execution::value::Value;
@@ -13,6 +14,10 @@ use crate::{
         BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
         borrow::{BorrowHeader, VmRef, VmStrRef},
         bridge::{self, SlotReadMode},
+        containers::{
+            RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind, raw_buf::RawBuf,
+        },
+        raw_native::collections::IterBorrowGuard,
         raw_ops,
     },
     types::IntegerType,
@@ -394,6 +399,10 @@ pub(in crate::image) enum CloneDispatch {
         ok: Box<CloneDispatch>,
         err: Box<CloneDispatch>,
     },
+    Vec {
+        elem_layout: LayoutId,
+        elem: Box<CloneDispatch>,
+    },
     Script {
         fn_idx: usize,
         ref_layout: LayoutId,
@@ -483,6 +492,14 @@ impl CloneDispatch {
                     err: Box::new(err_d),
                 }
             }
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::Vec,
+                entry_layout: Some(elem),
+                ..
+            } => Self::Vec {
+                elem_layout: *elem,
+                elem: Box::new(Self::resolve(*elem, layouts, module)),
+            },
             _ => Self::DynamicFallback(layout_id),
         }
     }
@@ -492,7 +509,7 @@ impl CloneDispatch {
         match self {
             Self::BitwiseCopy(_) | Self::String | Self::CopyViaRawOps(_) => true,
             Self::Tuple(fields) => fields.iter().all(|(_, _, sub)| sub.is_builtin()),
-            Self::Array { elem, .. } => elem.is_builtin(),
+            Self::Array { elem, .. } | Self::Vec { elem, .. } => elem.is_builtin(),
             Self::Option { item, .. } => item.is_builtin(),
             Self::Result { ok, err, .. } => ok.is_builtin() && err.is_builtin(),
             Self::Script { .. } | Self::DynamicFallback(_) => false,
@@ -595,6 +612,33 @@ impl CloneDispatch {
                 } else {
                     unsafe { err.clone_raw(vm, src.add(off), dst.add(off), span) }
                 }
+            }
+            Self::Vec { elem_layout, elem } => {
+                let src_cell = Rc::clone(unsafe { &*src.cast::<VmCollection>() }.cell());
+                let len = unsafe { &*src_cell.data.get() }.len();
+                let _guard = IterBorrowGuard::acquire(&src_cell, span)?;
+                let mut dst_buf = RawBuf::try_with_capacity(*elem_layout, vm.layouts(), len)
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                for index in 0..len {
+                    let src_elem = {
+                        let RawCollectionData::Vec(buf) = (unsafe { &*src_cell.data.get() }) else {
+                            unreachable!("expected Vec backing in CloneDispatch::Vec");
+                        };
+                        unsafe { buf.elem_ptr(index) }
+                    };
+                    let dst_elem = unsafe { dst_buf.elem_ptr(index) };
+                    if let Err(err) = unsafe { elem.clone_raw(vm, src_elem, dst_elem, span) } {
+                        unsafe { dst_buf.drop_all(vm.layouts()) };
+                        return Err(err);
+                    }
+                    unsafe { dst_buf.set_len(index + 1) };
+                }
+                let col = VmCollection(RawCollectionCell::new(
+                    RawCollectionData::Vec(dst_buf),
+                    Rc::clone(&vm.linked.layout_table),
+                ));
+                unsafe { ptr::write(dst.cast::<VmCollection>(), col) };
+                Ok(())
             }
             Self::Script { fn_idx, ref_layout } => {
                 let cur_depth = vm.frame().depth;

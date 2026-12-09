@@ -335,6 +335,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
+            slice_view: false,
         }))
     }
 
@@ -358,6 +359,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
+            slice_view: false,
         }))
     }
 
@@ -378,6 +380,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
+            slice_view: false,
         }))
     }
 
@@ -409,6 +412,7 @@ impl ReferenceValue {
             target: ReferenceTarget::DynamicField(Box::new(path)),
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
+            slice_view: false,
         }))
     }
 

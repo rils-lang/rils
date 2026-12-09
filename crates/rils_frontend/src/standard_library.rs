@@ -109,6 +109,11 @@ fn erase_type_variables(ty: Type) -> Type {
             element: Box::new(erase_type_variables(*element)),
             length,
         },
+        Type::ArrayParameter { element, length } => Type::ArrayParameter {
+            element: Box::new(erase_type_variables(*element)),
+            length,
+        },
+        Type::Slice(element) => Type::Slice(Box::new(erase_type_variables(*element))),
         Type::Reference { mutable, inner } => Type::Reference {
             mutable,
             inner: Box::new(erase_type_variables(*inner)),

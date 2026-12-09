@@ -16,6 +16,7 @@ pub trait SequenceStorage: SequenceBackend {
     fn swap_remove(&mut self, index: usize) -> Result<DynamicValue, String>;
     fn truncate(&mut self, length: usize) -> Result<(), String>;
     fn swap(&mut self, left: usize, right: usize) -> Result<(), String>;
+    fn reserve(&mut self, additional: usize) -> Result<(), String>;
 }
 
 pub struct Contiguous {
@@ -105,8 +106,14 @@ impl Contiguous {
         Ok(())
     }
 
+    fn buffer_capacity(&self) -> usize {
+        self.buffer
+            .as_ref()
+            .map_or(0, |buffer| buffer.slots.capacity())
+    }
+
     fn reserve_for(&mut self, required: usize) -> Result<(), String> {
-        let capacity = self.capacity();
+        let capacity = self.buffer_capacity();
         if capacity >= required {
             return Ok(());
         }
@@ -126,10 +133,28 @@ impl Contiguous {
         Ok(())
     }
 
+    pub fn reserve_exact_initial(&mut self, capacity: usize) -> Result<(), String> {
+        if capacity == 0 || self.item_layout()?.layout().size() == 0 {
+            return Ok(());
+        }
+        if self.buffer.is_some() {
+            return self.reserve_for(capacity);
+        }
+        self.buffer = Some(Box::new(Allocation {
+            slots: ValueBuffer::new(self.layout.sequence_item()?, capacity)?,
+            key_index: OnceCell::new(),
+        }));
+        Ok(())
+    }
+
     pub fn capacity(&self) -> usize {
-        self.buffer
-            .as_ref()
-            .map_or(0, |buffer| buffer.slots.capacity())
+        if self
+            .item_layout()
+            .is_ok_and(|item| item.layout().size() == 0)
+        {
+            return usize::MAX;
+        }
+        self.buffer_capacity()
     }
     pub fn allocated_bytes(&self) -> usize {
         self.buffer
@@ -281,5 +306,16 @@ impl SequenceStorage for Contiguous {
         buffer.slots.swap(left, right)?;
         buffer.key_index.take();
         Ok(())
+    }
+    fn reserve(&mut self, additional: usize) -> Result<(), String> {
+        self.available()?;
+        let required = self
+            .length
+            .checked_add(additional)
+            .ok_or_else(|| "capacity overflow".to_owned())?;
+        if self.item_layout()?.layout().size() == 0 {
+            return Ok(());
+        }
+        self.reserve_for(required)
     }
 }

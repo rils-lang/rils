@@ -446,6 +446,16 @@ impl Checker<'_> {
                     }
                     _ => false,
                 };
+                let receiver_is_shared_slice_ref = match callee.as_ref() {
+                    Expr::Member { object, .. } => matches!(
+                        self.expression_types.get(object),
+                        Some(Type::Reference {
+                            mutable: false,
+                            inner,
+                        }) if matches!(inner.as_ref(), Type::Slice(_))
+                    ),
+                    _ => false,
+                };
                 let result_type = self.expression_types.get(expression);
                 let result_has_ref = borrows_from_receiver_only
                     || result_type.is_some_and(is_early_droppable_ref_type)
@@ -564,7 +574,8 @@ impl Checker<'_> {
                                 merge_region(self, recv.reference_region, &mut result_region);
                             }
                         } else if (is_shared_value_extract
-                            || (borrows_from_receiver_only && receiver_is_str_ref))
+                            || (borrows_from_receiver_only && receiver_is_str_ref)
+                            || receiver_is_shared_slice_ref)
                             && !recv.loans.is_empty()
                             && !self.loans[recv.loans[0].0 as usize].mutable
                             && let Expr::Member { object, .. } = callee.as_ref()

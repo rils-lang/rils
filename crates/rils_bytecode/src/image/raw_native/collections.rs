@@ -33,6 +33,18 @@ pub(in crate::image) enum SeqCollectionPlan {
         fallback_import: u32,
     },
     // --- Vec<T> ---
+    VecWithCapacity {
+        entry_layout: LayoutId,
+    },
+    VecCapacity {
+        fallback_import: u32,
+    },
+    VecReserve {
+        fallback_import: u32,
+    },
+    VecSwap {
+        fallback_import: u32,
+    },
     VecPush {
         check_refs: bool,
         fallback_import: u32,
@@ -69,6 +81,10 @@ pub(in crate::image) enum SeqCollectionPlan {
     },
     VecEq {
         eq: EqDispatch,
+        fallback_import: u32,
+    },
+    VecClone {
+        clone: CloneDispatch,
         fallback_import: u32,
     },
     VecIter {
@@ -131,6 +147,10 @@ impl SeqCollectionPlan {
             | Self::Len { .. }
             | Self::IsEmpty { .. }
             | Self::Clear { .. }
+            | Self::VecWithCapacity { .. }
+            | Self::VecCapacity { .. }
+            | Self::VecReserve { .. }
+            | Self::VecSwap { .. }
             | Self::VecPush { .. }
             | Self::VecPop { .. }
             | Self::VecInsert { .. }
@@ -148,7 +168,8 @@ impl SeqCollectionPlan {
             | Self::DequeIntoIter
             | Self::HeapIntoIter => true,
             Self::VecContains { eq, .. } | Self::VecEq { eq, .. } => eq.is_builtin(),
-            Self::DequeFrontCloned { clone, .. }
+            Self::VecClone { clone, .. }
+            | Self::DequeFrontCloned { clone, .. }
             | Self::DequeBackCloned { clone, .. }
             | Self::HeapPeekCloned { clone, .. } => clone.is_builtin(),
             Self::HeapPush { ord, .. } | Self::HeapPop { ord, .. } => ord.is_builtin(),
@@ -161,6 +182,7 @@ impl SeqCollectionPlan {
             && !matches!(
                 self,
                 Self::New { .. }
+                    | Self::VecWithCapacity { .. }
                     | Self::VecFromArray { .. }
                     | Self::VecIter { .. }
                     | Self::VecIntoIter
@@ -217,6 +239,19 @@ pub(in crate::image) fn link_seq_collection(
     module: &BytecodeModule,
     fallback_import: u32,
 ) -> Option<SeqCollectionPlan> {
+    if owner_name == "Clone" && member_name == "clone" && args.len() == 1 {
+        if let Some(elem) = ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)
+            && let Some((VmCollectionKind::Vec, dst_elem)) =
+                collection_layout(dst.layout_id, layouts)
+            && elem == dst_elem
+        {
+            return Some(SeqCollectionPlan::VecClone {
+                clone: CloneDispatch::resolve(dst.layout_id, layouts, module),
+                fallback_import,
+            });
+        }
+        return None;
+    }
     let expected_kind = match owner_name {
         "Vec" => VmCollectionKind::Vec,
         "VecDeque" => VmCollectionKind::VecDeque,
@@ -280,12 +315,15 @@ pub(in crate::image) fn link_seq_collection(
     }
 }
 
-pub(super) struct IterBorrowGuard {
+pub(in crate::image) struct IterBorrowGuard {
     cell: Rc<RawCollectionCell>,
 }
 
 impl IterBorrowGuard {
-    pub(super) fn acquire(cell: &Rc<RawCollectionCell>, span: Span) -> Result<Self, BytecodeError> {
+    pub(in crate::image) fn acquire(
+        cell: &Rc<RawCollectionCell>,
+        span: Span,
+    ) -> Result<Self, BytecodeError> {
         cell.inc_iter_borrow()
             .map_err(|msg| BytecodeError::new(msg, span))?;
         Ok(Self {
@@ -412,7 +450,11 @@ impl VirtualMachine<'_> {
                 self.drop_vm_ref_slot(base, args[0], direct_arg0);
                 Ok(())
             }
-            SeqCollectionPlan::VecPush { .. }
+            SeqCollectionPlan::VecWithCapacity { .. }
+            | SeqCollectionPlan::VecCapacity { .. }
+            | SeqCollectionPlan::VecReserve { .. }
+            | SeqCollectionPlan::VecSwap { .. }
+            | SeqCollectionPlan::VecPush { .. }
             | SeqCollectionPlan::VecPop { .. }
             | SeqCollectionPlan::VecInsert { .. }
             | SeqCollectionPlan::VecRemove { .. }
@@ -422,6 +464,7 @@ impl VirtualMachine<'_> {
             | SeqCollectionPlan::VecFromArray { .. }
             | SeqCollectionPlan::VecContains { .. }
             | SeqCollectionPlan::VecEq { .. }
+            | SeqCollectionPlan::VecClone { .. }
             | SeqCollectionPlan::VecIter { .. }
             | SeqCollectionPlan::VecIntoIter
             | SeqCollectionPlan::HeapIntoIter => self.exec_vec_raw(

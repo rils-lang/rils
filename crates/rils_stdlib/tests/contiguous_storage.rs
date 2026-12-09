@@ -149,6 +149,9 @@ impl SequenceStorage for Selected {
     fn swap(&mut self, left: usize, right: usize) -> Result<(), String> {
         self.0.swap(left, right)
     }
+    fn reserve(&mut self, additional: usize) -> Result<(), String> {
+        self.0.reserve(additional)
+    }
 }
 
 #[test]

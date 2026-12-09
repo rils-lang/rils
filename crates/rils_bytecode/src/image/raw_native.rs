@@ -23,7 +23,7 @@ use super::{
     vm_op::{DirectLocalBorrow, SlotRef},
 };
 
-mod collections;
+pub(in crate::image) mod collections;
 mod cursor;
 mod float;
 mod maps;

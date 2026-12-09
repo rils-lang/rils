@@ -1055,7 +1055,7 @@ impl<'a> Checker<'a> {
     }
 
     fn expand(&self, ty: &Type) -> Type {
-        let resolved = self.declaration_types.resolve(ty, &self.module_path);
+        let resolved = self.declaration_types.resolve_canonical(ty);
         if resolved != *ty {
             return self.expand(&resolved);
         }
@@ -1077,6 +1077,15 @@ impl<'a> Checker<'a> {
                     element: Box::new(self.expand(element)),
                     length: *length,
                 };
+            }
+            Type::ArrayParameter { element, length } => {
+                return Type::ArrayParameter {
+                    element: Box::new(self.expand(element)),
+                    length: length.clone(),
+                };
+            }
+            Type::Slice(element) => {
+                return Type::Slice(Box::new(self.expand(element)));
             }
             Type::Reference { mutable, inner } => {
                 return Type::Reference {

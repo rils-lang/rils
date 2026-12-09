@@ -38,16 +38,43 @@ impl Inferencer<'_> {
             .builtin_impl_method(target, required, name)?;
         let method = crate::specialize_builtin_impl(id, target, required, name)?;
         let skip = usize::from(bound && receiver.is_some());
+        let method_bounds = method
+            .generic_parameters
+            .iter()
+            .filter(|parameter| !parameter.bounds.is_empty())
+            .map(|parameter| {
+                let bounds = parameter
+                    .bounds
+                    .iter()
+                    .map(|bound| self.syntax_type(bound))
+                    .collect();
+                (
+                    parameter.name.clone(),
+                    Type::BoundVariable {
+                        name: parameter.name.clone(),
+                        bounds,
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let bind_parameter = |ty: &Type| {
+            let ty = self.syntax_type(ty);
+            if method_bounds.is_empty() {
+                ty
+            } else {
+                ty.substitute(&method_bounds)
+            }
+        };
         Some(Type::function(
             method
                 .parameters
                 .iter()
                 .skip(skip)
                 .map(|parameter| {
-                    self.syntax_type(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
+                    bind_parameter(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
                 })
                 .collect(),
-            self.syntax_type(method.return_type.as_ref().unwrap_or(&Type::Unit)),
+            bind_parameter(method.return_type.as_ref().unwrap_or(&Type::Unit)),
         ))
     }
 

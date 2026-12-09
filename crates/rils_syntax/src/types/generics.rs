@@ -56,8 +56,16 @@ pub fn infer_generic_arguments(
             Type::Slice(expected),
             Type::Array {
                 element: actual, ..
+            }
+            | Type::ArrayParameter {
+                element: actual, ..
             },
         ) => infer_generic_arguments(expected, actual, bindings),
+        (Type::Slice(expected), Type::Named { name, arguments })
+            if name == "Vec" && arguments.len() == 1 =>
+        {
+            infer_generic_arguments(expected, &arguments[0], bindings)
+        }
         (
             Type::Reference {
                 mutable: false,

@@ -201,6 +201,9 @@ impl DeclarationTypeResolver {
         member: &str,
     ) -> Option<(&'static crate::BuiltinImpl, &'static crate::ast::ImplMethod)> {
         let canonical = self.resolve_canonical(owner);
+        if let Some((matched, method, _)) = self.builtin_inherent_impl_match(&canonical, member) {
+            return Some((matched, method));
+        }
         let owner_head = crate::standard_library::builtin_owner_name(&canonical)?;
         let matches: Vec<_> = crate::builtin_impls()
             .iter()
@@ -240,8 +243,33 @@ impl DeclarationTypeResolver {
         }
     }
 
+    pub fn builtin_inherent_member_signature(
+        &self,
+        target: &Type,
+        member: &str,
+    ) -> Option<crate::types::FunctionSignature> {
+        let canonical = self.resolve_canonical(target);
+        let (matched, _, _) = self.builtin_inherent_impl_match(&canonical, member)?;
+        let specialized = crate::specialize_builtin_impl(matched.id, &canonical, None, member)?;
+        let skip = usize::from(crate::builtin_impls::receiver_mode(&specialized).is_some());
+        let parameters = specialized
+            .parameters
+            .iter()
+            .skip(skip)
+            .map(|parameter| {
+                self.resolve_canonical(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
+            })
+            .collect();
+        let return_type =
+            self.resolve_canonical(specialized.return_type.as_ref().unwrap_or(&Type::Unit));
+        Some(crate::types::FunctionSignature::fixed(
+            parameters,
+            return_type,
+        ))
+    }
+
     pub(crate) fn builtin_inherent_completions(&self, target: &Type) -> Vec<(String, String)> {
-        if !target.is_concrete_type() {
+        if target == &Type::Unknown {
             return Vec::new();
         }
         let target = self.resolve_canonical(target);

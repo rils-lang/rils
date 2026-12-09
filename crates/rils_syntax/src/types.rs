@@ -543,6 +543,9 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
             Type::Slice(expected),
             Type::Array {
                 element: actual, ..
+            }
+            | Type::ArrayParameter {
+                element: actual, ..
             },
         ) => Some(Type::Slice(Box::new(merge_types(expected, actual)?))),
         (Type::Slice(expected), Type::Named { name, arguments })
